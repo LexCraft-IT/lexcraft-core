@@ -12,6 +12,23 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.72.2] - 2026-12-01
+
+A hotfix from main: the web's section scenes and react-router past three advisories, and cross-spawn past a critical
+advisory in the server's lockfile. No migration. Prisma 7 stays on develop for 1.73.0.
+
+Pins: lexcraft-web v1.72.2, lexcraft-mcp v1.70.0, lexcraft-contracts 2927be88.
+
+### Web
+
+- Section scenes in the empty space of short pages (LC42, lexcraft-web#1).
+- react-router 7.18.7, past three advisories on its server rendering (lexcraft-web#13).
+
+### Security
+
+- cross-spawn 7.0.6 → 7.1.2 in `apps/server/package-lock.json` (indirect, through @modelcontextprotocol/sdk, inside
+  its ^7.0.5 range): `npm audit --omit=dev` is clean again.
+
 ## [1.72.1] - 2026-12-01
 
 A hotfix from main that ships the web's Ricerca redesign and the Cronologia as a list (Luca, strada A). The core's
