@@ -12,6 +12,19 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.72.1] - 2026-12-01
+
+A hotfix from main that ships the web's Ricerca redesign and the Cronologia as a list (Luca, strada A). The core's
+code is unchanged; no migration. Prisma 7 and the desktop app's first stage stay on develop for 1.73.0.
+
+Pins: lexcraft-web v1.72.1, lexcraft-mcp v1.70.0, lexcraft-contracts 2927be88.
+
+### Web
+
+- The Ricerca's reading redesigned: the text in the middle, the tools in a tabbed panel beside it (lexcraft-web#10).
+- The Cronologia as one list; «Letto di recente» and «Norme salvate aggiornate» on the Scrivania; removals behind
+  «Annulla» (lexcraft-web#6).
+
 ## [1.72.0] - 2026-11-28
 
 Administrative decisions open again, faster collectors, provincial laws and a dossier's entries in one request.
