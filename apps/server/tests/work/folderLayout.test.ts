@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { isFlat, parseDocument, renderDocument } from '../../src/work/folder/frontMatter';
@@ -221,7 +222,8 @@ describe('names that become paths', () => {
     for (const bad of ['../x', 'a/../../x', '/etc/passwd', 'C:/Windows', 'a//b', 'a/./b', '', 'a\\b', 'a\u0000b']) {
       expect(() => resolveInside('/tmp/lexcraft-root', bad), bad).toThrow();
     }
-    expect(resolveInside('/tmp/lexcraft-root', 'Pratiche/P-001/P-001.md')).toBe('/tmp/lexcraft-root/Pratiche/P-001/P-001.md');
+    // The joined path is the platform's own: back slashes and a drive on Windows.
+    expect(resolveInside('/tmp/lexcraft-root', 'Pratiche/P-001/P-001.md')).toBe(path.resolve('/tmp/lexcraft-root', 'Pratiche', 'P-001', 'P-001.md'));
   });
 
   it('gives two notes with the same title two names, each with its own id, in any order', () => {
