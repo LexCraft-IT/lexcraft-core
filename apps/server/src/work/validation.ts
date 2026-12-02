@@ -1,0 +1,62 @@
+import { z } from 'zod';
+import { hasNoNul } from '../lingo/noNul';
+import { addDays } from '../lingo/studyDay';
+
+/**
+ * The building blocks of the request schemas of Work (spec §7.2). Every message is fixed Italian text and never repeats
+ * what was sent: a title, a name or a note may name a client (errorHandler logs the messages of a refusal).
+ */
+
+const NO_NUL = { message: 'Il testo contiene un carattere non valido.' };
+
+/** A civil day 'YYYY-MM-DD' the calendar has, from 1900 to 2199. */
+export function isDay(value: string): boolean {
+  try {
+    addDays(value, 0);
+  } catch {
+    return false;
+  }
+  return value >= '1900-01-01' && value <= '2199-12-31';
+}
+
+export const day = z.string().refine(isDay, { message: 'Una data va scritta AAAA-MM-GG (dal 1900 al 2199).' });
+export const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { message: 'Un orario va scritto HH:MM.' });
+export const version = z.number().int().min(1, { message: 'Versione non valida.' });
+/** A text field: at most `max` characters, no NUL byte, trimmed. */
+export const text = (max: number) => z.string().max(max, { message: 'Il testo è troppo lungo.' }).refine(hasNoNul, NO_NUL);
+export const shortText = text(300);
+export const longText = text(10_000);
+/** A name of a person, a court, a list value. */
+export const name = z.string().trim().min(1, { message: 'Il valore è obbligatorio.' }).max(200, { message: 'Il testo è troppo lungo.' }).refine(hasNoNul, NO_NUL);
+export const cents = z.number().int({ message: 'Un importo è un numero intero di centesimi.' }).min(0, { message: "L'importo non può essere negativo." }).max(100_000_000_000_000, { message: "L'importo è troppo grande." });
+/** A closed list of values; the refusal never repeats the value. */
+export const closed = <T extends readonly [string, ...string[]]>(values: T, message: string) =>
+  z.enum(values as unknown as [T[number], ...T[number][]], { error: message });
+
+// The width grows only when the number does: P-001…P-999 then P-1000, E-0001…E-9999 then E-10000. No leading zeros beyond it.
+export const PRACTICE_CODE = /^P-(?:\d{3}|[1-9]\d{3,})$/;
+export const PROCEEDING_CODE = /^P-(?:\d{3}|[1-9]\d{3,})-[A-Z]{1,4}$/;
+export const EVENT_CODE = /^E-(?:\d{4}|[1-9]\d{4,})$/;
+export const RULE_CODE = /^[A-Z0-9][A-Z0-9-]{1,39}$/;
+
+export const practiceCode = z.string().regex(PRACTICE_CODE, { message: 'Codice pratica non valido (esempio: P-001).' });
+export const proceedingCode = z.string().regex(PROCEEDING_CODE, { message: 'Codice procedimento non valido (esempio: P-001-A).' });
+export const eventCode = z.string().regex(EVENT_CODE, { message: 'Codice evento non valido (esempio: E-0001).' });
+export const ruleCode = z.string().regex(RULE_CODE, { message: 'Codice regola non valido (lettere maiuscole, cifre e trattini).' });
+
+export const PRACTICE_STATUSES = ['active', 'in_decision', 'waiting', 'suspended', 'closed'] as const;
+export const QUOTE_STATUSES = ['to_do', 'sent', 'accepted', 'not_needed'] as const;
+export const PROCEEDING_STATUSES = ['open', 'closed'] as const;
+export const EVENT_TYPES = ['hearing', 'deadline', 'check'] as const;
+export const EVENT_STATUSES = ['to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due'] as const;
+export const EVENT_MODES = ['in_person', 'written', 'remote'] as const;
+export const EVENT_CHANNELS = ['telematic', 'pec'] as const;
+export const RULE_DIRECTIONS = ['forward', 'backward'] as const;
+export const RULE_UNITS = ['days', 'months', 'years'] as const;
+export const HOLIDAY_POLICIES = ['extend', 'anticipate'] as const;
+export const LISTS = ['persons', 'courts', 'proceeding_types', 'rites', 'client_roles', 'hearing_modes'] as const;
+export const AREAS = ['judicial', 'out_of_court', 'enforcement', 'insolvency'] as const;
+export const DIARY_KINDS = ['note', 'outcome'] as const;
+
+export type Area = (typeof AREAS)[number];
+export type ListName = (typeof LISTS)[number];

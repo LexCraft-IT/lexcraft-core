@@ -1,0 +1,361 @@
+import { z } from 'zod';
+import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
+import { AppError } from '../../middleware/errorHandler';
+import { isClosingState } from '../alarms';
+import { nextEventCode } from '../codes';
+import * as v from '../validation';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
+import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
+import { areasByType } from './lists';
+import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
+
+/**
+ * Events (spec §2.4, §4.6): a hearing, a deadline or a check. Its date is written by hand, or computed from another
+ * event's hand-written date by a rule, never both, and never from a computed one (spec §10). Every write is one
+ * transaction: the row (version + 1), its change log and the recomputation of the events that start from it.
+ */
+
+const fields = {
+  title: v.shortText.refine((value) => value.trim().length > 0, { message: 'Il titolo è obbligatorio.' }),
+  type: v.closed(v.EVENT_TYPES, 'Tipo di evento non previsto.'),
+  time: v.time.nullable(),
+  mode: v.closed(v.EVENT_MODES, 'Modalità non prevista.').nullable(),
+  peremptory: z.boolean(),
+  responsible: v.shortText.nullable(),
+  noticeDays: z.number().int({ message: 'I giorni di preavviso sono un numero intero.' }).min(0, { message: 'I giorni di preavviso non possono essere negativi.' }).max(365, { message: 'Troppi giorni di preavviso.' }).nullable(),
+  toVerify: z.boolean(),
+  notes: v.longText.nullable(),
+  channel: v.closed(v.EVENT_CHANNELS, 'Canale non previsto.').nullable(),
+  receivedAtTime: v.time.nullable(),
+  expectedAmountCents: v.cents.nullable(),
+  paidAmountCents: v.cents.nullable(),
+  recheckOn: v.day.nullable(),
+  hearingOutcome: v.longText.nullable(),
+  doneDate: v.day.nullable(),
+  receiptsComplete: z.boolean(),
+  receiptsArchived: z.boolean(),
+  receiptsArchivedOn: v.day.nullable(),
+};
+
+export const XOR_COPY = 'Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe.';
+const COMPUTED_ORIGIN_COPY = 'Un termine non si calcola da un evento a sua volta calcolato: scrivere a mano la data di quello di partenza.';
+
+export const createEventSchema = z
+  .object({
+    ...fields,
+    proceeding: v.proceedingCode,
+    date: v.day,
+    origin: v.eventCode,
+    rule: v.ruleCode,
+    status: v.closed(['to_do', 'draft'], 'Stato non previsto.'),
+  })
+  .partial()
+  .required({ proceeding: true, title: true, type: true })
+  .strict()
+  .refine((input) => (input.date !== undefined) !== (input.origin !== undefined), { message: XOR_COPY })
+  .refine((input) => (input.origin === undefined) === (input.rule === undefined), { message: 'Un evento calcolato indica la regola e l’evento di partenza.' })
+  .refine((input) => input.time === undefined || input.time === null || input.date !== undefined, { message: "L'ora si indica solo con una data scritta a mano." });
+
+export const updateEventSchema = z
+  .object({
+    ...fields,
+    date: v.day.nullable(),
+    origin: v.eventCode.nullable(),
+    rule: v.ruleCode.nullable(),
+    manualOverride: v.day.nullable(),
+    status: v.closed(['to_do', 'draft', 'done', 'filed', 'accepted', 'not_due'], 'Stato non previsto: «tenuta» e «rinviata» si impostano con le azioni.'),
+    version: v.version,
+  })
+  .partial()
+  .required({ version: true })
+  .strict();
+
+export const eventQuerySchema = z.object({
+  practice: v.practiceCode.optional(),
+  proceeding: v.proceedingCode.optional(),
+  status: v.closed(v.EVENT_STATUSES, 'Stato non previsto.').optional(),
+  trashed: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).default('false'),
+});
+
+type CreateEventInput = z.infer<typeof createEventSchema>;
+
+/** What changes the date of the events that start from this one. */
+const ORIGIN_FIELDS = ['date', 'channel', 'receivedAtTime'];
+
+/** The rows an event's computation needs: its origin (hand-written date, same practice) and its rule. */
+async function resolveComputation(tx: WorkTx, registerId: string, practiceId: string, originCode: string, ruleCode: string) {
+  const origin = await tx.workEvent.findFirst({ where: { registerId, code: originCode, deletedAt: null, proceeding: { practiceId, deletedAt: null } } });
+  if (!origin) throw new AppError(400, 'Evento di partenza non trovato in questa pratica.');
+  if (origin.originEventId !== null || origin.date === null) throw new AppError(400, COMPUTED_ORIGIN_COPY);
+  const rule = await tx.workRule.findFirst({ where: { code: ruleCode, deletedAt: null } });
+  if (!rule) throw new AppError(400, 'Regola non trovata.');
+  return { origin, rule };
+}
+
+function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: string; computedBy: string } {
+  const result = computeEventDate(input);
+  if (!result.ok) throw new AppError(400, result.refused);
+  return { day: result.day, computedBy: result.computedBy };
+}
+
+/** Writes a new event of the proceeding, hand-dated or computed, and logs it. */
+export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput): Promise<LoadedEvent> {
+  const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
+  const code = await nextEventCode(tx, registerId);
+  const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
+  if (date !== undefined) {
+    data.date = date;
+  } else {
+    const { origin, rule } = await resolveComputation(tx, registerId, proceeding.practiceId, originCode as string, ruleCode as string);
+    const computed = computeOrRefuse({ origin, rule, proceeding, holidays: await loadHolidays(tx) });
+    Object.assign(data, { originEventId: origin.id, ruleCode: rule.code, computedDate: computed.day, computedBy: computed.computedBy });
+  }
+  const row = await tx.workEvent.create({ data });
+  const { originEventId: _origin, ...logged } = data;
+  await logChanges(tx, registerId, 'event', code, null, { ...logged, proceedingId: undefined, registerId: undefined, origin: originCode ?? null });
+  return reloadEvent(tx, row.id);
+}
+
+export function createEvent(userId: string, input: CreateEventInput) {
+  return inWork(userId, async (tx, registerId) => {
+    const proceeding = await liveProceeding(tx, registerId, input.proceeding);
+    return viewEvent(tx, await insertEvent(tx, registerId, proceeding, input), todayRome());
+  });
+}
+
+export function listEvents(userId: string, query: z.infer<typeof eventQuerySchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const where: Prisma.WorkEventWhereInput = { registerId, deletedAt: query.trashed === 'true' ? { not: null } : null };
+    if (query.status) where.status = query.status;
+    where.proceeding = { deletedAt: null, ...(query.proceeding ? { code: query.proceeding } : {}), practice: { deletedAt: null, ...(query.practice ? { code: query.practice } : {}) } };
+    const rows = await tx.workEvent.findMany({ where, include: EVENT_INCLUDE, orderBy: { code: 'asc' } });
+    return viewEvents(tx, rows, todayRome());
+  });
+}
+
+export function getEvent(userId: string, code: string) {
+  return inWork(userId, async (tx, registerId) => viewEvent(tx, await liveEvent(tx, registerId, code), todayRome()));
+}
+
+/**
+ * The one way an existing event is written: the fields that changed (version + 1, refused as 409 when the row moved), one
+ * change log row each, and, when its date, channel or receipt time changed, the events that start from it recomputed.
+ * `origin` is the origin's code when `originEventId` is among the fields: the log names the code, not the id.
+ */
+export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null): Promise<LoadedEvent> {
+  const diff = changedFields(row, data);
+  if (Object.keys(diff).length === 0) return row;
+  assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } as Prisma.WorkEventUpdateManyMutationInput })).count);
+  const { originEventId, ...loggedDiff } = diff;
+  await logChanges(tx, registerId, 'event', row.code, { ...row, origin: row.originEvent?.code ?? null }, originEventId === undefined ? loggedDiff : { ...loggedDiff, origin: origin ?? null });
+  if (ORIGIN_FIELDS.some((field) => field in diff)) await recomputeEvents(tx, await dependentsOf(tx, userId, [row.id]));
+  return reloadEvent(tx, row.id);
+}
+
+export function updateEvent(userId: string, code: string, input: z.infer<typeof updateEventSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
+    const finalDate = patch.date !== undefined ? patch.date : row.date;
+    const finalRule = ruleInput !== undefined ? ruleInput : row.ruleCode;
+    const originCode = originInput !== undefined ? originInput : (row.originEvent?.code ?? null);
+    if (originCode === row.code) throw new AppError(400, XOR_COPY);
+    if ((finalDate !== null) === (originCode !== null) || (originCode === null) !== (finalRule === null)) throw new AppError(400, XOR_COPY);
+
+    const data: Record<string, unknown> = { ...patch };
+    let loggedOrigin: string | null = row.originEvent?.code ?? null;
+    if (originCode === null) {
+      // Hand-written: nothing computed is kept, and no override can stand without a computation.
+      if (patch.manualOverride !== undefined && patch.manualOverride !== null) throw new AppError(400, 'Una data scritta a mano su un evento calcolato richiede che sia calcolato.');
+      Object.assign(data, { originEventId: null, ruleCode: null, computedDate: null, computedBy: null, manualOverride: null });
+    } else {
+      if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, 'Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
+      if (patch.time !== undefined && patch.time !== null) throw new AppError(400, "L'ora si indica solo con una data scritta a mano.");
+      const inputsChanged = originInput !== undefined || ruleInput !== undefined || row.originEventId === null;
+      if (inputsChanged) {
+        const { origin, rule } = await resolveComputation(tx, registerId, row.proceeding.practiceId, originCode, finalRule as string);
+        const computed = computeOrRefuse({ origin, rule, proceeding: row.proceeding, holidays: await loadHolidays(tx) });
+        Object.assign(data, { originEventId: origin.id, ruleCode: rule.code, computedDate: computed.day, computedBy: computed.computedBy, date: null, time: null });
+        loggedOrigin = origin.code;
+      }
+    }
+    const written = await writeEvent(tx, userId, registerId, row, data, loggedOrigin);
+    return viewEvent(tx, written, todayRome());
+  });
+}
+
+/** An event goes to the trash unless another live event is computed from it. */
+export function trashEvent(userId: string, code: string, version: number) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, version);
+    if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) {
+      throw new AppError(409, 'Altri eventi si calcolano da questo: eliminarli o cambiarli prima.');
+    }
+    const deletedAt = new Date();
+    assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'event', code, row, { deletedAt });
+    return { code, version: row.version + 1 };
+  });
+}
+
+export function restoreEvent(userId: string, code: string, version: number) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await tx.workEvent.findFirst({ where: { registerId, code, deletedAt: { not: null } }, include: EVENT_INCLUDE });
+    if (!row) throw new AppError(404, 'Evento non trovato.');
+    if (row.proceeding.deletedAt !== null || row.proceeding.practice.deletedAt !== null) throw new AppError(409, 'Il procedimento è nel cestino: ripristinare prima quello.');
+    if (row.originEventId !== null) {
+      await assertOriginsRestorable(tx, [row], new Set());
+    }
+    assertVersion(row.version, version);
+    assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'event', code, row, { deletedAt: null });
+    await recomputeEvents(tx, [await tx.workEvent.findUniqueOrThrow({ where: { id: row.id } })]);
+    return viewEvent(tx, await reloadEvent(tx, row.id), todayRome());
+  });
+}
+
+// --- Actions (spec §7.2) --------------------------------------------------------------------------------------
+
+export const doneSchema = z
+  .object({ version: v.version, status: v.closed(['done', 'filed', 'accepted', 'not_due'], 'Stato non previsto.'), date: v.day.optional() })
+  .strict()
+  .refine((input) => input.status === 'not_due' || input.date !== undefined, { message: 'Indicare la data.' });
+export const heldSchema = z
+  .object({
+    version: v.version,
+    outcome: v.longText.optional(),
+    nextHearing: z.object({ date: v.day, time: v.time.optional(), title: fields.title.optional(), mode: fields.mode.optional() }).strict().optional(),
+  })
+  .strict();
+export const postponeSchema = z.object({ version: v.version, date: v.day, time: v.time.optional(), follow: z.array(v.eventCode).max(500).optional() }).strict();
+export const recheckSchema = z
+  .object({ version: v.version, recheckOn: v.day.optional(), close: z.literal(true).optional() })
+  .strict()
+  .refine((input) => (input.recheckOn !== undefined) !== (input.close !== undefined), { message: 'Indicare la nuova data oppure chiudere.' });
+export const paymentSchema = z.object({ version: v.version, date: v.day, amount: v.cents.min(1, { message: "L'importo deve essere maggiore di zero." }), full: z.boolean() }).strict();
+
+/** A closed event cannot take an action that closes or moves it again: reopen it first (409). */
+function assertOpen(row: LoadedEvent): void {
+  if (isClosingState(row.status)) throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
+}
+
+export function markDone(userId: string, code: string, input: z.infer<typeof doneSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    if (row.type === 'hearing' && input.status !== 'not_due') throw new AppError(400, 'Un’udienza si chiude come «tenuta» o «rinviata».');
+    if (row.status === 'postponed' || row.status === 'held') throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
+    return viewEvent(tx, await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) }), todayRome());
+  });
+}
+
+/**
+ * A hearing held. The outcome is required for a judicial hearing (spec §7.2): a proceeding whose type's area is
+ * «judicial», or whose type has no area in the firm's list (an empty list must not make the rule vanish); only a type
+ * the firm placed in another area is spared it. A next hearing may be created with it.
+ */
+export function markHeld(userId: string, code: string, input: z.infer<typeof heldSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    if (row.type !== 'hearing') throw new AppError(400, 'Solo un’udienza può essere tenuta.');
+    assertOpen(row);
+    const area = row.proceeding.type === null ? undefined : (await areasByType(tx)).get(row.proceeding.type);
+    const outcome = input.outcome?.trim() ? input.outcome : null;
+    if (outcome === null && (area === undefined || area === 'judicial')) throw new AppError(400, "Per un'udienza giudiziale serve l'esito.");
+    const held = await writeEvent(tx, userId, registerId, row, { status: 'held', hearingOutcome: outcome ?? row.hearingOutcome });
+    const today = todayRome();
+    let next = null;
+    if (input.nextHearing) {
+      const { date, time, title, mode } = input.nextHearing;
+      const created = await insertEvent(tx, registerId, row.proceeding, {
+        proceeding: row.proceeding.code,
+        type: 'hearing',
+        title: title ?? row.title,
+        date,
+        ...(time === undefined ? {} : { time }),
+        mode: mode === undefined ? (row.mode as CreateEventInput['mode']) : mode,
+        responsible: row.responsible,
+        noticeDays: row.noticeDays,
+      });
+      next = await viewEvent(tx, created, today);
+    }
+    return { event: await viewEvent(tx, held, today), nextHearing: next };
+  });
+}
+
+/**
+ * A hearing postponed (spec §4.6): the old one becomes «Rinviata», a new hearing is created on the new date, and each
+ * open event computed from the old one that is in the list moves to the new one and is recomputed. The list is, by
+ * default, the events whose rule has `followsPostponement`; the client may send its own (`follow`), which the lawyer
+ * chose after seeing the default.
+ */
+export function postponeHearing(userId: string, code: string, input: z.infer<typeof postponeSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    if (row.type !== 'hearing') throw new AppError(400, 'Solo un’udienza può essere rinviata.');
+    assertOpen(row);
+    const dependents = (await dependentsOf(tx, userId, [row.id])).filter((event) => !isClosingState(event.status));
+    const rules = new Map((await tx.workRule.findMany({ where: { code: { in: dependents.map((event) => event.ruleCode as string) } } })).map((rule) => [rule.code, rule]));
+    const dependentCodes = new Set(dependents.map((event) => event.code));
+    if (input.follow?.some((followed) => !dependentCodes.has(followed))) throw new AppError(400, 'Un evento indicato non si calcola da questa udienza.');
+    const follow = new Set(input.follow ?? dependents.filter((event) => rules.get(event.ruleCode as string)?.followsPostponement).map((event) => event.code));
+
+    const old = await writeEvent(tx, userId, registerId, row, { status: 'postponed' });
+    const created = await insertEvent(tx, registerId, row.proceeding, {
+      proceeding: row.proceeding.code,
+      type: 'hearing',
+      title: row.title,
+      date: input.date,
+      ...(input.time === undefined ? {} : { time: input.time }),
+      mode: row.mode as CreateEventInput['mode'],
+      responsible: row.responsible,
+      noticeDays: row.noticeDays,
+      peremptory: row.peremptory,
+      toVerify: row.toVerify,
+    });
+    const moved: WorkEvent[] = [];
+    for (const dependent of dependents.filter((event) => follow.has(event.code))) {
+      const current = await tx.workEvent.findUniqueOrThrow({ where: { id: dependent.id } });
+      assertUpdated((await tx.workEvent.updateMany({ where: { id: current.id, version: current.version }, data: { originEventId: created.id, version: { increment: 1 } } })).count);
+      await logChanges(tx, registerId, 'event', current.code, { origin: row.code }, { origin: created.code });
+      moved.push(await tx.workEvent.findUniqueOrThrow({ where: { id: current.id } }));
+    }
+    await recomputeEvents(tx, moved);
+    const today = todayRome();
+    return {
+      event: await viewEvent(tx, old, today),
+      nextHearing: await viewEvent(tx, created, today),
+      relinked: moved.map((event) => event.code),
+      notRelinked: dependents.filter((event) => !follow.has(event.code)).map((event) => event.code),
+    };
+  });
+}
+
+/** A check looked at again: a new date to look on, or closed. */
+export function recheckEvent(userId: string, code: string, input: z.infer<typeof recheckSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    if (row.type !== 'check') throw new AppError(400, 'Solo un monitoraggio si ricontrolla.');
+    assertOpen(row);
+    const data = input.close ? { status: 'done', doneDate: todayRome(), recheckOn: null } : { recheckOn: input.recheckOn };
+    return viewEvent(tx, await writeEvent(tx, userId, registerId, row, data), todayRome());
+  });
+}
+
+/** A payment on an instalment: the amount adds to what was paid; a full payment closes the event on its date. */
+export function recordPayment(userId: string, code: string, input: z.infer<typeof paymentSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveEvent(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    if (row.type !== 'deadline') throw new AppError(400, 'Un pagamento si registra su una scadenza.');
+    assertOpen(row);
+    const paid = (row.paidAmountCents ?? 0) + input.amount;
+    const data = input.full ? { paidAmountCents: paid, status: 'done', doneDate: input.date } : { paidAmountCents: paid };
+    return viewEvent(tx, await writeEvent(tx, userId, registerId, row, data), todayRome());
+  });
+}

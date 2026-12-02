@@ -73,6 +73,28 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (`tests/local/workImports.test.ts`). `tests/local/m1-init.sql` is the local schema
   as the first release made it, kept as it was, for the migration test of the `work_`
   tables (`tests/local/workMigration.test.ts`).
+- The API of Work in three levels (spec §2, §7; `src/work/router.ts`, `/api/work`) is
+  mounted by `app.ts` only when `LEXCRAFT_MODE=local`, through `src/local/work.ts`, which
+  reaches the router with a loosely typed `require` (never an import: the online build
+  needs neither `src/work/` nor the local client; online the path answers 404,
+  `tests/work/online.test.ts`). Under `src/work/`: `codes.ts` (P-001, P-001-A, E-0001:
+  the highest ever given plus one, over live rows, trashed rows and the change log, so
+  a code is never reused), `registers.ts` (the main register, one per profile, made at
+  first use), `catalogueSeed.ts` (the catalogue's rules inserted if missing, never
+  overwritten), `service/` (one transaction per request: the row with `version` + 1, a
+  `WorkChange` row per field, the dates of dependent events recomputed; a write names
+  the `version` it read, another is a 409), `alarms.ts` (the legal alarms, a pure
+  function PR 4 reuses), `views.ts`, `classes.ts` (`GET /classes`, read from the
+  fragment's class comments; the bundle carries that file as text). Rows go to the
+  trash with `deletedAt`, a practice with its proceedings, events and diary. A dossier
+  that has a practice, live or in the Work trash, is not deleted (409:
+  `src/trash/dossierGuard.ts` is the seam the local mode fills; nothing purges Work rows
+  yet). A computed event never loses its date: an operation that would leave one without
+  its origin, rule or proceeding (a restore out of order, a rule in the trash) is refused
+  with 409, and `recomputeEvents` throws instead of writing a null. Messages are fixed Italian text, never an echo of what was sent: a title or
+  a name may be a client's. A Work route test that needs the database is
+  `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
+  `tests/work/` after `tests/local/`, and the server job runs its pure tests.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
@@ -92,7 +114,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   and the sign-in routes answer before the session (`src/local/online.ts`), and
   the sources say the text needs the network (`src/local/sources.ts`). Any
   change there runs `tests/local/guards.test.ts` and `tests/local/entry.test.ts`.
-- `npm run test:local` runs `tests/local/` and the Work test files of
+- `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
   `tests/local/work-files.txt` on the encrypted local file
   (`LEXCRAFT_TEST_DB=local`: no Postgres; `tests/localRun.ts`), as the CI job
   «local» does on macOS and Windows. A Work test that cannot run locally in M1
@@ -104,7 +126,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (19 checks). The CI job «local» runs both after the tests.
+  app's shell would (22 checks). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a

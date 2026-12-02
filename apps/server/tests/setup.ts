@@ -18,6 +18,15 @@ vi.mock('../src/lib/prisma', async (importOriginal) => {
   return { prisma: new LocalPrismaClient({ adapter: localAdapter({ file, keyHex: local.keyHex }) }) };
 });
 
+// Work in three levels (`src/local/work.ts`) reaches its router with a `require`, which vitest's runner does not run on
+// TypeScript either: on the local file the module hands out the router the runner has imported.
+vi.mock('../src/local/work', async (importOriginal) => {
+  const local = inject('testDatabase').local;
+  if (!local) return importOriginal();
+  const { workRouter } = await import('../src/work/router');
+  return { localWork: () => workRouter };
+});
+
 // The suite's environment is `.env.test` alone (`tests/devEnvGuard.ts`). `src/config.ts` calls
 // `dotenv.config()`, which would read a development `apps/server/.env` into the run: a no-op here.
 vi.mock('dotenv', () => {
