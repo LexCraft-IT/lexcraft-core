@@ -21,7 +21,8 @@
     "local:schema": "tsx scripts/local-schema.ts",
     "local:generate": "prisma generate --config prisma.local.config.ts",
     "pretest": "prisma generate --config prisma.local.config.ts",
-    "local:migration": "tsx scripts/local-migration.ts"
+    "local:migration": "tsx scripts/local-migration.ts",
+    "typecheck:work": "tsc -p tsconfig.work.json"
   },
   "keywords": [
     "visualex",
