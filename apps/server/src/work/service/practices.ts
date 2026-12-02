@@ -176,5 +176,5 @@ export async function guardDossierDelete(tx: WorkTx, userId: string, dossierId: 
   if (live.length > 0) {
     throw new AppError(409, `Il dossier è la pratica ${live.map((practice) => practice.code).join(', ')} del Lavoro: elimina prima la pratica dal Lavoro, poi il dossier.`, 'dossier_has_practice');
   }
-  throw new AppError(409, `La pratica ${practices.map((practice) => practice.code).join(', ')} è nel cestino del Lavoro: ripristinala o svuota il cestino del Lavoro prima di eliminare il dossier.`, 'dossier_has_practice_in_trash');
+  throw new AppError(409, `La pratica ${practices.map((practice) => practice.code).join(', ')} è nel cestino del Lavoro e tiene ancora questo dossier: finché la pratica esiste, anche nel cestino, il dossier non si elimina.`, 'dossier_has_practice_in_trash');
 }

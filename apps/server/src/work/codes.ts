@@ -3,8 +3,8 @@ import type { WorkTx } from './service/common';
 /**
  * The codes of Work (spec §2): P-001 for a practice, P-001-A for its proceedings, E-0001 for an event. Unique per
  * register, and never reused once given: the next code is the highest ever given plus one, counted over the live rows,
- * the trashed ones, and the change log, which keeps the code of a row purged with its dossier (a code is the identity a
- * workbook's row is matched by).
+ * the trashed ones, and the change log, which keeps the code of any row deleted outside the trash (a code is the identity
+ * a workbook's row is matched by).
  */
 
 const PRACTICE = /^P-(\d+)$/;

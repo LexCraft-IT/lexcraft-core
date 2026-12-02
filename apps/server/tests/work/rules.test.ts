@@ -20,7 +20,7 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     expect((await api.get(`/events/${c.code}`)).body.computedDate).toBe('2027-03-22');
   });
 
-  it('recomputes the events of a rule when it is restored', async () => {
+  it('restores a rule no event uses, and recomputes nothing wrongly (a rule in use cannot reach the trash)', async () => {
     const api = await lawyer();
     await api.post('/rules', NEW_RULE);
     const gone = await api.del('/rules/MIA-REGOLA-12?version=1');
