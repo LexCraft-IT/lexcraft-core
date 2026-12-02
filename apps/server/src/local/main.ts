@@ -9,6 +9,12 @@
  * - stdin, first line: `key=<64 hex> launch=<secret>`. The database key comes from the system's keychain; the launch
  *   secret is made by the shell for this launch. Neither is ever written to a file, a log or the environment;
  * - stdout, once it listens on 127.0.0.1: `LEXCRAFT_READY port=<n> ready_ms=<t>`;
+ * - stdout, afterwards, when Work's alert job finds alerts that are new (spec §6.3, `src/work/noticeJob.ts`), one line each
+ *   time: `LEXCRAFT_NOTIFY count=<n> text=<base64 of the UTF-8 text>`. `<n>` is how many alerts are new and the text is the
+ *   system notification's body, Italian, counts only («2 scadenze oggi, 1 udienza domani»): it never names a client, a
+ *   counterparty or an event, and the shell shows it as it is. The job checks at start, every 60 s and after each write
+ *   to Work, tells nothing between 00:00 and 07:00 in Rome (a locked screen at night stays dark: what became due waits for
+ *   the morning), and stops with the server. Any other line on stdout is for the shell to ignore;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - when stdin closes, however the shell ended, the server closes the database and exits.
@@ -153,11 +159,15 @@ async function main(): Promise<void> {
   const profile = await ensureLocalProfile();
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
+  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
+  const startNoticeJob = (await import('./work')).localNoticeJob();
+  const noticeJob = startNoticeJob({ userId: profile.id, write: (line) => process.stdout.write(line) });
 
   let stopping = false;
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
+    noticeJob.stop();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

@@ -1,6 +1,7 @@
 import type { WorkDiaryEntry, WorkEvent, WorkHoliday, WorkListItem, WorkPractice, WorkProceeding, WorkRegister, WorkRule } from '../../generated/prisma-local/client';
 import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
 import { MARK_TEXT, readComputedBy } from './computation';
+import { plannedAfterDue, type LinkedTask } from './linkedTasks';
 
 /**
  * The answers of the routes: a row as the page reads it. Ids of other rows are replaced by their codes (the identity a
@@ -73,6 +74,8 @@ export type EventContext = {
   /** The rule that computed it, to say whether it is validated. */
   rule: Pick<WorkRule, 'validatedAt'> | null;
   today: string;
+  /** The tasks this event generated that are still to do (spec §2.8). */
+  openTasks: readonly LinkedTask[];
 };
 
 export function serializeEvent(row: WorkEvent, context: EventContext) {
@@ -105,6 +108,10 @@ export function serializeEvent(row: WorkEvent, context: EventContext) {
     status: row.status,
     open: row.deletedAt === null && isOpenEvent(row, context.practice),
     alarm: row.deletedAt === null ? eventAlarm(row, context.practice, context.today) : null,
+    // Its tasks still to do: on the answer that closes an event, the ones the page proposes to close with it. And the
+    // warning of spec §2.8: a task planned after the date it is now due.
+    openTasks: context.openTasks,
+    taskWarnings: plannedAfterDue(context.openTasks),
     doneDate: row.doneDate,
     recheckOn: row.recheckOn,
     hearingOutcome: row.hearingOutcome,

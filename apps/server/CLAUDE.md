@@ -84,7 +84,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   overwritten), `service/` (one transaction per request: the row with `version` + 1, a
   `WorkChange` row per field, the dates of dependent events recomputed; a write names
   the `version` it read, another is a 409), `alarms.ts` (the legal alarms, a pure
-  function PR 4 reuses), `views.ts`, `classes.ts` (`GET /classes`, read from the
+  function `alerts.ts` builds on), `views.ts`, `classes.ts` (`GET /classes`, read from the
   fragment's class comments; the bundle carries that file as text). Rows go to the
   trash with `deletedAt`, a practice with its proceedings, events and diary. A dossier
   that has a practice, live or in the Work trash, is not deleted (409:
@@ -95,6 +95,23 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   a name may be a client's. A Work route test that needs the database is
   `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
   `tests/work/` after `tests/local/`, and the server job runs its pure tests.
+- Alerts and tasks of events (spec §6, §2.8; `/alerts`, `/task-templates`, an event's
+  `task-proposals` and `tasks`). `work/alerts.ts` is the pure engine (the conditions, an
+  alert's name `E-0001.2027-03-10.to_do.due` = its `alertKey`, the merge across active
+  registers, the snooze limits); `service/alerts.ts` reads the rows and keeps the snoozes
+  and «shown» marks in `WorkAlertState`; the missed alerts are the raised ones never shown.
+  The receipt alerts apply to a telematic filing in its closing states on purpose. No
+  request names `now` (a client's clock would walk round the snooze limits): the server's
+  clock is `work/clock.ts`'s `workNow`, which only a test replaces. The sidecar's notice: `noticeJob.ts`
+  (started by `local/main.ts`, every 60 s and after each successful write the router
+  announces through `notifier.ts`) writes `LEXCRAFT_NOTIFY count=<n> text=<base64>` on
+  stdout, counts by kind from `notice.ts`, never a name, and nothing between 00:00 and
+  07:00 in Rome (the first notices of a day wait for the morning); tests inject the writer. A
+  task made from an event carries `Task.workEventId`; its `dueDate` is the event's
+  effective date, kept by `service/linkedTasks.ts` in the transaction of every write that
+  moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
+  the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
+  `taskWarnings`.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
