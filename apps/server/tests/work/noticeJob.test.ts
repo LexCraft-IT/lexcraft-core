@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { startNoticeJob } from '../../src/work/noticeJob';
+import type { startNoticeJob as StartNoticeJob } from '../../src/work/noticeJob';
 import { fixClock, handEvent, lawyer, made, onLocalFile, resetClockAfterEach, type Lawyer } from './support';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const startNoticeJob: typeof StartNoticeJob = onLocalFile
+  ? (await import('../../src/work/noticeJob')).startNoticeJob
+  : (() => { throw new Error('local mode only'); });
 
 resetClockAfterEach();
 
