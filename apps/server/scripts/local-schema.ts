@@ -120,7 +120,9 @@ export function deriveLocalSchema(source: string, fragment: string | null = null
     }
     return next;
   });
-  const derived = HEADER + lines.join('\n');
+  // A Windows checkout with autocrlf turns the server's schema to CRLF: the fragment's field lines are placed by exact
+  // match, so the derived text is LF-only whatever the checkout.
+  const derived = (HEADER + lines.join('\n')).replace(/\r\n/g, '\n');
   if (fragment === null) return derived;
   const { directives, blocks } = parseFragment(fragment);
   const names = (text: string) => [...text.matchAll(/^(?:model|enum) (\w+) \{/gm)].map((m) => m[1]);

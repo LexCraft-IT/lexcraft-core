@@ -103,3 +103,15 @@ PR 1 and PR 2 are independent. PR 3 stacks on both (a merge of the two branches)
    returns its open tasks for the page to propose closing.
 5. Tests: every alert condition, every version, snooze limits, the notice line's text has no client name; the task
    rules of spec §10 «Tasks».
+
+## Carried into PR 3 from the review of PR 1
+
+- **The trash and a practice.** `src/trash/trash.ts` deletes a dossier's row when it purges it; a linked
+  `WorkPractice` (foreign key, no action) then fails with a generic 500. PR 3 decides before practices can be
+  created: the practice goes to the trash with its dossier, or the purge answers 409 with a clear message.
+- **The online type check.** `src/work` is excluded from the online `tsconfig.json` only while nothing online imports
+  it. When `app.ts` requires the router, keep the require dynamic and typed loosely (as `lib/prisma.ts` does), or
+  exclude `src/local` too, so the online build never needs the local client.
+- **One main register per profile** is enforced in the service: Prisma cannot declare a partial unique index.
+- **Models with client text and no class yet**: `AssistantNoteVersion`, `DossierSnapshot`, `TrashEntry`. The mirror
+  excludes any model without classes by default; classes for them come with the mirror's stage.
