@@ -12,6 +12,20 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.72.3] - 2026-12-02
+
+A hotfix from main with the collectors' last two optimisations (T133). No migration, no cache to clear. Prisma 7
+stays on develop for 1.73.0.
+
+Pins: lexcraft-web v1.72.3 (the note), lexcraft-mcp v1.70.0, lexcraft-contracts 2927be88.
+
+### Performance
+
+- A dated text at least 30 days back kept 30 days, recent dates 24 hours, the original 30 days (G-648, G-653)
+  (#772).
+- An article read from Normattiva's fragment once its act's page is open, byte-identical on 29 of 29 (G-652)
+  (#778).
+
 ## [1.72.2] - 2026-12-01
 
 A hotfix from main: the web's section scenes and react-router past three advisories, and cross-spawn past a critical
