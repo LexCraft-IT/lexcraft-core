@@ -258,7 +258,7 @@ describe('names kept from an earlier run (pins)', () => {
   };
 
   it('keeps the entries of one day in the order they were written, not the order of their ids', () => {
-    const body = diaryOf([{ id: '', text: 'PRIMA' }, { id: 'aaa', text: 'SECONDA' }, { id: 'mmm', text: 'TERZA' }]);
+    const body = diaryOf([{ id: 'zzz', text: 'PRIMA' }, { id: 'aaa', text: 'SECONDA' }, { id: 'mmm', text: 'TERZA' }]);
     expect(body.indexOf('PRIMA')).toBeLessThan(body.indexOf('SECONDA'));
     expect(body.indexOf('SECONDA')).toBeLessThan(body.indexOf('TERZA'));
   });

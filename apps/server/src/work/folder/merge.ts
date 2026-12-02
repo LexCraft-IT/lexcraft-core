@@ -90,6 +90,15 @@ export function practiceNotes(body: string): string | null {
 export type DiaryEntry = { id: string | null; date: string; kind: 'note' | 'outcome'; author: string | null; text: string };
 
 const HEADING = /^## (\d{4}-\d{2}-\d{2})(?: · (nota|esito))?[ \t]*$/;
+// A line of an entry's text that looks like a heading would start another entry. The writer puts a backslash before it (which
+// Markdown shows as the plain line), and the reader takes one off: a line with n backslashes before the heading is written with
+// n + 1, so what is written and what is read are the same text, whatever the text holds.
+const HEADING_LIKE = /^(\\*)(## \d{4}-\d{2}-\d{2}(?: · (?:nota|esito))?[ \t]*)$/gm;
+const ESCAPED_HEADING = /^\\(\\*## \d{4}-\d{2}-\d{2}(?: · (?:nota|esito))?[ \t]*)$/gm;
+
+/** An entry's text as the diary file holds it: a line that looks like an entry's heading is escaped. */
+export const escapeDiaryText = (text: string): string => text.replace(HEADING_LIKE, '\\$1$2');
+const unescapeDiaryText = (text: string): string => text.replace(ESCAPED_HEADING, '$1');
 const ID_LINE = /^<!-- id:([^\s>]+) -->$/;
 const AUTHOR_LINE = /^\*(.+)\*$/;
 
@@ -117,7 +126,7 @@ export function parseDiary(body: string): DiaryEntry[] {
       author = (AUTHOR_LINE.exec(rest[0]) as RegExpExecArray)[1];
       rest = rest.slice(1);
     }
-    entries.push({ id, date, kind: label === 'esito' ? 'outcome' : 'note', author, text: rest.join('\n').trim() });
+    entries.push({ id, date, kind: label === 'esito' ? 'outcome' : 'note', author, text: unescapeDiaryText(rest.join('\n')).trim() });
     current = null;
   };
   for (const line of lines) {

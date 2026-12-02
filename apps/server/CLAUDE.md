@@ -340,7 +340,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   first scans, then applies, then writes, all under one lock with the answers to it. **Identity is the code in the file, not its
   path**: `codice` (practice, proceeding, event), `id` (task, note), `tipo` + `pratica` (diary, documents); a file moved or renamed,
   or a practice folder renamed as a whole, keeps its record (the record follows the new path and the writer puts the file back in
-  its place); two files with one identity are both refused. Front matter goes through `frontMatter.parseDocument` (YAML core
+  its place); when the file at the recorded path is still there it is the file and only a second file with its code is refused (a copy); when it is gone and two or more files claim the code, all are refused and no deletion is proposed while a file stands for it; on macOS and Windows paths compare without regard to case, so a rename that changes only the case is no move. Front matter goes through `frontMatter.parseDocument` (YAML core
   schema, no tags, no aliases, no merge keys, 256 KiB, flat) and `keys.ts`; a file over 1 MiB is not read. **Three-way** (`merge.ts`):
   base = the text of `WorkFolderFile`, file = disk, ours = what the plan says now; a field changed only in the file is applied, one
   changed on both sides differently is a conflict, applied nowhere (the rest of the file is applied); a key missing from the file is
@@ -353,7 +353,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   file rewritten. **Invalid** (broken or tagged YAML, unknown key, wrong type, value outside a closed list, impossible date, a changed
   code, a refusal of a service) is listed with an Italian reason that names keys, never values. **The diary is append-only**: a new
   entry (`## AAAA-MM-GG · nota|esito`, no id comment) is created; a changed or removed earlier entry is a conflict and nothing of the
-  file is applied, and only the app's version can be kept. **A deleted file deletes nothing**: it is a proposal (`deletions`), answered
+  file is applied, and only the app's version can be kept. An entry with no id that the base already holds was created when that base was accepted, and is not new again (a multiset by `entryKey`); a line of an entry's text that looks like a heading is written with a backslash before it and read without (`escapeDiaryText`), so the text round-trips whatever it holds. A write with no `version` (a task, a note, the dossier's name for `titolo`) is checked inside the service's own transaction against what the scan read, and refused as a `version_conflict` if it changed (`TaskExpectation` for tasks). **A deleted file deletes nothing**: it is a proposal (`deletions`), answered
   `trash` (the services' trash, 30 days) or `keep` (the file comes back); the diary and `Documenti.md` (never read, but a deletion is told) only `keep`. **New files**: an
   event in `Eventi/` without `codice` (needs `procedimento`, `tipo`, `titolo`, `data`; it takes the next code and its file is renamed),
   a note in `Note/` (any name, front matter optional, an empty file waits); a new task, a new anchored note or an unknown code is invalid.

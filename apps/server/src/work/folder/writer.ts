@@ -248,7 +248,7 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
   const left = new Set<string>();
   for (const [key, wanted] of planned) {
     const had = recorded.get(key) ?? [];
-    // Only one file and one record of that identity: an anchored note in several practices is not one file.
+    // Only one file and one record of that identity (the copies of an anchored note an earlier layout wrote in each practice are several: the stale step handles them).
     if (wanted.length !== 1 || had.length !== 1) continue;
     const [file] = wanted;
     const [row] = had;
@@ -304,7 +304,8 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
   };
   // A row by identity, for the files whose record is at another path (see «No second file for one identity»).
   const atOtherPath = new Map<string, FolderRecord[]>();
-  for (const row of known) if (row.code && row.entity !== 'anchored-note') atOtherPath.set(`${row.entity}:${row.code}`, [...(atOtherPath.get(`${row.entity}:${row.code}`) ?? []), row]);
+  // (Not the copies of an anchored note in a practice's folder, which an earlier layout wrote: they are several for one note, and left to the stale step.)
+  for (const row of known) if (row.code && !(row.entity === 'anchored-note' && row.path.startsWith(`${PRACTICES_DIR}/`))) atOtherPath.set(`${row.entity}:${row.code}`, [...(atOtherPath.get(`${row.entity}:${row.code}`) ?? []), row]);
   const stamp = now().toISOString().replace(/[:.]/g, '-');
   /** Keeps what is at `target` (its text read by the caller) in a folder of the app's, before the app writes over it. */
   const keep = async (dir: string, file: FolderFile, text: string): Promise<void> => {

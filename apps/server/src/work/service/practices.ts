@@ -4,7 +4,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { codeWasGiven, nextPracticeCode } from '../codes';
 import { chunks } from '../chunks';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, STALE_COPY, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { searchNameOf } from '../names';
 import { ensureOwnTasks } from '../ownTasks';
@@ -213,11 +213,13 @@ export function updatePractice(userId: string, code: string, input: z.infer<type
  * The practice's name is its dossier's: a rename from the practice folder (`titolo`, spec §8.1) writes the dossier, as the
  * dossier's own rename does, and logs it under the practice (field `title`). The name is a value of `validation.name`.
  */
-export function renamePractice(userId: string, code: string, name: string) {
+export function renamePractice(userId: string, code: string, name: string, expected: string) {
   return inWork(userId, async (tx, registerId) => {
     const row = await livePractice(tx, registerId, code);
     const dossier = await tx.dossier.findFirst({ where: { id: row.dossierId, userId }, select: { name: true } });
     if (!dossier) throw new AppError(404, 'Dossier non trovato.');
+    // The name the caller read: another one was written meanwhile, and the dossier has no version to say so.
+    if (dossier.name !== expected) throw new AppError(409, STALE_COPY, 'version_conflict');
     if (dossier.name === name) return;
     await tx.dossier.update({ where: { id: row.dossierId }, data: { name } });
     await logChanges(tx, registerId, 'practice', code, { title: dossier.name }, { title: name });

@@ -4,7 +4,7 @@ import { z } from 'zod';
 import type { WorkFolderFile } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { RECURRENCE_RULE_VALUES, type RecurrenceRule } from '../../tasks/recurrence';
-import { completeTask, reopenTask, trashTask, updateTask } from '../../tasks/tasks';
+import { completeTask, reopenTask, serializeTask, trashTask, updateTask, type TaskExpectation } from '../../tasks/tasks';
 import { hasNoNul } from '../../lingo/noNul';
 import { workDb } from '../db';
 import { createDiaryEntry, createDiarySchema } from '../service/diary';
@@ -13,12 +13,12 @@ import { anchoredTextSchema, updateAnchoredNoteText } from '../service/anchoredN
 import { createNote, noteTextSchema, trashNote, updateNoteText } from '../service/notes';
 import { renamePractice, trashPractice, updatePractice, updatePracticeSchema } from '../service/practices';
 import { trashProceeding, updateProceeding, updateProceedingSchema } from '../service/proceedings';
-import { todayRome, withChangeSource } from '../service/common';
+import { STALE_COPY, todayRome, withChangeSource } from '../service/common';
 import * as v from '../validation';
 import { isFlat, parseDocument } from './frontMatter';
 import { KEYS, OBSIDIAN_KEYS, type Kind } from './keys';
 import { ANCHORED_DIR, type FolderPlan } from './layout';
-import { mergeDocs, normBody, parseDiary, practiceNotes, entryKey, type Doc, type Merged } from './merge';
+import { mergeDocs, normBody, parseDiary, practiceNotes, entryKey, sameValue, type Doc, type Merged } from './merge';
 import type { FolderModel } from './model';
 import { resolveInside } from './names';
 import { reviewId, shown, type Conflict, type ConflictValue, type DeletedFile, type FolderReview, type IgnoredEdit, type InvalidFile } from './review';
@@ -30,7 +30,9 @@ import { fingerprintOf } from './writer';
  * the rules of the screens are the same as for an API write.
  *
  * - **Identity is the code in the file, not its path.** A file moved or renamed keeps its entity and its record follows the
- *   new path; the writer then puts it back in its canonical place. Two files with the same identity are both refused.
+ *   new path; the writer then puts it back in its canonical place. When the file at the recorded path is still there it is the
+ *   file, and a second file with its code is the one refused; when it is gone and two or more files claim the code, all are
+ *   refused, and no deletion is proposed while a file still stands for it.
  * - **Safe.** The front matter goes through the YAML core schema with no custom tags, aliases or merge keys (`frontMatter.ts`),
  *   under a size limit, and is checked against `keys.ts`: unknown keys, wrong types, values outside a closed list, an
  *   impossible date. An invalid file is applied in no part and left untouched; it is listed with a fixed Italian reason that
@@ -40,8 +42,11 @@ import { fingerprintOf } from './writer';
  *   entry is created, a changed or removed earlier one is a conflict.
  * - **A deleted file deletes nothing.** It is proposed for the trash; the page answers by id (`resolve.ts`).
  * - **Not read back at all:** `Fonti/` (rule 23: the texts are data, the writer restores them), `Scadenzario/`, the guides and
- *   `_lexcraft/`, `Documenti.md`, and `Note ancorate/` (held: the owner has not decided whose copy an anchored note's edit is,
- *   plan «Stage 3», open point). Their files are neither read nor accepted, so the writer keeps them as they are.
+ *   `_lexcraft/` and `Documenti.md`. Their files are neither read nor accepted, so the writer keeps them as they are.
+ * - **Anchored notes** (the owner chose one common folder, 2 December): `Note ancorate/` at the root holds one file per note; its
+ *   body is the note's text and is read back through the annotation's own write; `passaggio`, `fonte` and `calcolato_pratiche`
+ *   are the app's, and nothing in a file reaches the anchor (rule 23). The copies in a practice's folder that an earlier layout
+ *   wrote are not read: the writer removes them when untouched, and one that was edited is listed (`isLegacyAnchored`).
  * - **No client data leaves.** Reasons name keys of the schema, never values; nothing here logs.
  */
 
@@ -262,7 +267,10 @@ const bodyOrNull = (body: string): string | null => (body === '' ? null : body);
 
 // --- The walk -----------------------------------------------------------------------------------------------------------
 
-/** The Markdown files under `Pratiche/`, relative to the root; never through a link, never in `Fonti/` or `Note ancorate/`. */
+/**
+ * The Markdown files under `Pratiche/` (never `Fonti/`, nor a practice's `Note ancorate/` of an earlier layout) and in the common
+ * `Note ancorate/`, relative to the root; never through a link.
+ */
 async function walk(root: string): Promise<Map<string, number>> {
   const found = new Map<string, number>();
   const visit = async (relative: string, depth: number): Promise<void> => {
@@ -305,6 +313,9 @@ async function walk(root: string): Promise<Map<string, number>> {
   }
   return found;
 }
+
+/** A path as the file system compares it: without regard to case on macOS and Windows, as it is elsewhere. */
+const foldPath = (relative: string): string => (process.platform === 'darwin' || process.platform === 'win32' ? relative.toLowerCase() : relative);
 
 /** Whether anything is at a path, a link or a folder included. */
 async function exists(root: string, relative: string): Promise<boolean> {
@@ -350,7 +361,7 @@ const practiceOfPath = (ctx: Ctx, relative: string): string | null => {
 };
 
 /** An anchored note's file in a practice's folder, as an earlier layout wrote it: not read, see `scanFolder`. */
-const isLegacyAnchored = (row: { entity: string; path: string }): boolean => row.entity === 'anchored-note' && row.path.startsWith('Pratiche/');
+export const isLegacyAnchored = (row: { entity: string; path: string }): boolean => row.entity === 'anchored-note' && row.path.startsWith('Pratiche/');
 
 function context(input: ReadbackInput, prefer: ReadonlySet<string>): Ctx {
   const planBy = new Map<string, { path: string; content: string }>();
@@ -483,7 +494,7 @@ function planUpdate(ctx: Ctx, entity: Entity, code: string, practice: string | n
     return {
       run: async () => {
         if (update) await updatePractice(userId, code, update);
-        if (renameTo !== undefined) await renamePractice(userId, code, renameTo);
+        if (renameTo !== undefined) await renamePractice(userId, code, renameTo, typeof ours.front.titolo === 'string' ? ours.front.titolo : '');
       },
     };
   }
@@ -502,12 +513,12 @@ function planUpdate(ctx: Ctx, entity: Entity, code: string, practice: string | n
   if (entity === 'note') {
     const parsed = noteTextSchema.safeParse(input.text);
     if (!parsed.success) return { invalid: reasonOf(parsed.error, keyOf) };
-    return { run: async () => updateNoteText(userId, practice as string, code, parsed.data) };
+    return { run: async () => updateNoteText(userId, practice as string, code, parsed.data, normBody(ours.body)) };
   }
   if (entity === 'anchored-note') {
     const parsed = anchoredTextSchema.safeParse(input.text);
     if (!parsed.success) return { invalid: reasonOf(parsed.error, keyOf) };
-    return { run: async () => updateAnchoredNoteText(userId, code, parsed.data) };
+    return { run: async () => updateAnchoredNoteText(userId, code, parsed.data, normBody(ours.body)) };
   }
   if (entity === 'task') return planTask(ctx, code, practice, ours, input, keyOf);
   return { run: null };
@@ -527,6 +538,25 @@ const taskPatchSchema = z
   })
   .partial()
   .strict();
+
+/** A task's fields as the folder says them (`ours`), by the service's names. */
+function taskOurs(ours: Doc): Record<string, unknown> {
+  const front = ours.front;
+  const parent = typeof front.padre === 'string' ? LINK.exec(front.padre.trim())?.[1] : undefined;
+  return {
+    title: front.titolo, description: normBody(ours.body), priority: front.priorita, plannedDate: front.pianificata, plannedTime: front.ora_pianificata,
+    dueDate: front.scadenza, dueTime: front.ora_scadenza, recurrence: front.ricorrenza, parentId: parent ?? null, completed: front.completata !== null && front.completata !== undefined && front.completata !== '',
+  };
+}
+
+/** The same fields of the task as the transaction reads it now. */
+function taskNow(task: Parameters<TaskExpectation>[0]): Record<string, unknown> {
+  const row = serializeTask(task);
+  return {
+    title: row.title, description: normBody(row.description ?? ''), priority: row.priority, plannedDate: row.planned_date, plannedTime: row.planned_time,
+    dueDate: row.due_date, dueTime: row.due_time, recurrence: row.recurrence, parentId: row.parent_id, completed: row.completed_at !== null,
+  };
+}
 
 function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, input: Record<string, unknown>, keyOf: Map<string, string>): Planned {
   const { userId } = ctx.input;
@@ -559,11 +589,20 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
   const data = parsed.data;
   const hasPatch = Object.keys(data).length > 0;
   if (!hasPatch && !complete && !reopen) return { run: null };
+  // A task has no version: what is about to change is checked, inside the service's own transaction, against what the scan read.
+  const read = taskOurs(ours);
+  const expectFields = (fields: readonly string[]): TaskExpectation => (task) => {
+    const now = taskNow(task);
+    if (fields.some((field) => !sameValue(now[field], read[field]))) throw new AppError(409, STALE_COPY, 'version_conflict');
+  };
+  const changing = [...Object.keys(data), ...(complete || reopen ? ['completed'] : [])];
   return {
     run: async () => {
-      if (reopen) await reopenTask(userId, id);
-      if (hasPatch) await updateTask(userId, id, { ...data, recurrence: data.recurrence as RecurrenceRule | null | undefined });
-      if (complete) await completeTask(userId, id);
+      // Each call is checked as the transaction reads the task; the first to change a field moves the rest off what was read, so the
+      // fields the later calls check are those they alone change.
+      if (reopen) await reopenTask(userId, id, undefined, expectFields(['completed']));
+      if (hasPatch) await updateTask(userId, id, { ...data, recurrence: data.recurrence as RecurrenceRule | null | undefined }, expectFields(changing.filter((field) => field !== 'completed' && field in data)));
+      if (complete) await completeTask(userId, id, undefined, undefined, false, expectFields(['completed']));
     },
   };
 }
@@ -592,7 +631,16 @@ function evaluateDiary(ctx: Ctx, outcome: Outcome, base: Doc, file: Doc, ours: D
   }
   if (outcome.conflicts.length > 0) return outcome;
 
-  const fresh = fileEntries.filter((entry) => entry.id === null);
+  // An entry with no id that the base already holds was created when that base was accepted (the writer has not yet put its id
+  // in the file): it is not new again. A multiset, so two entries that read alike are two.
+  const created = new Map<string, number>();
+  for (const entry of baseEntries) if (entry.id === null) created.set(entryKey(entry), (created.get(entryKey(entry)) ?? 0) + 1);
+  const fresh = fileEntries.filter((entry) => {
+    if (entry.id !== null) return false;
+    const left = created.get(entryKey(entry)) ?? 0;
+    if (left > 0) created.set(entryKey(entry), left - 1);
+    return left === 0;
+  });
   const parsed: Array<z.infer<typeof createDiarySchema>> = [];
   for (const entry of fresh) {
     const result = createDiarySchema.safeParse({ practice, text: entry.text, date: entry.date, kind: entry.kind, ...(entry.author === null ? {} : { author: entry.author }) });
@@ -675,7 +723,11 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   const ctx = context(input, prefer);
   const outcomes: Outcome[] = [];
   const onDisk = await walk(input.root);
-  const rowPaths = new Set(input.rows.map((row) => row.path));
+  // On macOS and Windows `E-0001.md` and `e-0001.md` are one file: a rename that changes only the case is no move, and no record
+  // is left stale, made twice or proposed for the trash.
+  const fold = foldPath;
+  const onDiskFolded = new Map([...onDisk].map(([relative, size]) => [fold(relative), size] as const));
+  const rowPaths = new Set(input.rows.map((row) => fold(row.path)));
   const present = new Map<string, string>();
 
   // 1. The files the app recorded, where it recorded them.
@@ -693,11 +745,11 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
     }
     // Documenti.md is the lawyer's own and never read, but a deleted one is told, and may be put back.
     if (row.entity === 'documents') {
-      if (!onDisk.has(row.path) && !(await exists(input.root, row.path))) missing.push(row);
+      if (!onDiskFolded.has(fold(row.path)) && !(await exists(input.root, row.path))) missing.push(row);
       continue;
     }
     if (!READ_ENTITIES.has(row.entity)) continue;
-    const size = onDisk.get(row.path);
+    const size = onDiskFolded.get(fold(row.path));
     if (size === undefined) {
       // Not in the walk: gone, or something the walk does not list (a link, a folder): only a gone file is «deleted».
       if (!(await exists(input.root, row.path))) missing.push(row);
@@ -733,7 +785,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   const claims = new Map<string, string[]>();
   const strangers: Array<{ relative: string; raw: string; practice: string; doc: Doc | null; error: string | null; claim: Claim | null; area: string }> = [];
   for (const [relative, size] of onDisk) {
-    if (rowPaths.has(relative)) continue;
+    if (rowPaths.has(fold(relative))) continue;
     const common = relative.startsWith(`${ANCHORED_DIR}/`);
     const practice = common ? '' : (folders.get(relative.split('/')[1] ?? '') ?? null);
     if (practice === null) continue;
@@ -774,13 +826,12 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
         else outcomes.push(blank(relative, claim.entity ?? 'file', claim.code, { text: raw, practice, invalid: area === 'Eventi' || area === 'altro' ? 'Il codice non corrisponde a nessuna scheda dell’app: una scheda nuova non porta un codice, lo assegna l’app (si crea dall’app o, per un evento, in «Eventi/» senza codice).' : 'L’identificativo non corrisponde a nessuna scheda dell’app.' }));
         continue;
       }
-      if (HELD_ENTITIES.has(row.entity)) {
-        // A held file that moved is still there: not a deletion, and not ours to follow.
-        moved.add(row.id);
-        continue;
-      }
+      // A file stands for it, so it is not «deleted», whatever else is decided about the file.
+      moved.add(row.id);
+      // A held file that moved is still there: not ours to follow.
+      if (HELD_ENTITIES.has(row.entity)) continue;
       const same = claims.get(row.id) ?? [];
-      const rowStill = present.has(row.path) || onDisk.has(row.path);
+      const rowStill = present.has(row.path) || onDiskFolded.has(fold(row.path));
       if (rowStill || same.length > 1) {
         outcomes.push(blank(relative, row.entity, row.code, { text: raw, practice, rowId: row.id, invalid: 'Un altro file ha già questo codice: un codice identifica un solo file. Va cambiato o tolto uno dei due.' }));
         continue;
