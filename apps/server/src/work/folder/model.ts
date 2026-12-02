@@ -95,8 +95,12 @@ export type NoteData = { id: string; title: string; text: string; aboutSourceId:
 /** A norm or a decision of the dossier. `text` is the stored text, byte for byte, or null when none is stored. */
 export type SourceData = { id: string; kind: 'norm' | 'decision'; citation: string; text: string | null };
 
-/** A note anchored on a passage: the passage and the note, the anchor itself stays in the database. */
-export type AnchoredNoteData = { id: string; sourceId: string | null; passage: string; text: string };
+/**
+ * A note anchored on a passage: the passage and the note, the anchor itself stays in the database. One annotation is one note
+ * however many practices hold its article (it has no dossier, only the article's key): each practice lists it, the folder
+ * writes it once. `citation` is the article's, as the practice that lists it cites it.
+ */
+export type AnchoredNoteData = { id: string; sourceId: string | null; citation: string; passage: string; text: string };
 
 export type HighlightData = { sourceId: string | null; text: string; color: string | null; note: string | null };
 

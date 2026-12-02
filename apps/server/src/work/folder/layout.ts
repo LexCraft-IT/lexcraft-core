@@ -41,6 +41,8 @@ export const APP_DIR = '_lexcraft';
 export const SCHEMA_DIR = `${APP_DIR}/schema`;
 export const SCADENZARIO = 'Scadenzario';
 export const PRACTICES_DIR = 'Pratiche';
+/** The anchored notes, one file each, beside `Pratiche/`: a note is the lawyer's, not one practice's (it has no dossier, only an article's key). */
+export const ANCHORED_DIR = 'Note ancorate';
 
 /** The marks around what the app writes inside a file a person also edits (the practice's file). */
 export const BLOCK_BEGIN = (name: string): string => `<!-- lexcraft:begin ${name} -->`;
@@ -65,6 +67,8 @@ const excerpt = (text: string, max = 200): string => {
 
 /** A note's file name in the `codes` style: no word of the lawyer's in it. */
 export const noteCodeName = (id: string): string => `N-${shortId(id, 8)}`;
+/** An anchored note's, in the same style. */
+export const anchoredCodeName = (id: string): string => `A-${shortId(id, 8)}`;
 
 /** The folder of a practice: its code and a short title, or its code alone. */
 export function practiceFolder(practice: Pick<PracticeData, 'code' | 'title'>, names: NameStyle, pins: Pins = {}): string {
@@ -190,10 +194,10 @@ function diaryBody(p: PracticeData): string {
 }
 
 /** The practice's folder: every file of it, and the folders to make. */
-function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, files: FolderFile[], dirs: string[]): void {
+function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, anchoredStems: ReadonlyMap<string, string>, files: FolderFile[], dirs: string[]): void {
   const base = `${PRACTICES_DIR}/${practiceFolder(p, names, pins)}`;
   const pinned = (entity: string, ids: readonly string[]): Map<string, string> => new Map(ids.flatMap((id) => (pins.stems?.has(`${entity}:${id}`) ? [[id, pins.stems.get(`${entity}:${id}`) as string] as [string, string]] : [])));
-  for (const sub of ['Eventi', 'Compiti', 'Note', 'Note ancorate', 'Fonti']) dirs.push(`${base}/${sub}`);
+  for (const sub of ['Eventi', 'Compiti', 'Note', 'Fonti']) dirs.push(`${base}/${sub}`);
   dirs.push(base);
 
   // Sources first: the anchored notes and the highlights link to their files.
@@ -221,11 +225,14 @@ function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, files: Fol
     const ref = sourceRef(h.sourceId);
     return `- ${ref ? `${ref}: ` : ''}«${excerpt(h.text)}»${h.color ? ` (${h.color})` : ''}${h.note ? ` — ${excerpt(h.note)}` : ''}`;
   });
+  // One link to each anchored note on the articles the practice holds: the note itself is one file for all of them.
+  const anchoredLines = p.anchoredNotes.flatMap((note) => (anchoredStems.has(note.id) ? [`- ${wikilink(anchoredStems.get(note.id) as string)} · «${excerpt(note.passage, 120)}»`] : []));
   const documentLines = p.documents.map((doc) => `- ${oneLine(doc.name)} · versione ${doc.version} · ${doc.addedOn}`);
   const practiceBody = [
     (p.notes ?? '').trim(),
     block('procedimenti', 'Procedimenti', proceedingLines),
     block('fonti', 'Fonti', sourceLines),
+    block('note-ancorate', 'Note ancorate (collegamenti)', anchoredLines),
     block('evidenziazioni', 'Evidenziazioni (in sola lettura)', highlightLines),
     block('documenti-nell-app', 'File della pratica nell’app (in sola lettura)', documentLines),
   ].filter((part) => part !== '').join('\n\n');
@@ -249,12 +256,36 @@ function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, files: Fol
     const front: FrontMatter = { id: note.id, pratica: link(p.code), riferita_a: sourceRef(note.aboutSourceId) };
     files.push({ path: `${base}/Note/${noteNames.get(note.id)}.md`, entity: 'note', code: note.id, content: renderDocument(front, note.text), owner: 'editable' });
   }
-  for (const note of p.anchoredNotes) files.push(anchoredNoteFile(base, p.code, note, sourceRef(note.sourceId)));
 }
 
-function anchoredNoteFile(base: string, practice: string, note: AnchoredNoteData, source: string | null): FolderFile {
-  const front: FrontMatter = { id: note.id, pratica: link(practice), fonte: source, passaggio: note.passage };
-  return { path: `${base}/Note ancorate/${safeName(note.id, 'nota')}.md`, entity: 'anchored-note', code: note.id, content: renderDocument(front, note.text), owner: 'editable' };
+/**
+ * The anchored notes of the whole folder: one file for each annotation, however many practices hold its article, with the
+ * practices that do as links. The name is «Nota su» and the article's citation (the code alone with `codes`), so it never shares a
+ * name with the article's own file in `Fonti/` (a wikilink names a file by its name alone), pinned once written, and unique in
+ * the folder. Returns the files and each note's file name, which the practices link to.
+ */
+function anchoredFiles(practices: readonly PracticeData[], names: NameStyle, pins: Pins): { files: FolderFile[]; stems: Map<string, string> } {
+  const first = new Map<string, AnchoredNoteData>();
+  const holders = new Map<string, string[]>();
+  for (const practice of practices) {
+    for (const note of practice.anchoredNotes) {
+      if (!first.has(note.id)) first.set(note.id, note);
+      holders.set(note.id, [...(holders.get(note.id) ?? []), practice.code]);
+    }
+  }
+  const notes = [...first.values()].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const pinned = new Map(notes.flatMap((note) => (pins.stems?.has(`anchored-note:${note.id}`) ? [[note.id, pins.stems.get(`anchored-note:${note.id}`) as string] as [string, string]] : [])));
+  const stems = uniqueNames(notes.map((note) => ({ key: note.id, base: names === 'codes' ? anchoredCodeName(note.id) : safeName(note.citation === '' ? 'Nota ancorata' : `Nota su ${note.citation}`, 'Nota ancorata') })), pinned);
+  const files = notes.map((note): FolderFile => {
+    const front: FrontMatter = {
+      id: note.id,
+      fonte: note.citation === '' ? null : note.citation,
+      passaggio: note.passage,
+      calcolato_pratiche: [...new Set(holders.get(note.id))].sort().map((code) => wikilink(code)),
+    };
+    return { path: `${ANCHORED_DIR}/${stems.get(note.id)}.md`, entity: 'anchored-note', code: note.id, content: renderDocument(front, note.text), owner: 'editable' };
+  });
+  return { files, stems };
 }
 
 // --- The views, the guides, the schemas --------------------------------------------------------------------------------
@@ -300,7 +331,10 @@ function appFiles(review: FolderReview | undefined): FolderFile[] {
  */
 export function layoutFolder(model: FolderModel, names: NameStyle = 'titles', pins: Pins = {}, review?: FolderReview): FolderPlan {
   const files: FolderFile[] = [...appFiles(review), ...views(model)];
-  const dirs: string[] = [APP_DIR, SCHEMA_DIR, SCADENZARIO, PRACTICES_DIR];
-  for (const practice of [...model.practices].sort((a, b) => (a.code < b.code ? -1 : 1))) practiceFiles(practice, names, pins, files, dirs);
+  const dirs: string[] = [APP_DIR, SCHEMA_DIR, SCADENZARIO, PRACTICES_DIR, ANCHORED_DIR];
+  const practices = [...model.practices].sort((a, b) => (a.code < b.code ? -1 : 1));
+  const anchored = anchoredFiles(practices, names, pins);
+  for (const practice of practices) practiceFiles(practice, names, pins, anchored.stems, files, dirs);
+  files.push(...anchored.files);
   return { files, dirs };
 }

@@ -137,10 +137,6 @@ announcement of `notifier.ts`) and every 60 seconds. Writes that do not go throu
 dossier's entries and notes, anchored notes and highlights, the MCP server) reach the folder within a minute; the online
 routes are not touched.
 
-**Open point to decide before PR 6: the same anchored note in several practices.** An `Annotation` has no dossier, only the
-article's key, so a user who holds the same article in two practices sees the note copied into both folders (as the highlight
-is). The read-back cannot tell which copy was edited, so a note edited in one copy would be applied to the other. Options:
-write the note in the first practice only; mark the copies and apply an edit to all; or give the read-back a per-practice
-copy. Not changed in PR 5.
+**Anchored notes in several practices: decided by the owner on 2 December: (b).**
 
-**TODO (owner's decision, PR 6 holds it):** PR 6 does not read back `Note ancorate/` at all. Those files are neither read, nor accepted as the app's base, nor proposed for the trash, so the writer keeps them as the person left them, and `tests/work/folderRead.test.ts` proves that an edit to the body, to `passaggio`, a rename or a deletion changes nothing in the database. Once the owner chooses between one copy, one owner practice, or a dossier link, the read-back of the note's body (spec §8.5: «editing the body changes the note», never its anchor) is added in one place: `evaluate` in `src/work/folder/readback.ts` (the `anchored-note` entity is in `HELD_ENTITIES`).
+**What (b) means in PR 6:** one file for each annotation in a common `Note ancorate/` folder beside `Pratiche/` (identity: the annotation id in the front matter; names pinned as the others, `A-<short id>` with `codes`), and one link to it from the file of every practice that holds the article. The per-practice copies PR 5 wrote are removed when untouched and kept, and listed, when edited. The body is read back through the annotation's own write; the anchor is never read back. No schema change.

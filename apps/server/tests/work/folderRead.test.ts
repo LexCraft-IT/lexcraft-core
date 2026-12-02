@@ -729,29 +729,139 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what 
     expect((await review(api)).deletions).toEqual([]);
   });
 
-  it('holds the anchored notes: an edit to the body, to the passage, or a deleted file changes nothing in the database', async () => {
-    const { api, root, running, note, snapshot } = await withTexts();
-    const file = tree(root).find((entry) => entry.includes('/Note ancorate/')) as string;
-    const before = await snapshot();
-    const original = read(root, file);
-    write(root, file, original.replace('Vedi la sentenza.', 'Riscritta da un agente.').replace(/^passaggio:.*$/m, 'passaggio: un altro passaggio'));
-    const edited = read(root, file);
-    await sync(running);
-    await sync(running);
-    expect(await snapshot()).toBe(before);
-    expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toMatchObject({ content: 'Vedi la sentenza.', textContext: 'prestazioni corrispettive', position: 30 });
-    // The file is the person's: neither read nor rewritten, and nothing is listed.
-    expect(read(root, file)).toBe(edited);
-    const listed = await review(api);
-    expect([listed.conflicts, listed.invalid, listed.deletions, listed.ignored]).toEqual([[], [], [], []]);
+  const anchoredFile = (root: string) => tree(root).find((entry) => entry.startsWith('Note ancorate/')) as string;
 
-    // Deleted or moved: no proposal either, and no copy is made.
-    fs.renameSync(abs(root, file), abs(root, `${path.posix.dirname(file)}/spostata.md`));
+  it('reads the body of an anchored note back through the annotation, and never its anchor', async () => {
+    const { api, root, running, note, snapshot } = await withTexts();
+    const file = anchoredFile(root);
+    expect(tree(root).filter((entry) => entry.includes('Note ancorate/'))).toEqual([file]);
+    const original = read(root, file);
+    expect(original).toContain('calcolato_pratiche:');
+
+    write(root, file, original.replace('Vedi la sentenza.', 'Riscritta da un agente.'));
+    await sync(running);
+    expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toMatchObject({ content: 'Riscritta da un agente.', textContext: 'prestazioni corrispettive', position: 30 });
+    expect(read(root, file)).toContain('Riscritta da un agente.');
+    expect((await review(api)).invalid).toEqual([]);
+    const after = await snapshot();
+    await sync(running);
+    expect(await snapshot()).toBe(after);
+
+    // The anchor is the app's: an edit to the passage, the article or the practices is ignored, reported and rewritten.
+    const before = await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } });
+    const text = read(root, file);
+    write(root, file, text.replace(/^passaggio:.*$/m, 'passaggio: un altro passaggio').replace(/^fonte:.*$/m, 'fonte: art. 1 c.c.').replace(/^(calcolato_pratiche:\n(?:  - .*\n)+)/m, 'calcolato_pratiche: []\n'));
+    await sync(running);
+    expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toEqual(before);
+    expect(read(root, file)).toBe(text);
+    const listed = await review(api);
+    expect(listed.ignored).toEqual([expect.objectContaining({ entity: 'anchored-note', code: note.id, keys: expect.arrayContaining(['passaggio', 'fonte', 'calcolato_pratiche']) })]);
+    expect(await prisma.highlight.count()).toBe(1);
+  });
+
+  it('settles a conflict on an anchored note field by field, and refuses an empty note and a new file', async () => {
+    const { api, root, running, note } = await withTexts();
+    const file = anchoredFile(root);
+    write(root, file, read(root, file).replace('Vedi la sentenza.', 'Dal file.'));
+    await prisma.annotation.update({ where: { id: note.id }, data: { content: 'Dall’app.' } });
+    await sync(running);
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Dall’app.');
+    const [conflict] = (await review(api)).conflicts;
+    expect(conflict).toMatchObject({ entity: 'anchored-note', code: note.id, path: file, fields: [{ field: 'testo', file: 'Dal file.', database: 'Dall’app.' }] });
+    expect(read(root, '_lexcraft/conflitti.md')).not.toContain('Dal file.');
+    expect((await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'file' })).status).toBe(200);
+    const row = await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } });
+    expect(row).toMatchObject({ content: 'Dal file.', textContext: 'prestazioni corrispettive', position: 30 });
+    expect(read(root, file)).toContain('Dal file.');
+
+    // Emptied: refused, the note is not erased. A file made by hand in the common folder: refused, an anchor is born in the app.
+    write(root, file, read(root, file).replace('Dal file.', ''));
+    write(root, 'Note ancorate/mia.md', '---\nid: inventata\n---\nUna nota.\n');
+    write(root, 'Note ancorate/senza-id.md', 'Una nota.\n');
+    await sync(running);
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Dal file.');
+    const invalid = new Map<string, string>((await review(api)).invalid.map((item: { path: string; reason: string }) => [item.path, item.reason]));
+    expect(invalid.get(file)).toContain('è vuoto');
+    expect(invalid.has('Note ancorate/mia.md')).toBe(true);
+    expect(invalid.has('Note ancorate/senza-id.md')).toBe(true);
+    expect(await prisma.annotation.count()).toBe(1);
+  });
+
+  it('follows an anchored note renamed or moved by its id; a deleted file is a proposal that can only be kept', async () => {
+    const { api, root, running, note, snapshot } = await withTexts();
+    const file = anchoredFile(root);
+    const before = await snapshot();
+    // Renamed: it keeps the name the person gave it (as a note does), and stays one file with one record.
+    fs.renameSync(abs(root, file), abs(root, 'Note ancorate/la mia nota.md'));
+    await sync(running);
+    expect(tree(root).filter((entry) => entry.includes('Note ancorate/'))).toEqual(['Note ancorate/la mia nota.md']);
+    const renamed = 'Note ancorate/la mia nota.md';
+    expect(await snapshot()).toBe(before);
+    expect(await prisma.workFolderFile.count({ where: { entity: 'anchored-note', code: note.id } })).toBe(1);
+
+    fs.rmSync(abs(root, renamed));
+    await sync(running);
     await sync(running);
     expect(await snapshot()).toBe(before);
-    expect((await review(api)).deletions).toEqual([]);
-    expect(tree(root).filter((entry) => entry.includes('/Note ancorate/'))).toEqual([`${path.posix.dirname(file)}/spostata.md`]);
+    const [item] = (await review(api)).deletions;
+    expect(item).toMatchObject({ entity: 'anchored-note', code: note.id, actions: ['keep'] });
+    expect(fs.existsSync(abs(root, renamed))).toBe(false);
+    // No trash holds an annotation: it is deleted from the app, where its anchor is.
+    expect((await api.post(`/folder/deletions/${item.id}/resolve`, { action: 'trash' })).status).toBe(409);
     expect(await prisma.annotation.count({ where: { id: note.id } })).toBe(1);
+    expect((await api.post(`/folder/deletions/${item.id}/resolve`, { action: 'keep' })).status).toBe(200);
+    expect(read(root, renamed)).toContain(`id: ${note.id}`);
+    expect(await snapshot()).toBe(before);
+  });
+
+  it('writes one file for a note whose article two practices hold, links to it from both, and applies an edit once', async () => {
+    const { api, root, running, note, norma } = await withTexts();
+    const second = await made(api, { name: 'Bianchi' });
+    await prisma.dossierItem.create({ data: { dossierId: second.practice.dossierId, itemType: 'norm', title: 'art. 1453 c.c.', content: { ...norma, article_text: ARTICLE } } });
+    await running.rewrite();
+    const files = tree(root).filter((entry) => entry.includes('Note ancorate/'));
+    expect(files).toHaveLength(1);
+    expect(read(root, files[0])).toMatch(/calcolato_pratiche:\n {2}- "\[\[P-001\]\]"\n {2}- "\[\[P-002\]\]"/);
+    const stem = path.posix.basename(files[0], '.md');
+    for (const practiceFile of ['Pratiche/P-001 Rossi/P-001.md', 'Pratiche/P-002 Bianchi/P-002.md']) expect(read(root, practiceFile)).toContain(`[[${stem}]]`);
+
+    write(root, files[0], read(root, files[0]).replace('Vedi la sentenza.', 'Una sola copia.'));
+    await sync(running);
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Una sola copia.');
+    expect(tree(root).filter((entry) => entry.includes('Note ancorate/'))).toEqual(files);
+  });
+
+  it('removes the per-practice copies an earlier layout wrote when nobody touched them, and keeps and lists one that was edited', async () => {
+    const { api, root, running, note } = await withTexts();
+    const folder = `${P}/Note ancorate`;
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const legacy = `---\nid: ${note.id}\npratica: "[[P-001]]"\nfonte: x\npassaggio: prestazioni corrispettive\n---\n\nVedi la sentenza.\n`;
+    const sha = (await import('node:crypto')).createHash;
+    const plant = async (name: string, text: string, recorded: string) => {
+      fs.mkdirSync(abs(root, folder), { recursive: true });
+      write(root, `${folder}/${name}`, text);
+      await prisma.workFolderFile.create({ data: { registerId: register.id, path: `${folder}/${name}`, entity: 'anchored-note', code: note.id, fingerprint: sha('sha256').update(recorded).digest('hex'), content: recorded, writtenAt: new Date() } });
+    };
+    await plant('vecchia.md', legacy, legacy);
+    const edited = `${legacy}Aggiunta a mano.\n`;
+    await plant('modificata.md', edited, legacy);
+    const body = await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } });
+    await sync(running);
+    await sync(running);
+
+    expect(fs.existsSync(abs(root, `${folder}/vecchia.md`))).toBe(false);
+    expect(read(root, `${folder}/modificata.md`)).toBe(edited);
+    expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toEqual(body);
+    const listed = await review(api);
+    expect(listed.invalid).toEqual([expect.objectContaining({ entity: 'anchored-note', path: `${folder}/modificata.md`, reason: expect.stringContaining('copia di una nota ancorata') })]);
+    expect(await prisma.workFolderFile.count({ where: { path: `${folder}/vecchia.md` } })).toBe(0);
+    // The common file is untouched by all this, and the edited copy is put away on request, kept.
+    expect(tree(root).filter((entry) => entry.startsWith('Note ancorate/'))).toHaveLength(1);
+    expect((await api.post(`/folder/invalid/${listed.invalid[0].id}/restore`, {})).status).toBe(200);
+    expect(fs.existsSync(abs(root, `${folder}/modificata.md`))).toBe(false);
+    expect(tree(root).filter((entry) => entry.startsWith('_lexcraft/versioni-sostituite/')).map((entry) => read(root, entry))).toContain(edited);
+    expect((await review(api)).invalid).toEqual([]);
+    expect(await prisma.workFolderFile.count({ where: { entity: 'anchored-note', code: note.id } })).toBe(1);
   });
 
   it('keeps every anchor drawable after the edits an agent can make: a source, a passage, a note, a renamed file, a deleted file', async () => {
@@ -764,7 +874,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what 
     const sourcePath = abs(root, sourceFile(root));
     fs.chmodSync(sourcePath, 0o644);
     fs.writeFileSync(sourcePath, ARTICLE.replace('Nei contratti', 'Nei  contratti'));
-    const noteFile = tree(root).find((entry) => entry.includes('/Note ancorate/')) as string;
+    const noteFile = anchoredFile(root);
     edit(root, noteFile, (text) => text.replace(/^passaggio:.*$/m, 'passaggio: altro'));
     fs.renameSync(abs(root, noteFile), abs(root, `${path.posix.dirname(noteFile)}/rinominata.md`));
     fs.rmSync(abs(root, tree(root).find((entry) => entry.endsWith('/Note/Appunto.md')) as string));
