@@ -88,6 +88,26 @@ jobs:
       - run: npm run build
       - run: npm run test
 
+  server-images:
+    # The server's two production images, built as the deployment host builds them (`./start.sh --prod`), so a change
+    # that breaks `docker build` fails here, not at a release. Then what each must and must not hold: the migrate image
+    # its Prisma CLI and schema engine; the runtime the server app, without the CLI and without the desktop app's native
+    # SQLite module.
+    name: Server images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --target migrate -t visualex-migrate apps/server
+      - run: docker build -t visualex-server apps/server
+      - run: docker run --rm visualex-migrate npx prisma --version
+      - name: The runtime loads the app, without the Prisma CLI or the native SQLite module
+        run: |
+          docker run --rm -e JWT_SECRET=ci -e DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/ci_test visualex-server \
+            node -e "const fs = require('fs'); require('./dist/app'); for (const m of ['better-sqlite3', 'prisma']) if (fs.existsSync('node_modules/' + m)) { console.error(m + ' is in the runtime image'); process.exit(1); } console.log('ok');"
+
   local:
     # The desktop app's local mode (G-612; spec §8 and §10.7): tests/local/ and the Work test files of
     # apps/server/tests/local/work-files.txt on an encrypted SQLite file, with no Postgres, on both platforms of the
