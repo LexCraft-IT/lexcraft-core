@@ -27,16 +27,16 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
   - \`Compiti/<id>.md\`: i compiti della pratica.
   - \`Diario.md\`: il diario, una voce per titolo.
   - \`Note/\`: le note libere, con qualsiasi nome.
-  - \`Note ancorate/<id>.md\`: una nota su un passaggio di una fonte.
   - \`Fonti/\`: i testi delle norme come l'app li ha salvati.
   - \`Documenti.md\`: i collegamenti ai documenti del cliente dove si trovano, mai copie.
+- \`Note ancorate/\`: le note su un passaggio di una fonte, un file ciascuna, uguale per tutte le pratiche che hanno quell'articolo (una nota ancorata appartiene all'articolo, non a una pratica). Il file mostra il passaggio, la fonte e le pratiche che la contengono; ogni pratica ha un collegamento alla nota nel blocco «Note ancorate» del suo file.
 - \`Scadenzario/\`: \`Settimana.md\`, \`Mese.md\`, \`Allarmi.md\`, \`Regole.md\`. Sono viste scritte dall'app, in sola lettura: per sapere cosa scade non serve girare ogni pratica.
 - \`_lexcraft/\`: i file dell'app.
 
 ## Cosa si potrà modificare (non ancora: vedi sopra)
 
 - I campi del front matter, **tranne** quelli che iniziano con \`calcolato_\`: sono calcolati dall'app, una modifica viene ignorata e riscritta.
-- Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Il corpo di \`Note ancorate/*.md\` per ora l'app non lo rilegge: una modifica lì non ha effetto.
+- Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Anche il corpo di \`Note ancorate/*.md\` è il testo di una nota e si può modificare.
 - Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`, con almeno \`procedimento\`, \`tipo\`, \`titolo\` e \`data\`. L'app assegna il codice successivo, rinomina il file e lo registra.
 - Se un file non è valido, o la stessa cosa è cambiata sia qui sia nell'app, l'app non lo applica e non lo tocca: lo elenca in \`_lexcraft/conflitti.md\` e lo si risolve nell'app. Un file cancellato non cancella nulla: l'app propone il cestino e attende conferma.
 - Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG · nota\` (oppure \`· esito\`) e il testo sotto. Una voce già scritta non si cambia né si toglie: sarebbe un conflitto, perché il diario è la storia della pratica.
@@ -44,7 +44,7 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
 ## Cosa non si tocca mai
 
 - \`Fonti/\`: i testi delle norme sono dati e il file è in sola lettura. Un testo modificato anche di una virgola sposterebbe ogni evidenziazione e ogni nota ancorata su quell'articolo, per ogni utente, senza modo di accorgersene.
-- La chiave \`passaggio\` di \`Note ancorate/\`: è il passaggio su cui la nota è ancorata, e l'àncora vive solo nell'app. Si modifica il testo della nota, mai il passaggio.
+- Le chiavi \`passaggio\`, \`fonte\` e \`calcolato_pratiche\` di \`Note ancorate/\`: sono il passaggio su cui la nota è ancorata, l'articolo e le pratiche che lo contengono; l'àncora vive solo nell'app. Si modifica il testo della nota, mai l'àncora: una modifica lì viene ignorata e il file riscritto. Una nota ancorata nuova non si crea da un file.
 - \`_lexcraft/\` e \`Scadenzario/\`.
 - I campi \`codice\` e \`id\`: sono l'identità del file, non il nome.
 - Le parti (\`calcolato_parti\`: cliente, controparte, avvocati, giudice…): si cambiano solo nell'app, dove ogni parte è un soggetto della rubrica.

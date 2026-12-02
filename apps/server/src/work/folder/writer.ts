@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkDb } from '../db';
-import { noteCodeName, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
+import { ANCHORED_DIR, anchoredCodeName, noteCodeName, PRACTICES_DIR, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
 import { carryObsidianKeys, sameDocument } from './merge';
 import { resolveInside } from './names';
 import { MAX_FILE_BYTES, readRegular } from './safeRead';
@@ -96,9 +96,11 @@ export function pinsFrom(records: readonly FolderRecord[], names: NameStyle): Pi
     if (record.entity === 'practice') {
       const folder = practiceFolderOf(record.path);
       if (folder !== null && (folder === record.code) === (names === 'codes')) folders.set(record.code, folder);
-    } else if (record.entity === 'note' || record.entity === 'source') {
+    } else if (record.entity === 'note' || record.entity === 'source' || (record.entity === 'anchored-note' && record.path.startsWith(`${ANCHORED_DIR}/`))) {
+      // An anchored note counts only where it lives now (the common folder), not in the per-practice copies of an earlier layout.
       const stem = stemOf(record.path);
-      const codeStyle = record.entity === 'note' && (stem === noteCodeName(record.code) || stem.startsWith(`${noteCodeName(record.code)} `));
+      const codeName = record.entity === 'note' ? noteCodeName(record.code) : anchoredCodeName(record.code);
+      const codeStyle = record.entity !== 'source' && (stem === codeName || stem.startsWith(`${codeName} `));
       if (record.entity === 'source' || codeStyle === (names === 'codes')) stems.set(`${record.entity}:${record.code}`, stem);
     }
   }
@@ -408,7 +410,16 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
     for (const row of rows) {
       if (planned.has(row.path)) continue;
       try {
-        ((await exists(resolveInside(root, row.path))) ? left : gone).push(row.id);
+        const target = resolveInside(root, row.path);
+        // An anchored note's copy in a practice's folder (the layout before the common folder): removed when nobody touched it,
+        // kept (stale) when it was edited; the read-back lists it, so the edit is not lost.
+        if (row.entity === 'anchored-note' && row.path.startsWith(`${PRACTICES_DIR}/`) && (await seen(target)).kind === 'file' && fingerprintOf(await readFile(target)) === row.fingerprint) {
+          await fs.rm(target, { force: true });
+          await pruneEmpty(path.dirname(target));
+          gone.push(row.id);
+          continue;
+        }
+        ((await exists(target)) ? left : gone).push(row.id);
       } catch {
         left.push(row.id);
       }

@@ -356,10 +356,16 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   file is applied, and only the app's version can be kept. **A deleted file deletes nothing**: it is a proposal (`deletions`), answered
   `trash` (the services' trash, 30 days) or `keep` (the file comes back); the diary and `Documenti.md` (never read, but a deletion is told) only `keep`. **New files**: an
   event in `Eventi/` without `codice` (needs `procedimento`, `tipo`, `titolo`, `data`; it takes the next code and its file is renamed),
-  a note in `Note/` (any name, front matter optional, an empty file waits); a new task or an unknown code is invalid. **Not read back:**
-  `Fonti/` (rule 23: restored by the writer), `Scadenzario/`, the guides, `_lexcraft/`, `Documenti.md`, and **`Note ancorate/`, held**:
-  the owner has not decided whose copy an edit of an anchored note is (the plan's open point), so those files are neither read, nor
-  accepted, nor proposed for the trash, and the writer keeps them as they are. Nothing is read through a link (`Pratiche/` or a folder
+  a note in `Note/` (any name, front matter optional, an empty file waits); a new task, a new anchored note or an unknown code is invalid.
+  **Anchored notes** (owner, 2 December, option b): an `Annotation` has no dossier, only an article's key, so a note is **one file
+  in the common `Note ancorate/` folder beside `Pratiche/`** (`layout.ts` `anchoredFiles`; identity `id`; named by the article's
+  citation, `A-<short id>` with `codes`, pinned like the other names), and the file of **each practice that holds the article links
+  to it** in its «Note ancorate» block. Its body is the note's text and is read back through `service/anchoredNotes.ts` (the
+  annotation route's own write: only `content`); `passaggio`, `fonte` and `calcolato_pratiche` are the app's and an edit is ignored
+  and reported; the anchor (`textContext`, `position`, the key) is never written from a file (rule 23, tested). A deleted file is a
+  proposal answered only `keep` (no trash holds annotations: a note is deleted from the app, where its anchor is). The per-practice
+  copies an earlier layout wrote are removed by the writer when untouched; an edited one stays, and is listed as invalid. **Not read
+  back:** `Fonti/` (rule 23: restored by the writer), `Scadenzario/`, the guides, `_lexcraft/`, `Documenti.md`. Nothing is read through a link (`Pratiche/` or a folder
   in a path that leads outside the root is not read). **Answers by id** (`router.ts`; no path anywhere): `GET /folder/review`,
   `POST /folder/conflicts/:id/resolve {keep: database|file}`, `POST /folder/invalid/:id/restore`, `POST /folder/deletions/:id/resolve
   {action: trash|keep}`; an id is a hash of the finding's kind, path and text, so it names nothing once the file changes (404), and each

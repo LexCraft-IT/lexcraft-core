@@ -34,7 +34,7 @@ const practice = (over: Partial<PracticeData> = {}): PracticeData => ({
   tasks: [{ id: 't-1', title: 'Preparare la comparsa', description: 'Da fare **presto**.', parentId: null, priority: 2, plannedDate: '2027-04-01', plannedTime: null, dueDate: '2027-04-09', dueTime: null, recurrence: null, completedOn: null, eventCode: 'E-0002', responsible: 'Avv. Bianchi' }],
   diary: [{ id: 'd1', date: '2027-01-05', author: 'Avv. Bianchi', text: 'Colloquio con il cliente.', kind: 'note' }],
   notesFree: [{ id: 'n-1', title: 'Appunto', text: 'Una nota libera.', aboutSourceId: 's-1' }],
-  anchoredNotes: [{ id: 'a-1', sourceId: 's-1', passage: 'Nei contratti con prestazioni corrispettive', text: 'Vedi Cass. 1/2020.' }],
+  anchoredNotes: [{ id: 'a-1', sourceId: 's-1', citation: 'art. 1453 c.c.', passage: 'Nei contratti con prestazioni corrispettive', text: 'Vedi Cass. 1/2020.' }],
   sources: [{ id: 's-1', kind: 'norm', citation: 'art. 1453 c.c.', text: ARTICLE }, { id: 's-2', kind: 'decision', citation: 'Cass. civ., sent. n. 1/2020', text: null }],
   highlights: [{ sourceId: 's-1', text: 'prestazioni corrispettive', color: 'yellow', note: null }],
   documents: [{ name: 'procura.pdf', version: 1, addedOn: '2027-01-02' }],
@@ -66,7 +66,7 @@ describe('the layout (spec §8.1)', () => {
       'Pratiche/P-001 Rossi c. Mondo S.r.l/Eventi/E-0001.md',
       'Pratiche/P-001 Rossi c. Mondo S.r.l/Eventi/E-0002.md',
       'Pratiche/P-001 Rossi c. Mondo S.r.l/Fonti/art. 1453 c.c.md',
-      'Pratiche/P-001 Rossi c. Mondo S.r.l/Note ancorate/a-1.md',
+      'Note ancorate/Nota su art. 1453 c.c.md',
       'Pratiche/P-001 Rossi c. Mondo S.r.l/Note/Appunto.md',
       'Pratiche/P-001 Rossi c. Mondo S.r.l/P-001-A.md',
       'Pratiche/P-001 Rossi c. Mondo S.r.l/P-001.md',
@@ -143,12 +143,31 @@ describe('the layout (spec §8.1)', () => {
     expect(body).toContain('«prestazioni corrispettive» (yellow)');
   });
 
-  it('writes an anchored note with the passage read-only in front matter and the note in the body', () => {
-    const note = at.get('Pratiche/P-001 Rossi c. Mondo S.r.l/Note ancorate/a-1.md')!;
+  it('writes an anchored note in the common folder, with the passage, the article and the practices read-only and the note in the body', () => {
+    const note = at.get('Note ancorate/Nota su art. 1453 c.c.md')!;
     const parsed = parseDocument(note.content);
-    expect(parsed.front).toMatchObject({ id: 'a-1', passaggio: 'Nei contratti con prestazioni corrispettive', fonte: '[[art. 1453 c.c]]' });
+    expect(parsed.front).toEqual({ id: 'a-1', fonte: 'art. 1453 c.c.', passaggio: 'Nei contratti con prestazioni corrispettive', calcolato_pratiche: ['[[P-001]]'] });
     expect(parsed.body).toBe('Vedi Cass. 1/2020.\n');
     expect(KEYS['anchored-note'].passaggio.description).toMatch(/^Read-only/);
+    expect(KEYS['anchored-note'].fonte.description).toMatch(/^Read-only/);
+    expect(KEYS['anchored-note'].calcolato_pratiche.description).toMatch(/^Computed/);
+    expect(dirs).toContain('Note ancorate');
+    expect(dirs.some((dir) => dir.endsWith('/Note ancorate'))).toBe(false);
+    // The practice links to it from its own file, in a block the app writes.
+    const practiceFile = at.get('Pratiche/P-001 Rossi c. Mondo S.r.l/P-001.md')!.content;
+    expect(practiceFile).toContain('<!-- lexcraft:begin note-ancorate -->');
+    expect(practiceFile).toContain('- [[Nota su art. 1453 c.c]] · «Nei contratti con prestazioni corrispettive»');
+  });
+
+  it('writes one file for a note whose article two practices hold, and links to it from both', () => {
+    const second = practice({ code: 'P-002', title: 'Altra pratica', proceedings: [], events: [], tasks: [], diary: [], notesFree: [], documents: [], nextEventCode: null, nextEventDate: null, anchoredNotes: [{ id: 'a-1', sourceId: 's-9', citation: 'art. 1453 cod. civ.', passage: 'Nei contratti con prestazioni corrispettive', text: 'Vedi Cass. 1/2020.' }] });
+    const { files } = layoutFolder({ ...model(), practices: [practice(), second] });
+    const anchored = files.filter((file) => file.entity === 'anchored-note');
+    expect(anchored.map((file) => file.path)).toEqual(['Note ancorate/Nota su art. 1453 c.c.md']);
+    expect(parseDocument(anchored[0].content).front.calcolato_pratiche).toEqual(['[[P-001]]', '[[P-002]]']);
+    for (const code of ['P-001', 'P-002']) expect(files.find((file) => file.entity === 'practice' && file.code === code)!.content).toContain('[[Nota su art. 1453 c.c]]');
+    // With the codes setting no word of the lawyer's is in its name.
+    expect(layoutFolder({ ...model(), practices: [practice(), second] }, 'codes').files.filter((file) => file.entity === 'anchored-note').map((file) => file.path)).toEqual(['Note ancorate/A-a1.md']);
   });
 
   it('writes a source as its stored text and nothing else, read-only', () => {
@@ -239,19 +258,20 @@ describe('names kept from an earlier run (pins)', () => {
   };
 
   it('keeps the entries of one day in the order they were written, not the order of their ids', () => {
-    const body = diaryOf([{ id: 'zzz', text: 'PRIMA' }, { id: 'aaa', text: 'SECONDA' }, { id: 'mmm', text: 'TERZA' }]);
+    const body = diaryOf([{ id: '', text: 'PRIMA' }, { id: 'aaa', text: 'SECONDA' }, { id: 'mmm', text: 'TERZA' }]);
     expect(body.indexOf('PRIMA')).toBeLessThan(body.indexOf('SECONDA'));
     expect(body.indexOf('SECONDA')).toBeLessThan(body.indexOf('TERZA'));
   });
 
   it('puts the folder, the files and every link that names them at the pinned names, from one table', () => {
-    const pins = { folders: new Map([['P-001', 'P-001 Titolo vecchio']]), stems: new Map([['note:n-1', 'Nome vecchio'], ['source:s-1', 'art. 1453 vecchio']]) };
+    const pins = { folders: new Map([['P-001', 'P-001 Titolo vecchio']]), stems: new Map([['note:n-1', 'Nome vecchio'], ['source:s-1', 'art. 1453 vecchio'], ['anchored-note:a-1', 'Mia nota ancorata']]) };
     const { files } = layoutFolder(model(), 'titles', pins);
     const paths = files.map((file) => file.path);
     expect(paths).toContain('Pratiche/P-001 Titolo vecchio/Note/Nome vecchio.md');
     expect(paths).toContain('Pratiche/P-001 Titolo vecchio/Fonti/art. 1453 vecchio.md');
     const anchored = files.find((file) => file.entity === 'anchored-note')!;
-    expect(parseDocument(anchored.content).front.fonte).toBe('[[art. 1453 vecchio]]');
+    expect(anchored.path).toBe('Note ancorate/Mia nota ancorata.md');
+    expect(files.find((file) => file.entity === 'practice')!.content).toContain('[[Mia nota ancorata]]');
     expect(parseDocument(files.find((file) => file.entity === 'note')!.content).front.riferita_a).toBe('[[art. 1453 vecchio]]');
     expect(files.find((file) => file.entity === 'practice')!.content).toContain('[[art. 1453 vecchio]]');
   });

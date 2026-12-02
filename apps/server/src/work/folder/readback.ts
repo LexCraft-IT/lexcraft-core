@@ -9,6 +9,7 @@ import { hasNoNul } from '../../lingo/noNul';
 import { workDb } from '../db';
 import { createDiaryEntry, createDiarySchema } from '../service/diary';
 import { createEvent, createEventSchema, trashEvent, updateEvent, updateEventSchema } from '../service/events';
+import { anchoredTextSchema, updateAnchoredNoteText } from '../service/anchoredNotes';
 import { createNote, noteTextSchema, trashNote, updateNoteText } from '../service/notes';
 import { renamePractice, trashPractice, updatePractice, updatePracticeSchema } from '../service/practices';
 import { trashProceeding, updateProceeding, updateProceedingSchema } from '../service/proceedings';
@@ -16,7 +17,7 @@ import { todayRome, withChangeSource } from '../service/common';
 import * as v from '../validation';
 import { isFlat, parseDocument } from './frontMatter';
 import { KEYS, OBSIDIAN_KEYS, type Kind } from './keys';
-import type { FolderPlan } from './layout';
+import { ANCHORED_DIR, type FolderPlan } from './layout';
 import { mergeDocs, normBody, parseDiary, practiceNotes, entryKey, type Doc, type Merged } from './merge';
 import type { FolderModel } from './model';
 import { resolveInside } from './names';
@@ -49,10 +50,10 @@ export const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_FILES = 20_000;
 const MAX_DEPTH = 8;
 
-type Entity = 'practice' | 'proceeding' | 'event' | 'task' | 'diary' | 'note';
-const READ_ENTITIES: ReadonlySet<string> = new Set<Entity>(['practice', 'proceeding', 'event', 'task', 'diary', 'note']);
+type Entity = 'practice' | 'proceeding' | 'event' | 'task' | 'diary' | 'note' | 'anchored-note';
+const READ_ENTITIES: ReadonlySet<string> = new Set<Entity>(['practice', 'proceeding', 'event', 'task', 'diary', 'note', 'anchored-note']);
 /** Recorded files the read-back knows and leaves alone: it must not take them for strangers. */
-const HELD_ENTITIES: ReadonlySet<string> = new Set(['anchored-note', 'documents']);
+const HELD_ENTITIES: ReadonlySet<string> = new Set(['documents']);
 
 type FieldDef = { field: string; required?: boolean; euros?: boolean };
 type Spec = { kind: Kind; identity: 'codice' | 'id' | null; fields: Record<string, FieldDef>; body: string | null };
@@ -95,6 +96,8 @@ const SPECS: Record<Entity, Spec> = {
     },
   },
   note: { kind: 'note', identity: 'id', body: 'text', fields: {} },
+  // Its body is the note's text; the anchor (`passaggio`, the article, the position) is the app's and never read back.
+  'anchored-note': { kind: 'anchored-note', identity: 'id', body: 'text', fields: {} },
   diary: { kind: 'diary', identity: null, body: null, fields: {} },
 };
 
@@ -293,6 +296,13 @@ async function walk(root: string): Promise<Map<string, number>> {
     return found;
   }
   await visit('Pratiche', 0);
+  // The anchored notes sit in one folder of their own, at the root.
+  try {
+    const [rootReal, anchoredReal] = await Promise.all([fs.realpath(root), fs.realpath(resolveInside(root, ANCHORED_DIR))]);
+    if (anchoredReal === rootReal || anchoredReal.startsWith(rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep)) await visit(ANCHORED_DIR, 1);
+  } catch {
+    // Not there yet.
+  }
   return found;
 }
 
@@ -334,7 +344,13 @@ type Ctx = {
   taskIds: Map<string, Set<string>>;
 };
 
-const practiceOfPath = (ctx: Ctx, relative: string): string | null => ctx.folderToPractice.get(relative.split('/')[1] ?? '') ?? null;
+const practiceOfPath = (ctx: Ctx, relative: string): string | null => {
+  const [top, folder] = relative.split('/');
+  return top === 'Pratiche' ? (ctx.folderToPractice.get(folder ?? '') ?? null) : null;
+};
+
+/** An anchored note's file in a practice's folder, as an earlier layout wrote it: not read, see `scanFolder`. */
+const isLegacyAnchored = (row: { entity: string; path: string }): boolean => row.entity === 'anchored-note' && row.path.startsWith('Pratiche/');
 
 function context(input: ReadbackInput, prefer: ReadonlySet<string>): Ctx {
   const planBy = new Map<string, { path: string; content: string }>();
@@ -345,7 +361,7 @@ function context(input: ReadbackInput, prefer: ReadonlySet<string>): Ctx {
     if (file.entity === 'practice') folderToPractice.set(file.path.split('/')[1], file.code);
   }
   const rowsByIdentity = new Map<string, WorkFolderFile>();
-  for (const row of input.rows) if (row.code && (READ_ENTITIES.has(row.entity) || HELD_ENTITIES.has(row.entity))) rowsByIdentity.set(`${row.entity}:${row.code}`, row);
+  for (const row of input.rows) if (row.code && (READ_ENTITIES.has(row.entity) || HELD_ENTITIES.has(row.entity)) && !isLegacyAnchored(row)) rowsByIdentity.set(`${row.entity}:${row.code}`, row);
   const versions = { practice: new Map<string, number>(), proceeding: new Map<string, number>(), event: new Map<string, number>() };
   const taskIds = new Map<string, Set<string>>();
   for (const practice of input.model.practices) {
@@ -482,10 +498,16 @@ function planUpdate(ctx: Ctx, entity: Entity, code: string, practice: string | n
     if (!parsed.success) return { invalid: reasonOf(parsed.error, keyOf) };
     return { run: async () => void (await updateEvent(userId, code, parsed.data)) };
   }
+  if ((entity === 'note' || entity === 'anchored-note') && input.text === null) return { invalid: 'Il testo della nota è vuoto: una nota non si svuota da un file.' };
   if (entity === 'note') {
     const parsed = noteTextSchema.safeParse(input.text);
     if (!parsed.success) return { invalid: reasonOf(parsed.error, keyOf) };
     return { run: async () => updateNoteText(userId, practice as string, code, parsed.data) };
+  }
+  if (entity === 'anchored-note') {
+    const parsed = anchoredTextSchema.safeParse(input.text);
+    if (!parsed.success) return { invalid: reasonOf(parsed.error, keyOf) };
+    return { run: async () => updateAnchoredNoteText(userId, code, parsed.data) };
   }
   if (entity === 'task') return planTask(ctx, code, practice, ours, input, keyOf);
   return { run: null };
@@ -660,6 +682,15 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   const missing: WorkFolderFile[] = [];
   for (const row of input.rows) {
     if (!row.code) continue;
+    if (isLegacyAnchored(row)) {
+      // A copy in a practice's folder, as an earlier layout wrote them: the writer removes it when nobody touched it. One that was
+      // edited is told, and never applied: which of the copies would be the note's text?
+      const raw = await readText(input.root, row.path);
+      if (raw !== null && fingerprintOf(raw) !== row.fingerprint) {
+        outcomes.push(blank(row.path, 'anchored-note', row.code, { rowId: row.id, text: raw, invalid: 'È una copia di una nota ancorata nella cartella di una pratica (le scriveva una versione precedente): ora la nota è una sola, in «Note ancorate/». Questa copia è stata modificata, non viene applicata né cancellata: si riporta la modifica nel file nuovo e poi si toglie questa.' }));
+      }
+      continue;
+    }
     // Documenti.md is the lawyer's own and never read, but a deleted one is told, and may be put back.
     if (row.entity === 'documents') {
       if (!onDisk.has(row.path) && !(await exists(input.root, row.path))) missing.push(row);
@@ -703,10 +734,11 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   const strangers: Array<{ relative: string; raw: string; practice: string; doc: Doc | null; error: string | null; claim: Claim | null; area: string }> = [];
   for (const [relative, size] of onDisk) {
     if (rowPaths.has(relative)) continue;
-    const practice = folders.get(relative.split('/')[1] ?? '') ?? null;
+    const common = relative.startsWith(`${ANCHORED_DIR}/`);
+    const practice = common ? '' : (folders.get(relative.split('/')[1] ?? '') ?? null);
     if (practice === null) continue;
-    const area = relative.split('/')[2] ?? '';
-    const where = area === 'Eventi' || area === 'Note' || area === 'Compiti' ? area : 'altro';
+    const area = common ? 'Ancorate' : (relative.split('/')[2] ?? '');
+    const where = area === 'Eventi' || area === 'Note' || area === 'Compiti' || area === 'Ancorate' ? area : 'altro';
     if (size > MAX_FILE_BYTES) {
       if (where !== 'altro') outcomes.push(blank(relative, 'file', null, { invalid: 'Il file è troppo grande per essere letto.', practice }));
       continue;
@@ -762,6 +794,8 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
     else if (area === 'Note') {
       const note = newNote(ctx, relative, raw, practice, doc);
       if (note) outcomes.push(note);
+    } else if (area === 'Ancorate') {
+      outcomes.push(blank(relative, 'anchored-note', null, { text: raw, invalid: 'Una nota ancorata nuova non si crea da un file: l’àncora, il punto del testo, nasce nell’app.' }));
     } else if (area === 'Compiti') outcomes.push(blank(relative, 'task', null, { text: raw, practice, invalid: 'Un compito nuovo si crea dall’app (o dall’evento che lo genera): da un file non si crea.' }));
   }
 
@@ -770,7 +804,8 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
     if (moved.has(row.id) || !ctx.planBy.has(`${row.entity}:${row.code}`)) continue;
     const planned = ctx.planBy.get(`${row.entity}:${row.code}`) as { path: string };
     const practice = practiceOfPath(ctx, planned.path);
-    const trashable = row.entity !== 'diary' && row.entity !== 'documents';
+    // An anchored note is deleted from the app, where its anchor is: from the folder it is only put back (no trash holds annotations).
+    const trashable = row.entity !== 'diary' && row.entity !== 'documents' && row.entity !== 'anchored-note';
     const outcome = blank(row.path, row.entity, row.code, { rowId: row.id, practice, deleted: { actions: trashable ? ['trash', 'keep'] : ['keep'] } });
     if (trashable) outcome.trash = trashFor(ctx, row.entity as Entity, row.code as string, practice);
     outcomes.push(outcome);

@@ -218,7 +218,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
         .map((item) => ({ id: item.id, title: item.title, text: item.content as string, aboutSourceId: item.aboutItemId && norms.has(item.aboutItemId) ? item.aboutItemId : null })),
       anchoredNotes: annotations
         .filter((note) => sourceByKey.has(note.normaKey))
-        .map((note) => ({ id: note.id, sourceId: sourceByKey.get(note.normaKey) as string, passage: note.textContext as string, text: note.content })),
+        .map((note) => ({ id: note.id, sourceId: sourceByKey.get(note.normaKey) as string, citation: sources.find((source) => source.id === sourceByKey.get(note.normaKey))?.citation ?? '', passage: note.textContext as string, text: note.content })),
       sources,
       highlights: marks
         .filter((mark) => sourceByKey.has(mark.normaKey))
