@@ -13,13 +13,16 @@ import { newLocalFile, openLocalFile } from './sqlite';
  */
 const checks = parseChecks(readFileSync(LOCAL_CHECKS, 'utf8'));
 const tables = [...new Set(checks.map((c) => c.table))];
+// The tables of the local fragment (Work in three levels) exist only in the local file: no Postgres twin to find.
+const localOnly = (table: string): boolean => table.startsWith('work_');
 
 describe('the local tables keep the CHECK constraints of Postgres', () => {
   it('every CHECK live on these tables after the Postgres migrations has a twin in checks.sql', async () => {
+    const online = tables.filter((table) => !localOnly(table));
     const live = await prisma.$queryRaw<{ name: string }[]>`
       SELECT con.conname::text AS name FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
-      WHERE con.contype = 'c' AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY(${tables})`;
-    expect(checks.map((c) => c.name).sort()).toEqual(live.map((r) => r.name).sort());
+      WHERE con.contype = 'c' AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY(${online})`;
+    expect(checks.filter((c) => !localOnly(c.table)).map((c) => c.name).sort()).toEqual(live.map((r) => r.name).sort());
   });
 });
 
@@ -30,6 +33,17 @@ const VALID: Record<string, Record<string, unknown>> = {
   dossier_items: { item_type: 'norm' },
   search_history: { act_type: 'codice civile', decision_key: null },
   assistant_note_versions: { highlight_id: 'h-1', dossier_item_id: null },
+  // The local-only tables: the columns a CHECK reads and that have no default get a valid value.
+  work_registers: { kind: 'main' },
+  work_practices: {},
+  work_proceedings: {},
+  work_events: { type: 'hearing', date: '2026-12-02' },
+  work_rules: { direction: 'forward', unit: 'days' },
+  work_holidays: { date: '2026-12-25' },
+  work_list_items: { list: 'courts' },
+  work_diary_entries: { date: '2026-12-02' },
+  work_changes: { source: 'app' },
+  work_task_templates: { event_type: 'hearing' },
 };
 // One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
 const BREAKS: Record<string, Record<string, unknown>> = {
@@ -48,6 +62,42 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   dossier_items_review_comment_check: { review_comment: 'x'.repeat(501) },
   search_history_one_kind: { act_type: null, decision_key: null },
   assistant_note_versions_target_check: { highlight_id: null, dossier_item_id: null },
+  work_registers_kind_check: { kind: 'trunk' },
+  work_registers_state_check: { state: 'deleted' },
+  work_registers_parent_not_self_check: { id: 'same', parent_id: 'same', kind: 'branch' },
+  work_registers_main_no_parent_check: { kind: 'main', parent_id: 'r-1' },
+  work_practices_status_check: { status: 'archived' },
+  work_practices_quote_status_check: { quote_status: 'paid' },
+  work_practices_quote_amount_check: { quote_amount_cents: -1 },
+  work_proceedings_status_check: { status: 'pending' },
+  work_proceedings_summer_suspension_check: { summer_suspension: 'maybe' },
+  work_proceedings_amounts_check: { costs_collected_cents: -1 },
+  work_events_type_check: { type: 'meeting' },
+  work_events_status_check: { status: 'lost' },
+  work_events_mode_check: { mode: 'hybrid' },
+  work_events_channel_check: { channel: 'fax' },
+  work_events_day_format_check: { date: '2026-02-30' },
+  work_events_time_format_check: { time: '24:00' },
+  work_events_date_xor_check: { date: null, origin_event_id: null },
+  work_events_origin_rule_check: { date: null, origin_event_id: 'e-1', rule_code: null },
+  work_events_not_own_origin_check: { id: 'same', date: null, origin_event_id: 'same', rule_code: 'R' },
+  work_events_override_check: { manual_override: '2026-12-03' },
+  work_events_time_with_date_check: { time: '10:00', date: null, origin_event_id: 'e-1', rule_code: 'R' },
+  work_events_notice_days_check: { notice_days: -1 },
+  work_events_amounts_check: { paid_amount_cents: -1 },
+  work_rules_direction_check: { direction: 'sideways' },
+  work_rules_unit_check: { unit: 'weeks' },
+  work_rules_holiday_policy_check: { holiday_policy: 'ignore' },
+  work_rules_origin_check: { origin: 'unknown' },
+  work_rules_quantity_check: { quantity: -1 },
+  work_holidays_day_format_check: { date: '2026-13-01' },
+  work_list_items_list_check: { list: 'colours' },
+  work_diary_entries_day_format_check: { date: '2026-02-30' },
+  work_diary_entries_kind_check: { kind: 'chat' },
+  work_changes_source_check: { source: 'dream' },
+  work_task_templates_one_target_check: { event_type: null, rule_code: null },
+  work_task_templates_event_type_check: { event_type: 'meeting' },
+  work_task_templates_days_before_check: { days_before: -1 },
 };
 
 /** Every NOT NULL column without a default gets a value of its declared type (foreign keys are off here). */
@@ -56,7 +106,7 @@ function baseRow(db: Database.Database, table: string): Record<string, unknown> 
   for (const col of db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }[]) {
     if (!(col.notnull || col.pk) || col.dflt_value !== null) continue;
     const type = col.type.toUpperCase();
-    row[col.name] = col.pk ? randomUUID()
+    row[col.name] = col.pk || col.name === 'code' ? randomUUID()
       : type === 'INTEGER' || type === 'BIGINT' ? 1
       : type === 'BOOLEAN' ? 0
       : type === 'REAL' || type === 'DECIMAL' ? 1.5
@@ -118,6 +168,23 @@ describe('the local file refuses a row that breaks a CHECK', () => {
     ['an assistant note on a note entry, from no client', 'dossier_items', { item_type: 'note', note_state: 'proposed', assistant_note: 'n', created_by_client_id: null }, 'dossier_items_assistant_note_check'],
     ['a search of both kinds', 'search_history', { act_type: 'codice civile', decision_key: 'cass-1' }, 'search_history_one_kind'],
     ['a version of both targets', 'assistant_note_versions', { highlight_id: 'h-1', dossier_item_id: 'item-1' }, 'assistant_note_versions_target_check'],
+    // The local-only tables (spec §2.4, §10 «Schema»): the date of an event is written by hand or computed, never both.
+    ['an event computed from another', 'work_events', { date: null, origin_event_id: 'e-1', rule_code: 'R' }, null],
+    ['an event with a hand date and an origin', 'work_events', { origin_event_id: 'e-1', rule_code: 'R' }, 'work_events_date_xor_check'],
+    ['an override on a computed event', 'work_events', { date: null, origin_event_id: 'e-1', rule_code: 'R', manual_override: '2026-12-03' }, null],
+    ['a rule without an origin', 'work_events', { rule_code: 'R' }, 'work_events_origin_rule_check'],
+    ['a hand date with the last minute of the day', 'work_events', { time: '23:59' }, null],
+    ['a time of 7:05 without its zero', 'work_events', { time: '7:05' }, 'work_events_time_format_check'],
+    ['a PEC receipt time of 12:60', 'work_events', { received_at_time: '12:60' }, 'work_events_time_format_check'],
+    ['a leap day', 'work_events', { date: '2028-02-29' }, null],
+    ['29 February of a common year', 'work_events', { date: '2027-02-29' }, 'work_events_day_format_check'],
+    ['a day with a time of day', 'work_events', { date: '2026-12-02T10:00' }, 'work_events_day_format_check'],
+    ['a computed day that is not a day', 'work_events', { computed_date: '2026-00-10' }, 'work_events_day_format_check'],
+    ['a branch with its parent', 'work_registers', { kind: 'branch', parent_id: 'r-1' }, null],
+    ['a rule of quantity 0', 'work_rules', { quantity: 0 }, null],
+    ['a summer suspension stated no', 'work_proceedings', { summer_suspension: 'no' }, null],
+    ['a template for a rule', 'work_task_templates', { event_type: null, rule_code: 'R' }, null],
+    ['a template for an event type and a rule', 'work_task_templates', { rule_code: 'R' }, 'work_task_templates_one_target_check'],
   ];
   it.each(EDGES)('%s', (_label, table, change, refusedBy) => {
     const row = { ...baseRow(db, table), ...VALID[table], ...change };

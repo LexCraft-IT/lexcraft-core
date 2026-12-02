@@ -4,6 +4,9 @@
 -- Postgres never stores in text: the length checks refuse a NUL outright. scripts/localSql.ts puts each inside
 -- its table's CREATE TABLE; tests/local/checks.test.ts fails when a Postgres CHECK on these tables has no twin.
 -- One "-- table: <name>" line per table, then one constraint per line.
+-- The last section, "local-only (work_)", has no Postgres twin: those tables exist only here (spec
+-- docs/superpowers/specs/2026-11-28-work-three-levels-design.md §3), so tests/local/checks.test.ts leaves them out
+-- of the twin comparison and the live-file test covers them.
 
 -- table: tasks
 CONSTRAINT "tasks_priority_check" CHECK ("priority" >= 1 AND "priority" <= 4)
@@ -29,3 +32,62 @@ CONSTRAINT "search_history_one_kind" CHECK (("act_type" IS NULL) <> ("decision_k
 
 -- table: assistant_note_versions
 CONSTRAINT "assistant_note_versions_target_check" CHECK (("highlight_id" IS NULL) <> ("dossier_item_id" IS NULL))
+
+-- local-only (work_): Work in three levels. A civil day is YYYY-MM-DD and must be a real day (`date()` gives back the
+-- same text), a time is HH:MM from 00:00 to 23:59, the fixed state lists are text (spec §2, §10 «Schema»).
+
+-- table: work_registers
+CONSTRAINT "work_registers_kind_check" CHECK ("kind" IN ('main', 'branch', 'excel'))
+CONSTRAINT "work_registers_state_check" CHECK ("state" IN ('active', 'merged', 'archived'))
+CONSTRAINT "work_registers_parent_not_self_check" CHECK ("parent_id" IS NULL OR "parent_id" <> "id")
+CONSTRAINT "work_registers_main_no_parent_check" CHECK ("kind" <> 'main' OR "parent_id" IS NULL)
+
+-- table: work_practices
+CONSTRAINT "work_practices_status_check" CHECK ("status" IN ('active', 'in_decision', 'waiting', 'suspended', 'closed'))
+CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed'))
+CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0)
+
+-- table: work_proceedings
+CONSTRAINT "work_proceedings_status_check" CHECK ("status" IN ('open', 'closed'))
+CONSTRAINT "work_proceedings_summer_suspension_check" CHECK ("summer_suspension" IS NULL OR "summer_suspension" IN ('yes', 'no'))
+CONSTRAINT "work_proceedings_amounts_check" CHECK (("value_cents" IS NULL OR "value_cents" >= 0) AND ("costs_awarded_cents" IS NULL OR "costs_awarded_cents" >= 0) AND ("costs_collected_cents" IS NULL OR "costs_collected_cents" >= 0))
+
+-- table: work_events
+CONSTRAINT "work_events_type_check" CHECK ("type" IN ('hearing', 'deadline', 'check'))
+CONSTRAINT "work_events_status_check" CHECK ("status" IN ('to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due'))
+CONSTRAINT "work_events_mode_check" CHECK ("mode" IS NULL OR "mode" IN ('in_person', 'written', 'remote'))
+CONSTRAINT "work_events_channel_check" CHECK ("channel" IS NULL OR "channel" IN ('telematic', 'pec'))
+CONSTRAINT "work_events_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")) AND ("computed_date" IS NULL OR ("computed_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("computed_date") IS "computed_date")) AND ("manual_override" IS NULL OR ("manual_override" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("manual_override") IS "manual_override")) AND ("done_date" IS NULL OR ("done_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("done_date") IS "done_date")) AND ("recheck_on" IS NULL OR ("recheck_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("recheck_on") IS "recheck_on")) AND ("receipts_archived_on" IS NULL OR ("receipts_archived_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("receipts_archived_on") IS "receipts_archived_on")))
+CONSTRAINT "work_events_time_format_check" CHECK (("time" IS NULL OR "time" GLOB '[01][0-9]:[0-5][0-9]' OR "time" GLOB '2[0-3]:[0-5][0-9]') AND ("received_at_time" IS NULL OR "received_at_time" GLOB '[01][0-9]:[0-5][0-9]' OR "received_at_time" GLOB '2[0-3]:[0-5][0-9]'))
+CONSTRAINT "work_events_date_xor_check" CHECK (("date" IS NOT NULL) <> ("origin_event_id" IS NOT NULL))
+CONSTRAINT "work_events_origin_rule_check" CHECK (("origin_event_id" IS NULL) = ("rule_code" IS NULL))
+CONSTRAINT "work_events_not_own_origin_check" CHECK ("origin_event_id" IS NULL OR "origin_event_id" <> "id")
+CONSTRAINT "work_events_override_check" CHECK ("manual_override" IS NULL OR "origin_event_id" IS NOT NULL)
+CONSTRAINT "work_events_time_with_date_check" CHECK ("time" IS NULL OR "date" IS NOT NULL)
+CONSTRAINT "work_events_notice_days_check" CHECK ("notice_days" IS NULL OR "notice_days" >= 0)
+CONSTRAINT "work_events_amounts_check" CHECK (("expected_amount_cents" IS NULL OR "expected_amount_cents" >= 0) AND ("paid_amount_cents" IS NULL OR "paid_amount_cents" >= 0))
+
+-- table: work_rules
+CONSTRAINT "work_rules_direction_check" CHECK ("direction" IN ('forward', 'backward'))
+CONSTRAINT "work_rules_unit_check" CHECK ("unit" IN ('days', 'months', 'years'))
+CONSTRAINT "work_rules_holiday_policy_check" CHECK ("holiday_policy" IN ('extend', 'anticipate'))
+CONSTRAINT "work_rules_origin_check" CHECK ("origin" IN ('lexcraft', 'example', 'firm', 'imported'))
+CONSTRAINT "work_rules_quantity_check" CHECK ("quantity" >= 0)
+
+-- table: work_holidays
+CONSTRAINT "work_holidays_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")))
+
+-- table: work_list_items
+CONSTRAINT "work_list_items_list_check" CHECK ("list" IN ('persons', 'courts', 'proceeding_types', 'rites', 'client_roles', 'hearing_modes'))
+
+-- table: work_diary_entries
+CONSTRAINT "work_diary_entries_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")))
+CONSTRAINT "work_diary_entries_kind_check" CHECK ("kind" IN ('note', 'outcome', 'rule_validation', 'reconciliation'))
+
+-- table: work_changes
+CONSTRAINT "work_changes_source_check" CHECK ("source" IN ('app', 'workbook', 'import', 'merge', 'mcp', 'folder'))
+
+-- table: work_task_templates
+CONSTRAINT "work_task_templates_one_target_check" CHECK (("event_type" IS NULL) <> ("rule_code" IS NULL))
+CONSTRAINT "work_task_templates_event_type_check" CHECK ("event_type" IS NULL OR "event_type" IN ('hearing', 'deadline', 'check'))
+CONSTRAINT "work_task_templates_days_before_check" CHECK ("days_before" >= 0)
