@@ -103,7 +103,7 @@ describe('the data classes of Work (spec §11.1)', () => {
   it('names the models it holds to a class: the fragment\'s, and the server\'s that a mirror could carry', () => {
     expect(fragmentModels).toEqual([
       'WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem',
-      'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState',
+      'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState', 'WorkFolderFile',
     ]);
     for (const name of SERVER_MODELS) expect(server).toMatch(new RegExp(`^model ${name} \\{`, 'm'));
   });

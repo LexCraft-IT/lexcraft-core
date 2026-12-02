@@ -14,6 +14,8 @@ import { SQL_DIR, localPaths, type LocalDatabase } from './client';
  */
 const M1_INIT = path.join(__dirname, 'm1-init.sql');
 const MIGRATION = shippedMigrations(SQL_DIR).find((name) => name.endsWith('_work_three_levels')) ?? 'no work_three_levels migration';
+/** The migration after it: the folder's base (PR 5 of Work in three levels), local only. */
+const FOLDER_MIGRATION = shippedMigrations(SQL_DIR).find((name) => name.endsWith('_work_folder_files')) ?? 'no work_folder_files migration';
 const NOW = '2026-12-02T09:00:00.000+00:00';
 
 let cleanups: Array<() => void> = [];
@@ -61,9 +63,9 @@ const columns = (db: Database.Database, table: string) => db.prepare(`SELECT nam
 const tableNames = (db: Database.Database) => (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_lexcraft\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string }[]).map((r) => r.name);
 
 describe('the first local migration, on a file the first release made', () => {
-  it('ships exactly this one, and it creates only work_ tables, their indexes and tasks.work_event_id', () => {
-    expect(shippedMigrations(SQL_DIR)).toEqual([expect.stringMatching(/^\d{14}_work_three_levels$/)]);
-    expect(shippedMigrations(SQL_DIR)).toEqual([MIGRATION]);
+  it('ships this one and the folder\'s after it, and this one creates only work_ tables, their indexes and tasks.work_event_id', () => {
+    expect(shippedMigrations(SQL_DIR)).toEqual([expect.stringMatching(/^\d{14}_work_three_levels$/), expect.stringMatching(/^\d{14}_work_folder_files$/)]);
+    expect(shippedMigrations(SQL_DIR)).toEqual([MIGRATION, FOLDER_MIGRATION]);
     const sql = readFileSync(path.join(SQL_DIR, 'migrations', MIGRATION, 'migration.sql'), 'utf8');
     const created = [...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((m) => m[1]);
     expect(created.filter((t) => !t.startsWith('work_'))).toEqual(['new_tasks']);
@@ -112,7 +114,8 @@ describe('the first local migration, on a file the first release made', () => {
     cleanups.push(() => migrated.remove());
     migrateLocal(migrated);
     cpSync(path.join(SQL_DIR, 'migrations', MIGRATION), path.join(sqlDir, 'migrations', MIGRATION), { recursive: true });
-    expect(migrateLocal(migrated).applied).toEqual([MIGRATION]);
+    cpSync(path.join(SQL_DIR, 'migrations', FOLDER_MIGRATION), path.join(sqlDir, 'migrations', FOLDER_MIGRATION), { recursive: true });
+    expect(migrateLocal(migrated).applied).toEqual([MIGRATION, FOLDER_MIGRATION]);
     const fresh = localPaths();
     cleanups.push(() => fresh.remove());
     migrateLocal(fresh);
@@ -120,7 +123,7 @@ describe('the first local migration, on a file the first release made', () => {
     const a = open(migrated);
     const b = open(fresh);
     expect(tableNames(a)).toEqual(tableNames(b));
-    expect(tableNames(a).filter((t) => t.startsWith('work_'))).toHaveLength(11);
+    expect(tableNames(a).filter((t) => t.startsWith('work_'))).toHaveLength(12);
     for (const table of tableNames(b)) {
       expect({ table, columns: columns(a, table) }).toEqual({ table, columns: columns(b, table) });
       const keys = (db: Database.Database) => db.prepare(`SELECT "table", "from", "to", on_update, on_delete FROM pragma_foreign_key_list('${table}') ORDER BY "from", "table"`).all();
@@ -132,7 +135,7 @@ describe('the first local migration, on a file the first release made', () => {
     const checkNames = (db: Database.Database) => (db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table'`).all() as { sql: string | null }[])
       .flatMap((row) => [...(row.sql ?? '').matchAll(/CONSTRAINT "(\w+_(?:check|one_kind))" CHECK/g)].map((m) => m[1])).sort();
     expect(checkNames(a)).toEqual(checkNames(b));
-    expect(readdirSync(path.join(SQL_DIR, 'migrations'))).toEqual([MIGRATION]);
+    expect(readdirSync(path.join(SQL_DIR, 'migrations'))).toEqual([MIGRATION, FOLDER_MIGRATION]);
     a.close();
     b.close();
   });
