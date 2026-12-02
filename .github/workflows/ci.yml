@@ -34,7 +34,7 @@ jobs:
   server:
     name: Server tests
     runs-on: ubuntu-latest
-    # The setup runs `prisma migrate reset` and empties every table: it needs
+    # The setup creates and drops a database of the run's own beside this one and empties its tables: it needs
     # a real Postgres and a database whose name contains "test".
     services:
       postgres:
@@ -87,6 +87,64 @@ jobs:
       - run: npx prisma generate
       - run: npm run build
       - run: npm run test
+
+  server-images:
+    # The server's two production images, built as the deployment host builds them (`./start.sh --prod`), so a change
+    # that breaks `docker build` fails here, not at a release. Then what each must and must not hold: the migrate image
+    # its Prisma CLI and schema engine; the runtime the server app, without the CLI and without the desktop app's native
+    # SQLite module.
+    name: Server images
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: docker build --target migrate -t visualex-migrate apps/server
+      - run: docker build -t visualex-server apps/server
+      - run: docker run --rm visualex-migrate npx prisma --version
+      - name: The runtime loads the app, without the Prisma CLI or the native SQLite module
+        run: |
+          docker run --rm -e JWT_SECRET=ci -e DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/ci_test visualex-server \
+            node -e "const fs = require('fs'); require('./dist/app'); for (const m of ['better-sqlite3', 'prisma']) if (fs.existsSync('node_modules/' + m)) { console.error(m + ' is in the runtime image'); process.exit(1); } console.log('ok');"
+
+  local:
+    # The desktop app's local mode (G-612; spec §8 and §10.7): tests/local/ and the Work test files of
+    # apps/server/tests/local/work-files.txt on an encrypted SQLite file, with no Postgres, on both platforms of the
+    # first version. Not a required check: the owners decide that once it has run green for a while.
+    name: Local mode (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/server
+    steps:
+      # Windows runners check files out with CRLF, and the local schema's files are compared byte for byte.
+      - run: git config --global core.autocrlf false
+        working-directory: .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/server/package-lock.json
+      - run: npm ci
+      - run: npx prisma generate
+      - run: npm run local:generate
+      - run: npm run build
+      - run: npm run test:local
+      # The local server as the app's shell will start it: one bundle, the local SQL and the driver's native addon,
+      # then the trial's flow against it (the port's checks, Work, the trash, a restart, one process per folder).
+      - run: npm run build:local
+      - run: npm run local:flow
 
   merlt:
     name: MERL-T tests

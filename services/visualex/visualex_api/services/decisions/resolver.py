@@ -304,8 +304,9 @@ class Resolver:
         return results
 
     async def _admin_text(self, decision: Decision, result: ga.Result) -> Decision:
-        """The chosen measure with its text, kept 30 days (a day when its text could not be read)."""
-        key = f"ga:v1:{decision.identita.key()}"
+        """The chosen measure with its text, kept 30 days (a day when its text could not be read).
+        `v2`: the text read from the page the portal renders, no longer from the court's XML (G-650)."""
+        key = f"ga:v2:{decision.identita.key()}"
         cached = await self.found.get(key) or await self.pending.get(key)
         if cached is not None:
             return Decision.from_dict(cached)

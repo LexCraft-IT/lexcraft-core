@@ -1,0 +1,13 @@
+{
+  // Type-checks src/work/ against the client generated from the local schema (npm run local:generate), which
+  // tsconfig.json cannot do: the online build runs without it. tests/local/workTypes.test.ts runs this in both jobs.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "declaration": false,
+    "declarationMap": false,
+    "sourceMap": false
+  },
+  "include": ["src/work/**/*"],
+  "exclude": ["node_modules", "dist"]
+}

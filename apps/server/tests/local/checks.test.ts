@@ -1,0 +1,194 @@
+import { describe, it, expect, afterAll } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import type Database from 'better-sqlite3';
+import { LOCAL_CHECKS } from '../../scripts/local-schema';
+import { parseChecks } from '../../scripts/localSql';
+import { prisma } from '../helpers';
+import { newLocalFile, openLocalFile } from './sqlite';
+
+/**
+ * The CHECK constraints of the tables the local mode writes (spec §2): every one Postgres enforces on those
+ * tables has a twin in prisma/local/checks.sql, by name, and the local file refuses a row that breaks it.
+ */
+const checks = parseChecks(readFileSync(LOCAL_CHECKS, 'utf8'));
+const tables = [...new Set(checks.map((c) => c.table))];
+// The tables of the local fragment (Work in three levels) exist only in the local file: no Postgres twin to find.
+const localOnly = (table: string): boolean => table.startsWith('work_');
+
+describe('the local tables keep the CHECK constraints of Postgres', () => {
+  it('every CHECK live on these tables after the Postgres migrations has a twin in checks.sql', async () => {
+    const online = tables.filter((table) => !localOnly(table));
+    const live = await prisma.$queryRaw<{ name: string }[]>`
+      SELECT con.conname::text AS name FROM pg_constraint con JOIN pg_class c ON c.oid = con.conrelid
+      WHERE con.contype = 'c' AND c.relnamespace = 'public'::regnamespace AND c.relname = ANY(${online})`;
+    expect(checks.filter((c) => !localOnly(c.table)).map((c) => c.name).sort()).toEqual(live.map((r) => r.name).sort());
+  });
+});
+
+// A row that satisfies every constraint of its table, then one change per constraint that breaks it alone.
+const VALID: Record<string, Record<string, unknown>> = {
+  tasks: {},
+  highlights: { kind: 'mark', color: 'yellow' },
+  dossier_items: { item_type: 'norm' },
+  search_history: { act_type: 'codice civile', decision_key: null },
+  assistant_note_versions: { highlight_id: 'h-1', dossier_item_id: null },
+  // The local-only tables: the columns a CHECK reads and that have no default get a valid value.
+  work_registers: { kind: 'main' },
+  work_practices: {},
+  work_proceedings: {},
+  work_events: { type: 'hearing', date: '2026-12-02' },
+  work_rules: { direction: 'forward', unit: 'days' },
+  work_holidays: { date: '2026-12-25' },
+  work_list_items: { list: 'courts' },
+  work_diary_entries: { date: '2026-12-02' },
+  work_changes: { source: 'app' },
+  work_task_templates: { event_type: 'hearing' },
+};
+// One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
+const BREAKS: Record<string, Record<string, unknown>> = {
+  tasks_priority_check: { priority: 5 },
+  tasks_planned_time_check: { planned_time: '10:00', planned_date: null },
+  tasks_due_time_check: { due_time: '10:00', due_date: null },
+  tasks_duration_minutes_check: { duration_minutes: 0 },
+  tasks_recurrence_day_check: { recurrence_day: 32 },
+  tasks_parent_not_self_check: { id: 'same', parent_id: 'same' },
+  highlights_assistant_mark_check: { created_by_client_id: 'client-1', dossier_item_id: null },
+  highlights_assistant_note_check: { assistant_note: 'nota', created_by_client_id: null },
+  highlights_gloss_colour_check: { kind: 'mark', color: null },
+  highlights_gloss_note_check: { kind: 'gloss', color: null, created_by_client_id: null },
+  highlights_review_comment_check: { review_comment: 'x'.repeat(501) },
+  dossier_items_assistant_note_check: { note_state: 'proposed', assistant_note: null },
+  dossier_items_review_comment_check: { review_comment: 'x'.repeat(501) },
+  search_history_one_kind: { act_type: null, decision_key: null },
+  assistant_note_versions_target_check: { highlight_id: null, dossier_item_id: null },
+  work_registers_kind_check: { kind: 'trunk' },
+  work_registers_state_check: { state: 'deleted' },
+  work_registers_parent_not_self_check: { id: 'same', parent_id: 'same', kind: 'branch' },
+  work_registers_main_no_parent_check: { kind: 'main', parent_id: 'r-1' },
+  work_practices_status_check: { status: 'archived' },
+  work_practices_quote_status_check: { quote_status: 'paid' },
+  work_practices_quote_amount_check: { quote_amount_cents: -1 },
+  work_proceedings_status_check: { status: 'pending' },
+  work_proceedings_summer_suspension_check: { summer_suspension: 'maybe' },
+  work_proceedings_amounts_check: { costs_collected_cents: -1 },
+  work_events_type_check: { type: 'meeting' },
+  work_events_status_check: { status: 'lost' },
+  work_events_mode_check: { mode: 'hybrid' },
+  work_events_channel_check: { channel: 'fax' },
+  work_events_day_format_check: { date: '2026-02-30' },
+  work_events_time_format_check: { time: '24:00' },
+  work_events_date_xor_check: { date: null, origin_event_id: null },
+  work_events_origin_rule_check: { date: null, origin_event_id: 'e-1', rule_code: null },
+  work_events_not_own_origin_check: { id: 'same', date: null, origin_event_id: 'same', rule_code: 'R' },
+  work_events_override_check: { manual_override: '2026-12-03' },
+  work_events_time_with_date_check: { time: '10:00', date: null, origin_event_id: 'e-1', rule_code: 'R' },
+  work_events_notice_days_check: { notice_days: -1 },
+  work_events_amounts_check: { paid_amount_cents: -1 },
+  work_rules_direction_check: { direction: 'sideways' },
+  work_rules_unit_check: { unit: 'weeks' },
+  work_rules_holiday_policy_check: { holiday_policy: 'ignore' },
+  work_rules_origin_check: { origin: 'unknown' },
+  work_rules_quantity_check: { quantity: -1 },
+  work_holidays_day_format_check: { date: '2026-13-01' },
+  work_list_items_list_check: { list: 'colours' },
+  work_diary_entries_day_format_check: { date: '2026-02-30' },
+  work_diary_entries_kind_check: { kind: 'chat' },
+  work_changes_source_check: { source: 'dream' },
+  work_task_templates_one_target_check: { event_type: null, rule_code: null },
+  work_task_templates_event_type_check: { event_type: 'meeting' },
+  work_task_templates_days_before_check: { days_before: -1 },
+};
+
+/** Every NOT NULL column without a default gets a value of its declared type (foreign keys are off here). */
+function baseRow(db: Database.Database, table: string): Record<string, unknown> {
+  const row: Record<string, unknown> = {};
+  for (const col of db.prepare(`PRAGMA table_info("${table}")`).all() as { name: string; type: string; notnull: number; dflt_value: unknown; pk: number }[]) {
+    if (!(col.notnull || col.pk) || col.dflt_value !== null) continue;
+    const type = col.type.toUpperCase();
+    row[col.name] = col.pk || col.name === 'code' ? randomUUID()
+      : type === 'INTEGER' || type === 'BIGINT' ? 1
+      : type === 'BOOLEAN' ? 0
+      : type === 'REAL' || type === 'DECIMAL' ? 1.5
+      : type === 'DATETIME' ? new Date().toISOString().replace('Z', '+00:00')
+      : type === 'JSONB' ? '{}'
+      : type === 'BLOB' ? Buffer.from([0])
+      : 'x';
+  }
+  return row;
+}
+
+function insert(db: Database.Database, table: string, row: Record<string, unknown>): void {
+  const cols = Object.keys(row);
+  db.prepare(`INSERT INTO "${table}" (${cols.map((c) => `"${c}"`).join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+    .run(...cols.map((c) => row[c]));
+}
+
+describe('the local file refuses a row that breaks a CHECK', () => {
+  const local = newLocalFile();
+  const db = openLocalFile(local);
+  afterAll(() => {
+    db.close();
+    local.remove();
+  });
+
+  it('covers every constraint of checks.sql here', () => {
+    expect(Object.keys(BREAKS).sort()).toEqual(checks.map((c) => c.name).sort());
+  });
+
+  it.each(tables)('accepts a valid row in %s', (table) => {
+    expect(() => insert(db, table, { ...baseRow(db, table), ...VALID[table] })).not.toThrow();
+  });
+
+  it.each(checks.map((c) => [c.name, c.table]))('refuses a row that breaks %s', (name, table) => {
+    const row = { ...baseRow(db, table), ...VALID[table], ...BREAKS[name] };
+    expect(() => insert(db, table, row)).toThrow(new RegExp(`CHECK constraint failed: ${name}`));
+  });
+
+  // The edges of each rule, both sides, so a twin that drops half a condition fails here too.
+  const EDGES: Array<[string, string, Record<string, unknown>, string | null]> = [
+    ['priority 0', 'tasks', { priority: 0 }, 'tasks_priority_check'],
+    ['priority 1', 'tasks', { priority: 1 }, null],
+    ['priority 4', 'tasks', { priority: 4 }, null],
+    ['recurrence day 0', 'tasks', { recurrence_day: 0 }, 'tasks_recurrence_day_check'],
+    ['recurrence day 1', 'tasks', { recurrence_day: 1 }, null],
+    ['recurrence day 31', 'tasks', { recurrence_day: 31 }, null],
+    ['duration 1', 'tasks', { duration_minutes: 1 }, null],
+    ['a planned time with its date', 'tasks', { planned_time: '10:00', planned_date: '2026-11-26T00:00:00.000+00:00' }, null],
+    ['a review comment of 500 characters', 'highlights', { review_comment: 'x'.repeat(500) }, null],
+    ['a review comment with a NUL', 'highlights', { review_comment: 'a\u0000b' }, 'highlights_review_comment_check'],
+    ['an assistant mark without its text', 'highlights', { created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: null, assistant_start_offset: 3 }, 'highlights_assistant_mark_check'],
+    ['an assistant mark without its offset', 'highlights', { created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: 'passo', assistant_start_offset: null }, 'highlights_assistant_mark_check'],
+    ['a whole assistant mark', 'highlights', { created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: 'passo', assistant_start_offset: 3 }, null],
+    ['an assistant note without its state', 'highlights', { created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: 'passo', assistant_start_offset: 3, assistant_note: 'nota', note_state: null }, 'highlights_assistant_note_check'],
+    ['a gloss with a blank note', 'highlights', { kind: 'gloss', color: null, created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: 'passo', assistant_start_offset: 3, note_state: 'proposed', assistant_note: 'n', note: '   ' }, 'highlights_gloss_note_check'],
+    ['a whole gloss', 'highlights', { kind: 'gloss', color: null, created_by_client_id: 'client-1', dossier_item_id: 'item-1', assistant_text: 'passo', assistant_start_offset: 3, note_state: 'proposed', assistant_note: 'n', note: 'glossa' }, null],
+    ['an assistant note on a norm entry', 'dossier_items', { item_type: 'norm', note_state: 'proposed', assistant_note: 'n', created_by_client_id: 'client-1' }, 'dossier_items_assistant_note_check'],
+    ['an assistant note on a note entry, from a client', 'dossier_items', { item_type: 'note', note_state: 'proposed', assistant_note: 'n', created_by_client_id: 'client-1' }, null],
+    ['an assistant note on a note entry, from no client', 'dossier_items', { item_type: 'note', note_state: 'proposed', assistant_note: 'n', created_by_client_id: null }, 'dossier_items_assistant_note_check'],
+    ['a search of both kinds', 'search_history', { act_type: 'codice civile', decision_key: 'cass-1' }, 'search_history_one_kind'],
+    ['a version of both targets', 'assistant_note_versions', { highlight_id: 'h-1', dossier_item_id: 'item-1' }, 'assistant_note_versions_target_check'],
+    // The local-only tables (spec §2.4, §10 «Schema»): the date of an event is written by hand or computed, never both.
+    ['an event computed from another', 'work_events', { date: null, origin_event_id: 'e-1', rule_code: 'R' }, null],
+    ['an event with a hand date and an origin', 'work_events', { origin_event_id: 'e-1', rule_code: 'R' }, 'work_events_date_xor_check'],
+    ['an override on a computed event', 'work_events', { date: null, origin_event_id: 'e-1', rule_code: 'R', manual_override: '2026-12-03' }, null],
+    ['a rule without an origin', 'work_events', { rule_code: 'R' }, 'work_events_origin_rule_check'],
+    ['a hand date with the last minute of the day', 'work_events', { time: '23:59' }, null],
+    ['a time of 7:05 without its zero', 'work_events', { time: '7:05' }, 'work_events_time_format_check'],
+    ['a PEC receipt time of 12:60', 'work_events', { received_at_time: '12:60' }, 'work_events_time_format_check'],
+    ['a leap day', 'work_events', { date: '2028-02-29' }, null],
+    ['29 February of a common year', 'work_events', { date: '2027-02-29' }, 'work_events_day_format_check'],
+    ['a day with a time of day', 'work_events', { date: '2026-12-02T10:00' }, 'work_events_day_format_check'],
+    ['a computed day that is not a day', 'work_events', { computed_date: '2026-00-10' }, 'work_events_day_format_check'],
+    ['a branch with its parent', 'work_registers', { kind: 'branch', parent_id: 'r-1' }, null],
+    ['a rule of quantity 0', 'work_rules', { quantity: 0 }, null],
+    ['a summer suspension stated no', 'work_proceedings', { summer_suspension: 'no' }, null],
+    ['a template for a rule', 'work_task_templates', { event_type: null, rule_code: 'R' }, null],
+    ['a template for an event type and a rule', 'work_task_templates', { rule_code: 'R' }, 'work_task_templates_one_target_check'],
+  ];
+  it.each(EDGES)('%s', (_label, table, change, refusedBy) => {
+    const row = { ...baseRow(db, table), ...VALID[table], ...change };
+    if (refusedBy) expect(() => insert(db, table, row)).toThrow(new RegExp(`CHECK constraint failed: ${refusedBy}`));
+    else expect(() => insert(db, table, row)).not.toThrow();
+  });
+});

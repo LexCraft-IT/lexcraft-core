@@ -1,11 +1,17 @@
 // VisuaLex Platform Database Schema
+// Prisma 7 (G-612): the client is generated into src/generated/prisma, compiled with the rest of src/,
+// and reaches Postgres through @prisma/adapter-pg (src/lib/prisma.ts). The URL is in prisma.config.ts.
+// Imports without an extension, so tsc's CommonJS build, tsx and vitest all resolve them.
 generator client {
-  provider = "prisma-client-js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  moduleFormat        = "cjs"
+  runtime             = "nodejs"
+  importFileExtension = ""
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 // ============================================
@@ -442,19 +448,21 @@ enum AnnotationType {
 }
 
 model Annotation {
-  id             String         @id @default(uuid())
-  normaKey       String         @map("norma_key")
-  content        String
-  annotationType AnnotationType @default(note) @map("annotation_type")
-  textContext    String?        @map("text_context") // Surrounding text for context
-  position       Int? // Position in article
-  bookmarkId     String?        @map("bookmark_id")
-  userId         String         @map("user_id")
-  createdAt      DateTime       @default(now()) @map("created_at")
-  updatedAt      DateTime       @updatedAt @map("updated_at")
+  id             String         @id @default(uuid()) /// class: non-personal; mirror: yes
+  normaKey       String         @map("norma_key") /// class: non-personal; mirror: yes
+  content        String /// class: pseudonymisable; mirror: pseudonymise
+  annotationType AnnotationType @default(note) @map("annotation_type") /// class: non-personal; mirror: yes
+  // Surrounding text for context
+  textContext    String?        @map("text_context") /// class: non-personal; mirror: yes
+  // Position in article
+  position       Int? /// class: non-personal; mirror: yes
+  bookmarkId     String?        @map("bookmark_id") /// class: non-personal; mirror: yes
+  userId         String         @map("user_id") /// class: non-personal; mirror: yes
+  createdAt      DateTime       @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt      DateTime       @updatedAt @map("updated_at") /// class: personal; mirror: confirm
 
-  sourceSuggestionId String?                @map("source_suggestion_id")
-  originalAuthorId   String?                @map("original_author_id")
+  sourceSuggestionId String?                @map("source_suggestion_id") /// class: non-personal; mirror: yes
+  originalAuthorId   String?                @map("original_author_id") /// class: non-personal; mirror: yes
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -473,44 +481,46 @@ model Annotation {
 // ============================================
 
 model Highlight {
-  id          String   @id @default(uuid())
-  normaKey    String   @map("norma_key")
-  text        String // Highlighted text
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  normaKey    String   @map("norma_key") /// class: non-personal; mirror: yes
+  // Highlighted text
+  text        String /// class: non-personal; mirror: yes
   // yellow, green, red, blue; null only for a gloss (a CHECK in the migration)
-  color       String?  @default("yellow")
-  startOffset Int      @map("start_offset")
-  endOffset   Int      @map("end_offset")
-  note        String? // Optional note
-  bookmarkId  String?  @map("bookmark_id")
-  userId      String   @map("user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
+  color       String?  @default("yellow") /// class: non-personal; mirror: yes
+  startOffset Int      @map("start_offset") /// class: non-personal; mirror: yes
+  endOffset   Int      @map("end_offset") /// class: non-personal; mirror: yes
+  // Optional note
+  note        String? /// class: pseudonymisable; mirror: pseudonymise
+  bookmarkId  String?  @map("bookmark_id") /// class: non-personal; mirror: yes
+  userId      String   @map("user_id") /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
 
-  sourceSuggestionId String?                @map("source_suggestion_id")
-  originalAuthorId   String?                @map("original_author_id")
+  sourceSuggestionId String?                @map("source_suggestion_id") /// class: non-personal; mirror: yes
+  originalAuthorId   String?                @map("original_author_id") /// class: non-personal; mirror: yes
 
   // An assistant's mark (D7b: spec 2026-10-23 §8, as its first cut revised it): the connection that
   // proposed it, set only by provenanceFromRequest, and the dossier entry it was proposed on (no foreign key,
   // as about_item_id: the trash recreates entries with their ids). A row with a client is the assistant's: it
   // shows only on that entry, never in GET /highlights. The CHECKs are in the migration.
-  createdByClientId    String?             @map("created_by_client_id")
-  createdByClientName  String?             @map("created_by_client_name")
-  dossierItemId        String?             @map("dossier_item_id")
+  createdByClientId    String?             @map("created_by_client_id") /// class: non-personal; mirror: yes
+  createdByClientName  String?             @map("created_by_client_name") /// class: non-personal; mirror: yes
+  dossierItemId        String?             @map("dossier_item_id") /// class: non-personal; mirror: yes
   // Where the model put it, never changed; the user's last move of the boundaries (a plain id, no foreign key).
-  assistantText        String?             @map("assistant_text")
-  assistantStartOffset Int?                @map("assistant_start_offset")
-  rangeEditedAt        DateTime?           @map("range_edited_at")
-  rangeEditedBy        String?             @map("range_edited_by")
+  assistantText        String?             @map("assistant_text") /// class: non-personal; mirror: yes
+  assistantStartOffset Int?                @map("assistant_start_offset") /// class: non-personal; mirror: yes
+  rangeEditedAt        DateTime?           @map("range_edited_at") /// class: personal; mirror: confirm
+  rangeEditedBy        String?             @map("range_edited_by") /// class: non-personal; mirror: yes
   // The assistant's note: the model's original, never changed (`note` is the one shown), its state, the
   // review comment (kept after the state changes, for the second cut), the user's last edit.
-  assistantNote        String?             @map("assistant_note")
-  noteState            AssistantNoteState? @map("note_state")
-  noteStateChangedAt   DateTime?           @map("note_state_changed_at")
-  reviewComment        String?             @map("review_comment")
-  noteEditedAt         DateTime?           @map("note_edited_at")
-  noteEditedBy         String?             @map("note_edited_by")
+  assistantNote        String?             @map("assistant_note") /// class: pseudonymisable; mirror: pseudonymise
+  noteState            AssistantNoteState? @map("note_state") /// class: non-personal; mirror: yes
+  noteStateChangedAt   DateTime?           @map("note_state_changed_at") /// class: personal; mirror: confirm
+  reviewComment        String?             @map("review_comment") /// class: pseudonymisable; mirror: pseudonymise
+  noteEditedAt         DateTime?           @map("note_edited_at") /// class: personal; mirror: confirm
+  noteEditedBy         String?             @map("note_edited_by") /// class: non-personal; mirror: yes
   // D8: a `gloss` is an assistant's note on a passage with no colour (a coloured mark is the user's gesture);
   // every other row is a `mark`. A gloss always has a state and a note that is not empty (CHECKs in the migration).
-  kind                 HighlightKind       @default(mark)
+  kind                 HighlightKind       @default(mark) /// class: non-personal; mirror: yes
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -550,28 +560,28 @@ enum DossierKind {
 }
 
 model Dossier {
-  id          String      @id @default(uuid())
-  name        String
-  description String?
-  color       String?
-  tags        String[]    @default([])
-  kind        DossierKind @default(lavoro)
+  id          String      @id @default(uuid()) /// class: non-personal; mirror: yes
+  name        String /// class: pseudonymisable; mirror: pseudonymise
+  description String? /// class: pseudonymisable; mirror: pseudonymise
+  color       String? /// class: non-personal; mirror: yes
+  tags        String[]    @default([]) /// class: pseudonymisable; mirror: pseudonymise
+  kind        DossierKind @default(lavoro) /// class: non-personal; mirror: yes
   // Set when the admin withdraws the dossier's copy in the Forum: the dossier cannot be published
   // again (not even after its owner deletes that copy) until the admin allows it (question 190).
-  forumBlockedAt DateTime? @map("forum_blocked_at")
-  userId      String   @map("user_id")
-  createdAt   DateTime @default(now()) @map("created_at")
-  updatedAt   DateTime @updatedAt @map("updated_at")
+  forumBlockedAt DateTime? @map("forum_blocked_at") /// class: personal; mirror: confirm
+  userId      String   @map("user_id") /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
 
-  isPinned    Boolean  @default(false) @map("is_pinned")
+  isPinned    Boolean  @default(false) @map("is_pinned") /// class: non-personal; mirror: yes
 
   // Which connected application created this row (MCP); null = the user.
   // Set by the server from the delegation, never from a body.
-  createdByClientId   String? @map("created_by_client_id")
-  createdByClientName String? @map("created_by_client_name")
+  createdByClientId   String? @map("created_by_client_id") /// class: non-personal; mirror: yes
+  createdByClientName String? @map("created_by_client_name") /// class: non-personal; mirror: yes
 
-  sourceSuggestionId String?                @map("source_suggestion_id")
-  originalAuthorId   String?                @map("original_author_id")
+  sourceSuggestionId String?                @map("source_suggestion_id") /// class: non-personal; mirror: yes
+  originalAuthorId   String?                @map("original_author_id") /// class: non-personal; mirror: yes
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -579,7 +589,7 @@ model Dossier {
   snapshots        DossierSnapshot[]
   // The planner's tasks filed under this dossier (the dossier is the project, answer 1).
   tasks            Task[]
-  // The acts drafted on this dossier (Atti, draft for Alfred): SetNull when the dossier goes.
+  // The acts drafted on this dossier (Atti): SetNull when the dossier goes.
   atti             Atto[]
   // Its copy in the Forum, if published: seen by its owner only, never in the public content.
   publishedCopy    SharedEnvironment?     @relation("SharedEnvironmentSourceDossier")
@@ -623,32 +633,33 @@ model DossierSnapshot {
 }
 
 model DossierItem {
-  id        String            @id @default(uuid())
-  dossierId String            @map("dossier_id")
-  itemType  DossierItemType   @map("item_type")
-  title     String
-  content   Json? // Flexible content (norm data, note text, etc.)
-  position  Int               @default(0)
-  status    DossierItemStatus @default(unread)
-  createdAt DateTime          @default(now()) @map("created_at")
+  id        String            @id @default(uuid()) /// class: non-personal; mirror: yes
+  dossierId String            @map("dossier_id") /// class: non-personal; mirror: yes
+  itemType  DossierItemType   @map("item_type") /// class: non-personal; mirror: yes
+  title     String /// class: pseudonymisable; mirror: pseudonymise
+  // Flexible content (norm data, note text, etc.)
+  content   Json? /// class: pseudonymisable; mirror: pseudonymise
+  position  Int               @default(0) /// class: non-personal; mirror: yes
+  status    DossierItemStatus @default(unread) /// class: non-personal; mirror: yes
+  createdAt DateTime          @default(now()) @map("created_at") /// class: personal; mirror: confirm
 
   // Which connected application created this row (MCP); null = the user.
   // Set by the server from the delegation, never from a body.
-  createdByClientId   String? @map("created_by_client_id")
-  createdByClientName String? @map("created_by_client_name")
+  createdByClientId   String? @map("created_by_client_id") /// class: non-personal; mirror: yes
+  createdByClientName String? @map("created_by_client_name") /// class: non-personal; mirror: yes
   // A note about another entry of the same dossier (an article), as a whole:
   // never a passage of its text (root rule 23). No foreign key: the entry may
   // be in the trash, and the note must survive it and reattach on restore.
-  aboutItemId String? @map("about_item_id")
+  aboutItemId String? @map("about_item_id") /// class: non-personal; mirror: yes
   // A note entry written by an assistant has a state (D7b), as an assistant's note on a passage: the model's
   // original text (never changed; `content` is the one shown), the state, the review comment, the user's last
   // edit (a plain id). Null on every other entry. The CHECKs are in the migration.
-  assistantNote       String?             @map("assistant_note")
-  noteState           AssistantNoteState? @map("note_state")
-  noteStateChangedAt  DateTime?           @map("note_state_changed_at")
-  reviewComment       String?             @map("review_comment")
-  noteEditedAt        DateTime?           @map("note_edited_at")
-  noteEditedBy        String?             @map("note_edited_by")
+  assistantNote       String?             @map("assistant_note") /// class: pseudonymisable; mirror: pseudonymise
+  noteState           AssistantNoteState? @map("note_state") /// class: non-personal; mirror: yes
+  noteStateChangedAt  DateTime?           @map("note_state_changed_at") /// class: personal; mirror: confirm
+  reviewComment       String?             @map("review_comment") /// class: pseudonymisable; mirror: pseudonymise
+  noteEditedAt        DateTime?           @map("note_edited_at") /// class: personal; mirror: confirm
+  noteEditedBy        String?             @map("note_edited_by") /// class: non-personal; mirror: yes
 
   // Relationships
   dossier Dossier @relation(fields: [dossierId], references: [id], onDelete: Cascade)
@@ -2285,41 +2296,41 @@ enum TaskRecurrenceFrom {
 // moves or repeats. The ranges and pairings are CHECKs in the migration
 // `20261025100001_planner_tasks`, not in this model.
 model Task {
-  id            String  @id @default(uuid())
-  userId        String  @map("user_id")
+  id            String  @id @default(uuid()) /// class: non-personal; mirror: yes
+  userId        String  @map("user_id") /// class: non-personal; mirror: yes
   // The dossier the task is filed under; none = the user's inbox. Goes to the trash with the dossier.
-  dossierId     String? @map("dossier_id")
+  dossierId     String? @map("dossier_id") /// class: non-personal; mirror: yes
   // An entry of that dossier the task is about; null again when the entry goes.
-  dossierItemId String? @map("dossier_item_id")
+  dossierItemId String? @map("dossier_item_id") /// class: non-personal; mirror: yes
   // A subtask's parent: the schema takes any depth, the web shows one level. Same dossier as the parent.
-  parentId      String? @map("parent_id")
-  position      Int     @default(0)
-  title         String
-  description   String?
+  parentId      String? @map("parent_id") /// class: non-personal; mirror: yes
+  position      Int     @default(0) /// class: non-personal; mirror: yes
+  title         String /// class: pseudonymisable; mirror: pseudonymise
+  description   String? /// class: pseudonymisable; mirror: pseudonymise
   // 1 the most urgent, 4 the default.
-  priority      Int      @default(4)
-  labels        String[] @default([])
+  priority      Int      @default(4) /// class: non-personal; mirror: yes
+  labels        String[] @default([]) /// class: pseudonymisable; mirror: pseudonymise
 
-  plannedDate DateTime? @map("planned_date") @db.Date
-  plannedTime DateTime? @map("planned_time") @db.Time(0)
-  dueDate     DateTime? @map("due_date") @db.Date
-  dueTime     DateTime? @map("due_time") @db.Time(0)
+  plannedDate DateTime? @map("planned_date") @db.Date /// class: personal; mirror: confirm
+  plannedTime DateTime? @map("planned_time") @db.Time(0) /// class: personal; mirror: confirm
+  dueDate     DateTime? @map("due_date") @db.Date /// class: personal; mirror: confirm
+  dueTime     DateTime? @map("due_time") @db.Time(0) /// class: personal; mirror: confirm
 
   // An RRULE (RFC 5545) of the closed subset in `tasks/recurrence.ts`; the server computes the next date.
-  recurrence      String?
-  recurrenceFrom  TaskRecurrenceFrom @default(pianificata) @map("recurrence_from")
+  recurrence      String? /// class: non-personal; mirror: yes
+  recurrenceFrom  TaskRecurrenceFrom @default(pianificata) @map("recurrence_from") /// class: non-personal; mirror: yes
   // The day of the month a monthly or yearly repetition keeps (the planned date's when the rule or
   // the date was set), so a month without it shortens that occurrence only.
-  recurrenceDay   Int?               @map("recurrence_day") @db.SmallInt
-  durationMinutes Int?               @map("duration_minutes")
-  assigneeId      String?            @map("assignee_id")
-  origin          TaskOrigin         @default(lavoro)
+  recurrenceDay   Int?               @map("recurrence_day") @db.SmallInt /// class: non-personal; mirror: yes
+  durationMinutes Int?               @map("duration_minutes") /// class: non-personal; mirror: yes
+  assigneeId      String?            @map("assignee_id") /// class: non-personal; mirror: yes
+  origin          TaskOrigin         @default(lavoro) /// class: non-personal; mirror: yes
 
-  completedAt DateTime? @map("completed_at")
+  completedAt DateTime? @map("completed_at") /// class: personal; mirror: confirm
   // In the trash since then; swept after 30 days.
-  deletedAt   DateTime? @map("deleted_at")
-  createdAt   DateTime  @default(now()) @map("created_at")
-  updatedAt   DateTime  @updatedAt @map("updated_at")
+  deletedAt   DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+  createdAt   DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
 
   user        User         @relation("TaskOwner", fields: [userId], references: [id], onDelete: Cascade)
   dossier     Dossier?     @relation(fields: [dossierId], references: [id], onDelete: Cascade)
@@ -2338,7 +2349,7 @@ model Task {
   @@map("tasks")
 }
 
-// ─── Atti (DRAFT for Alfred and Guglielmo, 15-11-2026; not merged without their yes) ───
+// ─── Atti (designed 15-11-2026) ───
 // A lawyer's act being drafted (atto di citazione, appello, memoria...): its text, the dossier whose
 // sources it rests on, and where it stands. One row per act; versions, the AI's proposals and the
 // trash are open questions (docs/superpowers/specs/2026-11-15-atti-backend-draft.md).
