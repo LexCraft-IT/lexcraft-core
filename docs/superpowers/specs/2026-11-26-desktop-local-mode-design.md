@@ -284,8 +284,16 @@ the 17 November trial, whose port checks all passed.
 - **The window's cookies.**
   - The shell calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and receives two cookies:
     `lexcraft_window`, a random value made for this launch, and the local profile's web session.
-  - It sets them in the window's own cookie store (Tauri's `Webview::set_cookie`, HttpOnly, SameSite=Strict,
-    Path=/), then loads `http://127.0.0.1:<port>/`.
+  - It sets them in the window's own cookie store (Tauri's `Webview::set_cookie`, host 127.0.0.1, HttpOnly,
+    SameSite=Lax, Path=/), then loads `http://127.0.0.1:<port>/`.
+  - **Lax, not Strict** **[measured, lexcraft-app #6]**. WebKit treats the window's move from the shell's starting
+    page (`tauri://localhost`) to `127.0.0.1` as a move to another site and sends no Strict cookie with it: the page
+    answered 403. Lax gives an attacker nothing more:
+    - the cookie exists only in the app window's store, never in a browser;
+    - the window never goes to another site;
+    - the port refuses any request another site starts (`Sec-Fetch-Site` cross-site or same-site, 403).
+
+    The exchange's answer names the same attributes (`attributes.sameSite: 'Lax'`).
   - The launch secret never travels in a URL. A request that looks like a browser's (an `Origin` or any `Sec-Fetch-*`
     header) is refused even with it.
   - Each exchange ends the profile's earlier sessions, so a cookie a window kept from an earlier launch opens

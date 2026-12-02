@@ -23,7 +23,11 @@ WORKDIR /app
 FROM base AS deps
 COPY package.json package-lock.json ./
 # Node 24 ships npm 11, which is what writes the lockfile (CI pins Node 24).
-RUN npm ci
+# No install script runs but Prisma's own: better-sqlite3 (SQLite3MultipleCiphers, the desktop app's local database)
+# has a binding.gyp, so npm would compile it with node-gyp, and this image has neither Python nor a compiler. The online
+# server never loads it; its files stay only for the type check of src/local/ (tsc). `npm rebuild` then runs the
+# scripts of the two packages that need them: the Prisma CLI and its engines, for `prisma migrate deploy`.
+RUN npm ci --ignore-scripts && npm rebuild prisma @prisma/engines
 
 FROM deps AS build
 COPY tsconfig.json prisma.config.ts ./
@@ -46,8 +50,8 @@ COPY package.json package-lock.json ./
 # @prisma/client, the pg adapter and node-postgres, which is all the server loads (G-612).
 # better-sqlite3 (SQLite3MultipleCiphers, ~34 MB) is the desktop app's local database, a development dependency of the
 # server; npm still installs it here as the Prisma CLI's optional peer, and node-addon-api with it. The server never
-# loads either.
-RUN npm ci --omit=dev && npm uninstall --no-save --omit=dev prisma \
+# loads either, so no install script runs (nothing is compiled) and both are removed.
+RUN npm ci --omit=dev --ignore-scripts && npm uninstall --no-save --omit=dev --ignore-scripts prisma \
     && rm -rf node_modules/@napi-rs/canvas node_modules/@napi-rs/canvas-* \
        node_modules/better-sqlite3 node_modules/node-addon-api && npm cache clean --force
 # The generated client is part of dist/ (src/generated/prisma, compiled), so nothing else comes from the build stage.

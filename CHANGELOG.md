@@ -12,6 +12,44 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.73.0] - 2026-12-02
+
+Prisma 7 on the server, the desktop app's first stage (off online, `LEXCRAFT_MODE=local` only), and administrative
+decisions with their text again. No online migration; the local-only schema lives in `prisma/local/`.
+
+Pins: lexcraft-web v1.73.0 (the note), lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3 (1.71.0).
+
+### Features
+
+- Administrative decisions (Consiglio di Stato, CGARS, TAR) with their text from the portal's HTML, a new frozen
+  projection (G-650, G-656) (#783). The 3 stored highlights anchored to the old XML show as not found on the
+  decision's tab, never dropped. Cache key `ga:v2:`.
+- The desktop app's local mode: encrypted SQLite schema derived from the server's, the local client, the dialect
+  seam, the local entry point, Work in three levels (local only) (#759-#762, #764, #785-#787).
+
+### Maintenance
+
+- Prisma 7.10.1 with the pg adapter; the runtime image drops the Prisma CLI (#757). Each test run uses its own
+  database (#758). The server images build without compiling the local driver, and CI builds both (#790).
+
+### Documentation
+
+- The desktop app's specs (#763, #766).
+
+## [1.72.3] - 2026-12-02
+
+A hotfix from main with the collectors' last two optimisations (T133). No migration, no cache to clear. Prisma 7
+stays on develop for 1.73.0.
+
+Pins: lexcraft-web v1.72.3 (the note), lexcraft-mcp v1.70.0, lexcraft-contracts 2927be88.
+
+### Performance
+
+- A dated text at least 30 days back kept 30 days, recent dates 24 hours, the original 30 days (G-648, G-653)
+  (#772).
+- An article read from Normattiva's fragment once its act's page is open, byte-identical on 29 of 29 (G-652)
+  (#778).
+
 ## [1.72.2] - 2026-12-01
 
 A hotfix from main: the web's section scenes and react-router past three advisories, and cross-spawn past a critical

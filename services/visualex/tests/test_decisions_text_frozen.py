@@ -172,9 +172,9 @@ def synthetic_cases() -> dict:
     # The CGUE reader (design 2026-10-12 §4): documents written for the test in the source's shapes.
     cases["curia_synthetic_xhtml"] = curia.text_from_xhtml((FIX / "curia_synthetic.xhtml").read_text(encoding="utf-8"))[0]
     cases["curia_synthetic_old_html"] = curia.text_from_old_html((FIX / "curia_synthetic_old.html").read_text(encoding="utf-8"))
-    # The administrative courts' reader (design 2026-10-12-administrative-courts): a document written
-    # for the test in the court's GA shape.
-    cases["ga_synthetic_document"] = giustizia_amministrativa.text_from_document((FIX / "ga_document.xml").read_bytes())
+    # The administrative courts' reader (design 2026-10-12-administrative-courts; since G-650 the
+    # page the portal renders): a page written for the test in the portal's shape.
+    cases["ga_synthetic_page"] = giustizia_amministrativa.read_document((FIX / "ga_document_rendered.html").read_bytes())[0]
     return cases
 
 
