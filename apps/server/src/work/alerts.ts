@@ -150,13 +150,32 @@ export type RaisedAlert = {
   sources: AlertSource[];
 };
 
-/** The same event code, effective day, state and kind in two registers is one alert naming both; the first copy is kept. */
+/**
+ * The term of one alert as two registers' copies read it, prudently: peremptory if any copy is, and the earliest time (a
+ * copy with no time ends with its day, so any time is earlier). The snooze limits read the merged term. A copy with no term
+ * leaves the other's as it is.
+ */
+function mergeTerms(a: AlertTerm | null, b: AlertTerm | null): AlertTerm | null {
+  if (a === null || b === null) return a ?? b;
+  const time = a.time !== null && b.time !== null ? (a.time <= b.time ? a.time : b.time) : (a.time ?? b.time);
+  return { day: a.day < b.day ? a.day : b.day, time, peremptory: a.peremptory || b.peremptory };
+}
+
+/**
+ * The same event code, effective day, state and kind in two registers is one alert naming both; the first copy is kept, with
+ * the term merged prudently (`mergeTerms`), and the event's own `peremptory` and `time` as the merged term says.
+ */
 export function mergeAlerts(alerts: readonly RaisedAlert[]): RaisedAlert[] {
   const byId = new Map<string, RaisedAlert>();
   for (const alert of alerts) {
     const seen = byId.get(alert.id);
-    if (!seen) byId.set(alert.id, { ...alert, sources: [...alert.sources] });
-    else for (const source of alert.sources) if (!seen.sources.some((s) => s.registerId === source.registerId)) seen.sources.push(source);
+    if (!seen) {
+      byId.set(alert.id, { ...alert, sources: [...alert.sources] });
+      continue;
+    }
+    for (const source of alert.sources) if (!seen.sources.some((s) => s.registerId === source.registerId)) seen.sources.push(source);
+    seen.term = mergeTerms(seen.term, alert.term);
+    seen.event = { ...seen.event, peremptory: seen.event.peremptory || alert.event.peremptory, time: seen.term?.time ?? seen.event.time };
   }
   return [...byId.values()];
 }

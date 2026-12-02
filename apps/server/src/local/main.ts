@@ -13,7 +13,8 @@
  *   time: `LEXCRAFT_NOTIFY count=<n> text=<base64 of the UTF-8 text>`. `<n>` is how many alerts are new and the text is the
  *   system notification's body, Italian, counts only («2 scadenze oggi, 1 udienza domani»): it never names a client, a
  *   counterparty or an event, and the shell shows it as it is. The job checks at start, every 60 s and after each write
- *   to Work, and stops with the server. Any other line on stdout is for the shell to ignore;
+ *   to Work, tells nothing between 00:00 and 07:00 in Rome (a locked screen at night stays dark: what became due waits for
+ *   the morning), and stops with the server. Any other line on stdout is for the shell to ignore;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - when stdin closes, however the shell ended, the server closes the database and exits.

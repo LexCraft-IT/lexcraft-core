@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { computedEvent, handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
+import { computedEvent, fixClock, handEvent, lawyer, made, onLocalFile, prisma, resetClockAfterEach, type Lawyer } from './support';
+
+resetClockAfterEach();
 
 /** The alerts on the local file (spec §6, §10 «Alerts»): every condition, across registers, the snooze, the missed. */
 
 const NOW = '2027-03-10T09:00:00Z'; // Wednesday 10 March 2027, 10:00 in Rome
-const at = (now = NOW) => `?now=${encodeURIComponent(now)}`;
+/** The routes on the server's clock, put at an instant: no request names it. */
+const missedGet = (api: Lawyer, now = NOW) => { fixClock(now); return api.get('/alerts/missed'); };
+const seen = (api: Lawyer, ids: string[] | undefined, now = NOW) => { fixClock(now); return api.post('/alerts/missed/seen', ids === undefined ? {} : { ids }); };
+const snoozeAt = (api: Lawyer, id: string, until: string, now = NOW) => { fixClock(now); return api.post(`/alerts/${id}/snooze`, { until }); };
 
 type Alert = { id: string; kind: string; event: { code: string; marks: Array<{ code: string }> }; registers: Array<{ id: string; name: string }>; snoozedUntil: string | null; shown: boolean; snooze: { latest: string | null }; state: string; effectiveDate: string | null };
 
 async function alerts(api: Lawyer, now = NOW): Promise<Alert[]> {
-  const res = await api.get(`/alerts${at(now)}`);
+  fixClock(now);
+  const res = await api.get('/alerts');
   expect(res.status).toBe(200);
   return res.body.alerts;
 }
@@ -85,11 +91,12 @@ describe.skipIf(!onLocalFile)('every condition of spec §6.1', () => {
     expect(await alerts(api)).toEqual([]);
   });
 
-  it('refuses a now that is not an instant', async () => {
+  it('takes no clock from a client: a now or a today in a query is refused', async () => {
     const api = await lawyer();
+    expect((await api.get('/alerts?now=2027-03-10T09:00:00Z')).status).toBe(400);
     expect((await api.get('/alerts?now=ieri')).status).toBe(400);
-    expect((await api.get('/alerts?now=2027-03-10')).status).toBe(400);
     expect((await api.get('/alerts?today=2027-03-10')).status).toBe(400);
+    expect((await api.get('/alerts/missed?now=2027-03-10T09:00:00Z')).status).toBe(400);
   });
 });
 
@@ -221,6 +228,32 @@ describe.skipIf(!onLocalFile)('the same event in two versions alerts once (spec 
     expect(byId.get(`${moved.code}.2027-03-15.to_do.due`)!.registers.map((register) => register.name)).toEqual(['Ramo prova']);
   });
 
+  it('merges the term prudently: peremptory if any copy is, the earliest time, and snoozes by the merged term', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const calm = await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline' });
+    await inBranch(api, practice, proceeding, calm, { date: '2027-03-10', peremptory: true });
+    const id = `${calm.code}.2027-03-10.to_do.due`;
+    const [merged] = await alerts(api);
+    expect(merged).toMatchObject({ id, snooze: { latest: null } });
+    expect(merged.registers).toHaveLength(2);
+    const refused = await snoozeAt(api, id, '2027-03-10T14:00:00Z');
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe('Un termine perentorio nel suo ultimo giorno non si rinvia.');
+    expect(await prisma.workAlertState.count({ where: { alertKey: id } })).toBe(0);
+  });
+
+  it('merges the earliest time of the copies as the deadline a snooze may not pass', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const late = await handEvent(api, proceeding.code, '2027-03-10', { type: 'hearing', time: '12:00' });
+    await inBranch(api, practice, proceeding, late, { type: 'hearing', date: '2027-03-10', time: '11:00' });
+    const id = `${late.code}.2027-03-10.to_do.due`;
+    expect((await alerts(api))[0].snooze.latest).toBe('2027-03-10T10:00:00.000Z');
+    expect((await snoozeAt(api, id, '2027-03-10T10:30:00Z')).status).toBe(409);
+    expect((await snoozeAt(api, id, '2027-03-10T09:30:00Z')).status).toBe(200);
+  });
+
   it('alerts for an event that exists only in another active register, and not in an archived one', async () => {
     const api = await lawyer();
     const { practice, proceeding } = await made(api);
@@ -238,17 +271,17 @@ describe.skipIf(!onLocalFile)('the same event in two versions alerts once (spec 
     const e = await handEvent(api, proceeding.code, '2027-03-12', { type: 'deadline' });
     const { branch } = await inBranch(api, practice, proceeding, e);
     const id = `${e.code}.2027-03-12.to_do.due`;
-    expect((await api.post(`/alerts/${id}/snooze`, { until: '2027-03-10T14:00:00Z', now: NOW })).status).toBe(200);
+    expect((await snoozeAt(api, id, '2027-03-10T14:00:00Z')).status).toBe(200);
     expect(await prisma.workAlertState.count({ where: { alertKey: id, snoozedUntil: { not: null } } })).toBe(2);
     expect((await alerts(api))[0].snoozedUntil).toBe('2027-03-10T14:00:00.000Z');
     const rows = await prisma.workAlertState.findMany({ where: { alertKey: id } });
     expect(rows.map((row: { registerId: string }) => row.registerId)).toContain(branch.id);
 
-    const missed = await api.get(`/alerts/missed${at('2027-03-10T15:00:00Z')}`);
+    const missed = await missedGet(api, '2027-03-10T15:00:00Z');
     expect(missed.body.alerts).toHaveLength(1);
-    expect((await api.post('/alerts/missed/seen', { now: '2027-03-10T15:00:00Z' })).body).toEqual({ marked: 1 });
+    expect((await seen(api, undefined, '2027-03-10T15:00:00Z')).body).toEqual({ marked: 1 });
     expect(await prisma.workAlertState.count({ where: { alertKey: id, lastShownAt: { not: null } } })).toBe(2);
-    expect((await api.get(`/alerts/missed${at('2027-03-10T15:00:00Z')}`)).body.alerts).toEqual([]);
+    expect((await missedGet(api, '2027-03-10T15:00:00Z')).body.alerts).toEqual([]);
   });
 });
 
@@ -259,7 +292,7 @@ describe.skipIf(!onLocalFile)('snoozing (spec §6.3)', () => {
     const e = await handEvent(api, proceeding.code, date, { type: 'deadline', ...extra });
     return { api, code: e.code as string, id: `${e.code}.${date}.to_do.due` };
   }
-  const snooze = (api: Lawyer, id: string, until: string, now = NOW) => api.post(`/alerts/${id}/snooze`, { until, now });
+  const snooze = snoozeAt;
 
   it('snoozes to a later time the same day: the alert says so, then rings again when it ends', async () => {
     const { api, id } = await scene({});
@@ -272,6 +305,18 @@ describe.skipIf(!onLocalFile)('snoozing (spec §6.3)', () => {
     expect((await snooze(api, id, '2027-03-10T16:00:00Z')).body.snoozedUntil).toBe('2027-03-10T16:00:00.000Z');
     expect(await prisma.workAlertState.count({ where: { alertKey: id } })).toBe(1);
     expect((await prisma.workAlertState.findFirstOrThrow({ where: { alertKey: id } })).version).toBe(2);
+  });
+
+  it('takes no clock from the body: a now is refused, and cannot walk round a peremptory term', async () => {
+    // The page claims it is the 14th at 08:00 to snooze, until 23:00 that day, a peremptory term due on the 15th; it is the 10th.
+    const { api, id } = await scene({ peremptory: true }, '2027-03-15');
+    const claimed = await api.post(`/alerts/${id}/snooze`, { until: '2027-03-14T22:00:00Z', now: '2027-03-14T07:00:00Z' });
+    expect(claimed.status).toBe(400);
+    expect(await prisma.workAlertState.count({ where: { alertKey: id } })).toBe(0);
+    // On the server's clock the same request is simply another day.
+    expect((await snooze(api, id, '2027-03-14T22:00:00Z')).status).toBe(409);
+    expect((await api.post('/alerts/missed/seen', { now: '2027-03-10T09:00:00Z' })).status).toBe(400);
+    expect(await prisma.workAlertState.count({ where: { alertKey: id } })).toBe(0);
   });
 
   it('refuses another day, a time that is not later, and a malformed time', async () => {
@@ -342,6 +387,7 @@ describe.skipIf(!onLocalFile)('snoozing (spec §6.3)', () => {
 
   it('is not counted by the status while it holds', async () => {
     const api = await lawyer();
+    fixClock(null);
     const { proceeding } = await made(api);
     const origin = await handEvent(api, proceeding.code, '2199-06-10');
     const noDate = await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
@@ -352,7 +398,7 @@ describe.skipIf(!onLocalFile)('snoozing (spec §6.3)', () => {
     const until = new Date(now.getTime() + 30_000);
     const sameDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(now) === new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(until);
     if (!sameDay) return;
-    const res = await api.post(`/alerts/${noDate.code}.none.to_do.no_date/snooze`, { until: until.toISOString(), now: now.toISOString() });
+    const res = await api.post(`/alerts/${noDate.code}.none.to_do.no_date/snooze`, { until: until.toISOString() });
     expect(res.status).toBe(200);
     expect((await api.get('/status')).body.alerts).toBe(0);
   });
@@ -365,18 +411,18 @@ describe.skipIf(!onLocalFile)('the missed alerts (spec §6.3, «at every start»
     const a = await handEvent(api, proceeding.code, '2027-03-08', { type: 'deadline' });
     const b = await handEvent(api, proceeding.code, '2027-03-12', { type: 'deadline' });
     const c = await handEvent(api, proceeding.code, '2027-03-13', { type: 'deadline' });
-    const missed = async (now = NOW) => ((await api.get(`/alerts/missed${at(now)}`)).body.alerts as Alert[]).map((alert) => alert.event.code).sort();
+    const missed = async (now = NOW) => ((await missedGet(api, now)).body.alerts as Alert[]).map((alert) => alert.event.code).sort();
     expect(await missed()).toEqual([a.code, b.code, c.code].sort());
     expect((await alerts(api)).every((alert) => !alert.shown)).toBe(true);
 
-    const some = await api.post('/alerts/missed/seen', { ids: [`${a.code}.2027-03-08.to_do.overdue`, 'E-0777.none.to_do.due'], now: NOW });
+    const some = await seen(api, [`${a.code}.2027-03-08.to_do.overdue`, 'E-0777.none.to_do.due']);
     expect(some.body).toEqual({ marked: 1 });
     expect(await missed()).toEqual([b.code, c.code].sort());
     expect((await alerts(api)).find((alert) => alert.event.code === a.code)!.shown).toBe(true);
 
-    expect((await api.post('/alerts/missed/seen', { now: NOW })).body).toEqual({ marked: 2 });
+    expect((await seen(api, undefined)).body).toEqual({ marked: 2 });
     expect(await missed()).toEqual([]);
-    expect((await api.post('/alerts/missed/seen', { now: NOW })).body).toEqual({ marked: 0 });
+    expect((await seen(api, undefined)).body).toEqual({ marked: 0 });
     // Shown alerts stay in the list, shown; the next day of the same window does not make them missed again.
     expect(await alerts(api, '2027-03-11T09:00:00Z')).toHaveLength(3);
     expect(await missed('2027-03-11T09:00:00Z')).toEqual([]);
@@ -394,10 +440,10 @@ describe.skipIf(!onLocalFile)('the missed alerts (spec §6.3, «at every start»
     const { proceeding } = await made(api);
     const e = await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline' });
     const id = `${e.code}.2027-03-10.to_do.due`;
-    expect((await api.post(`/alerts/${id}/snooze`, { until: '2027-03-10T14:00:00Z', now: NOW })).status).toBe(200);
-    expect((await api.get(`/alerts/missed${at()}`)).body.alerts).toEqual([]);
-    expect((await api.post('/alerts/missed/seen', { now: NOW })).body).toEqual({ marked: 0 });
-    expect((await api.get(`/alerts/missed${at('2027-03-10T14:30:00Z')}`)).body.alerts).toHaveLength(1);
+    expect((await snoozeAt(api, id, '2027-03-10T14:00:00Z')).status).toBe(200);
+    expect((await missedGet(api)).body.alerts).toEqual([]);
+    expect((await seen(api, undefined)).body).toEqual({ marked: 0 });
+    expect((await missedGet(api, '2027-03-10T14:30:00Z')).body.alerts).toHaveLength(1);
   });
 
   it('refuses a body that names more than it should', async () => {

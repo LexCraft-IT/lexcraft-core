@@ -1,6 +1,7 @@
 import { afterEach, expect } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from '../helpers';
 import { isLocalRun } from '../localRun';
+import { setWorkClock } from '../../src/work/clock';
 
 /**
  * Work's route tests (spec §10 «Routes»): the database ones run on the desktop app's encrypted local file only
@@ -67,4 +68,13 @@ export function noLostDates(): void {
     const lost = await prisma.workEvent.findMany({ where: { originEventId: { not: null }, computedDate: null, deletedAt: null }, select: { code: true } });
     expect(lost).toEqual([]);
   });
+}
+
+/**
+ * Puts the server's clock for the alerts at an instant, for the test's next requests (no request can name it, spec §6.3).
+ * Registered by the files that use it, which reset it after every test.
+ */
+export const fixClock = (iso: string | null): void => setWorkClock(iso === null ? null : () => new Date(iso));
+export function resetClockAfterEach(): void {
+  afterEach(() => setWorkClock(null));
 }

@@ -173,6 +173,25 @@ describe('one alert across the registers (spec §6.2)', () => {
     expect(mergeAlerts([alert('main'), alert('main')])[0].sources).toHaveLength(1);
   });
 
+  it('merges the term prudently: peremptory if any copy is, the earliest time, the event\'s own fields following', () => {
+    const term = (over: Partial<AlertTerm>): AlertTerm => ({ day: '2027-03-10', time: null, peremptory: false, ...over });
+    const copy = (registerId: string, t: AlertTerm | null, peremptory = false) => alert(registerId, { term: t, event: { ...alert('x').event, peremptory, time: t?.time ?? null } });
+    const peremptory = mergeAlerts([copy('main', term({}), false), copy('branch', term({ peremptory: true }), true)])[0];
+    expect(peremptory.term).toEqual(term({ peremptory: true }));
+    expect(peremptory.event.peremptory).toBe(true);
+    expect(mergeAlerts([copy('branch', term({ peremptory: true }), true), copy('main', term({}), false)])[0].term?.peremptory).toBe(true);
+    const timed = mergeAlerts([copy('main', term({ time: '12:00' })), copy('branch', term({ time: '11:00' }))])[0];
+    expect(timed.term?.time).toBe('11:00');
+    expect(timed.event.time).toBe('11:00');
+    // A copy with no time ends with its day: the time of the other is earlier.
+    expect(mergeAlerts([copy('main', term({})), copy('branch', term({ time: '17:30' }))])[0].term?.time).toBe('17:30');
+    expect(mergeAlerts([copy('main', null), copy('branch', term({ peremptory: true }))])[0].term?.peremptory).toBe(true);
+    expect(mergeAlerts([copy('main', term({ time: '12:00' })), copy('branch', term({ time: '11:00' })), copy('third', term({ time: '10:15' }))])[0].term?.time).toBe('10:15');
+    // The merged term is what the snooze limits read.
+    expect(snoozeLatest(timed.term, NOW)?.toISOString()).toBe('2027-03-10T10:00:00.000Z');
+    expect(snoozeLatest(peremptory.term, NOW)).toBeNull();
+  });
+
   it('keeps apart a different day, state or kind', () => {
     const other = (id: string) => alert('branch', { id });
     expect(mergeAlerts([alert('main'), other('E-0001.2027-03-11.to_do.due')])).toHaveLength(2);

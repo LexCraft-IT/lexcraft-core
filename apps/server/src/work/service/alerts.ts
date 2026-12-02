@@ -17,19 +17,13 @@ import { EVENT_INCLUDE, viewEvents } from './read';
  * that moved, a term that became overdue) has never been shown, and one the page showed does not come back as missed
  * on the next day of its notice window.
  *
- * `now` is an instant a request may name (a test, or a page that looks at another moment); it defaults to the clock.
+ * `now` is always the server's clock (`workNow`): no request names it, since a page that could would walk round the snooze limits.
  */
 
-export const nowSchema = z.object({ now: z.iso.datetime({ offset: true, error: 'Un istante si scrive come 2027-03-10T10:00:00+01:00.' }).optional() }).strict();
-export const snoozeSchema = z
-  .object({
-    until: z.iso.datetime({ offset: true, error: 'Un istante si scrive come 2027-03-10T10:00:00+01:00.' }),
-    now: nowSchema.shape.now,
-  })
-  .strict();
-export const seenSchema = z.object({ ids: z.array(z.string().max(120)).max(500).optional(), now: nowSchema.shape.now }).strict();
-
-export const clockOf = (now: string | undefined): Date => (now === undefined ? new Date() : new Date(now));
+/** The alert routes take no `now`, no `today`: a client's clock is refused with the rest of what a query or a body may not carry. */
+export const noQuerySchema = z.object({}).strict();
+export const snoozeSchema = z.object({ until: z.iso.datetime({ offset: true, error: 'Un istante si scrive come 2027-03-10T10:00:00+01:00.' }) }).strict();
+export const seenSchema = z.object({ ids: z.array(z.string().max(120)).max(500).optional() }).strict();
 
 type Row = { registerId: string; alertKey: string; snoozedUntil: Date | null; lastShownAt: Date | null };
 

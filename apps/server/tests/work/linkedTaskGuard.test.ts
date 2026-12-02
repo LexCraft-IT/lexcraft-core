@@ -12,6 +12,7 @@ describe('the linked task seam', () => {
   it('does nothing online, where nothing registers a guard', async () => {
     await expect(runLinkedTaskGuard({} as never, 'utente', 'compito', { dueDate: '2027-03-10' })).resolves.toBeUndefined();
     await expect(runLinkedTaskGuard({} as never, 'utente', 'compito', { dueDate: null })).resolves.toBeUndefined();
+    await expect(runLinkedTaskGuard({} as never, 'utente', 'compito', { recurrence: 'FREQ=DAILY' })).resolves.toBeUndefined();
   });
 
   it('runs the guard the local mode registered, with what it needs, and lets its refusal through', async () => {

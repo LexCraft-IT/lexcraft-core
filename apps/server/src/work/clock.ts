@@ -32,4 +32,14 @@ export function romeInstant(day: string, time: string): Date {
 /** The last millisecond of a Rome day. */
 export const endOfRomeDay = (day: string): Date => new Date(startOfRomeDay(day, 1).getTime() - 1);
 
+/**
+ * The server's clock for the alerts. Every request reads it, and no request can set it: a client that could name «now» could
+ * walk round the snooze limits (spec §6.3). Only a test replaces it (`setWorkClock`, never reachable from HTTP).
+ */
+let clock: (() => Date) | null = null;
+export const workNow = (): Date => (clock ? clock() : new Date());
+export function setWorkClock(next: (() => Date) | null): void {
+  clock = next;
+}
+
 export { romeDay };

@@ -100,15 +100,17 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   alert's name `E-0001.2027-03-10.to_do.due` = its `alertKey`, the merge across active
   registers, the snooze limits); `service/alerts.ts` reads the rows and keeps the snoozes
   and «shown» marks in `WorkAlertState`; the missed alerts are the raised ones never shown.
-  The receipt alerts apply to a telematic filing in its closing states on purpose. A
-  request may name `now` to look at another moment. The sidecar's notice: `noticeJob.ts`
+  The receipt alerts apply to a telematic filing in its closing states on purpose. No
+  request names `now` (a client's clock would walk round the snooze limits): the server's
+  clock is `work/clock.ts`'s `workNow`, which only a test replaces. The sidecar's notice: `noticeJob.ts`
   (started by `local/main.ts`, every 60 s and after each successful write the router
   announces through `notifier.ts`) writes `LEXCRAFT_NOTIFY count=<n> text=<base64>` on
-  stdout, counts by kind from `notice.ts`, never a name; tests inject the writer. A
+  stdout, counts by kind from `notice.ts`, never a name, and nothing between 00:00 and
+  07:00 in Rome (the first notices of a day wait for the morning); tests inject the writer. A
   task made from an event carries `Task.workEventId`; its `dueDate` is the event's
   effective date, kept by `service/linkedTasks.ts` in the transaction of every write that
   moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
-  the task routes refuse to change it (409). The event's answers carry `openTasks` and
+  the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
   `taskWarnings`.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.

@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { startNoticeJob } from '../../src/work/noticeJob';
-import { handEvent, lawyer, made, onLocalFile, type Lawyer } from './support';
+import { fixClock, handEvent, lawyer, made, onLocalFile, resetClockAfterEach, type Lawyer } from './support';
+
+resetClockAfterEach();
 
 /**
  * The sidecar's alert job (spec §6.3) on the local file: one line on the injected writer for new alerts only, never a
@@ -86,7 +88,7 @@ describe.skipIf(!onLocalFile)('the alert job', () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const e = await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline' });
-    expect((await api.post(`/alerts/${e.code}.2027-03-10.to_do.due/snooze`, { until: '2027-03-10T14:00:00Z', now: NOW.toISOString() })).status).toBe(200);
+    expect((fixClock(NOW.toISOString()), await api.post(`/alerts/${e.code}.2027-03-10.to_do.due/snooze`, { until: '2027-03-10T14:00:00Z' })).status).toBe(200);
     const { job, lines, clock, parsed } = harness(api);
     expect(await job.check()).toBe(0);
     clock.now = new Date('2027-03-10T13:59:59Z');
@@ -95,6 +97,55 @@ describe.skipIf(!onLocalFile)('the alert job', () => {
     expect(await job.check()).toBe(1);
     expect(lines).toHaveLength(1);
     expect(parsed()[0].text).toBe('1 scadenza oggi');
+    job.stop();
+  });
+
+  it('tells an alert again once its snooze has ended: notified, snoozed, then exactly one new line', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const e = await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline' });
+    const { job, lines, clock, parsed } = harness(api);
+    expect(await job.check()).toBe(1);
+    fixClock(NOW.toISOString());
+    expect((await api.post(`/alerts/${e.code}.2027-03-10.to_do.due/snooze`, { until: '2027-03-10T14:00:00Z' })).status).toBe(200);
+    // The snooze itself made the job check: the alert is snoozed, nothing is written.
+    clock.now = new Date('2027-03-10T13:00:00Z');
+    expect(await job.check()).toBe(0);
+    expect(lines).toHaveLength(1);
+    clock.now = new Date('2027-03-10T14:00:01Z');
+    expect(await job.check()).toBe(1);
+    expect(await job.check()).toBe(0);
+    expect(lines).toHaveLength(2);
+    expect(parsed().map((line) => line.text)).toEqual(['1 scadenza oggi', '1 scadenza oggi']);
+    // A second snooze, a second return: one more line, no more.
+    fixClock('2027-03-10T14:10:00Z');
+    expect((await api.post(`/alerts/${e.code}.2027-03-10.to_do.due/snooze`, { until: '2027-03-10T16:00:00Z' })).status).toBe(200);
+    clock.now = new Date('2027-03-10T16:00:01Z');
+    expect(await job.check()).toBe(1);
+    expect(lines).toHaveLength(3);
+    job.stop();
+  });
+
+  it('is quiet between 00:00 and 07:00 in Rome: what became due at midnight is told from 07:00', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    await handEvent(api, proceeding.code, '2027-03-11', { type: 'deadline' });
+    // 00:00 in Rome on the 11th, then 06:59, then 07:00 (winter time: UTC+1).
+    const { job, lines, clock, parsed } = harness(api, new Date('2027-03-10T23:00:00Z'));
+    expect(await job.check()).toBe(0);
+    clock.now = new Date('2027-03-11T05:59:00Z');
+    expect(await job.check()).toBe(0);
+    expect(lines).toEqual([]);
+    clock.now = new Date('2027-03-11T06:00:00Z');
+    expect(await job.check()).toBe(1);
+    expect(parsed()).toEqual([{ count: 1, text: '1 scadenza oggi' }]);
+    // The night comes again after the day: the same alert is told on the next morning, not at midnight.
+    clock.now = new Date('2027-03-11T23:30:00Z');
+    expect(await job.check()).toBe(0);
+    expect(lines).toHaveLength(1);
+    // A summer morning: 07:00 is 05:00 UTC.
+    clock.now = new Date('2027-07-01T04:59:00Z');
+    expect(await job.check()).toBe(0);
     job.stop();
   });
 

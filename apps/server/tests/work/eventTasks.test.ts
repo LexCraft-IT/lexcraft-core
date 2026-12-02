@@ -305,6 +305,32 @@ describe.skipIf(!onLocalFile)('the task routes refuse to change a linked task\'s
     expect((await tasks.put(subtask.id, { dueDate: '2027-03-09' })).status).toBe(200);
   });
 
+  it('refuses a repetition on a linked task, whether or not its event has a date yet', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const origin = await handEvent(api, proceeding.code, '2027-06-10');
+    const computed = await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
+    await putTemplates(api, [{ eventType: 'deadline', title: 'Controllare', daysBefore: 2 }]);
+    const [{ template }] = (await api.get(`/events/${computed.code}/task-proposals`)).body.proposals;
+    // The event has no date at the moment (a computation lost): its task has none either, and the planner would take a repetition.
+    await prisma.workEvent.updateMany({ where: { code: computed.code }, data: { computedDate: null } });
+    const taskId = (await api.post(`/events/${computed.code}/tasks`, { proposals: [{ template, plannedDate: '2027-03-01' }] })).body.tasks[0].id as string;
+    expect(day((await row(taskId)).dueDate)).toBeNull();
+    const tasks = tasksApi(api);
+    const refused = await tasks.put(taskId, { recurrence: 'FREQ=WEEKLY' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe(`Un compito generato dall'evento ${computed.code} non si ripete: la scadenza segue l'evento.`);
+    expect((await row(taskId)).recurrence).toBeNull();
+    // With a date it is refused the same way (before the planner's own 400), and clearing a repetition is no change.
+    await prisma.workEvent.updateMany({ where: { code: computed.code }, data: { computedDate: '2027-06-01' } });
+    await prisma.task.update({ where: { id: taskId }, data: { dueDate: new Date('2027-06-01T00:00:00Z') } });
+    expect((await tasks.put(taskId, { recurrence: 'FREQ=DAILY' })).status).toBe(409);
+    expect((await tasks.put(taskId, { recurrence: null })).status).toBe(200);
+    // A task that is not linked still repeats.
+    const free = await tasks.post('', { title: 'Libero', plannedDate: '2027-03-01', recurrence: 'FREQ=WEEKLY' });
+    expect(free.status).toBe(201);
+  });
+
   it('lets a due date change once the event is gone from the task (the link is set null with the event\'s purge)', async () => {
     const api = await lawyer();
     const { task } = await withTask(api);

@@ -1,4 +1,4 @@
-import { romeDay } from './clock';
+import { romeDay, romeMinutes } from './clock';
 import { isSnoozed, raisedAlerts } from './service/alerts';
 import { inWork } from './service/common';
 import { noticeItems, noticeLine, noticeText } from './notice';
@@ -8,14 +8,19 @@ import { onWorkWrite } from './notifier';
  * The sidecar's alert job (spec §6.3), started by the local entry and stopped on shutdown: every minute, and right after
  * any Work write, it computes the alerts and, when some are new, writes ONE line for the shell on stdout
  * (`LEXCRAFT_NOTIFY count=<n> text=<base64>`, see `src/local/main.ts`). New: not snoozed, and not already notified for the
- * same alert on the same day (so a term inside its notice window is told again each morning, not each minute). The
- * memory of what was notified lives in the process: after a restart the alerts due are told once more, which is what the
- * lawyer wants when the app starts at login. The timer is unref'd, so it never keeps the process alive.
+ * same alert on the same day (so a term inside its notice window is told again on a new day, not each minute). An alert
+ * whose snooze has ended is new again: the snooze it came back from is part of what was notified. Nothing goes out
+ * between 00:00 and 07:00 in Rome: a screen locked for the night must not light up, so what became due at midnight waits
+ * for the morning (the alerts are still computed, and the first check from 07:00 tells them). The memory of what was
+ * notified lives in the process: after a restart the alerts due are told once more, which is what the lawyer wants when
+ * the app starts at login. The timer is unref'd, so it never keeps the process alive.
  *
  * Nothing here names a client: the text is `noticeText`, counts only. Failures are logged by their kind, never by their message.
  */
 
 export const NOTICE_EVERY_MS = 60_000;
+/** The first minute of the day, in Rome, from which a notice may go out: 07:00. */
+export const NOTICE_FROM_MINUTES = 7 * 60;
 
 export type NoticeJobOptions = {
   /** The local profile's id. */
@@ -44,12 +49,16 @@ export function startNoticeJob(options: NoticeJobOptions): NoticeJob {
   async function run(): Promise<number> {
     const at = now();
     const today = romeDay(at);
+    // The night is quiet: nothing is computed for the shell, nothing is marked as told, the morning's first check tells it all.
+    if (romeMinutes(at) < NOTICE_FROM_MINUTES) return 0;
     const alerts = await inWork(userId, (tx) => raisedAlerts(tx, userId, at));
     // Yesterday's marks are forgotten: the same alert is told again on a new day.
-    for (const key of notified) if (!key.endsWith(`|${today}`)) notified.delete(key);
-    const fresh = alerts.filter((alert) => !isSnoozed(alert, at) && !notified.has(`${alert.id}|${today}`));
+    for (const key of notified) if (!key.startsWith(`${today}|`)) notified.delete(key);
+    // The day, the alert and the snooze it came back from (a snooze that has ended leaves its end behind: a new key).
+    const keyOf = (alert: (typeof alerts)[number]) => `${today}|${alert.id}|${alert.snoozedUntil?.toISOString() ?? ''}`;
+    const fresh = alerts.filter((alert) => !isSnoozed(alert, at) && !notified.has(keyOf(alert)));
     if (stopped || fresh.length === 0) return 0;
-    for (const alert of fresh) notified.add(`${alert.id}|${today}`);
+    for (const alert of fresh) notified.add(keyOf(alert));
     write(noticeLine(fresh.length, noticeText(noticeItems(fresh))));
     return fresh.length;
   }
