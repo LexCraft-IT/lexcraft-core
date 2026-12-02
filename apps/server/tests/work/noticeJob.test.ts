@@ -149,6 +149,49 @@ describe.skipIf(!onLocalFile)('the alert job', () => {
     job.stop();
   });
 
+  it('opens the morning at 07:00 on the clock of Rome in summer time too: 05:00 UTC', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    await handEvent(api, proceeding.code, '2027-07-01', { type: 'deadline' });
+    const { job, lines, clock, parsed } = harness(api, new Date('2027-07-01T04:59:00Z'));
+    expect(await job.check()).toBe(0);
+    clock.now = new Date('2027-07-01T05:00:00Z');
+    expect(await job.check()).toBe(1);
+    expect(parsed()).toEqual([{ count: 1, text: '1 scadenza oggi' }]);
+    expect(lines).toHaveLength(1);
+    job.stop();
+  });
+
+  it('keeps 07:00 of Rome on the day the clocks change (28 March 2027, 02:00 becomes 03:00)', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    await handEvent(api, proceeding.code, '2027-03-28', { type: 'deadline' });
+    // Before the change Rome is UTC+1, after it UTC+2. 07:00 that day is already summer time: 05:00 UTC.
+    const { job, lines, clock, parsed } = harness(api, new Date('2027-03-28T00:30:00Z')); // 01:30 CET, the night
+    expect(await job.check()).toBe(0);
+    clock.now = new Date('2027-03-28T01:30:00Z'); // 03:30 CEST, an hour after the jump: still the night
+    expect(await job.check()).toBe(0);
+    clock.now = new Date('2027-03-28T04:59:00Z'); // 06:59 CEST
+    expect(await job.check()).toBe(0);
+    expect(lines).toEqual([]);
+    clock.now = new Date('2027-03-28T05:00:00Z'); // 07:00 CEST
+    expect(await job.check()).toBe(1);
+    expect(parsed()).toEqual([{ count: 1, text: '1 scadenza oggi' }]);
+    job.stop();
+  });
+
+  it('keeps 07:00 of Rome on the day the clocks go back (31 October 2027)', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    await handEvent(api, proceeding.code, '2027-10-31', { type: 'deadline' });
+    const { job, lines, clock } = harness(api, new Date('2027-10-31T05:59:00Z')); // 06:59 CET: the clocks went back at 03:00
+    expect(await job.check()).toBe(0);
+    expect(lines).toEqual([]);
+    clock.now = new Date('2027-10-31T06:00:00Z'); // 07:00 CET
+    expect(await job.check()).toBe(1);
+    job.stop();
+  });
+
   it('checks right after a write to Work, and not after a read or a refused write', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);

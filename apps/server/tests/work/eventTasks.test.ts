@@ -331,6 +331,21 @@ describe.skipIf(!onLocalFile)('the task routes refuse to change a linked task\'s
     expect(free.status).toBe(201);
   });
 
+  it('refuses a repetition put back by a reopen on a linked task, which would walk round the guard', async () => {
+    const api = await lawyer();
+    const { event, task } = await withTask(api);
+    const tasks = tasksApi(api);
+    expect((await tasks.post(`/${task.id}/complete`)).status).toBe(200);
+    const refused = await tasks.post(`/${task.id}/reopen`, { recurrence: 'FREQ=WEEKLY' });
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe(`Un compito generato dall'evento ${event.code} non si ripete: la scadenza segue l'evento.`);
+    expect(await row(task.id)).toMatchObject({ recurrence: null });
+    expect((await row(task.id)).completedAt).not.toBeNull();
+    // A plain reopen is fine.
+    expect((await tasks.post(`/${task.id}/reopen`)).status).toBe(200);
+    expect((await row(task.id)).completedAt).toBeNull();
+  });
+
   it('lets a due date change once the event is gone from the task (the link is set null with the event\'s purge)', async () => {
     const api = await lawyer();
     const { task } = await withTask(api);
