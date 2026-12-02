@@ -28,6 +28,12 @@ export type FolderFile = {
 };
 export type FolderPlan = { files: FolderFile[]; dirs: string[] };
 export type NameStyle = 'titles' | 'codes';
+/**
+ * The names the app first wrote files under (read from `WorkFolderFile` by the writer, only those of the style in force):
+ * a practice's folder by its code, and a note's or a source's file stem by `<entity>:<id>`. Names, paths and the links that
+ * name them all come from this one table, so a link always points at the file that exists.
+ */
+export type Pins = { folders?: ReadonlyMap<string, string>; stems?: ReadonlyMap<string, string> };
 
 /** Where the app's own files sit. */
 export const APP_DIR = '_lexcraft';
@@ -56,8 +62,13 @@ const excerpt = (text: string, max = 200): string => {
   return chars.length > max ? `${chars.slice(0, max).join('')}…` : line;
 };
 
+/** A note's file name in the `codes` style: no word of the lawyer's in it. */
+export const noteCodeName = (id: string): string => `N-${shortId(id, 8)}`;
+
 /** The folder of a practice: its code and a short title, or its code alone. */
-export function practiceFolder(practice: Pick<PracticeData, 'code' | 'title'>, names: NameStyle): string {
+export function practiceFolder(practice: Pick<PracticeData, 'code' | 'title'>, names: NameStyle, pins: Pins = {}): string {
+  const pinned = pins.folders?.get(practice.code);
+  if (pinned !== undefined) return pinned;
   if (names === 'codes') return practice.code;
   const title = safeName(practice.title, '');
   return title === '' ? practice.code : `${practice.code} ${title}`;
@@ -172,18 +183,21 @@ const eventLine = (e: ViewEventData, practice = true): string =>
   `- ${e.effectiveDate ?? 'senza data'} · ${wikilink(e.code)} · ${e.type} · ${oneLine(e.title)}${practice ? ` · ${wikilink(e.practice)}` : ''}${e.alarm ? ` · ${oneLine(e.alarm)}` : ''}`;
 
 function diaryBody(p: PracticeData): string {
-  const sorted = [...p.diary].sort((a, b) => (a.date === b.date ? (a.id < b.id ? -1 : 1) : a.date < b.date ? -1 : 1));
+  // By date only, and the sort is stable: entries of one day stay in the order they were written.
+  const sorted = [...p.diary].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return ['# Diario', ...sorted.map((entry) => [`## ${entry.date} · ${entry.kind === 'outcome' ? 'esito' : 'nota'}`, `<!-- id:${entry.id} -->`, ...(entry.author ? [`*${oneLine(entry.author)}*`] : []), '', entry.text.trim()].join('\n'))].join('\n\n');
 }
 
 /** The practice's folder: every file of it, and the folders to make. */
-function practiceFiles(p: PracticeData, names: NameStyle, files: FolderFile[], dirs: string[]): void {
-  const base = `${PRACTICES_DIR}/${practiceFolder(p, names)}`;
+function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, files: FolderFile[], dirs: string[]): void {
+  const base = `${PRACTICES_DIR}/${practiceFolder(p, names, pins)}`;
+  const pinned = (entity: string, ids: readonly string[]): Map<string, string> => new Map(ids.flatMap((id) => (pins.stems?.has(`${entity}:${id}`) ? [[id, pins.stems.get(`${entity}:${id}`) as string] as [string, string]] : [])));
   for (const sub of ['Eventi', 'Compiti', 'Note', 'Note ancorate', 'Fonti']) dirs.push(`${base}/${sub}`);
   dirs.push(base);
 
   // Sources first: the anchored notes and the highlights link to their files.
-  const stems = uniqueNames(p.sources.filter((source) => source.text !== null).map((source) => ({ key: source.id, base: safeName(source.citation, 'fonte') })));
+  const withText = p.sources.filter((source) => source.text !== null);
+  const stems = uniqueNames(withText.map((source) => ({ key: source.id, base: safeName(source.citation, 'fonte') })), pinned('source', withText.map((source) => source.id)));
   const stemOf = (sourceId: string | null): string | null => (sourceId === null ? null : (stems.get(sourceId) ?? null));
   const citationOf = new Map(p.sources.map((source) => [source.id, source.citation]));
   const sourceRef = (sourceId: string | null): string | null => {
@@ -229,7 +243,7 @@ function practiceFiles(p: PracticeData, names: NameStyle, files: FolderFile[], d
   files.push({ path: `${base}/Documenti.md`, entity: 'documents', code: p.code, content: renderDocument({ tipo: 'documenti', pratica: link(p.code) }, DOCUMENTS_BODY), owner: 'editable' });
 
   // The dossier's free notes, one file each, named by their title and a short id (the id alone with `codes`).
-  const noteNames = uniqueNames(p.notesFree.map((note) => ({ key: note.id, base: names === 'codes' ? `N-${shortId(note.id, 8)}` : safeName(note.title, 'Nota') })));
+  const noteNames = uniqueNames(p.notesFree.map((note) => ({ key: note.id, base: names === 'codes' ? noteCodeName(note.id) : safeName(note.title, 'Nota') })), pinned('note', p.notesFree.map((note) => note.id)));
   for (const note of p.notesFree) {
     const front: FrontMatter = { id: note.id, pratica: link(p.code), riferita_a: sourceRef(note.aboutSourceId) };
     files.push({ path: `${base}/Note/${noteNames.get(note.id)}.md`, entity: 'note', code: note.id, content: renderDocument(front, note.text), owner: 'editable' });
@@ -280,9 +294,9 @@ function appFiles(): FolderFile[] {
 }
 
 /** The whole folder, from the model. Paths are unique: a practice's code is, and so is each name within its folder. */
-export function layoutFolder(model: FolderModel, names: NameStyle = 'titles'): FolderPlan {
+export function layoutFolder(model: FolderModel, names: NameStyle = 'titles', pins: Pins = {}): FolderPlan {
   const files: FolderFile[] = [...appFiles(), ...views(model)];
   const dirs: string[] = [APP_DIR, SCHEMA_DIR, SCADENZARIO, PRACTICES_DIR];
-  for (const practice of [...model.practices].sort((a, b) => (a.code < b.code ? -1 : 1))) practiceFiles(practice, names, files, dirs);
+  for (const practice of [...model.practices].sort((a, b) => (a.code < b.code ? -1 : 1))) practiceFiles(practice, names, pins, files, dirs);
   return { files, dirs };
 }
