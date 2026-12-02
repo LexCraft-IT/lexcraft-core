@@ -145,6 +145,21 @@ async function flow() {
   const afterRestore = await call(port, { path: `/api/dossiers/${dossierId}`, headers: { cookie: window1.cookie } });
   check('it comes back from the trash', restored.status === 200 && titles(afterRestore).includes('Appunto'), `status ${restored.status}`);
 
+  // Work in three levels, in the bundle: the router is mounted, the classes travel inside it, the engine computes a term.
+  const workStatus = await call(port, { path: '/api/work/status', headers: { cookie: window1.cookie } });
+  check('Work answers in the app: /api/work/status', workStatus.status === 200 && workStatus.json?.register?.kind === 'main', `status ${workStatus.status}`);
+  const workClasses = await call(port, { path: '/api/work/classes', headers: { cookie: window1.cookie } });
+  check(
+    'the classes of the Work fields are in the bundle',
+    workClasses.status === 200 && (workClasses.json?.classes ?? []).some((c) => c.model === 'WorkEvent' && c.field === 'date' && c.mirror === 'confirm'),
+    `status ${workClasses.status}`,
+  );
+  const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: { client: 'Rossi' } });
+  const workProceeding = await call(port, { method: 'POST', path: '/api/work/proceedings', headers: web, body: { practice: workPractice.json?.code, summerSuspension: 'yes' } });
+  const hearing = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'hearing', title: 'Prima udienza', date: '2027-03-10' } });
+  const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
+  check('a term is computed from a hearing by a catalogue rule', term.status === 201 && term.json?.computedDate === '2026-12-30', `status ${term.status}, ${term.json?.computedDate}`);
+
   // 14-15. What M1 does not do says so.
   const source = await call(port, { method: 'POST', path: '/fetch_article_text', headers: web, body: { act_type: 'codice civile', article: '1453' } });
   check('a source needs the network: 503', source.status === 503 && source.json?.detail === 'Per questo testo serve la rete.', `status ${source.status}`);

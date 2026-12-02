@@ -33,6 +33,8 @@ const result = await build({
   outfile: path.join(OUT, 'main.cjs'),
   // The driver is native, beside the bundle; pg's optional native binding is never used.
   external: ['better-sqlite3', 'pg-native', '*.node'],
+  // The class comments of the Work fragment travel inside the bundle as text (src/work/classes.ts).
+  loader: { '.prisma': 'text' },
   logLevel: 'warning',
   metafile: true,
 });

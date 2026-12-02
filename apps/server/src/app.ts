@@ -52,6 +52,7 @@ import { TRUST_PROXY } from './lib/trustProxy';
 import { webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
 import { localSections } from './local/online';
+import { localWork } from './local/work';
 
 const app = express();
 // The desktop app's local mode (G-612, spec §6): started by src/local/main.ts, behind its port's checks.
@@ -190,6 +191,8 @@ app.use('/api/lingo/lezioni', lingoLezioniRoutes);
 app.use('/api/lingo/corsi', lingoCorsiRoutes);
 // The planner's tasks, same reason.
 app.use('/api/tasks', taskRoutes);
+// Work in three levels (practices, proceedings, events): only in the desktop app; online `/api/work` is not mounted and answers 404.
+if (LOCAL_MODE) app.use('/api/work', localWork());
 // The acts (Atti, draft for Alfred and Guglielmo), same reason.
 app.use('/api/atti', attiRoutes);
 // A case's act files and instructions (LC50): its own paths under /api/dossiers, before the dossier routes.
