@@ -56,7 +56,10 @@ export function portGuard(port: number): RequestHandler {
 }
 
 export interface WindowCookies {
-  /** The cookies the shell sets in the window, for `http://127.0.0.1:<port>/`: HttpOnly, SameSite=Strict, Path=/. */
+  /**
+   * The cookies the shell sets in the window, for `http://127.0.0.1:<port>/`: HttpOnly, SameSite=Lax, Path=/. Lax because
+   * WebKit sends no Strict cookie on the window's move from the shell's own page to 127.0.0.1 (spec §6).
+   */
   cookies: Array<{ name: string; value: string }>;
 }
 
@@ -71,7 +74,7 @@ export function sessionExchange(launchSecret: string, open: (userAgent: string |
     const given = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : '';
     if (fromBrowser || !sameSecret(given, launchSecret)) return refuse(res, 403, 'LexCraft: richiesta non autorizzata');
     open(req.headers['user-agent']).then((body) => {
-      res.status(200).set('Cache-Control', 'no-store').json({ ...body, attributes: { path: '/', httpOnly: true, sameSite: 'Strict' } });
+      res.status(200).set('Cache-Control', 'no-store').json({ ...body, attributes: { path: '/', httpOnly: true, sameSite: 'Lax' } });
     }, next);
   };
 }

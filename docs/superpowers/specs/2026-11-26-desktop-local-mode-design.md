@@ -293,7 +293,7 @@ the 17 November trial, whose port checks all passed.
     - the window never goes to another site;
     - the port refuses any request another site starts (`Sec-Fetch-Site` cross-site or same-site, 403).
 
-    The exchange's answer still suggests `SameSite: Strict` in its `attributes`, which the shell does not read.
+    The exchange's answer names the same attributes (`attributes.sameSite: 'Lax'`).
   - The launch secret never travels in a URL. A request that looks like a browser's (an `Origin` or any `Sec-Fetch-*`
     header) is refused even with it.
   - Each exchange ends the profile's earlier sessions, so a cookie a window kept from an earlier launch opens
