@@ -79,6 +79,35 @@ const changeCount = () => prisma.workChange.count();
 
 const P = 'Pratiche/P-001 Rossi';
 
+/** The input of a read-back, as the job builds it (no job running): the scan's three sides. */
+async function readbackInput(api: Lawyer, root: string) {
+  const { loadFolderModel } = await import('../../src/work/folder/load');
+  const { layoutFolder } = await import('../../src/work/folder/layout');
+  const { pinsFrom } = await import('../../src/work/folder/writer');
+  const model = await loadFolderModel(api.user.id);
+  const registerId = (await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } })).id;
+  const rows = await prisma.workFolderFile.findMany({ where: { registerId } });
+  return { userId: api.user.id, root, registerId, model, plan: layoutFolder(model, 'titles', pinsFrom(rows, 'titles')), rows, now: () => new Date() };
+}
+/** One scan and its apply, with the writer not run in between: what a second edit of a file finds. */
+async function scanAndApply(api: Lawyer, root: string, between: () => Promise<void> = async () => undefined) {
+  const readback = await import('../../src/work/folder/readback');
+  const scan = await readback.scanFolder(await readbackInput(api, root));
+  await between();
+  return readback.applyScan(scan.outcomes);
+}
+
+/** Whether this file system takes `A` and `a` for one name (macOS and Windows by default). */
+const caseInsensitive = (() => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lexcraft-case-'));
+  try {
+    fs.writeFileSync(path.join(dir, 'a'), '');
+    return fs.existsSync(path.join(dir, 'A'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+})();
+
 /** A practice with one proceeding, started and written. */
 async function setup(extra: Record<string, unknown> = {}) {
   const api = await lawyer();
@@ -274,6 +303,9 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is refused',
     ['an alias', (text) => text.replace(/^cliente:.*$/m, 'cliente: &a Verdi').replace(/^controparte:.*$/m, 'controparte: *a'), 'YAML'],
     ['no front matter', (text) => text.replace(/^---\n[\s\S]*?\n---\n/, ''), 'front matter'],
     ['a changed code', setKey('codice', 'P-099'), 'identità'],
+    ['an explicit timestamp (a Date)', setKey('cliente', '!!timestamp 2027-01-01'), 'piatto'],
+    ['an explicit set', setKey('cliente', '!!set {a: ~}'), 'piatto'],
+    ['an explicit binary', setKey('cliente', '!!binary aGVsbG8='), 'piatto'],
     ['a block of the app cut in half', (text) => `${text}\n<!-- lexcraft:begin vuoto -->\n`, 'blocco'],
   ];
 
@@ -665,10 +697,69 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: the diary is appe
     expect(await prisma.workDiaryEntry.count()).toBe(0);
     expect((await review(api)).invalid[0].reason).toContain('Una voce nuova del diario non è valida');
   });
+
+  it('does not create again an entry the accepted base already holds, when the file is edited once more before the writer rewrote it', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Rossi' });
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    running.stop();
+
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-01\nPrima voce.\n`);
+    expect((await scanAndApply(api, root)).changed).toBe(true);
+    expect(await prisma.workDiaryEntry.count()).toBe(1);
+    // The base is now the file with the new entry still without its id; the person edits the file again before any rewrite.
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-03\nSeconda voce.\n`);
+    await scanAndApply(api, root);
+    await scanAndApply(api, root);
+    const entries = await prisma.workDiaryEntry.findMany({ orderBy: { date: 'asc' } });
+    expect(entries.map((entry) => [entry.date, entry.text])).toEqual([['2027-02-01', 'Prima voce.'], ['2027-02-03', 'Seconda voce.']]);
+    expect((await review(api)).conflicts).toEqual([]);
+  });
+
+  it('writes a heading-like line of an entry’s text escaped, reads it back unchanged, and never recreates the entry', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Rossi' });
+    const minutes = 'Verbale:\n## 2027-01-04\nudienza rinviata.\n\\## 2027-01-03 · esito\nun’altra riga';
+    await api.post('/diary', { practice: 'P-001', text: minutes, date: '2027-01-05' });
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    expect(read(root, diary)).toContain('\n\\## 2027-01-04\n');
+    expect(read(root, diary)).toContain('\n\\\\## 2027-01-03 · esito\n');
+
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-01\nVoce nuova.\n`);
+    await sync(running);
+    await sync(running);
+    const entries = await prisma.workDiaryEntry.findMany({ orderBy: { date: 'asc' } });
+    expect(entries.map((entry) => entry.text)).toEqual([minutes, 'Voce nuova.']);
+    const listed = await review(api);
+    expect([listed.conflicts, listed.invalid]).toEqual([[], []]);
+  });
+
+  it('does not recreate the entry either from a file an earlier version wrote, with the line unescaped', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Rossi' });
+    await api.post('/diary', { practice: 'P-001', text: 'Verbale:\n## 2027-01-04\nudienza rinviata.', date: '2027-01-05' });
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    // As the app wrote it before the escape: the file and the base both hold the bare line.
+    const bare = read(root, diary).replace('\n\\## 2027-01-04\n', '\n## 2027-01-04\n');
+    write(root, diary, bare);
+    const crypto = await import('node:crypto');
+    await prisma.workFolderFile.updateMany({ where: { path: `${P}/Diario.md` }, data: { content: bare, fingerprint: crypto.createHash('sha256').update(bare, 'utf8').digest('hex') } });
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-01\nVoce nuova.\n`);
+    await sync(running);
+    await sync(running);
+    expect(await prisma.workDiaryEntry.count()).toBe(2);
+    expect((await review(api)).conflicts).toEqual([]);
+  });
 });
 
 describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what is held', () => {
-  async function withTexts() {
+  async function withTexts(names: 'titles' | 'codes' = 'titles') {
     const api = await lawyer();
     const { practice, proceeding } = await made(api, { name: 'Rossi', client: 'Rossi' });
     const norma = { tipo_atto: 'codice civile', numero_articolo: '1453' };
@@ -680,7 +771,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what 
     await handEvent(api, proceeding.code, '2027-03-10');
     await api.post('/diary', { practice: 'P-001', text: 'Colloquio.', date: '2027-01-05' });
     const root = temp();
-    const started = start(api, root);
+    const started = start(api, root, { names });
     await started.job.idle();
     const snapshot = async () => JSON.stringify({
       changes: await prisma.workChange.count(),
@@ -846,23 +937,86 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what 
     await plant('vecchia.md', legacy, legacy);
     const edited = `${legacy}Aggiunta a mano.\n`;
     await plant('modificata.md', edited, legacy);
+    // The common file is in conflict too: the answer about the copy must leave that alone.
+    const common = anchoredFile(root);
+    write(root, common, read(root, common).replace('Vedi la sentenza.', 'Dal file comune.'));
+    await prisma.annotation.update({ where: { id: note.id }, data: { content: 'Dall’app.' } });
     const body = await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } });
     await sync(running);
     await sync(running);
 
     expect(fs.existsSync(abs(root, `${folder}/vecchia.md`))).toBe(false);
     expect(read(root, `${folder}/modificata.md`)).toBe(edited);
-    expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toEqual(body);
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Dall’app.');
     const listed = await review(api);
     expect(listed.invalid).toEqual([expect.objectContaining({ entity: 'anchored-note', path: `${folder}/modificata.md`, reason: expect.stringContaining('copia di una nota ancorata') })]);
+    expect(listed.conflicts).toEqual([expect.objectContaining({ path: common, code: note.id })]);
     expect(await prisma.workFolderFile.count({ where: { path: `${folder}/vecchia.md` } })).toBe(0);
     // The common file is untouched by all this, and the edited copy is put away on request, kept.
     expect(tree(root).filter((entry) => entry.startsWith('Note ancorate/'))).toHaveLength(1);
     expect((await api.post(`/folder/invalid/${listed.invalid[0].id}/restore`, {})).status).toBe(200);
     expect(fs.existsSync(abs(root, `${folder}/modificata.md`))).toBe(false);
-    expect(tree(root).filter((entry) => entry.startsWith('_lexcraft/versioni-sostituite/')).map((entry) => read(root, entry))).toContain(edited);
-    expect((await review(api)).invalid).toEqual([]);
+    expect(tree(root).filter((entry) => entry.startsWith('_lexcraft/versioni-sostituite/')).map((entry) => read(root, entry))).toEqual([edited]);
+    const after = await review(api);
+    expect(after.invalid).toEqual([]);
+    // Only the copy and its record went: the common file, its record and its conflict are as they were.
+    expect(after.conflicts).toEqual([expect.objectContaining({ path: common, code: note.id })]);
+    expect(read(root, common)).toContain('Dal file comune.');
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Dall’app.');
+    expect(await prisma.workFolderFile.findMany({ where: { entity: 'anchored-note', code: note.id }, select: { path: true } })).toEqual([{ path: common }]);
+  });
+
+  it('leaves one file for an anchored note moved by the person while it is in conflict, with the names of the codes style', async () => {
+    const { api, root, running, note } = await withTexts('codes');
+    const file = anchoredFile(root);
+    expect(file).toMatch(/^Note ancorate\/A-[a-z0-9]+\.md$/);
+    write(root, file, read(root, file).replace('Vedi la sentenza.', 'Dal file.'));
+    await prisma.annotation.update({ where: { id: note.id }, data: { content: 'Dall’app.' } });
+    fs.renameSync(abs(root, file), abs(root, 'Note ancorate/spostata.md'));
+    await sync(running);
+    await sync(running);
+    await sync(running);
+    expect(tree(root).filter((entry) => entry.startsWith('Note ancorate/'))).toEqual(['Note ancorate/spostata.md']);
+    expect((await review(api)).conflicts).toEqual([expect.objectContaining({ path: 'Note ancorate/spostata.md', code: note.id })]);
     expect(await prisma.workFolderFile.count({ where: { entity: 'anchored-note', code: note.id } })).toBe(1);
+    // Settled for the app: one file at its own name, the changed one kept.
+    const [conflict] = (await review(api)).conflicts;
+    expect((await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'database' })).status).toBe(200);
+    expect(tree(root).filter((entry) => entry.startsWith('Note ancorate/'))).toEqual([file]);
+    expect(read(root, file)).toContain('Dall’app.');
+  });
+
+  it('refuses a write over a note, a task or the dossier’s name that changed after the scan, and leaves the newer value', async () => {
+    const { api, root, running, note } = await withTexts();
+    const practice = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
+    const free = await prisma.dossierItem.findFirstOrThrow({ where: { dossierId: practice.dossierId, itemType: 'note' } });
+    const task = await prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title: 'Preparare', priority: 4, origin: 'lavoro' } });
+    await sync(running);
+    running.stop();
+    const anchored = anchoredFile(root);
+    const freeFile = tree(root).find((entry) => entry.endsWith('/Note/Appunto.md')) as string;
+    edit(root, anchored, (text) => text.replace('Vedi la sentenza.', 'Dal file.'));
+    edit(root, freeFile, (text) => text.replace('Una nota libera.', 'Dal file.'));
+    edit(root, `${P}/Compiti/${task.id}.md`, setKey('titolo', 'Dal file'));
+    edit(root, `${P}/P-001.md`, setKey('titolo', 'Dal file'));
+
+    const applied = await scanAndApply(api, root, async () => {
+      // Other writes land between the scan and the apply.
+      await prisma.annotation.update({ where: { id: note.id }, data: { content: 'Dall’app (ancorata).' } });
+      await prisma.dossierItem.update({ where: { id: free.id }, data: { content: 'Dall’app (libera).' } });
+      await prisma.task.update({ where: { id: task.id }, data: { title: 'Dall’app (compito)' } });
+      await prisma.dossier.update({ where: { id: practice.dossierId }, data: { name: 'Dall’app (pratica)' } });
+    });
+    expect(applied.retry).toBe(true);
+    expect(applied.changed).toBe(false);
+    expect((await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).content).toBe('Dall’app (ancorata).');
+    expect((await prisma.dossierItem.findUniqueOrThrow({ where: { id: free.id } })).content).toBe('Dall’app (libera).');
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).title).toBe('Dall’app (compito)');
+    expect((await prisma.dossier.findUniqueOrThrow({ where: { id: practice.dossierId } })).name).toBe('Dall’app (pratica)');
+    // The next scan sees four conflicts, not four overwrites.
+    const readback = await import('../../src/work/folder/readback');
+    const scan = await readback.scanFolder(await readbackInput(api, root));
+    expect(scan.outcomes.filter((outcome) => outcome.conflicts.length > 0).map((outcome) => outcome.entity).sort()).toEqual(['anchored-note', 'note', 'practice', 'task']);
   });
 
   it('keeps every anchor drawable after the edits an agent can make: a source, a passage, a note, a renamed file, a deleted file', async () => {
@@ -954,5 +1108,73 @@ describe.skipIf(!onLocalFile || process.platform === 'win32')('the practice fold
     const listed = await review(api);
     expect([listed.conflicts, listed.invalid, listed.deletions]).toEqual([[], [], []]);
     expect(fs.readdirSync(outside).sort()).toEqual(['Appunto.md', 'E-0001.md', 'nuovo.md']);
+  });
+});
+
+
+describe.skipIf(!onLocalFile)('the practice folder, read back: one code and paths that differ by case', () => {
+  it('refuses every file that claims a code whose own file is gone, and proposes no deletion while they stand for it', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima' });
+    await sync(running);
+    const original = `${P}/Eventi/E-0001.md`;
+    fs.copyFileSync(abs(root, original), abs(root, `${P}/Eventi/copia a.md`));
+    fs.copyFileSync(abs(root, original), abs(root, `${P}/Eventi/copia b.md`));
+    fs.rmSync(abs(root, original));
+    await sync(running);
+    await sync(running);
+
+    const listed = await review(api);
+    expect(listed.invalid.map((item: { path: string }) => item.path).sort()).toEqual([`${P}/Eventi/copia a.md`, `${P}/Eventi/copia b.md`]);
+    expect(listed.deletions).toEqual([]);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).deletedAt).toBeNull();
+
+    // Once only one of them is left it is the file: it is followed, and put back in its place.
+    fs.rmSync(abs(root, `${P}/Eventi/copia b.md`));
+    edit(root, `${P}/Eventi/copia a.md`, setKey('titolo', 'Prima, dopo'));
+    await sync(running);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).title).toBe('Prima, dopo');
+    expect(tree(root).filter((entry) => entry.includes('/Eventi/'))).toEqual([original]);
+    const after = await review(api);
+    expect([after.conflicts, after.invalid, after.deletions]).toEqual([[], [], []]);
+  });
+
+  it('applies the original and refuses only the copy while the original is where it was recorded', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima' });
+    await sync(running);
+    const original = `${P}/Eventi/E-0001.md`;
+    fs.copyFileSync(abs(root, original), abs(root, `${P}/Eventi/copia.md`));
+    edit(root, original, setKey('titolo', 'Prima, nell’originale'));
+    await sync(running);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).title).toBe('Prima, nell’originale');
+    expect((await review(api)).invalid.map((item: { path: string }) => item.path)).toEqual([`${P}/Eventi/copia.md`]);
+  });
+
+  it('takes a rename that changes only the case for the same file: one record, no deletion proposed, an edit in it applied', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima' });
+    await sync(running);
+    const folder = `${P}/Eventi`;
+    fs.renameSync(abs(root, `${folder}/E-0001.md`), abs(root, `${folder}/e-0001-tmp.md`));
+    fs.renameSync(abs(root, `${folder}/e-0001-tmp.md`), abs(root, `${folder}/e-0001.md`));
+    await sync(running);
+    await sync(running);
+    const only = () => tree(root).filter((entry) => entry.toLowerCase().startsWith(`${folder.toLowerCase()}/`));
+    expect(only()).toHaveLength(1);
+    expect(await prisma.workFolderFile.count({ where: { entity: 'event', code: 'E-0001' } })).toBe(1);
+    let listed = await review(api);
+    expect([listed.conflicts, listed.invalid, listed.deletions]).toEqual([[], [], []]);
+
+    edit(root, `${folder}/${path.posix.basename(only()[0])}`, setKey('titolo', 'Prima, dopo la rinomina'));
+    await sync(running);
+    await sync(running);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).title).toBe('Prima, dopo la rinomina');
+    expect(only()).toHaveLength(1);
+    expect(await prisma.workFolderFile.count({ where: { entity: 'event', code: 'E-0001' } })).toBe(1);
+    listed = await review(api);
+    expect([listed.conflicts, listed.invalid, listed.deletions]).toEqual([[], [], []]);
+    // On a file system that tells the two names apart this is an ordinary move: the file is back at its own name, and that is all.
+    if (!caseInsensitive) expect(only()).toEqual([`${folder}/E-0001.md`]);
   });
 });

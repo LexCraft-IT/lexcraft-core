@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseDocument, renderDocument } from '../../src/work/folder/frontMatter';
-import { carryObsidianKeys, entryKey, mergeDocs, normBody, parseDiary, practiceNotes, sameDocument, sameValue, type Doc } from '../../src/work/folder/merge';
+import { carryObsidianKeys, entryKey, escapeDiaryText, mergeDocs, normBody, parseDiary, practiceNotes, sameDocument, sameValue, type Doc } from '../../src/work/folder/merge';
 import { conflictsDocument, reviewId, shown } from '../../src/work/folder/review';
 
 /**
@@ -92,6 +92,17 @@ describe('the practice body, the diary, and sameness', () => {
     ]);
     expect(entryKey(entries[0])).not.toBe(entryKey({ ...entries[0], text: 'Colloquio cambiato.' }));
     expect(entryKey(entries[1])).toBe(entryKey({ ...entries[1], text: '*in corsivo*\n' }));
+  });
+
+  it('escapes a line of an entry that looks like a heading so that what is written is what is read, whatever the text holds', () => {
+    const text = 'Verbale:\n## 2027-01-04\nudienza.\n\\## 2027-01-03 · esito\n\\\\## 2027-01-02 · nota\n## Non una voce';
+    const written = escapeDiaryText(text);
+    expect(written.split('\n')).toEqual(['Verbale:', '\\## 2027-01-04', 'udienza.', '\\\\## 2027-01-03 · esito', '\\\\\\## 2027-01-02 · nota', '## Non una voce']);
+    const body = `# Diario\n\n## 2027-01-05 · nota\n<!-- id:d1 -->\n\n${written}\n\n## 2027-02-01\nNuova.`;
+    expect(parseDiary(body)).toEqual([
+      { id: 'd1', date: '2027-01-05', kind: 'note', author: null, text },
+      { id: null, date: '2027-02-01', kind: 'note', author: null, text: 'Nuova.' },
+    ]);
   });
 
   it('knows two texts are the same document whatever the quoting, the order, the line ends or Obsidian’s own keys', () => {

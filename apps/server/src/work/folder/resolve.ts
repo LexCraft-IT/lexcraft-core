@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import { AppError } from '../../middleware/errorHandler';
 import { workDb } from '../db';
 import { withChangeSource } from '../service/common';
-import { applyScan, scanFolder, type Outcome, type ReadbackInput, type Scan } from './readback';
+import { applyScan, isLegacyAnchored, scanFolder, type Outcome, type ReadbackInput, type Scan } from './readback';
 import { resolveInside } from './names';
 import { reviewId } from './review';
 import { REPLACED_DIR, keepCopy } from './writer';
@@ -65,6 +65,14 @@ export async function settleConflict(input: ReadbackInput, scan: Scan, id: strin
 
 export async function settleInvalid(input: ReadbackInput, scan: Scan, id: string): Promise<Settled> {
   const found = find(scan, 'invalid', id);
+  // A copy of an anchored note in a practice's folder (an earlier layout): the note is the common file, which stays as it is, any
+  // conflict on it included. Only the copy goes, kept first, with its record; nothing is written from the database.
+  if (isLegacyAnchored(found)) {
+    if (found.text !== null) await keepCopy(input.root, REPLACED_DIR, found.path, found.text, input.now());
+    await fs.rm(resolveInside(input.root, found.path), { force: true });
+    if (found.rowId !== null) await workDb.workFolderFile.delete({ where: { id: found.rowId } });
+    return { force: [], changed: false };
+  }
   return { force: [await toAppVersion(input, found)], changed: false };
 }
 

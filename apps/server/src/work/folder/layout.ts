@@ -1,4 +1,5 @@
 import { renderDocument, wikilink, type FrontMatter } from './frontMatter';
+import { escapeDiaryText } from './merge';
 import { AGENTS_MD, CLAUDE_MD, DOCUMENTS_BODY, README_MD } from './guide';
 import { KINDS, SCHEMA_FILES, schemaFor } from './keys';
 import type { AnchoredNoteData, EventData, FolderModel, PracticeData, ProceedingData, TaskData, ViewEventData } from './model';
@@ -190,7 +191,7 @@ const eventLine = (e: ViewEventData, practice = true): string =>
 function diaryBody(p: PracticeData): string {
   // By date only, and the sort is stable: entries of one day stay in the order they were written.
   const sorted = [...p.diary].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
-  return ['# Diario', ...sorted.map((entry) => [`## ${entry.date} · ${entry.kind === 'outcome' ? 'esito' : 'nota'}`, `<!-- id:${entry.id} -->`, ...(entry.author ? [`*${oneLine(entry.author)}*`] : []), '', entry.text.trim()].join('\n'))].join('\n\n');
+  return ['# Diario', ...sorted.map((entry) => [`## ${entry.date} · ${entry.kind === 'outcome' ? 'esito' : 'nota'}`, `<!-- id:${entry.id} -->`, ...(entry.author ? [`*${oneLine(entry.author)}*`] : []), '', escapeDiaryText(entry.text.trim())].join('\n'))].join('\n\n');
 }
 
 /** The practice's folder: every file of it, and the folders to make. */

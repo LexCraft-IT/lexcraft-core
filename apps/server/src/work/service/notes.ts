@@ -2,7 +2,8 @@ import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
 import { BY_THE_USER, trashDossierItems } from '../../trash/trash';
 import { assertDossierRoom } from '../../utils/dossierCaps';
-import { inWork, type WorkTx } from './common';
+import { normBody } from '../folder/merge';
+import { inWork, STALE_COPY, type WorkTx } from './common';
 import { livePractice } from './read';
 
 /**
@@ -41,12 +42,17 @@ export function createNote(userId: string, practiceCode: string, title: string, 
   });
 }
 
-/** The text of a note of the practice. A note an assistant wrote keeps its own path (the app's switch and review). */
-export function updateNoteText(userId: string, practiceCode: string, id: string, text: string): Promise<void> {
+/**
+ * The text of a note of the practice. A note an assistant wrote keeps its own path (the app's switch and review). `expected` is
+ * the text the caller read (its body, as `normBody` makes it): a note that is not that any more was written meanwhile, and the
+ * write is refused as a `version_conflict` (a note has no version), inside the same transaction.
+ */
+export function updateNoteText(userId: string, practiceCode: string, id: string, text: string, expected: string): Promise<void> {
   return inWork(userId, async (tx, registerId) => {
     const dossierId = await dossierOf(tx, registerId, practiceCode);
-    const row = await tx.dossierItem.findFirst({ where: { id, dossierId, itemType: 'note' }, select: { id: true, noteState: true } });
+    const row = await tx.dossierItem.findFirst({ where: { id, dossierId, itemType: 'note' }, select: { id: true, noteState: true, content: true } });
     if (!row) throw new AppError(404, 'Nota non trovata.');
+    if (normBody(typeof row.content === 'string' ? row.content : '') !== expected) throw new AppError(409, STALE_COPY, 'version_conflict');
     if (row.noteState !== null) throw new AppError(409, 'È una nota dell’assistente: il suo testo si modifica dall’app, non dal file.');
     await tx.dossierItem.update({ where: { id: row.id }, data: { content: text } });
   });

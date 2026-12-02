@@ -43,9 +43,11 @@ export function renderDocument(front: FrontMatter, body = ''): string {
 export type ParsedDocument = { front: Record<string, unknown>; body: string };
 
 /**
- * The YAML core schema, nothing custom: no aliases (`maxAliasCount: 0`), no merge keys, no duplicate keys, and no tag the core
- * schema does not know. YAML only warns about an unknown tag and reads its scalar as text; here it is a refusal, so a
- * `!!js/function` or any tag of another loader never passes for a value.
+ * The YAML core schema, nothing custom: no aliases (`maxAliasCount: 0`), no merge keys, no duplicate keys, and no unknown tag.
+ * YAML only warns about an unknown tag (`!!js/function`) and reads its scalar as text; here that is a refusal. The library still
+ * resolves the explicit tags of the YAML 1.1 types (`!!binary`, `!!timestamp`, `!!set`, `!!omap`) and hands back a Buffer, a
+ * Date, a Set or a Map: the parser lets them through, and `isFlat` is what stops them, so whoever reads a front matter checks it
+ * (`readback.ts` does, in `shapeProblem`).
  */
 function load(block: string): unknown {
   const document = YAML.parseDocument(block, { schema: 'core', merge: false, strict: true, uniqueKeys: true, logLevel: 'error' });
@@ -55,7 +57,7 @@ function load(block: string): unknown {
 }
 
 /**
- * A document read back: the first block between `---` lines through the YAML core schema (no custom tags, no merge
+ * A document read back: the first block between `---` lines through the YAML core schema (no unknown tags, no aliases, no merge
  * keys), and the rest as the body. Throws on a block that is not YAML, is not a plain mapping, or is over the limit.
  * The read-back (`readback.ts`) reads every file of the folder with it, and the writer compares documents with it.
  */
