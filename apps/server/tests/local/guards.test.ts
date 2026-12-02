@@ -90,7 +90,7 @@ describe("the shell's exchange", () => {
     expect(answer.headers['cache-control']).toBe('no-store');
     expect(JSON.parse(answer.text)).toEqual({
       cookies: [{ name: WINDOW_COOKIE, value: windowToken }],
-      attributes: { path: '/', httpOnly: true, sameSite: 'Strict' },
+      attributes: { path: '/', httpOnly: true, sameSite: 'Lax' },
     });
   });
 
