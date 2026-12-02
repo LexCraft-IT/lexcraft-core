@@ -43,9 +43,23 @@ export function renderDocument(front: FrontMatter, body = ''): string {
 export type ParsedDocument = { front: Record<string, unknown>; body: string };
 
 /**
- * A document read back: the first block between `---` lines through the YAML core schema (no custom tags, no merge
+ * The YAML core schema, nothing custom: no aliases (`maxAliasCount: 0`), no merge keys, no duplicate keys, and no unknown tag.
+ * YAML only warns about an unknown tag (`!!js/function`) and reads its scalar as text; here that is a refusal. The library still
+ * resolves the explicit tags of the YAML 1.1 types (`!!binary`, `!!timestamp`, `!!set`, `!!omap`) and hands back a Buffer, a
+ * Date, a Set or a Map: the parser lets them through, and `isFlat` is what stops them, so whoever reads a front matter checks it
+ * (`readback.ts` does, in `shapeProblem`).
+ */
+function load(block: string): unknown {
+  const document = YAML.parseDocument(block, { schema: 'core', merge: false, strict: true, uniqueKeys: true, logLevel: 'error' });
+  if (document.errors.length > 0) throw document.errors[0];
+  if (document.warnings.some((warning) => warning.code === 'TAG_RESOLVE_FAILED')) throw new Error('front matter has a custom tag');
+  return document.toJS({ maxAliasCount: 0 });
+}
+
+/**
+ * A document read back: the first block between `---` lines through the YAML core schema (no unknown tags, no aliases, no merge
  * keys), and the rest as the body. Throws on a block that is not YAML, is not a plain mapping, or is over the limit.
- * The writing side uses it in tests to prove a round trip; the read-back of a later pull request builds on it.
+ * The read-back (`readback.ts`) reads every file of the folder with it, and the writer compares documents with it.
  */
 export function parseDocument(text: string): ParsedDocument {
   const lines = text.replace(/\r\n?/g, '\n').split('\n');
@@ -54,7 +68,7 @@ export function parseDocument(text: string): ParsedDocument {
   if (end < 0) throw new Error('front matter not closed');
   const block = lines.slice(1, end).join('\n');
   if (Buffer.byteLength(block, 'utf8') > MAX_FRONT_MATTER_BYTES) throw new Error('front matter too large');
-  const parsed: unknown = block.trim() === '' ? {} : YAML.parse(block, { schema: 'core', merge: false, maxAliasCount: 0, strict: true, uniqueKeys: true });
+  const parsed: unknown = block.trim() === '' ? {} : load(block);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('front matter is not a mapping');
   return { front: parsed as Record<string, unknown>, body: lines.slice(end + 1).join('\n').replace(/^\n/, '') };
 }

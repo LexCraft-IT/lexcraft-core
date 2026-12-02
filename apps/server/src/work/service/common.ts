@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
@@ -44,8 +45,16 @@ export function changedFields(row: Row, patch: Row): Row {
   return out;
 }
 
+const changeSource = new AsyncLocalStorage<'folder'>();
+
 /**
- * One WorkChange row per field written (spec §2.6), source `app`. `before` is null for a row just created: every field
+ * Runs `fn` with every change it logs marked as made from the practice folder (spec §8.2, source `folder`) instead of the app:
+ * the read-back goes through the same services as a request, and only the mark differs.
+ */
+export const withChangeSource = <T>(source: 'folder', fn: () => Promise<T>): Promise<T> => changeSource.run(source, fn);
+
+/**
+ * One WorkChange row per field written (spec §2.6), source `app` (or `folder` inside `withChangeSource`). `before` is null for a row just created: every field
  * it was given is logged (so its code stays in the log for good, see `codes.ts`). Fields that did not change are not.
  */
 export async function logChanges(
@@ -68,7 +77,7 @@ export async function logChanges(
       field,
       before: before === null ? null : loggedValue(before[field]),
       after: loggedValue(value),
-      source: 'app',
+      source: changeSource.getStore() ?? 'app',
     }));
   if (data.length > 0) await tx.workChange.createMany({ data });
 }
