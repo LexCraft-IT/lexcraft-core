@@ -1121,9 +1121,10 @@ Breaking one of these breaks the product. Read before editing.
     opening with the measure's register number; a page of that style without it is
     `fonte_non_raggiungibile`), and its text is not the XML's (a heading word replaced about 90
     characters in, the panel and the object moved, the secretary's name dropped, words added). The
-    owner chose the page as the text (G-650, 28 November 2026), with the one deliberate re-recording
-    of `consiglio_di_stato_sent_2270_2019`; the notes stored on the XML's projection are listed apart
-    as not found. The page's body is read in order, one line per
+    owner chose the page as the text (G-650, 28 November 2026); the notes stored on the XML's
+    projection are listed apart as not found. The golden only grew (G-656): the real pages' keys end
+    in `_pagina`, and `ga_synthetic_document` and `consiglio_di_stato_sent_2270_2019` stay as the
+    record of the former XML's projection, read by no case. The page's body is read in order, one line per
     paragraph, cell or `<br>` run; ASCII whitespace runs become one space, each line is stripped at
     its edges (non-breaking spaces too, as `str.strip` does), nothing else changes (the stylesheet's
     own words stay); the head and comments are not text. The former XML, if it comes back, gives the

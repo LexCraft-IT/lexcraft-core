@@ -55,8 +55,10 @@ def local_curia_cases() -> dict:
 def local_ga_cases() -> dict:
     """{key: testo} for each private page of the administrative courts, bytes as the portal served
     them (`ga_<key>.html`, the key as the convention writes it with «_» for «:»:
-    `ga_consiglio_di_stato_sent_2270_2019.html`; since G-650 the page, no longer the XML)."""
-    return {path.stem.removeprefix("ga_"): giustizia_amministrativa.read_document(path.read_bytes())[0]
+    `ga_consiglio_di_stato_sent_2270_2019.html`; since G-650 the page, no longer the XML). The golden
+    keys end in `_pagina`: the keys without it hold the former XML's projections, which the golden
+    keeps (it only grows) and no case reads any more."""
+    return {path.stem.removeprefix("ga_") + "_pagina": giustizia_amministrativa.read_document(path.read_bytes())[0]
             for path in sorted(PRIVATE.glob("ga_*.html"))}
 
 

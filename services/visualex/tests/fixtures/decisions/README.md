@@ -68,7 +68,9 @@ it is the index's own coordinate fields, nothing else.
 written for the tests in the portal's shapes: no real decision, no real name.
 `ga_document_rendered.html` is the page the portal has rendered from the court's XML since
 November 2026, the text the reader keeps (G-650). `ga_document.xml` is the court's former XML, which
-now gives the day of publication only.
+now gives the day of publication only. The golden keeps the XML's projections
+(`ga_synthetic_document`, `consiglio_di_stato_sent_2270_2019`) and freezes the pages under keys
+ending in `_pagina` (G-656: the golden only grows).
 
 Real pages, local only, in `private/` as `ga_<key>.html`, bytes exactly as the portal served
 them, the key as the convention writes it with «_» for «:» (they name parties and counsel, so
