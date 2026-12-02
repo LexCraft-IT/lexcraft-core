@@ -56,11 +56,22 @@ function start(launchSecret) {
       const ready = /^LEXCRAFT_READY port=(\d+) ready_ms=(\d+)$/m.exec(out);
       if (ready) {
         clearTimeout(timer);
-        resolve({ child, exited, ready: true, port: Number(ready[1]), readyMs: Number(ready[2]), stderr: () => err });
+        resolve({ child, exited, ready: true, port: Number(ready[1]), readyMs: Number(ready[2]), stderr: () => err, stdout: () => out });
       }
     });
     void exited.then((code) => { clearTimeout(timer); resolve({ child, exited, ready: false, stderr: () => err, why: `exited ${code}` }); });
   });
+}
+
+/** Polls `read` until it answers something, or gives up. */
+async function waitFor(read, timeoutMs) {
+  const until = Date.now() + timeoutMs;
+  for (;;) {
+    const value = read();
+    if (value) return value;
+    if (Date.now() > until) return null;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 async function stop(server) {
@@ -159,6 +170,15 @@ async function flow() {
   const hearing = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'hearing', title: 'Prima udienza', date: '2027-03-10' } });
   const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
   check('a term is computed from a hearing by a catalogue rule', term.status === 201 && term.json?.computedDate === '2026-12-30', `status ${term.status}, ${term.json?.computedDate}`);
+
+  // The alert job's line for the shell (spec §6.3, the contract in src/local/main.ts): a deadline due today, written by the
+  // web, is told at once, in counts, with no name of the client or of the event.
+  const rome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
+  await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Memoria riservata Bianchi', date: rome } });
+  const notices = () => [...first.stdout().matchAll(/^LEXCRAFT_NOTIFY count=(\d+) text=([A-Za-z0-9+/]+={0,2})$/gm)].map((m) => ({ count: Number(m[1]), text: Buffer.from(m[2], 'base64').toString('utf8') }));
+  const notice = await waitFor(() => notices().find((line) => /\bscadenz[ae] oggi\b/.test(line.text)), 10_000);
+  check('a deadline due today makes the sidecar write a LEXCRAFT_NOTIFY line', Boolean(notice) && notice.count >= 1, `got: ${JSON.stringify(notices())}`);
+  check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/Rossi|Bianchi|Memoria|Pratica|Prima udienza|Costituzione/i.test(line.text)), JSON.stringify(notices()));
 
   // 14-15. What M1 does not do says so.
   const source = await call(port, { method: 'POST', path: '/fetch_article_text', headers: web, body: { act_type: 'codice civile', article: '1453' } });

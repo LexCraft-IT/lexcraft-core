@@ -6,6 +6,7 @@ import { nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
+import { moveOpenTasks, syncLinkedDueDates } from './linkedTasks';
 import { areasByType } from './lists';
 import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
 
@@ -81,6 +82,8 @@ type CreateEventInput = z.infer<typeof createEventSchema>;
 
 /** What changes the date of the events that start from this one. */
 const ORIGIN_FIELDS = ['date', 'channel', 'receivedAtTime'];
+/** What changes the event's own effective date, and so the due date of the tasks it generated (spec §2.8). */
+const DATE_FIELDS = ['date', 'manualOverride', 'computedDate'];
 
 /** The rows an event's computation needs: its origin (hand-written date, same practice) and its rule. */
 async function resolveComputation(tx: WorkTx, registerId: string, practiceId: string, originCode: string, ruleCode: string) {
@@ -139,7 +142,8 @@ export function getEvent(userId: string, code: string) {
 
 /**
  * The one way an existing event is written: the fields that changed (version + 1, refused as 409 when the row moved), one
- * change log row each, and, when its date, channel or receipt time changed, the events that start from it recomputed.
+ * change log row each, and, when its date, channel or receipt time changed, the events that start from it recomputed; when
+ * its effective date may have changed, the tasks it generated take the new due date, in the same transaction.
  * `origin` is the origin's code when `originEventId` is among the fields: the log names the code, not the id.
  */
 export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null): Promise<LoadedEvent> {
@@ -148,6 +152,7 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
   assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } as Prisma.WorkEventUpdateManyMutationInput })).count);
   const { originEventId, ...loggedDiff } = diff;
   await logChanges(tx, registerId, 'event', row.code, { ...row, origin: row.originEvent?.code ?? null }, originEventId === undefined ? loggedDiff : { ...loggedDiff, origin: origin ?? null });
+  if (DATE_FIELDS.some((field) => field in diff)) await syncLinkedDueDates(tx, [row.id]);
   if (ORIGIN_FIELDS.some((field) => field in diff)) await recomputeEvents(tx, await dependentsOf(tx, userId, [row.id]));
   return reloadEvent(tx, row.id);
 }
@@ -290,7 +295,7 @@ export function markHeld(userId: string, code: string, input: z.infer<typeof hel
  * A hearing postponed (spec §4.6): the old one becomes «Rinviata», a new hearing is created on the new date, and each
  * open event computed from the old one that is in the list moves to the new one and is recomputed. The list is, by
  * default, the events whose rule has `followsPostponement`; the client may send its own (`follow`), which the lawyer
- * chose after seeing the default.
+ * chose after seeing the default. The open tasks of the old hearing move to the new one with its date (spec §2.8).
  */
 export function postponeHearing(userId: string, code: string, input: z.infer<typeof postponeSchema>) {
   return inWork(userId, async (tx, registerId) => {
@@ -317,6 +322,9 @@ export function postponeHearing(userId: string, code: string, input: z.infer<typ
       peremptory: row.peremptory,
       toVerify: row.toVerify,
     });
+    // The tasks still to do follow the hearing to its new date; the done ones stay with the one they were for.
+    await moveOpenTasks(tx, old.id, created.id);
+    await syncLinkedDueDates(tx, [created.id]);
     const moved: WorkEvent[] = [];
     for (const dependent of dependents.filter((event) => follow.has(event.code))) {
       const current = await tx.workEvent.findUniqueOrThrow({ where: { id: dependent.id } });
