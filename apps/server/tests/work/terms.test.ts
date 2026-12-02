@@ -97,6 +97,14 @@ describe('forward terms in days (art. 155 c.p.c.)', () => {
     expect(dayOf(compute('2026-03-02', { quantity: 5, saturdayIsHoliday: false }))).toBe('2026-03-07');
   });
 
+  it('marks a date that a Saturday moved, and only that one', () => {
+    const moved = compute('2026-03-02', { quantity: 5, saturdayIsHoliday: true });
+    expect(moved.ok && moved.marks).toContain('saturday-moved');
+    // Monday 2 March + 6 = Sunday 8 March: the Monday either way, so the Saturday moved nothing.
+    const sunday = compute('2026-03-02', { quantity: 6, saturdayIsHoliday: true });
+    expect(sunday.ok && sunday.marks).not.toContain('saturday-moved');
+  });
+
   it('moves an end on one of the court\'s own holidays only when the court is given', () => {
     // Monday 22 June + 7 = Monday 29 June.
     expect(dayOf(compute('2026-06-22', { quantity: 7 }))).toBe('2026-06-29');
@@ -329,6 +337,6 @@ describe('the catalogue (spec §4.0)', () => {
     const entry = catalogueRule('IMPUGN-BREVE-30');
     if (!entry) throw new Error('missing rule');
     // 11 days to 31 July, 19 from 1 September: Saturday 19 September, extended to Monday 21 September.
-    expect(computeTerm({ originDay: '2026-07-20', rule: entry, suspension: 'yes' })).toEqual({ ok: true, day: '2026-09-21', marks: [] });
+    expect(computeTerm({ originDay: '2026-07-20', rule: entry, suspension: 'yes' })).toEqual({ ok: true, day: '2026-09-21', marks: ['saturday-moved'] });
   });
 });

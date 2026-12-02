@@ -50,7 +50,7 @@ export type TermInput = {
   viaPec?: boolean;
 };
 
-export type TermMark = 'suspension-not-stated' | 'pec-after-21';
+export type TermMark = 'suspension-not-stated' | 'pec-after-21' | 'saturday-moved';
 
 export type TermResult = { ok: true; day: string; marks: TermMark[] } | { ok: false; refused: string };
 
@@ -198,6 +198,11 @@ export function computeTerm(input: TermInput): TermResult {
 
     const settled = settleOnWorkingDay(end, rule, extraHolidays);
     if (settled === null) return refuse('Non si trova un giorno lavorativo vicino alla scadenza: controllare i giorni festivi inseriti.');
+    // A Saturday treated as a holiday moved the date (spec §4.0): the app shows the rule's note, since art. 155, co. 5,
+    // c.p.c. covers procedural acts outside a hearing and art. 2963 c.c. does not name the Saturday.
+    if (rule.saturdayIsHoliday && settleOnWorkingDay(end, { ...rule, saturdayIsHoliday: false }, extraHolidays) !== settled) {
+      marks.push('saturday-moved');
+    }
     return { ok: true, day: dayFromNumber(settled), marks };
   } catch (error) {
     if (error instanceof RangeError) return refuse('Una data è fuori dall’intervallo che il calcolo sa trattare o non esiste nel calendario.');
