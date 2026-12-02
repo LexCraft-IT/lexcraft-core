@@ -194,8 +194,8 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     case's judgment, joined cases included, then its Italian XHTML or, before about 2009, the
     former HTML; design 2026-10-12 §4), `giustizia_amministrativa.py` and `tar_seats.py` (the
     Consiglio di Stato, the C.G.A.R.S. and the TAR from giustizia-amministrativa.it: the portal's
-    search form, read from the page each time, then the court's XML document, or the page the
-    portal has rendered from it since November 2026, read for its day only; the 29 seats, a copy
+    search form, read from the page each time, then the page the portal renders for the measure
+    (G-650; the court's former XML gives the day only); the 29 seats, a copy
     of `conventions/sources/tar-seats.json`; design 2026-10-12-administrative-courts), `resolver.py` (one outcome, lookups
     cached per archive), `http.py` (the readers' own `ThrottledHttpClient` and honest
     User-Agent); behind `POST /search_decisions` and `POST /fetch_decision_pdf`: `search.py`
@@ -1102,7 +1102,7 @@ Breaking one of these breaks the product. Read before editing.
     lines, so without it a block is one paragraph. Both add line breaks and nothing else.
     Whatever changes the shape of what a reader returns must raise the version in its cache
     key (`italgiure:v4:…`, `corte_cost:v2:…`, `curia:v1:…`, one answer per case: the list of its
-    judgments; `ga:v1:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
+    judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
     number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
     so Task 7c raised no version of its own.
     The characters of a decision's text are to be frozen like an article's (root rule 23): the readers
@@ -1115,18 +1115,20 @@ Breaking one of these breaks the product. Read before editing.
     characters, U+2011 included; it drops the footnote calls and the procedure-language note (which
     becomes `lingua_processuale`; any other footnote stays, at the end), the former format's keywords
     and summary, and the General Court's closing index. `tests/test_decisions_curia_live.py` (`-m live`) re-reads three real judgments.
-    The administrative courts' reader is in it too (`ga_synthetic_document`; real documents as
-    `private/ga_<key>.xml`): each `h:div` of the court's XML is a line, a div inside a div is read
-    once, ASCII whitespace runs become one space; it leaves out the metadata block and the German
-    twins (`…Ted`), and reads the bytes in the encoding the document declares. Since November 2026
-    the portal serves, at the same link, a page rendered from that XML by the court's stylesheet
-    (`<body class="corpo">` opening with the measure's register number; a page of that style
-    without it is `fonte_non_raggiungibile`): its text is not the XML's (a heading word replaced about 90 characters
-    in, the panel and the object moved, the secretary's name dropped, words added), so
-    `read_document` returns no text for it, only the day of publication, and the decision comes
-    with `testo_non_disponibile` like a PDF; a new projection from that page needs the owner's
-    decision. Its search never
-    drops a result row in silence: a row it cannot read, fewer rows than the portal's count, a
+    The administrative courts' reader is in it too (`ga_synthetic_page`; real pages as
+    `private/ga_<key>.html` in the `_local` twin). Since November 2026 the portal serves, at the
+    document link, a page rendered from the court's XML by its stylesheet (`<body class="corpo">`
+    opening with the measure's register number; a page of that style without it is
+    `fonte_non_raggiungibile`), and its text is not the XML's (a heading word replaced about 90
+    characters in, the panel and the object moved, the secretary's name dropped, words added). The
+    owner chose the page as the text (G-650, 28 November 2026), with the one deliberate re-recording
+    of `consiglio_di_stato_sent_2270_2019`; the notes stored on the XML's projection are listed apart
+    as not found. The page's body is read in order, one line per
+    paragraph, cell or `<br>` run; ASCII whitespace runs become one space, each line is stripped at
+    its edges (non-breaking spaces too, as `str.strip` does), nothing else changes (the stylesheet's
+    own words stay); the head and comments are not text. The former XML, if it comes back, gives the
+    day only, and the texts cached from it (`ga:v1:…`) are not served: the key is `ga:v2:…`. Its
+    search never drops a result row in silence: a row it cannot read, fewer rows than the portal's count, a
     seat the form does not offer or an answer for another seat is `fonte_non_raggiungibile`.
     The freeze binds now that notes and highlights on decisions are stored (PR 4): a change to a
     reader that moves the projection's hash is a bug in the reader, never a reason to re-record the

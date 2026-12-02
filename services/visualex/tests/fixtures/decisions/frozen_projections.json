@@ -115,12 +115,32 @@
     "sha256": "264d4b3a78b70c1c9aface04de56a9aa0d1b670911475904321b1475ae543772",
     "length": 51850
   },
-  "ga_synthetic_document": {
-    "sha256": "d4418d20c4f1fcafde96a00760ceac2ac777eda59296ec8f3635375597ab49c0",
-    "length": 295
-  },
   "consiglio_di_stato_sent_2270_2019": {
-    "sha256": "1fd8d86089bd69f946da2289c663f603aa9764d7341194819c59f7179499e83e",
-    "length": 22232
+    "sha256": "c8a4f14ccc31330793ea72c671b598c303a7597f5c8384e6065192f9cc2263c1",
+    "length": 22340
+  },
+  "ga_synthetic_page": {
+    "sha256": "a6b3cfde4c61a9f7c718ad09a6506bea883bee3c315309285d6d02ea16d1ba69",
+    "length": 521
+  },
+  "cgars_sent_450_2022": {
+    "sha256": "38b23b6eef49dc313400242c645b019b7a99dc6f8a9fb769e6c432f81a920349",
+    "length": 24028
+  },
+  "consiglio_di_stato_ocau_2270_2019": {
+    "sha256": "fbb5575fc763804678b8ad4972b010e033fae4344e85adbbe258aa93e2ab66e5",
+    "length": 3315
+  },
+  "consiglio_di_stato_ocol_8436_2022": {
+    "sha256": "f1307b23058a349ccb9eebdcedb789667a7aee25e35901c9179983c7e8849704",
+    "length": 41755
+  },
+  "tar_bolzano_ocol_30_2021": {
+    "sha256": "0bf4f39f630393f24b47b739da8abfcfd53b4473bc48013d43e5ce04b032f681",
+    "length": 22653
+  },
+  "tar_napoli_sent_3158_2020": {
+    "sha256": "9040c857e7319caa74d80d4e85d6235ad4b93a644e8a84e01a298d9a72df6504",
+    "length": 19956
   }
 }

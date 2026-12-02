@@ -61,3 +61,26 @@ rnc-dat` — `numFound` 3,904 that day; the first five of that exact query (slic
 `rows=100` read of the same query, used to measure the false-match rate; a `rows=5` request
 returns the same first five, since the sort is deterministic). No party's text is in this file:
 it is the index's own coordinate fields, nothing else.
+
+## The administrative courts (giustizia-amministrativa.it)
+
+`ga_search_page.html`, `ga_results.html`, `ga_document.xml` and `ga_document_rendered.html` are
+written for the tests in the portal's shapes: no real decision, no real name.
+`ga_document_rendered.html` is the page the portal has rendered from the court's XML since
+November 2026, the text the reader keeps (G-650). `ga_document.xml` is the court's former XML, which
+now gives the day of publication only.
+
+Real pages, local only, in `private/` as `ga_<key>.html`, bytes exactly as the portal served
+them, the key as the convention writes it with «_» for «:» (they name parties and counsel, so
+they are never committed):
+
+- `ga_consiglio_di_stato_sent_2270_2019.html`: Consiglio di Stato, sentenza no. 2270 of 2019;
+- `ga_consiglio_di_stato_ocau_2270_2019.html`: Consiglio di Stato, ordinanza cautelare no. 2270 of 2019;
+- `ga_consiglio_di_stato_ocol_8436_2022.html`: Consiglio di Stato, ordinanza collegiale no. 8436 of 2022;
+- `ga_cgars_sent_450_2022.html`: C.G.A.R.S., sentenza no. 450 of 2022;
+- `ga_tar_napoli_sent_3158_2020.html`: TAR Napoli, sentenza no. 3158 of 2020;
+- `ga_tar_bolzano_ocol_30_2021.html`: T.R.G.A. Bolzano, ordinanza collegiale no. 30 of 2021 (in German).
+
+To fetch one again, take the document link from the portal's search, as the reader does
+(`GiustiziaAmministrativaReader.search`, then the result's `url`), with a few seconds between
+requests. Recorded on 2026-11-28.

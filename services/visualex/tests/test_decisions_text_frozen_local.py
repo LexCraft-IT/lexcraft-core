@@ -19,7 +19,7 @@ PRIVATE = pathlib.Path(__file__).parent / "fixtures" / "decisions" / "private"
 
 _CASSAZIONE = PRIVATE.exists() and any(PRIVATE.glob("*.clean.pdf"))
 _CURIA = PRIVATE.exists() and any(PRIVATE.glob("curia_6*"))
-_GA = PRIVATE.exists() and any(PRIVATE.glob("ga_*.xml"))
+_GA = PRIVATE.exists() and any(PRIVATE.glob("ga_*.html"))
 
 
 def local_cases() -> dict:
@@ -53,10 +53,11 @@ def local_curia_cases() -> dict:
 
 
 def local_ga_cases() -> dict:
-    """{key: testo} for each private document of the administrative courts (`ga_<key>.xml`, the
-    key as the convention writes it with «_» for «:»: `ga_consiglio_di_stato_sent_2270_2019.xml`)."""
-    return {path.stem.removeprefix("ga_"): giustizia_amministrativa.text_from_document(path.read_bytes())
-            for path in sorted(PRIVATE.glob("ga_*.xml"))}
+    """{key: testo} for each private page of the administrative courts, bytes as the portal served
+    them (`ga_<key>.html`, the key as the convention writes it with «_» for «:»:
+    `ga_consiglio_di_stato_sent_2270_2019.html`; since G-650 the page, no longer the XML)."""
+    return {path.stem.removeprefix("ga_"): giustizia_amministrativa.read_document(path.read_bytes())[0]
+            for path in sorted(PRIVATE.glob("ga_*.html"))}
 
 
 CASES = local_cases() if _CASSAZIONE else {}
