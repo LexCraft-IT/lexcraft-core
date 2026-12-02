@@ -722,7 +722,8 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what 
     expect(((await prisma.dossierItem.findUniqueOrThrow({ where: { id: source.id } })).content as { article_text: string }).article_text).toBe(ARTICLE);
     const listed = await review(api);
     expect([listed.conflicts, listed.invalid, listed.deletions]).toEqual([[], [], []]);
-    // A source file renamed or deleted is put back, and nothing is proposed.
+    // A source file renamed or deleted is put back, and nothing is proposed. (Read-only on disk: Windows refuses to delete it as it is.)
+    fs.chmodSync(file, 0o644);
     fs.rmSync(file, { force: true });
     await sync(running);
     expect(fs.readFileSync(file).equals(Buffer.from(ARTICLE, 'utf8'))).toBe(true);
