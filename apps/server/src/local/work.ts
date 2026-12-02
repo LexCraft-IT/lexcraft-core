@@ -9,3 +9,9 @@ import type { RequestHandler } from 'express';
 export function localWork(): RequestHandler {
   return (require('../work/router') as { workRouter: RequestHandler }).workRouter;
 }
+
+/** Work's alert job (spec §6.3), reached the same way: the online type check never follows it into `src/work/`. */
+export function localNoticeJob(): (options: { userId: string; write: (line: string) => void }) => { stop: () => void } {
+  return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })
+    .startNoticeJob;
+}

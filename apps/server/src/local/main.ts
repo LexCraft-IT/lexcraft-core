@@ -160,7 +160,7 @@ async function main(): Promise<void> {
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
-  const { startNoticeJob } = await import('../work/noticeJob');
+  const startNoticeJob = (await import('./work')).localNoticeJob();
   const noticeJob = startNoticeJob({ userId: profile.id, write: (line) => process.stdout.write(line) });
 
   let stopping = false;
