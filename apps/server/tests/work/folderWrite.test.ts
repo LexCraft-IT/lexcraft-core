@@ -345,19 +345,22 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     expect(rows.filter((row) => /Rossi|Bozza/.test(row.path))).toEqual([]);
   });
 
-  it('leaves where it is a file a person edited when the style changes', async () => {
+  it('leaves where it is a file a person edited when the style changes, and writes no second file for it', async () => {
     const api = await lawyer();
     await made(api, { name: 'Verdi' });
     const root = temp();
     const titled = start(api, root);
     await titled.job.idle();
-    const edited = 'Pratiche/P-001 Verdi/P-001-A.md';
+    // Documenti.md is the lawyer's own list of links: editable, and never read back by the app.
+    const edited = 'Pratiche/P-001 Verdi/Documenti.md';
     fs.writeFileSync(path.join(root, edited), `${read(root, edited)}\nAppunto mio.\n`);
     titled.job.stop();
     const codes = start(api, root, { names: 'codes' });
     await codes.job.idle();
     expect(read(root, edited)).toContain('Appunto mio.');
+    // The files nobody touched moved to the code names; the edited one has no twin at its new place (one identity, one file).
     expect(tree(root)).toContain('Pratiche/P-001/P-001-A.md');
+    expect(tree(root)).not.toContain('Pratiche/P-001/Documenti.md');
   });
 
   it('never reads, changes or replaces through a link at the file itself', async () => {

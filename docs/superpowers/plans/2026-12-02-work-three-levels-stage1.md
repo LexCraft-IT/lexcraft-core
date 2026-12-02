@@ -142,3 +142,5 @@ article's key, so a user who holds the same article in two practices sees the no
 is). The read-back cannot tell which copy was edited, so a note edited in one copy would be applied to the other. Options:
 write the note in the first practice only; mark the copies and apply an edit to all; or give the read-back a per-practice
 copy. Not changed in PR 5.
+
+**TODO (owner's decision, PR 6 holds it):** PR 6 does not read back `Note ancorate/` at all. Those files are neither read, nor accepted as the app's base, nor proposed for the trash, so the writer keeps them as the person left them, and `tests/work/folderRead.test.ts` proves that an edit to the body, to `passaggio`, a rename or a deletion changes nothing in the database. Once the owner chooses between one copy, one owner practice, or a dossier link, the read-back of the note's body (spec §8.5: «editing the body changes the note», never its anchor) is added in one place: `evaluate` in `src/work/folder/readback.ts` (the `anchored-note` entity is in `HELD_ENTITIES`).

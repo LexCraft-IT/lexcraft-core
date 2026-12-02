@@ -93,6 +93,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
     const mine = views.filter((view) => view.practice === row.code);
     const eventData = mine.map((view): EventData => ({
       code: view.code,
+      version: view.version,
       proceeding: view.proceeding,
       type: view.type,
       title: view.title,
@@ -143,6 +144,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
 
     return {
       code: row.code,
+      version: row.version,
       title: row.dossier.name,
       client: row.client,
       counterparty: row.counterparty,
@@ -162,7 +164,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
       proceedings: proceedings
         .filter((proceeding) => proceeding.practiceId === row.id)
         .map((p) => ({
-          code: p.code, type: p.type, rite: p.rite, degree: p.degree, subject: p.subject, clientRole: p.clientRole, court: p.court, section: p.section,
+          code: p.code, version: p.version, type: p.type, rite: p.rite, degree: p.degree, subject: p.subject, clientRole: p.clientRole, court: p.court, section: p.section,
           judge: p.judge, docketNumber: p.docketNumber, decisionNumber: p.decisionNumber, valueCents: p.valueCents, valueIndeterminable: p.valueIndeterminable,
           costsAwardedCents: p.costsAwardedCents, costsCollectedCents: p.costsCollectedCents, status: p.status, outcome: p.outcome, notes: p.notes, summerSuspension: p.summerSuspension,
         })),

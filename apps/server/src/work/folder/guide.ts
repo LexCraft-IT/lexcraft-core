@@ -1,5 +1,4 @@
 import * as v from '../validation';
-import { renderDocument } from './frontMatter';
 import { SCHEMA_FILES } from './keys';
 
 /**
@@ -37,9 +36,10 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
 ## Cosa si può modificare
 
 - I campi del front matter, **tranne** quelli che iniziano con \`calcolato_\`: sono calcolati dall'app, una modifica viene ignorata e riscritta.
-- Il testo delle note: il corpo di \`Note/*.md\`, il corpo di \`Note ancorate/*.md\`, il testo della pratica, del procedimento e dell'evento sotto il front matter.
-- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`. L'app assegna il codice successivo, rinomina il file e lo registra.
-- Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG …\`. Una voce già scritta non si cambia: il diario è la storia della pratica.
+- Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Il corpo di \`Note ancorate/*.md\` per ora l'app non lo rilegge: una modifica lì non ha effetto.
+- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`, con almeno \`procedimento\`, \`tipo\`, \`titolo\` e \`data\`. L'app assegna il codice successivo, rinomina il file e lo registra.
+- Se un file non è valido, o la stessa cosa è cambiata sia qui sia nell'app, l'app non lo applica e non lo tocca: lo elenca in \`_lexcraft/conflitti.md\` e lo si risolve nell'app. Un file cancellato non cancella nulla: l'app propone il cestino e attende conferma.
+- Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG · nota\` (oppure \`· esito\`) e il testo sotto. Una voce già scritta non si cambia né si toglie: sarebbe un conflitto, perché il diario è la storia della pratica.
 
 ## Cosa non si tocca mai
 
@@ -77,9 +77,6 @@ Questa cartella è tua: la scrive LexCraft e puoi aprirla con un editor di testo
 
 Il database cifrato resta l'archivio di riferimento: questa cartella ne è una vista che si può modificare, non una copia di sicurezza.
 `;
-
-/** `_lexcraft/conflitti.md`: the conflicts waiting for the lawyer (§8.4). The read-back fills it; until then it says there is none. */
-export const CONFLICTS_MD = renderDocument({ tipo: 'conflitti' }, '# Conflitti\n\nNessun conflitto in attesa.');
 
 /** `Documenti.md`: written once, never changed by the app; the lawyer's own links to the client's documents. */
 export const DOCUMENTS_BODY = `# Documenti

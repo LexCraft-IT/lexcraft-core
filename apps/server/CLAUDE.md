@@ -112,8 +112,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
   the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
   `taskWarnings`.
-- The practice folder (spec §8, G-629; `src/work/folder/`), written by the app, never read back yet (the read-back, the
-  conflicts and the invalid-file list are the next pull request). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
+- The practice folder (spec §8, G-629; `src/work/folder/`), written by the app and read back (see «The read-back» below). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
   (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
   filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
   code and short title): an environment flag, because the app keeps no settings table yet. `job.ts` writes at start-up and,
@@ -135,9 +134,42 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   one changed outside is put back and its copy kept in `_lexcraft/fonti-modificate/` (an update of the stored text keeps no
   copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
   `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
-  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back will
-  compare with: path, content and fingerprint are personal and never mirrored. The pure tests are
-  `tests/work/folderLayout.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
+  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back
+  compares with: path, content and fingerprint are personal and never mirrored. The pure tests are
+  `tests/work/folderLayout.test.ts` and `tests/work/folderMerge.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
+  The writer also never rewrites an editable file that says what the plan says in other words (`sameDocument`: quoting, key order,
+  line ends, Obsidian's own keys), carries `tags`, `aliases` and `cssclasses` over a rewrite, writes no second file for an identity
+  whose record sits at another path where a file still is, and, for a path the lawyer settled for the app (`force`), writes the plan
+  over whatever is there after keeping that in `_lexcraft/versioni-sostituite/`.
+- **The read-back** (spec §8.2, §8.4, §8.5; `readback.ts`, `merge.ts`, `resolve.ts`, `review.ts`; PR 6). Every run of the folder job
+  first scans, then applies, then writes, all under one lock with the answers to it. **Identity is the code in the file, not its
+  path**: `codice` (practice, proceeding, event), `id` (task, note), `tipo` + `pratica` (diary, documents); a file moved or renamed,
+  or a practice folder renamed as a whole, keeps its record (the record follows the new path and the writer puts the file back in
+  its place); two files with one identity are both refused. Front matter goes through `frontMatter.parseDocument` (YAML core
+  schema, no tags, no aliases, no merge keys, 256 KiB, flat) and `keys.ts`; a file over 1 MiB is not read. **Three-way** (`merge.ts`):
+  base = the text of `WorkFolderFile`, file = disk, ours = what the plan says now; a field changed only in the file is applied, one
+  changed on both sides differently is a conflict, applied nowhere (the rest of the file is applied); a key missing from the file is
+  no change, an empty value clears. **Applied through the services** (`updatePractice`, `updateProceeding`, `updateEvent` with the
+  version read with the model, so a row that moved meanwhile is a `version_conflict` and waits for the next run; `renamePractice`
+  for `titolo`; `updateTask`, `completeTask`, `reopenTask`; `service/notes.ts`; `createDiaryEntry`; `createEvent`), inside
+  `withChangeSource('folder', …)`, so the `WorkChange` rows carry source `folder`. A file with nothing left to settle becomes the base
+  (its text and fingerprint), after which the writer rewrites it from the database; one with a conflict or an invalid reason is left
+  byte for byte as it is. `calcolato_*` and every other key the app owns are never applied: the edit is reported (`ignored`) and the
+  file rewritten. **Invalid** (broken or tagged YAML, unknown key, wrong type, value outside a closed list, impossible date, a changed
+  code, a refusal of a service) is listed with an Italian reason that names keys, never values. **The diary is append-only**: a new
+  entry (`## AAAA-MM-GG · nota|esito`, no id comment) is created; a changed or removed earlier entry is a conflict and nothing of the
+  file is applied, and only the app's version can be kept. **A deleted file deletes nothing**: it is a proposal (`deletions`), answered
+  `trash` (the services' trash, 30 days) or `keep` (the file comes back); the diary and `Documenti.md` (never read, but a deletion is told) only `keep`. **New files**: an
+  event in `Eventi/` without `codice` (needs `procedimento`, `tipo`, `titolo`, `data`; it takes the next code and its file is renamed),
+  a note in `Note/` (any name, front matter optional, an empty file waits); a new task or an unknown code is invalid. **Not read back:**
+  `Fonti/` (rule 23: restored by the writer), `Scadenzario/`, the guides, `_lexcraft/`, `Documenti.md`, and **`Note ancorate/`, held**:
+  the owner has not decided whose copy an edit of an anchored note is (the plan's open point), so those files are neither read, nor
+  accepted, nor proposed for the trash, and the writer keeps them as they are. Nothing is read through a link (`Pratiche/` or a folder
+  in a path that leads outside the root is not read). **Answers by id** (`router.ts`; no path anywhere): `GET /folder/review`,
+  `POST /folder/conflicts/:id/resolve {keep: database|file}`, `POST /folder/invalid/:id/restore`, `POST /folder/deletions/:id/resolve
+  {action: trash|keep}`; an id is a hash of the finding's kind, path and text, so it names nothing once the file changes (404), and each
+  answer takes a fresh scan under the lock. `_lexcraft/conflitti.md` lists the same (paths and field labels, never a value). Tests:
+  `tests/work/folderRead.test.ts` (local file only) and `tests/work/folderMerge.test.ts` (pure).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

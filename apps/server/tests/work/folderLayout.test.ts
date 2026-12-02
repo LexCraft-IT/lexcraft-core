@@ -14,7 +14,7 @@ import { MAX_NAME, resolveInside, safeName, uniqueNames } from '../../src/work/f
  */
 
 const event = (over: Partial<EventData> = {}): EventData => ({
-  code: 'E-0001', proceeding: 'P-001-A', type: 'hearing', title: 'Prima udienza', date: '2027-03-10', time: '09:30', origin: null, rule: null,
+  code: 'E-0001', version: 1, proceeding: 'P-001-A', type: 'hearing', title: 'Prima udienza', date: '2027-03-10', time: '09:30', origin: null, rule: null,
   manualOverride: null, computedDate: null, effectiveDate: '2027-03-10', daysLeft: 5, ruleValidated: null, marks: [], mode: null, peremptory: false,
   responsible: null, noticeDays: null, toVerify: false, notes: null, status: 'to_do', alarm: null, doneDate: null, recheckOn: null, hearingOutcome: null,
   channel: null, receiptsComplete: false, receiptsArchived: false, receiptsArchivedOn: null, receivedAtTime: null, expectedAmountCents: null,
@@ -24,10 +24,10 @@ const event = (over: Partial<EventData> = {}): EventData => ({
 const ARTICLE = 'Art. 1453.  Risolubilità del contratto\r\nNei contratti con prestazioni corrispettive...\n\n  comma due \u00a0con spazio unificatore.';
 
 const practice = (over: Partial<PracticeData> = {}): PracticeData => ({
-  code: 'P-001', title: 'Rossi c. Mondo S.r.l.', client: 'Rossi', counterparty: 'Mondo S.r.l.', counterpartyLawyer: null, counterpartyLawyerPec: null,
+  code: 'P-001', version: 1, title: 'Rossi c. Mondo S.r.l.', client: 'Rossi', counterparty: 'Mondo S.r.l.', counterpartyLawyer: null, counterpartyLawyerPec: null,
   responsible: 'Avv. Bianchi', collaborator: null, status: 'active', outcome: null, quoteStatus: null, quoteAmountCents: 150050, notes: 'Appunti sulla pratica.',
   insolvencyProcedure: false, nextEventCode: 'E-0001', nextEventDate: '2027-03-10', alarm: null,
-  proceedings: [{ code: 'P-001-A', type: 'Giudizio ordinario', rite: null, degree: null, subject: 'Risoluzione', clientRole: null, court: 'Tribunale di Roma', section: null, judge: null, docketNumber: '123/2027', decisionNumber: null, valueCents: 1000000, valueIndeterminable: false, costsAwardedCents: null, costsCollectedCents: null, status: 'open', outcome: null, notes: null, summerSuspension: 'yes' }],
+  proceedings: [{ code: 'P-001-A', version: 1, type: 'Giudizio ordinario', rite: null, degree: null, subject: 'Risoluzione', clientRole: null, court: 'Tribunale di Roma', section: null, judge: null, docketNumber: '123/2027', decisionNumber: null, valueCents: 1000000, valueIndeterminable: false, costsAwardedCents: null, costsCollectedCents: null, status: 'open', outcome: null, notes: null, summerSuspension: 'yes' }],
   events: [event(), event({ code: 'E-0002', type: 'deadline', title: 'Comparsa: "conclusionale" # 2', date: null, origin: 'E-0001', rule: 'CPC-190-C1', computedDate: '2027-04-09', effectiveDate: '2027-04-09', ruleValidated: true, marks: ['spostato dal sabato'], openTaskIds: ['t-1'] })],
   tasks: [{ id: 't-1', title: 'Preparare la comparsa', description: 'Da fare **presto**.', parentId: null, priority: 2, plannedDate: '2027-04-01', plannedTime: null, dueDate: '2027-04-09', dueTime: null, recurrence: null, completedOn: null, eventCode: 'E-0002' }],
   diary: [{ id: 'd1', date: '2027-01-05', author: 'Avv. Bianchi', text: 'Colloquio con il cliente.', kind: 'note' }],
