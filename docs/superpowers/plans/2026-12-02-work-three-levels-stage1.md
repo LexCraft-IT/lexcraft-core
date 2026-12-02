@@ -115,3 +115,19 @@ PR 1 and PR 2 are independent. PR 3 stacks on both (a merge of the two branches)
 - **One main register per profile** is enforced in the service: Prisma cannot declare a partial unique index.
 - **Models with client text and no class yet**: `AssistantNoteVersion`, `DossierSnapshot`, `TrashEntry`. The mirror
   excludes any model without classes by default; classes for them come with the mirror's stage.
+
+## Stage 3 — the practice folder (spec §8, G-629)
+
+| PR | Branch | Base | What |
+|---|---|---|---|
+| 5 | `feat/work-folders-write` | 4 | the folder written by the app: layout, files, schemas, `AGENTS.md`, read-only sources, views |
+| 6 | `feat/work-folders-read` | 5 | changes read back: scan, safe YAML, apply through the services, conflicts, invalid files, moves, deletions |
+
+**Where the folder is.** The shell chooses it at first launch, with its native dialog, and passes it at start-up as
+`LEXCRAFT_FOLDER_DIR`, as it passes `LEXCRAFT_DATA_DIR`. No route takes a path, so the page never chooses a file
+(spec §5.8). Without the variable the folder is off. Coordinated with the porting line.
+
+**Schema change (PR 5, local only):** `WorkFolderFile` (path, entity, code, fingerprint, content, writtenAt), with its
+class comments; a local migration.
+
+**Dependency (PR 5):** `yaml` (ISC), with its safe core schema; no custom tags.
