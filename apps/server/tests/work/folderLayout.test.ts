@@ -5,6 +5,7 @@ import { layoutFolder, practiceFolder, type FolderFile } from '../../src/work/fo
 import { AGENTS_MD } from '../../src/work/folder/guide';
 import { KEYS, KINDS, SCHEMA_FILES, schemaFor } from '../../src/work/folder/keys';
 import type { EventData, FolderModel, PracticeData } from '../../src/work/folder/model';
+import { pinsFrom } from '../../src/work/folder/writer';
 import { MAX_NAME, resolveInside, safeName, uniqueNames } from '../../src/work/folder/names';
 
 /**
@@ -209,5 +210,52 @@ describe('names that become paths', () => {
     expect(a.get('id-aaaaaa1')).not.toBe(a.get('id-bbbbbb2'));
     expect(a.get('id-cccccc3')).toBe('Altra');
     expect(layoutFolder(model([practice({ title: '../../x' })])).files.every((file) => !file.path.includes('..'))).toBe(true);
+  });
+});
+
+describe('names kept from an earlier run (pins)', () => {
+  const diaryOf = (entries: Array<{ id: string; text: string }>) => {
+    const plan = layoutFolder(model([practice({ diary: entries.map((entry) => ({ ...entry, date: '2027-01-05', author: null, kind: 'note' })) })]));
+    return parseDocument(plan.files.find((file) => file.path.endsWith('/Diario.md'))!.content).body;
+  };
+
+  it('keeps the entries of one day in the order they were written, not the order of their ids', () => {
+    const body = diaryOf([{ id: 'zzz', text: 'PRIMA' }, { id: 'aaa', text: 'SECONDA' }, { id: 'mmm', text: 'TERZA' }]);
+    expect(body.indexOf('PRIMA')).toBeLessThan(body.indexOf('SECONDA'));
+    expect(body.indexOf('SECONDA')).toBeLessThan(body.indexOf('TERZA'));
+  });
+
+  it('puts the folder, the files and every link that names them at the pinned names, from one table', () => {
+    const pins = { folders: new Map([['P-001', 'P-001 Titolo vecchio']]), stems: new Map([['note:n-1', 'Nome vecchio'], ['source:s-1', 'art. 1453 vecchio']]) };
+    const { files } = layoutFolder(model(), 'titles', pins);
+    const paths = files.map((file) => file.path);
+    expect(paths).toContain('Pratiche/P-001 Titolo vecchio/Note/Nome vecchio.md');
+    expect(paths).toContain('Pratiche/P-001 Titolo vecchio/Fonti/art. 1453 vecchio.md');
+    const anchored = files.find((file) => file.entity === 'anchored-note')!;
+    expect(parseDocument(anchored.content).front.fonte).toBe('[[art. 1453 vecchio]]');
+    expect(parseDocument(files.find((file) => file.entity === 'note')!.content).front.riferita_a).toBe('[[art. 1453 vecchio]]');
+    expect(files.find((file) => file.entity === 'practice')!.content).toContain('[[art. 1453 vecchio]]');
+  });
+
+  it('gives a name a pinned item keeps to nobody else, in any case', () => {
+    const names = uniqueNames([{ key: 'a', base: 'Memoria' }, { key: 'b', base: 'Bozza' }, { key: 'c', base: 'bozza' }], new Map([['a', 'Bozza']]));
+    expect(names.get('a')).toBe('Bozza');
+    expect(new Set([...names.values()].map((name) => name.toLowerCase())).size).toBe(3);
+  });
+
+  it('takes a name over only if it has the style in force: no title ever returns under codes', () => {
+    const records = [
+      { path: 'Pratiche/P-001 Rossi/P-001.md', entity: 'practice', code: 'P-001', fingerprint: 'x', content: '' },
+      { path: 'Pratiche/P-001 Rossi/Note/Bozza.md', entity: 'note', code: 'n-12345678-aaaa', fingerprint: 'x', content: '' },
+      { path: 'Pratiche/P-001 Rossi/Fonti/art. 1 c.c.md', entity: 'source', code: 's-1', fingerprint: 'x', content: '' },
+      { path: 'Pratiche/P-002/P-002.md', entity: 'practice', code: 'P-002', fingerprint: 'x', content: '' },
+      { path: 'Pratiche/P-002/Note/N-n1234567.md', entity: 'note', code: 'n-12345678-bbbb', fingerprint: 'x', content: '' },
+    ];
+    const titles = pinsFrom(records, 'titles');
+    expect([...titles.folders!]).toEqual([['P-001', 'P-001 Rossi']]);
+    expect([...titles.stems!.keys()].sort()).toEqual(['note:n-12345678-aaaa', 'source:s-1']);
+    const codes = pinsFrom(records, 'codes');
+    expect([...codes.folders!]).toEqual([['P-002', 'P-002']]);
+    expect([...codes.stems!.keys()].sort()).toEqual(['note:n-12345678-bbbb', 'source:s-1']);
   });
 });

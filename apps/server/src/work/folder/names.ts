@@ -39,20 +39,29 @@ export function withSuffix(base: string, suffix: string): string {
 }
 
 /**
- * One name for each key: the base name, and where two keys would share it, every one of them with its own short id
- * after the name (never only the later ones, so a name does not change when another item is removed). `keys` come in a
- * stable order; the answer is by key.
+ * One name for each key. A key with a `pinned` name (the one its file was first written under) keeps it, unless another
+ * pinned key took it first. Every other key takes its base name; where two would share one, or the base is a pinned name,
+ * each takes its own short id after the name (never only the later ones, so a name does not change when another item is
+ * removed). Names are compared without regard to case: APFS and NTFS do. `items` come in a stable order; the answer is by key.
  */
-export function uniqueNames(items: ReadonlyArray<{ key: string; base: string }>): Map<string, string> {
+export function uniqueNames(items: ReadonlyArray<{ key: string; base: string }>, pinned: ReadonlyMap<string, string> = new Map()): Map<string, string> {
   const folded = (name: string) => name.toLowerCase();
-  const count = new Map<string, number>();
-  for (const item of items) count.set(folded(item.base), (count.get(folded(item.base)) ?? 0) + 1);
   const out = new Map<string, string>();
   const taken = new Set<string>();
   for (const item of items) {
-    let name = (count.get(folded(item.base)) ?? 0) > 1 ? withSuffix(item.base, shortId(item.key)) : item.base;
-    // The short ids themselves can collide, once in a long while: grow the id.
-    for (let length = 8; taken.has(folded(name)); length += 4) name = withSuffix(item.base, shortId(item.key, length));
+    const stem = pinned.get(item.key);
+    if (stem !== undefined && !taken.has(folded(stem))) {
+      out.set(item.key, stem);
+      taken.add(folded(stem));
+    }
+  }
+  const rest = items.filter((item) => !out.has(item.key));
+  const count = new Map<string, number>();
+  for (const item of rest) count.set(folded(item.base), (count.get(folded(item.base)) ?? 0) + 1);
+  for (const item of rest) {
+    let name = (count.get(folded(item.base)) ?? 0) > 1 || taken.has(folded(item.base)) ? withSuffix(item.base, shortId(item.key)) : item.base;
+    // The short ids themselves can collide, once in a long while: grow the id, then count.
+    for (let attempt = 1; taken.has(folded(name)); attempt += 1) name = withSuffix(item.base, attempt < 4 ? shortId(item.key, 6 + 4 * attempt) : `${shortId(item.key, 24)}-${attempt}`);
     taken.add(folded(name));
     out.set(item.key, name);
   }

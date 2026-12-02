@@ -138,9 +138,12 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     // Rewritten only when the stored text changes, and read-only again.
     const item = await prisma.dossierItem.findFirstOrThrow({ where: { dossierId: practice.dossierId, itemType: 'norm' } });
     await prisma.dossierItem.update({ where: { id: item.id }, data: { content: { tipo_atto: 'codice civile', numero_articolo: '1453', article_text: `${ARTICLE} (nuova versione)` } } });
-    await running.rewrite();
+    const updated = await running.rewrite();
     expect(read(root, sources[0])).toBe(`${ARTICLE} (nuova versione)`);
     expect(fs.statSync(file).mode & 0o222).toBe(0);
+    // An update of the stored text is not a tampering: no copy, nothing «restored».
+    expect(updated.enabled && updated.lastReport?.restored).toBe(0);
+    expect(tree(root).filter((entry) => entry.startsWith('_lexcraft/fonti-modificate/'))).toHaveLength(kept.length);
   });
 
   it('never rewrites a file that did not change, and writes only the ones that did', async () => {
@@ -309,3 +312,196 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     for (const line of second.reports) for (const canary of CANARIES) expect(line).not.toContain(canary);
   });
 });
+
+const NOON = () => new Date('2027-01-01T12:00:00Z');
+const outsideLink = (root: string, relative: string, target: string) => {
+  fs.rmSync(path.join(root, ...relative.split('/')), { force: true });
+  fs.symlinkSync(target, path.join(root, ...relative.split('/')));
+};
+
+describe.skipIf(!onLocalFile)('the practice folder: names, links and what was there before', () => {
+  it('with codes after titles on the same folder, carries no title over: the files move to code names', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api, { name: 'Rossi c. Mondo', client: CANARIES[0] });
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Bozza Rossi', content: 'Testo della bozza.' } });
+    const root = temp();
+    const titled = start(api, root);
+    await titled.job.idle();
+    expect(tree(root).some((file) => file.includes('Rossi') || file.includes('Bozza'))).toBe(true);
+    titled.job.stop();
+
+    const codes = start(api, root, { names: 'codes' });
+    await codes.job.idle();
+    const files = tree(root).filter((file) => file.startsWith('Pratiche/'));
+    expect(files.length).toBeGreaterThanOrEqual(5);
+    expect(files.filter((file) => /Rossi|Mondo|Bozza/.test(file))).toEqual([]);
+    expect(files).toContain('Pratiche/P-001/P-001.md');
+    expect(files.find((file) => file.startsWith('Pratiche/P-001/Note/'))).toMatch(/^Pratiche\/P-001\/Note\/N-[0-9a-zA-Z]+\.md$/);
+    expect(read(root, files.find((file) => file.startsWith('Pratiche/P-001/Note/')) as string)).toContain('Testo della bozza.');
+    // The old folder is gone, not left beside the new one.
+    expect(fs.readdirSync(path.join(root, 'Pratiche'))).toEqual(['P-001']);
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const rows = await prisma.workFolderFile.findMany({ where: { registerId: register.id } });
+    expect(rows.filter((row) => /Rossi|Bozza/.test(row.path))).toEqual([]);
+  });
+
+  it('leaves where it is a file a person edited when the style changes', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Verdi' });
+    const root = temp();
+    const titled = start(api, root);
+    await titled.job.idle();
+    const edited = 'Pratiche/P-001 Verdi/P-001-A.md';
+    fs.writeFileSync(path.join(root, edited), `${read(root, edited)}\nAppunto mio.\n`);
+    titled.job.stop();
+    const codes = start(api, root, { names: 'codes' });
+    await codes.job.idle();
+    expect(read(root, edited)).toContain('Appunto mio.');
+    expect(tree(root)).toContain('Pratiche/P-001/P-001-A.md');
+  });
+
+  it('never reads, changes or replaces through a link at the file itself', async () => {
+    if (process.platform === 'win32') return;
+    const api = await lawyer();
+    const { practice } = await made(api, { name: 'Link' });
+    await withSource(api, practice.dossierId);
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    const outside = path.join(temp(), 'fuori.txt');
+    fs.writeFileSync(outside, 'CONTENUTO ESTERNO', { mode: 0o644 });
+    const source = tree(root).find((file) => file.includes('/Fonti/')) as string;
+    const event = 'Pratiche/P-001 Link/P-001-A.md';
+    outsideLink(root, source, outside);
+    outsideLink(root, event, outside);
+    const state = await running.rewrite();
+    expect(fs.readFileSync(outside, 'utf8')).toBe('CONTENUTO ESTERNO');
+    expect(fs.statSync(outside).mode & 0o777).toBe(0o644);
+    expect(state.enabled && state.errors.map((error) => error.code).sort()).toEqual(['ELINK', 'ELINK']);
+    expect(fs.lstatSync(path.join(root, source)).isSymbolicLink()).toBe(true);
+    // Nothing of the outside file was copied into the folder.
+    for (const file of tree(root)) if (!fs.lstatSync(path.join(root, file)).isSymbolicLink()) expect(read(root, file)).not.toContain('CONTENUTO ESTERNO');
+  });
+
+  it('never makes a folder through a link in the path that leads outside', async () => {
+    if (process.platform === 'win32') return;
+    const api = await lawyer();
+    await made(api, { name: 'Ponte' });
+    const root = temp();
+    const outside = temp();
+    fs.symlinkSync(outside, path.join(root, 'Pratiche'), 'dir');
+    const { job: running } = start(api, root);
+    await running.idle();
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(running.state()).toMatchObject({ errors: expect.arrayContaining([expect.objectContaining({ code: 'EOUTSIDE' })]) });
+  });
+
+  it('gives a new note the name another note keeps, with its own id, and never two names alike in any case', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api, { name: 'Nomi' });
+    const first = await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Bozza', content: 'Prima nota.' } });
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    expect(read(root, 'Pratiche/P-001 Nomi/Note/Bozza.md')).toContain('Prima nota.');
+    // The first is renamed in the dossier; a second note takes the old title, a third the same in lower case.
+    await prisma.dossierItem.update({ where: { id: first.id }, data: { title: 'Memoria' } });
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Bozza', content: 'Seconda nota.' } });
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'bozza', content: 'Terza nota.' } });
+    await running.rewrite();
+    const notes = tree(root).filter((file) => file.startsWith('Pratiche/P-001 Nomi/Note/'));
+    expect(notes).toHaveLength(3);
+    expect(new Set(notes.map((file) => file.toLowerCase())).size).toBe(3);
+    expect(read(root, 'Pratiche/P-001 Nomi/Note/Bozza.md')).toContain('Prima nota.');
+    expect(notes.map((file) => read(root, file)).join('\n')).toMatch(/Seconda nota\.[\s\S]*Terza nota\.|Terza nota\.[\s\S]*Seconda nota\./);
+  });
+
+  it('writes a link to the file that exists, with a second item of the same article', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api, { name: 'Fonti doppie' });
+    const norma = { tipo_atto: 'codice civile', numero_articolo: '1453' };
+    await withSource(api, practice.dossierId);
+    const key = studyImport!.wireNormaKey(entryText!.buildItemKey(norma), entryText!.uniqueArticleIdFromNorma(norma));
+    const note = await prisma.annotation.create({ data: { userId: api.user.id, normaKey: key, content: 'Nota ancorata.', textContext: 'prestazioni', position: 30 } });
+    const root = temp();
+    const { job: running } = start(api, root);
+    await running.idle();
+    const before = tree(root).filter((file) => file.includes('/Fonti/'));
+    expect(before).toHaveLength(1);
+    // The same article again, later in the dossier: it takes a longer name, the first keeps its own.
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'norm', title: 'art. 1453 c.c.', position: 9, content: { tipo_atto: 'codice civile', numero_articolo: '1453', article_text: `${ARTICLE} bis` } } });
+    await running.rewrite();
+    const after = tree(root).filter((file) => file.includes('/Fonti/'));
+    expect(after).toHaveLength(2);
+    expect(after).toContain(before[0]);
+    const links = (text: string) => [...text.matchAll(/\[\[([^\]]+)\]\]/g)].map((match) => match[1]);
+    const anchored = read(root, `Pratiche/P-001 Fonti doppie/Note ancorate/${note.id}.md`);
+    const practiceFile = read(root, 'Pratiche/P-001 Fonti doppie/P-001.md');
+    for (const target of [...links(anchored).filter((name) => name !== 'P-001'), ...links(practiceFile).filter((name) => /art\./.test(name))]) {
+      expect(fs.existsSync(path.join(root, 'Pratiche/P-001 Fonti doppie/Fonti', `${target}.md`)), target).toBe(true);
+    }
+    expect(links(anchored)).toContain(path.basename(before[0], '.md'));
+  });
+
+  it('keeps what was in a chosen folder before: a README of the lawyer’s is copied before the app writes its own', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Vault' });
+    const root = temp();
+    fs.mkdirSync(path.join(root, 'Scadenzario'));
+    fs.writeFileSync(path.join(root, 'README.md'), 'IL MIO README\n');
+    fs.writeFileSync(path.join(root, 'Scadenzario', 'Settimana.md'), 'LA MIA SETTIMANA\n');
+    fs.writeFileSync(path.join(root, 'Mia nota.md'), 'una nota mia\n');
+    const { job: running } = start(api, root);
+    await running.idle();
+    expect(read(root, 'README.md')).not.toContain('IL MIO README');
+    const saved = tree(root).filter((file) => file.startsWith('_lexcraft/preesistenti/'));
+    expect(saved).toHaveLength(2);
+    expect(saved.map((file) => read(root, file)).sort()).toEqual(['IL MIO README\n', 'LA MIA SETTIMANA\n']);
+    expect(read(root, 'Mia nota.md')).toBe('una nota mia\n');
+    // The next runs add no copy.
+    await running.rewrite();
+    expect(tree(root).filter((file) => file.startsWith('_lexcraft/preesistenti/'))).toHaveLength(2);
+  });
+
+  it('keeps two changed copies of a source made in the same instant, under different names', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api, { name: 'Copie' });
+    await withSource(api, practice.dossierId);
+    const root = temp();
+    const { job: running } = start(api, root, { now: NOON });
+    await running.idle();
+    const file = path.join(root, tree(root).find((entry) => entry.includes('/Fonti/')) as string);
+    for (const text of ['prima alterazione', 'seconda alterazione']) {
+      fs.chmodSync(file, 0o644);
+      fs.writeFileSync(file, text);
+      await running.rewrite();
+    }
+    const kept = tree(root).filter((entry) => entry.startsWith('_lexcraft/fonti-modificate/'));
+    expect(kept).toHaveLength(2);
+    expect(kept.map((entry) => read(root, entry)).sort()).toEqual(['prima alterazione', 'seconda alterazione']);
+    expect(kept.every((entry) => entry.includes('P-001'))).toBe(true);
+  });
+
+  it('also writes after a change that did not go through /api/work, within the interval, and forgets the rows of files that are gone', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api, { name: 'Timer' });
+    const event = await handEvent(api, proceeding.code, '2027-03-10', { title: 'Da togliere' });
+    const root = temp();
+    const { job: running } = start(api, root, { debounceMs: 60_000, intervalMs: 40 });
+    await running.idle();
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Fuori rotta', content: 'Scritta nel database, non da /api/work.' } });
+    await vi.waitFor(() => expect(fs.existsSync(path.join(root, 'Pratiche/P-001 Timer/Note/Fuori rotta.md'))).toBe(true), { timeout: 5000 });
+
+    // An event in the trash leaves the plan; its file stays until it is removed, then its row goes.
+    await prisma.workEvent.updateMany({ where: { code: event.code }, data: { deletedAt: new Date() } });
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const rowOf = () => prisma.workFolderFile.findFirst({ where: { registerId: register.id, path: `Pratiche/P-001 Timer/Eventi/${event.code}.md` } });
+    await running.rewrite();
+    expect(fs.existsSync(path.join(root, `Pratiche/P-001 Timer/Eventi/${event.code}.md`))).toBe(true);
+    expect(await rowOf()).not.toBeNull();
+    fs.rmSync(path.join(root, `Pratiche/P-001 Timer/Eventi/${event.code}.md`));
+    await running.rewrite();
+    expect(await rowOf()).toBeNull();
+  });
+});
+

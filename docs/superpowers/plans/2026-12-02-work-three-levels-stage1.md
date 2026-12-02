@@ -131,3 +131,14 @@ PR 1 and PR 2 are independent. PR 3 stacks on both (a merge of the two branches)
 class comments; a local migration.
 
 **Dependency (PR 5):** `yaml` (ISC), with its safe core schema; no custom tags.
+
+**How the folder follows the database (PR 5).** The job writes at start-up, after each write through `/api/work` (the
+announcement of `notifier.ts`) and every 60 seconds. Writes that do not go through `/api/work` (the planner's tasks, the
+dossier's entries and notes, anchored notes and highlights, the MCP server) reach the folder within a minute; the online
+routes are not touched.
+
+**Open point to decide before PR 6: the same anchored note in several practices.** An `Annotation` has no dossier, only the
+article's key, so a user who holds the same article in two practices sees the note copied into both folders (as the highlight
+is). The read-back cannot tell which copy was edited, so a note edited in one copy would be applied to the other. Options:
+write the note in the first practice only; mark the copies and apply an edit to all; or give the read-back a per-practice
+copy. Not changed in PR 5.

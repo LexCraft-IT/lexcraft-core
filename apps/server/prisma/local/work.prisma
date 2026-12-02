@@ -707,7 +707,7 @@ model WorkCollection {
 /// relative to the folder's root and may carry a practice's title, `content` is the file itself (a client's text, a
 /// source's article byte for byte), `fingerprint` is the SHA-256 of that content: all three personal, never mirrored.
 /// `entity` names the kind of file (practice, proceeding, event, task, diary, note, anchored-note, source, view, app)
-/// and `code` the code or id of what it shows, when it has one. Never trashed: a row goes when the file leaves the folder.
+/// and `code` the code or id of what it shows, when it has one. Never trashed: a row goes when the plan no longer has the file and it is gone from the folder (a file still there, edited or not, keeps its row).
 model WorkFolderFile {
   id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
   registerId  String   @map("register_id") /// class: non-personal; mirror: yes

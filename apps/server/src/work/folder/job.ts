@@ -19,6 +19,8 @@ import { writeFolder, type WriteReport } from './writer';
  */
 
 export const FOLDER_DEBOUNCE_MS = 1500;
+/** The folder is also rewritten every minute, as the alert job checks: a write outside `/api/work` (a task, a dossier entry, a note, the MCP server) reaches it within that time. */
+export const FOLDER_EVERY_MS = 60_000;
 
 export type FolderState =
   | { enabled: false }
@@ -52,12 +54,13 @@ export type FolderJobOptions = {
   root: string;
   names?: NameStyle;
   debounceMs?: number;
+  intervalMs?: number;
   now?: () => Date;
   report?: (message: string) => void;
 };
 
 export function startFolderJob(options: FolderJobOptions): FolderJob {
-  const { userId, names = 'titles', debounceMs = FOLDER_DEBOUNCE_MS, now = () => new Date(), report = (message) => process.stderr.write(`[lexcraft] ${message}\n`) } = options;
+  const { userId, names = 'titles', debounceMs = FOLDER_DEBOUNCE_MS, intervalMs = FOLDER_EVERY_MS, now = () => new Date(), report = (message) => process.stderr.write(`[lexcraft] ${message}\n`) } = options;
   const root = path.resolve(options.root);
   let stopped = false;
   let running: Promise<void> | null = null;
@@ -70,7 +73,7 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
     try {
       const model = await loadFolderModel(userId);
       const registerId = await inWork(userId, async (_tx, id) => id);
-      const { errors, ...counts } = await writeFolder(layoutFolder(model, names), { db: workDb, registerId, root, now, recreateMissing });
+      const { errors, ...counts } = await writeFolder((pins) => layoutFolder(model, names, pins), { db: workDb, registerId, root, names, now, recreateMissing });
       status.lastReport = counts;
       status.errors = errors.slice(0, 20);
       status.failure = null;
@@ -117,6 +120,9 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
   }
 
   const unsubscribe = onWorkWrite(schedule);
+  // The same run, folded into any that is under way: the signal above only covers writes through `/api/work`.
+  const every = setInterval(() => void run(), intervalMs);
+  every.unref();
   void run();
 
   const state = (): FolderState => ({ enabled: true, root, names, running: running !== null, ...status, lastReport: status.lastReport });
@@ -141,6 +147,7 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = null;
+      clearInterval(every);
       unsubscribe();
     },
   };

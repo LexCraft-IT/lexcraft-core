@@ -297,8 +297,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
 - The practice folder (spec §8, G-629; `src/work/folder/`), written by the app, never read back yet (the read-back, the
   conflicts and the invalid-file list are the next pull request). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
-  (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `main.ts` refuses the filesystem root and anything
-  that holds or sits in the data folder). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
+  (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
+  filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
   code and short title): an environment flag, because the app keeps no settings table yet. `job.ts` writes at start-up and,
   debounced, after each Work write (`notifier.ts`), reached from `main.ts` through `localFolderJob()` in `src/local/work.ts`
   (loosely typed `require`, never an import); a failure is logged by error code only and never fails a Work write.
@@ -310,9 +310,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (the `yaml` package, core schema, no custom tags; keys are Italian labels, computed ones `calcolato_*`, links wikilinks),
   `writer.ts` the atomic write. The writer touches only a file whose text changed, never writes over an editable file
   changed or removed outside (`heldBack`; a rewrite on request brings back the removed ones), keeps a practice's folder and
-  a note's or source's name once written, checks the real path of each folder against the root (symbolic links), and writes
-  `Fonti/` as the stored `article_text` byte for byte, `0o444`, restoring it (and keeping the changed copy in
-  `_lexcraft/fonti-modificate/`) if it changes: rule 23. `WorkFolderFile` (local only) is the base the read-back will
+  a note's or source's name once written but only a name of the style in force (`pinsFrom`: with `codes` no title is ever
+  carried over, and when the style changes the files nobody touched are moved to their new names), and takes the names from
+  one table passed to `layoutFolder`, so files and wikilinks agree (a pinned name is never given to another item, in any
+  case). It never reads, changes or replaces through a link at the file itself (`ELINK`) and checks the real path of the
+  deepest existing folder before every `mkdir` (`EOUTSIDE`). `Fonti/` is the stored `article_text` byte for byte, `0o444`;
+  one changed outside is put back and its copy kept in `_lexcraft/fonti-modificate/` (an update of the stored text keeps no
+  copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
+  `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
+  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back will
   compare with: path, content and fingerprint are personal and never mirrored. The pure tests are
   `tests/work/folderLayout.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,

@@ -64,6 +64,21 @@ const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
 const PORT_TRIES = 5;
 
+/**
+ * Why a folder the shell gave cannot hold the practice folder, or null when it can: it must be absolute, and neither the
+ * filesystem root nor the data folder, nor inside it, nor around it (the encrypted database never sits in a plain-text
+ * folder, and a plain-text folder never holds the database). The words carry no path.
+ */
+export function folderRootProblem(folderDir: string, dataDir: string): string | null {
+  if (!path.isAbsolute(folderDir)) return 'LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off';
+  const root = path.resolve(folderDir);
+  const data = path.resolve(dataDir);
+  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  if (root === path.parse(root).root) return 'LEXCRAFT_FOLDER_DIR is the filesystem root: the practice folder is off';
+  if (within(root, data) || within(data, root)) return 'LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off';
+  return null;
+}
+
 function fail(message: string): never {
   process.stderr.write(`[lexcraft] ${message}\n`);
   process.exit(1);
@@ -227,9 +242,9 @@ async function main(): Promise<void> {
   const folderDir = process.env.LEXCRAFT_FOLDER_DIR;
   if (folderDir) {
     const root = path.resolve(folderDir);
-    const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
-    if (!path.isAbsolute(folderDir)) process.stderr.write('[lexcraft] LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off\n');
-    else if (root === path.parse(root).root || within(root, dataDir) || within(dataDir, root)) process.stderr.write('[lexcraft] LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off\n');
+    const problem = folderRootProblem(folderDir, dataDir);
+    if (problem) process.stderr.write(`[lexcraft] ${problem}
+`);
     else folderOptions = { root, names: process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles' };
   }
   let stopping = false;
