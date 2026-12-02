@@ -125,19 +125,30 @@ async def test_the_search_and_the_text_are_kept():
     for _ in range(2):
         await resolver(admin, cache).resolve(ref(corte="consiglio_di_stato"))
     assert len(admin.searches) == 1 and admin.texts == 1
-    assert ("decisions_found", "ga:v1:consiglio_di_stato:sent:42:2020") in cache.data
+    assert ("decisions_found", "ga:v2:consiglio_di_stato:sent:42:2020") in cache.data
+
+
+async def test_a_text_cached_from_the_former_xml_is_never_served_again():
+    # `ga:v1` held texts read from the court's XML: their projection is not the page's (G-650)
+    cache = MemoryCache()
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT")]})
+    stale = (await resolver(admin, MemoryCache()).resolve(ref(corte="consiglio_di_stato"))).decisione.to_dict()
+    stale["testo"] = {"motivazione": "Il testo letto dall'XML."}
+    cache.data[("decisions_found", "ga:v1:consiglio_di_stato:sent:42:2020")] = stale
+    outcome = await resolver(admin, cache).resolve(ref(corte="consiglio_di_stato"))
+    assert outcome.decisione.testo == {"motivazione": "Il testo."} and admin.texts == 2
 
 
 async def test_a_document_without_text_is_found_with_the_notice_and_kept_a_day_only():
-    # a PDF, or the page the portal renders from the XML: the decision, its day and link, no text
+    # a PDF, or the court's former XML (G-650): the decision, its day and link, no text
     cache = MemoryCache()
     admin = FakeAdmin({"Consiglio di Stato": [r("SENT")]}, testo={})
     outcome = await resolver(admin, cache).resolve(ref(corte="consiglio_di_stato"))
     assert outcome.esito == "trovata" and outcome.decisione.testo == {}
     assert outcome.decisione.data_deposito == "2020-03-04" and outcome.decisione.fonte["url"] == URL
     assert {"tipo": "testo_non_disponibile"} in outcome.avvisi
-    assert ("decisions_pending", "ga:v1:consiglio_di_stato:sent:42:2020") in cache.data
-    assert ("decisions_found", "ga:v1:consiglio_di_stato:sent:42:2020") not in cache.data
+    assert ("decisions_pending", "ga:v2:consiglio_di_stato:sent:42:2020") in cache.data
+    assert ("decisions_found", "ga:v2:consiglio_di_stato:sent:42:2020") not in cache.data
 
 
 @pytest.mark.parametrize("error", [NetworkError("down"), ga.SourceChanged("modulo"), asyncio.TimeoutError()])

@@ -13,22 +13,24 @@ search lists (§5) and reads the text of the one it chose.
 - **The answer** lists every measure with that number and year at that seat: the Consiglio di
   Stato numbers each kind in its own series (n. 2270/2019 is a sentenza, an ordinanza cautelare
   and a parere), so a row carries its kind, section, case number (NRG), ECLI and document link.
-- **The document** was XML (the court's own `GA` schema): `epigrafe`, `premessa`, `motivazione`,
-  `dispositivo`, `sottoscrizioni`, each of `h:div` lines, plus `…Ted` twins for the German
-  version of the Bolzano section, left out. Read with the network off and no DTD: the document
-  names one on a private address.
-- **Since November 2026 the same link serves a page** the portal renders from that XML with the
-  court's stylesheet (`Sentenze.xsl`, one per kind of measure): `<body class="corpo">`, paragraphs
-  in the stylesheet's order. Measured on four decisions against archived copies of their XML, the
-  page is not the XML's text: the stylesheet replaces the heading's word («DECISIONE» becomes
-  «SENTENZA», about 90 characters in), moves the panel of judges after the dispositivo and the
-  object after the parties, drops the secretary's name and adds words of its own («REPUBBLICA
-  ITALIANA», «contro»). Its text would not be the projection notes are anchored to, so a decision
-  served that way comes without text, like a PDF, with its day of publication; a new projection
-  from the page is the owner's decision, not this reader's.
+- **The document** is, since November 2026, a page the portal renders from the court's XML with
+  the court's stylesheet (`Sentenze.xsl`, one per kind of measure): `<body class="corpo">`, opening
+  with the measure's register number, then paragraphs and a table of signatures. Its text is not
+  the XML's: the stylesheet replaces the heading's word («DECISIONE» becomes «SENTENZA»), moves the
+  panel of judges after the dispositivo and the object after the parties, drops the secretary's
+  name and adds words of its own («REPUBBLICA ITALIANA», «contro»); measured on four decisions
+  against archived copies of their XML. The owner chose the page as the text (G-650, 28 November
+  2026): the notes stored on the XML's projection are listed apart as not found.
+- **The court's former XML** (`GA` schema: `epigrafe`, `premessa`, `motivazione`, `dispositivo`,
+  `sottoscrizioni` of `h:div` lines), if the link serves it again, gives the day of publication
+  only: its projection is not the page's. Read with the network off and no DTD: the document names
+  one on a private address.
 
-Text contract (root rule 23), from the day notes can be stored on it: each `h:div` is a line, runs
-of ASCII whitespace become one space, nothing else changes; the metadata block is not text.
+Text contract (root rule 23): the page's body in reading order, one line per paragraph, cell or
+`<br>`-separated run; runs of ASCII whitespace become one space, each line is stripped at its edges
+(non-breaking spaces too, as `str.strip` does), a line of blanks only is left out; nothing else
+changes, the stylesheet's own words included. The head is not
+text, nor are comments. The blocks' boundaries (the first «Visto…», the P.Q.M.) move no anchor.
 """
 from __future__ import annotations
 
@@ -38,7 +40,8 @@ from dataclasses import dataclass
 from datetime import date
 from urllib.parse import parse_qs, urlparse
 
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString, Tag
+from bs4.element import PreformattedString
 from lxml import etree
 
 from .http import decisions_http_client, http_headers
@@ -54,7 +57,6 @@ _FIELD = re.compile(r'name="(_decisioni_pareri_web_DecisioniPareriWebPortlet_INS
 _NUMBER = re.compile(r"^(\d{4})(\d{5})$")
 # «Trovati <strong>3</strong> risultati»
 _COUNT = re.compile(r"Trovati\s*(?:<strong>\s*)?(\d+)\s*(?:</strong>\s*)?risultat", re.IGNORECASE)
-_HTML_NS = "http://www.w3.org/HTML/1998/html4"
 _WS = re.compile(r"[ \t\r\n\f\v]+")
 
 
@@ -170,52 +172,106 @@ def document_format(url: str) -> str | None:
     return name.rsplit(".", 1)[-1].lower() if "." in name else None
 
 
-def _lines(element: etree._Element) -> list[str]:
-    out = []
-    for div in element.iter(f"{{{_HTML_NS}}}div"):
-        if any(a.tag == f"{{{_HTML_NS}}}div" for a in div.iterancestors()):
-            continue  # a div inside a div is read once, with its outer one
-        if any(isinstance(a.tag, str) and a.tag.endswith("Ted") for a in div.iterancestors()):
-            continue  # the German twin of the Bolzano section
-        line = _WS.sub(" ", "".join(div.itertext())).strip()
-        if line:
-            out.append(line)
-    return out
-
-
-_BLOCKS = (("epigrafe", ("epigrafe",)), ("motivazione", ("premessa", "motivazione")),
-           ("dispositivo", ("dispositivo", "sottoscrizioni")))
-
-
-def text_from_document(document: bytes | str) -> dict[str, str]:
-    """The decision's blocks from the court's XML; the German twins (`…Ted`) and the metadata left out."""
-    data = document.encode("utf-8") if isinstance(document, str) else document
+def _court_xml(data: bytes) -> etree._Element:
+    """The `Provvedimento` of the court's XML, read with the network off and no DTD (the document
+    names one on a private address); anything else is a changed source."""
     parser = etree.XMLParser(resolve_entities=False, no_network=True, load_dtd=False, recover=True, huge_tree=False)
     try:
         root = etree.fromstring(data, parser)
     except etree.XMLSyntaxError as exc:  # an empty or binary body
         raise SourceChanged("giustizia-amministrativa: documento non leggibile") from exc
-    if root is None:
-        raise SourceChanged("giustizia-amministrativa: documento non leggibile")
-    provvedimento = root.find("Provvedimento")
+    provvedimento = root.find("Provvedimento") if root is not None else None
     if provvedimento is None:
         raise SourceChanged("giustizia-amministrativa: documento senza provvedimento")
-    blocks = {}
-    for block, tags in _BLOCKS:
-        lines = [line for tag in tags for element in provvedimento.findall(tag) for line in _lines(element)]
-        if lines:
-            blocks[block] = "\n\n".join(lines)
-    return blocks
+    return provvedimento
+
+
+_RENDERED_BODY = re.compile(r'<body class="corpo">')
+# every branch of the stylesheet opens the body with the measure's register number («N. 02270/2019»):
+# a page of the same style without it (an error, an empty document) is not a decision
+_RENDERED_REGISTER = re.compile(r'<p class="registri">[ \t\r\n]*N\. \d{1,6}/\d{4}')
+# where a block element opens or closes, a line ends; inline ones (i, b, span, a) do not end it
+_LINE_ELEMENTS = frozenset({"p", "div", "td", "th", "tr", "table", "tbody", "thead", "li", "ul", "ol",
+                            "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "center", "body"})
+_NOT_TEXT = frozenset({"head", "title", "style", "script", "noscript", "template"})
+# the heading of the dispositivo, a line of its own («P.Q.M.», «PER QUESTI MOTIVI»; in the Bolzano
+# section's German decisions «A.D.G.», «AUS DIESEN GRÜNDEN»), or the start of one
+_PQM_HEADING = re.compile(r"P\.[ ]?Q\.[ ]?M\.?|PER QUESTI MOTIVI|A\.[ ]?D\.[ ]?G\.?|AUS DIESEN GRÜNDEN", re.IGNORECASE)
+_PQM_START = re.compile(r"P\.[ ]?Q\.[ ]?M\.")
+# the end of the epigrafe: the first «Visto…»/«Visti…» («Nach Einsicht…») after the heading, or
+# else the facts' heading
+_VISTO = re.compile(r"Vist[aeio]\b|Nach Einsicht\b")
+_FACTS_HEADING = re.compile(r"(?:FATTO|DIRITTO|FATTO E DIRITTO|SVOLGIMENTO DEL PROCESSO)\.?", re.IGNORECASE)
+
+
+def _page_lines(body: Tag) -> list[str]:
+    """The page's text in reading order, one line per paragraph, cell or `<br>`-separated run:
+    runs of ASCII whitespace become one space, each line is stripped, an empty line (blanks or
+    non-breaking spaces only) is left out, nothing else changes. Walked without recursion."""
+    lines: list[str] = []
+    run: list[str] = []
+
+    def end_line() -> None:
+        line = _WS.sub(" ", "".join(run)).strip()
+        run.clear()
+        if line:
+            lines.append(line)
+
+    stack: list[object] = [body]
+    while stack:
+        node = stack.pop()
+        if node is end_line:
+            end_line()
+        elif isinstance(node, Tag):
+            if node.name in _NOT_TEXT:
+                continue
+            if node.name == "br":
+                end_line()
+                continue
+            block = node.name in _LINE_ELEMENTS
+            if block:
+                end_line()
+                stack.append(end_line)
+            stack.extend(reversed(node.contents))
+        elif isinstance(node, NavigableString) and not isinstance(node, PreformattedString):
+            run.append(str(node))  # a comment, a CDATA or a declaration is not text
+    end_line()
+    return lines
+
+
+def _blocks(lines: list[str]) -> dict[str, str]:
+    """Epigrafe, motivazione and dispositivo from the page's lines. Where the boundaries fall moves
+    no anchor (the projection drops every `\\n` and strips the blocks): the dispositivo opens at the
+    P.Q.M., the motivazione at the first «Visto…» or the facts' heading before it."""
+    pqm = next((i for i, line in enumerate(lines) if _PQM_HEADING.fullmatch(line)), None)
+    if pqm is None:
+        pqm = next((i for i, line in enumerate(lines) if _PQM_START.match(line)), len(lines))
+    head = next((i for i, line in enumerate(lines[:pqm]) if _VISTO.match(line)), None)
+    if head is None:
+        head = next((i for i, line in enumerate(lines[:pqm]) if _FACTS_HEADING.fullmatch(line)), 0)
+    parts = (("epigrafe", lines[:head]), ("motivazione", lines[head:pqm]), ("dispositivo", lines[pqm:]))
+    return {name: "\n\n".join(part) for name, part in parts if part}
+
+
+def _body_lines(page: str) -> list[str]:
+    """The lines of the body that opens with `<body class="corpo">` and the register number: the
+    head and its loose note are left out, and so is anything after `</body>`."""
+    m = _RENDERED_BODY.search(page)
+    if m is None or not _RENDERED_REGISTER.search(page, m.end()):
+        raise SourceChanged("giustizia-amministrativa: pagina del provvedimento non riconosciuta")
+    soup = BeautifulSoup(page[m.start():], "html.parser")
+    return _page_lines(soup.body or soup)
+
+
+def text_from_page(page: str) -> dict[str, str]:
+    """The decision's blocks from the page the portal renders (module note)."""
+    return _blocks(_body_lines(page))
 
 
 # «Pubblicato il 08/04/2019», in the rendered page's head (documents with a PDF version)
 _PUBLISHED_NOTE = re.compile(r"Pubblicato il[ \t\r\n]+(\d{2})/(\d{2})/(\d{4})")
 _DEPOSITED = re.compile(r"DEPOSITAT[AO] IN SEGRETERIA")
 _DEPOSIT_DAY = re.compile(r"Il (\d{2})/(\d{2})/(\d{4})")
-_RENDERED_BODY = re.compile(r'<body class="corpo">')
-# every branch of the stylesheet opens the body with the measure's register number («N. 02270/2019»):
-# a page of the same style without it (an error, an empty document) is not a decision
-_RENDERED_REGISTER = re.compile(r'<p class="registri">[ \t\r\n]*N\. \d{1,6}/\d{4}')
 
 
 def _day(d: str, m: str, y: str) -> str | None:
@@ -226,12 +282,11 @@ def _day(d: str, m: str, y: str) -> str | None:
         return None
 
 
-def _published_on_page(page: str, soup: BeautifulSoup) -> str | None:
-    """The day of publication the rendered page gives: the head's note, or else the paragraph
-    under «DEPOSITATA IN SEGRETERIA» (both are the XML's `dataPubblicazione`)."""
+def _published_on_page(page: str, lines: list[str]) -> str | None:
+    """The day of publication the rendered page gives: the head's note, or else the line under
+    «DEPOSITATA IN SEGRETERIA» (both are the XML's `dataPubblicazione`)."""
     m = _PUBLISHED_NOTE.search(page.split("<body", 1)[0])
     if m is None:
-        lines = [_WS.sub(" ", p.get_text()).strip() for p in soup.find_all("p")]
         for line, after in zip(lines, lines[1:]):
             if _DEPOSITED.fullmatch(line) and (m := _DEPOSIT_DAY.fullmatch(after)):
                 break
@@ -239,18 +294,22 @@ def _published_on_page(page: str, soup: BeautifulSoup) -> str | None:
 
 
 def read_document(document: bytes | str) -> tuple[dict[str, str], str | None]:
-    """The decision's text and day of publication from what the document link serves: the court's
-    XML gives both; the page the portal renders from it gives the day only (its text is not the
-    XML's, module note); anything else is a changed source."""
+    """The decision's text and day of publication from what the document link serves. The page
+    the portal renders gives both. The court's former XML gives the day only: its projection is not
+    the page's (module note), and the notes are anchored to the page's (G-650). Anything else is a
+    changed source."""
     data = document.encode("utf-8") if isinstance(document, str) else document
-    page = data.decode("utf-8", errors="replace")
-    # read from the markup, not from a parsed tree: the head's loose note («Pubblicato il …») makes
-    # an HTML parser open the body before the page's own <body class="corpo">
-    if _RENDERED_BODY.search(page):
-        if not _RENDERED_REGISTER.search(page):
-            raise SourceChanged("giustizia-amministrativa: pagina senza il numero del provvedimento")
-        return {}, _published_on_page(page, BeautifulSoup(page, "lxml"))
-    return text_from_document(data), published_on(data)
+    # found in the markup, not in a parsed tree: the head's loose note («Pubblicato il …») makes an
+    # HTML parser open the body before the page's own <body class="corpo">
+    if _RENDERED_BODY.search(data.decode("utf-8", errors="replace")):
+        try:
+            page = data.decode("utf-8")  # strictly: a replaced character would be frozen wrong
+        except UnicodeDecodeError as exc:
+            raise SourceChanged("giustizia-amministrativa: pagina non in UTF-8") from exc
+        lines = _body_lines(page)
+        return _blocks(lines), _published_on_page(page, lines)
+    _court_xml(data)
+    return {}, published_on(data)
 
 
 class GiustiziaAmministrativaReader:
@@ -268,16 +327,15 @@ class GiustiziaAmministrativaReader:
         return read_results(answer.text)
 
     async def text(self, result: Result) -> tuple[dict[str, str], str | None]:
-        """The decision's text and its day of publication; ({}, None) for a document that is not
-        HTML (the newest are PDFs, not read yet), and no text with the day for the page the portal
-        renders from the XML (`read_document`)."""
+        """The decision's text and its day of publication (`read_document`); ({}, None) for a
+        document that is not HTML (the newest are PDFs, not read yet)."""
         if urlparse(result.url).hostname != _DOCUMENT_HOST or document_format(result.url) != "html":
             return {}, None
         answer = await decisions_http_client.request(
             "GET", result.url, source="giustizia_amministrativa", timeout=_TIMEOUT, max_retries=1,
-            text_encoding="latin-1", headers=http_headers({"Accept": "text/xml, application/xml"}))
-        # latin-1 maps the bytes one to one: lxml reads them in the encoding the document declares,
-        # whatever the HTTP header said (a text frozen in the wrong encoding would stay wrong)
+            text_encoding="latin-1", headers=http_headers({"Accept": "text/html"}))
+        # latin-1 maps the bytes one to one: the reader decodes them itself (the page is UTF-8, the
+        # former XML declares its encoding), whatever the HTTP header said
         return read_document(answer.text.encode("latin-1"))
 
 
