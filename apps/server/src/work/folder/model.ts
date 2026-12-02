@@ -1,0 +1,153 @@
+/**
+ * What the practice folder is written from (spec §8.1): plain data read from the database in one place (`load.ts`) and
+ * turned into files by a pure function (`layout.ts`), so the layout is tested without a database. Every field is a value as
+ * the services hold it: civil days as `YYYY-MM-DD`, times as `HH:MM`, money in whole cents.
+ */
+
+export type EventData = {
+  code: string;
+  proceeding: string;
+  type: string;
+  title: string;
+  date: string | null;
+  time: string | null;
+  /** The code of the event this one is computed from. */
+  origin: string | null;
+  rule: string | null;
+  manualOverride: string | null;
+  computedDate: string | null;
+  effectiveDate: string | null;
+  daysLeft: number | null;
+  ruleValidated: boolean | null;
+  /** The texts of the marks that go with the computed date. */
+  marks: string[];
+  mode: string | null;
+  peremptory: boolean;
+  responsible: string | null;
+  noticeDays: number | null;
+  toVerify: boolean;
+  notes: string | null;
+  status: string;
+  /** The text of the alarm raised today, if any. */
+  alarm: string | null;
+  doneDate: string | null;
+  recheckOn: string | null;
+  hearingOutcome: string | null;
+  channel: string | null;
+  receiptsComplete: boolean;
+  receiptsArchived: boolean;
+  receiptsArchivedOn: string | null;
+  receivedAtTime: string | null;
+  expectedAmountCents: number | null;
+  paidAmountCents: number | null;
+  /** The ids of its tasks still to do. */
+  openTaskIds: string[];
+  /** In a practice that is not closed and not in a closing state. */
+  open: boolean;
+};
+
+export type ProceedingData = {
+  code: string;
+  type: string | null;
+  rite: string | null;
+  degree: string | null;
+  subject: string | null;
+  clientRole: string | null;
+  court: string | null;
+  section: string | null;
+  judge: string | null;
+  docketNumber: string | null;
+  decisionNumber: string | null;
+  valueCents: number | null;
+  valueIndeterminable: boolean;
+  costsAwardedCents: number | null;
+  costsCollectedCents: number | null;
+  status: string;
+  outcome: string | null;
+  notes: string | null;
+  summerSuspension: string | null;
+};
+
+export type TaskData = {
+  id: string;
+  title: string;
+  description: string | null;
+  parentId: string | null;
+  priority: number;
+  plannedDate: string | null;
+  plannedTime: string | null;
+  dueDate: string | null;
+  dueTime: string | null;
+  recurrence: string | null;
+  completedOn: string | null;
+  /** The code of the event that generated it. */
+  eventCode: string | null;
+};
+
+export type DiaryData = { id: string; date: string; author: string | null; text: string; kind: string };
+
+/** A free note of the dossier (an entry of type note). */
+export type NoteData = { id: string; title: string; text: string; aboutSourceId: string | null };
+
+/** A norm or a decision of the dossier. `text` is the stored text, byte for byte, or null when none is stored. */
+export type SourceData = { id: string; kind: 'norm' | 'decision'; citation: string; text: string | null };
+
+/** A note anchored on a passage: the passage and the note, the anchor itself stays in the database. */
+export type AnchoredNoteData = { id: string; sourceId: string | null; passage: string; text: string };
+
+export type HighlightData = { sourceId: string | null; text: string; color: string | null; note: string | null };
+
+export type DocumentData = { name: string; version: number; addedOn: string };
+
+export type PracticeData = {
+  code: string;
+  /** The dossier's name. */
+  title: string;
+  client: string | null;
+  counterparty: string | null;
+  counterpartyLawyer: string | null;
+  counterpartyLawyerPec: string | null;
+  responsible: string | null;
+  collaborator: string | null;
+  status: string;
+  outcome: string | null;
+  quoteStatus: string | null;
+  quoteAmountCents: number | null;
+  notes: string | null;
+  insolvencyProcedure: boolean;
+  nextEventCode: string | null;
+  nextEventDate: string | null;
+  alarm: string | null;
+  proceedings: ProceedingData[];
+  events: EventData[];
+  tasks: TaskData[];
+  diary: DiaryData[];
+  notesFree: NoteData[];
+  anchoredNotes: AnchoredNoteData[];
+  sources: SourceData[];
+  highlights: HighlightData[];
+  documents: DocumentData[];
+};
+
+export type RuleData = {
+  code: string;
+  description: string;
+  reference: string | null;
+  direction: string;
+  quantity: number;
+  unit: string;
+  validated: boolean;
+};
+
+/** An event as the week, month and alarms views list it. */
+export type ViewEventData = { code: string; practice: string; title: string; type: string; effectiveDate: string | null; daysLeft: number | null; alarm: string | null; status: string };
+
+export type FolderModel = {
+  /** The civil day in Rome the model is computed for. */
+  today: string;
+  practices: PracticeData[];
+  week: ViewEventData[];
+  month: { first: string; last: string; events: ViewEventData[] };
+  alarms: ViewEventData[];
+  rules: RuleData[];
+};

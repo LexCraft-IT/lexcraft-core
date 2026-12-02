@@ -6,6 +6,13 @@
  * - environment: LEXCRAFT_DATA_DIR (the data folder), LEXCRAFT_WEB_DIR (the built web), optionally LEXCRAFT_PORT
  *   (the preferred port, 47310 by default) and LEXCRAFT_SQL_DIR (the local SQL: `sql/` beside the bundle that
  *   `npm run build:local` makes, else prisma/local);
+ * - environment, the practice folder (spec docs/superpowers/specs/2026-11-28-work-three-levels-design.md §8): LEXCRAFT_FOLDER_DIR,
+ *   an absolute path the shell chose with its native dialog, like LEXCRAFT_DATA_DIR (no route ever takes a path, so the page
+ *   never chooses one). Without it the folder is off. With it the server writes the practices there as plain files, at start-up
+ *   and after each write to Work, and tells nothing on stdout. It refuses a folder that is the filesystem root, the data folder,
+ *   inside it, or around it (the encrypted database never sits in a plain-text folder): it logs that on stderr, once, and runs
+ *   without the folder. Optionally LEXCRAFT_FOLDER_NAMES=`codes`: the folders of the practices are named by code alone, so a path
+ *   carries no name (default `titles`: a code and a short title);
  * - stdin, first line: `key=<64 hex> launch=<secret>`. The database key comes from the system's keychain; the launch
  *   secret is made by the shell for this launch. Neither is ever written to a file, a log or the environment;
  * - stdout, once it listens on 127.0.0.1: `LEXCRAFT_READY port=<n> ready_ms=<t>`;
@@ -207,24 +214,38 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
-  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window,
-  // and after the steps (at once, when there is none to run). Not at all when a step failed: Work answers 503 until
-  // the next launch, and the job would read a file this build expects otherwise.
+  // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
+  // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
+  // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.
+  // The practice folder (spec §8): on only when the shell gave one. A reason to refuse is told once, with no path.
+  let folderOptions: { root: string; names: 'titles' | 'codes' } | null = null;
+  const folderDir = process.env.LEXCRAFT_FOLDER_DIR;
+  if (folderDir) {
+    const root = path.resolve(folderDir);
+    const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+    if (!path.isAbsolute(folderDir)) process.stderr.write('[lexcraft] LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off\n');
+    else if (root === path.parse(root).root || within(root, dataDir) || within(dataDir, root)) process.stderr.write('[lexcraft] LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off\n');
+    else folderOptions = { root, names: process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles' };
+  }
   let stopping = false;
   let noticeJob: { stop: () => void } | null = null;
+  let folderJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {
-    if (ready && !stopping) noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+    if (!ready || stopping) return;
+    noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+    if (folderOptions) folderJob = localFolderJob()({ userId: profile.id, ...folderOptions });
   });
 
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
     noticeJob?.stop();
+    folderJob?.stop();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();
