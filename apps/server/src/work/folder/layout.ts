@@ -1,8 +1,9 @@
 import { renderDocument, wikilink, type FrontMatter } from './frontMatter';
-import { AGENTS_MD, CLAUDE_MD, CONFLICTS_MD, DOCUMENTS_BODY, README_MD } from './guide';
+import { AGENTS_MD, CLAUDE_MD, DOCUMENTS_BODY, README_MD } from './guide';
 import { KINDS, SCHEMA_FILES, schemaFor } from './keys';
 import type { AnchoredNoteData, EventData, FolderModel, PartyData, PracticeData, ProceedingData, TaskData, ViewEventData } from './model';
 import { safeName, shortId, uniqueNames } from './names';
+import { conflictsDocument, type FolderReview } from './review';
 
 /**
  * The practice folder as a list of files (spec §8.1), from the model alone: no database, no disk. `layoutFolder` is the one
@@ -303,20 +304,23 @@ function views(model: FolderModel): FolderFile[] {
   ];
 }
 
-function appFiles(): FolderFile[] {
+function appFiles(review: FolderReview | undefined): FolderFile[] {
   const app = (path: string, entity: string, content: string): FolderFile => ({ path, entity, code: null, content, owner: 'app' });
   return [
     app('AGENTS.md', 'guide', AGENTS_MD),
     app('CLAUDE.md', 'guide', CLAUDE_MD),
     app('README.md', 'guide', README_MD),
-    app(`${APP_DIR}/conflitti.md`, 'conflicts', CONFLICTS_MD),
+    app(`${APP_DIR}/conflitti.md`, 'conflicts', conflictsDocument(review)),
     ...KINDS.map((kind) => app(`${SCHEMA_DIR}/${SCHEMA_FILES[kind]}`, 'schema', `${JSON.stringify(schemaFor(kind), null, 2)}\n`)),
   ];
 }
 
-/** The whole folder, from the model. Paths are unique: a practice's code is, and so is each name within its folder. */
-export function layoutFolder(model: FolderModel, names: NameStyle = 'titles', pins: Pins = {}): FolderPlan {
-  const files: FolderFile[] = [...appFiles(), ...views(model)];
+/**
+ * The whole folder, from the model. Paths are unique: a practice's code is, and so is each name within its folder. `review`
+ * is what the read-back found and left for the lawyer: it is all `_lexcraft/conflitti.md` says.
+ */
+export function layoutFolder(model: FolderModel, names: NameStyle = 'titles', pins: Pins = {}, review?: FolderReview): FolderPlan {
+  const files: FolderFile[] = [...appFiles(review), ...views(model)];
   const dirs: string[] = [APP_DIR, SCHEMA_DIR, SCADENZARIO, PRACTICES_DIR];
   for (const practice of [...model.practices].sort((a, b) => (a.code < b.code ? -1 : 1))) practiceFiles(practice, names, pins, files, dirs);
   return { files, dirs };

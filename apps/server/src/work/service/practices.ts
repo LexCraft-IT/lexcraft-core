@@ -210,6 +210,21 @@ export function updatePractice(userId: string, code: string, input: z.infer<type
 }
 
 /**
+ * The practice's name is its dossier's: a rename from the practice folder (`titolo`, spec §8.1) writes the dossier, as the
+ * dossier's own rename does, and logs it under the practice (field `title`). The name is a value of `validation.name`.
+ */
+export function renamePractice(userId: string, code: string, name: string) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await livePractice(tx, registerId, code);
+    const dossier = await tx.dossier.findFirst({ where: { id: row.dossierId, userId }, select: { name: true } });
+    if (!dossier) throw new AppError(404, 'Dossier non trovato.');
+    if (dossier.name === name) return;
+    await tx.dossier.update({ where: { id: row.dossierId }, data: { name } });
+    await logChanges(tx, registerId, 'practice', code, { title: dossier.name }, { title: name });
+  });
+}
+
+/**
  * A practice goes to the trash with what hangs on it: its proceedings, their events, its diary and its parties, all
  * marked with the same instant, so that restoring the practice brings back exactly those (and not what was trashed
  * before).

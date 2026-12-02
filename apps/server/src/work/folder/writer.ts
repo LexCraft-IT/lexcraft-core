@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkDb } from '../db';
 import { noteCodeName, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
+import { carryObsidianKeys, sameDocument } from './merge';
 import { resolveInside } from './names';
 import { MAX_FILE_BYTES, readRegular } from './safeRead';
 
@@ -14,8 +15,15 @@ import { MAX_FILE_BYTES, readRegular } from './safeRead';
  * - **Never rewritten for nothing.** A file whose text on disk is the plan's is not touched (not its mtime either), and an
  *   editor that has it open is not disturbed.
  * - **What a person edited stays.** An `editable` file whose text on disk is neither the plan's nor the last the app wrote
- *   (`WorkFolderFile`) was changed outside: the app does not write over it (reading it back is the next pull request). A
- *   file that is gone is written again only when `recreateMissing` says so, never by itself.
+ *   (`WorkFolderFile`) was changed outside: the app does not write over it. The read-back (`readback.ts`) applies what it can
+ *   and makes the file's text the base, after which the file is the app's to rewrite again; a file it could not apply (a
+ *   conflict, an invalid file) stays as it is. A file that is gone is written again only when `recreateMissing` says so, or
+ *   when the lawyer answered «keep» for it (`force`), never by itself.
+ * - **Never rewritten only to reformat.** An editable file that says what the plan says (the same fields and body, whatever
+ *   the quoting, the order or the line ends) is not touched; the text on disk becomes the base. When a file is rewritten, the
+ *   keys Obsidian added (`tags`, `aliases`, `cssclasses`) are carried over.
+ * - **No second file for one identity.** A planned editable file whose record sits at another path where a file still is (moved
+ *   by the person, or left by a conflict) is not written anew: the one that exists is the one.
  * - **What was there before stays.** A file of the app's own (guides, views, schemas) that is already in the folder with
  *   other content, and that the app did not write, is copied to `_lexcraft/preesistenti/` before the first write over it:
  *   the folder may be an Obsidian vault the lawyer already had.
@@ -35,6 +43,8 @@ import { MAX_FILE_BYTES, readRegular } from './safeRead';
  */
 
 export const SOURCES_CHANGED_DIR = '_lexcraft/fonti-modificate';
+/** The text of an editable file the lawyer chose to replace with the app's version, kept as it was. */
+export const REPLACED_DIR = '_lexcraft/versioni-sostituite';
 export const PREEXISTING_DIR = '_lexcraft/preesistenti';
 
 export type FolderRecord = { path: string; entity: string; code: string | null; fingerprint: string; content: string };
@@ -49,6 +59,8 @@ export type WriteOptions = {
   now?: () => Date;
   /** Write again the editable files that are gone (the lawyer asked for a full rewrite). */
   recreateMissing?: boolean;
+  /** Paths the lawyer settled for the app's version: written from the plan whatever is there (a changed file is kept in `REPLACED_DIR`), and made again when gone. */
+  force?: ReadonlySet<string>;
 };
 
 export type WriteReport = {
@@ -198,6 +210,18 @@ async function writeAtomic(target: string, content: string, readOnly: boolean, e
 const copyName = (dir: string, stamp: string, file: string): string =>
   `${dir}/${stamp}-${practiceCodeOf(file)}-${randomBytes(3).toString('hex')}-${file.replace(/^Pratiche\/[^/]+\//, '').replace(/\//g, '__')}`.slice(0, 200);
 
+/**
+ * Keeps `text` (what a file held) in one of the app's folders (`dir`, under `_lexcraft/`) under a name made of the day, the
+ * practice and the file: for a file the lawyer chose to replace with the app's version (`resolve.ts`). Inside the root, as
+ * every write is.
+ */
+export async function keepCopy(root: string, dir: string, relative: string, text: string, at: Date): Promise<void> {
+  const rootReal = await fs.realpath(path.resolve(root));
+  const copy = resolveInside(root, copyName(dir, at.toISOString().replace(/[:.]/g, '-'), relative));
+  await mkdirInside(rootReal, path.dirname(copy));
+  await writeAtomic(copy, text, false);
+}
+
 /** Removes the empty folders under `dir` and `dir` itself if nothing is left in it. Never follows a link. */
 async function pruneEmpty(dir: string): Promise<void> {
   try {
@@ -253,7 +277,7 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
 
 /** Writes what changed; returns what was done. */
 export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: WriteOptions): Promise<WriteReport> {
-  const { db, registerId, names, now = () => new Date(), recreateMissing = false } = options;
+  const { db, registerId, names, now = () => new Date(), recreateMissing = false, force = new Set<string>() } = options;
   const root = path.resolve(options.root);
   await fs.mkdir(root, { recursive: true });
   const rootReal = await fs.realpath(root);
@@ -270,12 +294,15 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
   const records = new Map(rows.filter((row) => !removed.has(row.id)).map((row) => [row.path, row]));
   const report: WriteReport = { files: plan.files.length, written: 0, unchanged: 0, heldBack: 0, restored: 0, stale: 0, errors: [] };
 
-  const record = async (file: FolderFile, fingerprint: string): Promise<void> => {
-    const data = { entity: file.entity, code: file.code, fingerprint, content: file.content, writtenAt: now() };
+  const record = async (file: FolderFile, fingerprint: string, content: string = file.content): Promise<void> => {
+    const data = { entity: file.entity, code: file.code, fingerprint, content, writtenAt: now() };
     const existing = records.get(file.path);
     if (existing) await db.workFolderFile.update({ where: { id: existing.id }, data: { ...data, version: { increment: 1 } } });
     else await db.workFolderFile.create({ data: { registerId, path: file.path, ...data } });
   };
+  // A row by identity, for the files whose record is at another path (see «No second file for one identity»).
+  const atOtherPath = new Map<string, FolderRecord[]>();
+  for (const row of known) if (row.code && row.entity !== 'anchored-note') atOtherPath.set(`${row.entity}:${row.code}`, [...(atOtherPath.get(`${row.entity}:${row.code}`) ?? []), row]);
   const stamp = now().toISOString().replace(/[:.]/g, '-');
   /** Keeps what is at `target` (its text read by the caller) in a folder of the app's, before the app writes over it. */
   const keep = async (dir: string, file: FolderFile, text: string): Promise<void> => {
@@ -318,17 +345,40 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
         continue;
       }
 
-      if (onDisk !== null && file.owner === 'editable' && !ours) {
+      const forced = file.owner === 'editable' && force.has(file.path);
+      if (onDisk !== null && file.owner === 'editable' && sameDocument(onDisk, file.content)) {
+        // The same document in other words (quoting, order, line ends, Obsidian's own keys): nothing to write; what is there is the base.
+        if (!previous || previous.fingerprint !== fingerprintOf(onDisk)) await record(file, fingerprintOf(onDisk), onDisk);
+        report.unchanged += 1;
+        continue;
+      }
+      if (onDisk !== null && file.owner === 'editable' && !ours && !forced) {
         // Changed outside the app (or never written by it): not ours to overwrite.
         report.heldBack += 1;
         continue;
       }
-      if (onDisk === null && file.owner === 'editable' && previous && !recreateMissing) {
+      if (onDisk === null && file.owner === 'editable' && previous && !recreateMissing && !forced) {
         report.heldBack += 1;
         continue;
       }
+      if (onDisk === null && file.owner === 'editable' && !previous && !forced && (atOtherPath.get(`${file.entity}:${file.code}`) ?? []).some((other) => other.path !== file.path)) {
+        // One identity, one file: the one the person moved (or the conflict left) is where it is.
+        const there = (atOtherPath.get(`${file.entity}:${file.code}`) ?? []).filter((other) => other.path !== file.path);
+        let elsewhere = false;
+        for (const other of there) elsewhere ||= await exists(resolveInside(root, other.path));
+        if (elsewhere) {
+          report.heldBack += 1;
+          continue;
+        }
+      }
 
       await mkdirInside(rootReal, path.dirname(target));
+      let content = file.content;
+      if (onDisk !== null && file.owner === 'editable') {
+        content = carryObsidianKeys(file.content, onDisk);
+        // The app's version over a changed file (the lawyer's choice): the changed one is kept.
+        if (forced && !ours) await keep(REPLACED_DIR, file, onDisk);
+      }
       if (onDisk !== null && !ours) {
         // A source changed outside, or a file of the app's that was in the folder before the app (a vault's README): kept.
         if (file.owner === 'source') {
@@ -339,11 +389,11 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
         }
       }
       // An editable file the app is about to replace is still the one it read, or a person saved it meanwhile: left (§5.7).
-      if (!(await writeAtomic(target, file.content, readOnly, file.owner === 'editable' ? before : null))) {
+      if (!(await writeAtomic(target, content, readOnly, file.owner === 'editable' ? before : null))) {
         report.heldBack += 1;
         continue;
       }
-      await record(file, fingerprint);
+      await record(file, content === file.content ? fingerprint : fingerprintOf(content), content);
       report.written += 1;
     } catch (error) {
       report.errors.push({ path: file.path, code: (error as NodeJS.ErrnoException).code ?? 'EFAIL' });

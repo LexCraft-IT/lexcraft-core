@@ -6,6 +6,8 @@
 
 export type EventData = {
   code: string;
+  /** The row's version when it was read: the read-back writes with it, so a row that moved meanwhile is refused (409), never overwritten. */
+  version: number;
   proceeding: string;
   type: string;
   title: string;
@@ -49,6 +51,7 @@ export type EventData = {
 
 export type ProceedingData = {
   code: string;
+  version: number;
   type: string | null;
   rite: string | null;
   degree: string | null;
@@ -119,6 +122,7 @@ export type DocumentData = { name: string; version: number; addedOn: string };
 
 export type PracticeData = {
   code: string;
+  version: number;
   /** The dossier's name. */
   title: string;
   /** The parties of the whole practice, in their order; a proceeding's own are on the proceeding. */
