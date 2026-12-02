@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma } from './support';
+import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+
+noLostDates();
 
 /** The actions of an event (spec §7.2): done, held, postpone, recheck, payment. */
 

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { indexOfLetters, letterOf, nextEventCodeAfter, nextPracticeCodeAfter, nextProceedingCodeAfter } from '../../src/work/codes';
-import { lawyer, made, handEvent, changesOf, onLocalFile, prisma } from './support';
+import { lawyer, made, handEvent, changesOf, onLocalFile, prisma, noLostDates } from './support';
+
+noLostDates();
 
 describe('the codes (spec §2)', () => {
   it('starts at P-001, P-001-A and E-0001, and goes on from the highest', () => {
@@ -50,20 +52,35 @@ describe.skipIf(!onLocalFile)('the codes on the register', () => {
     expect((await handEvent(api, 'P-001-A', '2027-01-12')).code).toBe('E-0003');
   });
 
-  it('keeps the codes of rows purged with their dossier in the change log, so they are not reused', async () => {
+  it('keeps the codes in the change log even if the rows are gone, so they are not reused', async () => {
     const api = await lawyer();
-    const { practice } = await made(api);
+    await made(api);
     await handEvent(api, 'P-001-A', '2027-01-10');
-    expect((await api.del(`/practices/P-001?version=${practice.version}`)).status).toBe(200);
-    const dossier = await prisma.dossier.findFirstOrThrow({ where: { userId: api.user.id } });
-    const { request, app, authHeader } = await import('./support');
-    expect((await request(app).delete(`/api/dossiers/${dossier.id}`).set(authHeader(api.user))).status).toBe(200);
-    expect(await prisma.workPractice.count()).toBe(0);
-    expect(await prisma.workEvent.count()).toBe(0);
+    // Nothing purges Work rows yet; were they gone, the log still holds every code given.
+    await prisma.workEvent.deleteMany();
+    await prisma.workProceeding.deleteMany();
+    await prisma.workPractice.deleteMany();
     expect((await changesOf('practice', 'P-001')).some(([field]) => field === 'code')).toBe(true);
     expect((await api.post('/practices')).body.code).toBe('P-002');
     expect((await api.post('/proceedings', { practice: 'P-002' })).body.code).toBe('P-002-A');
     expect((await handEvent(api, 'P-002-A', '2027-02-01')).code).toBe('E-0002');
+  });
+
+  it('writes the width only as far as the number needs, and refuses leading zeros beyond it', async () => {
+    const api = await lawyer();
+    expect((await api.post('/practices', { code: 'P-0001' })).status).toBe(400);
+    expect((await api.post('/practices', { code: 'P-01' })).status).toBe(400);
+    expect((await api.post('/practices', { code: 'P-01000' })).status).toBe(400);
+    expect((await api.post('/practices', { code: 'P-999' })).status).toBe(201);
+    expect((await api.post('/practices')).body.code).toBe('P-1000');
+    expect((await api.post('/practices', { code: 'P-1001' })).status).toBe(201);
+    const { proceeding } = await made(api);
+    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    const body = { proceeding: proceeding.code, type: 'deadline', title: 'x', rule: 'COST-CONV-70' };
+    expect((await api.post('/events', { ...body, origin: 'E-00001' })).status).toBe(400);
+    expect((await api.post('/events', { ...body, origin: 'E-001' })).status).toBe(400);
+    expect((await api.post('/events', { ...body, origin: h.code })).status).toBe(201);
+    expect((await api.post('/events', { proceeding: 'P-001-A0', type: 'deadline', title: 'x', date: '2027-01-01' })).status).toBe(400);
   });
 
   it('lets the lawyer name a code, once', async () => {

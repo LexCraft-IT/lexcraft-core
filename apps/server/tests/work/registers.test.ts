@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { CATALOGUE } from '../../src/work/terms/catalogue';
-import { lawyer, onLocalFile, prisma } from './support';
+import { lawyer, onLocalFile, prisma, noLostDates } from './support';
+
+noLostDates();
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 

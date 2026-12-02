@@ -87,9 +87,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   function PR 4 reuses), `views.ts`, `classes.ts` (`GET /classes`, read from the
   fragment's class comments; the bundle carries that file as text). Rows go to the
   trash with `deletedAt`, a practice with its proceedings, events and diary. A dossier
-  that has a live practice is not deleted (409: `src/trash/dossierGuard.ts` is the seam
-  the local mode fills; a practice already in the Work trash goes for good with the
-  dossier). Messages are fixed Italian text, never an echo of what was sent: a title or
+  that has a practice, live or in the Work trash, is not deleted (409:
+  `src/trash/dossierGuard.ts` is the seam the local mode fills; nothing purges Work rows
+  yet). A computed event never loses its date: an operation that would leave one without
+  its origin, rule or proceeding (a restore out of order, a rule in the trash) is refused
+  with 409, and `recomputeEvents` throws instead of writing a null. Messages are fixed Italian text, never an echo of what was sent: a title or
   a name may be a client's. A Work route test that needs the database is
   `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
   `tests/work/` after `tests/local/`, and the server job runs its pure tests.

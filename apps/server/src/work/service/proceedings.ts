@@ -6,7 +6,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { areasByType } from './lists';
-import { liveProceeding, livePractice } from './read';
+import { assertOriginsRestorable, liveProceeding, livePractice } from './read';
 import { serializeProceeding } from './serialize';
 
 /**
@@ -112,6 +112,9 @@ export function restoreProceeding(userId: string, code: string, version: number)
     if (row.practice.deletedAt !== null) throw new AppError(409, 'La pratica è nel cestino: ripristinare prima la pratica.');
     assertVersion(row.version, version);
     const at = row.deletedAt as Date;
+    // An event that comes back may be computed from one of another proceeding that is still in the trash: refused.
+    const coming = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: at }, select: { id: true, originEventId: true } });
+    await assertOriginsRestorable(tx, coming, new Set(coming.map((event) => event.id)));
     assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'proceeding', code, row, { deletedAt: null });
     const events = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: at }, select: { code: true } });

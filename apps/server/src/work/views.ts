@@ -48,7 +48,7 @@ const byDate = (a: View, b: View): number => {
   return a.effectiveDate < b.effectiveDate ? -1 : 1;
 };
 
-/** The week: open events with an alarm, hearings within 14 days, the others within 30. */
+/** The week: open events with an alarm, hearings within 14 days, the others within 30. Only open events: the firm's workbook limits its week to them too. */
 export function weekView(userId: string, query: z.infer<typeof dayQuerySchema>) {
   return inWork(userId, async (tx, registerId) => {
     const day = query.today ?? todayRome();

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, lawyer, onLocalFile } from './support';
+import { changesOf, lawyer, onLocalFile, noLostDates } from './support';
+
+noLostDates();
 
 describe.skipIf(!onLocalFile)('holidays (spec §2.5, §4.3)', () => {
   it('lists the firm\'s own days only, in date order, and replaces them under their versions', async () => {

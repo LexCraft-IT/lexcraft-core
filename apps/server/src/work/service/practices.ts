@@ -6,7 +6,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { areasByType } from './lists';
-import { livePractice } from './read';
+import { assertOriginsRestorable, livePractice } from './read';
 import { serializePractice } from './serialize';
 
 /**
@@ -129,7 +129,9 @@ export function trashPractice(userId: string, code: string, version: number) {
       await logChanges(tx, registerId, 'proceeding', proceeding.code, { deletedAt: null }, { deletedAt }, deletedAt);
     }
     await tx.workProceeding.updateMany({ where: { practiceId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
+    const entries = await tx.workDiaryEntry.findMany({ where: { practiceId: row.id, deletedAt: null }, select: { id: true } });
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
+    for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: null }, { deletedAt }, deletedAt);
     return { code, version: row.version + 1 };
   });
 }
@@ -140,6 +142,9 @@ export function restorePractice(userId: string, code: string, version: number) {
     if (!row) throw new AppError(404, 'Pratica non trovata.');
     assertVersion(row.version, version);
     const at = row.deletedAt as Date;
+    // Events that come back are computed from origins that come back with them, or from live ones: else refused.
+    const coming = await tx.workEvent.findMany({ where: { deletedAt: at, proceeding: { practiceId: row.id } }, select: { id: true, originEventId: true } });
+    await assertOriginsRestorable(tx, coming, new Set(coming.map((event) => event.id)));
     assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'practice', code, row, { deletedAt: null });
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: row.id, deletedAt: at }, select: { id: true, code: true } });
@@ -150,7 +155,9 @@ export function restorePractice(userId: string, code: string, version: number) {
       for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: at }, { deletedAt: null });
       await logChanges(tx, registerId, 'proceeding', proceeding.code, { deletedAt: at }, { deletedAt: null });
     }
+    const entries = await tx.workDiaryEntry.findMany({ where: { practiceId: row.id, deletedAt: at }, select: { id: true } });
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
+    for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceeding: { practiceId: row.id } }));
     return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
@@ -158,10 +165,9 @@ export function restorePractice(userId: string, code: string, version: number) {
 }
 
 /**
- * The trash's guard (`src/trash/dossierGuard.ts`): a dossier that has a live practice cannot be deleted (409: the
- * practice holds the firm's deadlines, and deleting the dossier would silently take them with it, or fail). A practice
- * already in the Work trash does not stand in the way: it was deleted by the lawyer, and it goes for good with the
- * dossier. The codes it held stay in the change log, so none is ever given again (`codes.ts`).
+ * The trash's guard (`src/trash/dossierGuard.ts`): a dossier that has a practice, live or in the Work trash, is not
+ * deleted (409). The practice holds the firm's deadlines, and deleting the dossier would take them with it for good, or
+ * fail. Until there is an explicit «empty the Work trash», a practice in the Work trash is restored first.
  */
 export async function guardDossierDelete(tx: WorkTx, userId: string, dossierId: string): Promise<void> {
   const practices = await tx.workPractice.findMany({ where: { dossierId, register: { userId } }, orderBy: { code: 'asc' } });
@@ -170,8 +176,5 @@ export async function guardDossierDelete(tx: WorkTx, userId: string, dossierId: 
   if (live.length > 0) {
     throw new AppError(409, `Il dossier è la pratica ${live.map((practice) => practice.code).join(', ')} del Lavoro: elimina prima la pratica dal Lavoro, poi il dossier.`, 'dossier_has_practice');
   }
-  for (const practice of practices) {
-    await logChanges(tx, practice.registerId, 'practice', practice.code, { purged: null }, { purged: 'with the dossier' });
-  }
-  await tx.workPractice.deleteMany({ where: { id: { in: practices.map((practice) => practice.id) } } });
+  throw new AppError(409, `La pratica ${practices.map((practice) => practice.code).join(', ')} è nel cestino del Lavoro: ripristinala o svuota il cestino del Lavoro prima di eliminare il dossier.`, 'dossier_has_practice_in_trash');
 }

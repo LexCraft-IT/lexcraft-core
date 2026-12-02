@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { app, authHeader, changesOf, lawyer, made, onLocalFile, prisma, request, handEvent } from './support';
+import { app, authHeader, changesOf, computedEvent, lawyer, made, onLocalFile, prisma, request, handEvent, noLostDates } from './support';
+
+noLostDates();
 
 describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
   it('creates a practice with its dossier of kind lavoro, named after the code unless the lawyer says', async () => {
@@ -105,6 +107,8 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
     expect(b.status).toBe(201);
     expect((await api.post('/practices/P-001/restore', { version: 1 })).status).toBe(404);
     expect((await changesOf('practice', 'P-001')).filter(([field]) => field === 'deletedAt').length).toBe(2);
+    // The diary's entries are logged going and coming: one row each way.
+    expect((await changesOf('diary', 'P-001')).filter(([field]) => field === 'deletedAt').length).toBe(2);
   });
 
   it('answers 409 to a delete or restore that names an old version', async () => {
@@ -136,19 +140,28 @@ describe.skipIf(!onLocalFile)('the trash of a dossier that has a practice (carri
     expect(await prisma.workEvent.count()).toBe(1);
   });
 
-  it('goes through once the practice is in the Work trash: the dossier is trashed, the practice rows go for good', async () => {
+  it('refuses with 409 while the practice is in the Work trash too, and deletes nothing', async () => {
     const api = await lawyer();
     const { practice } = await made(api);
-    await handEvent(api, 'P-001-A', '2027-03-10');
-    await api.del(`/practices/P-001?version=${practice.version}`);
-    const done = await trashDossierRoute(api, practice.dossierId);
-    expect(done.status).toBe(200);
-    expect(await prisma.dossier.count({ where: { id: practice.dossierId } })).toBe(0);
-    expect(await prisma.trashEntry.count({ where: { kind: 'DOSSIER' } })).toBe(1);
-    expect(await prisma.workPractice.count()).toBe(0);
-    expect(await prisma.workProceeding.count()).toBe(0);
-    expect(await prisma.workEvent.count()).toBe(0);
-    expect(await prisma.workDiaryEntry.count()).toBe(0);
+    const h = await handEvent(api, 'P-001-A', '2027-03-10');
+    const c = await computedEvent(api, 'P-001-A', h.code, 'COST-CONV-70');
+    await api.post('/diary', { practice: 'P-001', text: 'Nota' });
+    expect((await api.del(`/practices/P-001?version=${practice.version}`)).status).toBe(200);
+    const refused = await trashDossierRoute(api, practice.dossierId);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('dossier_has_practice_in_trash');
+    expect(refused.body.detail).toContain('P-001');
+    expect(refused.body.detail).toContain('cestino del Lavoro');
+    expect(await prisma.dossier.count({ where: { id: practice.dossierId } })).toBe(1);
+    expect(await prisma.trashEntry.count()).toBe(0);
+    expect(await prisma.workPractice.count()).toBe(1);
+    expect(await prisma.workProceeding.count()).toBe(1);
+    expect(await prisma.workEvent.count()).toBe(2);
+    expect(await prisma.workDiaryEntry.count()).toBe(1);
+    // Restored, the practice is whole again, the computed date still there.
+    const trashed = await prisma.workPractice.findFirstOrThrow();
+    expect((await api.post('/practices/P-001/restore', { version: trashed.version })).status).toBe(200);
+    expect((await api.get(`/events/${c.code}`)).body.computedDate).toBe('2026-12-30');
   });
 
   it('does not touch a dossier with no practice', async () => {

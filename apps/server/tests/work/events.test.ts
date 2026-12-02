@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma } from './support';
+import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+
+noLostDates();
 
 /**
  * The dates (spec §2.4, §4.6). The engine's own cases are in terms.test.ts; here the services around it: what is stored,
@@ -221,6 +223,44 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
     const restored = await api.post(`/events/${c.code}/restore`, { version: 2 });
     expect(restored.status).toBe(200);
     expect(restored.body.computedDate).toBe('2026-12-30');
+  });
+
+  it('refuses to restore a proceeding whose events are computed from an origin still in the trash, in either order', async () => {
+    const api = await lawyer();
+    const { proceeding: a } = await made(api);
+    const b = await api.post('/proceedings', { practice: 'P-001', summerSuspension: 'yes' });
+    const h = await handEvent(api, a.code, '2027-03-10');
+    const d = await computedEvent(api, b.body.code, h.code, 'COST-CONV-70');
+    // B first (its deadline goes), then A (its hearing goes); B cannot come back before A.
+    const bGone = await api.del(`/proceedings/${b.body.code}?version=${b.body.version}`);
+    const aGone = await api.del(`/proceedings/${a.code}?version=${a.version}`);
+    expect([bGone.status, aGone.status]).toEqual([200, 200]);
+    const refused = await api.post(`/proceedings/${b.body.code}/restore`, { version: bGone.body.version });
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe("L'evento di partenza è nel cestino: ripristinarlo prima.");
+    expect(await prisma.workProceeding.count({ where: { code: b.body.code, deletedAt: null } })).toBe(0);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: d.code } })).deletedAt).not.toBeNull();
+    // A first, then B: both come back, and the deadline keeps its date.
+    expect((await api.post(`/proceedings/${a.code}/restore`, { version: aGone.body.version })).status).toBe(200);
+    expect((await api.post(`/proceedings/${b.body.code}/restore`, { version: bGone.body.version })).status).toBe(200);
+    expect((await api.get(`/events/${d.code}`)).body).toMatchObject({ computedDate: '2026-12-30', origin: h.code });
+  });
+
+  it('logs a change in the marks even when the date stays', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api, {}, { summerSuspension: null });
+    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    const c = await computedEvent(api, proceeding.code, h.code, 'COST-CONV-70');
+    expect(c.marks.map((mark: { code: string }) => mark.code)).toEqual(['suspension-not-stated']);
+    const proc = (await api.get(`/proceedings/${proceeding.code}`)).body;
+    // March has no August in its way: the earlier date is the same date, and the mark goes with the state «stated».
+    expect((await api.patch(`/proceedings/${proceeding.code}`, { version: proc.version, summerSuspension: 'yes' })).status).toBe(200);
+    const after = (await api.get(`/events/${c.code}`)).body;
+    expect(after.computedDate).toBe(c.computedDate);
+    expect(after.marks).toEqual([]);
+    expect((await changesOf('event', c.code)).filter(([field]) => field === 'marks')).toEqual([['marks', '["suspension-not-stated"]', '[]']]);
+    // The date itself did not change: only the row of its creation.
+    expect((await changesOf('event', c.code)).filter(([field]) => field === 'computedDate')).toEqual([['computedDate', null, '2026-12-30']]);
   });
 
   it('moves a proceeding\'s events to the trash with it, unless another proceeding\'s events start from one', async () => {

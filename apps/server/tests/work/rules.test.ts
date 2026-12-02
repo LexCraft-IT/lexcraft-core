@@ -1,9 +1,36 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma } from './support';
+import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+
+noLostDates();
 
 const NEW_RULE = { code: 'MIA-REGOLA-12', description: 'Un termine dello studio', reference: 'prassi', direction: 'forward', quantity: 12, unit: 'days', summerSuspension: true, holidayPolicy: 'extend', saturdayIsHoliday: true, followsPostponement: false };
 
 describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
+  it('keeps a rule out of the trash while a practice that uses it is in the trash, so the practice comes back with its dates', async () => {
+    const api = await lawyer();
+    await api.post('/rules', NEW_RULE);
+    const { practice, proceeding } = await made(api);
+    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    const c = await computedEvent(api, proceeding.code, h.code, 'MIA-REGOLA-12');
+    expect((await api.del(`/practices/${practice.code}?version=${practice.version}`)).status).toBe(200);
+    const refused = await api.del('/rules/MIA-REGOLA-12?version=1');
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toMatch(/cestino/);
+    expect((await api.post(`/practices/${practice.code}/restore`, { version: practice.version + 1 })).status).toBe(200);
+    expect((await api.get(`/events/${c.code}`)).body.computedDate).toBe('2027-03-22');
+  });
+
+  it('recomputes the events of a rule when it is restored', async () => {
+    const api = await lawyer();
+    await api.post('/rules', NEW_RULE);
+    const gone = await api.del('/rules/MIA-REGOLA-12?version=1');
+    const { proceeding } = await made(api);
+    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    expect((await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'x', origin: h.code, rule: 'MIA-REGOLA-12' })).status).toBe(400);
+    expect((await api.post('/rules/MIA-REGOLA-12/restore', { version: gone.body.version })).status).toBe(200);
+    expect((await computedEvent(api, proceeding.code, h.code, 'MIA-REGOLA-12')).computedDate).toBe('2027-03-22');
+  });
+
   it('adds a rule of the firm, unvalidated, that computes at once and says so', async () => {
     const api = await lawyer();
     const res = await api.post('/rules', NEW_RULE);
@@ -116,7 +143,10 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     const h = await handEvent(api, proceeding.code, '2027-03-10');
     const c = await computedEvent(api, proceeding.code, h.code, 'MIA-REGOLA-12');
     expect((await api.del('/rules/MIA-REGOLA-12?version=1')).status).toBe(409);
+    // Even an event in the trash, which may come back, keeps the rule from the trash.
     await api.del(`/events/${c.code}?version=1`);
+    expect((await api.del('/rules/MIA-REGOLA-12?version=1')).status).toBe(409);
+    await prisma.workEvent.deleteMany({ where: { code: c.code } });
     const gone = await api.del('/rules/MIA-REGOLA-12?version=1');
     expect(gone.status).toBe(200);
     expect((await api.get('/rules/MIA-REGOLA-12')).status).toBe(404);

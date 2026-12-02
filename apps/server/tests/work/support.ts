@@ -1,4 +1,4 @@
-import { expect } from 'vitest';
+import { afterEach, expect } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from '../helpers';
 import { isLocalRun } from '../localRun';
 
@@ -54,4 +54,17 @@ export async function computedEvent(api: Lawyer, proceeding: string, origin: str
 export async function changesOf(entity: string, code: string) {
   const rows = await prisma.workChange.findMany({ where: { entity, code }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
   return rows.map((row) => [row.field, row.before, row.after] as const);
+}
+
+/**
+ * After every test of the file: no live computed event has lost its date. A missing origin or rule must refuse the
+ * operation that would cause it, never leave `computedDate` null behind (review of PR 3). Registered by the files whose
+ * tests do not null a date by hand on purpose.
+ */
+export function noLostDates(): void {
+  if (!onLocalFile) return;
+  afterEach(async () => {
+    const lost = await prisma.workEvent.findMany({ where: { originEventId: { not: null }, computedDate: null, deletedAt: null }, select: { code: true } });
+    expect(lost).toEqual([]);
+  });
 }

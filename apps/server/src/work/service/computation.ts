@@ -1,4 +1,5 @@
 import type { WorkEvent, WorkRule } from '../../generated/prisma-local/client';
+import { AppError } from '../../middleware/errorHandler';
 import { computeTerm, type TermMark } from '../terms/engine';
 import { logChanges, type WorkTx } from './common';
 
@@ -80,11 +81,15 @@ export function computeEventDate({ origin, rule, proceeding, holidays }: Computa
   return { ok: true, day: result.day, computedBy: JSON.stringify(computedBy) };
 }
 
+/** An operation that would leave a computed event without the origin, rule or proceeding its date comes from is refused. */
+const LOST_INPUT_COPY = "Un evento calcolato perderebbe la regola o l'evento di partenza: l'operazione è annullata.";
+
 /**
  * Recomputes these events, which must be computed ones, from their origins' present dates, their rules, their
- * proceedings and the holidays. A date that changed is written (version + 1) and logged; so is the loss of a date (an
- * origin or a rule gone, a refusal). The same date with another `computedBy` is rewritten without a log row: the rule's
- * version moved, not the date. Returns the events that changed.
+ * proceedings and the holidays. A date that changed is written (version + 1) and logged. A missing input (an origin or
+ * a rule in the trash or gone) or a refusal of the engine never nulls a stored date: it refuses the operation that
+ * caused it (409, the transaction is undone). The same date with another `computedBy` is rewritten with no row for the
+ * date; a change in the marks gets its own row. Returns the events that changed.
  */
 export async function recomputeEvents(tx: WorkTx, events: readonly WorkEvent[]): Promise<WorkEvent[]> {
   const computed = events.filter((event) => event.originEventId !== null && event.ruleCode !== null && event.deletedAt === null);
@@ -98,15 +103,13 @@ export async function recomputeEvents(tx: WorkTx, events: readonly WorkEvent[]):
     const origin = origins.get(event.originEventId as string);
     const rule = rules.get(event.ruleCode as string);
     const proceeding = proceedings.get(event.proceedingId);
-    let day: string | null = null;
-    let computedBy: string | null = null;
-    if (origin && origin.deletedAt === null && rule && proceeding) {
-      const result = computeEventDate({ origin, rule, proceeding, holidays });
-      if (result.ok) ({ day, computedBy } = { day: result.day, computedBy: result.computedBy });
-    }
+    if (!origin || origin.deletedAt !== null || !rule || !proceeding) throw new AppError(409, LOST_INPUT_COPY);
+    const result = computeEventDate({ origin, rule, proceeding, holidays });
+    if (!result.ok) throw new AppError(409, result.refused);
+    const { day, computedBy } = result;
     if (day === event.computedDate && computedBy === event.computedBy) continue;
     const updated = await tx.workEvent.update({ where: { id: event.id }, data: { computedDate: day, computedBy, version: { increment: 1 } } });
-    if (day !== event.computedDate) await logChanges(tx, event.registerId, 'event', event.code, event as never, { computedDate: day });
+    await logChanges(tx, event.registerId, 'event', event.code, { computedDate: event.computedDate, marks: readComputedBy(event.computedBy)?.marks ?? [] }, { computedDate: day, marks: readComputedBy(computedBy)?.marks ?? [] });
     out.push(updated);
   }
   return out;

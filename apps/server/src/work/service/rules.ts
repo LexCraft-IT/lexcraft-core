@@ -94,13 +94,13 @@ export function updateRule(userId: string, code: string, input: z.infer<typeof u
   });
 }
 
-/** A rule goes to the trash while no live event is computed by it. */
+/** A rule goes to the trash while no event, live or in the trash (it may come back), is computed by it. */
 export function trashRule(userId: string, code: string, version: number) {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveRule(tx, code);
     assertVersion(row.version, version);
-    if (await tx.workEvent.count({ where: { ruleCode: code, deletedAt: null, register: { userId } } }) > 0) {
-      throw new AppError(409, 'Alcuni eventi si calcolano con questa regola: cambiarli prima di eliminarla.');
+    if (await tx.workEvent.count({ where: { ruleCode: code, register: { userId } } }) > 0) {
+      throw new AppError(409, 'Alcuni eventi, anche nel cestino, si calcolano con questa regola: cambiarli o eliminarli prima di eliminarla.');
     }
     const deletedAt = new Date();
     assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
@@ -116,6 +116,7 @@ export function restoreRule(userId: string, code: string, version: number) {
     assertVersion(row.version, version);
     assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'rule', code, row, { deletedAt: null });
+    await recomputeEvents(tx, await computedEventsWhere(tx, userId, { ruleCode: code }));
     return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }

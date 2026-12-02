@@ -7,7 +7,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
 import { areasByType } from './lists';
-import { EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
+import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
 
 /**
  * Events (spec §2.4, §4.6): a hearing, a deadline or a check. Its date is written by hand, or computed from another
@@ -206,8 +206,7 @@ export function restoreEvent(userId: string, code: string, version: number) {
     if (!row) throw new AppError(404, 'Evento non trovato.');
     if (row.proceeding.deletedAt !== null || row.proceeding.practice.deletedAt !== null) throw new AppError(409, 'Il procedimento è nel cestino: ripristinare prima quello.');
     if (row.originEventId !== null) {
-      const origin = await tx.workEvent.findUnique({ where: { id: row.originEventId }, select: { deletedAt: true } });
-      if (!origin || origin.deletedAt !== null) throw new AppError(409, "L'evento di partenza è nel cestino: ripristinarlo prima.");
+      await assertOriginsRestorable(tx, [row], new Set());
     }
     assertVersion(row.version, version);
     assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);

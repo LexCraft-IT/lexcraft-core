@@ -33,9 +33,10 @@ export const cents = z.number().int({ message: 'Un importo è un numero intero d
 export const closed = <T extends readonly [string, ...string[]]>(values: T, message: string) =>
   z.enum(values as unknown as [T[number], ...T[number][]], { error: message });
 
-export const PRACTICE_CODE = /^P-\d{3,}$/;
-export const PROCEEDING_CODE = /^P-\d{3,}-[A-Z]{1,3}$/;
-export const EVENT_CODE = /^E-\d{4,}$/;
+// The width grows only when the number does: P-001…P-999 then P-1000, E-0001…E-9999 then E-10000. No leading zeros beyond it.
+export const PRACTICE_CODE = /^P-(?:\d{3}|[1-9]\d{3,})$/;
+export const PROCEEDING_CODE = /^P-(?:\d{3}|[1-9]\d{3,})-[A-Z]{1,4}$/;
+export const EVENT_CODE = /^E-(?:\d{4}|[1-9]\d{4,})$/;
 export const RULE_CODE = /^[A-Z0-9][A-Z0-9-]{1,39}$/;
 
 export const practiceCode = z.string().regex(PRACTICE_CODE, { message: 'Codice pratica non valido (esempio: P-001).' });

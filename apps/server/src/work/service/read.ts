@@ -54,3 +54,15 @@ export async function liveEvent(tx: WorkTx, registerId: string, code: string): P
 export async function reloadEvent(tx: WorkTx, id: string): Promise<LoadedEvent> {
   return tx.workEvent.findUniqueOrThrow({ where: { id }, include: EVENT_INCLUDE });
 }
+
+export const ORIGIN_IN_TRASH_COPY = "L'evento di partenza è nel cestino: ripristinarlo prima.";
+
+/**
+ * Events about to come back from the trash may be computed from an origin that is still in the trash and is not coming
+ * back with them: refused (409), since the date would be lost. `restoring` holds the ids that come back together.
+ */
+export async function assertOriginsRestorable(tx: WorkTx, events: ReadonlyArray<{ originEventId: string | null }>, restoring: ReadonlySet<string>): Promise<void> {
+  const ids = [...new Set(events.map((event) => event.originEventId).filter((id): id is string => id !== null && !restoring.has(id)))];
+  if (ids.length === 0) return;
+  if ((await tx.workEvent.count({ where: { id: { in: ids }, deletedAt: { not: null } } })) > 0) throw new AppError(409, ORIGIN_IN_TRASH_COPY);
+}
