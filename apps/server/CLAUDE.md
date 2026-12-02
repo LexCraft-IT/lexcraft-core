@@ -32,7 +32,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `schema.prisma` runs `npm run local:schema` in the same pull request.
   `prisma/local/checks.sql` is hand-written: the SQLite twins of the CHECK
   constraints on the tables the local mode writes, which `tests/local/checks.test.ts`
-  holds to the live Postgres ones. After a change to `schema.prisma`, `npm run
+  holds to the live Postgres ones (the `work_` tables of the fragment below have no
+  Postgres twin: that test leaves them out, and holds each of their CHECKs to the
+  local file). After a change to `schema.prisma`, `npm run
   local:schema` then `npm run local:migration -- <name>` writes
   `prisma/local/migrations/<timestamp>_<name>/migration.sql` (the diff from the
   last commit's local schema); the desktop app applies pending ones at start-up
@@ -44,6 +46,33 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `better-sqlite3-multiple-ciphers` (SQLite3MultipleCiphers) through
   `overrides`: a development dependency of the server, and the one the Prisma
   CLI's own `better-sqlite3` resolves to; the runtime image carries neither.
+- The local-only tables of Work in three levels (G-630,
+  `docs/superpowers/specs/2026-11-28-work-three-levels-design.md` §1-2, §11.1) are
+  not in `schema.prisma`, which names no `Work*` model: they are the hand-written
+  fragment `prisma/local/work.prisma`, in SQLite terms, which `scripts/local-schema.ts`
+  appends to the schema it derives. Its header holds the directives that give server
+  models what exists only locally, one per line before the first block:
+  `/// back-relation <Model>.<field> <Type>` and `/// local-field <Model>.<field>
+  <rest of the line>`; the derivation fails when the model is missing or already has
+  the field, or when a `///` line of the header is not a directive
+  (`tests/local/workFragment.test.ts`). `Task.workEventId` and its relation are such
+  a local field: online `Task` has no such column. State lists are text with CHECKs
+  in `checks.sql`, not Prisma enums; days are `YYYY-MM-DD`, times `HH:MM`, money
+  integer cents. Every scalar field of the fragment, and of `Dossier`, `DossierItem`,
+  `Task`, `Highlight` and `Annotation` in `schema.prisma`, carries a trailing doc
+  comment `/// class: personal|pseudonymisable|non-personal; mirror:
+  never|confirm|pseudonymise|yes` (spec §11.1: a personal field is `never` or
+  `confirm`, free text is `pseudonymise`, the docket and decision numbers are
+  `never`); `tests/local/workClasses.test.ts` fails on a field without one, so a new
+  field of those models is classified in the same change. Code of this design lives
+  under `src/work/`, reaches the database through `src/work/db.ts` (the local client
+  of `lib/prisma.ts`, refusing to load outside `LEXCRAFT_MODE=local`), is excluded
+  from `tsconfig.json` and type-checked against the local client by
+  `tsconfig.work.json` (`npm run typecheck:work`, run by `tests/local/workTypes.test.ts`),
+  and nothing outside `src/local/`, `src/work/` and the tests may import it
+  (`tests/local/workImports.test.ts`). `tests/local/m1-init.sql` is the local schema
+  as the first release made it, kept as it was, for the migration test of the `work_`
+  tables (`tests/local/workMigration.test.ts`).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
