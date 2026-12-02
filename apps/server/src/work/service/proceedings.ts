@@ -1,0 +1,123 @@
+import { z } from 'zod';
+import type { Prisma } from '../../generated/prisma-local/client';
+import { AppError } from '../../middleware/errorHandler';
+import { nextProceedingCode } from '../codes';
+import * as v from '../validation';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
+import { computedEventsWhere, recomputeEvents } from './computation';
+import { areasByType } from './lists';
+import { liveProceeding, livePractice } from './read';
+import { serializeProceeding } from './serialize';
+
+/**
+ * Proceedings (spec §2.3): the practice's code, a dash and a letter. `type`, `rite`, `degree`, `clientRole` and `court`
+ * are values of the firm's lists, kept as written. A change of the court or of the summer suspension recomputes the
+ * proceeding's computed events (spec §4.6).
+ */
+
+const fields = {
+  type: v.shortText.nullable(),
+  rite: v.shortText.nullable(),
+  degree: v.shortText.nullable(),
+  subject: v.longText.nullable(),
+  clientRole: v.shortText.nullable(),
+  court: v.shortText.nullable(),
+  section: v.shortText.nullable(),
+  judge: v.shortText.nullable(),
+  docketNumber: v.shortText.nullable(),
+  decisionNumber: v.shortText.nullable(),
+  valueCents: v.cents.nullable(),
+  valueIndeterminable: z.boolean(),
+  costsAwardedCents: v.cents.nullable(),
+  costsCollectedCents: v.cents.nullable(),
+  status: v.closed(v.PROCEEDING_STATUSES, 'Stato non previsto.'),
+  outcome: v.longText.nullable(),
+  notes: v.longText.nullable(),
+  summerSuspension: v.closed(['yes', 'no'], 'Sospensione feriale non prevista.').nullable(),
+};
+
+export const createProceedingSchema = z.object({ ...fields, practice: v.practiceCode }).partial().required({ practice: true }).strict();
+export const updateProceedingSchema = z.object({ ...fields, version: v.version }).partial().required({ version: true }).strict();
+export const proceedingQuerySchema = z.object({
+  practice: v.practiceCode.optional(),
+  area: v.closed(v.AREAS, 'Area non prevista.').optional(),
+  trashed: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).default('false'),
+});
+
+export function listProceedings(userId: string, query: z.infer<typeof proceedingQuerySchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const where: Prisma.WorkProceedingWhereInput = { registerId, deletedAt: query.trashed === 'true' ? { not: null } : null };
+    if (query.practice) where.practice = { code: query.practice, deletedAt: null };
+    else where.practice = { deletedAt: null };
+    if (query.area) where.type = { in: [...(await areasByType(tx))].filter(([, area]) => area === query.area).map(([type]) => type) };
+    const rows = await tx.workProceeding.findMany({ where, include: { practice: { select: { code: true } } }, orderBy: { code: 'asc' } });
+    return rows.map((row) => serializeProceeding(row, row.practice.code));
+  });
+}
+
+export function getProceeding(userId: string, code: string) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveProceeding(tx, registerId, code);
+    return serializeProceeding(row, row.practice.code);
+  });
+}
+
+export function createProceeding(userId: string, input: z.infer<typeof createProceedingSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const { practice: practiceCode, ...rest } = input;
+    const practice = await livePractice(tx, registerId, practiceCode);
+    const code = await nextProceedingCode(tx, registerId, practice.code);
+    const row = await tx.workProceeding.create({ data: { ...rest, registerId, practiceId: practice.id, code } });
+    await logChanges(tx, registerId, 'proceeding', code, null, { ...rest, code });
+    return serializeProceeding(row, practice.code);
+  });
+}
+
+export function updateProceeding(userId: string, code: string, input: z.infer<typeof updateProceedingSchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveProceeding(tx, registerId, code);
+    assertVersion(row.version, input.version);
+    const { version: _version, ...patch } = input;
+    const diff = changedFields(row, patch);
+    if (Object.keys(diff).length === 0) return serializeProceeding(row, row.practice.code);
+    assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'proceeding', code, row, diff);
+    // The suspension and the court decide the dates of its computed events (spec §4.4, §4.3).
+    if ('summerSuspension' in diff || 'court' in diff) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
+    return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
+  });
+}
+
+/** A proceeding goes to the trash with its events, unless an event of another proceeding is computed from one of them. */
+export function trashProceeding(userId: string, code: string, version: number) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveProceeding(tx, registerId, code);
+    assertVersion(row.version, version);
+    const events = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: null }, select: { id: true, code: true } });
+    const outside = await tx.workEvent.count({ where: { originEventId: { in: events.map((event) => event.id) }, deletedAt: null, proceedingId: { not: row.id } } });
+    if (outside > 0) throw new AppError(409, "Eventi di un altro procedimento si calcolano da questo: cambiarli prima di eliminarlo.");
+    const deletedAt = new Date();
+    assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'proceeding', code, row, { deletedAt });
+    await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
+    for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: null }, { deletedAt }, deletedAt);
+    return { code, version: row.version + 1 };
+  });
+}
+
+export function restoreProceeding(userId: string, code: string, version: number) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await tx.workProceeding.findFirst({ where: { registerId, code, deletedAt: { not: null } }, include: { practice: true } });
+    if (!row) throw new AppError(404, 'Procedimento non trovato.');
+    if (row.practice.deletedAt !== null) throw new AppError(409, 'La pratica è nel cestino: ripristinare prima la pratica.');
+    assertVersion(row.version, version);
+    const at = row.deletedAt as Date;
+    assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'proceeding', code, row, { deletedAt: null });
+    const events = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: at }, select: { code: true } });
+    await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
+    for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: at }, { deletedAt: null });
+    await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
+    return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
+  });
+}

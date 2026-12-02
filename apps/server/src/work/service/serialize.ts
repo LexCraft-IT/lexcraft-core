@@ -1,0 +1,161 @@
+import type { WorkDiaryEntry, WorkEvent, WorkHoliday, WorkListItem, WorkPractice, WorkProceeding, WorkRegister, WorkRule } from '../../generated/prisma-local/client';
+import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
+import { MARK_TEXT, readComputedBy } from './computation';
+
+/**
+ * The answers of the routes: a row as the page reads it. Ids of other rows are replaced by their codes (the identity a
+ * workbook and a lawyer use), the register is left out, dates of rows travel as ISO instants and civil days as written.
+ */
+
+const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
+
+export function serializeRegister(row: WorkRegister) {
+  return { id: row.id, name: row.name, kind: row.kind, state: row.state, parentId: row.parentId, forkedAt: iso(row.forkedAt), version: row.version, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) };
+}
+
+export function serializePractice(row: WorkPractice) {
+  return {
+    code: row.code,
+    dossierId: row.dossierId,
+    client: row.client,
+    counterparty: row.counterparty,
+    counterpartyLawyer: row.counterpartyLawyer,
+    counterpartyLawyerPec: row.counterpartyLawyerPec,
+    responsible: row.responsible,
+    collaborator: row.collaborator,
+    status: row.status,
+    outcome: row.outcome,
+    quoteStatus: row.quoteStatus,
+    quoteAmountCents: row.quoteAmountCents,
+    notes: row.notes,
+    insolvencyProcedure: row.insolvencyProcedure,
+    version: row.version,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    deletedAt: iso(row.deletedAt),
+  };
+}
+
+export function serializeProceeding(row: WorkProceeding, practiceCode: string) {
+  return {
+    code: row.code,
+    practice: practiceCode,
+    type: row.type,
+    rite: row.rite,
+    degree: row.degree,
+    subject: row.subject,
+    clientRole: row.clientRole,
+    court: row.court,
+    section: row.section,
+    judge: row.judge,
+    docketNumber: row.docketNumber,
+    decisionNumber: row.decisionNumber,
+    valueCents: row.valueCents,
+    valueIndeterminable: row.valueIndeterminable,
+    costsAwardedCents: row.costsAwardedCents,
+    costsCollectedCents: row.costsCollectedCents,
+    status: row.status,
+    outcome: row.outcome,
+    notes: row.notes,
+    summerSuspension: row.summerSuspension,
+    version: row.version,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    deletedAt: iso(row.deletedAt),
+  };
+}
+
+/** What an event needs from the rows around it. */
+export type EventContext = {
+  proceedingCode: string;
+  practice: Pick<WorkPractice, 'code' | 'status'>;
+  originCode: string | null;
+  /** The rule that computed it, to say whether it is validated. */
+  rule: Pick<WorkRule, 'validatedAt'> | null;
+  today: string;
+};
+
+export function serializeEvent(row: WorkEvent, context: EventContext) {
+  const day = effectiveDay(row);
+  const computedBy = readComputedBy(row.computedBy);
+  const marks = [...(computedBy?.marks ?? []).map(String)];
+  if (row.ruleCode !== null && row.computedDate !== null && context.rule && context.rule.validatedAt === null) marks.push('rule-unvalidated');
+  return {
+    code: row.code,
+    proceeding: context.proceedingCode,
+    practice: context.practice.code,
+    type: row.type,
+    title: row.title,
+    date: row.date,
+    time: row.time,
+    origin: context.originCode,
+    rule: row.ruleCode,
+    manualOverride: row.manualOverride,
+    computedDate: row.computedDate,
+    effectiveDate: day,
+    daysLeft: day === null ? null : daysLeft(day, context.today),
+    ruleValidated: row.ruleCode === null ? null : context.rule ? context.rule.validatedAt !== null : null,
+    marks: marks.map((code) => ({ code, text: MARK_TEXT[code] ?? code })),
+    mode: row.mode,
+    peremptory: row.peremptory,
+    responsible: row.responsible,
+    noticeDays: row.noticeDays,
+    toVerify: row.toVerify,
+    notes: row.notes,
+    status: row.status,
+    open: row.deletedAt === null && isOpenEvent(row, context.practice),
+    alarm: row.deletedAt === null ? eventAlarm(row, context.practice, context.today) : null,
+    doneDate: row.doneDate,
+    recheckOn: row.recheckOn,
+    hearingOutcome: row.hearingOutcome,
+    channel: row.channel,
+    receiptsComplete: row.receiptsComplete,
+    receiptsArchived: row.receiptsArchived,
+    receiptsArchivedOn: row.receiptsArchivedOn,
+    receivedAtTime: row.receivedAtTime,
+    expectedAmountCents: row.expectedAmountCents,
+    paidAmountCents: row.paidAmountCents,
+    version: row.version,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+    deletedAt: iso(row.deletedAt),
+  };
+}
+
+export function serializeRule(row: WorkRule) {
+  return {
+    code: row.code,
+    description: row.description,
+    reference: row.reference,
+    direction: row.direction,
+    quantity: row.quantity,
+    unit: row.unit,
+    summerSuspension: row.summerSuspension,
+    holidayPolicy: row.holidayPolicy,
+    saturdayIsHoliday: row.saturdayIsHoliday,
+    followsPostponement: row.followsPostponement,
+    validated: row.validatedAt !== null,
+    validatedAt: iso(row.validatedAt),
+    validatedBy: row.validatedBy,
+    notes: row.notes,
+    origin: row.origin,
+    version: row.version,
+    updatedAt: iso(row.updatedAt),
+    deletedAt: iso(row.deletedAt),
+  };
+}
+
+export const serializeHoliday = (row: WorkHoliday) => ({ id: row.id, date: row.date, label: row.label, court: row.court, version: row.version });
+
+export const serializeListItem = (row: WorkListItem) => ({ id: row.id, list: row.list, value: row.value, position: row.position, extra: row.extra, version: row.version });
+
+export const serializeDiaryEntry = (row: WorkDiaryEntry, practiceCode: string) => ({
+  id: row.id,
+  practice: practiceCode,
+  date: row.date,
+  author: row.author,
+  text: row.text,
+  kind: row.kind,
+  version: row.version,
+  createdAt: iso(row.createdAt),
+});
