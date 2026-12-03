@@ -16,14 +16,16 @@
  *   to Work, tells nothing between 00:00 and 07:00 in Rome (a locked screen at night stays dark: what became due waits for
  *   the morning), and stops with the server. Any other line on stdout is for the shell to ignore;
  * - environment, optionally: LEXCRAFT_ONLINE_ORIGIN=https://<host>, the online server the sources go through (G-659). Only an
- *   https origin with no path counts; anything else is warned of on stderr and the sources answer 503 as without it.
+ *   https origin with no path counts, and not when NODE_TLS_REJECT_UNAUTHORIZED is 0; anything else is warned of on stderr and
+ *   the sources answer 503 as without it.
  *   Never a default and never another variable;
  * - stdin, after the launch line, any number of times: `access=<token> expires=<unix seconds>` (the account's access
  *   token, base64url up to 512 characters, and when it ends) or `access=` (signed out: the token is forgotten at once).
  *   A token is used until 30 s before it expires. A line that is neither is ignored with a warning on stderr that never
  *   shows it. The token lives in memory only, goes to the online origin as a Bearer header on the source routes and
  *   nowhere else, and is never logged or written;
- * - stdout, when a source route needs a token it does not have: `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>`
+ * - stdout, when a source route that a lawyer's action calls needs a token it does not have (not the web's
+ *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking): `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>`
  *   (none held, the held one is past its time, the online server answered 401), at most one line per 5 s. The web is
  *   then answered 503 `online_sign_in`, never 401. `src/local/sources.ts` has the whole answer table;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
@@ -35,7 +37,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
-import { AccessHolder, parseOnlineOrigin } from './access';
+import { AccessHolder, onlineFromEnv } from './access';
 import { LAUNCH_SECRET } from './guards';
 
 const started = process.hrtime.bigint();
@@ -127,10 +129,8 @@ async function main(): Promise<void> {
   if (!Number.isInteger(preferredPort) || preferredPort < 1024 || preferredPort > 65535 - PORT_TRIES) fail('LEXCRAFT_PORT is not a usable port');
 
   // The online origin of the sources, if the shell names a usable one; the account's access arrives on stdin later.
-  const onlineOrigin = parseOnlineOrigin(process.env.LEXCRAFT_ONLINE_ORIGIN);
-  if (process.env.LEXCRAFT_ONLINE_ORIGIN && !onlineOrigin) {
-    process.stderr.write('[lexcraft] LEXCRAFT_ONLINE_ORIGIN is not an https origin: the sources stay offline\n');
-  }
+  const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
+  if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
   const launch = parseLaunchLine(await readStdin(access));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');

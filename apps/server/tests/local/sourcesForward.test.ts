@@ -3,7 +3,7 @@ import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import zlib from 'node:zlib';
 import express from 'express';
-import { AccessHolder, NEEDED_WINDOW_MS, USABLE_MARGIN_MS, parseAccessLine, parseOnlineOrigin } from '../../src/local/access';
+import { AccessHolder, NEEDED_WINDOW_MS, USABLE_MARGIN_MS, onlineFromEnv, parseAccessLine, parseOnlineOrigin } from '../../src/local/access';
 import { NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
 import { call } from './http';
 
@@ -18,6 +18,7 @@ let upstream: http.Server;
 let upstreamOrigin: string;
 let seen: Seen[] = [];
 let releaseStream: (() => void) | null = null;
+let closed: string[] = [];
 let upstreamStatus401 = false;
 
 function readBody(req: http.IncomingMessage): Promise<string> {
@@ -34,6 +35,7 @@ beforeAll(async () => {
     const body = await readBody(req);
     seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body });
     const path = (req.url ?? '').split('?')[0];
+    res.on('close', () => closed.push(path));
     if (upstreamStatus401) return void res.writeHead(401, { 'content-type': 'application/json' }).end('{"detail":"no"}');
     if (path === '/fetch_tree') {
       res.writeHead(200, {
@@ -43,6 +45,8 @@ beforeAll(async () => {
         'retry-after': '7',
         'content-length': String('{"ok":true}'.length),
         'set-cookie': 'sid=upstream; Path=/',
+        'x-content-type-options': 'sniff',
+        'content-security-policy': 'default-src *',
         'x-powered-by': 'upstream',
         'access-control-allow-origin': '*',
         'strict-transport-security': 'max-age=1',
@@ -76,6 +80,23 @@ afterAll(() => new Promise<void>((resolve) => {
   upstream.close(() => resolve());
 }));
 
+async function waitFor(done: () => boolean, ms = 3000): Promise<boolean> {
+  const until = Date.now() + ms;
+  while (!done() && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 20));
+  return done();
+}
+
+/** A raw request line, as given (a client may write an absolute URI, which http.request never would). */
+function raw(port: number, target: string): Promise<string> {
+  return new Promise((resolve) => {
+    const socket = net.connect(port, '127.0.0.1', () => socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\n\r\n`));
+    let text = '';
+    socket.on('data', (chunk) => { text += chunk; });
+    socket.on('end', () => resolve(text));
+    socket.on('error', (error) => resolve(`ERR ${error.message}`));
+  });
+}
+
 let clock = 1_000_000_000_000;
 let lines: string[] = [];
 let access: AccessHolder;
@@ -103,6 +124,7 @@ const signedIn = () => access.set(TOKEN, clock / 1000 + 600);
 
 beforeEach(() => {
   seen = [];
+  closed = [];
   lines = [];
   releaseStream = null;
   upstreamStatus401 = false;
@@ -223,7 +245,7 @@ describe('with an online origin', () => {
   });
 
   it('never forwards a path outside the source routes', async () => {
-    for (const path of ['/api/auth/me', '/fetch_treex', '/', '//evil.example/fetch_tree', '/other']) {
+    for (const path of ['/api/auth/me', '/fetch_treex', '/fetch_tree%2f..%2fapi', '/', '//evil.example/fetch_tree', '/other']) {
       const answer = await call(port, { path });
       expect({ path, status: answer.status }).toEqual({ path, status: 404 });
       expect(answer.text).toBe('the app');
@@ -238,6 +260,59 @@ describe('with an online origin', () => {
     }
     expect(seen).toEqual([]);
     expect(lines).toEqual([]);
+  });
+
+  it('refuses an encoded separator or dot in the path, in any case: the ingress would decode it into /api', async () => {
+    const paths = [
+      '/fetch_tree/..%2fapi%2fauth%2fme', '/fetch_tree/..%2Fapi', '/fetch_tree/%5c..%5capi', '/fetch_tree/%5C..%5Capi',
+      '/fetch_tree/a%2fb', '/fetch_tree/%2e', '/fetch_tree/%2E%2E', '/health/%2e%2e%2fapi', '/fetch_tree/.%2e/api',
+    ];
+    for (const path of paths) {
+      const answer = await call(port, { path });
+      expect({ path, status: answer.status }).toEqual({ path, status: 400 });
+    }
+    expect(seen).toEqual([]);
+    // The query is the web's own data: an encoded dot or slash there is no path.
+    expect((await call(port, { path: '/fetch_tree?urn=a%2fb%2e' })).status).toBe(200);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree?urn=a%2fb%2e']);
+  });
+
+  it('a request line in absolute form to another host is refused by the origin check, with nothing sent upstream', async () => {
+    for (const target of ['http://evil.example/fetch_tree', 'https://evil.example/fetch_tree?x=1', 'http://127.0.0.1:9/fetch_tree']) {
+      const answer = await raw(port, target);
+      expect({ target, status: answer.split('\r\n')[0] }).toEqual({ target, status: 'HTTP/1.1 400 Bad Request' });
+      expect(answer).toContain('"code":"bad_request"');
+    }
+    expect(seen).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  it('sets nosniff and a locked-down CSP on a forwarded answer, whatever the upstream sent', async () => {
+    const answer = await call(port, { path: '/fetch_tree' });
+    expect(answer.headers['x-content-type-options']).toBe('nosniff');
+    expect(answer.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+    const stream = await call(port, { path: '/health' });
+    expect(stream.headers['x-content-type-options']).toBe('nosniff');
+    expect(stream.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
+  });
+
+  it('stops the upstream request when the web goes away before the headers', async () => {
+    await stopLocal();
+    await startLocal(upstreamOrigin, 20_000);
+    signedIn();
+    const request = http.get({ host: '127.0.0.1', port, path: '/fetch_recitals', agent: false });
+    request.on('error', () => undefined);
+    expect(await waitFor(() => seen.length === 1)).toBe(true);
+    request.destroy();
+    expect(await waitFor(() => closed.includes('/fetch_recitals'))).toBe(true);
+  });
+
+  it('stops the upstream request when the web goes away in the middle of a streamed body', async () => {
+    const request = http.get({ host: '127.0.0.1', port, path: '/stream_article_text', agent: false }, (response) => {
+      response.once('data', () => request.destroy());
+    });
+    request.on('error', () => undefined);
+    expect(await waitFor(() => closed.includes('/stream_article_text'))).toBe(true);
   });
 
   describe('when there is no usable access', () => {
@@ -269,6 +344,21 @@ describe('with an online origin', () => {
       access.set('tok_new', clock / 1000 + 600);
       expect((await call(port, { path: '/fetch_tree' })).status).toBe(200);
       expect(seen[0].headers.authorization).toBe('Bearer tok_new');
+    });
+
+    it('the web background calls (/health, /fetch_alias_catalog) answer the sign-in 503 without a token but never ask for one', async () => {
+      access.clear();
+      for (const path of ['/health', '/health/deep', '/HEALTH', '/fetch_alias_catalog', '/fetch_alias_catalog?x=1']) {
+        const answer = await call(port, { path });
+        expect({ path, status: answer.status, code: JSON.parse(answer.text).code }).toEqual({ path, status: 503, code: 'online_sign_in' });
+      }
+      access.set(TOKEN, clock / 1000 + 5);
+      expect((await call(port, { path: '/health' })).status).toBe(503);
+      expect(lines).toEqual([]);
+      expect(seen).toEqual([]);
+      // A lawyer's action does ask.
+      await call(port, { path: '/fetch_tree' });
+      expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=expired\n']);
     });
 
     it('upstream 401: 503 online_sign_in (never 401) and NEEDED refused', async () => {
@@ -327,6 +417,23 @@ describe('when the online server cannot be reached', () => {
     } finally {
       await stopLocal();
     }
+  });
+});
+
+describe('the origin the entry point takes from its environment', () => {
+  it('forwards for an https origin, and not when certificate checks are off', () => {
+    const env = { LEXCRAFT_ONLINE_ORIGIN: 'https://lexcraft.example' };
+    expect(onlineFromEnv(env)).toEqual({ origin: 'https://lexcraft.example', warning: null });
+    expect(onlineFromEnv({ ...env, NODE_TLS_REJECT_UNAUTHORIZED: '1' }).origin).toBe('https://lexcraft.example');
+    const off = onlineFromEnv({ ...env, NODE_TLS_REJECT_UNAUTHORIZED: '0' });
+    expect(off.origin).toBeNull();
+    expect(off.warning).toContain('NODE_TLS_REJECT_UNAUTHORIZED=0');
+  });
+
+  it('says nothing without an origin, and warns of one that is not https', () => {
+    expect(onlineFromEnv({})).toEqual({ origin: null, warning: null });
+    expect(onlineFromEnv({ NODE_TLS_REJECT_UNAUTHORIZED: '0' })).toEqual({ origin: null, warning: null });
+    expect(onlineFromEnv({ LEXCRAFT_ONLINE_ORIGIN: 'http://lexcraft.example' }).warning).toContain('not an https origin');
   });
 });
 

@@ -145,3 +145,15 @@ describe('an origin that is not https', () => {
     expect(neededLines(r)).toEqual([]);
   }, 120_000);
 });
+
+describe('certificate checks switched off', () => {
+  it('does not forward: a warning on stderr, the 503 «serve la rete», token or not, no NEEDED line', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}`, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, `access=${TOKEN} expires=${future()}\n`);
+    expect(r.stderr()).toContain('NODE_TLS_REJECT_UNAUTHORIZED=0: the sources stay offline');
+    expect(r.stderr()).not.toContain(TOKEN);
+    const answer = await source(r);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toMatchObject({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(neededLines(r)).toEqual([]);
+  }, 120_000);
+});

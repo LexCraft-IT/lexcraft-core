@@ -42,6 +42,20 @@ function isSourcePath(pathname: string): boolean {
   return SOURCE_ROUTES.some((route) => lower === route || lower.startsWith(`${route}/`));
 }
 
+/**
+ * The web's background calls (at start and every five minutes): without a token they answer the sign-in 503 but never
+ * ask the shell for one. Only a lawyer's own action does that.
+ */
+function isBackground(originalUrl: string): boolean {
+  return /^\/(health|fetch_alias_catalog)(\/|$)/i.test(originalUrl.split('?')[0]);
+}
+
+/**
+ * A path with an encoded separator or dot. The URL parser leaves %2f and %5c alone, but the ingress (Caddy) decodes
+ * them, so `/fetch_tree/..%2fapi%2f…` would reach `/api/…` there with the token attached.
+ */
+const ENCODED_SEPARATOR = /%(2f|5c|2e)/i;
+
 function signIn(res: Response): void {
   res.status(503).json({ detail: ONLINE_SIGN_IN_COPY, code: 'online_sign_in' });
 }
@@ -59,12 +73,15 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: So
   return async (req: Request, res: Response): Promise<void> => {
     const held = access.current();
     if (!held.ok) {
-      access.needed(held.reason);
+      if (!isBackground(req.originalUrl)) access.needed(held.reason);
       return signIn(res);
     }
     // The address the web called, path and query as received. The built URL must still be on the online origin and on
     // a source route: `..` (also written %2e%2e) or a backslash could otherwise walk out of the route's folder, and
     // a path that starts with `//` would name another host.
+    if (ENCODED_SEPARATOR.test(req.originalUrl.split('?')[0])) {
+      return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
+    }
     let url: URL;
     try {
       url = new URL(req.originalUrl, allowedOrigin);
@@ -118,6 +135,9 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: So
     }
 
     res.status(upstream.status);
+    // Whatever the upstream says, a forwarded body is never rendered as a page of this origin.
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     // The body arrives decoded (fetch undoes a gzip the upstream applied), so the length it announced no longer fits.
     const encoded = upstream.headers.has('content-encoding');
     for (const name of RESPONSE_HEADERS) {

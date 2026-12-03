@@ -137,9 +137,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (`src/local/access.ts`, usable until 30 s before it expires). Only `Authorization` and
   content-type, accept, accept-language go up, only content-type, content-disposition,
   content-length, cache-control and retry-after come back, redirects are never followed (502),
-  a path that leaves the route's folder (`..`, `%2e%2e`, a backslash) is refused (400), 30 s to
-  the headers. The web is never answered 401: no usable token or an upstream 401 is 503
-  `online_sign_in` and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
+  a path that leaves the route's folder (`..`, a backslash) or carries an encoded separator or dot
+  (`%2f`, `%5c`, `%2e`, any case: the ingress decodes them) is refused (400), forwarded bodies carry
+  `nosniff` and `default-src 'none'; sandbox` set here, no forwarding when `NODE_TLS_REJECT_UNAUTHORIZED=0`,
+  30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
+  `online_sign_in` (the web's background calls, `/health` and `/fetch_alias_catalog`, never ask the shell
+  for a token without one) and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
   stdout (at most one per 5 s); a network failure is 503 `network_needed`. Nothing logs a
   query, a body or the token. The whole contract is the header of `src/local/main.ts`. Any
   change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,

@@ -43,6 +43,20 @@ export function parseOnlineOrigin(value: string | undefined): string | null {
   return url.origin;
 }
 
+/**
+ * What main.ts does with its environment: the origin to forward to, or null with the warning to write on stderr. A
+ * process told not to verify TLS certificates does not forward: the token would go to whoever answers.
+ */
+export function onlineFromEnv(env: NodeJS.ProcessEnv): { origin: string | null; warning: string | null } {
+  if (!env.LEXCRAFT_ONLINE_ORIGIN) return { origin: null, warning: null };
+  const origin = parseOnlineOrigin(env.LEXCRAFT_ONLINE_ORIGIN);
+  if (!origin) return { origin: null, warning: 'LEXCRAFT_ONLINE_ORIGIN is not an https origin: the sources stay offline' };
+  if (env.NODE_TLS_REJECT_UNAUTHORIZED === '0') {
+    return { origin: null, warning: 'NODE_TLS_REJECT_UNAUTHORIZED=0: the sources stay offline (a token is never sent without certificate checks)' };
+  }
+  return { origin, warning: null };
+}
+
 export type Access = { ok: true; token: string } | { ok: false; reason: 'missing' | 'expired' };
 
 export interface AccessHolderOptions {
