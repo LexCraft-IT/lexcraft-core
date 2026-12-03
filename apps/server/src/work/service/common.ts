@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
@@ -34,6 +35,13 @@ export function loggedValue(value: unknown): string | null {
 
 type Row = Record<string, unknown>;
 
+/** Where a write comes from, for the change log (spec §2.6): the app unless the code running says otherwise (an import). */
+export type LogSource = 'app' | 'import';
+const logSource = new AsyncLocalStorage<LogSource>();
+
+/** Runs `fn` with every change log row it writes (through `logChanges`, whatever the service) marked with `source`. */
+export const withLogSource = <T>(source: LogSource, fn: () => Promise<T>): Promise<T> => logSource.run(source, fn);
+
 /** Whether a field's value changed, as the change log would see it. */
 export const changed = (before: unknown, after: unknown): boolean => loggedValue(before) !== loggedValue(after);
 
@@ -45,7 +53,7 @@ export function changedFields(row: Row, patch: Row): Row {
 }
 
 /**
- * One WorkChange row per field written (spec §2.6), source `app`. `before` is null for a row just created: every field
+ * One WorkChange row per field written (spec §2.6), source `app` (or the one `withLogSource` sets). `before` is null for a row just created: every field
  * it was given is logged (so its code stays in the log for good, see `codes.ts`). Fields that did not change are not.
  */
 export async function logChanges(
@@ -68,7 +76,7 @@ export async function logChanges(
       field,
       before: before === null ? null : loggedValue(before[field]),
       after: loggedValue(value),
-      source: 'app',
+      source: logSource.getStore() ?? 'app',
     }));
   if (data.length > 0) await tx.workChange.createMany({ data });
 }

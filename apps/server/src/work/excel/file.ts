@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../../middleware/errorHandler';
+import { extensionRefusal } from './read';
 
 /**
  * The only way Work writes a file the lawyer chose (spec §5.7, §5.8, §5.10). The path comes from the shell's native
@@ -28,6 +29,20 @@ export function assertWorkbookPath(target: unknown): string {
   if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw refuse(PATH_COPY);
   if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw refuse(PATH_COPY);
   const base = path.basename(target);
+  if (base.length <= '.xlsx'.length || !base.toLowerCase().endsWith('.xlsx')) throw refuse(PATH_COPY);
+  return target;
+}
+
+/**
+ * The path the shell chose to read, checked: absolute, no `..`, a name that ends in `.xlsx`. A macro or binary format
+ * (`.xlsm`, `.xlsb`, `.xls`) is refused with its reason, which is what the lawyer needs to hear.
+ */
+export function assertOpenPath(target: unknown): string {
+  if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw refuse(PATH_COPY);
+  if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw refuse(PATH_COPY);
+  const base = path.basename(target);
+  const reason = extensionRefusal(base);
+  if (reason) throw refuse(reason);
   if (base.length <= '.xlsx'.length || !base.toLowerCase().endsWith('.xlsx')) throw refuse(PATH_COPY);
   return target;
 }
