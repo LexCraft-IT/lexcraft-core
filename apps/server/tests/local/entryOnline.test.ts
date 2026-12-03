@@ -95,7 +95,7 @@ describe('the entry point with an online origin', () => {
     const origin = `https://127.0.0.1:${await deadPort()}`;
     // A malformed line first, and a valid one in the same chunk as the launch line: neither may be lost or break start-up.
     const r = await start({ LEXCRAFT_ONLINE_ORIGIN: origin }, `access=not a token!\naccess=${TOKEN} expires=${future()}\n`);
-    expect(r.stderr()).toContain('ignoring a stdin line that is not an access line');
+    expect(r.stderr()).toContain('ignoring a stdin line the server does not know');
     expect(r.stderr()).not.toContain(TOKEN);
 
     // The token held: the request goes out (to nothing) and the answer is the network one, with no NEEDED line.

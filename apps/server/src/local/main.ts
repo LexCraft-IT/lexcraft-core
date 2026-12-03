@@ -28,9 +28,18 @@
  *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking): `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>`
  *   (none held, the held one is past its time, the online server answered 401), at most one line per 5 s. The web is
  *   then answered 503 `online_sign_in`, never 401. `src/local/sources.ts` has the whole answer table;
+ * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
+ *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
+ *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
+ *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
+ *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
+ *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
+ *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
- * - when stdin closes, however the shell ended, the server closes the database and exits.
+ * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
+ *   line (the access lines and the pick answers above) is read by the one reader of stdin (`readStdin`), which does not
+ *   change that contract. Any other line on stdin is ignored with a warning that never shows it.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -71,10 +80,10 @@ export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: s
 
 /**
  * Reads stdin line by line for the whole life of the process, with one reader: the first line is the launch line, the
- * ones after it are the account's access lines (`access`). A reader of its own per phase could swallow a line that
- * arrives with the first one.
+ * ones after it are the account's access lines (`access`) and the answers of the pick channel (`pick`, given to
+ * `others`). A reader of its own per phase, or per kind of line, could swallow a line that arrives with another one.
  */
-function readStdin(access: AccessHolder): Promise<string> {
+function readStdin(access: AccessHolder, others: (line: string) => boolean): Promise<string> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: process.stdin });
     const timer = setTimeout(() => fail('no launch line on stdin within 10 s'), 10_000);
@@ -91,7 +100,7 @@ function readStdin(access: AccessHolder): Promise<string> {
       }
       if (line.trim() === '') return;
       // Nothing of the line in the message: it may hold a token.
-      if (!access.apply(line)) process.stderr.write('[lexcraft] ignoring a stdin line that is not an access line\n');
+      if (!access.apply(line) && !others(line)) process.stderr.write('[lexcraft] ignoring a stdin line the server does not know\n');
     });
   });
 }
@@ -132,7 +141,9 @@ async function main(): Promise<void> {
   const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
   if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
-  const launch = parseLaunchLine(await readStdin(access));
+  // The pick channel's answers go to whoever is set below, once the routes can ask; none can come before a request.
+  let onShellLine: (line: string) => boolean = () => false;
+  const launch = parseLaunchLine(await readStdin(access, (line) => onShellLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
@@ -188,6 +199,9 @@ async function main(): Promise<void> {
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => shellPicker.handleLine(line);
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
   const startNoticeJob = (await import('./work')).localNoticeJob();
@@ -198,6 +212,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     noticeJob.stop();
+    shellPicker.close();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

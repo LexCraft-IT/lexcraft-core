@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { addDays } from '../lingo/studyDay';
 import * as v from './validation';
+import { byEffectiveDate } from './alarms';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { areasByType } from './service/lists';
 import { EVENT_INCLUDE, livePractice, viewEvents } from './service/read';
@@ -41,12 +42,7 @@ async function loadAll(tx: WorkTx, registerId: string, day: string) {
   return rows.map((row, index) => ({ row, view: views[index] }));
 }
 
-const byDate = (a: View, b: View): number => {
-  if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
-  if (a.effectiveDate === null) return 1;
-  if (b.effectiveDate === null) return -1;
-  return a.effectiveDate < b.effectiveDate ? -1 : 1;
-};
+const byDate = byEffectiveDate;
 
 /** The week: open events with an alarm, hearings within 14 days, the others within 30. Only open events: the firm's workbook limits its week to them too. */
 export function weekView(userId: string, query: z.infer<typeof dayQuerySchema>) {
