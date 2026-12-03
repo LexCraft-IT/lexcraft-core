@@ -21,6 +21,8 @@ The decisions it rests on:
 
   No team screens and no enforced permissions (G-570).
 - **G-621, G-644**: client data never reach LexCraft's servers. Subjects are client data by definition.
+- **G-668**: the members' five roles, the parties' nine roles, and the old text columns kept one release (the end of
+  this document).
 - **G-638, G-639, G-641**: every field carries a data class and a mirror rule. The codes P-001, P-001-A and E-0001 are
   shown in the web mirror.
 - The owner's idea of 3 December, verbatim: «Se creiamo un sistma di codici (es. P-001 per la pratica e P-001-A per il
@@ -118,7 +120,8 @@ The roles are a fixed set in the first version, as the event states are (a CHECK
 | `client` | Cliente | `ours` |
 | `counterparty` | Controparte | `theirs` |
 | `counterparty_lawyer` | Avvocato di controparte | `theirs` |
-| `co_counsel` | Domiciliatario o codifensore | `ours` |
+| `co_counsel` | Codifensore | `ours` |
+| `domiciliary` | Domiciliatario | `ours` |
 | `judge` | Giudice | `neutral` |
 | `expert` | Consulente (CTU, CTP) | `neutral` |
 | `third_party` | Terzo (chiamato, interveniente) | `neutral` |
@@ -367,7 +370,7 @@ type Versioned = { version: number; createdAt: Iso; updatedAt: Iso; deletedAt: I
 // --- B1 ---------------------------------------------------------------------------------------------
 
 type SubjectKind = 'person' | 'organisation';
-type PartyRole = 'client' | 'counterparty' | 'counterparty_lawyer' | 'co_counsel' | 'judge' | 'expert' | 'third_party' | 'other';
+type PartyRole = 'client' | 'counterparty' | 'counterparty_lawyer' | 'co_counsel' | 'domiciliary' | 'judge' | 'expert' | 'third_party' | 'other';
 type PartySide = 'ours' | 'theirs' | 'neutral';
 
 interface Subject extends Versioned {
@@ -558,10 +561,11 @@ Errors follow stage 1: `{ error: string /* Italian */, code?: 'version_conflict'
 
 PR 2–4 reach the app in one release, so no installation runs a stage-1 build after a step has run.
 
-## Questions for the owner (with the default this design takes)
+## Decided on 3 December (G-668)
 
-1. **The members' roles.** Default: the prototype's five (titolare, associato, collaboratore, praticante, segreteria),
-   fixed.
-2. **The parties' roles.** Default: the eight of §2.2, fixed, with `other` and a free label. The firm's own list comes
-   later.
-3. **The old text columns.** Default: kept one release without being written, then dropped.
+The owner, verbatim: «ok ai tre, aggiungi domiciliatario».
+
+1. **The members' roles:** the prototype's five, fixed (§3.2).
+2. **The parties' roles:** nine, fixed: the eight first proposed plus `domiciliary` («Domiciliatario»), on our side by
+   default (§2.2). `other` takes a free label. The firm's own list comes later.
+3. **The old text columns:** kept one release without being written or read, then dropped (§1).
