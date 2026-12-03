@@ -131,10 +131,25 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `src/local/main.ts`'s header); one request at a time (409), five minutes (409 «Nessun file scelto.»), a cancel is a
   409 «Esportazione annullata.»; `file.ts` writes only that file, absolute and `.xlsx`, through a temporary sibling
   that is flushed and renamed, never through a symbolic link, with fixed messages that name no path. Routes:
-  `GET /api/work/excel` (`{ linked: false, export: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
+  `GET /api/work/excel` (`{ linked: false, export: true, import: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
   strict body: a path or any other key is a 400; answers `{ written: true, name }`, the base name only).
+  The import (spec §5.2, §5.10; `POST /api/work/excel/import/preview`, then `.../:previewId/apply`, both with an empty strict
+  body): `read.ts` reads the bytes of an `.xlsx` under limits enforced while inflating (20 MB, 2,000 entries, 200 MB
+  inflated, counted from what comes out of fflate's streaming `Unzip` fed 16 KB at a time, never from a header), refuses a
+  macro or binary workbook and any part that holds `<!DOCTYPE` or `<!ENTITY` (checked as text before `saxes`, ISC, parses it;
+  its `doctype` event is an error too), reads values only (a formula's cached value is kept apart, never taken for an input);
+  `rows.ts` finds the sheets and columns by name and header text and types each cell (dates only under a date number format,
+  Italian list texts back to their values, a cell that cannot be read is a problem of its row); `plan.ts` classifies each
+  row against the register (create, update with field-level before and after, unchanged, conflict, invalid) and runs the pane's
+  checks to a fixpoint; `applyOps.ts` writes the plan through the services' `…In(tx)` variants in one transaction, every
+  change log row `import` (`withLogSource`), after comparing a fingerprint of every row it can touch (id and version) with
+  the preview's (409); `import.ts` holds one preview for 15 minutes (`workNow`), runs the plan once as a dry run that is
+  rolled back (a refusal of the services is a `blocking` entry and `canApply` false), and takes the preview out of the store
+  before applying. The file is chosen by the shell (`mode=open`), read once through `importFile.ts` (no symbolic link, a
+  zero-byte file is «non disponibile»). Never deleted, a rule imported is `imported` and unvalidated, a computed column is
+  never input, a diary entry is added only when the practice has no entry with the same day and text.
   `src/local/work.ts` reaches the picker with a loose `require`, `src/local/shellLines.ts` reads the shell's later stdin
-  lines without touching the stream's end. Runtime dependency: `fflate` 0.8.3 (MIT); development only: `exceljs`
+  lines without touching the stream's end. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
   `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
@@ -169,7 +184,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (28 checks, the export's pick exchange among them). The CI job «local» runs both after the tests.
+  app's shell would (32 checks, the export's and the import's pick exchanges among them). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a

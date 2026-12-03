@@ -4,7 +4,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
 import { AppError } from '../../src/middleware/errorHandler';
-import { assertWorkbookPath, PATH_COPY, writeFileAtomic } from '../../src/work/excel/file';
+import { assertOpenPath, assertWorkbookPath, PATH_COPY, writeFileAtomic } from '../../src/work/excel/file';
+import { REFUSALS } from '../../src/work/excel/read';
 import { attachShellPicker, createShellPicker, detachShellPicker, PICK_TIMEOUT_MS, requestPick, type PickRequest } from '../../src/work/excel/pick';
 import { MAX_SHELL_LINE, readShellLines } from '../../src/local/shellLines';
 
@@ -47,6 +48,45 @@ describe('the request line the server writes', () => {
     void picker.request({ ...REQUEST, name: 'Scadenzario – più è.xlsx' }).catch(() => undefined);
     expect(Buffer.from(/ name=(\S+) /.exec(lines[0])![1], 'base64').toString('utf8')).toBe('Scadenzario – più è.xlsx');
     picker.close();
+  });
+});
+
+describe('an «open» request, for the import', () => {
+  const OPEN: PickRequest = { mode: 'open', name: 'LexCraft-registro.xlsx', ext: 'xlsx', cancelled: 'Importazione annullata.' };
+
+  it('writes mode=open on its line and takes the same answers', async () => {
+    const lines: string[] = [];
+    const picker = createShellPicker({ write: (line) => lines.push(line), newId: () => ID });
+    const asked = picker.request(OPEN);
+    expect(lines).toEqual([`LEXCRAFT_PICK id=${ID} mode=open name=${b64('LexCraft-registro.xlsx')} ext=xlsx\n`]);
+    picker.handleLine(`pick id=${ID} path=${b64(ABSOLUTE)}`);
+    await expect(asked).resolves.toBe(ABSOLUTE);
+    const cancelled = picker.request(OPEN);
+    picker.handleLine(`pick id=${ID} cancel`);
+    expect(await refusal(cancelled)).toEqual({ status: 409, message: 'Importazione annullata.' });
+  });
+
+  it('names the reason for a macro or binary workbook, and the usual one for any other path that is not .xlsx', async () => {
+    const reasonFor = async (name: string) => {
+      const picker = createShellPicker({ write: () => undefined, newId: () => ID });
+      const asked = picker.request(OPEN);
+      picker.handleLine(`pick id=${ID} path=${b64(path.join(os.tmpdir(), name))}`);
+      return (await refusal(asked)).message;
+    };
+    expect(await reasonFor('registro.xlsm')).toBe(REFUSALS.macro);
+    expect(await reasonFor('registro.xlsb')).toBe(REFUSALS.binary);
+    expect(await reasonFor('registro.xls')).toBe(REFUSALS.binary);
+    expect(await reasonFor('registro.csv')).toBe(PATH_COPY);
+    // The same names, as a request to save, are the usual refusal: only an open dialog has a reason to give.
+    const saving = createShellPicker({ write: () => undefined, newId: () => ID });
+    const asked = saving.request(REQUEST);
+    saving.handleLine(`pick id=${ID} path=${b64(path.join(os.tmpdir(), 'registro.xlsm'))}`);
+    expect((await refusal(asked)).message).toBe(PATH_COPY);
+  });
+
+  it('checks an absolute path of an .xlsx and nothing else', () => {
+    expect(assertOpenPath(ABSOLUTE)).toBe(ABSOLUTE);
+    for (const bad of ['', 'x.xlsx', path.join(os.tmpdir(), 'x.docx'), `${os.tmpdir()}${path.sep}..${path.sep}x.xlsx`, 42 as unknown, undefined as unknown]) expect(() => assertOpenPath(bad)).toThrow();
   });
 });
 

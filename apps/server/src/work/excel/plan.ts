@@ -1,0 +1,768 @@
+import { z } from 'zod';
+import { givenCodes } from '../codes';
+import type { WorkTx } from '../service/common';
+import { createDiarySchema } from '../service/diary';
+import { createEventSchema, updateEventSchema } from '../service/events';
+import { createPracticeSchema, updatePracticeSchema } from '../service/practices';
+import { createProceedingSchema, updateProceedingSchema } from '../service/proceedings';
+import { COMPUTING_SETTINGS, createRuleSchema, updateRuleSchema } from '../service/rules';
+import * as v from '../validation';
+import { SHEETS, labelOf, sheetOf, type Column, type SheetId, type SheetLayout } from './layout';
+import type { ImportRow, ReadSheets, SheetRows } from './rows';
+
+/**
+ * The plan of an import (spec §5.10): what each row of the workbook would do to the register, decided before anything is
+ * written, from the rows read (`rows.ts`) and the register as it is. The preview shows it; the apply runs its operations
+ * in one transaction (`applyOps.ts`). Nothing here writes.
+ *
+ * Each row is one of:
+ * - **create**: a code the register does not have;
+ * - **update**: a code it has, with the fields that differ (before and after, shown in the layout's words);
+ * - **unchanged**;
+ * - **conflict**: the code appears twice in the sheet, the row is in the trash, the code was used before, or the row sits
+ *   under another parent than the app's (a proceeding of another practice): never matched, never guessed;
+ * - **invalid**: a cell that cannot be read, a field the model refuses, a link to a row that does not exist, or one of the
+ *   pane's checks (spec §5.10): an event names a proceeding that exists or is created in the same import; a computed event
+ *   has an origin and a rule and no date written by hand; the origin carries a date written by hand; the rule exists.
+ *
+ * Conflicts and invalid rows are skipped by the apply and listed; they never stop the others, and a row that depends on one
+ * (an event of a skipped proceeding) is invalid in turn. A row without a code is invalid («senza codice»): never guessed.
+ * A row of the file the register has no match for deletes nothing, and a row of the register the file lacks is left alone.
+ * An import never validates a rule: it arrives unvalidated, and says so. Computed columns are never imported.
+ */
+
+export type Outcome = 'create' | 'update' | 'unchanged' | 'conflict' | 'invalid';
+export type Change = { field: string; before: string | null; after: string | null };
+export type RowReport = { line: number; code: string | null; outcome: Outcome; reasons: string[]; notes: string[]; changes: Change[] };
+export type SheetReport = {
+  id: SheetId;
+  name: string;
+  /** Why the sheet cannot be read at all, or null. */
+  error: string | null;
+  counts: Record<Outcome, number>;
+  /** The rows that do something or cannot: not the unchanged ones. At most `MAX_REPORTED`. */
+  rows: RowReport[];
+  truncated: boolean;
+};
+
+/** What the apply does, in the order it does it. `sheet` and `line` name the row, for a refusal midway. */
+type Where = { sheet: SheetId; line: number };
+export type Op = Where &
+  (
+    | { kind: 'rule'; mode: 'create' | 'update'; code: string; input: Record<string, unknown> }
+    | { kind: 'holiday'; mode: 'create' | 'update'; date: string; court: string; label: string }
+    | { kind: 'list'; mode: 'create' | 'update'; list: string; value: string; position?: number; area?: string | null }
+    | { kind: 'practice'; mode: 'create' | 'update'; code: string; input: Record<string, unknown> }
+    | { kind: 'proceeding'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown> }
+    | { kind: 'event'; mode: 'create' | 'update'; code: string; proceeding: string; input: Record<string, unknown>; manualOverride?: string | null }
+    | { kind: 'diary'; practice: string; input: Record<string, unknown> }
+  );
+
+export type Plan = { reports: SheetReport[]; ops: Op[]; ignored: string[]; blocking: string[] };
+
+export const MAX_REPORTED = 500;
+
+const emptyCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
+
+// --- Showing a value in the layout's words -----------------------------------------------------------------------
+
+const euro = (cents: number): string => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
+const italianDay = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
+
+/** A stored value as the lawyer reads it: a label for a fixed list, `Sì`/`No`, euro, a day as GG/MM/AAAA. Long text is cut. */
+function show(column: Column, value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'boolean') return value ? 'Sì' : 'No';
+  if (column.type === 'cents' && typeof value === 'number') return euro(value);
+  if (column.type === 'day' && typeof value === 'string') return italianDay(value);
+  const text = typeof value === 'string' ? labelOf(column, value) : String(value);
+  return text.length > 200 ? `${text.slice(0, 200)}…` : text;
+}
+
+const same = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
+
+/** The fields of a row that differ from what the app has: the patch (model values) and the changes (shown). */
+function diffRow(sheet: SheetLayout, row: ImportRow, current: (key: string) => unknown, skip: ReadonlySet<string>): { patch: Record<string, unknown>; changes: Change[] } {
+  const patch: Record<string, unknown> = {};
+  const changes: Change[] = [];
+  for (const column of sheet.columns) {
+    if (column.kind !== 'input' || skip.has(column.key) || !(column.key in row.values)) continue;
+    const wanted = row.values[column.key];
+    const have = current(column.key);
+    if (same(wanted, have)) continue;
+    patch[column.key] = wanted;
+    changes.push({ field: column.header, before: show(column, have), after: show(column, wanted) });
+  }
+  return { patch, changes };
+}
+
+/** The reasons a schema gives for a refusal, with the header of the column each is about. The messages are fixed text. */
+function reasonsOf(sheet: SheetLayout, error: z.ZodError): string[] {
+  const out = error.issues.map((issue) => {
+    const key = issue.path[0];
+    const column = typeof key === 'string' ? sheet.columns.find((candidate) => candidate.key === key) : undefined;
+    return column ? `${column.header}: ${issue.message}` : issue.message;
+  });
+  return [...new Set(out)];
+}
+
+/** The row's values without the nulls, for a row that is new: nothing is cleared that was never there. */
+const forCreate = (values: Record<string, unknown>, drop: ReadonlySet<string>): Record<string, unknown> =>
+  Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== null && value !== undefined && !drop.has(key)));
+
+// --- What the register holds ----------------------------------------------------------------------------------------
+
+async function loadState(tx: WorkTx, registerId: string) {
+  const [rules, holidays, lists, practices, proceedings, events, diary] = await Promise.all([
+    tx.workRule.findMany({}),
+    tx.workHoliday.findMany({ where: { deletedAt: null } }),
+    tx.workListItem.findMany({ where: { deletedAt: null } }),
+    tx.workPractice.findMany({ where: { registerId } }),
+    tx.workProceeding.findMany({ where: { registerId }, include: { practice: { select: { code: true } } } }),
+    tx.workEvent.findMany({ where: { registerId }, include: { proceeding: { select: { code: true, practice: { select: { code: true } } } }, originEvent: { select: { code: true } } } }),
+    tx.workDiaryEntry.findMany({ where: { registerId, deletedAt: null }, include: { practice: { select: { code: true } } } }),
+  ]);
+  const given = {
+    practice: new Set(await givenCodes(tx, registerId, 'practice')),
+    proceeding: new Set(await givenCodes(tx, registerId, 'proceeding')),
+    event: new Set(await givenCodes(tx, registerId, 'event')),
+  };
+  return {
+    rules: new Map(rules.map((row) => [row.code, row])),
+    holidays: new Map(holidays.map((row) => [`${row.court}|${row.date}`, row])),
+    lists: new Map(lists.map((row) => [`${row.list}|${row.value}`, row])),
+    practices: new Map(practices.map((row) => [row.code, row])),
+    proceedings: new Map(proceedings.map((row) => [row.code, row])),
+    events: new Map(events.map((row) => [row.code, row])),
+    diary: new Set(diary.map((row) => `${row.practice.code}|${row.date}|${row.text}`)),
+    given,
+  };
+}
+type State = Awaited<ReturnType<typeof loadState>>;
+
+// --- Reporting ----------------------------------------------------------------------------------------------------
+
+class Reporter {
+  readonly rows: RowReport[] = [];
+  readonly counts = emptyCounts();
+  private truncated = false;
+  constructor(readonly sheet: SheetRows) {}
+
+  add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
+    this.counts[outcome] += 1;
+    if (outcome === 'unchanged') return;
+    if (this.rows.length >= MAX_REPORTED) {
+      this.truncated = true;
+      return;
+    }
+    this.rows.push({ line: row.line, code: row.code, outcome, reasons, notes, changes });
+  }
+
+  report(): SheetReport {
+    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, counts: this.counts, rows: this.rows, truncated: this.truncated };
+  }
+}
+
+const NO_CODE = 'Riga senza codice: non viene importata.';
+const TWICE = 'Il codice compare più volte nel foglio: nessuna delle righe viene importata.';
+const TRASHED = "La riga è nel cestino dell'app: ripristinarla prima.";
+const USED_BEFORE = 'Il codice è stato usato in passato: non si riusa.';
+
+/** The rows with a code that is not alone in the sheet. */
+function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) => string | null): Set<string> {
+  const seen = new Map<string, number>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    if (key !== null) seen.set(key, (seen.get(key) ?? 0) + 1);
+  }
+  return new Set([...seen].filter(([, count]) => count > 1).map(([key]) => key));
+}
+
+/** The refusals every row shares: a cell that cannot be read, no code, a code twice. Null when the row goes on. */
+function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: string[] } | null {
+  if (row.problems.length > 0) return { outcome: 'invalid', reasons: row.problems };
+  if (needsCode && row.code === null) return { outcome: 'invalid', reasons: [NO_CODE] };
+  if (needsCode && row.code !== null && twice.has(row.code)) return { outcome: 'conflict', reasons: [TWICE] };
+  return null;
+}
+
+const BACKWARD_MONTHS = 'Un termine a ritroso si conta solo in giorni.';
+
+// --- The plan -----------------------------------------------------------------------------------------------------
+
+export async function buildPlan(tx: WorkTx, registerId: string, read: ReadSheets): Promise<Plan> {
+  const state = await loadState(tx, registerId);
+  const ops: Op[] = [];
+  const reports: SheetReport[] = [];
+  const blocking: string[] = [];
+  const sheets = SHEETS.map((layout) => read.sheets[layout.id]).filter((sheet): sheet is SheetRows => sheet !== undefined);
+  for (const sheet of sheets) if (sheet.error) blocking.push(`${sheet.name}: ${sheet.error}`);
+  const readable = (id: SheetId): SheetRows | null => {
+    const sheet = read.sheets[id];
+    return sheet && !sheet.error ? sheet : null;
+  };
+
+  // What can be named by a later row: the register's live rows, and the ones this import creates.
+  const rules = new Set([...state.rules].filter(([, row]) => row.deletedAt === null).map(([code]) => code));
+  const practices = new Set([...state.practices].filter(([, row]) => row.deletedAt === null).map(([code]) => code));
+  const proceedings = new Map([...state.proceedings].filter(([, row]) => row.deletedAt === null && row.practice).map(([code, row]) => [code, row.practice.code]));
+
+  const done = (sheet: SheetRows | null, reporter: Reporter | null) => {
+    if (sheet && reporter) reports.push(reporter.report());
+  };
+
+  // Rules, holidays, lists: the firm's, whatever the register.
+  const rulesSheet = readable('rules');
+  if (rulesSheet) {
+    const reporter = new Reporter(rulesSheet);
+    planRules(rulesSheet, reporter, state, ops, rules);
+    done(rulesSheet, reporter);
+  }
+  const holidaysSheet = readable('holidays');
+  if (holidaysSheet) {
+    const reporter = new Reporter(holidaysSheet);
+    planHolidays(holidaysSheet, reporter, state, ops);
+    done(holidaysSheet, reporter);
+  }
+  const listsSheet = readable('lists');
+  if (listsSheet) {
+    const reporter = new Reporter(listsSheet);
+    planLists(listsSheet, reporter, state, ops);
+    done(listsSheet, reporter);
+  }
+  const practicesSheet = readable('practices');
+  if (practicesSheet) {
+    const reporter = new Reporter(practicesSheet);
+    planPractices(practicesSheet, reporter, state, ops, practices);
+    done(practicesSheet, reporter);
+  }
+  const proceedingsSheet = readable('proceedings');
+  if (proceedingsSheet) {
+    const reporter = new Reporter(proceedingsSheet);
+    planProceedings(proceedingsSheet, reporter, state, ops, practices, proceedings);
+    done(proceedingsSheet, reporter);
+  }
+  const eventsSheet = readable('events');
+  if (eventsSheet) {
+    const reporter = new Reporter(eventsSheet);
+    planEvents(eventsSheet, reporter, state, ops, rules, proceedings);
+    done(eventsSheet, reporter);
+  }
+  const diarySheet = readable('diary');
+  if (diarySheet) {
+    const reporter = new Reporter(diarySheet);
+    planDiary(diarySheet, reporter, state, ops, practices);
+    done(diarySheet, reporter);
+  }
+  // Sheets with a problem of their own are reported too, with no rows.
+  for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
+  reports.sort((a, b) => SHEETS.findIndex((layout) => layout.id === a.id) - SHEETS.findIndex((layout) => layout.id === b.id));
+  return { reports, ops, ignored: read.ignored, blocking };
+}
+
+// --- Rules ---------------------------------------------------------------------------------------------------------
+
+const RULE_FIELDS = new Set(['code']);
+const RULE_DEFAULTS = { summerSuspension: false, holidayPolicy: 'extend', saturdayIsHoliday: false, followsPostponement: false };
+const NOT_VALIDATED_NEW = "Nel file è segnata come validata: arriva non validata, la validazione si fa nell'app.";
+const NOT_VALIDATED_KEPT = "Nel file è segnata come validata, ma la validazione si fa solo nell'app: resta non validata.";
+
+function planRules(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>): void {
+  const layout = sheetOf('rules');
+  const twice = duplicated(sheet.rows, (row) => row.code);
+  for (const row of sheet.rows) {
+    const refusal = commonRefusal(row, twice);
+    if (refusal) {
+      reporter.add(row, refusal.outcome, refusal.reasons);
+      continue;
+    }
+    const code = row.code as string;
+    const app = state.rules.get(code);
+    const markedValidated = row.cached.validated?.value === true;
+    if (app) {
+      if (app.deletedAt !== null) {
+        reporter.add(row, 'conflict', [TRASHED]);
+        continue;
+      }
+      const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], RULE_FIELDS);
+      const notes: string[] = [];
+      if (markedValidated && app.validatedAt === null) notes.push(NOT_VALIDATED_KEPT);
+      if (Object.keys(patch).length === 0) {
+        reporter.add(row, 'unchanged', [], [], notes);
+        continue;
+      }
+      const parsed = updateRuleSchema.safeParse({ ...patch, version: 1 });
+      const direction = String(patch.direction ?? app.direction);
+      const unit = String(patch.unit ?? app.unit);
+      if (!parsed.success) {
+        reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+        continue;
+      }
+      if (direction === 'backward' && unit !== 'days') {
+        reporter.add(row, 'invalid', [BACKWARD_MONTHS]);
+        continue;
+      }
+      if (app.validatedAt !== null && COMPUTING_SETTINGS.some((field) => field in patch)) notes.push("Cambia un'impostazione che decide una data: torna non validata e le sue scadenze si ricalcolano.");
+      reporter.add(row, 'update', [], changes, notes);
+      ops.push({ sheet: 'rules', line: row.line, kind: 'rule', mode: 'update', code, input: patch });
+      continue;
+    }
+    const input = { ...RULE_DEFAULTS, ...forCreate(row.values, RULE_FIELDS), code };
+    const parsed = createRuleSchema.safeParse(input);
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    if (parsed.data.direction === 'backward' && parsed.data.unit !== 'days') {
+      reporter.add(row, 'invalid', [BACKWARD_MONTHS]);
+      continue;
+    }
+    available.add(code);
+    reporter.add(row, 'create', [], layout.columns.filter((column) => column.kind === 'input' && row.values[column.key] != null && column.key !== 'code').map((column) => ({ field: column.header, before: null, after: show(column, row.values[column.key]) })), markedValidated ? [NOT_VALIDATED_NEW] : []);
+    ops.push({ sheet: 'rules', line: row.line, kind: 'rule', mode: 'create', code, input: parsed.data });
+  }
+}
+
+// --- Holidays and lists ----------------------------------------------------------------------------------------------
+
+const holidaySchema = z.object({ date: v.day, label: v.shortText.min(1, { message: "L'etichetta è obbligatoria." }), court: v.text(200) });
+
+function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]): void {
+  const layout = sheetOf('holidays');
+  const keyOf = (row: ImportRow): string | null => (typeof row.values.date === 'string' ? `${(row.values.court as string | null) ?? ''}|${row.values.date}` : null);
+  const twice = duplicated(sheet.rows, keyOf);
+  for (const row of sheet.rows) {
+    if (row.problems.length > 0) {
+      reporter.add(row, 'invalid', row.problems);
+      continue;
+    }
+    const key = keyOf(row);
+    if (key === null || typeof row.values.label !== 'string') {
+      reporter.add(row, 'invalid', [`${key === null ? 'Data' : 'Descrizione'}: manca il valore.`]);
+      continue;
+    }
+    if (twice.has(key)) {
+      reporter.add(row, 'conflict', ['Il giorno compare più volte nel foglio per lo stesso ufficio: nessuna delle righe viene importata.']);
+      continue;
+    }
+    const court = (row.values.court as string | null) ?? '';
+    const parsed = holidaySchema.safeParse({ date: row.values.date, label: row.values.label, court });
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    const app = state.holidays.get(key);
+    const label = layout.columns.find((column) => column.key === 'label') as Column;
+    if (!app) {
+      reporter.add(row, 'create', [], [{ field: label.header, before: null, after: parsed.data.label }]);
+      ops.push({ sheet: 'holidays', line: row.line, kind: 'holiday', mode: 'create', date: parsed.data.date, court, label: parsed.data.label });
+    } else if (app.label !== parsed.data.label) {
+      reporter.add(row, 'update', [], [{ field: label.header, before: app.label, after: parsed.data.label }]);
+      ops.push({ sheet: 'holidays', line: row.line, kind: 'holiday', mode: 'update', date: parsed.data.date, court, label: parsed.data.label });
+    } else reporter.add(row, 'unchanged');
+  }
+}
+
+function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]): void {
+  const layout = sheetOf('lists');
+  const keyOf = (row: ImportRow): string | null => (typeof row.values.list === 'string' && typeof row.values.value === 'string' ? `${row.values.list}|${row.values.value}` : null);
+  const twice = duplicated(sheet.rows, keyOf);
+  const position = layout.columns.find((column) => column.key === 'position') as Column;
+  const areaColumn = layout.columns.find((column) => column.key === 'area') as Column;
+  for (const row of sheet.rows) {
+    if (row.problems.length > 0) {
+      reporter.add(row, 'invalid', row.problems);
+      continue;
+    }
+    const key = keyOf(row);
+    const list = row.values.list as string | undefined;
+    const value = row.values.value as string | undefined;
+    if (key === null || list === undefined || value === undefined) {
+      reporter.add(row, 'invalid', ['Elenco e valore sono obbligatori.']);
+      continue;
+    }
+    if (twice.has(key)) {
+      reporter.add(row, 'conflict', ['Il valore compare più volte nello stesso elenco: nessuna delle righe viene importata.']);
+      continue;
+    }
+    const checked = v.name.safeParse(value);
+    if (!checked.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, checked.error).map((reason) => `Valore: ${reason}`));
+      continue;
+    }
+    const wantedPosition = row.values.position as number | null | undefined;
+    const wantedArea = row.values.area as string | null | undefined;
+    if (wantedPosition !== undefined && wantedPosition !== null && wantedPosition < 0) {
+      reporter.add(row, 'invalid', ['Posizione: non può essere negativa.']);
+      continue;
+    }
+    if (wantedArea && list !== 'proceeding_types') {
+      reporter.add(row, 'invalid', ["Area: si indica solo per i tipi di procedimento."]);
+      continue;
+    }
+    const app = state.lists.get(key);
+    if (!app) {
+      const changes: Change[] = [];
+      if (wantedPosition != null) changes.push({ field: position.header, before: null, after: String(wantedPosition) });
+      if (wantedArea) changes.push({ field: areaColumn.header, before: null, after: show(areaColumn, wantedArea) });
+      reporter.add(row, 'create', [], changes);
+      ops.push({ sheet: 'lists', line: row.line, kind: 'list', mode: 'create', list, value, position: wantedPosition ?? undefined, area: wantedArea ?? null });
+      continue;
+    }
+    const appArea = ((app.extra as { area?: unknown } | null)?.area as string | undefined) ?? null;
+    const changes: Change[] = [];
+    const op: Extract<Op, { kind: 'list' }> = { sheet: 'lists', line: row.line, kind: 'list', mode: 'update', list, value };
+    if (wantedPosition != null && wantedPosition !== app.position) {
+      changes.push({ field: position.header, before: String(app.position), after: String(wantedPosition) });
+      op.position = wantedPosition;
+    }
+    if ('area' in row.values && (wantedArea ?? null) !== appArea) {
+      changes.push({ field: areaColumn.header, before: show(areaColumn, appArea), after: show(areaColumn, wantedArea ?? null) });
+      op.area = wantedArea ?? null;
+    }
+    if (changes.length === 0) reporter.add(row, 'unchanged');
+    else {
+      reporter.add(row, 'update', [], changes);
+      ops.push(op);
+    }
+  }
+}
+
+// --- Practices and proceedings ------------------------------------------------------------------------------------------
+
+const IDENTITY = new Set(['code']);
+
+function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>): void {
+  const layout = sheetOf('practices');
+  const twice = duplicated(sheet.rows, (row) => row.code);
+  for (const row of sheet.rows) {
+    const refusal = commonRefusal(row, twice);
+    if (refusal) {
+      reporter.add(row, refusal.outcome, refusal.reasons);
+      continue;
+    }
+    const code = row.code as string;
+    const app = state.practices.get(code);
+    if (app) {
+      if (app.deletedAt !== null) {
+        reporter.add(row, 'conflict', [TRASHED]);
+        continue;
+      }
+      const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], IDENTITY);
+      if (Object.keys(patch).length === 0) {
+        reporter.add(row, 'unchanged');
+        continue;
+      }
+      const parsed = updatePracticeSchema.safeParse({ ...patch, version: 1 });
+      if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      else {
+        reporter.add(row, 'update', [], changes);
+        ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'update', code, input: patch });
+      }
+      continue;
+    }
+    if (state.given.practice.has(code)) {
+      reporter.add(row, 'conflict', [USED_BEFORE]);
+      continue;
+    }
+    const input: Record<string, unknown> = { ...forCreate(row.values, IDENTITY), code };
+    const parsed = createPracticeSchema.safeParse(input);
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    available.add(code);
+    reporter.add(row, 'create', [], layout.columns.filter((column) => column.kind === 'input' && column.key !== 'code' && input[column.key] != null).map((column) => ({ field: column.header, before: null, after: show(column, input[column.key]) })));
+    ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'create', code, input: parsed.data });
+  }
+}
+
+const PROCEEDING_SKIP = new Set(['code', 'practice']);
+
+function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>, available: Map<string, string>): void {
+  const layout = sheetOf('proceedings');
+  const twice = duplicated(sheet.rows, (row) => row.code);
+  for (const row of sheet.rows) {
+    const refusal = commonRefusal(row, twice);
+    if (refusal) {
+      reporter.add(row, refusal.outcome, refusal.reasons);
+      continue;
+    }
+    const code = row.code as string;
+    const practice = row.values.practice as string | undefined;
+    if (practice === undefined) {
+      reporter.add(row, 'invalid', ['Pratica: manca il valore.']);
+      continue;
+    }
+    const app = state.proceedings.get(code);
+    if (app) {
+      if (app.deletedAt !== null) {
+        reporter.add(row, 'conflict', [TRASHED]);
+        continue;
+      }
+      if (app.practice.code !== practice) {
+        reporter.add(row, 'conflict', [`Nell'app il procedimento appartiene alla pratica ${app.practice.code}: non si sposta.`]);
+        continue;
+      }
+      const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], PROCEEDING_SKIP);
+      if (Object.keys(patch).length === 0) {
+        reporter.add(row, 'unchanged');
+        continue;
+      }
+      const parsed = updateProceedingSchema.safeParse({ ...patch, version: 1 });
+      if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      else {
+        reporter.add(row, 'update', [], changes);
+        ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'update', code, practice, input: patch });
+      }
+      continue;
+    }
+    if (!practices.has(practice)) {
+      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      continue;
+    }
+    if (!v.PROCEEDING_CODE.test(code) || !code.startsWith(`${practice}-`)) {
+      reporter.add(row, 'invalid', [`Il codice non è quello di un procedimento della pratica ${practice} (esempio: ${practice}-A).`]);
+      continue;
+    }
+    if (state.given.proceeding.has(code)) {
+      reporter.add(row, 'conflict', [USED_BEFORE]);
+      continue;
+    }
+    const input: Record<string, unknown> = { ...forCreate(row.values, PROCEEDING_SKIP), practice };
+    const parsed = createProceedingSchema.safeParse(input);
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    available.set(code, practice);
+    reporter.add(row, 'create', [], layout.columns.filter((column) => column.kind === 'input' && !PROCEEDING_SKIP.has(column.key) && input[column.key] != null).map((column) => ({ field: column.header, before: null, after: show(column, input[column.key]) })));
+    ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'create', code, practice, input: parsed.data });
+  }
+}
+
+// --- Events --------------------------------------------------------------------------------------------------------------
+
+/** What an event is once the import is done: where it sits and how its date is given. */
+type EventFinal = { proceeding: string; date: string | null; origin: string | null; rule: string | null };
+
+const EVENT_SKIP = new Set(['code', 'proceeding', 'date', 'origin', 'rule', 'manualOverride']);
+
+type EventCandidate = {
+  row: ImportRow;
+  code: string;
+  mode: 'create' | 'update';
+  final: EventFinal;
+  changes: Change[];
+  input: Record<string, unknown>;
+  manualOverride?: string | null;
+  fallback: EventFinal | null;
+};
+
+function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], rules: ReadonlySet<string>, proceedings: ReadonlyMap<string, string>): void {
+  const layout = sheetOf('events');
+  const twice = duplicated(sheet.rows, (row) => row.code);
+  const appFinal = (code: string): EventFinal | null => {
+    const app = state.events.get(code);
+    if (!app || app.deletedAt !== null) return null;
+    return { proceeding: app.proceeding.code, date: app.date, origin: app.originEvent?.code ?? null, rule: app.ruleCode };
+  };
+
+  const candidates: EventCandidate[] = [];
+  const settled = new Map<number, { row: ImportRow; outcome: Outcome; reasons: string[] }>();
+  const refuse = (row: ImportRow, outcome: Outcome, reasons: string[]) => settled.set(row.line, { row, outcome, reasons });
+
+  for (const row of sheet.rows) {
+    const refusal = commonRefusal(row, twice);
+    if (refusal) {
+      refuse(row, refusal.outcome, refusal.reasons);
+      continue;
+    }
+    const code = row.code as string;
+    const app = state.events.get(code);
+    const fileProceeding = row.values.proceeding as string | undefined;
+    if (fileProceeding === undefined) {
+      refuse(row, 'invalid', ['Procedimento: manca il valore.']);
+      continue;
+    }
+    if (app && app.deletedAt !== null) {
+      refuse(row, 'conflict', [TRASHED]);
+      continue;
+    }
+    if (app && app.proceeding.code !== fileProceeding) {
+      refuse(row, 'conflict', [`Nell'app l'evento appartiene al procedimento ${app.proceeding.code}: non si sposta.`]);
+      continue;
+    }
+    if (!app && state.given.event.has(code)) {
+      refuse(row, 'conflict', [USED_BEFORE]);
+      continue;
+    }
+    const current = appFinal(code);
+    const final: EventFinal = {
+      proceeding: fileProceeding,
+      date: 'date' in row.values ? ((row.values.date as string | null) ?? null) : (current?.date ?? null),
+      origin: 'origin' in row.values ? ((row.values.origin as string | null) ?? null) : (current?.origin ?? null),
+      rule: 'rule' in row.values ? ((row.values.rule as string | null) ?? null) : (current?.rule ?? null),
+    };
+    if ((final.date !== null) === (final.origin !== null)) {
+      refuse(row, 'invalid', ['Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.']);
+      continue;
+    }
+    if ((final.origin === null) !== (final.rule === null)) {
+      refuse(row, 'invalid', ["Un evento calcolato indica la regola e l'evento di partenza."]);
+      continue;
+    }
+    const manual = 'manualOverride' in row.values ? ((row.values.manualOverride as string | null) ?? null) : (app?.manualOverride ?? null);
+    if (final.origin === null && manual !== null) {
+      refuse(row, 'invalid', ['Data scritta a mano: si indica solo su un evento calcolato.']);
+      continue;
+    }
+    if (final.origin !== null && typeof row.values.time === 'string') {
+      refuse(row, 'invalid', ["Ora: si indica solo con una data scritta a mano."]);
+      continue;
+    }
+
+    if (app) {
+      const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], EVENT_SKIP);
+      const link = (key: 'date' | 'origin' | 'rule', now: string | null, was: string | null, header: string) => {
+        if (now !== was) {
+          patch[key] = now;
+          const column = layout.columns.find((candidate) => candidate.key === key) as Column;
+          changes.push({ field: header, before: show(column, was), after: show(column, now) });
+        }
+      };
+      link('date', final.date, current?.date ?? null, 'Data');
+      link('origin', final.origin, current?.origin ?? null, 'Evento di partenza');
+      link('rule', final.rule, current?.rule ?? null, 'Regola');
+      if ('manualOverride' in row.values && manual !== (app.manualOverride ?? null)) {
+        patch.manualOverride = manual;
+        const column = layout.columns.find((candidate) => candidate.key === 'manualOverride') as Column;
+        changes.push({ field: column.header, before: show(column, app.manualOverride), after: show(column, manual) });
+      }
+      if (Object.keys(patch).length === 0) {
+        settled.set(row.line, { row, outcome: 'unchanged', reasons: [] });
+        continue;
+      }
+      // In the order of the columns, whichever way each was found.
+      const order = (change: Change) => layout.columns.findIndex((column) => column.header === change.field);
+      changes.sort((a, b) => order(a) - order(b));
+      const parsed = updateEventSchema.safeParse({ ...patch, version: 1 });
+      if (!parsed.success) {
+        refuse(row, 'invalid', reasonsOf(layout, parsed.error));
+        continue;
+      }
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, fallback: current });
+    } else {
+      const base = forCreate(row.values, EVENT_SKIP);
+      const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
+      if (final.origin === null) input.date = final.date;
+      else Object.assign(input, { origin: final.origin, rule: final.rule });
+      const parsed = createEventSchema.safeParse(input);
+      if (!parsed.success) {
+        refuse(row, 'invalid', reasonsOf(layout, parsed.error));
+        continue;
+      }
+      const changes: Change[] = layout.columns
+        .filter((column) => column.kind === 'input' && column.key !== 'code' && (input[column.key] != null || (column.key === 'manualOverride' && manual !== null)))
+        .map((column) => ({ field: column.header, before: null, after: show(column, column.key === 'manualOverride' ? manual : input[column.key]) }));
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, fallback: null });
+    }
+  }
+
+  // The pane's checks (spec §5.10), against what the register will hold: its own events, those of the file that stand.
+  const states = new Map<string, EventFinal>();
+  for (const code of state.events.keys()) {
+    const live = appFinal(code);
+    if (live) states.set(code, live);
+  }
+  for (const candidate of candidates) states.set(candidate.code, candidate.final);
+  const practiceOf = (proceeding: string): string | undefined => proceedings.get(proceeding);
+  const standing = new Set(candidates.map((candidate) => candidate.code));
+  const failed = new Map<string, string[]>();
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const candidate of candidates) {
+      if (!standing.has(candidate.code)) continue;
+      const { final } = candidate;
+      const reasons: string[] = [];
+      const practice = practiceOf(final.proceeding);
+      if (practice === undefined) reasons.push(`Il procedimento ${final.proceeding} non esiste (né nell'app né nel file).`);
+      if (final.rule !== null && !rules.has(final.rule)) reasons.push(`La regola ${final.rule} non esiste.`);
+      if (final.origin !== null) {
+        const origin = states.get(final.origin);
+        if (!origin) reasons.push(`L'evento di partenza ${final.origin} non esiste.`);
+        else if (origin.origin !== null || origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
+        else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
+      }
+      if (reasons.length === 0) continue;
+      standing.delete(candidate.code);
+      failed.set(candidate.code, reasons);
+      if (candidate.fallback) states.set(candidate.code, candidate.fallback);
+      else states.delete(candidate.code);
+      changed = true;
+    }
+  }
+
+  // The order of the rows' own report is the file's; the order of the writes is the dates': by hand first, then computed.
+  const verdicts = new Map<number, { outcome: Outcome; reasons: string[]; changes: Change[]; notes: string[] }>();
+  for (const [, entry] of settled) verdicts.set(entry.row.line, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
+  for (const candidate of candidates) {
+    if (!standing.has(candidate.code)) verdicts.set(candidate.row.line, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
+    else verdicts.set(candidate.row.line, { outcome: candidate.mode, reasons: [], changes: candidate.changes, notes: [] });
+  }
+  for (const row of sheet.rows) {
+    const verdict = verdicts.get(row.line);
+    if (verdict) reporter.add(row, verdict.outcome, verdict.reasons, verdict.changes, verdict.notes);
+  }
+  const written = candidates.filter((candidate) => standing.has(candidate.code));
+  for (const hand of [true, false]) {
+    for (const candidate of written.filter((entry) => (entry.final.origin === null) === hand)) {
+      ops.push({ sheet: 'events', line: candidate.row.line, kind: 'event', mode: candidate.mode, code: candidate.code, proceeding: candidate.final.proceeding, input: candidate.input, manualOverride: candidate.manualOverride });
+    }
+  }
+}
+
+// --- Diary ------------------------------------------------------------------------------------------------------------------
+
+/**
+ * The diary has no code (spec §2.5), so an import only ever adds: an entry is the same as one the practice already has when
+ * its practice, its day and its text are the same (the author does not count), and then it is left alone. Nothing of the
+ * diary is updated or deleted by an import.
+ */
+function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>): void {
+  const layout = sheetOf('diary');
+  const seen = new Set(state.diary);
+  for (const row of sheet.rows) {
+    if (row.problems.length > 0) {
+      reporter.add(row, 'invalid', row.problems);
+      continue;
+    }
+    const practice = row.values.practice as string | undefined;
+    const date = row.values.date as string | undefined;
+    const text = row.values.text as string | undefined;
+    if (practice === undefined || date === undefined || text === undefined) {
+      reporter.add(row, 'invalid', [`${practice === undefined ? 'Pratica' : date === undefined ? 'Data' : 'Testo'}: manca il valore.`]);
+      continue;
+    }
+    if (!practices.has(practice)) {
+      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      continue;
+    }
+    const key = `${practice}|${date}|${text}`;
+    if (seen.has(key)) {
+      reporter.add(row, 'unchanged');
+      continue;
+    }
+    const input: Record<string, unknown> = { practice, date, text };
+    if (typeof row.values.author === 'string') input.author = row.values.author;
+    if (typeof row.values.kind === 'string') input.kind = row.values.kind;
+    const parsed = createDiarySchema.safeParse(input);
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    seen.add(key);
+    reporter.add(row, 'create', [], [{ field: 'Testo', before: null, after: show(layout.columns.find((column) => column.key === 'text') as Column, text) }]);
+    ops.push({ sheet: 'diary', line: row.line, kind: 'diary', practice, input: parsed.data });
+  }
+}

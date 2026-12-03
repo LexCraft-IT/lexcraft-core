@@ -2,10 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { attachShellPicker, detachShellPicker, type ShellPicker } from '../../src/work/excel/pick';
+import { detachShellPicker } from '../../src/work/excel/pick';
 import { authHeader, computedEvent, createTestUser, handEvent, lawyer, made, onLocalFile, prisma, request, app, type Lawyer } from './support';
 import { SHEETS } from '../../src/work/excel/layout';
-import { cellOf, headers, readWorkbook } from './support.excel';
+import { cellOf, cleanFolders, fakeShell, headers, readWorkbook, tempFolder, wait } from './support.excel';
 
 /**
  * The export through the shell's pick channel (spec §5.8, §5.10) on the encrypted local file, with a fake shell: its stdout is
@@ -13,34 +13,11 @@ import { cellOf, headers, readWorkbook } from './support.excel';
  */
 
 const CANARIES = ['CANARIO-CLIENTE-Rossi', 'CANARIO-CONTROPARTE-Bianchi', 'CANARIO-TITOLO-Memoria', 'CANARIO-CARTELLA-Verdi'];
-const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
-const folders: string[] = [];
-const folder = (): string => {
-  // A folder named like a client's: nothing may repeat it.
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), `lexcraft-export-${CANARIES[3]}-`));
-  folders.push(dir);
-  return dir;
-};
-const wait = async (until: () => boolean, label: string) => {
-  for (let tries = 0; tries < 400 && !until(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
-  if (!until()) throw new Error(`timed out waiting for ${label}`);
-};
-
-/** A fake shell: the lines the server wrote, and the way to answer them. */
-function fakeShell(options: { timeoutMs?: number } = {}) {
-  const lines: string[] = [];
-  const picker: ShellPicker = attachShellPicker((line) => lines.push(line), options);
-  const pick = () => {
-    const match = /^LEXCRAFT_PICK id=([0-9a-f-]{36}) mode=save name=([A-Za-z0-9+/=]+) ext=xlsx\n$/.exec(lines.at(-1) ?? '');
-    expect(match).not.toBeNull();
-    return { id: match![1], name: Buffer.from(match![2], 'base64').toString('utf8') };
-  };
-  return { lines, picker, pick, choose: (target: string) => picker.handleLine(`pick id=${pick().id} path=${b64(target)}`), cancel: () => picker.handleLine(`pick id=${pick().id} cancel`) };
-}
+const folder = (): string => tempFolder(`lexcraft-export-${CANARIES[3]}`);
 
 afterEach(() => {
   detachShellPicker();
-  for (const dir of folders.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+  cleanFolders();
 });
 
 async function withData(api: Lawyer) {
@@ -51,11 +28,11 @@ async function withData(api: Lawyer) {
 }
 
 describe.skipIf(!onLocalFile)('GET /api/work/excel', () => {
-  it('says there is no link yet and that the export is there', async () => {
+  it('says there is no link yet and that the export and the import are there', async () => {
     const api = await lawyer();
     const res = await api.get('/excel');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ linked: false, export: true });
+    expect(res.body).toEqual({ linked: false, export: true, import: true });
   });
 
   it('needs the session, and takes no query', async () => {

@@ -1,0 +1,153 @@
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { AppError } from '../../middleware/errorHandler';
+import { workNow } from '../clock';
+import { inWork } from '../service/common';
+import { executePlan, ImportOpError, stateFingerprint } from './applyOps';
+import { readChosenFile } from './importFile';
+import { SHEETS } from './layout';
+import { requestPick } from './pick';
+import { buildPlan, type Outcome, type Plan, type SheetReport } from './plan';
+import { readWorkbookBytes, WorkbookRefusal } from './read';
+import { interpretWorkbook } from './rows';
+
+/**
+ * The import with its preview (spec §5.10, §7.2). `POST /excel/import/preview` asks the shell for the file (`mode=open`,
+ * never a path from the page), reads it once under the limits (`read.ts`), plans it against the register (`plan.ts`) and
+ * holds the plan for fifteen minutes; `POST /excel/import/:previewId/apply` runs it in one transaction.
+ *
+ * - **One preview is held at a time**: a new preview replaces the old, whose id then answers 404, as does an expired or an
+ *   unknown one, and an id that was applied (it is taken out of the store before anything is written).
+ * - **The preview is a dry run.** After planning, the same operations are run in the same transaction and the transaction
+ *   is rolled back: a refusal of the services (a computed date the engine cannot give, a rule that cannot compute) is found
+ *   now and listed in `blocking`, and nothing is written. `canApply` is false while anything blocks.
+ * - **Apply never applies partially.** One transaction, through the services, every change log row `import`: a refusal
+ *   anywhere rolls everything back and answers 409 naming the row. Before writing, the register's state is compared with the
+ *   one the preview saw (every row of the sheets an import can touch, by id and version); a difference is a 409 and the
+ *   preview is gone.
+ * - **Nothing is deleted**: a row the file lacks is left alone. Conflicts and invalid rows are skipped and counted.
+ * - The file itself is not read again at apply: the plan held is what the lawyer confirmed. The preview carries the
+ *   SHA-256 of the file's bytes, so the page can show which file it was.
+ */
+
+export const PREVIEW_TTL_MS = 15 * 60_000;
+
+export const previewBodySchema = z.object({}).strict();
+
+type Held = { id: string; userId: string; expiresAt: number; fingerprint: string; plan: Plan; canApply: boolean };
+let held: Held | null = null;
+
+/** Forgets the held preview (a test, or a shutdown). */
+export function clearHeldPreview(): void {
+  held = null;
+}
+
+export const BLOCKED_COPY = "L'anteprima segnala problemi che impediscono l'importazione: correggere il file e rifare l'anteprima.";
+export const STALE_PREVIEW_COPY = "I dati sono cambiati dopo l'anteprima: rifare l'anteprima.";
+
+const zeroCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
+
+/** The preview's DryRunDone: thrown inside the transaction to roll it back, carrying what was found. */
+class DryRunDone extends Error {
+  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[]) {
+    super('dry run');
+  }
+}
+
+function describeOpError(error: ImportOpError): string {
+  const sheet = SHEETS.find((candidate) => candidate.id === error.sheet)?.name ?? error.sheet;
+  return `${sheet}, riga ${error.line}${error.code ? ` (${error.code})` : ''}: ${error.reason}`;
+}
+
+export async function previewImport(userId: string) {
+  const target = await requestPick({ mode: 'open', name: 'LexCraft-registro.xlsx', ext: 'xlsx', cancelled: 'Importazione annullata.' });
+  const bytes = readChosenFile(target);
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  let sheets;
+  try {
+    sheets = interpretWorkbook(readWorkbookBytes(bytes));
+  } catch (error) {
+    if (error instanceof WorkbookRefusal) throw new AppError(409, error.message);
+    throw error;
+  }
+  if (Object.keys(sheets.sheets).length === 0) {
+    throw new AppError(409, `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
+  }
+
+  // The register and the catalogue are made at first use, committed (as every request of Work does), so that the dry run below,
+  // which is rolled back, does not make rows with ids of their own that the apply would then find different.
+  await inWork(userId, async () => undefined);
+  let outcome: DryRunDone;
+  try {
+    await inWork(userId, async (tx, registerId) => {
+      const fingerprint = await stateFingerprint(tx, registerId);
+      const plan = await buildPlan(tx, registerId, sheets);
+      const blocking = [...plan.blocking];
+      if (blocking.length === 0) {
+        try {
+          await executePlan(tx, userId, registerId, plan);
+        } catch (error) {
+          if (error instanceof ImportOpError) blocking.push(describeOpError(error));
+          else throw error;
+        }
+      }
+      // Always rolled back: the preview writes nothing.
+      throw new DryRunDone(fingerprint, plan, blocking);
+    });
+    throw new Error('the dry run did not roll back');
+  } catch (error) {
+    if (!(error instanceof DryRunDone)) throw error;
+    outcome = error;
+  }
+
+  const id = crypto.randomUUID();
+  const expiresAt = workNow().getTime() + PREVIEW_TTL_MS;
+  const canApply = outcome.blocking.length === 0;
+  held = { id, userId, expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, canApply };
+  const totals = zeroCounts();
+  for (const report of outcome.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
+  return {
+    previewId: id,
+    expiresAt: new Date(expiresAt).toISOString(),
+    file: { sha256, bytes: bytes.length },
+    canApply,
+    blocking: outcome.blocking,
+    ignoredSheets: outcome.plan.ignored,
+    totals,
+    sheets: outcome.plan.reports satisfies SheetReport[],
+  };
+}
+
+const NOT_FOUND = 'Anteprima non trovata o scaduta: rifarla.';
+
+export async function applyImport(userId: string, previewId: string) {
+  const current = held;
+  // Not the preview of this id and this user: nothing is touched, the owner's preview stays.
+  if (!current || current.id !== previewId || current.userId !== userId) throw new AppError(404, NOT_FOUND);
+  if (current.expiresAt <= workNow().getTime()) {
+    held = null;
+    throw new AppError(404, NOT_FOUND);
+  }
+  // Taken out of the store first: a second apply of the same preview, however fast, finds nothing.
+  held = null;
+  if (!current.canApply) throw new AppError(409, BLOCKED_COPY);
+  try {
+    const counts = await inWork(userId, async (tx, registerId) => {
+      if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw new AppError(409, STALE_PREVIEW_COPY);
+      return executePlan(tx, userId, registerId, current.plan);
+    });
+    const totals = zeroCounts();
+    for (const report of current.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
+    return {
+      applied: true as const,
+      created: counts.created,
+      updated: counts.updated,
+      unchanged: totals.unchanged,
+      skipped: { conflict: totals.conflict, invalid: totals.invalid },
+      sheets: current.plan.reports.map((report) => ({ id: report.id, name: report.name, ...report.counts })),
+    };
+  } catch (error) {
+    if (error instanceof ImportOpError) throw new AppError(409, `Importazione annullata, non è stato scritto nulla. ${describeOpError(error)}`);
+    throw error;
+  }
+}

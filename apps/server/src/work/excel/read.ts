@@ -1,0 +1,396 @@
+import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
+import { SaxesParser, type SaxesTagNS } from 'saxes';
+
+/**
+ * The reader of a workbook (spec §5.2): only the bytes of an `.xlsx` in, only values out. Pure: no database, no file, no
+ * clock, and nothing of it ever evaluates a formula.
+ *
+ * - **Refusals have a reason** (`WorkbookRefusal`, fixed Italian text that never repeats what the file says): a macro
+ *   workbook, a binary format, a file over 20 MB, an archive with more than 2,000 entries or more than 200 MB once
+ *   inflated, a part that declares a document type definition, a part that is not well-formed UTF-8 XML.
+ * - **The limits are enforced while inflating**, never from what a header declares: a zip bomb lies in its headers. The
+ *   archive is read with fflate's streaming `Unzip`, fed 16 KB of compressed data at a time (a deflate stream grows by 1,032
+ *   times at most, so a slice cannot become more than about 16 MB before it is counted), and the byte count of every chunk
+ *   that comes out is checked as it comes. The entries are counted as their headers are met.
+ * - **No document type definition, ever.** Every XML part is looked at as text before a parser sees it: one that holds
+ *   `<!DOCTYPE` or `<!ENTITY` (in any case) is refused, whatever is in it. Then `saxes` (ISC) parses it; it fetches nothing
+ *   and knows only the five predefined entities and numeric references, so no entity could expand, and its `doctype` event
+ *   is an error as well. OWASP's guidance against XML external entities is to disable DTDs altogether.
+ * - **Values only.** A cell is a string (shared or inline), a number, a boolean, or empty; a formula's cached value is
+ *   kept apart (`formula: true`) and never taken for the value of an input column (`rows.ts`). A cell's style says whether
+ *   its number is a date (`isDate`): a day, a time or an instant is a number under a date format, and only then.
+ * - Text is read as Excel reads it: `_xHHHH_` is the character it names, so that what `xlsx.ts` escapes comes back as typed.
+ */
+
+export const MAX_FILE_BYTES = 20 * 1024 * 1024;
+export const MAX_ENTRIES = 2_000;
+export const MAX_INFLATED_BYTES = 200 * 1024 * 1024;
+/** What a sheet may hold: a lawyer's register is thousands of rows, not millions. A bigger one is refused, not cut. */
+export const MAX_CELLS = 2_000_000;
+const FEED_BYTES = 16 * 1024;
+
+/** A refusal of the whole file, with the reason the lawyer reads. */
+export class WorkbookRefusal extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WorkbookRefusal';
+  }
+}
+
+export const REFUSALS = {
+  empty: "Il file non è disponibile o è vuoto: se è in una cartella sincronizzata, renderlo disponibile offline e riprovare.",
+  tooBig: 'Il file supera i 20 MB: non viene letto.',
+  notZip: 'Il file non è una cartella di lavoro .xlsx.',
+  macro: 'La cartella di lavoro contiene macro (.xlsm): LexCraft legge solo file .xlsx, senza macro.',
+  binary: 'Il formato binario (.xlsb o .xls) non è letto: salvare il file come .xlsx.',
+  entries: `Il file contiene troppi elementi (più di ${MAX_ENTRIES}): non viene letto.`,
+  inflated: 'Il file, una volta decompresso, supera i 200 MB: non viene letto.',
+  dtd: 'Il file dichiara una definizione di tipo di documento (DTD): non viene letto.',
+  xml: 'Il file non è una cartella di lavoro .xlsx valida: una sua parte non è leggibile.',
+  encoding: 'Il file usa una codifica che non è UTF-8: non viene letto.',
+  unreadable: 'Il file non è una cartella di lavoro .xlsx valida.',
+  tooManyCells: 'Il file contiene troppe celle: non viene letto.',
+  noSheets: 'Il file non contiene fogli leggibili.',
+} as const;
+
+// --- The archive -------------------------------------------------------------------------------------------------
+
+/** The refusal that goes with a file name's extension, or null for `.xlsx`: the shell offers `.xlsx`, but a name can be anything. */
+export function extensionRefusal(name: string): string | null {
+  const lower = name.toLowerCase();
+  if (lower.endsWith('.xlsm') || lower.endsWith('.xltm') || lower.endsWith('.xlam')) return REFUSALS.macro;
+  if (lower.endsWith('.xlsb') || lower.endsWith('.xls') || lower.endsWith('.xlt')) return REFUSALS.binary;
+  return null;
+}
+
+const PARTS_WANTED = /^(?:\[Content_Types\]\.xml|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/worksheets\/[^/]+\.xml)$/;
+
+/** The parts of the archive the reader needs, by name, inflated under the limits; and the names of all the entries. */
+function unzipLimited(bytes: Uint8Array): { parts: Map<string, Uint8Array>; names: string[] } {
+  const parts = new Map<string, Uint8Array>();
+  const names: string[] = [];
+  let inflated = 0;
+  const unzip = new Unzip();
+  unzip.register(UnzipInflate);
+  unzip.register(UnzipPassThrough);
+  unzip.onfile = (file) => {
+    names.push(file.name);
+    if (names.length > MAX_ENTRIES) throw new WorkbookRefusal(REFUSALS.entries);
+    const chunks: Uint8Array[] = [];
+    const keep = PARTS_WANTED.test(file.name);
+    file.ondata = (error, chunk, final) => {
+      if (error) throw error;
+      inflated += chunk.length;
+      if (inflated > MAX_INFLATED_BYTES) throw new WorkbookRefusal(REFUSALS.inflated);
+      if (keep && chunk.length > 0) chunks.push(chunk);
+      if (final && keep) {
+        const out = new Uint8Array(chunks.reduce((sum, part) => sum + part.length, 0));
+        let at = 0;
+        for (const part of chunks) {
+          out.set(part, at);
+          at += part.length;
+        }
+        parts.set(file.name, out);
+      }
+    };
+    file.start();
+  };
+  try {
+    for (let at = 0; at < bytes.length; at += FEED_BYTES) unzip.push(bytes.subarray(at, Math.min(at + FEED_BYTES, bytes.length)), at + FEED_BYTES >= bytes.length);
+  } catch (error) {
+    if (error instanceof WorkbookRefusal) throw error;
+    throw new WorkbookRefusal(REFUSALS.unreadable);
+  }
+  return { parts, names };
+}
+
+// --- XML ---------------------------------------------------------------------------------------------------------
+
+const DTD = /<!\s*(?:DOCTYPE|ENTITY)/i;
+
+/** The text of an XML part: UTF-8 only, no document type definition. */
+function xmlTextOf(part: Uint8Array): string {
+  // UTF-16 (a byte order mark of either kind) and every other encoding are refused, not guessed.
+  if ((part[0] === 0xff && part[1] === 0xfe) || (part[0] === 0xfe && part[1] === 0xff)) throw new WorkbookRefusal(REFUSALS.encoding);
+  let text: string;
+  try {
+    text = new TextDecoder('utf-8', { fatal: true }).decode(part);
+  } catch {
+    throw new WorkbookRefusal(REFUSALS.encoding);
+  }
+  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
+  const declared = /^<\?xml[^>]*\sencoding\s*=\s*["']([^"']+)["']/.exec(text.slice(0, 200));
+  if (declared && declared[1].toLowerCase() !== 'utf-8') throw new WorkbookRefusal(REFUSALS.encoding);
+  if (DTD.test(text)) throw new WorkbookRefusal(REFUSALS.dtd);
+  return text;
+}
+
+type Handlers = {
+  open?: (local: string, attribute: (name: string) => string | undefined, stack: readonly string[]) => void;
+  close?: (local: string, stack: readonly string[]) => void;
+  text?: (text: string, stack: readonly string[]) => void;
+};
+
+/** Parses a part with `saxes`, namespace-aware (a producer may prefix the elements), calling back with local names. */
+function parseXml(part: Uint8Array, handlers: Handlers): void {
+  const text = xmlTextOf(part);
+  const parser = new SaxesParser({ xmlns: true, position: false });
+  const stack: string[] = [];
+  parser.on('doctype', () => {
+    throw new WorkbookRefusal(REFUSALS.dtd);
+  });
+  parser.on('error', (error) => {
+    throw error;
+  });
+  parser.on('opentag', (tag: SaxesTagNS) => {
+    stack.push(tag.local);
+    handlers.open?.(
+      tag.local,
+      (name) => {
+        for (const attribute of Object.values(tag.attributes)) if (attribute.local === name && (attribute.prefix === '' || name === 'id')) return attribute.value;
+        return undefined;
+      },
+      stack,
+    );
+    if (tag.isSelfClosing) {
+      handlers.close?.(tag.local, stack);
+      stack.pop();
+    }
+  });
+  parser.on('closetag', (tag: SaxesTagNS) => {
+    if (tag.isSelfClosing) return;
+    handlers.close?.(tag.local, stack);
+    stack.pop();
+  });
+  parser.on('text', (chunk) => handlers.text?.(chunk, stack));
+  parser.on('cdata', (chunk) => handlers.text?.(chunk, stack));
+  try {
+    parser.write(text).close();
+  } catch (error) {
+    if (error instanceof WorkbookRefusal) throw error;
+    throw new WorkbookRefusal(REFUSALS.xml);
+  }
+}
+
+/** `_xHHHH_` as the character it names, left to right, each sequence once (`_x005F_` is an underscore). */
+export const unescapeExcel = (text: string): string => text.replace(/_x([0-9A-Fa-f]{4})_/g, (_all, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+
+// --- The workbook ------------------------------------------------------------------------------------------------
+
+const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
+
+/** Whether a number format code shows a date or a time: a `d`, `m`, `y`, `h` or `s` outside quotes, escapes and brackets. */
+export function isDateFormatCode(code: string): boolean {
+  if (/^general$/i.test(code.trim())) return false;
+  const bare = code
+    .replace(/"[^"]*"/g, '')
+    .replace(/\\./g, '')
+    .replace(/\[(?:h+|m+|s+)\]/gi, 'h')
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/_./g, '')
+    .replace(/\*./g, '');
+  return /[dmyhs]/i.test(bare);
+}
+
+type SheetRef = { name: string; relId: string };
+
+function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boolean } {
+  const sheets: SheetRef[] = [];
+  let date1904 = false;
+  parseXml(part, {
+    open: (local, attribute) => {
+      if (local === 'sheet') {
+        const name = attribute('name');
+        const relId = attribute('id');
+        if (name !== undefined && relId !== undefined) sheets.push({ name, relId });
+      } else if (local === 'workbookPr') {
+        const flag = attribute('date1904');
+        date1904 = flag === '1' || flag === 'true';
+      }
+    },
+  });
+  return { sheets, date1904 };
+}
+
+/** The target of each relationship: `Id` → part name inside the archive. */
+function parseRelationships(part: Uint8Array): Map<string, string> {
+  const targets = new Map<string, string>();
+  parseXml(part, {
+    open: (local, attribute) => {
+      if (local !== 'Relationship') return;
+      const id = attribute('Id');
+      const target = attribute('Target');
+      const type = attribute('Type') ?? '';
+      if (id === undefined || target === undefined || !/\/worksheet$/.test(type)) return;
+      const joined = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
+      const resolved: string[] = [];
+      for (const segment of joined.split('/')) {
+        if (segment === '..') resolved.pop();
+        else if (segment !== '.' && segment !== '') resolved.push(segment);
+      }
+      targets.set(id, resolved.join('/'));
+    },
+  });
+  return targets;
+}
+
+function parseSharedStrings(part: Uint8Array): string[] {
+  const strings: string[] = [];
+  let current: string | null = null;
+  parseXml(part, {
+    open: (local, _attribute, stack) => {
+      if (local === 'si' && stack.length === 2) current = '';
+    },
+    close: (local, stack) => {
+      if (local === 'si' && stack.length === 2 && current !== null) {
+        strings.push(unescapeExcel(current));
+        current = null;
+      }
+    },
+    // Only the text of `<t>` directly in `<si>` or in a run `<r>`: the phonetic runs (`<rPh>`) are not the string.
+    text: (text, stack) => {
+      if (current === null || stack[stack.length - 1] !== 't') return;
+      const parent = stack[stack.length - 2];
+      if (parent === 'si' || (parent === 'r' && stack[stack.length - 3] === 'si')) current += text;
+    },
+  });
+  return strings;
+}
+
+/** Whether each cell format index (`s` of a cell) is a date or time format. */
+function parseStyles(part: Uint8Array | undefined): boolean[] {
+  if (!part) return [];
+  const custom = new Map<number, string>();
+  const dates: boolean[] = [];
+  parseXml(part, {
+    open: (local, attribute, stack) => {
+      if (local === 'numFmt') {
+        const id = Number(attribute('numFmtId'));
+        const code = attribute('formatCode');
+        if (Number.isInteger(id) && code !== undefined) custom.set(id, code);
+      } else if (local === 'xf' && stack.includes('cellXfs')) {
+        const id = Number(attribute('numFmtId') ?? 0);
+        dates.push(BUILTIN_DATE_FORMATS.has(id) || (custom.has(id) && isDateFormatCode(custom.get(id) as string)));
+      }
+    },
+  });
+  return dates;
+}
+
+/** One cell as the file holds it. A number under a date format is `isDate`; a formula's value is a cached one. */
+export type RawCell = { value: string | number | boolean | null; isDate: boolean; formula: boolean; /** The formula's text (cut short), never evaluated: `TRUE()` is how LibreOffice saves a boolean. */ formulaText: string; error: boolean };
+/** A row of a sheet: its line number in the file and its cells by 0-based column. */
+export type RawRow = { line: number; cells: Map<number, RawCell> };
+export type RawSheet = { name: string; rows: RawRow[] };
+export type RawWorkbook = { sheets: RawSheet[]; date1904: boolean };
+
+const columnIndex = (letters: string): number => [...letters.toUpperCase()].reduce((n, letter) => n * 26 + (letter.charCodeAt(0) - 64), 0) - 1;
+
+function parseSheet(name: string, part: Uint8Array, shared: readonly string[], dates: readonly boolean[], budget: { cells: number }): RawSheet {
+  const rows: RawRow[] = [];
+  let row: RawRow | null = null;
+  let nextLine = 0;
+  let nextColumn = 0;
+  let cell: { column: number; type: string; style: number; value: string; inline: string; hasV: boolean; formula: boolean; formulaText: string } | null = null;
+  parseXml(part, {
+    open: (local, attribute, stack) => {
+      if (local === 'row' && stack[stack.length - 2] === 'sheetData') {
+        const line = Number(attribute('r'));
+        nextLine = Number.isInteger(line) && line > 0 ? line : nextLine + 1;
+        row = { line: nextLine, cells: new Map() };
+        nextColumn = 0;
+      } else if (local === 'c' && row !== null && stack[stack.length - 2] === 'row') {
+        const ref = /^([A-Za-z]{1,3})(\d+)$/.exec(attribute('r') ?? '');
+        const column = ref ? columnIndex(ref[1]) : nextColumn;
+        nextColumn = column + 1;
+        cell = { column, type: attribute('t') ?? 'n', style: Number(attribute('s') ?? 0), value: '', inline: '', hasV: false, formula: false, formulaText: '' };
+        if (--budget.cells < 0) throw new WorkbookRefusal(REFUSALS.tooManyCells);
+      } else if (local === 'f' && cell !== null) {
+        cell.formula = true;
+      } else if (local === 'v' && cell !== null) {
+        cell.hasV = true;
+      }
+    },
+    text: (text, stack) => {
+      if (cell === null) return;
+      const top = stack[stack.length - 1];
+      if (top === 'v') cell.value += text;
+      else if (top === 'f' && cell.formulaText.length < 200) cell.formulaText += text;
+      else if (top === 't' && stack.includes('is') && !stack.includes('rPh')) cell.inline += text;
+    },
+    close: (local, stack) => {
+      if (local === 'c' && cell !== null && row !== null && stack[stack.length - 2] === 'row') {
+        row.cells.set(cell.column, finishCell(cell, shared, dates));
+        cell = null;
+      } else if (local === 'row' && row !== null && stack[stack.length - 2] === 'sheetData') {
+        rows.push(row);
+        row = null;
+      }
+    },
+  });
+  return { name, rows };
+}
+
+function finishCell(cell: { type: string; style: number; value: string; inline: string; hasV: boolean; formula: boolean; formulaText: string }, shared: readonly string[], dates: readonly boolean[]): RawCell {
+  const base = { formula: cell.formula, formulaText: cell.formulaText.trim(), error: false, isDate: false };
+  switch (cell.type) {
+    case 's': {
+      const text = shared[Number(cell.value)];
+      return { ...base, value: text === undefined ? null : text };
+    }
+    case 'inlineStr':
+      return { ...base, value: unescapeExcel(cell.inline) };
+    case 'str':
+    case 'd':
+      return { ...base, value: cell.hasV ? unescapeExcel(cell.value) : null };
+    case 'b':
+      return { ...base, value: cell.hasV ? cell.value.trim() === '1' || cell.value.trim().toLowerCase() === 'true' : null };
+    case 'e':
+      return { ...base, value: null, error: true };
+    default: {
+      if (!cell.hasV || cell.value.trim() === '') return { ...base, value: null };
+      const number = Number(cell.value);
+      return Number.isFinite(number) ? { ...base, value: number, isDate: dates[cell.style] === true } : { ...base, value: null, error: true };
+    }
+  }
+}
+
+/** Reads the bytes of a workbook under the limits of the module's comment, or throws a `WorkbookRefusal`. */
+export function readWorkbookBytes(bytes: Uint8Array): RawWorkbook {
+  if (bytes.length === 0) throw new WorkbookRefusal(REFUSALS.empty);
+  if (bytes.length > MAX_FILE_BYTES) throw new WorkbookRefusal(REFUSALS.tooBig);
+  // An old binary workbook (.xls) is an OLE file, not a zip.
+  if (bytes.length >= 8 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) throw new WorkbookRefusal(REFUSALS.binary);
+  if (!(bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4)) throw new WorkbookRefusal(REFUSALS.notZip);
+
+  const { parts, names } = unzipLimited(bytes);
+  if (names.includes('xl/workbook.bin')) throw new WorkbookRefusal(REFUSALS.binary);
+  if (names.some((name) => /(^|\/)vbaProject\.bin$/i.test(name))) throw new WorkbookRefusal(REFUSALS.macro);
+  const types = parts.get('[Content_Types].xml');
+  const workbookPart = parts.get('xl/workbook.xml');
+  const relsPart = parts.get('xl/_rels/workbook.xml.rels');
+  if (!types || !workbookPart || !relsPart) throw new WorkbookRefusal(REFUSALS.unreadable);
+
+  let macroEnabled = false;
+  parseXml(types, {
+    open: (_local, attribute) => {
+      if (/macroEnabled/i.test(attribute('ContentType') ?? '')) macroEnabled = true;
+    },
+  });
+  if (macroEnabled) throw new WorkbookRefusal(REFUSALS.macro);
+
+  const { sheets, date1904 } = parseWorkbookXml(workbookPart);
+  const targets = parseRelationships(relsPart);
+  const shared = parts.has('xl/sharedStrings.xml') ? parseSharedStrings(parts.get('xl/sharedStrings.xml') as Uint8Array) : [];
+  const dates = parseStyles(parts.get('xl/styles.xml'));
+  const budget = { cells: MAX_CELLS };
+  const out: RawSheet[] = [];
+  for (const sheet of sheets) {
+    const target = targets.get(sheet.relId);
+    const part = target === undefined ? undefined : parts.get(target);
+    if (!part) continue;
+    out.push(parseSheet(sheet.name, part, shared, dates, budget));
+  }
+  if (out.length === 0) throw new WorkbookRefusal(REFUSALS.noSheets);
+  return { sheets: out, date1904 };
+}
