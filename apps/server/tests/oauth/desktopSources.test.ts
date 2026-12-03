@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
 import { DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
 import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
+import { forgetRecentRotations } from '../../src/oauth/tokens';
 import expressApp from '../../src/app';
 import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
 
@@ -195,7 +196,9 @@ describe('the desktop token\'s life', () => {
     expect(first.status).toBe(200);
     expect(first.body.refresh_token).not.toBe(connected.refresh);
 
-    // The old refresh token again: two parties hold it. The whole grant goes, the new tokens with it.
+    // The old refresh token again, past the retry's grace (as a restarted server would, with nothing remembered): two
+    // parties hold it. The whole grant goes, the new tokens with it.
+    forgetRecentRotations();
     expect((await refresh(connected.refresh)).status).toBe(400);
     expect((await verify(first.body.access_token)).status).toBe(401);
     expect((await refresh(first.body.refresh_token)).status).toBe(400);
@@ -217,6 +220,16 @@ describe('the desktop token\'s life', () => {
     expect((await exchange(verifier)).status).toBe(400);
     // The code replayed: the tokens it gave are revoked with it.
     expect((await verify(good.body.access_token)).status).toBe(401);
+  });
+
+  it('signing out of the app (revoking its refresh token) removes the device\'s connection', async () => {
+    const connected = await connectDesktop(alice);
+    const revoked = await request(app).post('/oauth/revoke').type('form').send({ client_id: connected.clientId, token: connected.refresh });
+    expect(revoked.status).toBe(200);
+    expect((await prisma.oAuthGrant.findFirstOrThrow({ where: { clientId: connected.clientId } })).revokedAt).not.toBeNull();
+    const list = await request(app).get('/api/oauth/grants').set(authHeader(alice));
+    expect(list.body.filter((grant: { kind: string }) => grant.kind === 'desktop')).toEqual([]);
+    expect((await verify(connected.access)).status).toBe(401);
   });
 
   it('stops working once expired', async () => {
