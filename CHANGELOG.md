@@ -12,6 +12,23 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.75.0] - 2026-12-03
+
+The desktop app reads the community's glosse through LexCraft online, read-only, and its local channel to the
+online server is warmer and timed. No online migration. The Funnel gate opens three GET routes for it (G-659).
+
+Pins: lexcraft-web v1.75.0, lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3.
+
+### Features
+
+- The scope `community:read` for the desktop app only: three GET routes of the article discussions, no writing,
+  no feed (#806); the local mode forwards them (#807).
+- «App collegate» tells LexCraft on a computer from an AI application (lexcraft-web).
+
+### Performance
+
+- One timing line per forwarded source request (#804); a warm, kept-alive connection to the online server (#805).
+
 ## [1.74.0] - 2026-12-03
 
 The web on the server's session cookie, the desktop app's sources through LexCraft online with the lawyer's account
