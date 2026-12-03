@@ -10,21 +10,28 @@ export const USABLE_MARGIN_MS = 30_000;
 export const NEEDED_WINDOW_MS = 5_000;
 
 export type NeededReason = 'missing' | 'expired' | 'refused';
+/** The lawyer's own «Collega» in the page (contract §7.2): throttled on its own, at most one per this window. */
+export const USER_NEEDED_WINDOW_MS = 2_000;
 
-export type AccessLine = { kind: 'set'; token: string; expires: number } | { kind: 'clear' };
+/** The scope that lets the app read the community's glosse (G-659, glosse (b)). */
+export const COMMUNITY_READ_SCOPE = 'community:read';
+
+export type AccessLine = { kind: 'set'; token: string; expires: number; scopes: string[] } | { kind: 'clear' };
 
 /**
- * One stdin line after the launch line: `access=<token> expires=<unix seconds>` (the token base64url, at most 512
- * characters) or `access=` alone (signed out). Anything else is null.
+ * One stdin line after the launch line: `access=<token> expires=<unix seconds>`, optionally followed by
+ * ` scopes=<scope>[,<scope>…]` (contract §7.1; each scope `[a-z:]+`, at most 8; without it, `sources:read` only), or
+ * `access=` alone (signed out). The token is base64url, at most 512 characters. Anything else is null.
  */
 export function parseAccessLine(line: string): AccessLine | null {
   const text = line.trim();
   if (text === 'access=') return { kind: 'clear' };
-  const match = /^access=([A-Za-z0-9_-]{1,512}) expires=(\d{1,15})$/.exec(text);
+  const match = /^access=([A-Za-z0-9_-]{1,512}) expires=(\d{1,15})(?: scopes=([a-z:]{1,40}(?:,[a-z:]{1,40}){0,7}))?$/.exec(text);
   if (!match) return null;
   const expires = Number(match[2]);
   if (!Number.isSafeInteger(expires)) return null;
-  return { kind: 'set', token: match[1], expires };
+  const scopes = match[3] ? [...new Set(match[3].split(','))] : ['sources:read'];
+  return { kind: 'set', token: match[1], expires, scopes };
 }
 
 /**
@@ -70,6 +77,8 @@ export class AccessHolder {
   private token: string | null = null;
   private expiresAtMs = 0;
   private lastNeededAt = Number.NEGATIVE_INFINITY;
+  private lastUserNeededAt = Number.NEGATIVE_INFINITY;
+  private scopes: string[] = [];
   private readonly write: (line: string) => void;
   private readonly now: () => number;
   private readonly onSetListeners: Array<() => void> = [];
@@ -79,9 +88,10 @@ export class AccessHolder {
     this.now = now;
   }
 
-  set(token: string, expiresUnixSeconds: number): void {
+  set(token: string, expiresUnixSeconds: number, scopes: string[] = ['sources:read']): void {
     this.token = token;
     this.expiresAtMs = expiresUnixSeconds * 1000;
+    this.scopes = [...scopes];
     for (const listener of this.onSetListeners) {
       try {
         listener();
@@ -99,6 +109,20 @@ export class AccessHolder {
   clear(): void {
     this.token = null;
     this.expiresAtMs = 0;
+    this.scopes = [];
+  }
+
+  /** Whether the held token, usable, may read the glosse (contract §7.3: what `GET /api/local/online` says). */
+  readsGlosse(): boolean {
+    return this.current().ok && this.scopes.includes(COMMUNITY_READ_SCOPE);
+  }
+
+  /** The lawyer pressed «Collega» (contract §7.2): the shell starts the sign-in at once. At most one per 2 s. */
+  signInAsked(): void {
+    const at = this.now();
+    if (at - this.lastUserNeededAt < USER_NEEDED_WINDOW_MS) return;
+    this.lastUserNeededAt = at;
+    this.write('LEXCRAFT_ACCESS_NEEDED reason=user\n');
   }
 
   /** The token to send, or why there is none. A token past its usable time is kept until the shell replaces it. */
@@ -124,7 +148,7 @@ export class AccessHolder {
     const parsed = parseAccessLine(line);
     if (!parsed) return false;
     if (parsed.kind === 'clear') this.clear();
-    else this.set(parsed.token, parsed.expires);
+    else this.set(parsed.token, parsed.expires, parsed.scopes);
     return true;
   }
 }
