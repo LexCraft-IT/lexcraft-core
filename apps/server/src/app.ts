@@ -48,6 +48,7 @@ import { createOAuthRouter } from './routes/oauth';
 import oauthAccountRoutes from './routes/oauthAccount';
 import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
+import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
 import { webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
@@ -111,6 +112,10 @@ app.get('/api/features', features);
 // table of routes, scopes and daily quota, before the general limiter so that
 // it is counted per user rather than per address.
 app.use('/api', delegatedAuth);
+
+// The desktop app's token on the three glosse readings (G-659, glosse (b)), before the general limiter so that it counts
+// per user. GET only: a write with it stays what a made-up token is.
+app.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead());
 
 // Requests another site starts (CSRF): a write that carries the session cookie, or says it comes from the web,
 // must carry the web's header and a matching origin. After `delegatedAuth`, whose tokens it exempts.

@@ -21,7 +21,8 @@ async function issuePair(
   const refresh = randomSecret();
   const now = Date.now();
   // The desktop app's token (G-659) lives ten minutes: one taken from the computer's memory soon stops working.
-  const accessLifetime = scopes.access.includes(SOURCES_SCOPE) ? SOURCES_ACCESS_TOKEN_LIFETIME_MS : ACCESS_TOKEN_LIFETIME_MS;
+  // Read on the chain's scopes (the refresh token's), not the access token's: a narrowed desktop token is still one.
+  const accessLifetime = scopes.refresh.includes(SOURCES_SCOPE) ? SOURCES_ACCESS_TOKEN_LIFETIME_MS : ACCESS_TOKEN_LIFETIME_MS;
   const base = { grantId: grant.id, chainId, resource };
   await tx.oAuthToken.createMany({
     data: [
@@ -236,6 +237,10 @@ export async function exchangeRefresh(
   // Deletion is the grant's to decide, read live elsewhere: a client that asks for it again
   // on refresh (every scope it once asked) is not refused, it simply does not get it here.
   const asked = scopes?.filter((scope) => scope && !IGNORED_SCOPES.has(scope) && scope !== DELETE_SCOPE);
+  // A desktop chain keeps `sources:read` in every token: `community:read` never goes alone (G-659).
+  if (asked && asked.length > 0 && row.scopes.includes(SOURCES_SCOPE) && !asked.includes(SOURCES_SCOPE)) {
+    throw new InvalidScopeError('the desktop app keeps sources:read in every token');
+  }
   if (asked && asked.some((scope) => !row.scopes.includes(scope))) {
     throw new InvalidScopeError('scope exceeds what was granted');
   }
