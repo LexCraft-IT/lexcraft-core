@@ -256,7 +256,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   issues a 60-second code bound to client, redirect, challenge and resource.
   Codes and tokens are stored only as SHA-256. Access tokens last 8 hours,
   refresh tokens 30 days and rotate; a replayed code revokes its chain, a
-  replayed refresh token the whole grant. Introspection answers only the MCP
+  replayed refresh token the whole grant, except a retry within 30 s (`GRACE_MS` in `oauth/tokens.ts`, the Security
+  BCP's grace): the immediately previous refresh token, same client, grant and resource and no other scope, gets the
+  same new pair again. The pair is held in this process's memory only (at most 1000, each for 30 s); a restart or a
+  second instance remembers nothing and revokes, the safe side. Revoking (RFC 7009) a desktop app's refresh token
+  revokes its whole grant, so signing out of the app removes the device from «App collegate»; an MCP client's still
+  takes its chain only. Introspection answers only the MCP
   server's credential (`mcp-omnilex`, HTTP Basic, `OAUTH_MCP_CLIENT_SECRET`).
   `GET`/`DELETE /api/oauth/grants` list and revoke the user's connected
   applications. `GET /api/oauth/connection` gives the «Collega un'app AI» page the MCP

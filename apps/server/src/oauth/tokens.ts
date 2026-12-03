@@ -79,6 +79,53 @@ export async function challengeForCode(client: OAuthClientInformationFull, code:
 const REPLAY = Symbol('replay');
 
 /**
+ * The grace for a retried refresh (OAuth 2.0 Security BCP, refresh token rotation). A client whose refresh timed out
+ * after the server had already rotated the token presents the old one again: without grace that is a replay and the
+ * whole grant goes, and the lawyer must sign in again. Within GRACE_MS of a rotation, the immediately previous refresh
+ * token, presented by the same client for the same grant and resource and asking for no other scope, gets the same new
+ * pair again (idempotent), never another one. Anything else, or later, is still a replay that revokes the grant.
+ *
+ * The pair is kept in this process's memory only, never in the database or Redis (tokens are stored only as hashes):
+ * a restarted server, or a second instance that did not do the rotation, finds nothing and falls back to revoking the
+ * grant, the safe side. At most GRACE_MAX_ENTRIES are kept, the oldest dropped first, so a flood cannot grow it; each
+ * entry goes at GRACE_MS.
+ */
+export const GRACE_MS = 30 * 1000;
+export const GRACE_MAX_ENTRIES = 1000;
+
+interface RecentRotation {
+  clientId: string;
+  grantId: string;
+  resource: string;
+  accessScopes: string[];
+  tokens: OAuthTokens;
+  expiresAt: number;
+}
+
+const recentRotations = new Map<string, RecentRotation>();
+
+function rememberRotation(oldRefreshHash: string, rotation: RecentRotation): void {
+  recentRotations.delete(oldRefreshHash);
+  while (recentRotations.size >= GRACE_MAX_ENTRIES) {
+    const oldest = recentRotations.keys().next().value;
+    if (oldest === undefined) break;
+    recentRotations.delete(oldest);
+  }
+  recentRotations.set(oldRefreshHash, rotation);
+  setTimeout(() => {
+    if (recentRotations.get(oldRefreshHash) === rotation) recentRotations.delete(oldRefreshHash);
+  }, GRACE_MS).unref();
+}
+
+/** Tests: forget every remembered rotation (as a restarted server would), and count them. */
+export function forgetRecentRotations(): void {
+  recentRotations.clear();
+}
+export const recentRotationCount = (): number => recentRotations.size;
+/** Tests: remember a rotation under a hash, to fill the map. */
+export const rememberRotationForTest = rememberRotation;
+
+/**
  * Code → tokens, after the SDK verified PKCE. The request is checked first;
  * then the code is consumed by a conditional update and the tokens written in
  * the same transaction. A second presentation racing the first waits on the
@@ -143,6 +190,22 @@ export async function exchangeRefresh(
     throw new InvalidGrantError('Invalid refresh token');
   }
   if (row.rotatedAt) {
+    // A retry within the grace gets the same pair again (see GRACE_MS); anything else is a replay.
+    const recent = recentRotations.get(row.tokenHash);
+    const askedAgain = scopes?.filter((scope) => scope && !IGNORED_SCOPES.has(scope) && scope !== DELETE_SCOPE);
+    const sameAsk = !askedAgain || askedAgain.length === 0 || sameSet(askedAgain, recent?.accessScopes ?? []);
+    if (
+      recent &&
+      recent.expiresAt > Date.now() &&
+      recent.clientId === client.client_id &&
+      recent.grantId === row.grantId &&
+      !row.grant.revokedAt &&
+      (!resource || resource.href === recent.resource) &&
+      sameAsk
+    ) {
+      return recent.tokens;
+    }
+    recentRotations.delete(row.tokenHash);
     await revokeGrant(row.grantId);
     throw new InvalidGrantError('Invalid refresh token');
   }
@@ -171,6 +234,14 @@ export async function exchangeRefresh(
     await revokeGrant(row.grantId);
     throw new InvalidGrantError('Invalid refresh token');
   }
+  rememberRotation(row.tokenHash, {
+    clientId: client.client_id,
+    grantId: row.grantId,
+    resource: row.resource,
+    accessScopes,
+    tokens: result,
+    expiresAt: Date.now() + GRACE_MS,
+  });
   return result;
 }
 
@@ -212,9 +283,19 @@ export async function findActiveAccessToken(accessToken: string): Promise<Active
 export async function revokeClientToken(client: OAuthClientInformationFull, token: string): Promise<void> {
   const row = await prisma.oAuthToken.findUnique({ where: { tokenHash: sha256(token) }, include: { grant: true } });
   if (!row || row.grant.clientId !== client.client_id) return;
-  if (row.kind === 'REFRESH') {
+  if (row.kind === 'REFRESH' && row.scopes.includes(SOURCES_SCOPE)) {
+    // The desktop app's «Esci da LexCraft online» (G-659): signing out removes the device's connection, so it leaves
+    // «App collegate» as well. An MCP client's revoked refresh token keeps taking its chain only.
+    await revokeGrant(row.grantId);
+  } else if (row.kind === 'REFRESH') {
     await revokeChain(row.chainId);
   } else {
     await prisma.oAuthToken.updateMany({ where: { id: row.id, revokedAt: null }, data: { revokedAt: new Date() } });
   }
 }
+
+const sameSet = (a: string[], b: string[]): boolean => {
+  const left = new Set(a);
+  const right = new Set(b);
+  return left.size === right.size && [...left].every((item) => right.has(item));
+};

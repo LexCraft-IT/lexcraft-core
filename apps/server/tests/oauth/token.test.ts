@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from '../helpers';
 import { sha256 } from '../../src/oauth/hash';
+import { forgetRecentRotations } from '../../src/oauth/tokens';
 import {
   MCP_CLIENT_SECRET,
   RESOURCE,
@@ -113,9 +114,11 @@ describe('POST /oauth/token — refresh', () => {
     expect((await introspect(response.body.access_token)).body.active).toBe(true);
   });
 
-  it('revokes the whole grant when a rotated refresh token comes back', async () => {
+  it('revokes the whole grant when a rotated refresh token comes back after the grace', async () => {
     const tokens = await connectedTokens(alice);
     const rotated = await refresh(tokens.clientId, tokens.refresh);
+    // Past the retry's grace (tokens.ts, GRACE_MS): as a restarted server would, with nothing remembered.
+    forgetRecentRotations();
     const replay = await refresh(tokens.clientId, tokens.refresh);
     expect(replay.status).toBe(400);
     expect(replay.body.error).toBe('invalid_grant');

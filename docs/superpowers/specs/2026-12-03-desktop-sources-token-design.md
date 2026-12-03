@@ -42,7 +42,13 @@ account is the user's consent, which names the device, plus a redirect that can 
 
 - **Lifetimes.** A desktop access token lives ten minutes. Its refresh token lives 30 days and rotates at every use, as
   every refresh token does.
-- **Replay.** A replayed refresh token revokes the whole grant (`exchangeRefresh`, unchanged). Codes stay single use,
+- **Replay.** A replayed refresh token revokes the whole grant (`exchangeRefresh`), except a retry within 30 s: the
+  immediately previous refresh token, same client, grant and resource and no other scope, gets the same new pair
+  again (the Security BCP's grace; a refresh that timed out after the server rotated would otherwise sign the lawyer
+  out). The pair is held in the server's memory only, at most 1000 for 30 s each; a restart or a second instance falls
+  back to revoking.
+- **Signing out.** Revoking the desktop app's refresh token (RFC 7009, «Esci da LexCraft online») revokes the whole
+  grant: the device leaves «App collegate». Codes stay single use,
   last 60 seconds, and are bound to client, redirect, PKCE S256 challenge and resource.
 
 ### One place the token is accepted
