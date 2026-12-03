@@ -1,0 +1,103 @@
+/**
+ * The access the desktop app's shell gives the local server for the sources (G-659): a short-lived token, held in
+ * memory only, and the one line the server writes when it needs another. The contract is in `src/local/main.ts`'s
+ * header; the forwarding that uses it is `src/local/sources.ts`.
+ */
+
+/** A token is usable until this long before it expires: a request that starts now must find it valid upstream. */
+export const USABLE_MARGIN_MS = 30_000;
+/** At most one `LEXCRAFT_ACCESS_NEEDED` line in this window; the later ones are dropped. */
+export const NEEDED_WINDOW_MS = 5_000;
+
+export type NeededReason = 'missing' | 'expired' | 'refused';
+
+export type AccessLine = { kind: 'set'; token: string; expires: number } | { kind: 'clear' };
+
+/**
+ * One stdin line after the launch line: `access=<token> expires=<unix seconds>` (the token base64url, at most 512
+ * characters) or `access=` alone (signed out). Anything else is null.
+ */
+export function parseAccessLine(line: string): AccessLine | null {
+  const text = line.trim();
+  if (text === 'access=') return { kind: 'clear' };
+  const match = /^access=([A-Za-z0-9_-]{1,512}) expires=(\d{1,15})$/.exec(text);
+  if (!match) return null;
+  const expires = Number(match[2]);
+  if (!Number.isSafeInteger(expires)) return null;
+  return { kind: 'set', token: match[1], expires };
+}
+
+/**
+ * The online origin the shell names in LEXCRAFT_ONLINE_ORIGIN: https, a host and nothing else. Returns the origin, or
+ * null (the server then answers as it did before G-659). Never a default, never another variable.
+ */
+export function parseOnlineOrigin(value: string | undefined): string | null {
+  if (!value) return null;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') return null;
+  return url.origin;
+}
+
+export type Access = { ok: true; token: string } | { ok: false; reason: 'missing' | 'expired' };
+
+export interface AccessHolderOptions {
+  /** Writes a line to the shell (stdout, newline included). */
+  write: (line: string) => void;
+  now?: () => number;
+}
+
+/** The token, its time and the throttled request for another. Nothing here is ever logged or written to a file. */
+export class AccessHolder {
+  private token: string | null = null;
+  private expiresAtMs = 0;
+  private lastNeededAt = Number.NEGATIVE_INFINITY;
+  private readonly write: (line: string) => void;
+  private readonly now: () => number;
+
+  constructor({ write, now = Date.now }: AccessHolderOptions) {
+    this.write = write;
+    this.now = now;
+  }
+
+  set(token: string, expiresUnixSeconds: number): void {
+    this.token = token;
+    this.expiresAtMs = expiresUnixSeconds * 1000;
+  }
+
+  clear(): void {
+    this.token = null;
+    this.expiresAtMs = 0;
+  }
+
+  /** The token to send, or why there is none. A token past its usable time is kept until the shell replaces it. */
+  current(): Access {
+    if (this.token === null) return { ok: false, reason: 'missing' };
+    if (this.now() >= this.expiresAtMs - USABLE_MARGIN_MS) return { ok: false, reason: 'expired' };
+    return { ok: true, token: this.token };
+  }
+
+  /** Tells the shell a token is needed, at most once per window whatever the reason. */
+  needed(reason: NeededReason): void {
+    const at = this.now();
+    if (at - this.lastNeededAt < NEEDED_WINDOW_MS) return;
+    this.lastNeededAt = at;
+    this.write(`LEXCRAFT_ACCESS_NEEDED reason=${reason}\n`);
+  }
+
+  /**
+   * Applies one stdin line. Returns false for a line that is not an access line; the caller warns, with nothing of the
+   * line in the message (it may hold a token).
+   */
+  apply(line: string): boolean {
+    const parsed = parseAccessLine(line);
+    if (!parsed) return false;
+    if (parsed.kind === 'clear') this.clear();
+    else this.set(parsed.token, parsed.expires);
+    return true;
+  }
+}
