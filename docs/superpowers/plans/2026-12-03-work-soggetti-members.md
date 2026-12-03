@@ -4,61 +4,105 @@ Spec: `docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`. Decis
 every change is in `apps/server/prisma/local/`, `apps/server/src/work/` and the local tests. The online schema
 (`prisma/schema.prisma`) is not touched; if a task seems to need it, stop and ask.
 
-Rules for every task: test first; the local suite (`npm --prefix apps/server run test:local`, or the file under test)
-green before each commit; never a Prisma command that resets a database; no real names in fixtures (invented ones,
-«Mario Rossi», «Verdi S.r.l.»); an independent review after each pull request, and an attack review on PR 2 and
-PR 4 (the local/online boundary and the subjects).
+Rules for every task:
+- test first; the file under test, then the local suite (`npm --prefix apps/server run test:local`), green before each
+  commit;
+- never a Prisma command that resets a database;
+- no real names in fixtures: invented ones only, «Mario Rossi», «Verdi S.r.l.»;
+- an independent review after each pull request, and an attack review on PR 2 and PR 4 (the local/online boundary and
+  the subjects);
+- PR 2–4 reach the app in one release (spec §9): a step is switched on only in the pull request that stops writing its
+  text columns.
 
 ## PR 1: the contract (this plan and the spec)
 
 Draft into develop, for the web to start on `fakeWorkApi`. No code.
 
-## PR 2: schema, migration, the step of names
+## PR 2: schema, migration, the steps' code (not switched on)
 
-1. **Fragment.** Add to `prisma/local/work.prisma`: `WorkSubject`, `WorkParty`, `WorkOrganisation`, `WorkMember`,
-   `WorkGroup`, `WorkGroupMember`, `WorkUpgrade`; the columns `responsibleMemberId`, `collaboratorMemberId`,
-   `visibility`, `groupId`, `mirrorId` on practices; `responsibleMemberId` on events; `authorMemberId` on the diary and
-   the change log; `validatedByMemberId` on rules; the `local-field` `Task.workAssigneeMemberId` with its relation.
-   Every scalar field with its class and mirror rule (spec §2, §3).
-   - Test: `workClasses.test.ts` passes; a new case holds `WorkSubject` and `WorkParty.subjectId` to `never`.
-2. **CHECKs** in `prisma/local/checks.sql`: kinds, roles, sides, member roles and states, visibility (`group` needs
-   `groupId`), the partial unique index on `taxCode`.
-3. **Derivation and migration.** `npm run local:schema`, then `npm run local:migration`; read the SQL by hand.
-   - Tests: `workOnline.test.ts` (no new table or `tasks.work_assignee_member_id` online; all of them locally);
-     the derivation's drift check; `checks.test.ts`.
-4. **The step** `src/work/upgrade/namesToMembers.ts`, run by `ensureWorkReady` (`src/work/registers.ts`)
-   beside the catalogue seed, in the request's transaction, recorded in `work_upgrades`.
-   - Tests, one per case of spec §4: one written name is the user; several, one equal to the username; several, none
-     equal (`selfUnclaimed`); company forms to `organisation`; equal names across practices to one subject; judge to a
-     proceeding's party; PEC on the lawyer's subject; idempotent twice and after a failure mid-way (the transaction
-     rolls back); log rows with source `import`; no name in the logs (the logger spied).
-5. **Codes.** A test: a practice trashed and purged leaves its code taken.
+1. **Fragment.** Add to `prisma/local/work.prisma`:
+   - **New models:** `WorkSubject`, `WorkSubjectAlias`, `WorkParty`, `WorkOrganisation`, `WorkMember`, `WorkGroup`,
+     `WorkGroupMember` and `WorkUpgrade`. Each has `id`, `version` and the dates.
+   - **New columns:** on practices, `responsibleMemberId`, `collaboratorMemberId`, `visibility`, `groupId` and
+     `mirrorId`; on events, `responsibleMemberId`; on the diary and the change log, `authorMemberId`; on rules,
+     `validatedByMemberId`.
+   - **Header directives:** the `local-field` `Task.workAssigneeMemberId` with its relation, and the `back-relation`
+     `User.workMember WorkMember?`.
+   - **Relations:** named relations (`WorkPracticeResponsible`, `WorkPracticeCollaborator`, …); `SetNull` on member
+     references; `NoAction` on `WorkSubject.mergedIntoId`.
+   - Every scalar field with the class and mirror rule of spec §2–§4. Ids of subjects and members, and every reference
+     to them, are `personal; never`.
+   - Tests:
+     - `workClasses.test.ts` with its model list and `Task`'s local fields extended. The pull request says these lists
+       grow on purpose.
+     - A new case holds the subject's fields and every `*MemberId` and `subjectId` to `personal; never`.
+2. **CHECKs** in `prisma/local/checks.sql`: kinds, roles, sides, member roles and states, visibility (`group` exactly
+   when `groupId` is set), the tax code's and VAT number's shapes. No uniqueness here: `checks.sql` takes CHECKs only,
+   and a party's uniqueness is the service's (spec §2.3).
+3. **Derivation and migration.** Run `npm run local:schema`, then `npm run local:migration`, and read the SQL by hand.
+   - `workOnline.test.ts`: no new table online, and no `tasks.work_assignee_member_id`; all of them locally. Its list of
+     directives grows.
+   - The derivation's drift check, and `checks.test.ts`.
+4. **The steps** go in `src/work/upgrade/`: `membersFromNames.ts` and `subjectsFromNames.ts`, with a `runUpgrades(tx,
+   userId, enabled)` that `ensureWorkReady` will call. They are not called yet.
+   - Tests, one per case of spec §4 and §8 «Steps»:
+     - the catalogue's mark left out;
+     - one name; several names, with and without the username among them;
+     - company forms; equal names across practices; the judge; the PEC;
+     - idempotent, and rolled back on a failure;
+     - log rows with source `import`;
+     - no name in the logs (the logger spied).
 
-## PR 3: members, groups, organisation, assignee, author
+## PR 3: members, groups, organisation, assignee and author
 
-1. `src/work/service/members.ts` and routes `/org`, `/members`, `/members/:id/claim`, `/groups` (spec §6).
-   - Tests: the self member cannot be trashed or left; `member_in_use`; claim moves the account and is refused when
-     already claimed; groups written as a set.
-2. Practices and events take and answer `responsible`/`collaborator` as `MemberRef`, `visibility`, `group`; the views
-   take `scope` and `/views/person/:memberId`; `/lists/persons` answers 404.
-3. `logChanges` writes `authorMemberId` (the session's member, read once per request in `inWork`).
-4. Diary and rule validation by member.
-5. Task proposals carry the member; `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`;
-   `POST /tasks/:id/assignee`.
-   - Tests: the user's id in `assigneeId` for the self member, null for another; a task of another user is 404.
-6. `src/work/contract.ts`: the types of spec §7, and a test that the serializers satisfy them.
+1. `logChanges` takes the author member and the source. The change log's `code` is empty for rows without a code.
+2. `src/work/service/members.ts`, and the routes `/org`, `/members`, `/members/:id/claim` and `/groups`, with a uuid
+   guard on `:id` and `:memberId`.
+   - Tests:
+     - the self member cannot be trashed or set to `left`;
+     - `member_in_use`;
+     - a claim gives the account and `owner` and merges the placeholder; a second claim is refused;
+     - groups are written as a set.
+3. Practices and events take `responsibleMemberId`, `collaboratorMemberId`, `visibility` and `groupId`, and answer
+   `MemberRef`.
+   - They stop writing the text columns.
+   - The views take `scope` and `/views/person/:memberId`.
+   - `/lists/persons` answers 404.
+4. Diary and rule validation by member. The text column is kept for imports.
+5. Task proposals carry the member. `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`, and
+   `POST /tasks/:id/assignee` is added.
+   - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
+6. **Switch on `members_from_names`** in `ensureWorkReady`.
+7. `src/work/contract.ts`: the B5 types of spec §7, and a test that the serializers satisfy them.
 
 ## PR 4: subjects and parties
 
-1. `src/work/service/subjects.ts`: list (cursor), create, read with roles and conflicts, patch, trash (`subject_in_use`),
-   restore.
-2. Parties: list with conflicts, create (role's default side; `party_exists`), patch, trash, order.
-3. Duplicates (titles set aside, tax code) and merge (spec §2.5).
-4. The serializers drop the practice's written client fields and the proceeding's judge; practice rows carry
-   `parties.client`/`counterparty` display names.
-5. Tests: the online 404s; the canary (spec §8); merge; conflicts by subject and by tax code; tax code shape.
+1. `src/work/service/subjects.ts`:
+   - list, with `searchName`, the aliases and a cursor;
+   - create, with `searchName` computed;
+   - read, with roles and conflicts;
+   - patch; trash (`subject_in_use`); restore.
+2. Parties:
+   - list with conflicts;
+   - create, with the role's default side; `party_exists` checked in the transaction;
+   - patch, trash, order.
+
+   They also follow the practice and the proceeding into the trash and back (`trashPractice`, `restorePractice` and
+   their proceeding twins).
+3. Duplicates, with `/subjects/duplicates` registered before `/subjects/:id`, and merge with aliases (spec §2.5).
+4. The serializers drop the practice's client fields and the proceeding's judge, and write bodies refuse them. Practice
+   rows carry `parties.client` and `parties.counterparty`.
+5. **Switch on `subjects_from_names`.**
+6. Tests:
+   - the online 404s;
+   - the canary of spec §8;
+   - merge;
+   - conflicts, by subject and by tax code;
+   - the tax code's shape, including a sole trader's 16 characters;
+   - parties and the trash.
+7. `contract.ts`: the B1 types.
 
 ## Close
 
-tsk T139 to `review` at each pull request; Alfred merges at green CI. Each pull request names the classification table
-of its new fields for the owner.
+tsk T139 goes to `review` at each pull request, and Alfred merges at green CI. Each pull request carries the
+classification table of its new fields, for the owner.

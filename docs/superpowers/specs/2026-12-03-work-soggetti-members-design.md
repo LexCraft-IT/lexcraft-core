@@ -1,85 +1,117 @@
 # Work: subjects and the firm's members (B1 + B5), in the desktop app only
 
-Status: contract, 3 December 2026. Tables, routes and response shapes first, so that the web can build its screens on
-fake data with the same shapes (`fakeWorkApi`) while the core builds them. Local mode only. It extends
+Status: contract, 3 December 2026. Tables, routes and response shapes come first, so that the web can build its
+screens on fake data with the same shapes (`fakeWorkApi`) while the core builds them. Local mode only. It extends
 `2026-11-28-work-three-levels-design.md` (the «Work spec» below) and changes nothing online.
 
 The decisions it rests on:
 
 - **G-663**: the order of the gestionale's backend blocks is B1 Soggetti + B5 multi-user data model, then B3 time and
   fees, then B2 documents, then B4 templates. This design covers B1 and B5 only.
-- **G-664**: in the desktop app the Work section is the home page; dossiers stay as the research tool, linkable to a
+- **G-664**: in the desktop app the Work section is the home page. Dossiers stay as the research tool, linkable to a
   practice. Nothing here replaces a dossier.
 - **G-666**: B5 turns the «persona» of the views into a member of the firm at once. The names already written become
-  members through an automatic migration; while one person works alone, that member is the user.
-- **G-667**: before the first internal version, B5 is data only: the organisation, members and roles, `assigneeId`
-  written on tasks, a responsible member on events, the author on `WorkChange`, visibility per practice as data. No
-  team screens, no enforced permissions (G-570).
+  members through an automatic migration. While one person works alone, that member is the user.
+- **G-667**: before the first internal version, B5 is data only:
+  - the organisation, members and roles;
+  - `assigneeId` written on tasks;
+  - a responsible member on events;
+  - the author on `WorkChange`;
+  - visibility per practice, as data.
+
+  No team screens and no enforced permissions (G-570).
 - **G-621, G-644**: client data never reach LexCraft's servers. Subjects are client data by definition.
-- **G-638, G-639, G-641**: every field carries a data class and a mirror rule; the codes P-001, P-001-A, E-0001 are
+- **G-638, G-639, G-641**: every field carries a data class and a mirror rule. The codes P-001, P-001-A and E-0001 are
   shown in the web mirror.
 - The owner's idea of 3 December, verbatim: «Se creiamo un sistma di codici (es. P-001 per la pratica e P-001-A per il
   procedimento ed E-001 per l'eventi) poi nel web possiamo usare quelli». §5 settles it.
-- The v4.1 prototype (Rubrica, a practice's «Soggetti» tab, «Studio», «Tutto lo studio / I miei») is the screens'
-  reference; the fields below are the ones it shows.
+- The v4.1 prototype is the screens' reference: Rubrica, a practice's «Soggetti» tab, «Studio», and «Tutto lo studio /
+  I miei». The fields below are the ones it shows.
 
 ## Risks first
 
-- **Subjects are the most sensitive table of the app.** Names, tax codes, addresses, PECs of clients, counterparties
-  and judges. Every table here is in the local fragment (`prisma/local/work.prisma`), the online schema names none of
-  them, and the online server has no route for them: `/api/work` is mounted only by `src/local/`. A test proves both
-  (§7).
-- **Every subject field is `never`.** No subject, no subject id and no party row ever enters the mirror. The mirror
-  shows roles («Cliente», «Controparte A»), never who.
-- **The migration of written names is guessed, not certain.** «Rossi» and «Avv. Mario Rossi» are not joined by the
-  migration: it joins only names equal after trimming and case. The lawyer merges the rest by hand (§3.4, §2.5); no
-  merge happens without him.
-- **Permissions are data, not enforcement.** A practice marked «Solo le mie» is still visible to everyone who opens
-  the app on that computer. The page must not promise otherwise until enforcement comes (G-570).
+- **Subjects are the most sensitive table of the app.** They hold the names, tax codes, addresses and PECs of clients,
+  counterparties and judges.
+  - Every table here is in the local fragment (`prisma/local/work.prisma`), and the online schema names none of them.
+  - `/api/work` is mounted by `src/app.ts` only under `LOCAL_MODE`, through `src/local/work.ts`. Online it answers 404.
+  - Tests prove both (§8).
+- **Every field of a subject, and every reference to a subject or a member, is `personal; never`.** No subject, member
+  or party id ever enters the mirror. The mirror shows a role and a side («Cliente», «Controparte A»), never who.
+- **The pseudonymiser's list of names grows.** Work spec §11.2 replaces a practice's names from the exact list of its
+  `never` fields. After this design that list is built from:
+  - the subjects of its parties: name, PEC, tax code and address;
+  - the aliases those subjects kept from merges (§2.5);
+  - every member's name and short name. A member's name reaches free text, for example «Regola X validata da …» in the
+    diary.
+
+  A subject merged away keeps its name as an alias. Without that, a text that still says «Rossi» would pass in clear.
+- **The migration of written names is a guess, not a certainty.** It joins only names that are equal after trimming and
+  ignoring case, so «Rossi» and «Avv. Mario Rossi» stay two. The lawyer merges the rest by hand (§2.5). No merge happens
+  without him.
+- **Permissions are data, not enforcement.** A practice marked «Solo le mie» is still visible to everyone who opens the
+  app on that computer. The page must not promise otherwise until enforcement comes (G-570).
+- **What else could carry these data out of the computer.**
+  - Three routes are forwarded online in local mode with their body: `/export_pdf`, `/extract_citations` and
+    `/parse_query` (`src/local/sources.ts`). The web must never put text taken from a Work answer in them.
+  - The routes of this design are not in the local MCP server's delegated routes.
+  - The lawyer's switch «Claude può leggere lo scadenzario» (Work spec §7.3) does not open subjects or parties. A later
+    switch of their own may, if the owner decides it.
 
 ## 1. What changes, in one table
 
 | Today (Work stage 1) | After this design |
 | --- | --- |
-| `WorkPractice.client`, `.counterparty`, `.counterpartyLawyer`, `.counterpartyLawyerPec`: written text | a **party** of the practice: a subject with a role (§2.3) |
-| `WorkProceeding.judge`: written text | a party of the proceeding with role `judge` |
-| `WorkPractice.responsible`, `.collaborator`, `WorkEvent.responsible`: names of the «persons» list | `responsibleMemberId`, `collaboratorMemberId`: a **member** (§3) |
-| `WorkDiaryEntry.author`, `WorkRule.validatedBy`: written names | `authorMemberId`, `validatedByMemberId` |
-| `WorkChange.author`: always null | `authorMemberId`: the member of the session's user, on every write |
-| `Task.assigneeId`: never written | written for the member who has an account (today: the user); `Task.workAssigneeMemberId` (local only) for any member (§3.3) |
-| the «persons» list (`WorkListItem`, list `persons`) | gone: the members are the list; `GET`/`PUT /lists/persons` answer 404 |
+| `WorkPractice.client`, `.counterparty`, `.counterpartyLawyer`, `.counterpartyLawyerPec`: free text | a **party** of the practice: a subject with a role (§2.3) |
+| `WorkProceeding.judge`: free text | a party of the proceeding, with role `judge` |
+| `WorkPractice.responsible`, `.collaborator`, `WorkEvent.responsible`: free text, which the «persons» list only suggests | `responsibleMemberId`, `collaboratorMemberId`: a **member** (§3) |
+| `WorkDiaryEntry.author`: free text | `authorMemberId` for what the app writes. The text stays for an author that comes as a written name: the workbook or an import |
+| `WorkRule.validatedBy`: free text | `validatedByMemberId` for the firm's validations. The text stays: the catalogue's rules carry «LexCraft (G-633)» there, which is not a member |
+| `WorkChange.author`: always null | `authorMemberId`: the session's member, on every write the app makes. The text stays for the workbook, imports and the MCP |
+| `Task.assigneeId`: never written | written for a member who has an account (today, the user), plus `Task.workAssigneeMemberId` (local only) for any member (§3.3) |
+| the «persons» list (`WorkListItem`, list `persons`) | gone: the members are the list. `GET` and `PUT /lists/persons` answer 404 |
 | no visibility | `WorkPractice.visibility` and `groupId`, stored and served, not enforced (§3.5) |
 
-The old text columns stay in the tables for one release, read only by the migration step (§4) and never written or
-served again; a later local migration drops them.
+Some text columns are no longer written once their pull request lands (§9), and are never served again:
+- the practice's client, counterparty, counterparty's lawyer and PEC;
+- the proceeding's judge;
+- the practice's and the event's responsible, and the practice's collaborator.
+
+They stay in the tables for one release, so a later local migration can drop them after every installation has run
+its step (§4). `WorkDiaryEntry.author`, `WorkRule.validatedBy` and `WorkChange.author` stay for good.
 
 ## 2. B1: subjects
 
 ### 2.1 `WorkSubject`: the firm's address book («Rubrica»)
 
-One table for the firm, whatever the register (like rules and lists): a subject is the same person in every branch.
+One table for the firm, whatever the register, like rules and lists: a subject is the same person in every branch.
+**Every field is `personal; never`**, the id and the kind included, except `version`, which is `non-personal; yes`.
 
-| Field | Type | Class; mirror | Notes |
-| --- | --- | --- | --- |
-| `id` | uuid | non-personal; never | the route's key; never leaves the computer |
-| `kind` | `person` \| `organisation` | non-personal; never | «Persona», «Società o ente» |
-| `name` | text, required | personal; never | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri» |
-| `taxCode` | text? | personal; never | codice fiscale; checked for shape (16 characters for a person, 11 digits for an organisation), never for existence |
-| `vatNumber` | text? | personal; never | partita IVA, 11 digits |
-| `address` | text? | personal; never | one line |
-| `phone`, `email`, `pec` | text? | personal; never | |
-| `notes` | text? | personal; never | about a person: never pseudonymised out |
-| `mergedIntoId` | uuid? | non-personal; never | set when merged (§2.5) |
-| `version`, `createdAt`, `updatedAt`, `deletedAt` | | as the other Work tables | to the trash like every Work row |
+| Field | Type | Notes |
+| --- | --- | --- |
+| `id` | uuid | the route's key; never leaves the computer |
+| `kind` | `person` \| `organisation` | «Persona», «Società o ente» |
+| `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri» |
+| `searchName` | text | `name` in lower case, without accents and without the titles of §2.5. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII |
+| `taxCode` | text? | codice fiscale. Its shape is checked (16 letters and digits, or 11 digits) for either kind, because a sole trader's is the owner's 16 characters. Its existence is never checked |
+| `vatNumber` | text? | partita IVA, 11 digits |
+| `address` | text? | one line |
+| `phone`, `email`, `pec` | text? | |
+| `notes` | text? | about a person, so never pseudonymised out |
+| `mergedIntoId` | uuid? | set when merged (§2.5); a self-relation with `onDelete: NoAction`, like `WorkRegister.parent` |
+| `version`, `createdAt`, `updatedAt`, `deletedAt` | | as the other Work tables; it goes to the trash like every Work row |
 
-- **No code.** A subject has no code like P-001: it is addressed by its id, which is never mirrored, exported to the
-  web or shown. This is the owner's line: a subject never gets a code that goes online.
-- **Duplicates are allowed** and found, never refused: two clients can share a name.
-- Unique: `taxCode` among live, unmerged rows, when set (a partial unique index in `checks.sql`).
+- **No code.** A subject has no code like P-001. It is addressed by its id, which is never mirrored, exported to the web
+  or shown. This is the owner's line: a subject never gets a code that goes online.
+- **Nothing is unique.** Two subjects may share a name or a tax code. A shared tax code is a duplicate to look at, which
+  §2.5 finds; it is never refused.
+
+`WorkSubjectAlias` (`id`, `subjectId`, `name`, `searchName`, `version` and the dates, all `personal; never` except
+`version`) keeps the names of the subjects merged into this one. The pseudonymiser reads it (see «Risks first»), and so
+does the `q` filter.
 
 ### 2.2 Roles
 
-A fixed set in the first version, as the event states are (a CHECK), each with its default **side**:
+The roles are a fixed set in the first version, as the event states are (a CHECK). Each has a default **side**:
 
 | `role` | Label | Default `side` |
 | --- | --- | --- |
@@ -92,46 +124,57 @@ A fixed set in the first version, as the event states are (a CHECK), each with i
 | `third_party` | Terzo (chiamato, interveniente) | `neutral` |
 | `other` | Altro | `neutral` |
 
-`side` is stored, so the lawyer can mark a CTP as ours. Role and side are `non-personal; yes`: the mirror may say that a
-practice has a client and two counterparties, never who they are.
+- `side` is stored, so the lawyer can mark a CTP as ours.
+- Role and side are `non-personal; yes`. The mirror may say that a practice has a client and two counterparties, never
+  who they are.
 
-### 2.3 `WorkParty`: a subject in a practice or proceeding
+### 2.3 `WorkParty`: a subject in a practice or a proceeding
 
-Per register, like practices.
+Parties are per register, like practices.
 
 | Field | Type | Class; mirror |
 | --- | --- | --- |
-| `id` | uuid | non-personal; never |
+| `id` | uuid | personal; never |
 | `registerId`, `practiceId` | uuid | non-personal; yes |
-| `proceedingId` | uuid? | non-personal; yes. Empty: the party is of the whole practice; set: of that proceeding only (a judge, a CTU) |
-| `subjectId` | uuid | non-personal; never |
+| `proceedingId` | uuid? | non-personal; yes. Empty: the party belongs to the whole practice. Set: to that proceeding only (a judge, a CTU) |
+| `subjectId` | uuid | personal; never |
 | `role`, `side` | §2.2 | non-personal; yes |
 | `position` | int | non-personal; yes |
 | `label` | text? | pseudonymisable; pseudonymise. Free words for `other` («custode», «delegato alla vendita») |
-| `version`, `createdAt`, `updatedAt`, `deletedAt` | | as usual |
+| `version` | | non-personal; yes |
+| `createdAt`, `updatedAt`, `deletedAt` | | personal; confirm, as every Work row |
 
-Unique among live rows: (`practiceId`, `proceedingId`, `subjectId`, `role`).
+- **Uniqueness lives in the service.** A live party with the same practice, proceeding (null counts as equal), subject
+  and role is refused with 409 `party_exists`. The check runs inside the transaction, as `registers.ts` does for the main
+  register: Prisma has no partial unique index, and SQLite treats NULLs as distinct.
+- **Parties follow their practice and proceeding** into the trash and back, in `trashPractice`, `restorePractice` and
+  their proceeding twins, as events and the diary do today.
+- A subject is **in use** while a live party of a live practice names it.
 
 ### 2.4 The conflict check
 
-`GET /subjects/:id` and the practice's parties answer **`conflicts`**: the practices where the same subject (or a
-subject with the same tax code) stands on the other side, `ours` against `theirs`. It is the prototype's «Da
-controllare, compare anche dall'altra parte». It warns, never blocks: whether it is a conflict of interest is the
-lawyer's judgement (art. 24 of the Codice deontologico forense).
+`GET /subjects/:id` and the practice's parties answer **`conflicts`**. A conflict is a live practice where the same
+subject, or a subject with the same tax code, stands on the other side: `ours` against `theirs`. It is the prototype's
+«Da controllare, compare anche dall'altra parte».
+
+The check warns and never blocks. Whether it is a conflict of interest is the lawyer's judgement (art. 24 of the Codice
+deontologico forense).
 
 ### 2.5 Merging duplicates
 
-`POST /subjects/:id/merge` with `{ into, version, intoVersion }`:
+`POST /subjects/:id/merge` takes `{ into, version, intoVersion }`, in one transaction:
 
-- every party of `:id` moves to `into`, in one transaction; a party that would duplicate one of `into` is trashed;
-- `:id` gets `mergedIntoId = into` and goes to the trash; restoring it undoes nothing of the parties (the change log
-  holds what moved);
-- the empty fields of `into` take the values of `:id`; a field both have keeps `into`'s, and the answer lists the
-  values left aside, so the page can show them;
-- both versions are checked (409 on either); the log records each moved party with source `app`.
+- every live party of `:id` moves to `into`. A party that would duplicate one of `into` is trashed instead;
+- the empty fields of `into` take the values of `:id`. A field both have keeps `into`'s value, and the answer lists the
+  values left aside so the page can show them;
+- `:id`'s name, and its aliases, become aliases of `into`;
+- `:id` gets `mergedIntoId = into` and goes to the trash. Restoring it undoes nothing of the parties: the change log
+  holds what moved;
+- both versions are checked, and either one stale answers 409.
 
-`GET /subjects/duplicates` proposes pairs: same name after trimming, case and the titles «Avv.», «Dott.», «Dott.ssa»,
-«Ing.», «Sig.», «Sig.ra», «Prof.» are set aside; or the same tax code. A proposal is never applied by itself.
+`GET /subjects/duplicates` proposes pairs. A pair is two subjects with the same tax code, or the same `searchName`
+(lower case, no accents, with the titles «Avv.», «Dott.», «Dott.ssa», «Ing.», «Sig.», «Sig.ra» and «Prof.» set aside). A
+proposal is never applied by itself.
 
 ## 3. B5: organisation, members, groups, visibility
 
@@ -139,129 +182,182 @@ lawyer's judgement (art. 24 of the Codice deontologico forense).
 
 | Field | Type | Class; mirror |
 | --- | --- | --- |
-| `id` | uuid | non-personal; never |
-| `name` | text | personal; never («Studio Marchetti e Conti» names people) |
-| `version`, `createdAt`, `updatedAt` | | as usual |
+| `id` | uuid | personal; never |
+| `name` | text | personal; never: «Studio Marchetti e Conti» names people |
+| `version` | | non-personal; yes |
+| `createdAt`, `updatedAt` | | personal; confirm |
 
-Created by the migration step (§4), named after the local profile's username until the lawyer renames it. With the
-firm server (B6), the organisation is the unit that synchronises; today it is one row.
+- The members step (§4) creates it, named after the local profile's `username` until the lawyer renames it.
+- With the firm server (B6), the organisation will be the unit that synchronises. Today it is one row.
 
 ### 3.2 `WorkMember`
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `id` | uuid | non-personal; never | |
-| `organisationId` | uuid | non-personal; never | |
-| `userId` | uuid? | non-personal; never | the account, when the member has one on this computer. Unique. Today only the user's own member has it |
+| `id`, `organisationId` | uuid | personal; never | |
+| `userId` | uuid? | personal; never | The account, when the member has one on this computer. A foreign key to `User`, unique, `onDelete: SetNull`; it needs the header line `/// back-relation User.workMember WorkMember?` |
 | `name` | text | personal; never | «Avv. Elena Marchetti» |
 | `shortName` | text? | personal; never | «Marchetti», for the rows of the views |
-| `email` | text? | personal; never | for the invitation of B6; not used now |
+| `email` | text? | personal; never | for B6's invitation; unused now |
 | `role` | `owner` \| `associate` \| `collaborator` \| `trainee` \| `staff` | non-personal; yes | «Titolare», «Associato», «Collaboratore», «Praticante», «Segreteria» |
 | `state` | `active` \| `invited` \| `left` | non-personal; yes | a member who left stays, so the history keeps its author |
-| `position` | int | non-personal; yes | |
-| `version`, `createdAt`, `updatedAt`, `deletedAt` | | as usual | |
+| `position`, `version` | int | non-personal; yes | |
+| `createdAt`, `updatedAt`, `deletedAt` | | personal; confirm | |
 
-- **The user's member** (`userId` = the session's user) always exists, has role `owner` and cannot be trashed or set
-  to `left`.
-- A member is never deleted for good while a row names it; `left` hides it from the pickers.
+- **The self member.** The member whose `userId` is the session's user always exists once the step has run. It has role
+  `owner`, and it cannot be trashed or set to `left` (409 `self_member`).
+- **Never deleted while named.** A member is never deleted for good while a row names it. Trashing one that is named
+  answers 409 `member_in_use`; the way out is the state `left`, which hides it from the pickers.
+- **The foreign keys to a member** use `onDelete: SetNull`. Each relation is named, because a practice has two links to
+  members: `WorkPracticeResponsible` and `WorkPracticeCollaborator`.
 
 ### 3.3 Who answers for what
 
-- **Practice:** `responsibleMemberId`, `collaboratorMemberId` (both nullable).
-- **Event:** `responsibleMemberId`; when empty, the practice's responsible answers for it (as today with names).
-- **Task generated by an event:** the event's responsible is the proposal's assignee (Work spec §2.8). On creation,
-  and through `POST /api/work/tasks/:id/assignee`:
-  - `Task.workAssigneeMemberId` (a `local-field`, like `workEventId`) holds the member;
-  - `Task.assigneeId`, the online column that is never written today, holds the member's `userId` when the member has
-    one, null otherwise. Online nothing changes: the column exists there already and stays null.
-- **Diary:** `authorMemberId`; a new entry is written by the session's member unless another is named.
-- **Rule validation:** `validatedByMemberId`; the text «Regola X validata da …» in the diary uses the member's name.
-- **Change log:** `authorMemberId`, the session's member on every write the app makes. `WorkChange.author` (text) is
-  kept for writes from the workbook, an import or the MCP, where the author is a written name.
+Every column below is `personal; never`.
+
+- **Practice:** `responsibleMemberId` and `collaboratorMemberId`, both nullable.
+- **Event:** `responsibleMemberId`. When it is empty, the practice's responsible answers for the event, as with names
+  today.
+- **Task generated by an event.** The event's responsible is the proposal's assignee (Work spec §2.8). When the task is
+  created, and later through `POST /api/work/tasks/:id/assignee`:
+  - `Task.workAssigneeMemberId`, a `local-field` like `workEventId`, holds the member;
+  - `Task.assigneeId`, the online column that is never written today, holds the member's `userId` when it has one, and
+    null otherwise. Online nothing changes: the column already exists there and stays null.
+- **Diary:** `authorMemberId`. A new entry is written by the session's member unless another member is named.
+- **Rule validation:** `validatedByMemberId`, and the diary's line «Regola X validata da …» uses the member's name.
+- **Change log:** `authorMemberId` is the session's member on every write the app makes. `logChanges` takes the author
+  and the source as parameters, instead of the fixed `null` and `app` of today.
+  - The members step and later imports log with source `import`.
+  - A row without a code (a subject, a member, a group, the organisation) logs an empty `code`, never its id or its
+    name. A party logs its practice's code.
 
 ### 3.4 Groups
 
-`WorkGroup` (`id`, `organisationId`, `name`, `version`, the trash mark) and `WorkGroupMember` (`groupId`,
-`memberId`): the prototype's «Gruppi» column and its «Gruppo Contenzioso» visibility. A group's name («Contenzioso»,
-«Impresa e IP») is `pseudonymisable; pseudonymise`, since a firm may name a group after a client.
+- **`WorkGroup`**: `id` and `organisationId` (non-personal; yes), `name`, `version`, and the dates with the trash mark.
+  The name is `pseudonymisable; pseudonymise`, because a firm may name a group after a client.
+- **`WorkGroupMember`**: `id`, `groupId` (non-personal; yes), `memberId` (personal; never), `version`, and the dates.
+
+They are the prototype's «Gruppi» column and its «Gruppo Contenzioso» visibility.
 
 ### 3.5 Visibility per practice: data only
 
-`WorkPractice.visibility`: `firm` («Tutto lo studio», the default), `group` («Il mio gruppo», with `groupId`) or
-`own` («Solo le mie»: responsible and collaborator). Stored, served and filterable; **not enforced**. The page shows
-the label and, until enforcement exists, a note that on this computer everyone sees everything. The views take
-`scope=firm|mine` («Tutto lo studio / I miei»), where `mine` means: the session's member is the practice's responsible
-or collaborator, the event's responsible, or the task's assignee.
+`WorkPractice.visibility` (non-personal; yes) takes one of three values:
 
-## 4. The migration of written names
+- `firm`: «Tutto lo studio», the default;
+- `group`: «Il mio gruppo», with `groupId` (non-personal; yes). A CHECK requires `groupId` exactly when `visibility` is
+  `group`;
+- `own`: «Solo le mie», that is the responsible and the collaborator.
 
-One local migration (`npm run local:migration`, then reviewed by hand) adds the tables, the new columns and
-`work_upgrades` (`name`, `doneAt`: which one-time steps have run). A step in
-code, `src/work/upgrade/namesToMembers.ts`, then runs where the rule catalogue is seeded today: in `ensureWorkReady`,
-at the first Work request, in that request's transaction, with the session's user known. It runs once (a row in
-`work_upgrades` records it), and an interrupted run rolls back whole:
+The visibility is stored, served and filterable. It is **not enforced**. The page shows the label and, until enforcement
+exists, a note that on this computer everyone sees everything.
 
-1. **The organisation and the user's member.** Both named after the profile's username until the lawyer renames them.
-2. **Members from names.** The distinct names of the «persons» list, the practices' responsible and collaborator, the
-   events' responsible, the diary's authors and the rules' `validatedBy`, trimmed. Names equal ignoring case become one
-   member, with role `collaborator` and state `active`.
-3. **Which one is the user (G-666).** If exactly one distinct name was written, that member *is* the user: it takes the
-   user's account, and no second member is created. If several were written, the one equal to the profile's display
-   username is the user; if none is, the user's member stays separate and `GET /org` answers `selfUnclaimed: true`, so the
-   page can ask once «Quale di questi nomi sei tu?» (`POST /members/:id/claim`).
-4. **Subjects from names.** The practices' client, counterparty and counterparty's lawyer (with the PEC on that
-   subject), and the proceedings' judge, become subjects (kind `person`, or `organisation` when the name ends in a
-   company form: S.r.l., S.p.A., S.a.s., S.n.c., S.s., soc. coop.) and parties with the matching role. Equal names
-   (ignoring case) in different practices become one subject; nothing else is joined.
-5. **The ids are written** on practices, events, the diary and the rules; the persons list's items are trashed.
-6. **The log.** One `WorkChange` per field moved, source `import`, so the history says where each member and party
-   came from.
+The views take `scope=firm|mine` («Tutto lo studio / I miei»). `mine` covers what the session's member answers for: a
+practice where it is the responsible or the collaborator, an event where it is the responsible, and a task assigned to
+it.
 
-The step never reads or writes anything outside the local file and logs counts only, never a name.
+## 4. The migration of written names: two one-time steps
+
+- **The migration.** One local migration (`npm run local:migration`, then read by hand) adds the tables, the new columns
+  and `work_upgrades`. `work_upgrades` records which one-time steps have run: `id`, `name` and `version` are
+  `non-personal; yes`; `doneAt`, `createdAt` and `updatedAt` are `personal; confirm`.
+- **Where the steps run.** Two steps in code run inside `ensureWorkReady`, beside the catalogue seed. That is where the
+  first `inWork` of a session lands: at start-up that is usually the alert job (`noticeJob.ts`), not a request. So a step
+  depends on the user id and the transaction, never on a request.
+  - Each runs once, recorded in `work_upgrades`. An interrupted run rolls back whole.
+  - A step's failure makes every Work route fail, so the steps are tested on every case below.
+  - A step logs counts only, never a name.
+- **When each step is switched on.** A step is switched on in the same pull request that stops the stage-1 routes from
+  writing its text columns. Anything written after a step has run would otherwise never be migrated.
+
+**Step `members_from_names`** (switched on in PR 3, §9):
+
+1. **The organisation**, named after the profile's `username`.
+2. **The names.** It collects the distinct names in:
+   - the «persons» list;
+   - the practices' responsible and collaborator;
+   - the events' responsible;
+   - the diary's authors;
+   - the rules' `validatedBy`, **leaving out the catalogue's mark** «LexCraft (G-633)» (`CATALOGUE_VALIDATED_BY`). The
+     seed writes that mark on every rule it inserts, of origin `lexcraft` or `example`, and it is not a person.
+
+   Names are trimmed, and names equal ignoring case are one.
+3. **The self member.**
+   - **No name:** a member named after the `username` is created. It has role `owner`, `userId` set, and is `active`.
+   - **Exactly one name:** that name is the self member, with role `owner` and `userId` set (G-666). No other member is
+     created.
+   - **Several names:** the one equal to the `username`, ignoring case, is the self member. If none is equal, a self
+     member named after the `username` is created, and `GET /org` answers `selfUnclaimed: true`, so the page can ask
+     once «Quale di questi nomi sei tu?».
+     - `POST /members/:id/claim` gives that member the account and the role `owner`.
+     - The placeholder self member is merged into it: every reference moves, and the placeholder goes to the trash.
+   - **Every other name** becomes a member with role `collaborator`, `active`.
+4. **The member ids are written** on practices, events, diary entries and the firm's rules. The items of the persons list
+   are trashed.
+5. **The log.** One `WorkChange` per field moved, with source `import`.
+
+**Step `subjects_from_names`** (switched on in PR 4):
+
+1. The practices' client, counterparty and counterparty's lawyer become subjects, the PEC going on the lawyer's subject.
+   So does the proceedings' judge.
+   - A subject's kind is `organisation` when the name ends in a company form: S.r.l., S.r.l.s., S.p.A., S.a.s., S.n.c.,
+     S.s. or soc. coop. Otherwise it is `person`.
+   - Names equal ignoring case, in different practices, become one subject. Nothing else is joined.
+2. Each becomes a party with the matching role and the role's default side.
+3. The log, with source `import`.
 
 ## 5. The codes, and how the web mirror would key them
 
-- **What exists (checked in `src/work/codes.ts`):** P-001, P-001-A, E-0001 are given per register, sequentially, as
-  the highest code ever given plus one, counted over the live rows, the trashed ones and the change log. So they are
-  **stable** (a code never changes once given), **never reused** (a deleted row's code stays taken, through the log),
-  and **never derived from a name**. Branches, when they come, must continue their parent's codes: a code given in a branch is taken in the main register too.
-- **Per firm.** Today one profile is one firm and its main register; with B6 the firm's register is the organisation's.
-  The rule stays the same: unique and never reused within the firm.
-- **A code is a label, not a key.** «P-001» repeats in every firm, so the web mirror cannot key a practice by it.
-  Designed here, built with the mirror (Work spec §11.5):
-  - when the lawyer first turns on the mirror for a practice, the app draws a random **mirror id** (128 bits), stored
-    locally beside the practice (`WorkPractice.mirrorId`, `non-personal; yes`) and never derived from the code, the
-    name or the dossier;
-  - the web keys a mirrored practice by (the account, the mirror id) and shows the code as its label;
-  - turning the mirror off and on again keeps the mirror id; withdrawing a practice for good draws a new one next time,
-    so a withdrawn practice cannot be linked to its return.
-- **Not anonymous.** A pseudonymised practice is still personal data under the GDPR: whoever holds the additional
-  information (here the lawyer, with the subjects and the pseudonym map) can attribute it to a person (recital 26,
-  art. 4(5)). The web labels it «pseudonimizzata», never «anonima» (Work spec §11.6).
-- **Subjects never get a code that goes online** (§2.1). The mirror carries parties as role and side only, with the
-  pseudonym of Work spec §11.3 («Controparte A») where a text names them.
+- **What exists today** (checked in `src/work/codes.ts` and `tests/work/codes.test.ts`). The codes P-001, P-001-A and
+  E-0001 are given per register, in sequence: the next is the highest code ever given plus one. «Ever given» counts the
+  live rows, the trashed ones and the change log. So the codes are:
+  - **stable**: a code never changes once given;
+  - **never reused**: a deleted row's code stays taken, through the log;
+  - **never derived from a name**.
+- **Per firm.** Today one profile is one firm, with its main register. Branches, when they come, must continue their
+  parent's codes: a code given in a branch is taken in the main register too. With B6 the firm's register belongs to the
+  organisation, and the rule stays the same: a code is unique and never reused within the firm.
+- **A code is a label, not a key.** «P-001» repeats in every firm, so the web mirror cannot key a practice by it. This
+  is designed here and built with the mirror (Work spec §11.5):
+  - **The mirror id.** When the lawyer first turns on the mirror for a practice, the app draws a random mirror id of 128
+    bits. It is stored locally on the practice (`WorkPractice.mirrorId`, `non-personal; yes`) and is never derived from
+    the code, the name or the dossier.
+  - The web keys a mirrored practice by the account and the mirror id, and shows the code as its label.
+  - Turning the mirror off and on again keeps the mirror id. Withdrawing a practice for good draws a new one the next
+    time, so a withdrawn practice cannot be linked to its return.
+- **Not anonymous.** A pseudonymised practice is still personal data under the GDPR. Whoever holds the additional
+  information can attribute it to a person (recital 26, art. 4(5)): here the lawyer does, with the subjects, the members
+  and the pseudonym map. The web labels it «pseudonimizzata», never «anonima» (Work spec §11.6).
+- **Subjects never get a code that goes online** (§2.1). The mirror carries parties as role and side only. Where a text
+  names a party, it carries the pseudonym of Work spec §11.3 («Controparte A»).
+- **The mirror builder** builds its payload from the class table, field by field. It never reuses the routes'
+  serializers, which carry names for the app's own pages (§7).
 
 ## 6. The routes
 
-Under `/api/work`, mounted only by the local entry; behind the local session; bodies and queries validated with zod;
-messages in fixed Italian that never repeat what was sent; every write names the `version` it read and answers with the
-row and its new version (409 `version_conflict` otherwise), as the routes of stage 1.
+The routes follow stage 1's rules:
+- they are under `/api/work`, mounted only in local mode, behind the local session;
+- bodies and queries are validated with zod;
+- messages are fixed Italian text that never repeats what was sent;
+- every write names the `version` it read and answers with the row and its new version, or 409 `version_conflict`.
+
+The new path parameters `:id` and `:memberId` are uuids, checked by a `router.param` guard as `code` is today. Anything
+else, a NUL byte included, answers 404.
 
 | Area | Routes |
 | --- | --- |
-| Subjects | `GET /subjects` (filters: `q` on the name, `kind`, `role`, `practice`; paged by `cursor`, 50 a page); `POST /subjects`; `GET /subjects/:id`; `PATCH /subjects/:id`; `DELETE /subjects/:id?version=` (to the trash; refused with 409 `subject_in_use` while a live party names it); `POST /subjects/:id/restore`; `GET /subjects/duplicates`; `POST /subjects/:id/merge` |
+| Subjects | `GET /subjects`: filters `q` (on `searchName` and the aliases), `kind`, `role` and `practice`; paged by `cursor`, 50 a page.<br>`GET /subjects/duplicates`, registered before `/subjects/:id`.<br>`POST /subjects`; `GET /subjects/:id`; `PATCH /subjects/:id`.<br>`DELETE /subjects/:id?version=`: to the trash, or 409 `subject_in_use`.<br>`POST /subjects/:id/restore`; `POST /subjects/:id/merge` |
 | Parties | `GET /practices/:code/parties`; `POST /practices/:code/parties`; `PATCH /parties/:id`; `DELETE /parties/:id?version=`; `PUT /practices/:code/parties/order` |
 | Organisation | `GET /org`; `PATCH /org` |
-| Members | `GET /members` (`state` filter); `POST /members`; `PATCH /members/:id`; `DELETE /members/:id?version=` (409 `member_in_use` while a row names it: set it to `left` instead); `POST /members/:id/claim` |
-| Groups | `GET /groups`; `PUT /groups` (the whole set, with their members, as the lists are written) |
-| Tasks | `POST /tasks/:id/assignee` (`{ memberId: string \| null }`) |
-| Changed | practices, events: the `*MemberId` fields and `visibility`, `groupId` in bodies and answers; the views: `scope` and `GET /views/person/:memberId` (a member id, no longer a name); diary: `authorMemberId`; rules' validate: `validatedByMemberId` |
-| Gone | `GET`/`PUT /lists/persons` (404) |
+| Members | `GET /members` (filter: `state`); `POST /members`; `PATCH /members/:id`.<br>`DELETE /members/:id?version=`: 409 `member_in_use` or `self_member`.<br>`POST /members/:id/claim` |
+| Groups | `GET /groups`; `PUT /groups`: the whole set with its members, written as the lists are |
+| Tasks | `POST /tasks/:id/assignee` with `{ memberId: string \| null }`. A task of another user answers 404 |
+| Changed | **Practices and events:** the `*MemberId` fields, `visibility` and `groupId`, in bodies and answers.<br>**Views:** `scope`, and `GET /views/person/:memberId` (a member id, no longer a name).<br>**Diary:** `authorMemberId`.<br>**Rule validation:** `validatedByMemberId` |
+| Gone | `GET` and `PUT /lists/persons` answer 404 |
 
 ## 7. The types (TypeScript), as the routes answer them
 
-The web copies these into `fakeWorkApi`; the core exports the same from `src/work/contract.ts`, and a test checks that
-the serializers' answers satisfy them.
+The web copies these into `fakeWorkApi`. The core exports the same types from `src/work/contract.ts`, and a test checks
+that the serializers' answers satisfy them.
 
 ```ts
 type Iso = string;   // an instant, ISO 8601
@@ -278,6 +374,7 @@ interface Subject extends Versioned {
   id: string;
   kind: SubjectKind;
   name: string;
+  aliases: string[];              // names of the subjects merged into this one
   taxCode: string | null;
   vatNumber: string | null;
   address: string | null;
@@ -315,8 +412,8 @@ interface Conflict {
 interface SubjectInput {          // POST /subjects; PATCH takes a partial and `version`
   kind: SubjectKind;
   name: string;                   // 1–200 characters
-  taxCode?: string | null;
-  vatNumber?: string | null;
+  taxCode?: string | null;        // 16 letters and digits, or 11 digits
+  vatNumber?: string | null;      // 11 digits
   address?: string | null;
   phone?: string | null;
   email?: string | null;
@@ -342,7 +439,7 @@ interface Party extends Versioned {
 }
 /** GET /practices/:code/parties */
 interface PartyList { items: Party[]; conflicts: Conflict[] }
-interface PartyInput {            // POST /practices/:code/parties
+interface PartyInput {            // POST /practices/:code/parties; PATCH takes role, side, label, proceeding and `version`
   subjectId: string;
   proceeding?: string | null;
   role: PartyRole;
@@ -356,7 +453,8 @@ type MemberRole = 'owner' | 'associate' | 'collaborator' | 'trainee' | 'staff';
 type MemberState = 'active' | 'invited' | 'left';
 type Visibility = 'firm' | 'group' | 'own';
 
-interface Organisation { id: string; name: string; version: number; selfUnclaimed: boolean; self: string /* member id */ }
+/** GET /org */
+interface Organisation { id: string; name: string; version: number; self: string /* member id */; selfUnclaimed: boolean }
 
 interface Member extends Versioned {
   id: string;
@@ -372,7 +470,7 @@ interface Member extends Versioned {
 interface MemberInput { name: string; shortName?: string | null; email?: string | null; role: MemberRole; state?: MemberState }
 
 interface Group { id: string; name: string; members: string[]; version: number }
-/** PUT /groups: the whole set; a group without id is new, a group left out goes to the trash. */
+/** PUT /groups: the whole set. A group without an id is new; a group left out goes to the trash. */
 interface GroupsInput { groups: Array<{ id?: string; name: string; members: string[]; version?: number }> }
 
 /** A member as other rows carry it. */
@@ -380,59 +478,90 @@ interface MemberRef { id: string; name: string; shortName: string | null; state:
 
 // --- What changes in the rows of stage 1 ------------------------------------------------------------
 
+/** Added to a practice's answer (list, card, write). */
 interface PracticeMembersAndVisibility {
   responsible: MemberRef | null;  // was a written name
   collaborator: MemberRef | null; // was a written name
   visibility: Visibility;
   group: { id: string; name: string } | null;
-  parties: { client: string | null; counterparty: string | null }; // display names of the first client and counterparty, for the lists
+  // Display names of the first client and counterparty, for the app's own lists. Personal: the mirror never takes
+  // them (§5, the mirror builder).
+  parties: { client: string | null; counterparty: string | null };
 }
-// The practice's old fields `client`, `counterparty`, `counterpartyLawyer`, `counterpartyLawyerPec` leave the answer:
-// they are parties now. The proceeding's `judge` leaves too.
+// The practice's old fields `client`, `counterparty`, `counterpartyLawyer` and `counterpartyLawyerPec` leave its answer:
+// they are parties now. The proceeding's `judge` leaves too. In a write body they answer 400.
 
-interface EventResponsible { responsible: MemberRef | null; answeringMember: MemberRef | null /* own or the practice's */ }
-interface DiaryAuthor { author: MemberRef | null; authorText: string | null /* a written name from the workbook or an import */ }
+/** Added to an event's answer. */
+interface EventResponsible {
+  responsible: MemberRef | null;      // its own
+  answeringMember: MemberRef | null;  // its own, or else the practice's
+}
+
+/** A diary entry's author. */
+interface DiaryAuthor {
+  author: MemberRef | null;           // a member, for what the app writes
+  authorText: string | null;          // a written name, from the workbook or an import
+}
+
 interface TaskProposalAssignee { assignee: MemberRef | null }   // in GET /events/:code/task-proposals
 
 /** POST /tasks/:id/assignee */
 interface TaskAssignee { task: string; assignee: MemberRef | null; assigneeUserId: string | null }
 
-/** Views: `scope=firm|mine` on week, month, acts, alarms; GET /views/person/:memberId. */
+/** Views: `scope=firm|mine` on week, month, acts and alarms; GET /views/person/:memberId. */
 type Scope = 'firm' | 'mine';
 ```
 
-Errors, as stage 1: `{ error: string /* Italian */, code?: 'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' }`.
+Errors follow stage 1: `{ error: string /* Italian */, code?: 'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' }`.
 
 ## 8. Tests
 
-- **Online.** `src/work/` stays unimported online (existing test); the online app answers 404 to `GET /api/work/subjects`,
-  `/members` and `/org` (new cases in `tests/work/online.test.ts`); the online schema names none of the new models and
-  Postgres has none of their tables, nor `tasks.work_assignee_member_id` (extending `workOnline.test.ts`).
-- **Classes.** Every new field has its class and rule (`workClasses.test.ts` covers the fragment by default); a new test
-  holds every field of `WorkSubject` and `WorkParty.subjectId` to `never`.
-- **The canary.** A subject whose fields carry canary strings, in a practice: no canary appears in any answer outside the
-  subject and party routes, nor in the log's `entity`/`field`/`code`.
-- **Migration step.** Names to members (one name: it is the user; several with the user's name; several without), names
-  to subjects (company forms, equal names across practices), idempotent on a second run and after an interrupted one,
-  and the log rows.
-- **Merge.** Parties moved, a duplicate party trashed, empty fields filled, both versions checked.
-- **Codes.** A trashed then purged practice's code is not given again.
-- **Assignee.** A generated task carries the event's responsible member; `assigneeId` is the user's id for the self
-  member, null for another.
-- All in the local suite, in CI on macOS and Windows, as stage 1.
+- **Online.**
+  - `src/work/` stays unimported online (existing test).
+  - The online app answers 404 to `GET /api/work/subjects`, `/members` and `/org` (new cases in
+    `tests/work/online.test.ts`).
+  - The online schema names none of the new models. Postgres has none of their tables, nor
+    `tasks.work_assignee_member_id`.
+- **Classes.** Every new field has its class and rule.
+  - Three tests hold exact lists that grow on purpose, and the pull request says so: `workClasses.test.ts` (the list of
+    models, and the local fields of `Task`) and `workOnline.test.ts` (the directives).
+  - A new test holds every field of `WorkSubject` and `WorkSubjectAlias`, and every `*MemberId` and `subjectId`, to
+    `personal; never`.
+- **The canary.** Subjects and members carry canary strings, in a practice. No canary may appear:
+  - in the answers of events, proceedings, the views or the alerts;
+  - in the log's `entity`, `field` or `code`;
+  - in what the steps log.
+- **Steps.**
+  - `members_from_names`: no name; one name; several names, one equal to the username; several with none equal, then a
+    claim; the catalogue's «LexCraft (G-633)» left out.
+  - `subjects_from_names`: company forms; equal names across practices; the judge on a proceeding's party; the PEC on the
+    lawyer's subject.
+  - Both: a second run is a no-op, a failure mid-way rolls back, and the log rows are there.
+- **Merge.** Parties moved, a duplicate party trashed, empty fields filled, the aliases kept, both versions checked.
+- **Parties and the trash.** A trashed practice takes its parties with it, and a restored one brings them back. The
+  subject is then free, or in use again.
+- **Assignee.** A generated task carries the event's responsible member. `assigneeId` is the user's id for the self
+  member, and null for another member.
+- The codes are already covered (`tests/work/codes.test.ts`).
+- Everything runs in the local suite, in CI on macOS and Windows, as stage 1 does.
 
 ## 9. Pull requests
 
-1. This contract and its plan (draft until reviewed).
-2. Schema, migration and the step of §4 (tables, columns, upgrade, tests).
-3. Members, groups, organisation, assignee and author: routes and the changes to practices, events, diary, rules,
-   views.
-4. Subjects and parties: routes, conflicts, duplicates, merge.
+1. This contract and its plan.
+2. The schema and the migration: tables, columns, CHECKs, `work_upgrades`, and the two steps' code with its tests. The
+   steps are not switched on yet.
+3. Members, groups, organisation, assignee and author: the routes, and the changes to practices, events, diary, rules
+   and views. The practice's and event's responsible text stops being written, `/lists/persons` goes, and the step
+   `members_from_names` is switched on.
+4. Subjects and parties: the routes, conflicts, duplicates and merge. The practice's client fields and the proceeding's
+   judge stop being written, and the step `subjects_from_names` is switched on.
+
+PR 2–4 reach the app in one release, so no installation runs a stage-1 build after a step has run.
 
 ## Questions for the owner (with the default this design takes)
 
-1. **Roles of members.** The prototype's five (titolare, associato, collaboratore, praticante, segreteria). Default: those
-   five, fixed.
-2. **Roles of parties.** The eight of §2.2, fixed, with `other` and a free label. Default: as written; the firm's own list
+1. **The members' roles.** Default: the prototype's five (titolare, associato, collaboratore, praticante, segreteria),
+   fixed.
+2. **The parties' roles.** Default: the eight of §2.2, fixed, with `other` and a free label. The firm's own list comes
    later.
-3. **The old text columns.** Kept one release, unread, then dropped. Default: as written.
+3. **The old text columns.** Default: kept one release without being written, then dropped.
