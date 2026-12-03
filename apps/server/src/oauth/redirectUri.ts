@@ -40,3 +40,9 @@ export function isRegistrableRedirectUri(uri: string, allowList: string[]): bool
   if (isLoopback(url)) return true;
   return url.protocol === 'https:' && allowList.includes(uri);
 }
+
+/** The desktop app's redirect URI (G-659): plain HTTP on 127.0.0.1, any port, no credentials, query or fragment. */
+export function isDesktopRedirectUri(uri: string): boolean {
+  const url = parse(uri);
+  return Boolean(url && url.protocol === 'http:' && url.hostname === '127.0.0.1' && !url.username && !url.password && !url.search && !url.hash);
+}

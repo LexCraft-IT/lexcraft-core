@@ -151,8 +151,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   conflict). A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
   the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
   indexed lookups).
-  `src/local/work.ts` reaches the picker with a loose `require`, `src/local/shellLines.ts` reads the shell's later stdin
-  lines without touching the stream's end. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
+  `src/local/work.ts` reaches the picker with a loose `require`; the one reader of stdin in `src/local/main.ts` hands it the
+  `pick` lines (after the launch line, beside the access lines), without touching the stream's end. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
   `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
@@ -173,8 +173,26 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the shell obtains (`POST /__lexcraft/session` with the launch secret as a
   Bearer header, never in a URL). Locally there is no CORS, the online sections
   and the sign-in routes answer before the session (`src/local/online.ts`), and
-  the sources say the text needs the network (`src/local/sources.ts`). Any
-  change there runs `tests/local/guards.test.ts` and `tests/local/entry.test.ts`.
+  the sources say the text needs the network (`src/local/sources.ts`), unless the
+  shell names an online origin (G-659): with `LEXCRAFT_ONLINE_ORIGIN=https://<host>` (https
+  only, else a warning and the 503) the source routes, exactly `SOURCE_ROUTES`, are forwarded
+  there with the account's access token, which the shell writes on stdin as `access=<token>
+  expires=<unix s>` (`access=` signs out) and the server keeps in memory only
+  (`src/local/access.ts`, usable until 30 s before it expires). Only `Authorization` and
+  content-type, accept, accept-language go up, only content-type, content-disposition,
+  content-length, cache-control and retry-after come back, redirects are never followed (502),
+  the upstream address is built from the origin, the `SOURCE_ROUTES` entry the path begins with and
+  a rest whose segments are all `[A-Za-z0-9._~-]` (never `.` or `..`: so no `%2f`, `%5c`, `%2e` the
+  ingress would decode, no backslash), with the query rebuilt by `URLSearchParams`; anything else is
+  refused (400); forwarded bodies carry
+  `nosniff` and `default-src 'none'; sandbox` set here, no forwarding when `NODE_TLS_REJECT_UNAUTHORIZED=0`,
+  30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
+  `online_sign_in` (the web's background calls, `/health` and `/fetch_alias_catalog`, never ask the shell
+  for a token without one) and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
+  stdout (at most one per 5 s); a network failure is 503 `network_needed`. Nothing logs a
+  query, a body or the token. The whole contract is the header of `src/local/main.ts`. Any
+  change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
+  `tests/local/entryOnline.test.ts` and `tests/local/sourcesForward.test.ts`.
 - `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
   `tests/local/work-files.txt` on the encrypted local file
   (`LEXCRAFT_TEST_DB=local`: no Postgres; `tests/localRun.ts`), as the CI job
@@ -253,7 +271,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
   the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-  minute: a flood with no token stops here), `authenticate`, the user's quota
+  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), `authenticate`, the user's quota
   (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
   the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
   detailed health page 5, a decision lookup 2, a batch of norm readings
@@ -282,7 +300,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   issues a 60-second code bound to client, redirect, challenge and resource.
   Codes and tokens are stored only as SHA-256. Access tokens last 8 hours,
   refresh tokens 30 days and rotate; a replayed code revokes its chain, a
-  replayed refresh token the whole grant. Introspection answers only the MCP
+  replayed refresh token the whole grant, except a retry within 30 s (`GRACE_MS` in `oauth/tokens.ts`, the Security
+  BCP's grace): the immediately previous refresh token, same client, grant and resource and no other scope, gets the
+  same new pair again, and only while that pair's refresh token is still current (one entry per chain, replaced at
+  each rotation: a token from two rotations back is a replay). Two presentations of one token at the same moment are
+  still a replay that revokes (finding 1b of the PR #53 review): the grace answers only a retry after the rotation. The pair is held in this process's memory only (at most
+  1000, each for 30 s); a restart or a second instance remembers nothing and revokes, the safe side. Revoking (RFC 7009) a desktop app's refresh token
+  revokes its whole grant, so signing out of the app removes the device from «App collegate»; an MCP client's still
+  takes its chain only. Introspection answers only the MCP
   server's credential (`mcp-omnilex`, HTTP Basic, `OAUTH_MCP_CLIENT_SECRET`).
   `GET`/`DELETE /api/oauth/grants` list and revoke the user's connected
   applications. `GET /api/oauth/connection` gives the «Collega un'app AI» page the MCP
@@ -294,6 +319,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   deadlocked the test suite's TRUNCATE (the suite now empties tables with DELETEs, which
   take no table lock but still wait on the rows a write in flight holds, and can deadlock
   with it; a write that commits after its table's DELETE leaves a row for the next test).
+- **The desktop app's sources token** (G-659; spec
+  `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
+  (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
+  `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
+  scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
+  for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
+  in one place, `desktopSourcesToken` in `middleware/scrapeGate.ts` at `GET /api/auth/verify`, then the quota applies;
+  introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
+  route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
+  keeps that it exists and its last use (written at most every five minutes), never what it searched; the over-quota
+  warning logs the route without its query. `req.authClient` says which kind of client made a request (`web`,
+  `desktop`, `mcp`, `token`), set only by the middleware that authenticated it. `GET /api/oauth/grants` gives each
+  connection its `kind` (`desktop` or `mcp`), and so does the consent request.
 - **Exchanged tokens: how the MCP server acts for a user** (spec section 5).
   `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` on
   `/oauth/token` (`oauth/exchange.ts`), for `mcp-omnilex` only: the client's

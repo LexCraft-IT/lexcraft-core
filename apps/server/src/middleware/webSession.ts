@@ -25,6 +25,7 @@ export async function webSession(req: Request, _res: Response, next: NextFunctio
     if (session) {
       req.user = session.user;
       req.webSessionId = session.sessionId;
+      req.authClient = 'web';
     }
   } catch (error) {
     console.error('webSession: could not read the session:', error instanceof Error ? error.message : error);
