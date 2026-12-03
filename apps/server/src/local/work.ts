@@ -15,3 +15,12 @@ export function localNoticeJob(): (options: { userId: string; write: (line: stri
   return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })
     .startNoticeJob;
 }
+
+/**
+ * The shell's pick channel (spec §5.8, `src/work/excel/pick.ts`), reached the same way: it gives the routes a way to ask the
+ * shell's native dialog for a file, and returns what the entry feeds the shell's stdin lines to.
+ */
+export function localShellPicker(): (write: (line: string) => void) => { handleLine: (line: string) => boolean; close: () => void } {
+  return (require('../work/excel/pick') as { attachShellPicker: (write: (line: string) => void) => { handleLine: (line: string) => boolean; close: () => void } })
+    .attachShellPicker;
+}

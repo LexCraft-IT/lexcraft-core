@@ -15,9 +15,18 @@
  *   counterparty or an event, and the shell shows it as it is. The job checks at start, every 60 s and after each write
  *   to Work, tells nothing between 00:00 and 07:00 in Rome (a locked screen at night stays dark: what became due waits for
  *   the morning), and stops with the server. Any other line on stdout is for the shell to ignore;
+ * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
+ *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
+ *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
+ *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
+ *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
+ *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
+ *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
- * - when stdin closes, however the shell ended, the server closes the database and exits.
+ * - when stdin closes, however the shell ended, the server closes the database and exits. The lines after the launch line
+ *   (the pick answers above) are read by a listener that does not touch the stream's end (`src/local/shellLines.ts`): the
+ *   contract «stdin end = stop» is unchanged. Any other line on stdin is ignored.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -25,6 +34,7 @@ import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
 import { LAUNCH_SECRET } from './guards';
+import { readShellLines } from './shellLines';
 
 const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -113,6 +123,9 @@ async function main(): Promise<void> {
   };
   process.stdin.once('end', shellGone);
   process.stdin.once('close', shellGone);
+  // The shell's later lines (the pick channel's answers) go to whoever is set below; none can come before a request.
+  let onShellLine: (line: string) => void = () => undefined;
+  readShellLines(process.stdin, (line) => onShellLine(line));
   process.stdin.resume();
 
   fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
@@ -158,6 +171,9 @@ async function main(): Promise<void> {
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => void shellPicker.handleLine(line);
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
   const startNoticeJob = (await import('./work')).localNoticeJob();
@@ -168,6 +184,7 @@ async function main(): Promise<void> {
     if (stopping) return;
     stopping = true;
     noticeJob.stop();
+    shellPicker.close();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();
