@@ -12,6 +12,29 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.74.0] - 2026-12-03
+
+The web on the server's session cookie, the desktop app's sources through LexCraft online with the lawyer's account
+(G-659), and Work in three levels (local only). No online migration. Production is reachable from the internet
+through Tailscale Funnel, behind a gate that lets through only the sign-in, OAuth and the sources (G-660).
+
+Pins: lexcraft-web v1.74.0, lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3.
+
+### Features
+
+- The desktop app reads the sources with the lawyer's account: resource `{issuer}/sources`, scope `sources:read`,
+  no deletion (#797); the local mode forwards them with the shell's token (#798).
+- Work in three levels, local only: practices, proceedings and events, terms, views, alerts and tasks (#791, #792).
+
+### Fixes
+
+- A retried OAuth refresh within 30 s gets the same pair; signing out of the app removes the device (#800).
+
+### Web
+
+- The session cookie, no token in the browser (A.1 step 2, G-455) (lexcraft-web#20); the sign-out waits for the
+  removals just sent (lexcraft-web#22).
+
 ## [1.73.0] - 2026-12-02
 
 Prisma 7 on the server, the desktop app's first stage (off online, `LEXCRAFT_MODE=local` only), and administrative
