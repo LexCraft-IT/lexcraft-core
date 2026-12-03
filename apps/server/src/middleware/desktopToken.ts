@@ -1,5 +1,8 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
+import { RateLimiterRes } from 'rate-limiter-flexible';
+import { config } from '../config';
 import { prisma } from '../lib/prisma';
+import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
 import { COMMUNITY_READ_SCOPE, oauthConfig } from '../oauth/config';
 import { canonicalResource } from '../oauth/authorize';
 import { findActiveAccessToken } from '../oauth/tokens';
@@ -60,12 +63,27 @@ export function desktopToken(scope: string, sourcesResource: string = oauthConfi
  */
 export const DESKTOP_COMMUNITY_READ = ['/api/article-discussions', '/api/article-discussions/passages', '/api/article-discussions/:threadId'];
 
-/** `desktopToken` for `community:read`, on `DESKTOP_COMMUNITY_READ` (mounted with `app.get`, so GET and HEAD only). */
-export function desktopCommunityRead(sourcesResource: string = oauthConfig.sourcesResource): RequestHandler {
+/**
+ * `desktopToken` for `community:read`, on `DESKTOP_COMMUNITY_READ` (mounted with `app.get`, so GET and HEAD only).
+ * A cap per address comes first, as at the scrape gate: each opaque Bearer costs a lookup, and these routes sit before
+ * the general limiter, so a flood of made-up tokens must stop here (OWASP API4).
+ */
+export function desktopCommunityRead(sourcesResource: string = oauthConfig.sourcesResource, ipPoints = config.scrape.ipPoints): RequestHandler {
   const read = desktopToken(COMMUNITY_READ_SCOPE, sourcesResource);
-  return (req, res, next) => {
-    // `:threadId` would also match the feed: that is no glossa of an article, and stays the web's.
-    if (req.params.threadId === 'feed') return next();
+  const perAddress = createLimiter('rl:desktop-community-ip', ipPoints, config.scrape.windowSeconds);
+  return async (req, res, next) => {
+    // `:threadId` would also match the feed, in any case (Express routes without regard to case): that is no glossa of
+    // an article, and stays the web's.
+    if (String(req.params.threadId ?? '').toLowerCase() === 'feed') return next();
+    const header = req.headers.authorization;
+    // Only an opaque Bearer is ours to read (a JWT, a cookie or nothing goes on as before, to the general limiter).
+    if (!header?.startsWith('Bearer ') || header.slice(7).split('.').length === 3) return next();
+    try {
+      await perAddress.consume(getClientIp(req));
+    } catch (err) {
+      if (err instanceof RateLimiterRes) return sendTooManyRequests(res, err);
+      console.error('[desktopToken] address limiter error (fail-open):', err);
+    }
     return read(req, res, next);
   };
 }

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
 import { COMMUNITY_READ_SCOPE, DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
 import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
+import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from '../../src/middleware/desktopToken';
 import { forgetRecentRotations } from '../../src/oauth/tokens';
 import expressApp from '../../src/app';
 import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
@@ -199,8 +200,13 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
   it('reads an article\'s glosse, its passages\' and one glossa with community:read; the token alone does not', async () => {
     const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
     const only = await connectDesktop(alice);
-    for (const path of ['/api/article-discussions?normaKey=k&articleId=1', '/api/article-discussions/passages?normaKey=k&articleId=1', '/api/article-discussions/no-such-thread']) {
-      expect((await glosse(both.access, path)).status, path).not.toBe(401);
+    const expected: Array<[string, number]> = [
+      ['/api/article-discussions?normaKey=k&articleId=1', 200],
+      ['/api/article-discussions/passages?normaKey=k&articleId=1', 200],
+      ['/api/article-discussions/no-such-thread', 404],
+    ];
+    for (const [path, status] of expected) {
+      expect((await glosse(both.access, path)).status, path).toBe(status);
       expect((await glosse(only.access, path)).status, path).toBe(401);
     }
   });
@@ -209,8 +215,33 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
     const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
     const post = await request(app).post('/api/article-discussions').set('Authorization', `Bearer ${both.access}`).send({ title: 'x', body: 'y' });
     expect(post.status).toBe(401);
-    expect((await glosse(both.access, '/api/article-discussions/feed')).status).toBe(401);
+    // Express routes without regard to case: the feed is refused however it is written.
+    for (const feed of ['/api/article-discussions/feed', '/api/article-discussions/FEED', '/api/article-discussions/Feed/']) {
+      expect((await glosse(both.access, feed)).status, feed).toBe(401);
+    }
     expect(await prisma.articleThread.count()).toBe(0);
+  });
+
+  it('keeps sources:read in every token: a refresh narrowed to community:read is refused, and a full one lives ten minutes', async () => {
+    const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    const refresh = (scope?: string) =>
+      request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', client_id: both.clientId, refresh_token: both.refresh, resource: SOURCES, ...(scope ? { scope } : {}) });
+    const narrowed = await refresh(COMMUNITY_READ_SCOPE);
+    expect(narrowed.status).toBe(400);
+    expect(narrowed.body.error).toBe('invalid_scope');
+    const full = await refresh();
+    expect(full.status).toBe(200);
+    expect(full.body.expires_in).toBe(600);
+  });
+
+  it('caps made-up tokens per address before reading them, as the scrape gate does', async () => {
+    const gate = express();
+    gate.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead(SOURCES, 2), (_req, res) => void res.status(200).end());
+    const server = gate.listen(0, '127.0.0.1');
+    server.unref();
+    const made = () => request(server).get('/api/article-discussions').set('Authorization', `Bearer ${randomBytes(32).toString('base64url')}`);
+    expect([(await made()).status, (await made()).status, (await made()).status]).toEqual([401, 401, 429]);
+    server.close();
   });
 
   it('is never offered to an MCP client', async () => {
