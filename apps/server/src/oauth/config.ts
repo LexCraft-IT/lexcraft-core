@@ -49,6 +49,15 @@ export function effectiveScopes(tokenScopes: string[], grantScopes: string[]): s
  * request (GET /api/auth/verify, middleware/scrapeGate.ts), within the user's quota.
  */
 export const SOURCES_SCOPE = 'sources:read';
+/**
+ * The desktop app's second scope (G-659, Guglielmo: «no io voglio le glosse anche nell'app»): reading the community's
+ * glosse on an article, and nothing else. Accepted only on three GET routes (`DESKTOP_COMMUNITY_READ`, middleware/
+ * desktopToken.ts), never on a write; granted only to the desktop app, with the sources' resource.
+ */
+export const COMMUNITY_READ_SCOPE = 'community:read';
+/** Every scope the desktop app may hold. */
+export const DESKTOP_SCOPES = [SOURCES_SCOPE, COMMUNITY_READ_SCOPE] as const;
+
 /** The `software_id` the desktop app registers with (RFC 7591), one client per device: what marks a client as the app. */
 export const DESKTOP_SOFTWARE_ID = 'it.lexcraft.app';
 /** A desktop access token lives ten minutes; its refresh token rotates at every use (`exchangeRefresh`). */
