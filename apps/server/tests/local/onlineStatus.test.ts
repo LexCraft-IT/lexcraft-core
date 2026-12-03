@@ -1,0 +1,98 @@
+// The page's view of the online access and its «Collega» (contract §7.1-7.3, the new sign-in flow of G-659).
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { afterEach, describe, expect, it } from 'vitest';
+import { AccessHolder, USER_NEEDED_WINDOW_MS, parseAccessLine } from '../../src/local/access';
+import { onlineStatus } from '../../src/local/onlineStatus';
+import { call } from './http';
+
+const TOKEN = 'tok_ABC-123_xyz';
+let server: http.Server | null = null;
+
+async function start(access: AccessHolder | null): Promise<number> {
+  const app = express();
+  app.use(onlineStatus(access));
+  server = http.createServer(app);
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
+  return (server.address() as AddressInfo).port;
+}
+
+afterEach(() => new Promise<void>((resolve) => {
+  if (!server) return resolve();
+  server.closeAllConnections();
+  server.close(() => resolve());
+  server = null;
+}));
+
+describe('the access line with its scopes (§7.1)', () => {
+  it('reads the scopes after the time, and keeps the old line as sources:read only', () => {
+    expect(parseAccessLine(`access=${TOKEN} expires=1700000000 scopes=sources:read,community:read`)).toEqual({
+      kind: 'set', token: TOKEN, expires: 1700000000, scopes: ['sources:read', 'community:read'],
+    });
+    expect(parseAccessLine(`access=${TOKEN} expires=1700000000`)).toEqual({ kind: 'set', token: TOKEN, expires: 1700000000, scopes: ['sources:read'] });
+  });
+
+  it('refuses scopes written otherwise: spaces, capitals, symbols, an empty list, more than eight', () => {
+    for (const tail of ['scopes=', 'scopes=Sources:read', 'scopes=sources:read community:read', 'scopes=a;b', `scopes=${Array(9).fill('a').join(',')}`]) {
+      expect(parseAccessLine(`access=${TOKEN} expires=1700000000 ${tail}`), tail).toBeNull();
+    }
+  });
+});
+
+describe('GET /api/local/online (§7.3)', () => {
+  const now = 1_700_000_000_000;
+  const holder = (lines: string[] = []) => new AccessHolder({ write: (line) => { lines.push(line); }, now: () => now });
+
+  it('says unavailable without an online origin', async () => {
+    const port = await start(null);
+    const answer = await call(port, { path: '/api/local/online' });
+    expect(JSON.parse(answer.text)).toEqual({ available: false, signedIn: false, glosse: false });
+    expect(answer.headers['cache-control']).toBe('no-store');
+  });
+
+  it('says signed in, and whether the token may read the glosse, never the token or its scopes', async () => {
+    const access = holder();
+    const port = await start(access);
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false });
+    access.set(TOKEN, now / 1000 + 600);
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: true, glosse: false });
+    access.set(TOKEN, now / 1000 + 600, ['sources:read', 'community:read']);
+    const answer = await call(port, { path: '/api/local/online' });
+    expect(JSON.parse(answer.text)).toEqual({ available: true, signedIn: true, glosse: true });
+    expect(answer.text).not.toContain(TOKEN);
+    expect(answer.text).not.toContain('community:read');
+    // An expired token reads nothing.
+    access.set(TOKEN, now / 1000 + 10, ['sources:read', 'community:read']);
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false });
+  });
+});
+
+describe('POST /api/local/online/sign-in (§7.2-7.3)', () => {
+  it('tells the shell the lawyer asked, with the web\'s header only, at most once per 2 s', async () => {
+    let clock = 1_700_000_000_000;
+    const lines: string[] = [];
+    const access = new AccessHolder({ write: (line) => { lines.push(line); }, now: () => clock });
+    const port = await start(access);
+    const ask = (headers: Record<string, string> = { 'x-visualex-client': 'web' }) => call(port, { method: 'POST', path: '/api/local/online/sign-in', headers, body: {} });
+
+    expect((await ask({})).status).toBe(403);
+    expect(lines).toEqual([]);
+    expect((await ask()).status).toBe(202);
+    expect((await ask()).status).toBe(202);
+    expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=user\n']);
+    clock += USER_NEEDED_WINDOW_MS;
+    await ask();
+    expect(lines).toHaveLength(2);
+    // The other reasons keep their own window: a «Collega» does not hold back a refused token's line.
+    access.needed('refused');
+    expect(lines).toHaveLength(3);
+  });
+
+  it('answers 409 without an online origin', async () => {
+    const port = await start(null);
+    const answer = await call(port, { method: 'POST', path: '/api/local/online/sign-in', headers: { 'x-visualex-client': 'web' }, body: {} });
+    expect(answer.status).toBe(409);
+    expect(JSON.parse(answer.text).code).toBe('online_unavailable');
+  });
+});

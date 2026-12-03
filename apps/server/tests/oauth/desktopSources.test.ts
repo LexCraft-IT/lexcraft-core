@@ -4,8 +4,9 @@ import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
-import { DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
+import { COMMUNITY_READ_SCOPE, DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
 import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
+import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from '../../src/middleware/desktopToken';
 import { forgetRecentRotations } from '../../src/oauth/tokens';
 import expressApp from '../../src/app';
 import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
@@ -55,10 +56,10 @@ function authorize(clientId: string, overrides: Record<string, string | undefine
 const errorOf = (location: string) => new URL(location).searchParams.get('error');
 
 /** The whole flow for one device: registration, authorization, the user's approval, the code for tokens. */
-async function connectDesktop(user: TestUser, decisionExtra: Record<string, unknown> = {}) {
-  const clientId = await desktopClientId();
+async function connectDesktop(user: TestUser, decisionExtra: Record<string, unknown> = {}, scope: string = SOURCES_SCOPE, existingClientId?: string) {
+  const clientId = existingClientId ?? (await desktopClientId());
   const { verifier, challenge } = pkcePair();
-  const started = await authorize(clientId, { code_challenge: challenge });
+  const started = await authorize(clientId, { code_challenge: challenge, scope });
   const requestId = new URL(started.headers.location).searchParams.get('request');
   if (!requestId) throw new Error(`authorize did not reach the consent page: ${started.headers.location}`);
   const consent = await request(app).get(`/api/oauth/requests/${requestId}`).set(authHeader(user));
@@ -180,6 +181,75 @@ describe('the consent page and «App collegate» name the device plainly', () =>
   });
 });
 
+describe('the glosse, read-only, with community:read (G-659, glosse (b))', () => {
+  let alice: TestUser;
+  beforeEach(async () => {
+    alice = await createTestUser('desktop-glosse');
+  });
+  const glosse = (token: string, path: string) => request(app).get(path).set('Authorization', `Bearer ${token}`);
+
+  it('names the reading on the consent page, and gives it only when the app asks for it', async () => {
+    const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    expect(both.body.scope.split(' ').sort()).toEqual([COMMUNITY_READ_SCOPE, SOURCES_SCOPE].sort());
+    expect(both.consent.scopes.map((s: { scope: string }) => s.scope)).toEqual([SOURCES_SCOPE, COMMUNITY_READ_SCOPE]);
+    expect(both.consent.scopes[1].label).toContain('solo lettura');
+    const only = await connectDesktop(alice);
+    expect(only.body.scope).toBe(SOURCES_SCOPE);
+  });
+
+  it('reads an article\'s glosse, its passages\' and one glossa with community:read; the token alone does not', async () => {
+    const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    const only = await connectDesktop(alice);
+    const expected: Array<[string, number]> = [
+      ['/api/article-discussions?normaKey=k&articleId=1', 200],
+      ['/api/article-discussions/passages?normaKey=k&articleId=1', 200],
+      ['/api/article-discussions/no-such-thread', 404],
+    ];
+    for (const [path, status] of expected) {
+      expect((await glosse(both.access, path)).status, path).toBe(status);
+      expect((await glosse(only.access, path)).status, path).toBe(401);
+    }
+  });
+
+  it('never writes, and never reads the community\'s feed, with it', async () => {
+    const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    const post = await request(app).post('/api/article-discussions').set('Authorization', `Bearer ${both.access}`).send({ title: 'x', body: 'y' });
+    expect(post.status).toBe(401);
+    // Express routes without regard to case: the feed is refused however it is written.
+    for (const feed of ['/api/article-discussions/feed', '/api/article-discussions/FEED', '/api/article-discussions/Feed/']) {
+      expect((await glosse(both.access, feed)).status, feed).toBe(401);
+    }
+    expect(await prisma.articleThread.count()).toBe(0);
+  });
+
+  it('keeps sources:read in every token: a refresh narrowed to community:read is refused, and a full one lives ten minutes', async () => {
+    const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    const refresh = (scope?: string) =>
+      request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', client_id: both.clientId, refresh_token: both.refresh, resource: SOURCES, ...(scope ? { scope } : {}) });
+    const narrowed = await refresh(COMMUNITY_READ_SCOPE);
+    expect(narrowed.status).toBe(400);
+    expect(narrowed.body.error).toBe('invalid_scope');
+    const full = await refresh();
+    expect(full.status).toBe(200);
+    expect(full.body.expires_in).toBe(600);
+  });
+
+  it('caps made-up tokens per address before reading them, as the scrape gate does', async () => {
+    const gate = express();
+    gate.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead(SOURCES, 2), (_req, res) => void res.status(200).end());
+    const server = gate.listen(0, '127.0.0.1');
+    server.unref();
+    const made = () => request(server).get('/api/article-discussions').set('Authorization', `Bearer ${randomBytes(32).toString('base64url')}`);
+    expect([(await made()).status, (await made()).status, (await made()).status]).toEqual([401, 401, 429]);
+    server.close();
+  });
+
+  it('is never offered to an MCP client', async () => {
+    const other = await request(app).post('/oauth/register').send({ client_name: 'Claude Code', redirect_uris: [DESKTOP_REDIRECT] });
+    expect(errorOf((await authorize(other.body.client_id, { resource: RESOURCE, scope: COMMUNITY_READ_SCOPE })).headers.location)).toBe('invalid_scope');
+  });
+});
+
 describe('the desktop token\'s life', () => {
   let alice: TestUser;
   beforeEach(async () => {
@@ -230,6 +300,24 @@ describe('the desktop token\'s life', () => {
     const list = await request(app).get('/api/oauth/grants').set(authHeader(alice));
     expect(list.body.filter((grant: { kind: string }) => grant.kind === 'desktop')).toEqual([]);
     expect((await verify(connected.access)).status).toBe(401);
+  });
+
+  it('a second sign-in on the same device survives the app revoking the chain it replaces; signing out of the last chain removes the device', async () => {
+    const first = await connectDesktop(alice);
+    // The same device signs in again (it keeps its client id): the live grant is reused, a new chain is issued.
+    const second = await connectDesktop(alice, {}, SOURCES_SCOPE, first.clientId);
+    const grants = await prisma.oAuthGrant.findMany({ where: { clientId: first.clientId } });
+    expect(grants).toHaveLength(1);
+    // The app revokes the refresh token it replaced, as it does after every new sign-in.
+    const revokeOld = await request(app).post('/oauth/revoke').type('form').send({ client_id: first.clientId, token: first.refresh });
+    expect(revokeOld.status).toBe(200);
+    expect((await verify(second.access)).status).toBe(204);
+    expect((await verify(first.access)).status).toBe(401);
+    expect((await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grants[0].id } })).revokedAt).toBeNull();
+    // «Esci da LexCraft online»: the last chain goes, and the device's connection with it.
+    await request(app).post('/oauth/revoke').type('form').send({ client_id: first.clientId, token: second.refresh });
+    expect((await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grants[0].id } })).revokedAt).not.toBeNull();
+    expect((await verify(second.access)).status).toBe(401);
   });
 
   it('stops working once expired', async () => {
@@ -291,7 +379,7 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
   });
 
   it('authenticates nothing on any other route of the server: the answer is the one a made-up token gets', async () => {
-    const connected = await connectDesktop(alice);
+    const connected = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
     const madeUp = randomBytes(32).toString('base64url');
     const routes = listRoutes();
     // The walk must really see the app: hundreds of routes, the source gate among them.
@@ -304,7 +392,7 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
     const differences: string[] = [];
     let compared = 0;
     for (const route of routes) {
-      if (route.path === '/api/auth/verify') continue;
+      if (acceptsDesktop(route)) continue;
       const path = route.path.replace(/:[A-Za-z_]+/g, 'x');
       const call = (token: string) => request(app)[route.method](path).set('Authorization', `Bearer ${token}`).send({});
       const real = await call(connected.access);
@@ -320,9 +408,17 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
       }
     }
     expect(differences).toEqual([]);
-    expect(compared).toBe(routes.filter((route) => route.path !== '/api/auth/verify').length);
+    expect(compared).toBe(routes.filter((route) => !acceptsDesktop(route)).length);
   });
 });
+
+/**
+ * Where the desktop token may act: the ingress's question for the sources, and the three glosse readings with
+ * `community:read` (G-659). Everywhere else it must get what a made-up token gets.
+ */
+const acceptsDesktop = (route: { method: string; path: string }) =>
+  route.path === '/api/auth/verify' ||
+  (route.method === 'get' && ['/api/article-discussions', '/api/article-discussions/passages', '/api/article-discussions/:threadId'].includes(route.path));
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
 interface RouteEntry { method: Method; path: string }

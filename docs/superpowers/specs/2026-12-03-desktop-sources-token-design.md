@@ -81,6 +81,24 @@ a source request.
 - **«App collegate».** `GET /api/oauth/grants` gives each connection its `kind`. The web shows the two kinds apart in
   its own pull request.
 
+### The glosse, read-only (glosse (b))
+
+Guglielmo: «no io voglio le glosse anche nell'app». The desktop app may also ask for `community:read`, and only for
+reading the community's glosse on an article:
+- **Where it is accepted.** `GET /api/article-discussions`, `GET /api/article-discussions/passages` and
+  `GET /api/article-discussions/:threadId` (not `/feed`), by `desktopCommunityRead` (`middleware/desktopToken.ts`),
+  mounted in `app.ts` before the general limiter so that it counts per user. A write with the token, or any other
+  route, gets what a made-up token gets: the route walk now runs with both scopes and allows only these and
+  `/api/auth/verify`.
+- **Why it is safe.** The glosse are what the community publishes for every signed-in member, not practice data,
+  and nothing can be written with the token.
+- **Who gets it.** Only the desktop app, with the sources' resource and only beside `sources:read`; an MCP client
+  asking for it gets `invalid_scope`.
+- **The consent page** names it: «Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall'app non
+  si pubblica nulla)».
+- **The local server** forwards the three readings to the online origin (a pull request of its own, on the forwarder).
+- **The gate** in front of the online server (Funnel) lets these three GET routes through, besides the sign-in's.
+
 ## Security points the review attacks
 
 | Attack | Answer |

@@ -76,6 +76,15 @@ async function start(extraEnv: NodeJS.ProcessEnv, after = ''): Promise<Running> 
   return one;
 }
 
+async function waitUntil(done: () => Promise<boolean> | boolean, ms = 5000): Promise<void> {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await done()) return;
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  throw new Error('condition not met in time');
+}
+
 const neededLines = (r: Running) => r.stdout().split('\n').filter((line) => line.startsWith('LEXCRAFT_ACCESS_NEEDED'));
 const future = () => Math.floor(Date.now() / 1000) + 600;
 const source = (r: Running) => call(r.port, { method: 'POST', path: '/fetch_article_text', headers: { cookie: r.cookie }, body: { act_type: 'codice civile', article: '1453' } });
@@ -126,6 +135,24 @@ describe('the entry point with an online origin', () => {
     await r.exited;
     expect(Date.now() - t0).toBeLessThan(3000);
   }, 120_000);
+
+  it('the page\'s online routes sit behind the window\'s guard: no cookie 403; with it, the status and «Collega» (§7.3)', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: 'https://lexcraft.invalid' });
+    expect((await call(r.port, { path: '/api/local/online' })).status).toBe(403);
+    expect((await call(r.port, { method: 'POST', path: '/api/local/online/sign-in', headers: { 'x-visualex-client': 'web' }, body: {} })).status).toBe(403);
+    expect(neededLines(r)).toEqual([]);
+
+    const status = await call(r.port, { path: '/api/local/online', headers: { cookie: r.cookie } });
+    expect(JSON.parse(status.text)).toEqual({ available: true, signedIn: false, glosse: false });
+    r.child.stdin!.write(`access=tok_entry-1 expires=${future()} scopes=sources:read,community:read\n`);
+    await waitUntil(async () => JSON.parse((await call(r.port, { path: '/api/local/online', headers: { cookie: r.cookie } })).text).glosse === true);
+
+    const ask = await call(r.port, { method: 'POST', path: '/api/local/online/sign-in', headers: { cookie: r.cookie, 'x-visualex-client': 'web' }, body: {} });
+    expect(ask.status).toBe(202);
+    await waitUntil(async () => neededLines(r).includes('LEXCRAFT_ACCESS_NEEDED reason=user'));
+    expect(r.stdout()).not.toContain('tok_entry-1');
+    expect(r.stderr()).not.toContain('tok_entry-1');
+  });
 
   it('/version stays local, and a source with no token never reaches the network', async () => {
     const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}` });

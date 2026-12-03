@@ -4,14 +4,16 @@ import net, { type AddressInfo } from 'node:net';
 import zlib from 'node:zlib';
 import express from 'express';
 import { AccessHolder, NEEDED_WINDOW_MS, USABLE_MARGIN_MS, onlineFromEnv, parseAccessLine, parseOnlineOrigin } from '../../src/local/access';
-import { NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
+import { WARM_PATH, NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
 import { call } from './http';
 
 /**
  * The sources through LexCraft online (G-659): the local router against a stub upstream on 127.0.0.1, with the access
  * the shell would hand it. The router takes an http origin here; only the entry point insists on https.
  */
-interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }
+interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string   /** The connection's source port, to see a connection reused (2b). */
+  port: number;
+}
 
 const TOKEN = 'tok_ABC-123_xyz';
 let upstream: http.Server;
@@ -33,7 +35,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 beforeAll(async () => {
   upstream = http.createServer(async (req, res) => {
     const body = await readBody(req);
-    seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body });
+    seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body, port: req.socket.remotePort ?? 0 });
     const path = (req.url ?? '').split('?')[0];
     res.on('close', () => closed.push(path));
     if (upstreamStatus401) return void res.writeHead(401, { 'content-type': 'application/json' }).end('{"detail":"no"}');
@@ -69,6 +71,7 @@ beforeAll(async () => {
     if (path === '/fetch_decision_pdf') return void res.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{"detail":"slow down"}');
     if (path === '/fetch_recitals') return; // never answers
     if (path === '/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}');
+    if (path.startsWith('/api/article-discussions')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":[]}');
     res.writeHead(404).end('upstream 404');
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
@@ -99,6 +102,8 @@ function raw(port: number, target: string): Promise<string> {
 
 let clock = 1_000_000_000_000;
 let lines: string[] = [];
+/** The forwarder's timing lines (2a). */
+let timings: string[] = [];
 let access: AccessHolder;
 let server: http.Server;
 let port: number;
@@ -112,7 +117,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); }, warm: false } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -126,6 +131,7 @@ beforeEach(() => {
   seen = [];
   closed = [];
   lines = [];
+  timings = [];
   releaseStream = null;
   upstreamStatus401 = false;
   clock = 1_000_000_000_000;
@@ -165,6 +171,26 @@ describe('with an online origin', () => {
     expect(seen[0].headers.accept).toBe('application/json');
     expect(seen[0].headers['accept-language']).toBe('it-IT');
     expect(lines).toEqual([]);
+  });
+
+  it('writes one timing line per forward: the route, the outcome and the times, never the query, the rest of the path, the body or the token', async () => {
+    await call(port, { path: '/fetch_tree/abc?urn=Mario%20Rossi%20contratto' });
+    await call(port, { method: 'POST', path: '/parse_query', body: { query: 'Mario Rossi contratto' } });
+    await waitFor(() => timings.length === 2);
+    expect(timings).toHaveLength(2);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_tree \d{3} headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    expect(timings[1]).toMatch(/^\[lexcraft\] source POST \/parse_query 201 headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    for (const line of timings) {
+      expect(line).not.toMatch(/Mario|Rossi|contratto|abc|urn/);
+      expect(line).not.toContain(TOKEN);
+    }
+  });
+
+  it('times a forward refused for want of a token, without reaching the network', async () => {
+    access.clear();
+    await call(port, { path: '/fetch_article_text' });
+    await waitFor(() => timings.length === 1);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_article_text 503:online_sign_in\(missing\) headers_ms=- total_ms=\d+ bytes=0$/);
   });
 
   it('forwards a POST with its body and content-type, and gives back the upstream status', async () => {
@@ -413,6 +439,90 @@ describe('with an online origin', () => {
   });
 });
 
+describe('the glosse, read-only, through the same channel (G-659, glosse (b))', () => {
+  beforeEach(async () => {
+    await startLocal(upstreamOrigin, 400);
+    signedIn();
+  });
+  afterEach(() => stopLocal());
+
+  it('forwards the three readings with the Bearer header, query rebuilt', async () => {
+    for (const path of ['/api/article-discussions?normaKey=k&articleId=1&sort=recent', '/api/article-discussions/passages?normaKey=k&articleId=1', '/api/article-discussions/thread-1']) {
+      const answer = await call(port, { path });
+      expect(answer.status, path).toBe(200);
+    }
+    expect(seen.map((request) => request.url)).toEqual([
+      '/api/article-discussions?normaKey=k&articleId=1&sort=recent',
+      '/api/article-discussions/passages?normaKey=k&articleId=1',
+      '/api/article-discussions/thread-1',
+    ]);
+    for (const request of seen) {
+      expect(request.method).toBe('GET');
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    }
+  });
+
+  it('never forwards the feed, a write, or a deeper path: they stay the app\'s', async () => {
+    expect((await call(port, { path: '/api/article-discussions/feed' })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussions/FEED' })).text).toBe('the app');
+    expect((await call(port, { method: 'POST', path: '/api/article-discussions', body: { title: 't' } })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussions/thread-1/comments' })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussion-comments/c1/vote' })).text).toBe('the app');
+    expect(seen).toEqual([]);
+  });
+
+  it('answers quietly without a token, and never asks the shell for a sign-in', async () => {
+    access.clear();
+    const answer = await call(port, { path: '/api/article-discussions/passages?normaKey=k&articleId=1' });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text).code).toBe('online_section');
+    expect(seen).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  it('answers quietly when the online server refuses the token (a connection without community:read)', async () => {
+    upstreamStatus401 = true;
+    const answer = await call(port, { path: '/api/article-discussions?normaKey=k&articleId=1' });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text).code).toBe('online_section');
+    expect(lines).toEqual([]);
+  });
+});
+
+describe('a warm connection to the online server (2b)', () => {
+  let warmServer: http.Server;
+  let warmAccess: AccessHolder;
+  let warmPort: number;
+  beforeEach(async () => {
+    warmAccess = holder();
+    const local = express();
+    local.use(localSources('test', { origin: upstreamOrigin, access: warmAccess, log: () => undefined }));
+    warmServer = http.createServer(local);
+    await new Promise<void>((resolve) => warmServer.listen(0, '127.0.0.1', resolve));
+    warmPort = (warmServer.address() as AddressInfo).port;
+  });
+  afterEach(() => new Promise<void>((resolve) => { warmServer.closeAllConnections(); warmServer.close(() => resolve()); }));
+
+  it('opens a connection ahead at each new token, on a public address and with nothing of the account', async () => {
+    warmAccess.set(TOKEN, clock / 1000 + 600);
+    expect(await waitFor(() => seen.some((request) => request.url === WARM_PATH))).toBe(true);
+    const warm = seen.find((request) => request.url === WARM_PATH)!;
+    expect(warm.method).toBe('GET');
+    expect(warm.headers.authorization).toBeUndefined();
+    expect(warm.headers.cookie).toBeUndefined();
+  });
+
+  it('reuses one connection for requests in a row, the warming one included', async () => {
+    warmAccess.set(TOKEN, clock / 1000 + 600);
+    await waitFor(() => seen.some((request) => request.url === WARM_PATH));
+    await call(warmPort, { path: '/fetch_tree' });
+    await call(warmPort, { path: '/fetch_tree' });
+    const ports = new Set(seen.map((request) => request.port));
+    expect(seen).toHaveLength(3);
+    expect(ports.size).toBe(1);
+  });
+});
+
 describe('when the online server cannot be reached', () => {
   it('answers 503 network_needed and writes no NEEDED line', async () => {
     // A port that was just free and has nothing listening.
@@ -454,12 +564,12 @@ describe('the access lines the shell writes on stdin', () => {
   const lineHolder = () => holder();
 
   it('parses a valid line, a sign-out and refuses the rest', () => {
-    expect(parseAccessLine('access=abc_DEF-123 expires=1893456000')).toEqual({ kind: 'set', token: 'abc_DEF-123', expires: 1893456000 });
-    expect(parseAccessLine('access=abc expires=1893456000\r')).toEqual({ kind: 'set', token: 'abc', expires: 1893456000 });
+    expect(parseAccessLine('access=abc_DEF-123 expires=1893456000')).toEqual({ kind: 'set', token: 'abc_DEF-123', expires: 1893456000, scopes: ['sources:read'] });
+    expect(parseAccessLine('access=abc expires=1893456000\r')).toEqual({ kind: 'set', token: 'abc', expires: 1893456000, scopes: ['sources:read'] });
     expect(parseAccessLine('access=')).toEqual({ kind: 'clear' });
     expect(parseAccessLine('access= ')).toEqual({ kind: 'clear' });
     const max = 'a'.repeat(512);
-    expect(parseAccessLine(`access=${max} expires=1`)).toEqual({ kind: 'set', token: max, expires: 1 });
+    expect(parseAccessLine(`access=${max} expires=1`)).toEqual({ kind: 'set', token: max, expires: 1, scopes: ['sources:read'] });
     for (const bad of [
       '', 'access', 'access=abc', 'access=abc expires=', 'access=abc expires=-1', 'access=abc expires=1.5', 'access=abc expires=soon',
       `access=${'a'.repeat(513)} expires=1`, 'access=a+b expires=1', 'access=a/b expires=1', 'access=a=b expires=1', 'access=abc  expires=1',

@@ -7,6 +7,7 @@ import { sessionCookieName } from '../auth/webSession';
 import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, windowGuard } from './guards';
 import { openWindowSession } from './profile';
 import { localSources, type SourcesForward } from './sources';
+import { onlineStatus } from './onlineStatus';
 
 /**
  * The page's policy. The window loads http://127.0.0.1, so this header is the page's only policy: the production
@@ -59,6 +60,8 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   })));
   local.use(windowGuard(windowToken));
 
+  // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
+  local.use(onlineStatus(online?.access ?? null));
   local.use(localSources(version, online));
   // The app answers /api, as online behind the ingress; its own 404 is the last word there.
   local.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? app(req, res, next) : next()));

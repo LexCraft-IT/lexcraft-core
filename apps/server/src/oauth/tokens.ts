@@ -21,7 +21,8 @@ async function issuePair(
   const refresh = randomSecret();
   const now = Date.now();
   // The desktop app's token (G-659) lives ten minutes: one taken from the computer's memory soon stops working.
-  const accessLifetime = scopes.access.includes(SOURCES_SCOPE) ? SOURCES_ACCESS_TOKEN_LIFETIME_MS : ACCESS_TOKEN_LIFETIME_MS;
+  // Read on the chain's scopes (the refresh token's), not the access token's: a narrowed desktop token is still one.
+  const accessLifetime = scopes.refresh.includes(SOURCES_SCOPE) ? SOURCES_ACCESS_TOKEN_LIFETIME_MS : ACCESS_TOKEN_LIFETIME_MS;
   const base = { grantId: grant.id, chainId, resource };
   await tx.oAuthToken.createMany({
     data: [
@@ -236,6 +237,10 @@ export async function exchangeRefresh(
   // Deletion is the grant's to decide, read live elsewhere: a client that asks for it again
   // on refresh (every scope it once asked) is not refused, it simply does not get it here.
   const asked = scopes?.filter((scope) => scope && !IGNORED_SCOPES.has(scope) && scope !== DELETE_SCOPE);
+  // A desktop chain keeps `sources:read` in every token: `community:read` never goes alone (G-659).
+  if (asked && asked.length > 0 && row.scopes.includes(SOURCES_SCOPE) && !asked.includes(SOURCES_SCOPE)) {
+    throw new InvalidScopeError('the desktop app keeps sources:read in every token');
+  }
   if (asked && asked.some((scope) => !row.scopes.includes(scope))) {
     throw new InvalidScopeError('scope exceeds what was granted');
   }
@@ -307,9 +312,22 @@ export async function revokeClientToken(client: OAuthClientInformationFull, toke
   const row = await prisma.oAuthToken.findUnique({ where: { tokenHash: sha256(token) }, include: { grant: true } });
   if (!row || row.grant.clientId !== client.client_id) return;
   if (row.kind === 'REFRESH' && row.scopes.includes(SOURCES_SCOPE)) {
-    // The desktop app's «Esci da LexCraft online» (G-659): signing out removes the device's connection, so it leaves
-    // «App collegate» as well. An MCP client's revoked refresh token keeps taking its chain only.
-    await revokeGrant(row.grantId);
+    // The desktop app (G-659). Its chain goes; the device's connection goes too when no other chain of it is alive, so
+    // «Esci da LexCraft online» removes the device from «App collegate». A new sign-in on the same device reuses the
+    // grant (consent.ts) and then revokes the chain it replaces: that must not take the new chain with it, or every
+    // second sign-in would leave the lawyer signed out. An MCP client's revoked refresh token takes its chain only.
+    await revokeChain(row.chainId);
+    const otherLive = await prisma.oAuthToken.count({
+      where: {
+        grantId: row.grantId,
+        kind: 'REFRESH',
+        chainId: { not: row.chainId },
+        revokedAt: null,
+        rotatedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+    });
+    if (otherLive === 0) await revokeGrant(row.grantId);
   } else if (row.kind === 'REFRESH') {
     await revokeChain(row.chainId);
   } else {
