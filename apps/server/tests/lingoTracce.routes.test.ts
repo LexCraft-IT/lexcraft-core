@@ -1,9 +1,16 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../src/lib/db';
 import { request, app, createTestUser, authHeader, prisma, type TestUser } from './helpers';
+import { setSwitch } from '../src/assistant/switches';
 
 const BASE = '/api/lingo/simulazioni/tracce';
 const TEXT = 'Tizio acquista da Caio un bene che si rivela difettoso. '.repeat(3);
+
+/** As an administrator switches it: `GET /features`' few seconds of memory are cleared too. */
+async function switchTraces(enabled: boolean) {
+  const admin = await prisma.user.findFirstOrThrow();
+  await setSwitch('lingo_traces', enabled, admin.id);
+}
 
 const SUMMARY_KEYS = ['difficolta', 'fonteTraccia', 'id', 'materia', 'sottoTipoAtto', 'tipoProva', 'titolo'];
 
@@ -25,10 +32,28 @@ async function makeTraccia(overrides: Partial<Prisma.LingoTracciaUncheckedCreate
   });
 }
 
+describe('the switch lingo_traces', () => {
+  it('answers 404 on every route while lingo_traces is off', async () => {
+    const alice = await createTestUser('lingo-switch');
+    const traccia = await makeTraccia();
+    await switchTraces(true);
+    expect((await request(app).get(BASE).set(authHeader(alice))).status).toBe(200);
+
+    await switchTraces(false);
+    expect((await request(app).get(BASE).set(authHeader(alice))).status).toBe(404);
+    expect((await request(app).get(`${BASE}/${traccia.id}`).set(authHeader(alice))).status).toBe(404);
+    expect((await request(app).get('/api/features')).body).toMatchObject({ lingoTraces: false });
+
+    await switchTraces(true);
+    expect((await request(app).get('/api/features')).body).toMatchObject({ lingoTraces: true });
+  });
+});
+
 describe('GET /api/lingo/simulazioni/tracce', () => {
   let alice: TestUser;
   beforeEach(async () => {
     alice = await createTestUser('lingo-alice');
+    await switchTraces(true);
   });
 
   it('answers 401 without a token', async () => {
@@ -121,6 +146,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
   let alice: TestUser;
   beforeEach(async () => {
     alice = await createTestUser('lingo-bob');
+    await switchTraces(true);
   });
 
   it('answers 401 without a token', async () => {
