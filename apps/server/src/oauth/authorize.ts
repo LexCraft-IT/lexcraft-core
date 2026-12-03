@@ -8,7 +8,7 @@ import {
   OAuthError,
 } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
-import { DELETE_SCOPE, IGNORED_SCOPES, SCOPES, SOURCES_SCOPE, isDesktopClient, type OAuthConfig } from './config';
+import { DELETE_SCOPE, DESKTOP_SCOPES, IGNORED_SCOPES, SCOPES, SOURCES_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_REQUEST_LIFETIME_MS = 10 * 60 * 1000;
@@ -32,14 +32,14 @@ export function requestedScopes(scopes: string[] | undefined): string[] {
 }
 
 /**
- * The scopes of a desktop request (G-659): the sources' one scope, asked or implied; anything else is refused, so the
- * desktop app can never be granted a permission over the user's data.
+ * The scopes of a desktop request (G-659): the sources' scope, always, and the community's glosse read-only if asked;
+ * anything else is refused, so the desktop app can never be granted a permission over the user's data.
  */
 export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
   const asked = (scopes ?? []).filter((scope) => scope && !IGNORED_SCOPES.has(scope));
-  const other = asked.filter((scope) => scope !== SOURCES_SCOPE);
+  const other = asked.filter((scope) => !(DESKTOP_SCOPES as readonly string[]).includes(scope));
   if (other.length > 0) throw new InvalidScopeError(`unsupported scope for the desktop app: ${other.join(' ')}`);
-  return [SOURCES_SCOPE];
+  return DESKTOP_SCOPES.filter((scope) => scope === SOURCES_SCOPE || asked.includes(scope));
 }
 
 /**

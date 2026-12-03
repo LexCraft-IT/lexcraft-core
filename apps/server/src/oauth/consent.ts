@@ -1,6 +1,6 @@
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
-import { DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
+import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
 
@@ -22,6 +22,8 @@ export const SCOPE_LABELS: Record<string, string> = {
   // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
   [SOURCES_SCOPE]:
     'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
+  // G-659, glosse (b): reading only; nothing is written from the app.
+  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall’app non si pubblica nulla)',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;

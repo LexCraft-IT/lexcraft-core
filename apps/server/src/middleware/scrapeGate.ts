@@ -5,57 +5,17 @@ import { authenticate } from './auth';
 import { provesWebOrigin, refuseCrossSite } from './csrfGuard';
 import { webSession } from './webSession';
 import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
-import { prisma } from '../lib/prisma';
 import { SOURCES_SCOPE, oauthConfig } from '../oauth/config';
-import { canonicalResource } from '../oauth/authorize';
-import { findActiveAccessToken } from '../oauth/tokens';
-
-/** How often a desktop connection's «last used» is written: enough to show it, without a write per search. */
-export const LAST_USED_EVERY_MS = 5 * 60 * 1000;
+import { desktopToken } from './desktopToken';
+export { LAST_USED_EVERY_MS } from './desktopToken';
 
 /**
- * The desktop app's sources token (G-659), recognised here and nowhere else: GET /api/auth/verify, the ingress's
- * question before a source request. A token of the sources resource with its one scope, live, its grant live and its
- * user active, sets the user; the quota below then applies as to anyone. Anything else that looks like such a token
- * (not a JWT) is refused here, so it never reaches `authenticate`. Data minimisation (Guglielmo, G-659): of a desktop
- * connection the server keeps that it is connected and when it was last used, never what it searched.
+ * The desktop app's sources token (G-659), at GET /api/auth/verify, the ingress's question before a source request: a
+ * token of the sources resource with `sources:read` sets the user, and the quota below applies as to anyone. The token
+ * is read by `desktopToken` (middleware/desktopToken.ts), which keeps the reading in one place for both of its uses.
  */
-export function desktopSourcesToken(sourcesResource: string = oauthConfig.sourcesResource): RequestHandler {
-  const resource = canonicalResource(sourcesResource);
-  return async (req: Request, res: Response, next: NextFunction) => {
-    const header = req.headers.authorization;
-    if (!header?.startsWith('Bearer ')) return next();
-    const token = header.slice(7);
-    // A JWT is `authenticate`'s; the authorization server's tokens are opaque.
-    if (token.split('.').length === 3) return next();
-    try {
-      const found = await findActiveAccessToken(token);
-      if (!found || found.token.resource !== resource || !found.token.scopes.includes(SOURCES_SCOPE)) {
-        res.status(401).json({ detail: 'Accesso a LexCraft online scaduto: accedi di nuovo dall’app.', code: 'invalid_token' });
-        return;
-      }
-      const user = await prisma.user.findUnique({ where: { id: found.grant.userId } });
-      if (!user || !user.isActive) {
-        res.status(401).json({ detail: 'Accesso a LexCraft online scaduto: accedi di nuovo dall’app.', code: 'invalid_token' });
-        return;
-      }
-      const last = found.grant.lastUsedAt?.getTime() ?? 0;
-      if (Date.now() - last >= LAST_USED_EVERY_MS) {
-        // Only a mark for «App collegate»: a write that fails does not refuse the search.
-        await prisma.oAuthGrant.update({ where: { id: found.grant.id }, data: { lastUsedAt: new Date() } }).catch((err: unknown) => {
-          console.error('[scrapeGate] could not note a desktop connection\'s last use:', err);
-        });
-      }
-      req.user = user;
-      req.authClient = 'desktop';
-      next();
-    } catch (err) {
-      // The token could not be read (the database did not answer): our fault, not an ended session, as `authenticate` says.
-      console.error('[scrapeGate] could not read a desktop token:', err);
-      res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
-    }
-  };
-}
+export const desktopSourcesToken = (sourcesResource: string = oauthConfig.sourcesResource): RequestHandler =>
+  desktopToken(SOURCES_SCOPE, sourcesResource);
 
 /** `authenticate`, except for a request the desktop token already authenticated (it has no JWT for `authenticate`). */
 const authenticated: RequestHandler = (req, res, next) =>
