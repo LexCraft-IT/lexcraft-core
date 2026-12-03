@@ -99,6 +99,8 @@ function raw(port: number, target: string): Promise<string> {
 
 let clock = 1_000_000_000_000;
 let lines: string[] = [];
+/** The forwarder's timing lines (2a). */
+let timings: string[] = [];
 let access: AccessHolder;
 let server: http.Server;
 let port: number;
@@ -112,7 +114,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); } } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -126,6 +128,7 @@ beforeEach(() => {
   seen = [];
   closed = [];
   lines = [];
+  timings = [];
   releaseStream = null;
   upstreamStatus401 = false;
   clock = 1_000_000_000_000;
@@ -165,6 +168,26 @@ describe('with an online origin', () => {
     expect(seen[0].headers.accept).toBe('application/json');
     expect(seen[0].headers['accept-language']).toBe('it-IT');
     expect(lines).toEqual([]);
+  });
+
+  it('writes one timing line per forward: the route, the outcome and the times, never the query, the rest of the path, the body or the token', async () => {
+    await call(port, { path: '/fetch_tree/abc?urn=Mario%20Rossi%20contratto' });
+    await call(port, { method: 'POST', path: '/parse_query', body: { query: 'Mario Rossi contratto' } });
+    await waitFor(() => timings.length === 2);
+    expect(timings).toHaveLength(2);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_tree \d{3} headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    expect(timings[1]).toMatch(/^\[lexcraft\] source POST \/parse_query 201 headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    for (const line of timings) {
+      expect(line).not.toMatch(/Mario|Rossi|contratto|abc|urn/);
+      expect(line).not.toContain(TOKEN);
+    }
+  });
+
+  it('times a forward refused for want of a token, without reaching the network', async () => {
+    access.clear();
+    await call(port, { path: '/fetch_article_text' });
+    await waitFor(() => timings.length === 1);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_article_text 503:online_sign_in\(missing\) headers_ms=- total_ms=\d+ bytes=0$/);
   });
 
   it('forwards a POST with its body and content-type, and gives back the upstream status', async () => {

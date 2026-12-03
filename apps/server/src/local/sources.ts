@@ -34,7 +34,22 @@ export interface SourcesForward {
   origin: string;
   access: AccessHolder;
   headersTimeoutMs?: number;
+  /**
+   * Where each forward's timing line goes (2a, «scattoso»): stderr by default, which the shell writes to server.log.
+   * The line names the route from SOURCE_ROUTES, the outcome and the times; never the rest of the path, the query or
+   * a body (G-659, data minimisation).
+   */
+  log?: (line: string) => void;
 }
+
+/** The SOURCE_ROUTES entry a path begins with, or `?`: what the timing line may name of a request. */
+function routeOf(originalUrl: string): string {
+  const cut = originalUrl.indexOf('?');
+  const lower = (cut === -1 ? originalUrl : originalUrl.slice(0, cut)).toLowerCase();
+  return SOURCE_ROUTES.find((entry) => lower === entry || lower.startsWith(`${entry}/`)) ?? '?';
+}
+
+const stderrLine = (line: string) => void process.stderr.write(`${line}\n`);
 
 /**
  * The upstream address, built only from constants and checked parts, never from the request's own text: the origin
@@ -81,12 +96,28 @@ function networkNeeded(res: Response): void {
  * Forwards one request. The answer to the web is never 401 (the web takes a 401 for the end of its session), and
  * nothing here logs a query, a body or the token.
  */
-function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: SourcesForward) {
+function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine }: SourcesForward) {
   const allowedOrigin = new URL(origin).origin;
   return async (req: Request, res: Response): Promise<void> => {
+    const started = performance.now();
+    const route = routeOf(req.originalUrl);
+    let headersMs: number | null = null;
+    let bytes = 0;
+    let outcome = '';
+    res.once('finish', () => timing('finish'));
+    res.once('close', () => timing('close'));
+    let logged = false;
+    function timing(how: 'finish' | 'close') {
+      if (logged) return;
+      logged = true;
+      const total = Math.round(performance.now() - started);
+      const headers = headersMs === null ? '-' : String(headersMs);
+      log(`[lexcraft] source ${req.method} ${route} ${outcome || res.statusCode} headers_ms=${headers} total_ms=${total} bytes=${bytes}${how === 'close' && !res.writableFinished ? ' aborted' : ''}`);
+    }
     const held = access.current();
     if (!held.ok) {
       if (!isBackground(req.originalUrl)) access.needed(held.reason);
+      outcome = `503:online_sign_in(${held.reason})`;
       return signIn(res);
     }
     // The address the web called, rebuilt from checked parts (`upstreamUrl`): the ingress decodes %2f, %5c and %2e, so
@@ -126,15 +157,18 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: So
     } catch {
       clearTimeout(timer);
       res.off('close', onClose);
+      outcome = '503:network_needed';
       if (!res.destroyed && !res.headersSent) networkNeeded(res);
       return;
     }
     clearTimeout(timer);
+    headersMs = Math.round(performance.now() - started);
 
     if (upstream.status === 401) {
       void upstream.body?.cancel().catch(() => undefined);
       res.off('close', onClose);
       access.needed('refused');
+      outcome = '503:online_sign_in(refused)';
       return signIn(res);
     }
     if (upstream.status >= 300 && upstream.status < 400) {
@@ -154,8 +188,12 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: So
       if (value !== null && !(name === 'content-length' && encoded)) res.setHeader(name, value);
     }
     if (!upstream.body) return void res.end();
+    const body = Readable.fromWeb(upstream.body as unknown as WebReadableStream);
+    body.on('data', (chunk: Buffer) => {
+      bytes += chunk.length;
+    });
     try {
-      await pipeline(Readable.fromWeb(upstream.body as unknown as WebReadableStream), res);
+      await pipeline(body, res);
     } catch {
       // The upstream broke off after the headers, or the web went away: the response is already under way, so end it.
       res.destroy();
