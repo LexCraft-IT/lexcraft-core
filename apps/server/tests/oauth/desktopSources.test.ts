@@ -1,12 +1,22 @@
 // The desktop app's sources token (G-659, spec 2026-12-03-desktop-sources-token): registration, authorization, the
 // token's life, the one place it is accepted, and every place it is not.
 import { randomBytes } from 'node:crypto';
+import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
 import { DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
-import { LAST_USED_EVERY_MS } from '../../src/middleware/scrapeGate';
+import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
 import expressApp from '../../src/app';
-import { RESOURCE, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
+import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
+
+// The route walk sends hundreds of requests with two tokens that are not JWTs, which the general limiter counts as
+// anonymous (100 a minute): it would answer 429 to most of them and compare nothing. In this file the general, the
+// write and the session-check limiters let everything through; the quota at the gate is the gate's own and stays.
+vi.mock('../../src/middleware/rateLimiter', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../src/middleware/rateLimiter')>();
+  const pass = async (_req: unknown, _res: unknown, next: () => void) => next();
+  return { ...actual, globalRateLimiter: pass, writeRateLimiter: pass, sessionCheckRateLimiter: pass, chargeWrites: async () => true };
+});
 
 const SOURCES = 'http://localhost:3001/sources';
 const DESKTOP_REDIRECT = 'http://127.0.0.1:51234/callback';
@@ -44,14 +54,14 @@ function authorize(clientId: string, overrides: Record<string, string | undefine
 const errorOf = (location: string) => new URL(location).searchParams.get('error');
 
 /** The whole flow for one device: registration, authorization, the user's approval, the code for tokens. */
-async function connectDesktop(user: TestUser) {
+async function connectDesktop(user: TestUser, decisionExtra: Record<string, unknown> = {}) {
   const clientId = await desktopClientId();
   const { verifier, challenge } = pkcePair();
   const started = await authorize(clientId, { code_challenge: challenge });
   const requestId = new URL(started.headers.location).searchParams.get('request');
   if (!requestId) throw new Error(`authorize did not reach the consent page: ${started.headers.location}`);
   const consent = await request(app).get(`/api/oauth/requests/${requestId}`).set(authHeader(user));
-  const decision = await request(app).post(`/api/oauth/requests/${requestId}/decision`).set(authHeader(user)).send({ approve: true });
+  const decision = await request(app).post(`/api/oauth/requests/${requestId}/decision`).set(authHeader(user)).send({ approve: true, ...decisionExtra });
   const redirect = new URL(decision.body.redirectTo);
   const tokens = await request(app).post('/oauth/token').type('form').send({
     grant_type: 'authorization_code',
@@ -144,6 +154,17 @@ describe('the consent page and «App collegate» name the device plainly', () =>
     expect((await verify(pc.access)).status).toBe(204);
   });
 
+  it('never gives the desktop app deletion: not offered, not taken from the decision, not switchable afterwards', async () => {
+    const connected = await connectDesktop(alice, { allowDelete: true });
+    expect(connected.consent.deletion).toBeNull();
+    expect(connected.body.scope).toBe(SOURCES_SCOPE);
+    const grant = await prisma.oAuthGrant.findFirstOrThrow({ where: { clientId: connected.clientId } });
+    expect(grant.scopes).toEqual([SOURCES_SCOPE]);
+    const patched = await request(app).patch(`/api/oauth/grants/${grant.id}`).set(authHeader(alice)).send({ canDelete: true });
+    expect(patched.status).toBe(409);
+    expect((await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grant.id } })).scopes).toEqual([SOURCES_SCOPE]);
+  });
+
   it('refuses a consent decision made by another site with the cookie alone (CSRF)', async () => {
     const clientId = await desktopClientId();
     const started = await authorize(clientId);
@@ -180,6 +201,24 @@ describe('the desktop token\'s life', () => {
     expect((await refresh(first.body.refresh_token)).status).toBe(400);
   });
 
+  it('refuses a wrong verifier, and a code used twice', async () => {
+    const clientId = await desktopClientId();
+    const { verifier, challenge } = pkcePair();
+    const started = await authorize(clientId, { code_challenge: challenge });
+    const requestId = new URL(started.headers.location).searchParams.get('request');
+    await request(app).get(`/api/oauth/requests/${requestId}`).set(authHeader(alice));
+    const decision = await request(app).post(`/api/oauth/requests/${requestId}/decision`).set(authHeader(alice)).send({ approve: true });
+    const code = new URL(decision.body.redirectTo).searchParams.get('code');
+    const exchange = (codeVerifier: string) =>
+      request(app).post('/oauth/token').type('form').send({ grant_type: 'authorization_code', client_id: clientId, code, code_verifier: codeVerifier, redirect_uri: DESKTOP_REDIRECT, resource: SOURCES });
+    expect((await exchange(pkcePair().verifier)).status).toBe(400);
+    const good = await exchange(verifier);
+    expect(good.status).toBe(200);
+    expect((await exchange(verifier)).status).toBe(400);
+    // The code replayed: the tokens it gave are revoked with it.
+    expect((await verify(good.body.access_token)).status).toBe(401);
+  });
+
   it('stops working once expired', async () => {
     const connected = await connectDesktop(alice);
     await prisma.oAuthToken.updateMany({ where: { kind: 'ACCESS', grant: { clientId: connected.clientId } }, data: { expiresAt: new Date(Date.now() - 1000) } });
@@ -208,6 +247,29 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
     expect(again.lastUsedAt!.getTime()).toBe(touched.lastUsedAt!.getTime());
   });
 
+  it('refuses an MCP client\'s token at the gate', async () => {
+    const mcp = await connectedTokens(alice);
+    const response = await verify(mcp.access);
+    expect(response.status).toBe(401);
+    expect(response.body.code).toBe('invalid_token');
+  });
+
+  it('logs the route of a search over the quota, never its words', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const gate = express();
+    gate.get('/verify', ...createScrapeGate({ userPoints: 1, windowSeconds: 60, ipPoints: 1000, sourcesResource: SOURCES }));
+    const server = gate.listen(0, '127.0.0.1');
+    server.unref();
+    const connected = await connectDesktop(alice);
+    const ask = () => request(server).get('/verify').set('Authorization', `Bearer ${connected.access}`).set('X-Forwarded-Uri', '/parse_query?q=Mario%20Rossi');
+    expect((await ask()).status).toBe(204);
+    expect((await ask()).status).toBe(429);
+    const logged = warn.mock.calls.map((call) => call.join(' ')).join('\n');
+    expect(logged).toContain('/parse_query');
+    expect(logged).not.toContain('Mario');
+    server.close();
+  });
+
   it('is inactive for the MCP server, and cannot be exchanged for an API token', async () => {
     const connected = await connectDesktop(alice);
     expect((await introspect(connected.access, mcpBasicAuth())).body).toEqual({ active: false });
@@ -227,17 +289,25 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
     expect(routes).toContainEqual({ method: 'delete', path: '/api/oauth/grants/:id' });
 
     const differences: string[] = [];
+    let compared = 0;
     for (const route of routes) {
       if (route.path === '/api/auth/verify') continue;
       const path = route.path.replace(/:[A-Za-z_]+/g, 'x');
       const call = (token: string) => request(app)[route.method](path).set('Authorization', `Bearer ${token}`).send({});
       const real = await call(connected.access);
       const fake = await call(madeUp);
-      if (real.status !== fake.status && real.status !== 429 && fake.status !== 429) {
+      // A limit reached would compare nothing: it is a failure of the walk, never a pass.
+      if (real.status === 429 || fake.status === 429) {
+        differences.push(`${route.method.toUpperCase()} ${route.path}: 429, not compared`);
+        continue;
+      }
+      compared += 1;
+      if (real.status !== fake.status) {
         differences.push(`${route.method.toUpperCase()} ${route.path}: ${real.status} with the token, ${fake.status} with a made-up one`);
       }
     }
     expect(differences).toEqual([]);
+    expect(compared).toBe(routes.filter((route) => route.path !== '/api/auth/verify').length);
   });
 });
 

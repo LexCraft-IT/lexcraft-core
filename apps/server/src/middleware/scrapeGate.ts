@@ -41,13 +41,18 @@ export function desktopSourcesToken(sourcesResource: string = oauthConfig.source
       }
       const last = found.grant.lastUsedAt?.getTime() ?? 0;
       if (Date.now() - last >= LAST_USED_EVERY_MS) {
-        await prisma.oAuthGrant.update({ where: { id: found.grant.id }, data: { lastUsedAt: new Date() } });
+        // Only a mark for «App collegate»: a write that fails does not refuse the search.
+        await prisma.oAuthGrant.update({ where: { id: found.grant.id }, data: { lastUsedAt: new Date() } }).catch((err: unknown) => {
+          console.error('[scrapeGate] could not note a desktop connection\'s last use:', err);
+        });
       }
       req.user = user;
       req.authClient = 'desktop';
       next();
     } catch (err) {
-      next(err);
+      // The token could not be read (the database did not answer): our fault, not an ended session, as `authenticate` says.
+      console.error('[scrapeGate] could not read a desktop token:', err);
+      res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
     }
   };
 }

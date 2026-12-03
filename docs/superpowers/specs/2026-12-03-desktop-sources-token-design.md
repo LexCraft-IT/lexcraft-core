@@ -85,6 +85,8 @@ a source request.
 | A token taken from the local server's memory | It lives ten minutes and works only at the gate, within the quota. The refresh token stays in the shell and the keychain, never in the local server. Revoking the device stops it. |
 | CSRF on consent | The decision is a cookie-authenticated write: it needs the web's header and origin (`csrfGuard`). Tested. |
 | An MCP token at the gate, or a desktop token at MCP | Neither is accepted: the token's resource is checked at both ends. Tested. |
+| Deletion given to the desktop app | Not offered on its consent page, dropped from a decision that asks for it, refused by `PATCH /api/oauth/grants/:id` (409). Tested. |
+| The database does not answer at the gate | 503, as `authenticate` says; a failed «last used» write never refuses a search. |
 
 ## Tests
 
@@ -99,4 +101,8 @@ a source request.
 - expiry;
 - the gate's 204 and the throttled last use;
 - MCP introspection and exchange;
-- a walk of every route the app registers, checking that the token gets what a made-up token gets.
+- a walk of every route the app registers, checking that the token gets what a made-up token gets. The general,
+  write and session-check limiters let everything through in that file, and a 429 fails the walk: every route is
+  compared.
+- no deletion for the desktop app, a wrong verifier and a replayed code, an MCP token at the gate, and the over-quota
+  warning without the search's words.

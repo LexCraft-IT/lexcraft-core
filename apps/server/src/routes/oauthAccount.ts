@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
-import { DELETE_SCOPE, SCOPES, isDesktopClient, oauthConfig } from '../oauth/config';
+import { DELETE_SCOPE, SCOPES, SOURCES_SCOPE, isDesktopClient, oauthConfig } from '../oauth/config';
 import { SCOPE_LABELS, decideAuthorizationRequest, readAuthorizationRequest } from '../oauth/consent';
 import { revokeGrant } from '../oauth/tokens';
 import { delegatedQuotaStatus } from '../middleware/delegated';
@@ -61,6 +61,8 @@ router.patch('/grants/:id', async (req, res) => {
     where: { id: req.params.id, userId: userId(req), revokedAt: null },
   });
   if (!grant) throw new AppError(404, 'Applicazione collegata non trovata.');
+  // The desktop app (G-659) reads the sources and nothing else: it can be revoked, never given deletion.
+  if (grant.scopes.includes(SOURCES_SCOPE)) throw new AppError(409, 'L’app LexCraft sul computer non elimina nulla: questo permesso non la riguarda.');
   const scopes = [...grant.scopes.filter((scope) => scope !== DELETE_SCOPE), ...(canDelete ? [DELETE_SCOPE] : [])];
   const updated = await prisma.oAuthGrant.update({ where: { id: grant.id }, data: { scopes } });
   res.json({ id: updated.id, scopes: updated.scopes, canDelete });
