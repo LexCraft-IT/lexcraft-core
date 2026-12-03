@@ -4,14 +4,16 @@ import net, { type AddressInfo } from 'node:net';
 import zlib from 'node:zlib';
 import express from 'express';
 import { AccessHolder, NEEDED_WINDOW_MS, USABLE_MARGIN_MS, onlineFromEnv, parseAccessLine, parseOnlineOrigin } from '../../src/local/access';
-import { NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
+import { WARM_PATH, NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
 import { call } from './http';
 
 /**
  * The sources through LexCraft online (G-659): the local router against a stub upstream on 127.0.0.1, with the access
  * the shell would hand it. The router takes an http origin here; only the entry point insists on https.
  */
-interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }
+interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders; body: string   /** The connection's source port, to see a connection reused (2b). */
+  port: number;
+}
 
 const TOKEN = 'tok_ABC-123_xyz';
 let upstream: http.Server;
@@ -33,7 +35,7 @@ function readBody(req: http.IncomingMessage): Promise<string> {
 beforeAll(async () => {
   upstream = http.createServer(async (req, res) => {
     const body = await readBody(req);
-    seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body });
+    seen.push({ method: req.method ?? '', url: req.url ?? '', headers: req.headers, body, port: req.socket.remotePort ?? 0 });
     const path = (req.url ?? '').split('?')[0];
     res.on('close', () => closed.push(path));
     if (upstreamStatus401) return void res.writeHead(401, { 'content-type': 'application/json' }).end('{"detail":"no"}');
@@ -99,6 +101,8 @@ function raw(port: number, target: string): Promise<string> {
 
 let clock = 1_000_000_000_000;
 let lines: string[] = [];
+/** The forwarder's timing lines (2a). */
+let timings: string[] = [];
 let access: AccessHolder;
 let server: http.Server;
 let port: number;
@@ -112,7 +116,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); }, warm: false } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -126,6 +130,7 @@ beforeEach(() => {
   seen = [];
   closed = [];
   lines = [];
+  timings = [];
   releaseStream = null;
   upstreamStatus401 = false;
   clock = 1_000_000_000_000;
@@ -165,6 +170,26 @@ describe('with an online origin', () => {
     expect(seen[0].headers.accept).toBe('application/json');
     expect(seen[0].headers['accept-language']).toBe('it-IT');
     expect(lines).toEqual([]);
+  });
+
+  it('writes one timing line per forward: the route, the outcome and the times, never the query, the rest of the path, the body or the token', async () => {
+    await call(port, { path: '/fetch_tree/abc?urn=Mario%20Rossi%20contratto' });
+    await call(port, { method: 'POST', path: '/parse_query', body: { query: 'Mario Rossi contratto' } });
+    await waitFor(() => timings.length === 2);
+    expect(timings).toHaveLength(2);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_tree \d{3} headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    expect(timings[1]).toMatch(/^\[lexcraft\] source POST \/parse_query 201 headers_ms=\d+ total_ms=\d+ bytes=\d+$/);
+    for (const line of timings) {
+      expect(line).not.toMatch(/Mario|Rossi|contratto|abc|urn/);
+      expect(line).not.toContain(TOKEN);
+    }
+  });
+
+  it('times a forward refused for want of a token, without reaching the network', async () => {
+    access.clear();
+    await call(port, { path: '/fetch_article_text' });
+    await waitFor(() => timings.length === 1);
+    expect(timings[0]).toMatch(/^\[lexcraft\] source GET \/fetch_article_text 503:online_sign_in\(missing\) headers_ms=- total_ms=\d+ bytes=0$/);
   });
 
   it('forwards a POST with its body and content-type, and gives back the upstream status', async () => {
@@ -410,6 +435,40 @@ describe('with an online origin', () => {
     expect(answer.status).toBe(503);
     expect(JSON.parse(answer.text)).toEqual({ detail: NETWORK_COPY, code: 'network_needed' });
     expect(lines).toEqual([]);
+  });
+});
+
+describe('a warm connection to the online server (2b)', () => {
+  let warmServer: http.Server;
+  let warmAccess: AccessHolder;
+  let warmPort: number;
+  beforeEach(async () => {
+    warmAccess = holder();
+    const local = express();
+    local.use(localSources('test', { origin: upstreamOrigin, access: warmAccess, log: () => undefined }));
+    warmServer = http.createServer(local);
+    await new Promise<void>((resolve) => warmServer.listen(0, '127.0.0.1', resolve));
+    warmPort = (warmServer.address() as AddressInfo).port;
+  });
+  afterEach(() => new Promise<void>((resolve) => { warmServer.closeAllConnections(); warmServer.close(() => resolve()); }));
+
+  it('opens a connection ahead at each new token, on a public address and with nothing of the account', async () => {
+    warmAccess.set(TOKEN, clock / 1000 + 600);
+    expect(await waitFor(() => seen.some((request) => request.url === WARM_PATH))).toBe(true);
+    const warm = seen.find((request) => request.url === WARM_PATH)!;
+    expect(warm.method).toBe('GET');
+    expect(warm.headers.authorization).toBeUndefined();
+    expect(warm.headers.cookie).toBeUndefined();
+  });
+
+  it('reuses one connection for requests in a row, the warming one included', async () => {
+    warmAccess.set(TOKEN, clock / 1000 + 600);
+    await waitFor(() => seen.some((request) => request.url === WARM_PATH));
+    await call(warmPort, { path: '/fetch_tree' });
+    await call(warmPort, { path: '/fetch_tree' });
+    const ports = new Set(seen.map((request) => request.port));
+    expect(seen).toHaveLength(3);
+    expect(ports.size).toBe(1);
   });
 });
 
