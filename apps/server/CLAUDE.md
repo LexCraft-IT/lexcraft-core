@@ -258,8 +258,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   refresh tokens 30 days and rotate; a replayed code revokes its chain, a
   replayed refresh token the whole grant, except a retry within 30 s (`GRACE_MS` in `oauth/tokens.ts`, the Security
   BCP's grace): the immediately previous refresh token, same client, grant and resource and no other scope, gets the
-  same new pair again. The pair is held in this process's memory only (at most 1000, each for 30 s); a restart or a
-  second instance remembers nothing and revokes, the safe side. Revoking (RFC 7009) a desktop app's refresh token
+  same new pair again, and only while that pair's refresh token is still current (one entry per chain, replaced at
+  each rotation: a token from two rotations back is a replay). Two presentations of one token at the same moment are
+  still a replay that revokes (finding 1b of the PR #53 review): the grace answers only a retry after the rotation. The pair is held in this process's memory only (at most
+  1000, each for 30 s); a restart or a second instance remembers nothing and revokes, the safe side. Revoking (RFC 7009) a desktop app's refresh token
   revokes its whole grant, so signing out of the app removes the device from «App collegate»; an MCP client's still
   takes its chain only. Introspection answers only the MCP
   server's credential (`mcp-omnilex`, HTTP Basic, `OAUTH_MCP_CLIENT_SECRET`).

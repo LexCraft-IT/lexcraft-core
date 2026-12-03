@@ -8,6 +8,7 @@ import {
   forgetRecentRotations,
   recentRotationCount,
   rememberRotationForTest,
+  remembersChain,
 } from '../../src/oauth/tokens';
 import { connectedTokens, introspect, refresh, registeredClientId } from './oauthHelpers';
 
@@ -79,9 +80,43 @@ describe('the grace for a retried refresh', () => {
   });
 
   it('keeps at most GRACE_MAX_ENTRIES rotations, dropping the oldest', () => {
-    const rotation = { clientId: 'c', grantId: 'g', resource: 'r', accessScopes: [], tokens: { access_token: 'a', token_type: 'Bearer' }, expiresAt: Date.now() + GRACE_MS };
-    for (let i = 0; i < GRACE_MAX_ENTRIES + 50; i += 1) rememberRotationForTest(`hash-${i}`, rotation);
+    const rotation = { oldRefreshHash: 'h', clientId: 'c', grantId: 'g', resource: 'r', accessScopes: [], tokens: { access_token: 'a', token_type: 'Bearer' }, expiresAt: Date.now() + GRACE_MS };
+    for (let i = 0; i < GRACE_MAX_ENTRIES + 50; i += 1) rememberRotationForTest(`chain-${i}`, rotation);
     expect(recentRotationCount()).toBe(GRACE_MAX_ENTRIES);
+    expect(remembersChain('chain-0')).toBe(false);
+    expect(remembersChain('chain-49')).toBe(false);
+    expect(remembersChain('chain-50')).toBe(true);
+    expect(remembersChain(`chain-${GRACE_MAX_ENTRIES + 49}`)).toBe(true);
     forgetRecentRotations();
   });
+
+  it('never answers a token from two rotations back: it is a replay, and the grant goes', async () => {
+    const tokens = await connectedTokens(alice);
+    const first = await refresh(tokens.clientId, tokens.refresh);
+    const second = await refresh(tokens.clientId, first.body.refresh_token);
+    expect(second.status).toBe(200);
+    const stale = await refresh(tokens.clientId, tokens.refresh);
+    expect(stale.status).toBe(400);
+    expect((await prisma.oAuthGrant.findFirstOrThrow()).revokedAt).not.toBeNull();
+    expect((await introspect(second.body.access_token)).body).toEqual({ active: false });
+  });
+
+  it('gives nothing to the previous token once its chain was revoked (RFC 7009)', async () => {
+    const tokens = await connectedTokens(alice);
+    const rotated = await refresh(tokens.clientId, tokens.refresh);
+    expect((await request(app).post('/oauth/revoke').type('form').send({ client_id: tokens.clientId, token: rotated.body.refresh_token })).status).toBe(200);
+    expect((await refresh(tokens.clientId, tokens.refresh)).status).toBe(400);
+  });
+
+  it('gives no grace for another resource, and keeps it for the same scope or offline_access asked again', async () => {
+    const tokens = await connectedTokens(alice);
+    const rotated = await refresh(tokens.clientId, tokens.refresh);
+    const same = await refresh(tokens.clientId, tokens.refresh, { scope: 'dossier:read dossier:write offline_access' });
+    expect(same.status).toBe(200);
+    expect(same.body.refresh_token).toBe(rotated.body.refresh_token);
+    expect((await refresh(tokens.clientId, tokens.refresh, { resource: 'http://localhost:3001/sources' })).status).toBe(400);
+    expect((await prisma.oAuthGrant.findFirstOrThrow()).revokedAt).not.toBeNull();
+  });
+
+
 });

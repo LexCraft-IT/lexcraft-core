@@ -210,6 +210,8 @@ describe('POST /oauth/revoke', () => {
     expect(response.status).toBe(200);
     expect((await introspect(tokens.access)).body).toEqual({ active: false });
     expect((await refresh(tokens.clientId, tokens.refresh)).body.error).toBe('invalid_grant');
+    // An MCP client's connection stays: only its chain went (a desktop app's grant goes whole, G-659).
+    expect((await prisma.oAuthGrant.findFirstOrThrow()).revokedAt).toBeNull();
   });
 
   it("leaves another client's token alone", async () => {
