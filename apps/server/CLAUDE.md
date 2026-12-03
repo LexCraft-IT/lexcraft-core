@@ -137,8 +137,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (`src/local/access.ts`, usable until 30 s before it expires). Only `Authorization` and
   content-type, accept, accept-language go up, only content-type, content-disposition,
   content-length, cache-control and retry-after come back, redirects are never followed (502),
-  a path that leaves the route's folder (`..`, a backslash) or carries an encoded separator or dot
-  (`%2f`, `%5c`, `%2e`, any case: the ingress decodes them) is refused (400), forwarded bodies carry
+  the upstream address is built from the origin, the `SOURCE_ROUTES` entry the path begins with and
+  a rest whose segments are all `[A-Za-z0-9._~-]` (never `.` or `..`: so no `%2f`, `%5c`, `%2e` the
+  ingress would decode, no backslash), with the query rebuilt by `URLSearchParams`; anything else is
+  refused (400); forwarded bodies carry
   `nosniff` and `default-src 'none'; sandbox` set here, no forwarding when `NODE_TLS_REJECT_UNAUTHORIZED=0`,
   30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
   `online_sign_in` (the web's background calls, `/health` and `/fetch_alias_catalog`, never ask the shell

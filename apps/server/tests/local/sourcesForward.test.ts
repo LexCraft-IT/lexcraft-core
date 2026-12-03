@@ -159,7 +159,8 @@ describe('with an online origin', () => {
     expect(JSON.parse(answer.text)).toEqual({ ok: true });
     expect(seen).toHaveLength(1);
     expect(seen[0].method).toBe('GET');
-    expect(seen[0].url).toBe('/fetch_tree?urn=urn%3Anir%3Astato%3Aregio.decreto%3A1942-03-16%3B262&x=a%20b');
+    // The query is rebuilt from its pairs (URLSearchParams): the same values, written canonically (a space is `+`).
+    expect(seen[0].url).toBe('/fetch_tree?urn=urn%3Anir%3Astato%3Aregio.decreto%3A1942-03-16%3B262&x=a+b');
     expect(seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(seen[0].headers.accept).toBe('application/json');
     expect(seen[0].headers['accept-language']).toBe('it-IT');
@@ -274,7 +275,19 @@ describe('with an online origin', () => {
     expect(seen).toEqual([]);
     // The query is the web's own data: an encoded dot or slash there is no path.
     expect((await call(port, { path: '/fetch_tree?urn=a%2fb%2e' })).status).toBe(200);
-    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree?urn=a%2fb%2e']);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree?urn=a%2Fb.']);
+  });
+
+  it('builds the upstream address from the route list and the checked rest: canonical route, clean segments, rebuilt query', async () => {
+    expect((await call(port, { path: '/FETCH_TREE/' })).status).toBe(200);
+    expect((await call(port, { path: '/fetch_tree/a-b_c.d~e/f' })).status).toBe(404);
+    expect((await call(port, { path: '/fetch_tree?a=1&a=2&b=%C3%A8&c=x%26y&d' })).status).toBe(200);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree', '/fetch_tree/a-b_c.d~e/f', '/fetch_tree?a=1&a=2&b=%C3%A8&c=x%26y&d=']);
+    for (const path of ['/fetch_tree/a%20b', '/fetch_tree/a;b', '/fetch_tree/a:b', '/fetch_tree/a@b', '/fetch_tree//x', '/fetch_tree/./x', '/fetch_tree/a/..', '/fetch_tree/%41', '/fetch_tree/a,b']) {
+      const answer = await call(port, { path });
+      expect({ path, status: answer.status }).toEqual({ path, status: 400 });
+    }
+    expect(seen).toHaveLength(3);
   });
 
   it('a request line in absolute form to another host is refused by the origin check, with nothing sent upstream', async () => {

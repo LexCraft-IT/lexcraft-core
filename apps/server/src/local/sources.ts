@@ -36,10 +36,29 @@ export interface SourcesForward {
   headersTimeoutMs?: number;
 }
 
-/** True when the path is a source route or below one, once dot segments are resolved. */
-function isSourcePath(pathname: string): boolean {
-  const lower = pathname.toLowerCase();
-  return SOURCE_ROUTES.some((route) => lower === route || lower.startsWith(`${route}/`));
+/**
+ * The upstream address, built only from constants and checked parts, never from the request's own text: the origin
+ * validated at start-up, the entry of SOURCE_ROUTES that the path begins with (taken from the list), the rest of the
+ * path only if every segment is made of unreserved characters (so no `%`, no `\`, no `?`, and not `.` or `..`), and
+ * the query rebuilt from its parsed pairs. Null when the path is not a source route or its rest is not clean.
+ */
+const SEGMENT = /^[A-Za-z0-9._~-]+$/;
+function upstreamUrl(allowedOrigin: string, originalUrl: string): string | null {
+  const cut = originalUrl.indexOf('?');
+  const path = cut === -1 ? originalUrl : originalUrl.slice(0, cut);
+  const search = cut === -1 ? '' : originalUrl.slice(cut + 1);
+  const lower = path.toLowerCase();
+  const route = SOURCE_ROUTES.find((entry) => lower === entry || lower.startsWith(`${entry}/`));
+  if (!route) return null;
+  let rest = path.slice(route.length);
+  if (rest === '/') rest = '';
+  if (rest !== '') {
+    for (const segment of rest.slice(1).split('/')) {
+      if (!SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
+    }
+  }
+  const query = new URLSearchParams(search).toString();
+  return `${allowedOrigin}${route}${rest}${query ? `?${query}` : ''}`;
 }
 
 /**
@@ -49,12 +68,6 @@ function isSourcePath(pathname: string): boolean {
 function isBackground(originalUrl: string): boolean {
   return /^\/(health|fetch_alias_catalog)(\/|$)/i.test(originalUrl.split('?')[0]);
 }
-
-/**
- * A path with an encoded separator or dot. The URL parser leaves %2f and %5c alone, but the ingress (Caddy) decodes
- * them, so `/fetch_tree/..%2fapi%2f…` would reach `/api/…` there with the token attached.
- */
-const ENCODED_SEPARATOR = /%(2f|5c|2e)/i;
 
 function signIn(res: Response): void {
   res.status(503).json({ detail: ONLINE_SIGN_IN_COPY, code: 'online_sign_in' });
@@ -76,19 +89,15 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS }: So
       if (!isBackground(req.originalUrl)) access.needed(held.reason);
       return signIn(res);
     }
-    // The address the web called, path and query as received. The built URL must still be on the online origin and on
-    // a source route: `..` (also written %2e%2e) or a backslash could otherwise walk out of the route's folder, and
-    // a path that starts with `//` would name another host.
-    if (ENCODED_SEPARATOR.test(req.originalUrl.split('?')[0])) {
+    // The address the web called, rebuilt from checked parts (`upstreamUrl`): the ingress decodes %2f, %5c and %2e, so
+    // none may pass, and a path that starts with `//` or names another host is no route of ours.
+    const target = upstreamUrl(allowedOrigin, req.originalUrl);
+    if (target === null) {
       return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
     }
-    let url: URL;
-    try {
-      url = new URL(req.originalUrl, allowedOrigin);
-    } catch {
-      return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
-    }
-    if (url.origin !== allowedOrigin || !isSourcePath(url.pathname)) {
+    const url = new URL(target);
+    // A last guard, which holds by construction: the built address is on the online origin.
+    if (url.origin !== allowedOrigin) {
       return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
     }
 
