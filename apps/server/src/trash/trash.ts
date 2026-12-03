@@ -10,6 +10,7 @@ import { LIMITS } from '../schemas/lingo/corso';
 import { deleteDossierFileRows, removeDossierDir } from '../pratica/fileStore';
 import { assertDossierRoom } from '../utils/dossierCaps';
 import { advisoryXactLock, forNoKeyUpdate, forUpdate, jsonValue } from '../lib/sqlDialect';
+import { runDossierDeleteGuard } from './dossierGuard';
 
 /**
  * The trash (MCP second round, spec §4.3): what a connected application
@@ -241,6 +242,8 @@ export async function trashDossier(
     });
     // Items, snapshots and tasks cascade with the dossier; the assistant's marks have no foreign key.
     if (proposals.length > 0) await tx.highlight.deleteMany({ where: { id: { in: proposals.map((p) => p.id) } } });
+    // What the desktop app hangs on the dossier (a Work practice) refuses the delete here, or is cleared, before it.
+    await runDossierDeleteGuard(tx, userId, dossier.id);
     await tx.dossier.delete({ where: { id: dossier.id } });
     return { trashId: entry.id, itemCount: items.length, taskCount: tasks.length };
   }).catch((error: unknown) => quietly('Dossier trash', error));

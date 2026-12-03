@@ -9,6 +9,25 @@
  * - stdin, first line: `key=<64 hex> launch=<secret>`. The database key comes from the system's keychain; the launch
  *   secret is made by the shell for this launch. Neither is ever written to a file, a log or the environment;
  * - stdout, once it listens on 127.0.0.1: `LEXCRAFT_READY port=<n> ready_ms=<t>`;
+ * - stdout, afterwards, when Work's alert job finds alerts that are new (spec §6.3, `src/work/noticeJob.ts`), one line each
+ *   time: `LEXCRAFT_NOTIFY count=<n> text=<base64 of the UTF-8 text>`. `<n>` is how many alerts are new and the text is the
+ *   system notification's body, Italian, counts only («2 scadenze oggi, 1 udienza domani»): it never names a client, a
+ *   counterparty or an event, and the shell shows it as it is. The job checks at start, every 60 s and after each write
+ *   to Work, tells nothing between 00:00 and 07:00 in Rome (a locked screen at night stays dark: what became due waits for
+ *   the morning), and stops with the server. Any other line on stdout is for the shell to ignore;
+ * - environment, optionally: LEXCRAFT_ONLINE_ORIGIN=https://<host>, the online server the sources go through (G-659). Only an
+ *   https origin with no path counts, and not when NODE_TLS_REJECT_UNAUTHORIZED is 0; anything else is warned of on stderr and
+ *   the sources answer 503 as without it.
+ *   Never a default and never another variable;
+ * - stdin, after the launch line, any number of times: `access=<token> expires=<unix seconds>` (the account's access
+ *   token, base64url up to 512 characters, and when it ends) or `access=` (signed out: the token is forgotten at once).
+ *   A token is used until 30 s before it expires. A line that is neither is ignored with a warning on stderr that never
+ *   shows it. The token lives in memory only, goes to the online origin as a Bearer header on the source routes and
+ *   nowhere else, and is never logged or written;
+ * - stdout, when a source route that a lawyer's action calls needs a token it does not have (not the web's
+ *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking): `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>`
+ *   (none held, the held one is past its time, the online server answered 401), at most one line per 5 s. The web is
+ *   then answered 503 `online_sign_in`, never 401. `src/local/sources.ts` has the whole answer table;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - when stdin closes, however the shell ended, the server closes the database and exits.
@@ -18,6 +37,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import readline from 'node:readline';
+import { AccessHolder, onlineFromEnv } from './access';
 import { LAUNCH_SECRET } from './guards';
 
 const started = process.hrtime.bigint();
@@ -49,17 +69,29 @@ export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: s
   };
 }
 
-function firstLine(): Promise<string> {
+/**
+ * Reads stdin line by line for the whole life of the process, with one reader: the first line is the launch line, the
+ * ones after it are the account's access lines (`access`). A reader of its own per phase could swallow a line that
+ * arrives with the first one.
+ */
+function readStdin(access: AccessHolder): Promise<string> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: process.stdin });
     const timer = setTimeout(() => fail('no launch line on stdin within 10 s'), 10_000);
     const closed = () => fail('stdin closed before the launch line');
     lines.once('close', closed);
-    lines.once('line', (line) => {
-      clearTimeout(timer);
-      lines.off('close', closed);
-      lines.close();
-      resolve(line);
+    let launched = false;
+    lines.on('line', (line) => {
+      if (!launched) {
+        launched = true;
+        clearTimeout(timer);
+        lines.off('close', closed);
+        resolve(line);
+        return;
+      }
+      if (line.trim() === '') return;
+      // Nothing of the line in the message: it may hold a token.
+      if (!access.apply(line)) process.stderr.write('[lexcraft] ignoring a stdin line that is not an access line\n');
     });
   });
 }
@@ -96,9 +128,13 @@ async function main(): Promise<void> {
   const preferredPort = Number(process.env.LEXCRAFT_PORT || 47310);
   if (!Number.isInteger(preferredPort) || preferredPort < 1024 || preferredPort > 65535 - PORT_TRIES) fail('LEXCRAFT_PORT is not a usable port');
 
-  const launch = parseLaunchLine(await firstLine());
+  // The online origin of the sources, if the shell names a usable one; the account's access arrives on stdin later.
+  const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
+  if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
+  const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
+  const launch = parseLaunchLine(await readStdin(access));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
-  // stdin stays open: its end is the shell's end, from now on, start-up included.
+  // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
   const shellGone = () => {
     if (stop) return stop('stdin closed');
@@ -151,13 +187,17 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id }));
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
+  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
+  const startNoticeJob = (await import('./work')).localNoticeJob();
+  const noticeJob = startNoticeJob({ userId: profile.id, write: (line) => process.stdout.write(line) });
 
   let stopping = false;
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
+    noticeJob.stop();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

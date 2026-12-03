@@ -1,7 +1,8 @@
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
-import { DELETE_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, type OAuthConfig } from './config';
+import { DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
+import { canonicalResource } from './authorize';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
@@ -18,6 +19,9 @@ export const SCOPE_LABELS: Record<string, string> = {
   'lingo:courses:read': 'Leggere i tuoi percorsi di studio, i tuoi esiti e le tue segnalazioni',
   'lingo:courses:write': 'Creare percorsi di studio e aggiungervi moduli ed esami (non può modificare né cancellare nulla)',
   [DELETE_SCOPE]: 'Eliminare pratiche, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
+  // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
+  [SOURCES_SCOPE]:
+    'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
@@ -43,12 +47,17 @@ export async function readAuthorizationRequest(requestId: string, userId: string
       redirectHost: hostOf(request.redirectUri),
       // Every client today registered itself (RFC 7591): nobody vouched for its name.
       registeredAutomatically: true,
+      // The desktop app (G-659), by its own word: the page names it as LexCraft on a computer, with the device's name.
+      kind: isDesktopClient(request.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
     },
-    // Deletion is never one of the listed permissions: the page offers it apart, unticked (spec §4.2).
+    // Deletion is never one of the listed permissions: the page offers it apart, unticked (spec §4.2). The desktop app
+    // (G-659) reads the sources and nothing else: it is never offered deletion.
     scopes: request.scopes.filter((scope) => scope !== DELETE_SCOPE).map((scope) => ({ scope, label: SCOPE_LABELS[scope] ?? scope })),
     // Ticked when this user's live connection with this client already may delete: a reconnect (for a
     // new permission, say) keeps what the user chose unless they untick it (final review of the round).
-    deletion: { label: SCOPE_LABELS[DELETE_SCOPE], granted: await alreadyMayDelete(userId, request.clientId, request.resource) },
+    deletion: isDesktopClient(request.client.metadata as { software_id?: string })
+      ? null
+      : { label: SCOPE_LABELS[DELETE_SCOPE], granted: await alreadyMayDelete(userId, request.clientId, request.resource) },
     expiresAt: request.expiresAt,
   };
 }
@@ -111,8 +120,10 @@ export async function decideAuthorizationRequest(
     return { redirectTo: redirect.href };
   }
 
-  // Whatever the client asked, deletion is what the user ticked on this page.
-  const scopes = [...request.scopes.filter((scope) => scope !== DELETE_SCOPE), ...(allowDelete ? [DELETE_SCOPE] : [])];
+  // Whatever the client asked, deletion is what the user ticked on this page; never for the desktop app's sources
+  // (G-659), whose one scope is `sources:read`.
+  const sources = request.resource === canonicalResource(config.sourcesResource);
+  const scopes = [...request.scopes.filter((scope) => scope !== DELETE_SCOPE), ...(allowDelete && !sources ? [DELETE_SCOPE] : [])];
   const code = randomSecret();
   // The user read the current words of the texts' permission on this page (G-381 (b)): the grant records which.
   const textConsent = scopes.includes(TEXT_SCOPE) ? { textConsentVersion: TEXT_CONSENT_VERSION } : {};

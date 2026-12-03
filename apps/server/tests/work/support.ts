@@ -1,0 +1,80 @@
+import { afterEach, expect } from 'vitest';
+import { request, app, prisma, createTestUser, authHeader, type TestUser } from '../helpers';
+import { isLocalRun } from '../localRun';
+import { setWorkClock } from '../../src/work/clock';
+
+/**
+ * Work's route tests (spec §10 «Routes»): the database ones run on the desktop app's encrypted local file only
+ * (`npm run test:local`); the server job, on Postgres, skips them (Work's tables exist only locally).
+ */
+export const onLocalFile = isLocalRun();
+
+export { app, prisma, request, createTestUser, authHeader, type TestUser };
+
+/** A signed-in lawyer and the verbs of `/api/work`, each answering supertest's response. */
+export async function lawyer(name = 'avvocato') {
+  const user = await createTestUser(name);
+  const headers = authHeader(user);
+  const at = (path: string) => `/api/work${path}`;
+  return {
+    user,
+    get: (path: string) => request(app).get(at(path)).set(headers),
+    post: (path: string, body: unknown = {}) => request(app).post(at(path)).set(headers).send(body as object),
+    patch: (path: string, body: unknown) => request(app).patch(at(path)).set(headers).send(body as object),
+    put: (path: string, body: unknown) => request(app).put(at(path)).set(headers).send(body as object),
+    del: (path: string) => request(app).delete(at(path)).set(headers),
+  };
+}
+
+export type Lawyer = Awaited<ReturnType<typeof lawyer>>;
+
+/** A practice, one proceeding and the rows a test then adds to. Each call answers the created row, which a test may rely on. */
+export async function made(api: Lawyer, practice: Record<string, unknown> = {}, proceeding: Record<string, unknown> = {}) {
+  const p = await api.post('/practices', practice);
+  expect(p.status).toBe(201);
+  const a = await api.post('/proceedings', { practice: p.body.code, type: 'Giudizio ordinario', court: 'Tribunale di Roma', summerSuspension: 'yes', ...proceeding });
+  expect(a.status).toBe(201);
+  return { practice: p.body, proceeding: a.body };
+}
+
+/** A hand-dated event. */
+export async function handEvent(api: Lawyer, proceeding: string, date: string, extra: Record<string, unknown> = {}) {
+  const res = await api.post('/events', { proceeding, type: 'hearing', title: 'Prima udienza', date, ...extra });
+  expect(res.status).toBe(201);
+  return res.body;
+}
+
+/** An event computed from `origin` by `rule`. */
+export async function computedEvent(api: Lawyer, proceeding: string, origin: string, rule: string, extra: Record<string, unknown> = {}) {
+  const res = await api.post('/events', { proceeding, type: 'deadline', title: 'Termine', origin, rule, ...extra });
+  expect(res.status).toBe(201);
+  return res.body;
+}
+
+/** The change log rows of a code, oldest first, as `[field, before, after]`. */
+export async function changesOf(entity: string, code: string) {
+  const rows = await prisma.workChange.findMany({ where: { entity, code }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
+  return rows.map((row) => [row.field, row.before, row.after] as const);
+}
+
+/**
+ * After every test of the file: no live computed event has lost its date. A missing origin or rule must refuse the
+ * operation that would cause it, never leave `computedDate` null behind (review of PR 3). Registered by the files whose
+ * tests do not null a date by hand on purpose.
+ */
+export function noLostDates(): void {
+  if (!onLocalFile) return;
+  afterEach(async () => {
+    const lost = await prisma.workEvent.findMany({ where: { originEventId: { not: null }, computedDate: null, deletedAt: null }, select: { code: true } });
+    expect(lost).toEqual([]);
+  });
+}
+
+/**
+ * Puts the server's clock for the alerts at an instant, for the test's next requests (no request can name it, spec §6.3).
+ * Registered by the files that use it, which reset it after every test.
+ */
+export const fixClock = (iso: string | null): void => setWorkClock(iso === null ? null : () => new Date(iso));
+export function resetClockAfterEach(): void {
+  afterEach(() => setWorkClock(null));
+}

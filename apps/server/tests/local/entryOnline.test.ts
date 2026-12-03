@@ -1,0 +1,159 @@
+import { describe, it, expect, afterEach } from 'vitest';
+import { spawn, type ChildProcess } from 'node:child_process';
+import net, { type AddressInfo } from 'node:net';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { randomBytes } from 'node:crypto';
+import { SESSION_PATH } from '../../src/local/guards';
+import { NETWORK_COPY, ONLINE_SIGN_IN_COPY } from '../../src/local/sources';
+import { call, cookieHeader } from './http';
+
+/**
+ * The sources through LexCraft online, at the entry point (G-659): the environment variable, the access lines on stdin
+ * (read by the one reader that also reads the launch line) and the NEEDED line on stdout. The upstream is an https
+ * address with nothing behind it: what these tests check is what the process does before and around the network.
+ */
+const SERVER = path.resolve(__dirname, '../..');
+const TSX = path.join(SERVER, 'node_modules/tsx/dist/cli.mjs');
+const MAIN = path.join(SERVER, 'src/local/main.ts');
+const TSCONFIG = path.join(SERVER, 'tsconfig.json');
+const TOKEN = 'tok_ENTRY-secret_0123456789';
+
+interface Running {
+  child: ChildProcess;
+  port: number;
+  root: string;
+  stdout: () => string;
+  stderr: () => string;
+  exited: Promise<number | null>;
+  cookie: string;
+}
+
+function baseEnv(): NodeJS.ProcessEnv {
+  const keep = ['PATH', 'Path', 'HOME', 'USERPROFILE', 'SystemRoot', 'TEMP', 'TMP', 'TMPDIR', 'APPDATA', 'LOCALAPPDATA'];
+  return Object.fromEntries(keep.filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
+}
+
+async function deadPort(): Promise<number> {
+  const probe = net.createServer();
+  await new Promise<void>((resolve) => probe.listen(0, '127.0.0.1', resolve));
+  const { port } = probe.address() as AddressInfo;
+  await new Promise<void>((resolve) => probe.close(() => resolve()));
+  return port;
+}
+
+const running: Running[] = [];
+
+/** Starts the entry point; `after` is written to stdin in the same chunk as the launch line. */
+async function start(extraEnv: NodeJS.ProcessEnv, after = ''): Promise<Running> {
+  const root = mkdtempSync(path.join(tmpdir(), 'lexcraft-online-'));
+  const webDir = path.join(root, 'web');
+  mkdirSync(webDir, { recursive: true });
+  writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>LexCraft</title>');
+  const keyHex = randomBytes(32).toString('hex');
+  const launchSecret = randomBytes(32).toString('base64url');
+  const env = { ...baseEnv(), LEXCRAFT_DATA_DIR: path.join(root, 'data'), LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(20000 + Math.floor(Math.random() * 30000)), ...extraEnv };
+  const child = spawn(process.execPath, [TSX, '--tsconfig', TSCONFIG, MAIN], { env, cwd: root, stdio: ['pipe', 'pipe', 'pipe'] });
+  let out = '';
+  let err = '';
+  child.stdout!.on('data', (chunk) => { out += String(chunk); });
+  child.stderr!.on('data', (chunk) => { err += String(chunk); });
+  const exited = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)));
+  child.stdin!.write(`key=${keyHex} launch=${launchSecret}\n${after}`);
+  const port = await new Promise<number>((resolve, reject) => {
+    const check = () => {
+      const ready = /^LEXCRAFT_READY port=(\d+) ready_ms=(\d+)$/m.exec(out);
+      if (ready) resolve(Number(ready[1]));
+    };
+    child.stdout!.on('data', check);
+    void exited.then((code) => reject(new Error(`the entry point exited (${code}) before READY: ${err.trim()}`)));
+  });
+  const answer = await call(port, { method: 'POST', path: SESSION_PATH, headers: { authorization: `Bearer ${launchSecret}` } });
+  const cookie = cookieHeader((JSON.parse(answer.text) as { cookies: Array<{ name: string; value: string }> }).cookies);
+  const one: Running = { child, port, root, stdout: () => out, stderr: () => err, exited, cookie };
+  running.push(one);
+  return one;
+}
+
+const neededLines = (r: Running) => r.stdout().split('\n').filter((line) => line.startsWith('LEXCRAFT_ACCESS_NEEDED'));
+const future = () => Math.floor(Date.now() / 1000) + 600;
+const source = (r: Running) => call(r.port, { method: 'POST', path: '/fetch_article_text', headers: { cookie: r.cookie }, body: { act_type: 'codice civile', article: '1453' } });
+
+afterEach(async () => {
+  for (const r of running.splice(0)) {
+    if (r.child.exitCode === null) {
+      r.child.stdin!.end();
+      await r.exited;
+    }
+    rmSync(r.root, { recursive: true, force: true });
+  }
+});
+
+describe('the entry point with an online origin', () => {
+  it('without a token asks for one, then reads access lines written with the launch line, and signs out', async () => {
+    const origin = `https://127.0.0.1:${await deadPort()}`;
+    // A malformed line first, and a valid one in the same chunk as the launch line: neither may be lost or break start-up.
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: origin }, `access=not a token!\naccess=${TOKEN} expires=${future()}\n`);
+    expect(r.stderr()).toContain('ignoring a stdin line that is not an access line');
+    expect(r.stderr()).not.toContain(TOKEN);
+
+    // The token held: the request goes out (to nothing) and the answer is the network one, with no NEEDED line.
+    const withToken = await source(r);
+    expect(withToken.status).toBe(503);
+    expect(JSON.parse(withToken.text)).toMatchObject({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(neededLines(r)).toEqual([]);
+
+    // Signed out: forgotten at once, the sign-in answer and one NEEDED line.
+    r.child.stdin!.write('access=\n');
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const signedOut = await source(r);
+    expect(signedOut.status).toBe(503);
+    expect(JSON.parse(signedOut.text)).toMatchObject({ detail: ONLINE_SIGN_IN_COPY, code: 'online_sign_in' });
+    expect(neededLines(r)).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=missing']);
+
+    // An expired token says so, once the 5 s window of the first line has passed.
+    await new Promise((resolve) => setTimeout(resolve, 5100));
+    r.child.stdin!.write(`access=${TOKEN} expires=${Math.floor(Date.now() / 1000) + 10}\n`);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect((await source(r)).status).toBe(503);
+    expect(neededLines(r)).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=missing', 'LEXCRAFT_ACCESS_NEEDED reason=expired']);
+
+    // The token is on no output, and the server still stops when stdin closes.
+    expect(r.stdout() + r.stderr()).not.toContain(TOKEN);
+    const t0 = Date.now();
+    r.child.stdin!.end();
+    await r.exited;
+    expect(Date.now() - t0).toBeLessThan(3000);
+  }, 120_000);
+
+  it('/version stays local, and a source with no token never reaches the network', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}` });
+    expect((await call(r.port, { path: '/version', headers: { cookie: r.cookie } })).status).toBe(200);
+    expect(JSON.parse((await source(r)).text).code).toBe('online_sign_in');
+  }, 120_000);
+});
+
+describe('an origin that is not https', () => {
+  it('is warned of on stderr and the sources answer 503 «serve la rete», token or not, with no NEEDED line', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: 'http://127.0.0.1:9' }, `access=${TOKEN} expires=${future()}\n`);
+    expect(r.stderr()).toContain('LEXCRAFT_ONLINE_ORIGIN is not an https origin');
+    expect(r.stderr()).not.toContain(TOKEN);
+    const answer = await source(r);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toMatchObject({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(neededLines(r)).toEqual([]);
+  }, 120_000);
+});
+
+describe('certificate checks switched off', () => {
+  it('does not forward: a warning on stderr, the 503 «serve la rete», token or not, no NEEDED line', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}`, NODE_TLS_REJECT_UNAUTHORIZED: '0' }, `access=${TOKEN} expires=${future()}\n`);
+    expect(r.stderr()).toContain('NODE_TLS_REJECT_UNAUTHORIZED=0: the sources stay offline');
+    expect(r.stderr()).not.toContain(TOKEN);
+    const answer = await source(r);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toMatchObject({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(neededLines(r)).toEqual([]);
+  }, 120_000);
+});

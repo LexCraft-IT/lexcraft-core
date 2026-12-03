@@ -6,7 +6,7 @@ import app from '../app';
 import { sessionCookieName } from '../auth/webSession';
 import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, windowGuard } from './guards';
 import { openWindowSession } from './profile';
-import { localSources } from './sources';
+import { localSources, type SourcesForward } from './sources';
 
 /**
  * The page's policy. The window loads http://127.0.0.1, so this header is the page's only policy: the production
@@ -33,13 +33,15 @@ export interface LocalServerOptions {
   launchSecret: string;
   profileId: string;
   version?: string;
+  /** The online origin and the account's access (G-659): the sources are forwarded; without it they answer 503. */
+  online?: SourcesForward | null;
 }
 
 /**
  * The local server, in order: the port's checks, the shell's exchange, the window's cookie, the sources' routes, the
  * app for /api, the built web (spec §6). The window's cookie is a random value made here, once per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local' }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -57,7 +59,7 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   })));
   local.use(windowGuard(windowToken));
 
-  local.use(localSources(version));
+  local.use(localSources(version, online));
   // The app answers /api, as online behind the ingress; its own 404 is the last word there.
   local.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? app(req, res, next) : next()));
 

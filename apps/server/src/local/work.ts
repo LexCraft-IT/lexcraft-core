@@ -1,0 +1,17 @@
+import type { RequestHandler } from 'express';
+
+/**
+ * Work in three levels, as `app.ts` mounts it in the desktop app's local mode (spec §7.1): `/api/work`. The router
+ * lives in `src/work/`, which the online type check leaves out and the online server never loads, so it is reached with
+ * a `require` typed loosely (as `lib/prisma.ts` reaches the local client), never an import: the online build needs
+ * neither `src/work/` nor the local client.
+ */
+export function localWork(): RequestHandler {
+  return (require('../work/router') as { workRouter: RequestHandler }).workRouter;
+}
+
+/** Work's alert job (spec §6.3), reached the same way: the online type check never follows it into `src/work/`. */
+export function localNoticeJob(): (options: { userId: string; write: (line: string) => void }) => { stop: () => void } {
+  return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })
+    .startNoticeJob;
+}
