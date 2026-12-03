@@ -3,7 +3,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { assertUpdated, logChanges, withLogSource, type WorkTx } from '../service/common';
 import { computedEventsWhere, recomputeEvents } from '../service/computation';
 import { createDiaryEntryIn } from '../service/diary';
-import { createEventSchema, insertEvent, updateEventIn } from '../service/events';
+import { createEventSchema, insertEvent, updateEventIn, writeEvent } from '../service/events';
 import { createPracticeIn, updatePracticeIn } from '../service/practices';
 import { createProceedingIn, updateProceedingIn } from '../service/proceedings';
 import { liveEvent, liveProceeding } from '../service/read';
@@ -123,12 +123,17 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, court
       if (op.mode === 'create') {
         const proceeding = await liveProceeding(tx, registerId, op.proceeding);
         const created = await insertEvent(tx, registerId, proceeding, { ...op.input, proceeding: op.proceeding } as z.infer<typeof createEventSchema>, op.code);
-        // A day written by hand over a computed event cannot be given at creation: a second write, as the page does it.
+        // What cannot be given at creation is a write of its own, as the page would do it: a day written by hand over a computed event…
         if (op.manualOverride) await updateEventIn(tx, userId, registerId, op.code, { manualOverride: op.manualOverride, version: created.version });
+        // …and a state past to do: a fact the file records, written as it is (`writeEvent`, without the hearing's action).
+        if (op.status) await writeEvent(tx, userId, registerId, await liveEvent(tx, registerId, op.code), { status: op.status });
         return 'created';
       }
-      const row = await liveEvent(tx, registerId, op.code);
-      await updateEventIn(tx, userId, registerId, op.code, { ...op.input, version: row.version } as never);
+      if (Object.keys(op.input).length > 0) {
+        const row = await liveEvent(tx, registerId, op.code);
+        await updateEventIn(tx, userId, registerId, op.code, { ...op.input, version: row.version } as never);
+      }
+      if (op.status) await writeEvent(tx, userId, registerId, await liveEvent(tx, registerId, op.code), { status: op.status });
       return 'updated';
     }
     case 'diary':

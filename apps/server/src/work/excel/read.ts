@@ -335,8 +335,9 @@ function finishCell(cell: { type: string; style: number; value: string; inline: 
   const base = { formula: cell.formula, formulaText: cell.formulaText.trim(), error: false, isDate: false };
   switch (cell.type) {
     case 's': {
-      const text = shared[Number(cell.value)];
-      return { ...base, value: text === undefined ? null : text };
+      // A shared-string cell with no index, or one that points nowhere, is damaged: an error, never «empty» (which would clear a field).
+      const text = cell.hasV && /^\s*\d+\s*$/.test(cell.value) ? shared[Number(cell.value)] : undefined;
+      return text === undefined ? { ...base, value: null, error: true } : { ...base, value: text };
     }
     case 'inlineStr':
       return { ...base, value: unescapeExcel(cell.inline) };

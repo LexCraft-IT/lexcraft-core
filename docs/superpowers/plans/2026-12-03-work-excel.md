@@ -88,9 +88,16 @@ has the source `import`, which the local CHECK already allows (`excel` would nee
    event has an origin and a rule and no date by hand; the origin carries a date by hand and sits in the same practice; the
    rule exists. Conflicts and invalid rows are skipped and counted; what depends on one is invalid in turn. Nothing is
    deleted. A rule imported arrives `imported` and unvalidated, and the preview says so; computed columns are never input.
+   - **States an event is born in.** A new event is made `to_do` (or `draft`), then its state is written by a write of its own:
+     `done`, `filed`, `accepted`, `not_due` as for any update. `held` and `postponed` are accepted on import **as facts the
+     register recorded**, written directly, without the hearing's action and without its side effects: no new event, no date
+     changed, no task. The preview marks each such row «Stato importato senza l'azione dell'udienza». Without this an export of
+     a real register could not be brought back, and the terms computed from a held hearing would fall with it.
+   - **Codes** are checked as rows, not as the import: an event's format (`E-0001`), and at most six digits after the prefix
+     for every kind of code, so that the next code the app gives (the highest plus one) is computed exactly.
    - **The diary has no code, so an import only adds** (decided here, conservatively): an entry is already there when the
-     practice has one with the same day and the same text (the author does not count); it is then left alone. An entry of the
-     file is never an update and nothing of the diary is deleted.
+     practice has one with the same day and the same text (the author does not count); it is then left alone, and one that is in the
+     trash is a conflict, never brought back. An entry of the file is never an update and nothing of the diary is deleted.
 4. **`applyOps.ts`, `import.ts`**: `POST /excel/import/preview` (no body, no query: a path is a 400) asks the shell for the
    file (`mode=open`), reads it once (`importFile.ts`: no symbolic link, a regular file), plans it, dry-runs the plan in a
    transaction that is rolled back, and holds it 15 minutes, one at a time, with the SHA-256 of the file's bytes.

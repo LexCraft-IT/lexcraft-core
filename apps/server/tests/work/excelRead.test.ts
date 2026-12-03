@@ -267,6 +267,23 @@ describe('what a cell may say', () => {
   });
 });
 
+describe('a shared-string cell that points nowhere', () => {
+  it('is an error of its cell, never an empty one that would clear a field', () => {
+    const sheet = READ(
+      craft({
+        sharedStrings: '<si><t>Codice</t></si><si><t>Cliente</t></si><si><t>Note</t></si><si><t>P-001</t></si>',
+        sheets: [['Pratiche', xmlRow(1, [['A', 't="s"', '<v>0</v>'], ['B', 't="s"', '<v>1</v>'], ['C', 't="s"', '<v>2</v>']]) + xmlRow(2, [['A', 't="s"', '<v>3</v>'], ['B', 't="s"', ''], ['C', 't="s"', '<v>99</v>']]) + xmlRow(3, [['A', 't="s"', '<v>3</v>'], ['B', 't="s"', '<v></v>'], ['C', 't="s"', '<v>-1</v>']]) + xmlRow(4, [['A', 't="s"', '<v>3</v>'], ['B', 't="s"', '<v>1</v>']])]],
+      }),
+    ).sheets.practices!;
+    expect(sheet.rows[0].problems).toEqual(['Cliente: la cella contiene un errore.', 'Note: la cella contiene un errore.']);
+    expect(sheet.rows[1].problems).toEqual(['Cliente: la cella contiene un errore.', 'Note: la cella contiene un errore.']);
+    // The fields of those cells are not in the values: nothing is cleared.
+    expect(sheet.rows[0].values).toEqual({ code: 'P-001' });
+    expect(sheet.rows[2].problems).toEqual([]);
+    expect(sheet.rows[2].values).toMatchObject({ client: 'Cliente' });
+  });
+});
+
 describe('the sheets that cannot be read', () => {
   it('lists the required headers a sheet lacks', () => {
     const sheet = READ(craft({ sheets: [['Eventi', textRow(1, ['Codice', 'Data']) + textRow(2, ['E-0001', '2026-12-31'])]] })).sheets.events!;

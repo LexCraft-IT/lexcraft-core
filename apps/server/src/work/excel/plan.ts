@@ -54,7 +54,7 @@ export type Op = Where &
     | { kind: 'list'; mode: 'create' | 'update'; list: string; value: string; position?: number; area?: string | null }
     | { kind: 'practice'; mode: 'create' | 'update'; code: string; input: Record<string, unknown> }
     | { kind: 'proceeding'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown> }
-    | { kind: 'event'; mode: 'create' | 'update'; code: string; proceeding: string; input: Record<string, unknown>; manualOverride?: string | null }
+    | { kind: 'event'; mode: 'create' | 'update'; code: string; proceeding: string; input: Record<string, unknown>; manualOverride?: string | null; status?: string }
     | { kind: 'diary'; practice: string; input: Record<string, unknown> }
   );
 
@@ -120,7 +120,7 @@ async function loadState(tx: WorkTx, registerId: string) {
     tx.workPractice.findMany({ where: { registerId } }),
     tx.workProceeding.findMany({ where: { registerId }, include: { practice: { select: { code: true } } } }),
     tx.workEvent.findMany({ where: { registerId }, include: { proceeding: { select: { code: true, practice: { select: { code: true } } } }, originEvent: { select: { code: true } } } }),
-    tx.workDiaryEntry.findMany({ where: { registerId, deletedAt: null }, include: { practice: { select: { code: true } } } }),
+    tx.workDiaryEntry.findMany({ where: { registerId }, include: { practice: { select: { code: true } } } }),
   ]);
   const given = {
     practice: new Set(await givenCodes(tx, registerId, 'practice')),
@@ -134,7 +134,8 @@ async function loadState(tx: WorkTx, registerId: string) {
     practices: new Map(practices.map((row) => [row.code, row])),
     proceedings: new Map(proceedings.map((row) => [row.code, row])),
     events: new Map(events.map((row) => [row.code, row])),
-    diary: new Set(diary.map((row) => `${row.practice.code}|${row.date}|${row.text}`)),
+    diary: new Set(diary.filter((row) => row.deletedAt === null).map((row) => `${row.practice.code}|${row.date}|${row.text}`)),
+    diaryTrashed: new Set(diary.filter((row) => row.deletedAt !== null).map((row) => `${row.practice.code}|${row.date}|${row.text}`)),
     given,
   };
 }
@@ -187,6 +188,17 @@ function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = t
 }
 
 const BACKWARD_MONTHS = 'Un termine a ritroso si conta solo in giorni.';
+
+/**
+ * A code the register numbers (P-001, P-001-A, E-0001): at most six digits after the prefix, so that the next code the app
+ * gives, the highest plus one, is computed exactly (a longer run of digits is not a safe integer). An event's code is also
+ * held to its format here, so one malformed row is a row refused and not an import stopped.
+ */
+function numberedRefusal(kind: 'practice' | 'proceeding' | 'event', code: string): string | null {
+  if (kind === 'event' && !v.EVENT_CODE.test(code)) return 'Codice evento non valido (esempio: E-0001).';
+  if (/\d{7,}/.test(code)) return 'Il codice ha troppe cifre: al massimo sei dopo il prefisso.';
+  return null;
+}
 
 // --- The plan -----------------------------------------------------------------------------------------------------
 
@@ -365,7 +377,7 @@ function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: O
 
 function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]): void {
   const layout = sheetOf('lists');
-  const keyOf = (row: ImportRow): string | null => (typeof row.values.list === 'string' && typeof row.values.value === 'string' ? `${row.values.list}|${row.values.value}` : null);
+  const keyOf = (row: ImportRow): string | null => (typeof row.values.list === 'string' && typeof row.values.value === 'string' ? `${row.values.list}|${row.values.value.trim()}` : null);
   const twice = duplicated(sheet.rows, keyOf);
   const position = layout.columns.find((column) => column.key === 'position') as Column;
   const areaColumn = layout.columns.find((column) => column.key === 'area') as Column;
@@ -376,8 +388,8 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     }
     const key = keyOf(row);
     const list = row.values.list as string | undefined;
-    const value = row.values.value as string | undefined;
-    if (key === null || list === undefined || value === undefined) {
+    const typed = row.values.value as string | undefined;
+    if (key === null || list === undefined || typed === undefined) {
       reporter.add(row, 'invalid', ['Elenco e valore sono obbligatori.']);
       continue;
     }
@@ -385,11 +397,13 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
       reporter.add(row, 'conflict', ['Il valore compare più volte nello stesso elenco: nessuna delle righe viene importata.']);
       continue;
     }
-    const checked = v.name.safeParse(value);
+    const checked = v.name.safeParse(typed);
     if (!checked.success) {
       reporter.add(row, 'invalid', reasonsOf(layout, checked.error).map((reason) => `Valore: ${reason}`));
       continue;
     }
+    // What is looked up and written is what was checked: trimmed, so «Mario Rossi » is «Mario Rossi», not its near-duplicate.
+    const value = checked.data;
     const wantedPosition = row.values.position as number | null | undefined;
     const wantedArea = row.values.area as string | null | undefined;
     if (wantedPosition !== undefined && wantedPosition !== null && wantedPosition < 0) {
@@ -400,7 +414,7 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
       reporter.add(row, 'invalid', ["Area: si indica solo per i tipi di procedimento."]);
       continue;
     }
-    const app = state.lists.get(key);
+    const app = state.lists.get(`${list}|${value}`);
     if (!app) {
       const changes: Change[] = [];
       if (wantedPosition != null) changes.push({ field: position.header, before: null, after: String(wantedPosition) });
@@ -442,6 +456,11 @@ function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: 
       continue;
     }
     const code = row.code as string;
+    const badCode = numberedRefusal('practice', code);
+    if (badCode) {
+      reporter.add(row, 'invalid', [badCode]);
+      continue;
+    }
     const app = state.practices.get(code);
     if (app) {
       if (app.deletedAt !== null) {
@@ -489,6 +508,11 @@ function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops
       continue;
     }
     const code = row.code as string;
+    const badCode = numberedRefusal('proceeding', code);
+    if (badCode) {
+      reporter.add(row, 'invalid', [badCode]);
+      continue;
+    }
     const practice = row.values.practice as string | undefined;
     if (practice === undefined) {
       reporter.add(row, 'invalid', ['Pratica: manca il valore.']);
@@ -546,7 +570,11 @@ function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops
 /** What an event is once the import is done: where it sits and how its date is given. */
 type EventFinal = { proceeding: string; date: string | null; origin: string | null; rule: string | null };
 
-const EVENT_SKIP = new Set(['code', 'proceeding', 'date', 'origin', 'rule', 'manualOverride']);
+const EVENT_SKIP = new Set(['code', 'proceeding', 'date', 'origin', 'rule', 'manualOverride', 'status']);
+
+/** The states an import takes as facts the register recorded, without the action that makes them (the hearing's own). */
+const RECORDED_STATES: readonly string[] = ['held', 'postponed'];
+const RECORDED_NOTE = "Stato importato senza l'azione dell'udienza: nessun nuovo evento, nessuna data cambiata, nessun compito.";
 
 type EventCandidate = {
   row: ImportRow;
@@ -556,6 +584,9 @@ type EventCandidate = {
   changes: Change[];
   input: Record<string, unknown>;
   manualOverride?: string | null;
+  /** The state to write after the event is made or changed, by a write of its own (every state but to do and draft). */
+  status?: string;
+  notes: string[];
   fallback: EventFinal | null;
 };
 
@@ -579,6 +610,11 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
       continue;
     }
     const code = row.code as string;
+    const badCode = numberedRefusal('event', code);
+    if (badCode) {
+      refuse(row, 'invalid', [badCode]);
+      continue;
+    }
     const app = state.events.get(code);
     const fileProceeding = row.values.proceeding as string | undefined;
     if (fileProceeding === undefined) {
@@ -612,7 +648,8 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
       refuse(row, 'invalid', ["Un evento calcolato indica la regola e l'evento di partenza."]);
       continue;
     }
-    const manual = 'manualOverride' in row.values ? ((row.values.manualOverride as string | null) ?? null) : (app?.manualOverride ?? null);
+    // Without a «Data scritta a mano» column the file says nothing of it: on an event that is hand-dated it is nothing at all.
+    const manual = 'manualOverride' in row.values ? ((row.values.manualOverride as string | null) ?? null) : final.origin === null ? null : (app?.manualOverride ?? null);
     if (final.origin === null && manual !== null) {
       refuse(row, 'invalid', ['Data scritta a mano: si indica solo su un evento calcolato.']);
       continue;
@@ -639,7 +676,13 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         const column = layout.columns.find((candidate) => candidate.key === 'manualOverride') as Column;
         changes.push({ field: column.header, before: show(column, app.manualOverride), after: show(column, manual) });
       }
-      if (Object.keys(patch).length === 0) {
+      const fileStatus = typeof row.values.status === 'string' ? row.values.status : undefined;
+      const statusChange = fileStatus !== undefined && fileStatus !== app.status ? fileStatus : undefined;
+      if (statusChange !== undefined) {
+        const column = layout.columns.find((candidate) => candidate.key === 'status') as Column;
+        changes.push({ field: column.header, before: show(column, app.status), after: show(column, statusChange) });
+      }
+      if (Object.keys(patch).length === 0 && statusChange === undefined) {
         settled.set(row.line, { row, outcome: 'unchanged', reasons: [] });
         continue;
       }
@@ -651,10 +694,14 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
         continue;
       }
-      candidates.push({ row, code, mode: 'update', final, changes, input: patch, fallback: current });
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: statusChange !== undefined && RECORDED_STATES.includes(statusChange) ? [RECORDED_NOTE] : [], fallback: current });
     } else {
       const base = forCreate(row.values, EVENT_SKIP);
       const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
+      // To do and draft are the states an event is born in; any other is written after it is made, as a write of its own.
+      const fileStatus = typeof row.values.status === 'string' ? row.values.status : undefined;
+      const laterStatus = fileStatus !== undefined && fileStatus !== 'to_do' && fileStatus !== 'draft' ? fileStatus : undefined;
+      if (fileStatus === 'draft') input.status = 'draft';
       if (final.origin === null) input.date = final.date;
       else Object.assign(input, { origin: final.origin, rule: final.rule });
       const parsed = createEventSchema.safeParse(input);
@@ -665,7 +712,11 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
       const changes: Change[] = layout.columns
         .filter((column) => column.kind === 'input' && column.key !== 'code' && (input[column.key] != null || (column.key === 'manualOverride' && manual !== null)))
         .map((column) => ({ field: column.header, before: null, after: show(column, column.key === 'manualOverride' ? manual : input[column.key]) }));
-      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, fallback: null });
+      if (laterStatus !== undefined) {
+        const column = layout.columns.find((candidate) => candidate.key === 'status') as Column;
+        changes.push({ field: column.header, before: null, after: show(column, laterStatus) });
+      }
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: laterStatus !== undefined && RECORDED_STATES.includes(laterStatus) ? [RECORDED_NOTE] : [], fallback: null });
     }
   }
 
@@ -708,7 +759,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
   for (const [, entry] of settled) verdicts.set(entry.row.line, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
   for (const candidate of candidates) {
     if (!standing.has(candidate.code)) verdicts.set(candidate.row.line, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
-    else verdicts.set(candidate.row.line, { outcome: candidate.mode, reasons: [], changes: candidate.changes, notes: [] });
+    else verdicts.set(candidate.row.line, { outcome: candidate.mode, reasons: [], changes: candidate.changes, notes: candidate.notes });
   }
   for (const row of sheet.rows) {
     const verdict = verdicts.get(row.line);
@@ -717,7 +768,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
   const written = candidates.filter((candidate) => standing.has(candidate.code));
   for (const hand of [true, false]) {
     for (const candidate of written.filter((entry) => (entry.final.origin === null) === hand)) {
-      ops.push({ sheet: 'events', line: candidate.row.line, kind: 'event', mode: candidate.mode, code: candidate.code, proceeding: candidate.final.proceeding, input: candidate.input, manualOverride: candidate.manualOverride });
+      ops.push({ sheet: 'events', line: candidate.row.line, kind: 'event', mode: candidate.mode, code: candidate.code, proceeding: candidate.final.proceeding, input: candidate.input, manualOverride: candidate.manualOverride, status: candidate.status });
     }
   }
 }
@@ -726,7 +777,8 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
 
 /**
  * The diary has no code (spec §2.5), so an import only ever adds: an entry is the same as one the practice already has when
- * its practice, its day and its text are the same (the author does not count), and then it is left alone. Nothing of the
+ * its practice, its day and its text are the same (the author does not count), and then it is left alone; one that is in
+ * the trash is a conflict, never brought back. Nothing of the
  * diary is updated or deleted by an import.
  */
 function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>): void {
@@ -751,6 +803,11 @@ function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     const key = `${practice}|${date}|${text}`;
     if (seen.has(key)) {
       reporter.add(row, 'unchanged');
+      continue;
+    }
+    // An entry the practice had and put in the trash is not brought back by an old export: a conflict, as for the other sheets.
+    if (state.diaryTrashed.has(key)) {
+      reporter.add(row, 'conflict', ['La voce è nel cestino dell\'app: ripristinarla prima.']);
       continue;
     }
     const input: Record<string, unknown> = { practice, date, text };

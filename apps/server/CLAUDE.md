@@ -147,7 +147,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   rolled back (a refusal of the services is a `blocking` entry and `canApply` false), and takes the preview out of the store
   before applying. The file is chosen by the shell (`mode=open`), read once through `importFile.ts` (no symbolic link, a
   zero-byte file is «non disponibile»). Never deleted, a rule imported is `imported` and unvalidated, a computed column is
-  never input, a diary entry is added only when the practice has no entry with the same day and text.
+  never input, a diary entry is added only when the practice has no entry with the same day and text (one in the trash is a
+  conflict). A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
+  the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
+  indexed lookups).
   `src/local/work.ts` reaches the picker with a loose `require`, `src/local/shellLines.ts` reads the shell's later stdin
   lines without touching the stream's end. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with

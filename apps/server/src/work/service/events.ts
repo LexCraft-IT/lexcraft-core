@@ -104,7 +104,10 @@ function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: 
 /** Writes a new event of the proceeding, hand-dated or computed, and logs it. `wantedCode` is a code the caller brings (the import). */
 export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput, wantedCode?: string): Promise<LoadedEvent> {
   const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
-  if (wantedCode !== undefined && (!v.EVENT_CODE.test(wantedCode) || (await codeWasGiven(tx, registerId, 'event', wantedCode)))) throw new AppError(409, 'Questo codice è già stato usato.');
+  if (wantedCode !== undefined) {
+    if (!v.EVENT_CODE.test(wantedCode)) throw new AppError(400, 'Codice evento non valido (esempio: E-0001).');
+    if (await codeWasGiven(tx, registerId, 'event', wantedCode)) throw new AppError(409, 'Questo codice è già stato usato.');
+  }
   const code = wantedCode ?? (await nextEventCode(tx, registerId));
   const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
   if (date !== undefined) {

@@ -224,8 +224,9 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect((await api.get('/events/E-0011')).body).toMatchObject({ proceeding: 'P-002-A', peremptory: true, date: '2027-09-10' });
     const computed = (await api.get('/events/E-0012')).body;
     expect(computed).toMatchObject({ origin: 'E-0011', rule: 'MEM-171TER-1' });
-    expect(computed.computedDate).toBe('2027-07-02'.length === 10 ? computed.computedDate : null);
-    expect(computed.computedDate).not.toBeNull();
+    // 10 September 2027 less 40 days is Sunday 1 August; the suspension is «no» for this proceeding, and a term counted back
+    // that ends on a holiday goes to the working day before: Friday 30 July.
+    expect(computed.computedDate).toBe('2027-07-30');
     // The next codes the app gives follow the highest of the file's.
     expect((await api.post('/events', { proceeding: 'P-002-A', type: 'check', title: 'Dopo', date: '2027-10-10' })).body.code).toBe('E-0013');
   });
@@ -248,7 +249,6 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
       ev({ code: 'E-0021', origin: 'E-0020', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0022', origin: 'E-0023', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0023', proceeding: 'P-009-A', date: '2027-09-14' }),
-      ev({ code: 'E-0024', status: 'held', date: '2027-09-17' }),
       ev({ code: 'E-0025', date: '2027-09-18', time: '25:00' }),
       ev({ code: 'E-0026', origin: hearing.code, rule: 'MEM-171TER-1', time: '10:00' }),
       ev({ code: 'E-0027', date: '2027-02-31' }),
@@ -271,16 +271,14 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     // An event computed from one that falls (its proceeding does not exist) falls with it.
     expect(why('E-0022')).toMatchObject({ outcome: 'invalid', reasons: ["L'evento di partenza E-0023 non esiste."] });
     expect(why('E-0023').outcome).toBe('invalid');
-    expect(why('E-0024').outcome).toBe('invalid');
-    expect(why('E-0024').reasons[0]).toMatch(/Stato/);
     expect(why('E-0025')).toMatchObject({ outcome: 'invalid', reasons: ['Ora: non è un orario (si scrive HH:MM).'] });
     expect(why('E-0026').reasons).toEqual(["Ora: si indica solo con una data scritta a mano."]);
     expect(why('E-0027').outcome).toBe('invalid');
-    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 17 });
+    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 16 });
     // Nothing is left to apply: everything is skipped, and nothing is written.
     expect(res.body.canApply).toBe(true);
     const before = await snapshot();
-    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 17, conflict: 0 } });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 16, conflict: 0 } });
     expect(await snapshot()).toBe(before);
   });
 
@@ -305,6 +303,138 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     const became = (await api.get(`/events/${second.code}`)).body;
     expect(became).toMatchObject({ date: null, origin: hearing.code, rule: 'MEM-171TER-2' });
     expect(became.computedDate).not.toBeNull();
+  });
+
+  it('brings every state of an event with its history: an export into an empty register reproduces them all, a term from a held hearing included', async () => {
+    const first = await lawyer('avvocato-primo');
+    const { proceeding } = await made(first, { client: 'Cliente Alfa' });
+    const states = ['to_do', 'draft', 'done', 'filed', 'accepted', 'not_due', 'held', 'postponed'] as const;
+    const made_: Record<string, string> = {};
+    for (const [at, status] of states.entries()) {
+      const type = status === 'held' || status === 'postponed' ? 'hearing' : 'deadline';
+      const event = await handEvent(first, proceeding.code, `2027-04-${String(at + 1).padStart(2, '0')}`, { type, title: `Evento ${status}` });
+      await prisma.workEvent.updateMany({ where: { code: event.code }, data: { status } });
+      made_[status] = event.code;
+    }
+    const term = await computedEvent(first, proceeding.code, made_.held, 'MEM-171TER-1', { title: 'Termine da udienza tenuta' });
+    await prisma.workEvent.updateMany({ where: { code: term.code }, data: { status: 'filed' } });
+    const shell = fakeShell();
+    const bytes = await exportBytes(first, shell);
+    const second = await lawyer('avvocato-secondo');
+    const res = await preview(second, shell, bytes);
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ create: 2 + 9, invalid: 0, conflict: 0 });
+    // A held or postponed state is a fact recorded, and the preview says it is written without the hearing's action.
+    for (const status of ['held', 'postponed'] as const) {
+      expect(rowOf(res, 'events', made_[status])).toMatchObject({ outcome: 'create', notes: ["Stato importato senza l'azione dell'udienza: nessun nuovo evento, nessuna data cambiata, nessun compito."] });
+    }
+    expect(rowOf(res, 'events', made_.done).notes).toEqual([]);
+    expect(rowOf(res, 'events', made_.done).changes).toContainEqual({ field: 'Stato', before: null, after: 'Fatto' });
+    expect((await apply(second, res.body.previewId)).body).toMatchObject({ applied: true, created: 11 });
+    for (const status of states) expect({ status, now: (await second.get(`/events/${made_[status]}`)).body.status }).toEqual({ status, now: status });
+    const copy = (await second.get(`/events/${term.code}`)).body;
+    expect(copy).toMatchObject({ status: 'filed', origin: made_.held, computedDate: term.computedDate });
+    // No action ran: the register of the second holds exactly the nine events of the file, no date moved, no task made.
+    const registerId = (await prisma.workPractice.findFirstOrThrow({ where: { register: { userId: second.user.id } } })).registerId;
+    expect(await prisma.workEvent.count({ where: { registerId } })).toBe(9);
+    expect((await second.get(`/events/${made_.postponed}`)).body.date).toBe('2027-04-08');
+    expect(await prisma.task.count({ where: { userId: second.user.id } })).toBe(0);
+    // The same file again changes nothing.
+    const again = await preview(second, shell, bytes);
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
+    // …and a file that changes only the state of an existing event is an update that accepts any state, held included.
+    const view = (await second.get(`/events/${made_.to_do}`)).body;
+    const moved = await preview(second, shell, writeWorkbook({ events: [rowFrom('events', view, { status: 'held' })] }));
+    expect(rowOf(moved, 'events', made_.to_do)).toMatchObject({ outcome: 'update', changes: [{ field: 'Stato', before: 'Da fare', after: 'Tenuta' }], notes: [expect.stringMatching(/senza l'azione dell'udienza/)] });
+    expect((await apply(second, moved.body.previewId)).body).toMatchObject({ applied: true, updated: 1 });
+    expect((await second.get(`/events/${made_.to_do}`)).body).toMatchObject({ status: 'held', version: view.version + 1, date: view.date });
+    expect(await prisma.workEvent.count({ where: { registerId } })).toBe(9);
+  });
+
+  it('refuses a malformed or overlong code as a row of its own, and the other rows go on; the next code is exact', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const ev = (extra: Row): Row => ({ type: 'hearing', title: 'x', proceeding: proceeding.code, date: '2027-09-09', ...extra });
+    const res = await preview(
+      api,
+      fakeShell(),
+      writeWorkbook({
+        practices: [{ code: 'P-1234567', client: 'Troppe cifre' }, { code: 'P-123456', client: 'Sei cifre' }],
+        proceedings: [{ code: 'P-123456-A', practice: 'P-123456' }, { code: 'P-1234567-A', practice: 'P-1234567' }],
+        events: [ev({ code: 'E-12' }), ev({ code: 'e-0030x' }), ev({ code: 'E-1234567' }), ev({ code: 'E-99999999999999999999' }), ev({ code: 'E-123456' }), ev({ code: 'E-0031' })],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'events', 'E-12')).toMatchObject({ outcome: 'invalid', reasons: ['Codice evento non valido (esempio: E-0001).'] });
+    expect(rowOf(res, 'events', 'E-0030X').outcome).toBe('invalid');
+    for (const code of ['E-1234567', 'E-99999999999999999999']) expect(rowOf(res, 'events', code)).toMatchObject({ outcome: 'invalid', reasons: ['Il codice ha troppe cifre: al massimo sei dopo il prefisso.'] });
+    expect(rowOf(res, 'practices', 'P-1234567')).toMatchObject({ outcome: 'invalid', reasons: ['Il codice ha troppe cifre: al massimo sei dopo il prefisso.'] });
+    expect(rowOf(res, 'proceedings', 'P-1234567-A').outcome).toBe('invalid');
+    // The rows that are well made are not stopped by those that are not.
+    expect(res.body.canApply).toBe(true);
+    expect(res.body.totals).toMatchObject({ create: 4, invalid: 6 });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 4 });
+    expect((await api.post('/events', { proceeding: proceeding.code, type: 'check', title: 'Dopo', date: '2028-01-01' })).body.code).toBe('E-123457');
+  });
+
+  it('writes an event\'s code check at creation with two messages: not valid, and used before', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const { inWork } = await import('../../src/work/service/common');
+    const { insertEvent } = await import('../../src/work/service/events');
+    const row = await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } });
+    const input = { proceeding: proceeding.code, type: 'check', title: 'x', date: '2027-09-09' } as never;
+    const outcome = async (code: string) => {
+      try {
+        await inWork(api.user.id, async (tx, registerId) => insertEvent(tx, registerId, row, input, code));
+      } catch (error) {
+        return { status: (error as { statusCode: number }).statusCode, message: (error as Error).message };
+      }
+      return 'made';
+    };
+    expect(await outcome('E-12')).toEqual({ status: 400, message: 'Codice evento non valido (esempio: E-0001).' });
+    expect(await outcome('E-0001')).toEqual({ status: 409, message: 'Questo codice è già stato usato.' });
+    expect(await outcome('E-0500')).toBe('made');
+  });
+
+  it('does not bring back a diary entry that was put in the trash', async () => {
+    const api = await lawyer();
+    const { practice } = await rich(api);
+    await prisma.workDiaryEntry.updateMany({ where: { text: 'Telefonata con il cliente' }, data: { deletedAt: new Date() } });
+    const res = await preview(api, fakeShell(), writeWorkbook({ diary: [{ practice: practice.code, date: '2027-01-05', text: 'Telefonata con il cliente' }, { practice: practice.code, date: '2027-01-06', text: 'Altra' }] }));
+    const diary = sheetOfReport(res, 'diary') as unknown as { rows: RowReport[]; counts: Record<string, number> };
+    expect(diary.counts).toMatchObject({ conflict: 1, create: 1 });
+    expect(diary.rows.find((row) => row.outcome === 'conflict')?.reasons).toEqual(["La voce è nel cestino dell'app: ripristinarla prima."]);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1, skipped: { conflict: 1, invalid: 0 } });
+    expect(await prisma.workDiaryEntry.count({ where: { text: 'Telefonata con il cliente', deletedAt: null } })).toBe(0);
+  });
+
+  it('keys a list value as it is written after the check: trimmed, so a value with a space at its end is not a near-duplicate', async () => {
+    const api = await lawyer();
+    expect((await api.put('/lists/persons', { items: [{ value: 'Mario Rossi' }] })).status).toBe(200);
+    const res = await preview(api, fakeShell(), writeWorkbook({ lists: [{ list: 'persons', value: 'Mario Rossi ' }, { list: 'persons', value: ' Luigi Bianchi  ' }, { list: 'courts', value: 'Corte', position: 1 }, { list: 'courts', value: 'Corte ', position: 2 }] }));
+    const lists = sheetOfReport(res, 'lists') as unknown as { counts: Record<string, number> };
+    // Two rows of one court that differ by a space are the same value twice.
+    expect(lists.counts).toMatchObject({ unchanged: 1, create: 1, conflict: 2 });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1 });
+    const persons = await prisma.workListItem.findMany({ where: { list: 'persons', deletedAt: null }, orderBy: { value: 'asc' } });
+    expect(persons.map((row) => row.value)).toEqual(['Luigi Bianchi', 'Mario Rossi']);
+  });
+
+  it('does not refuse an event for a «Data scritta a mano» column the file does not have: a computed event made hand-dated drops its day', async () => {
+    const api = await lawyer();
+    const { proceeding, term } = await rich(api);
+    const termView = (await api.get(`/events/${term.code}`)).body;
+    expect((await api.patch(`/events/${term.code}`, { version: termView.version, manualOverride: '2027-02-05' })).status).toBe(200);
+    const bytes = craft({ sheets: [['Eventi', textRow(1, ['Codice', 'Procedimento', 'Tipo', 'Titolo', 'Data', 'Evento di partenza', 'Regola']) + textRow(2, [term.code, proceeding.code, 'Scadenza', 'Prima memoria', '2027-02-01', '', ''])]] });
+    const res = await preview(api, fakeShell(), bytes);
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'events', term.code)).toMatchObject({ outcome: 'update', reasons: [] });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, updated: 1 });
+    expect((await api.get(`/events/${term.code}`)).body).toMatchObject({ date: '2027-02-01', origin: null, rule: null, manualOverride: null, computedDate: null });
+    // With the column there, a day by hand on an event that is hand-dated is still refused.
+    const explicit = await preview(api, fakeShell(), writeWorkbook({ events: [rowFrom('events', (await api.get(`/events/${term.code}`)).body, { manualOverride: '2027-02-09' })] }));
+    expect(rowOf(explicit, 'events', term.code)).toMatchObject({ outcome: 'invalid', reasons: ['Data scritta a mano: si indica solo su un evento calcolato.'] });
   });
 
   it('puts a row in conflict, never matched and never guessed: a code twice, a row in another place, in the trash, or used before', async () => {
