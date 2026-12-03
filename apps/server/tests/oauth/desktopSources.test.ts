@@ -1,0 +1,277 @@
+// The desktop app's sources token (G-659, spec 2026-12-03-desktop-sources-token): registration, authorization, the
+// token's life, the one place it is accepted, and every place it is not.
+import { randomBytes } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
+import { DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
+import { LAST_USED_EVERY_MS } from '../../src/middleware/scrapeGate';
+import expressApp from '../../src/app';
+import { RESOURCE, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
+
+const SOURCES = 'http://localhost:3001/sources';
+const DESKTOP_REDIRECT = 'http://127.0.0.1:51234/callback';
+const DEVICE = 'LexCraft — MacBook (macOS 27.2)';
+
+async function registerDesktop(body: Record<string, unknown> = {}) {
+  return request(app)
+    .post('/oauth/register')
+    .send({ client_name: DEVICE, software_id: DESKTOP_SOFTWARE_ID, redirect_uris: [DESKTOP_REDIRECT], ...body });
+}
+
+async function desktopClientId(): Promise<string> {
+  const response = await registerDesktop();
+  if (response.status !== 201) throw new Error(`registration failed: ${response.status} ${JSON.stringify(response.body)}`);
+  return response.body.client_id as string;
+}
+
+function authorize(clientId: string, overrides: Record<string, string | undefined> = {}) {
+  const query: Record<string, string | undefined> = {
+    response_type: 'code',
+    client_id: clientId,
+    redirect_uri: DESKTOP_REDIRECT,
+    code_challenge: pkcePair().challenge,
+    code_challenge_method: 'S256',
+    scope: SOURCES_SCOPE,
+    state: 'desktop-state',
+    resource: SOURCES,
+    ...overrides,
+  };
+  return request(app)
+    .get('/oauth/authorize')
+    .query(Object.fromEntries(Object.entries(query).filter(([, v]) => v !== undefined)));
+}
+
+const errorOf = (location: string) => new URL(location).searchParams.get('error');
+
+/** The whole flow for one device: registration, authorization, the user's approval, the code for tokens. */
+async function connectDesktop(user: TestUser) {
+  const clientId = await desktopClientId();
+  const { verifier, challenge } = pkcePair();
+  const started = await authorize(clientId, { code_challenge: challenge });
+  const requestId = new URL(started.headers.location).searchParams.get('request');
+  if (!requestId) throw new Error(`authorize did not reach the consent page: ${started.headers.location}`);
+  const consent = await request(app).get(`/api/oauth/requests/${requestId}`).set(authHeader(user));
+  const decision = await request(app).post(`/api/oauth/requests/${requestId}/decision`).set(authHeader(user)).send({ approve: true });
+  const redirect = new URL(decision.body.redirectTo);
+  const tokens = await request(app).post('/oauth/token').type('form').send({
+    grant_type: 'authorization_code',
+    client_id: clientId,
+    code: redirect.searchParams.get('code'),
+    code_verifier: verifier,
+    redirect_uri: DESKTOP_REDIRECT,
+    resource: SOURCES,
+  });
+  if (tokens.status !== 200) throw new Error(`token failed: ${tokens.status} ${JSON.stringify(tokens.body)}`);
+  return { clientId, consent: consent.body, redirect, access: tokens.body.access_token as string, refresh: tokens.body.refresh_token as string, body: tokens.body };
+}
+
+const verify = (token: string, uri = '/fetch_article_text') =>
+  request(app).get('/api/auth/verify').set('Authorization', `Bearer ${token}`).set('X-Forwarded-Uri', uri);
+
+describe('the desktop app registers one client per device', () => {
+  it('with 127.0.0.1 redirects only: localhost, another loopback form and HTTPS are refused', async () => {
+    expect((await registerDesktop()).status).toBe(201);
+    for (const uri of ['http://localhost:51234/callback', 'http://[::1]:51234/callback', 'https://claude.ai/api/mcp/auth_callback', 'http://127.0.0.1:51234/callback?x=1']) {
+      const response = await registerDesktop({ redirect_uris: [uri] });
+      expect(response.status, uri).toBe(400);
+      expect(response.body.error).toBe('invalid_redirect_uri');
+    }
+  });
+});
+
+describe('authorization keeps the two resources apart', () => {
+  it('sends a desktop request for the sources to the consent page', async () => {
+    const response = await authorize(await desktopClientId());
+    expect(response.status).toBe(302);
+    expect(new URL(response.headers.location).searchParams.get('request')).toBeTruthy();
+  });
+
+  it('refuses the MCP server as the desktop app\'s resource, and the sources to any other client', async () => {
+    expect(errorOf((await authorize(await desktopClientId(), { resource: RESOURCE })).headers.location)).toBe('invalid_target');
+    const other = await request(app).post('/oauth/register').send({ client_name: 'Claude Code', redirect_uris: [DESKTOP_REDIRECT] });
+    expect(errorOf((await authorize(other.body.client_id)).headers.location)).toBe('invalid_target');
+  });
+
+  it('refuses any scope over the user\'s data for the desktop app, and the sources\' scope to MCP clients', async () => {
+    expect(errorOf((await authorize(await desktopClientId(), { scope: 'sources:read dossier:read' })).headers.location)).toBe('invalid_scope');
+    const other = await request(app).post('/oauth/register').send({ client_name: 'Claude Code', redirect_uris: [DESKTOP_REDIRECT] });
+    expect(errorOf((await authorize(other.body.client_id, { resource: RESOURCE, scope: SOURCES_SCOPE })).headers.location)).toBe('invalid_scope');
+  });
+
+  it('refuses a PKCE downgrade: no challenge, or the plain method', async () => {
+    const clientId = await desktopClientId();
+    for (const overrides of [{ code_challenge: undefined, code_challenge_method: undefined }, { code_challenge_method: 'plain' }]) {
+      const response = await authorize(clientId, overrides);
+      const refused = response.status === 400 || (response.status === 302 && errorOf(response.headers.location) !== null);
+      expect(refused, JSON.stringify(overrides)).toBe(true);
+    }
+  });
+
+  it('refuses a redirect off 127.0.0.1 or on another path, without redirecting there', async () => {
+    const clientId = await desktopClientId();
+    for (const uri of ['http://localhost:51234/callback', 'http://127.0.0.1:51234/other', 'https://evil.example/callback']) {
+      const response = await authorize(clientId, { redirect_uri: uri });
+      expect(response.status, uri).toBe(400);
+    }
+  });
+});
+
+describe('the consent page and «App collegate» name the device plainly', () => {
+  let alice: TestUser;
+  beforeEach(async () => {
+    alice = await createTestUser('desktop-consent');
+  });
+
+  it('shows the device\'s name, the desktop kind and the sources\' words, and the state comes back once', async () => {
+    const connected = await connectDesktop(alice);
+    expect(connected.consent.client).toMatchObject({ name: DEVICE, kind: 'desktop' });
+    expect(connected.consent.scopes).toEqual([{ scope: SOURCES_SCOPE, label: expect.stringContaining('le parole che cerchi arrivano a LexCraft') }]);
+    expect(connected.consent.scopes[0].label).toContain('i dati delle tue pratiche restano sul computer');
+    expect(connected.redirect.searchParams.get('state')).toBe('desktop-state');
+  });
+
+  it('lists one connection per device, with its last use, and revokes each on its own', async () => {
+    const mac = await connectDesktop(alice);
+    const pc = await connectDesktop(alice);
+    const list = await request(app).get('/api/oauth/grants').set(authHeader(alice));
+    const desktops = list.body.filter((grant: { kind: string }) => grant.kind === 'desktop');
+    expect(desktops).toHaveLength(2);
+    expect(desktops[0]).toMatchObject({ clientName: DEVICE, scopes: [SOURCES_SCOPE], lastUsedAt: expect.any(String) });
+
+    const macGrant = await prisma.oAuthGrant.findFirstOrThrow({ where: { clientId: mac.clientId } });
+    expect((await request(app).delete(`/api/oauth/grants/${macGrant.id}`).set(authHeader(alice))).status).toBe(204);
+    expect((await verify(mac.access)).status).toBe(401);
+    expect((await verify(pc.access)).status).toBe(204);
+  });
+
+  it('refuses a consent decision made by another site with the cookie alone (CSRF)', async () => {
+    const clientId = await desktopClientId();
+    const started = await authorize(clientId);
+    const requestId = new URL(started.headers.location).searchParams.get('request');
+    const response = await request(app)
+      .post(`/api/oauth/requests/${requestId}/decision`)
+      .set(cookieOnly(alice))
+      .set('Origin', 'https://evil.example')
+      .send({ approve: true });
+    expect(response.status).toBe(403);
+    expect(await prisma.oAuthAuthorizationCode.count({ where: { clientId } })).toBe(0);
+  });
+});
+
+describe('the desktop token\'s life', () => {
+  let alice: TestUser;
+  beforeEach(async () => {
+    alice = await createTestUser('desktop-life');
+  });
+
+  it('lives ten minutes, and its refresh token rotates at each use; a reused one revokes the whole grant', async () => {
+    const connected = await connectDesktop(alice);
+    expect(connected.body).toMatchObject({ expires_in: 600, scope: SOURCES_SCOPE });
+
+    const refresh = (token: string) =>
+      request(app).post('/oauth/token').type('form').send({ grant_type: 'refresh_token', client_id: connected.clientId, refresh_token: token, resource: SOURCES });
+    const first = await refresh(connected.refresh);
+    expect(first.status).toBe(200);
+    expect(first.body.refresh_token).not.toBe(connected.refresh);
+
+    // The old refresh token again: two parties hold it. The whole grant goes, the new tokens with it.
+    expect((await refresh(connected.refresh)).status).toBe(400);
+    expect((await verify(first.body.access_token)).status).toBe(401);
+    expect((await refresh(first.body.refresh_token)).status).toBe(400);
+  });
+
+  it('stops working once expired', async () => {
+    const connected = await connectDesktop(alice);
+    await prisma.oAuthToken.updateMany({ where: { kind: 'ACCESS', grant: { clientId: connected.clientId } }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    expect((await verify(connected.access)).status).toBe(401);
+  });
+});
+
+describe('the desktop token is accepted at the ingress\'s question only', () => {
+  let alice: TestUser;
+  beforeEach(async () => {
+    alice = await createTestUser('desktop-gate');
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it('answers 204 at /api/auth/verify, notes the last use at most every five minutes, and keeps no search words', async () => {
+    const connected = await connectDesktop(alice);
+    const grant = await prisma.oAuthGrant.findFirstOrThrow({ where: { clientId: connected.clientId } });
+    await prisma.oAuthGrant.update({ where: { id: grant.id }, data: { lastUsedAt: new Date(Date.now() - LAST_USED_EVERY_MS - 1000) } });
+
+    expect((await verify(connected.access, '/parse_query?q=Mario%20Rossi%20contratto')).status).toBe(204);
+    const touched = await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grant.id } });
+    expect(Date.now() - touched.lastUsedAt!.getTime()).toBeLessThan(5000);
+
+    expect((await verify(connected.access)).status).toBe(204);
+    const again = await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grant.id } });
+    expect(again.lastUsedAt!.getTime()).toBe(touched.lastUsedAt!.getTime());
+  });
+
+  it('is inactive for the MCP server, and cannot be exchanged for an API token', async () => {
+    const connected = await connectDesktop(alice);
+    expect((await introspect(connected.access, mcpBasicAuth())).body).toEqual({ active: false });
+    const exchanged = await tokenExchange(connected.access);
+    expect(exchanged.status).toBe(400);
+  });
+
+  it('authenticates nothing on any other route of the server: the answer is the one a made-up token gets', async () => {
+    const connected = await connectDesktop(alice);
+    const madeUp = randomBytes(32).toString('base64url');
+    const routes = listRoutes();
+    // The walk must really see the app: hundreds of routes, the source gate among them.
+    expect(routes.length).toBeGreaterThan(150);
+    expect(routes.some((route) => route.path === '/api/auth/verify')).toBe(true);
+    // Routes under a mounted router, with their prefix: the delegated (MCP) table's and the account's.
+    expect(routes).toContainEqual({ method: 'get', path: '/api/dossiers/:id' });
+    expect(routes).toContainEqual({ method: 'delete', path: '/api/oauth/grants/:id' });
+
+    const differences: string[] = [];
+    for (const route of routes) {
+      if (route.path === '/api/auth/verify') continue;
+      const path = route.path.replace(/:[A-Za-z_]+/g, 'x');
+      const call = (token: string) => request(app)[route.method](path).set('Authorization', `Bearer ${token}`).send({});
+      const real = await call(connected.access);
+      const fake = await call(madeUp);
+      if (real.status !== fake.status && real.status !== 429 && fake.status !== 429) {
+        differences.push(`${route.method.toUpperCase()} ${route.path}: ${real.status} with the token, ${fake.status} with a made-up one`);
+      }
+    }
+    expect(differences).toEqual([]);
+  });
+});
+
+type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
+interface RouteEntry { method: Method; path: string }
+
+/** Every route the Express app registers, with its mount prefix rebuilt from the router's pattern (Express 4). */
+function listRoutes(): RouteEntry[] {
+  const out: RouteEntry[] = [];
+  const methods: Method[] = ['get', 'post', 'put', 'patch', 'delete'];
+  const prefixOf = (layer: { regexp: RegExp; keys?: { name: string }[] }): string => {
+    if ((layer.regexp as RegExp & { fast_slash?: boolean }).fast_slash) return '';
+    let source = layer.regexp.source
+      .replace(/^\^/, '')
+      .replace(/\\\/\?\(\?=\\\/\|\$\)$/, '')
+      .replace(/\(\?:\(\[\^\\\/\]\+\?\)\)/g, ':param')
+      .replace(/\\\//g, '/');
+    if (source === '/?(?=/|$)') source = '';
+    return source;
+  };
+  const walk = (stack: unknown[], prefix: string) => {
+    for (const raw of stack) {
+      const layer = raw as { route?: { path: unknown; methods: Record<string, boolean> }; name?: string; handle?: { stack?: unknown[] }; regexp: RegExp };
+      if (layer.route) {
+        const paths = Array.isArray(layer.route.path) ? layer.route.path : [layer.route.path];
+        for (const p of paths) {
+          if (typeof p !== 'string') continue;
+          for (const method of methods) if (layer.route.methods[method]) out.push({ method, path: `${prefix}${p}`.replace(/\/+/g, '/') });
+        }
+      } else if (layer.name === 'router' && layer.handle?.stack) {
+        walk(layer.handle.stack, `${prefix}${prefixOf(layer)}`);
+      }
+    }
+  };
+  walk((expressApp as unknown as { _router: { stack: unknown[] } })._router.stack, '');
+  return out;
+}

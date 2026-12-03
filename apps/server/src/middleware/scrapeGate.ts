@@ -5,6 +5,56 @@ import { authenticate } from './auth';
 import { provesWebOrigin, refuseCrossSite } from './csrfGuard';
 import { webSession } from './webSession';
 import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
+import { prisma } from '../lib/prisma';
+import { SOURCES_SCOPE, oauthConfig } from '../oauth/config';
+import { canonicalResource } from '../oauth/authorize';
+import { findActiveAccessToken } from '../oauth/tokens';
+
+/** How often a desktop connection's «last used» is written: enough to show it, without a write per search. */
+export const LAST_USED_EVERY_MS = 5 * 60 * 1000;
+
+/**
+ * The desktop app's sources token (G-659), recognised here and nowhere else: GET /api/auth/verify, the ingress's
+ * question before a source request. A token of the sources resource with its one scope, live, its grant live and its
+ * user active, sets the user; the quota below then applies as to anyone. Anything else that looks like such a token
+ * (not a JWT) is refused here, so it never reaches `authenticate`. Data minimisation (Guglielmo, G-659): of a desktop
+ * connection the server keeps that it is connected and when it was last used, never what it searched.
+ */
+export function desktopSourcesToken(sourcesResource: string = oauthConfig.sourcesResource): RequestHandler {
+  const resource = canonicalResource(sourcesResource);
+  return async (req: Request, res: Response, next: NextFunction) => {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) return next();
+    const token = header.slice(7);
+    // A JWT is `authenticate`'s; the authorization server's tokens are opaque.
+    if (token.split('.').length === 3) return next();
+    try {
+      const found = await findActiveAccessToken(token);
+      if (!found || found.token.resource !== resource || !found.token.scopes.includes(SOURCES_SCOPE)) {
+        res.status(401).json({ detail: 'Accesso a LexCraft online scaduto: accedi di nuovo dall’app.', code: 'invalid_token' });
+        return;
+      }
+      const user = await prisma.user.findUnique({ where: { id: found.grant.userId } });
+      if (!user || !user.isActive) {
+        res.status(401).json({ detail: 'Accesso a LexCraft online scaduto: accedi di nuovo dall’app.', code: 'invalid_token' });
+        return;
+      }
+      const last = found.grant.lastUsedAt?.getTime() ?? 0;
+      if (Date.now() - last >= LAST_USED_EVERY_MS) {
+        await prisma.oAuthGrant.update({ where: { id: found.grant.id }, data: { lastUsedAt: new Date() } });
+      }
+      req.user = user;
+      req.authClient = 'desktop';
+      next();
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+/** `authenticate`, except for a request the desktop token already authenticated (it has no JWT for `authenticate`). */
+const authenticated: RequestHandler = (req, res, next) =>
+  req.authClient === 'desktop' && req.user ? next() : authenticate(req, res, next);
 
 /**
  * What one scraping request costs against a user's quota, by route. Anything not listed
@@ -54,6 +104,8 @@ export interface ScrapeGateOptions {
   /** Requests per window from one address, whatever they carry: the cap on a flood without a token. */
   ipPoints: number;
   costs?: Record<string, number>;
+  /** The desktop app's resource (G-659); the authorization server's, unless a test builds the gate with another. */
+  sourcesResource?: string;
 }
 
 /**
@@ -94,7 +146,8 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
       next();
     } catch (err) {
       if (err instanceof RateLimiterRes) {
-        console.warn(`[scrapeGate] user ${user.id} is over the scraping quota (${uri ?? 'unknown route'})`);
+        // The route only, never its query: a search's words are not logged (G-659, data minimisation).
+        console.warn(`[scrapeGate] user ${user.id} is over the scraping quota (${uri ? uri.split('?')[0] : 'unknown route'})`);
         sendTooManyRequests(res, err);
         return;
       }
@@ -121,5 +174,5 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
   };
 
   // `webSession` again: in the app it has already run (and passes at once, the user set); the gate does not rely on it.
-  return [perAddress, webSession, authenticate, sameOrigin, perUser, allow];
+  return [perAddress, webSession, desktopSourcesToken(options.sourcesResource), authenticated, sameOrigin, perUser, allow];
 }

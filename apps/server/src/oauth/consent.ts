@@ -1,6 +1,6 @@
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
-import { DELETE_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, type OAuthConfig } from './config';
+import { DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
@@ -18,6 +18,9 @@ export const SCOPE_LABELS: Record<string, string> = {
   'lingo:courses:read': 'Leggere i tuoi percorsi di studio, i tuoi esiti e le tue segnalazioni',
   'lingo:courses:write': 'Creare percorsi di studio e aggiungervi moduli ed esami (non può modificare né cancellare nulla)',
   [DELETE_SCOPE]: 'Eliminare pratiche, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
+  // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
+  [SOURCES_SCOPE]:
+    'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
@@ -43,6 +46,8 @@ export async function readAuthorizationRequest(requestId: string, userId: string
       redirectHost: hostOf(request.redirectUri),
       // Every client today registered itself (RFC 7591): nobody vouched for its name.
       registeredAutomatically: true,
+      // The desktop app (G-659), by its own word: the page names it as LexCraft on a computer, with the device's name.
+      kind: isDesktopClient(request.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
     },
     // Deletion is never one of the listed permissions: the page offers it apart, unticked (spec §4.2).
     scopes: request.scopes.filter((scope) => scope !== DELETE_SCOPE).map((scope) => ({ scope, label: SCOPE_LABELS[scope] ?? scope })),

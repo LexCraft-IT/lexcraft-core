@@ -3,8 +3,8 @@ import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/serv
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { CustomOAuthError, InvalidClientMetadataError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
-import type { OAuthConfig } from './config';
-import { isRegistrableRedirectUri } from './redirectUri';
+import { isDesktopClient, type OAuthConfig } from './config';
+import { isDesktopRedirectUri, isRegistrableRedirectUri } from './redirectUri';
 import { sweepAtMostEvery } from './sweep';
 
 const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
@@ -56,6 +56,11 @@ export function createClientsStore(config: OAuthConfig): OAuthRegisteredClientsS
             'redirect_uris must be loopback addresses or an allowed HTTPS callback',
           );
         }
+      }
+      // The desktop app (G-659) answers on this computer only: 127.0.0.1 over plain HTTP, as RFC 8252 §7.3 asks of a
+      // native app, never `localhost` (a name another program may answer to) and never an HTTPS callback.
+      if (isDesktopClient(client) && !uris.every(isDesktopRedirectUri)) {
+        throw new CustomOAuthError('invalid_redirect_uri', 'the desktop app registers only http://127.0.0.1 redirect URIs');
       }
       if (!client.client_id) throw new InvalidClientMetadataError('client id generation is required');
 

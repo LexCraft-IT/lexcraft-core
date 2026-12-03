@@ -256,6 +256,7 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
   });
 
   req.user = user;
+  req.authClient = 'mcp';
   req.delegation = { grantId: claims.grant, clientId: claims.client_id, scopes: tokenScopes, clientName, readsNotes, readsActs, readsTexts };
   next();
 }

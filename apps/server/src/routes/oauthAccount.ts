@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
-import { DELETE_SCOPE, SCOPES, oauthConfig } from '../oauth/config';
+import { DELETE_SCOPE, SCOPES, isDesktopClient, oauthConfig } from '../oauth/config';
 import { SCOPE_LABELS, decideAuthorizationRequest, readAuthorizationRequest } from '../oauth/consent';
 import { revokeGrant } from '../oauth/tokens';
 import { delegatedQuotaStatus } from '../middleware/delegated';
@@ -35,13 +35,15 @@ router.post('/requests/:id/decision', async (req, res) => {
 router.get('/grants', async (req, res) => {
   const grants = await prisma.oAuthGrant.findMany({
     where: { userId: userId(req), revokedAt: null },
-    include: { client: { select: { clientName: true, redirectUris: true } } },
+    include: { client: { select: { clientName: true, redirectUris: true, metadata: true } } },
     orderBy: { createdAt: 'desc' },
   });
   res.json(
     grants.map((grant) => ({
       id: grant.id,
       clientName: grant.client.clientName,
+      // The desktop app on one device (G-659), or an application connected through MCP: the page lists them apart.
+      kind: isDesktopClient(grant.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
       redirectHost: grant.client.redirectUris[0] ? new URL(grant.client.redirectUris[0]).hostname : null,
       scopes: grant.scopes,
       canDelete: grant.scopes.includes(DELETE_SCOPE),

@@ -3,7 +3,7 @@ import { InvalidGrantError, InvalidScopeError, InvalidTargetError } from '@model
 import type { OAuthGrant, OAuthToken, Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { randomSecret, sha256 } from './hash';
-import { DELETE_SCOPE, IGNORED_SCOPES } from './config';
+import { DELETE_SCOPE, IGNORED_SCOPES, SOURCES_ACCESS_TOKEN_LIFETIME_MS, SOURCES_SCOPE } from './config';
 
 export const ACCESS_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
 export const REFRESH_TOKEN_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -20,10 +20,12 @@ async function issuePair(
   const access = randomSecret();
   const refresh = randomSecret();
   const now = Date.now();
+  // The desktop app's token (G-659) lives ten minutes: one taken from the computer's memory soon stops working.
+  const accessLifetime = scopes.access.includes(SOURCES_SCOPE) ? SOURCES_ACCESS_TOKEN_LIFETIME_MS : ACCESS_TOKEN_LIFETIME_MS;
   const base = { grantId: grant.id, chainId, resource };
   await tx.oAuthToken.createMany({
     data: [
-      { ...base, kind: 'ACCESS', scopes: scopes.access, tokenHash: sha256(access), expiresAt: new Date(now + ACCESS_TOKEN_LIFETIME_MS) },
+      { ...base, kind: 'ACCESS', scopes: scopes.access, tokenHash: sha256(access), expiresAt: new Date(now + accessLifetime) },
       // The refresh token keeps what the chain was granted: asking for less on
       // one refresh narrows that access token only (RFC 6749 §6).
       { ...base, kind: 'REFRESH', scopes: scopes.refresh, tokenHash: sha256(refresh), expiresAt: new Date(now + REFRESH_TOKEN_LIFETIME_MS) },
@@ -33,7 +35,7 @@ async function issuePair(
   return {
     access_token: access,
     token_type: 'Bearer',
-    expires_in: ACCESS_TOKEN_LIFETIME_MS / 1000,
+    expires_in: accessLifetime / 1000,
     refresh_token: refresh,
     scope: scopes.access.join(' '),
   };

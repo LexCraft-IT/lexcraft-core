@@ -15,6 +15,12 @@ declare global {
       delegation?: { grantId: string; clientId: string; scopes: string[]; clientName: string | null; readsNotes: boolean; readsActs: boolean; readsTexts: boolean };
       /** Set only by `webSession` (middleware/webSession.ts): the web session, from its cookie, that `user` came from. */
       webSessionId?: string;
+      /**
+       * Which kind of client made the request (G-659), set by the middleware that authenticated it: `web` (the session
+       * cookie, `webSession`), `desktop` (the app's sources token, only at the ingress's question, `scrapeGate`), `mcp`
+       * (an exchanged token, `delegatedAuth`) or `token` (a JWT bearer). Never read from the request itself.
+       */
+      authClient?: 'web' | 'desktop' | 'mcp' | 'token';
       /** Set only by `webSession` when the database could not read the cookie's session: `authenticate` says 503. */
       sessionUnavailable?: boolean;
     }
