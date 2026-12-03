@@ -2,11 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { PassThrough } from 'node:stream';
 import { AppError } from '../../src/middleware/errorHandler';
 import { assertWorkbookPath, PATH_COPY, writeFileAtomic } from '../../src/work/excel/file';
 import { attachShellPicker, createShellPicker, detachShellPicker, PICK_TIMEOUT_MS, requestPick, type PickRequest } from '../../src/work/excel/pick';
-import { MAX_SHELL_LINE, readShellLines } from '../../src/local/shellLines';
 
 /**
  * The shell's pick channel and the one way Work writes the file it chose (spec §5.8, §5.10), with a fake stdin and stdout and a
@@ -200,63 +198,6 @@ describe('the picker of the running server', () => {
     expect(first.pending()).toBe(true);
     attachShellPicker(() => undefined);
     expect(await refusal(asked)).toEqual({ status: 409, message: 'Esportazione annullata.' });
-  });
-});
-
-describe('the stdin of the shell, after the launch line', () => {
-  const read = (chunks: (string | Buffer)[], maxLine?: number) => {
-    const input = new PassThrough();
-    const lines: string[] = [];
-    readShellLines(input, (line) => lines.push(line), maxLine);
-    for (const chunk of chunks) input.write(chunk);
-    return { input, lines };
-  };
-
-  it('reads whole lines, across chunks, with or without a carriage return', async () => {
-    const { input, lines } = read(['pick id=1 can', 'cel\npick id=2 cancel\r\n', 'third\n', 'unfinished']);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(lines).toEqual(['pick id=1 cancel', 'pick id=2 cancel', 'third']);
-    input.end();
-  });
-
-  it('keeps a multi-byte character split across two chunks', async () => {
-    const bytes = Buffer.from('pick path=Università/è€\n', 'utf8');
-    const { lines } = read([bytes.subarray(0, 19), bytes.subarray(19, 22), bytes.subarray(22)]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(lines).toEqual(['pick path=Università/è€']);
-  });
-
-  it('drops a line longer than the limit to its end and goes on, never holding it', async () => {
-    const { lines } = read(['x'.repeat(40), 'y'.repeat(40), '\nshort\n', `${'z'.repeat(11)}\nok\n`], 10);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(lines).toEqual(['short', 'ok']);
-    expect(MAX_SHELL_LINE).toBe(65_536);
-  });
-
-  it('goes on after a handler that throws', async () => {
-    const input = new PassThrough();
-    const seen: string[] = [];
-    readShellLines(input, (line) => {
-      seen.push(line);
-      if (line === 'bad') throw new Error('handler failed');
-    });
-    input.write('bad\ngood\n');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(seen).toEqual(['bad', 'good']);
-  });
-
-  it('leaves the end of the stream to whoever listens for it: «stdin end = stop» holds', async () => {
-    const input = new PassThrough();
-    const ended = vi.fn();
-    const closed = vi.fn();
-    input.once('end', ended);
-    input.once('close', closed);
-    readShellLines(input, () => undefined);
-    input.write('a line\n');
-    input.end();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(ended).toHaveBeenCalledTimes(1);
-    expect(closed).toHaveBeenCalledTimes(1);
   });
 });
 

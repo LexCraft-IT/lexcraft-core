@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
-import { DELETE_SCOPE, SCOPES, oauthConfig } from '../oauth/config';
+import { DELETE_SCOPE, SCOPES, SOURCES_SCOPE, isDesktopClient, oauthConfig } from '../oauth/config';
 import { SCOPE_LABELS, decideAuthorizationRequest, readAuthorizationRequest } from '../oauth/consent';
 import { revokeGrant } from '../oauth/tokens';
 import { delegatedQuotaStatus } from '../middleware/delegated';
@@ -35,13 +35,15 @@ router.post('/requests/:id/decision', async (req, res) => {
 router.get('/grants', async (req, res) => {
   const grants = await prisma.oAuthGrant.findMany({
     where: { userId: userId(req), revokedAt: null },
-    include: { client: { select: { clientName: true, redirectUris: true } } },
+    include: { client: { select: { clientName: true, redirectUris: true, metadata: true } } },
     orderBy: { createdAt: 'desc' },
   });
   res.json(
     grants.map((grant) => ({
       id: grant.id,
       clientName: grant.client.clientName,
+      // The desktop app on one device (G-659), or an application connected through MCP: the page lists them apart.
+      kind: isDesktopClient(grant.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
       redirectHost: grant.client.redirectUris[0] ? new URL(grant.client.redirectUris[0]).hostname : null,
       scopes: grant.scopes,
       canDelete: grant.scopes.includes(DELETE_SCOPE),
@@ -59,6 +61,8 @@ router.patch('/grants/:id', async (req, res) => {
     where: { id: req.params.id, userId: userId(req), revokedAt: null },
   });
   if (!grant) throw new AppError(404, 'Applicazione collegata non trovata.');
+  // The desktop app (G-659) reads the sources and nothing else: it can be revoked, never given deletion.
+  if (grant.scopes.includes(SOURCES_SCOPE)) throw new AppError(409, 'L’app LexCraft sul computer non elimina nulla: questo permesso non la riguarda.');
   const scopes = [...grant.scopes.filter((scope) => scope !== DELETE_SCOPE), ...(canDelete ? [DELETE_SCOPE] : [])];
   const updated = await prisma.oAuthGrant.update({ where: { id: grant.id }, data: { scopes } });
   res.json({ id: updated.id, scopes: updated.scopes, canDelete });

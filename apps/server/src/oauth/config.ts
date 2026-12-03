@@ -42,6 +42,21 @@ export function effectiveScopes(tokenScopes: string[], grantScopes: string[]): s
   return grantScopes.includes(DELETE_SCOPE) ? [...rest, DELETE_SCOPE] : rest;
 }
 
+/**
+ * The desktop app's reading of the sources (G-659, spec 2026-12-03-desktop-sources-token): its own resource and its one
+ * scope, never offered to MCP clients and never listed in `scopes_supported` (a client that asks for every listed scope
+ * would then be refused). A token of this resource works in one place only, the ingress's question before a source
+ * request (GET /api/auth/verify, middleware/scrapeGate.ts), within the user's quota.
+ */
+export const SOURCES_SCOPE = 'sources:read';
+/** The `software_id` the desktop app registers with (RFC 7591), one client per device: what marks a client as the app. */
+export const DESKTOP_SOFTWARE_ID = 'it.lexcraft.app';
+/** A desktop access token lives ten minutes; its refresh token rotates at every use (`exchangeRefresh`). */
+export const SOURCES_ACCESS_TOKEN_LIFETIME_MS = 10 * 60 * 1000;
+
+/** Whether a registered client is the desktop app (its own word: every client is public, nobody vouches for it). */
+export const isDesktopClient = (client: { software_id?: string }): boolean => client.software_id === DESKTOP_SOFTWARE_ID;
+
 // Asked for by clients that read `scopes_supported` as the list to request
 // (or by habit): refresh tokens are always issued, so it is accepted and dropped.
 export const IGNORED_SCOPES = new Set(['offline_access']);
@@ -49,8 +64,10 @@ export const IGNORED_SCOPES = new Set(['offline_access']);
 export interface OAuthConfig {
   /** The `issuer`, exactly as the metadata and the `iss` parameter carry it. */
   issuer: string;
-  /** The MCP server's canonical URI: the only `resource` and token audience. */
+  /** The MCP server's canonical URI: the resource and token audience of every client but the desktop app. */
   resource: string;
+  /** The desktop app's resource (G-659): the sources, read through the ingress with the user's account. */
+  sourcesResource: string;
   /** The audience of exchanged tokens: the API, never the MCP server. */
   apiAudience: string;
   /** The web page that shows the consent; the request id is appended as `?request=`. */
@@ -80,6 +97,7 @@ export function readOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
     issuer,
     apiAudience: env.OAUTH_API_AUDIENCE || `${issuer}/api`,
     resource: env.OAUTH_MCP_RESOURCE || 'http://localhost:3002/mcp',
+    sourcesResource: env.OAUTH_SOURCES_RESOURCE || `${issuer}/sources`,
     consentUrl: env.OAUTH_CONSENT_URL || 'http://localhost:5173/connect',
     // Claude's hosted apps (verified on Anthropic's documentation, 2 October 2026).
     allowedRedirectUris: list(env.OAUTH_ALLOWED_REDIRECT_URIS, 'https://claude.ai/api/mcp/auth_callback'),

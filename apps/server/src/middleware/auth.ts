@@ -52,6 +52,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     }
 
     req.user = user;
+    req.authClient = 'token';
     next();
   } catch (error) {
     // Only the checks above prove a session is over. A throw here is our fault

@@ -1,7 +1,8 @@
 import type { Request, Response } from 'express';
 import { isMcpClient } from './mcpClient';
 import { findActiveAccessToken } from './tokens';
-import { effectiveScopes } from './config';
+import { effectiveScopes, oauthConfig, type OAuthConfig } from './config';
+import { canonicalResource } from './authorize';
 import { prisma } from '../lib/prisma';
 
 /**
@@ -11,7 +12,11 @@ import { prisma } from '../lib/prisma';
  * client, the audience and the grant; an inactive token is just
  * `{ active: false }`, whatever the reason.
  */
-export async function introspectionHandler(req: Request, res: Response): Promise<void> {
+export function createIntrospectionHandler(config: OAuthConfig = oauthConfig) {
+  return (req: Request, res: Response): Promise<void> => introspect(config, req, res);
+}
+
+async function introspect(config: OAuthConfig, req: Request, res: Response): Promise<void> {
   res.setHeader('Cache-Control', 'no-store');
   if (!isMcpClient(req)) {
     res.setHeader('WWW-Authenticate', 'Basic realm="oauth"');
@@ -19,7 +24,10 @@ export async function introspectionHandler(req: Request, res: Response): Promise
     return;
   }
   const token = typeof req.body?.token === 'string' ? req.body.token : '';
-  const active = token ? await findActiveAccessToken(token) : null;
+  const found = token ? await findActiveAccessToken(token) : null;
+  // Only the MCP server asks here, about its own tokens: a desktop sources token (G-659) is not one of them, so it is
+  // inactive for the MCP server whatever else it is.
+  const active = found && found.token.resource === canonicalResource(config.resource) ? found : null;
   if (!active) {
     res.json({ active: false });
     return;

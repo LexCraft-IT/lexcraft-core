@@ -33,7 +33,7 @@ loads in the runtime path: SpreadsheetML is written by our own code, so PR 9's i
    prefixes OWASP's list (`=`, `+`, `-`, `@`, tab, CR, LF and the full-width forms).
 3. **`data.ts`**, **`export.ts`**: the live rows of the main register, the computed columns from the views' own code, the
    log sheet from `WorkChange` (not the task templates') when asked.
-4. **The shell's pick channel** (`pick.ts`, `file.ts`, `src/local/shellLines.ts`; spec §5.8), the exact lines below.
+4. **The shell's pick channel** (`pick.ts`, `file.ts`, and the one stdin reader of `src/local/main.ts`; spec §5.8), the exact lines below.
 5. **Routes:** `GET /api/work/excel` answers `{ linked: false, export: true }`; `POST /api/work/excel/export` takes
    `{ includeLog?: boolean }` and nothing else (any other key, a path above all, is a 400) and answers
    `{ written: true, name }`, the base name only. 409 «Esportazione annullata.» on a cancel, 409 «Nessun file scelto.»
