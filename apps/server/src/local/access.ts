@@ -72,6 +72,7 @@ export class AccessHolder {
   private lastNeededAt = Number.NEGATIVE_INFINITY;
   private readonly write: (line: string) => void;
   private readonly now: () => number;
+  private readonly onSetListeners: Array<() => void> = [];
 
   constructor({ write, now = Date.now }: AccessHolderOptions) {
     this.write = write;
@@ -81,6 +82,18 @@ export class AccessHolder {
   set(token: string, expiresUnixSeconds: number): void {
     this.token = token;
     this.expiresAtMs = expiresUnixSeconds * 1000;
+    for (const listener of this.onSetListeners) {
+      try {
+        listener();
+      } catch {
+        // A listener's trouble (warming a connection, say) never touches the token.
+      }
+    }
+  }
+
+  /** Called at each new token (the forwarder warms its connection then: 2b). */
+  onSet(listener: () => void): void {
+    this.onSetListeners.push(listener);
   }
 
   clear(): void {

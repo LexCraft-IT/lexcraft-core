@@ -1,6 +1,8 @@
-import { Readable } from 'node:stream';
+import http from 'node:http';
+import https from 'node:https';
+import type { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import type { ReadableStream as WebReadableStream } from 'node:stream/web';
+import zlib from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
 import type { AccessHolder } from './access';
 
@@ -40,6 +42,8 @@ export interface SourcesForward {
    * a body (G-659, data minimisation).
    */
   log?: (line: string) => void;
+  /** Whether a new token opens a connection ahead (2b); on unless a test turns it off to count the upstream's requests. */
+  warm?: boolean;
 }
 
 /** The SOURCE_ROUTES entry a path begins with, or `?`: what the timing line may name of a request. */
@@ -96,8 +100,22 @@ function networkNeeded(res: Response): void {
  * Forwards one request. The answer to the web is never 401 (the web takes a 401 for the end of its session), and
  * nothing here logs a query, a body or the token.
  */
-function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine }: SourcesForward) {
+/** How long an idle connection to the online server is kept for reuse, and how many are kept at most. */
+export const KEEP_ALIVE = { keepAlive: true, keepAliveMsecs: 30_000, maxSockets: 8, maxFreeSockets: 4 } as const;
+/** A public, cheap address on the online server, asked to open a connection ahead (2b): its answer is thrown away. */
+export const WARM_PATH = '/.well-known/oauth-authorization-server';
+
+function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine, warm: warmAhead = true }: SourcesForward) {
   const allowedOrigin = new URL(origin).origin;
+  const secure = allowedOrigin.startsWith('https:');
+  const agent = secure ? new https.Agent(KEEP_ALIVE) : new http.Agent(KEEP_ALIVE);
+  // At each new token (sign-in, and the shell's refresh every few minutes) a connection is opened ahead, so the first
+  // search after a pause finds it ready. Nothing of the account goes with it: no token, no cookie, a public address.
+  if (warmAhead) access.onSet(() => {
+    const warm = (secure ? https : http).get(`${allowedOrigin}${WARM_PATH}`, { agent, timeout: 10_000 }, (answer) => answer.resume());
+    warm.on('timeout', () => warm.destroy());
+    warm.on('error', () => undefined);
+  });
   return async (req: Request, res: Response): Promise<void> => {
     const started = performance.now();
     const route = routeOf(req.originalUrl);
@@ -145,15 +163,17 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     res.once('close', onClose);
 
     const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
-    let upstream: globalThis.Response;
+    let upstream: http.IncomingMessage;
     try {
-      upstream = await fetch(url, {
-        method: req.method,
-        headers,
-        redirect: 'manual',
-        signal: abort.signal,
-        ...(hasBody ? { body: Readable.toWeb(req) as unknown as WebReadableStream, duplex: 'half' } : {}),
-      } as RequestInit);
+      // node:https on a kept-alive agent rather than fetch (2b): the connection to the online server stays open between
+      // requests, so an article read after a pause does not pay a new TLS handshake through Funnel (0.5-0.9 s measured).
+      // Redirects are never followed: node:https does not follow them.
+      upstream = await new Promise<http.IncomingMessage>((resolve, reject) => {
+        const request = (url.protocol === 'https:' ? https : http).request(url, { method: req.method, headers, agent, signal: abort.signal }, resolve);
+        request.once('error', reject);
+        if (hasBody) req.pipe(request);
+        else request.end();
+      });
     } catch {
       clearTimeout(timer);
       res.off('close', onClose);
@@ -163,37 +183,54 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     }
     clearTimeout(timer);
     headersMs = Math.round(performance.now() - started);
+    const status = upstream.statusCode ?? 502;
 
-    if (upstream.status === 401) {
-      void upstream.body?.cancel().catch(() => undefined);
+    if (status === 401) {
+      upstream.resume();
       res.off('close', onClose);
       access.needed('refused');
       outcome = '503:online_sign_in(refused)';
       return signIn(res);
     }
-    if (upstream.status >= 300 && upstream.status < 400) {
-      void upstream.body?.cancel().catch(() => undefined);
+    if (status >= 300 && status < 400) {
+      upstream.resume();
+      res.off('close', onClose);
+      return void res.status(502).json({ detail: BAD_GATEWAY_COPY, code: 'bad_gateway' });
+    }
+    // A compressed body is handed over decoded, as fetch used to (the web reads it as the type says); an encoding not
+    // known here is not passed on as if it were plain.
+    const encoding = String(upstream.headers['content-encoding'] ?? '').trim().toLowerCase();
+    const decoder: Transform | null =
+      encoding === 'gzip' || encoding === 'x-gzip' ? zlib.createGunzip()
+        : encoding === 'deflate' ? zlib.createInflate()
+          : encoding === 'br' ? zlib.createBrotliDecompress()
+            : null;
+    if (encoding !== '' && encoding !== 'identity' && decoder === null) {
+      upstream.resume();
       res.off('close', onClose);
       return void res.status(502).json({ detail: BAD_GATEWAY_COPY, code: 'bad_gateway' });
     }
 
-    res.status(upstream.status);
+    res.status(status);
     // Whatever the upstream says, a forwarded body is never rendered as a page of this origin.
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
-    // The body arrives decoded (fetch undoes a gzip the upstream applied), so the length it announced no longer fits.
-    const encoded = upstream.headers.has('content-encoding');
     for (const name of RESPONSE_HEADERS) {
-      const value = upstream.headers.get(name);
-      if (value !== null && !(name === 'content-length' && encoded)) res.setHeader(name, value);
+      const value = upstream.headers[name];
+      if (value === undefined || (name === 'content-length' && decoder)) continue;
+      res.setHeader(name, Array.isArray(value) ? value.join(', ') : value);
     }
-    if (!upstream.body) return void res.end();
-    const body = Readable.fromWeb(upstream.body as unknown as WebReadableStream);
-    body.on('data', (chunk: Buffer) => {
+    const counted = (chunk: Buffer) => {
       bytes += chunk.length;
-    });
+    };
     try {
-      await pipeline(body, res);
+      if (decoder) {
+        decoder.on('data', counted);
+        await pipeline(upstream, decoder, res);
+      } else {
+        upstream.on('data', counted);
+        await pipeline(upstream, res);
+      }
     } catch {
       // The upstream broke off after the headers, or the web went away: the response is already under way, so end it.
       res.destroy();
