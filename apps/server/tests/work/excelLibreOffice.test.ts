@@ -51,7 +51,8 @@ function parseCsv(text: string): string[][] {
 }
 
 const FORMULAS = ['=1+1', '+1+1', '-1+1', '@SUM(A1:A2)', '=HYPERLINK("http://example.invalid","x")', "=cmd|' /C calc'!A0"];
-const TRICKY = '_x0041_ and _x005F_ stay as typed';
+// Including sequences that touch (`_x0041_x0042_`): read as an escape, the second would turn the first into «A».
+const TRICKY = '_x0041_ and _x005F_ and _x0041_x0042_ and _x0041__x0042_ stay as typed';
 
 const DATA: Partial<Record<'practices' | 'events' | 'log', Row[]>> = {
   practices: [

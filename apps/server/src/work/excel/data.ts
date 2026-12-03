@@ -1,8 +1,9 @@
+import { byEffectiveDate } from '../alarms';
 import { areasByType } from '../service/lists';
 import type { WorkTx } from '../service/common';
 import { EVENT_INCLUDE, viewEvents } from '../service/read';
 import * as v from '../validation';
-import { labelOf, sheetOf, type Column, type SheetId } from './layout';
+import { LABELS, MODEL_OF, NOT_IN_WORKBOOK, labelOf, sheetOf, type Column, type SheetId } from './layout';
 import type { Row } from './xlsx';
 
 /**
@@ -29,6 +30,9 @@ const ENTITY_SHEET: Readonly<Record<string, SheetId>> = {
   list: 'lists',
 };
 
+/** The code a log row is shown under: a list's name in Italian, every other as it is (a practice, a proceeding, an event, a rule, a day). */
+const logCode = (entity: string, code: string): string => (entity === 'list' ? ((LABELS.list as Record<string, string>)[code] ?? code) : code);
+
 /** The change log's text for a value: the Italian label when its column keeps a fixed list, else as it was written. */
 function logged(column: Column | undefined, value: string | null): string | null {
   return value === null || !column?.labels ? value : labelOf(column, value);
@@ -42,11 +46,11 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
   const events = (await viewEvents(tx, eventRows, today)).sort((a, b) => collator.compare(a.code, b.code));
 
   const practices = byCode(await tx.workPractice.findMany({ where: { registerId, deletedAt: null } }));
+  // The practice's computed columns are the card's (`practiceCard`): the events in the card's own order (by effective day,
+  // undated last), the next one the first open event dated today or later, the alarm the first that has one.
   const next = (practiceCode: string, closed: boolean) => {
-    const mine = events.filter((event) => event.practice === practiceCode);
-    const upcoming = mine
-      .filter((event) => event.open && event.effectiveDate !== null && (event.daysLeft as number) >= 0)
-      .sort((a, b) => (a.effectiveDate as string).localeCompare(b.effectiveDate as string) || collator.compare(a.code, b.code))[0];
+    const mine = events.filter((event) => event.practice === practiceCode).sort(byEffectiveDate);
+    const upcoming = mine.find((event) => event.open && event.effectiveDate !== null && (event.daysLeft as number) >= 0);
     return {
       nextDate: upcoming?.effectiveDate ?? null,
       daysLeft: upcoming?.daysLeft ?? null,
@@ -171,19 +175,17 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
 
   if (includeLog) {
     const changes = await tx.workChange.findMany({ where: { registerId, entity: { in: Object.keys(ENTITY_SHEET) } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
-    rows.log = changes.map((change) => {
+    rows.log = changes.flatMap((change): Row[] => {
       const sheet = sheetOf(ENTITY_SHEET[change.entity]);
+      const base = { at: change.at, author: change.author, entity: sheet.name, code: logCode(change.entity, change.code), source: change.source };
+      // The trash and the way back are shown as what they are, without the timestamp (the first column has it).
+      if (change.field === 'deletedAt') return [{ ...base, field: change.after === null ? 'Ripristino' : 'Cestino', before: null, after: null }];
+      // Only what the workbook has a column for: not the dossier's id, the engine's record, nor any id of a row.
       const column = sheet.columns.find((candidate) => candidate.key === change.field || candidate.field === change.field);
-      return {
-        at: change.at,
-        author: change.author,
-        entity: sheet.name,
-        code: change.code,
-        field: column?.header ?? change.field,
-        before: logged(column, change.before),
-        after: logged(column, change.after),
-        source: change.source,
-      };
+      const model = MODEL_OF[sheet.id];
+      const isLink = column !== undefined && column.field !== undefined && column.field !== column.key && change.field === column.field && change.field.endsWith('Id');
+      if (!column || isLink || (model !== undefined && NOT_IN_WORKBOOK[model].includes(change.field))) return [];
+      return [{ ...base, field: column.header, before: logged(column, change.before), after: logged(column, change.after) }];
     });
   }
   return rows;
