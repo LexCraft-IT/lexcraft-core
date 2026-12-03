@@ -56,8 +56,8 @@ function authorize(clientId: string, overrides: Record<string, string | undefine
 const errorOf = (location: string) => new URL(location).searchParams.get('error');
 
 /** The whole flow for one device: registration, authorization, the user's approval, the code for tokens. */
-async function connectDesktop(user: TestUser, decisionExtra: Record<string, unknown> = {}, scope: string = SOURCES_SCOPE) {
-  const clientId = await desktopClientId();
+async function connectDesktop(user: TestUser, decisionExtra: Record<string, unknown> = {}, scope: string = SOURCES_SCOPE, existingClientId?: string) {
+  const clientId = existingClientId ?? (await desktopClientId());
   const { verifier, challenge } = pkcePair();
   const started = await authorize(clientId, { code_challenge: challenge, scope });
   const requestId = new URL(started.headers.location).searchParams.get('request');
@@ -300,6 +300,24 @@ describe('the desktop token\'s life', () => {
     const list = await request(app).get('/api/oauth/grants').set(authHeader(alice));
     expect(list.body.filter((grant: { kind: string }) => grant.kind === 'desktop')).toEqual([]);
     expect((await verify(connected.access)).status).toBe(401);
+  });
+
+  it('a second sign-in on the same device survives the app revoking the chain it replaces; signing out of the last chain removes the device', async () => {
+    const first = await connectDesktop(alice);
+    // The same device signs in again (it keeps its client id): the live grant is reused, a new chain is issued.
+    const second = await connectDesktop(alice, {}, SOURCES_SCOPE, first.clientId);
+    const grants = await prisma.oAuthGrant.findMany({ where: { clientId: first.clientId } });
+    expect(grants).toHaveLength(1);
+    // The app revokes the refresh token it replaced, as it does after every new sign-in.
+    const revokeOld = await request(app).post('/oauth/revoke').type('form').send({ client_id: first.clientId, token: first.refresh });
+    expect(revokeOld.status).toBe(200);
+    expect((await verify(second.access)).status).toBe(204);
+    expect((await verify(first.access)).status).toBe(401);
+    expect((await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grants[0].id } })).revokedAt).toBeNull();
+    // «Esci da LexCraft online»: the last chain goes, and the device's connection with it.
+    await request(app).post('/oauth/revoke').type('form').send({ client_id: first.clientId, token: second.refresh });
+    expect((await prisma.oAuthGrant.findUniqueOrThrow({ where: { id: grants[0].id } })).revokedAt).not.toBeNull();
+    expect((await verify(second.access)).status).toBe(401);
   });
 
   it('stops working once expired', async () => {
