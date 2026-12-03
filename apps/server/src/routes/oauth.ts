@@ -8,7 +8,7 @@ import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handler
 import type { OAuthConfig } from '../oauth/config';
 import { authorizationServerMetadata } from '../oauth/metadata';
 import { createOAuthProvider } from '../oauth/provider';
-import { introspectionHandler } from '../oauth/introspect';
+import { createIntrospectionHandler } from '../oauth/introspect';
 import { createExchangeHandler } from '../oauth/exchange';
 import { TOKEN_EXCHANGE_GRANT } from '../oauth/metadata';
 
@@ -56,7 +56,7 @@ export function createOAuthRouter(config: OAuthConfig): Router {
     rateLimit({ windowMs: MINUTE, max: 1200, standardHeaders: true, legacyHeaders: false }),
     // Mounted before the app's body parsers (see app.ts); the SDK's handlers parse their own.
     express.urlencoded({ extended: false }),
-    introspectionHandler,
+    createIntrospectionHandler(config),
   );
   return router;
 }

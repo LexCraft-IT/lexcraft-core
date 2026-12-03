@@ -8,7 +8,7 @@ import {
   OAuthError,
 } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
-import { DELETE_SCOPE, IGNORED_SCOPES, SCOPES, type OAuthConfig } from './config';
+import { DELETE_SCOPE, IGNORED_SCOPES, SCOPES, SOURCES_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_REQUEST_LIFETIME_MS = 10 * 60 * 1000;
@@ -29,6 +29,17 @@ export function requestedScopes(scopes: string[] | undefined): string[] {
   const readAndWrite = SCOPES.filter((scope) => scope !== DELETE_SCOPE);
   if (asked.every((scope) => scope === DELETE_SCOPE)) return [...readAndWrite, ...new Set(asked)];
   return [...new Set(asked)];
+}
+
+/**
+ * The scopes of a desktop request (G-659): the sources' one scope, asked or implied; anything else is refused, so the
+ * desktop app can never be granted a permission over the user's data.
+ */
+export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
+  const asked = (scopes ?? []).filter((scope) => scope && !IGNORED_SCOPES.has(scope));
+  const other = asked.filter((scope) => scope !== SOURCES_SCOPE);
+  if (other.length > 0) throw new InvalidScopeError(`unsupported scope for the desktop app: ${other.join(' ')}`);
+  return [SOURCES_SCOPE];
 }
 
 /**
@@ -53,10 +64,19 @@ export async function beginAuthorization(
   let scopes: string[];
   try {
     if (!params.resource) throw new InvalidRequestError('resource is required (RFC 8707)');
-    if (params.resource.href !== canonicalResource(config.resource)) {
+    // Two resources, each for its own clients (G-659): the MCP server for connected applications, the sources for the
+    // desktop app alone. Neither kind of client may ask for the other's.
+    const desktop = isDesktopClient(client);
+    const wanted = params.resource.href;
+    if (wanted === canonicalResource(config.sourcesResource)) {
+      if (!desktop) throw new InvalidTargetError('the sources are read only by the LexCraft desktop app');
+      scopes = requestedSourcesScopes(params.scopes);
+    } else if (wanted === canonicalResource(config.resource)) {
+      if (desktop) throw new InvalidTargetError('the LexCraft desktop app reads the sources, not the MCP server');
+      scopes = requestedScopes(params.scopes);
+    } else {
       throw new InvalidTargetError('resource is not served by this authorization server');
     }
-    scopes = requestedScopes(params.scopes);
   } catch (error) {
     if (!(error instanceof OAuthError)) throw error;
     // Answered here rather than thrown to the SDK, whose error redirect lacks
