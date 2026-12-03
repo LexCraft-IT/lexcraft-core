@@ -5,6 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
 import type { AccessHolder } from './access';
+import { ONLINE_COPY } from './online';
 
 /**
  * The sources' routes the web calls with a relative address (the Python API's, which the online ingress serves).
@@ -23,6 +24,14 @@ export const SOURCE_ROUTES = [
   '/search_decisions', '/search_eu_case_law', '/fetch_rassegne', '/search_rassegne', '/parse_query',
   '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals', '/health',
 ];
+
+/**
+ * The community's glosse, read-only (G-659, glosse (b)): an article's discussions, its passages' and one discussion,
+ * GET only, forwarded with the account's token when it holds `community:read`. Never the feed, never a write: those
+ * fall through to the app, which answers 503 «sezione online».
+ */
+export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
+const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
 
 /** The request headers sent upstream besides `Authorization`: nothing else of the web's request leaves the computer. */
 const REQUEST_HEADERS = ['content-type', 'accept', 'accept-language'];
@@ -46,12 +55,31 @@ export interface SourcesForward {
   warm?: boolean;
 }
 
+/**
+ * What one forwarder carries: the sources (the default), or the glosse read-only. The glosse are quiet: without a
+ * usable token, or refused online (a connection made before the app asked for `community:read`), they answer 503
+ * «sezione online», which the web shows as a neutral note, and never ask the shell for a sign-in.
+ */
+interface ForwardKind {
+  routes: readonly string[];
+  maxSegments: number;
+  quiet: boolean;
+}
+const SOURCES_KIND: ForwardKind = { routes: SOURCE_ROUTES, maxSegments: Infinity, quiet: false };
+const GLOSSE_KIND: ForwardKind = { routes: [COMMUNITY_READ_ROUTE], maxSegments: 1, quiet: true };
+
+function onlineSection(res: Response): void {
+  res.status(503).json({ detail: ONLINE_COPY, code: 'online_section' });
+}
+
 /** The SOURCE_ROUTES entry a path begins with, or `?`: what the timing line may name of a request. */
-function routeOf(originalUrl: string): string {
+function routeOf(originalUrl: string, routes: readonly string[] = SOURCE_ROUTES): string {
   const cut = originalUrl.indexOf('?');
   const lower = (cut === -1 ? originalUrl : originalUrl.slice(0, cut)).toLowerCase();
-  return SOURCE_ROUTES.find((entry) => lower === entry || lower.startsWith(`${entry}/`)) ?? '?';
+  return routes.find((entry) => lower === entry || lower.startsWith(`${entry}/`)) ?? '?';
 }
+
+
 
 const stderrLine = (line: string) => void process.stderr.write(`${line}\n`);
 
@@ -62,17 +90,19 @@ const stderrLine = (line: string) => void process.stderr.write(`${line}\n`);
  * the query rebuilt from its parsed pairs. Null when the path is not a source route or its rest is not clean.
  */
 const SEGMENT = /^[A-Za-z0-9._~-]+$/;
-function upstreamUrl(allowedOrigin: string, originalUrl: string): string | null {
+function upstreamUrl(allowedOrigin: string, originalUrl: string, routes: readonly string[] = SOURCE_ROUTES, maxSegments = Infinity): string | null {
   const cut = originalUrl.indexOf('?');
   const path = cut === -1 ? originalUrl : originalUrl.slice(0, cut);
   const search = cut === -1 ? '' : originalUrl.slice(cut + 1);
   const lower = path.toLowerCase();
-  const route = SOURCE_ROUTES.find((entry) => lower === entry || lower.startsWith(`${entry}/`));
+  const route = routes.find((entry) => lower === entry || lower.startsWith(`${entry}/`));
   if (!route) return null;
   let rest = path.slice(route.length);
   if (rest === '/') rest = '';
   if (rest !== '') {
-    for (const segment of rest.slice(1).split('/')) {
+    const segments = rest.slice(1).split('/');
+    if (segments.length > maxSegments) return null;
+    for (const segment of segments) {
       if (!SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
     }
   }
@@ -116,9 +146,10 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     warm.on('timeout', () => warm.destroy());
     warm.on('error', () => undefined);
   });
-  return async (req: Request, res: Response): Promise<void> => {
+  // One agent and one warm-up for both kinds: the sources and the glosse go to the same origin.
+  return (kind: ForwardKind = SOURCES_KIND) => async (req: Request, res: Response): Promise<void> => {
     const started = performance.now();
-    const route = routeOf(req.originalUrl);
+    const route = routeOf(req.originalUrl, kind.routes);
     let headersMs: number | null = null;
     let bytes = 0;
     let outcome = '';
@@ -134,13 +165,17 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     }
     const held = access.current();
     if (!held.ok) {
+      if (kind.quiet) {
+        outcome = '503:online_section';
+        return onlineSection(res);
+      }
       if (!isBackground(req.originalUrl)) access.needed(held.reason);
       outcome = `503:online_sign_in(${held.reason})`;
       return signIn(res);
     }
     // The address the web called, rebuilt from checked parts (`upstreamUrl`): the ingress decodes %2f, %5c and %2e, so
     // none may pass, and a path that starts with `//` or names another host is no route of ours.
-    const target = upstreamUrl(allowedOrigin, req.originalUrl);
+    const target = upstreamUrl(allowedOrigin, req.originalUrl, kind.routes, kind.maxSegments);
     if (target === null) {
       return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
     }
@@ -185,6 +220,14 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     headersMs = Math.round(performance.now() - started);
     const status = upstream.statusCode ?? 502;
 
+    // The glosse refused online (a connection made before the app asked for `community:read`): quiet, and no sign-in
+    // asked for.
+    if (kind.quiet && (status === 401 || status === 403)) {
+      upstream.resume();
+      res.off('close', onClose);
+      outcome = `503:online_section(${status})`;
+      return onlineSection(res);
+    }
     if (status === 401) {
       upstream.resume();
       res.off('close', onClose);
@@ -245,8 +288,15 @@ export function localSources(version: string, forward?: SourcesForward | null): 
   // The settings' technical panel reads `git.branch`: an answer without it throws there.
   router.get('/version', (_req: Request, res: Response) => void res.json({ version, git: { branch: 'local', commit: '' }, changelog: [] }));
   if (forward) {
-    const forwardRequest = forwarder(forward);
-    router.use(SOURCE_ROUTES, (req: Request, res: Response) => void forwardRequest(req, res));
+    const forwardFor = forwarder(forward);
+    const sources = forwardFor(SOURCES_KIND);
+    const glosse = forwardFor(GLOSSE_KIND);
+    router.use(SOURCE_ROUTES, (req: Request, res: Response) => void sources(req, res));
+    // The glosse, GET only: the feed and every write fall through to the app's 503 «sezione online».
+    router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response, next) => {
+      if (req.params.threadId?.toLowerCase() === 'feed') return next();
+      void glosse(req, res);
+    });
   } else {
     router.use(SOURCE_ROUTES, (_req: Request, res: Response) => void networkNeeded(res));
   }

@@ -71,6 +71,7 @@ beforeAll(async () => {
     if (path === '/fetch_decision_pdf') return void res.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{"detail":"slow down"}');
     if (path === '/fetch_recitals') return; // never answers
     if (path === '/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}');
+    if (path.startsWith('/api/article-discussions')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":[]}');
     res.writeHead(404).end('upstream 404');
   });
   await new Promise<void>((resolve) => upstream.listen(0, '127.0.0.1', resolve));
@@ -434,6 +435,56 @@ describe('with an online origin', () => {
     const answer = await call(port, { path: '/fetch_recitals' });
     expect(answer.status).toBe(503);
     expect(JSON.parse(answer.text)).toEqual({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(lines).toEqual([]);
+  });
+});
+
+describe('the glosse, read-only, through the same channel (G-659, glosse (b))', () => {
+  beforeEach(async () => {
+    await startLocal(upstreamOrigin, 400);
+    signedIn();
+  });
+  afterEach(() => stopLocal());
+
+  it('forwards the three readings with the Bearer header, query rebuilt', async () => {
+    for (const path of ['/api/article-discussions?normaKey=k&articleId=1&sort=recent', '/api/article-discussions/passages?normaKey=k&articleId=1', '/api/article-discussions/thread-1']) {
+      const answer = await call(port, { path });
+      expect(answer.status, path).toBe(200);
+    }
+    expect(seen.map((request) => request.url)).toEqual([
+      '/api/article-discussions?normaKey=k&articleId=1&sort=recent',
+      '/api/article-discussions/passages?normaKey=k&articleId=1',
+      '/api/article-discussions/thread-1',
+    ]);
+    for (const request of seen) {
+      expect(request.method).toBe('GET');
+      expect(request.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    }
+  });
+
+  it('never forwards the feed, a write, or a deeper path: they stay the app\'s', async () => {
+    expect((await call(port, { path: '/api/article-discussions/feed' })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussions/FEED' })).text).toBe('the app');
+    expect((await call(port, { method: 'POST', path: '/api/article-discussions', body: { title: 't' } })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussions/thread-1/comments' })).text).toBe('the app');
+    expect((await call(port, { path: '/api/article-discussion-comments/c1/vote' })).text).toBe('the app');
+    expect(seen).toEqual([]);
+  });
+
+  it('answers quietly without a token, and never asks the shell for a sign-in', async () => {
+    access.clear();
+    const answer = await call(port, { path: '/api/article-discussions/passages?normaKey=k&articleId=1' });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text).code).toBe('online_section');
+    expect(seen).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  it('answers quietly when the online server refuses the token (a connection without community:read)', async () => {
+    upstreamStatus401 = true;
+    const answer = await call(port, { path: '/api/article-discussions?normaKey=k&articleId=1' });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text).code).toBe('online_section');
     expect(lines).toEqual([]);
   });
 });
