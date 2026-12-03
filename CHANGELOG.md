@@ -12,6 +12,22 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.76.0] - 2026-12-03
+
+The web's new look, Pietra 2. No migration, no change in the server.
+
+Pins: lexcraft-web v1.76.0, lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3.
+
+### Features
+
+- Pietra 2: the app's new look, the task card (a sub-task's field closes with Esc or «Annulla», the arrows move to
+  the next task), the upload's progress on the desk and in a practice's files, Work's screens for the desktop app
+  (lexcraft-web #38).
+
+### Documentation
+
+- Exam traces in Learn: the spec and the plan of part 1a, the correction through MCP (#814).
+
 ## [1.75.0] - 2026-12-03
 
 The desktop app reads the community's glosse through LexCraft online, read-only, and its local channel to the
