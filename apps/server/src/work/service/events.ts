@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { isClosingState } from '../alarms';
-import { nextEventCode } from '../codes';
+import { codeWasGiven, nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
@@ -101,10 +101,11 @@ function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: 
   return { day: result.day, computedBy: result.computedBy };
 }
 
-/** Writes a new event of the proceeding, hand-dated or computed, and logs it. */
-export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput): Promise<LoadedEvent> {
+/** Writes a new event of the proceeding, hand-dated or computed, and logs it. `wantedCode` is a code the caller brings (the import). */
+export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput, wantedCode?: string): Promise<LoadedEvent> {
   const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
-  const code = await nextEventCode(tx, registerId);
+  if (wantedCode !== undefined && (!v.EVENT_CODE.test(wantedCode) || (await codeWasGiven(tx, registerId, 'event', wantedCode)))) throw new AppError(409, 'Questo codice è già stato usato.');
+  const code = wantedCode ?? (await nextEventCode(tx, registerId));
   const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
   if (date !== undefined) {
     data.date = date;
@@ -158,36 +159,39 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
 }
 
 export function updateEvent(userId: string, code: string, input: z.infer<typeof updateEventSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveEvent(tx, registerId, code);
-    assertVersion(row.version, input.version);
-    const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
-    const finalDate = patch.date !== undefined ? patch.date : row.date;
-    const finalRule = ruleInput !== undefined ? ruleInput : row.ruleCode;
-    const originCode = originInput !== undefined ? originInput : (row.originEvent?.code ?? null);
-    if (originCode === row.code) throw new AppError(400, XOR_COPY);
-    if ((finalDate !== null) === (originCode !== null) || (originCode === null) !== (finalRule === null)) throw new AppError(400, XOR_COPY);
+  return inWork(userId, (tx, registerId) => updateEventIn(tx, userId, registerId, code, input));
+}
 
-    const data: Record<string, unknown> = { ...patch };
-    let loggedOrigin: string | null = row.originEvent?.code ?? null;
-    if (originCode === null) {
-      // Hand-written: nothing computed is kept, and no override can stand without a computation.
-      if (patch.manualOverride !== undefined && patch.manualOverride !== null) throw new AppError(400, 'Una data scritta a mano su un evento calcolato richiede che sia calcolato.');
-      Object.assign(data, { originEventId: null, ruleCode: null, computedDate: null, computedBy: null, manualOverride: null });
-    } else {
-      if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, 'Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
-      if (patch.time !== undefined && patch.time !== null) throw new AppError(400, "L'ora si indica solo con una data scritta a mano.");
-      const inputsChanged = originInput !== undefined || ruleInput !== undefined || row.originEventId === null;
-      if (inputsChanged) {
-        const { origin, rule } = await resolveComputation(tx, registerId, row.proceeding.practiceId, originCode, finalRule as string);
-        const computed = computeOrRefuse({ origin, rule, proceeding: row.proceeding, holidays: await loadHolidays(tx) });
-        Object.assign(data, { originEventId: origin.id, ruleCode: rule.code, computedDate: computed.day, computedBy: computed.computedBy, date: null, time: null });
-        loggedOrigin = origin.code;
-      }
+/** `updateEvent` inside the caller's transaction. */
+export async function updateEventIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof updateEventSchema>) {
+  const row = await liveEvent(tx, registerId, code);
+  assertVersion(row.version, input.version);
+  const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
+  const finalDate = patch.date !== undefined ? patch.date : row.date;
+  const finalRule = ruleInput !== undefined ? ruleInput : row.ruleCode;
+  const originCode = originInput !== undefined ? originInput : (row.originEvent?.code ?? null);
+  if (originCode === row.code) throw new AppError(400, XOR_COPY);
+  if ((finalDate !== null) === (originCode !== null) || (originCode === null) !== (finalRule === null)) throw new AppError(400, XOR_COPY);
+
+  const data: Record<string, unknown> = { ...patch };
+  let loggedOrigin: string | null = row.originEvent?.code ?? null;
+  if (originCode === null) {
+    // Hand-written: nothing computed is kept, and no override can stand without a computation.
+    if (patch.manualOverride !== undefined && patch.manualOverride !== null) throw new AppError(400, 'Una data scritta a mano su un evento calcolato richiede che sia calcolato.');
+    Object.assign(data, { originEventId: null, ruleCode: null, computedDate: null, computedBy: null, manualOverride: null });
+  } else {
+    if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, 'Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
+    if (patch.time !== undefined && patch.time !== null) throw new AppError(400, "L'ora si indica solo con una data scritta a mano.");
+    const inputsChanged = originInput !== undefined || ruleInput !== undefined || row.originEventId === null;
+    if (inputsChanged) {
+      const { origin, rule } = await resolveComputation(tx, registerId, row.proceeding.practiceId, originCode, finalRule as string);
+      const computed = computeOrRefuse({ origin, rule, proceeding: row.proceeding, holidays: await loadHolidays(tx) });
+      Object.assign(data, { originEventId: origin.id, ruleCode: rule.code, computedDate: computed.day, computedBy: computed.computedBy, date: null, time: null });
+      loggedOrigin = origin.code;
     }
-    const written = await writeEvent(tx, userId, registerId, row, data, loggedOrigin);
-    return viewEvent(tx, written, todayRome());
-  });
+  }
+  const written = await writeEvent(tx, userId, registerId, row, data, loggedOrigin);
+  return viewEvent(tx, written, todayRome());
 }
 
 /** An event goes to the trash unless another live event is computed from it. */

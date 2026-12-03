@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import * as v from '../validation';
-import { inWork, logChanges, todayRome } from './common';
+import { inWork, logChanges, todayRome, type WorkTx } from './common';
 import { livePractice } from './read';
 import { serializeDiaryEntry } from './serialize';
 
@@ -26,12 +26,15 @@ export function listDiary(userId: string, practiceCode: string) {
 }
 
 export function createDiaryEntry(userId: string, input: z.infer<typeof createDiarySchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const practice = await livePractice(tx, registerId, input.practice);
-    const row = await tx.workDiaryEntry.create({
-      data: { registerId, practiceId: practice.id, date: input.date ?? todayRome(), author: input.author ?? null, text: input.text, kind: input.kind },
-    });
-    await logChanges(tx, registerId, 'diary', practice.code, null, { date: row.date, author: row.author, text: row.text, kind: row.kind });
-    return serializeDiaryEntry(row, practice.code);
+  return inWork(userId, (tx, registerId) => createDiaryEntryIn(tx, registerId, input));
+}
+
+/** `createDiaryEntry` inside the caller's transaction. */
+export async function createDiaryEntryIn(tx: WorkTx, registerId: string, input: z.infer<typeof createDiarySchema>) {
+  const practice = await livePractice(tx, registerId, input.practice);
+  const row = await tx.workDiaryEntry.create({
+    data: { registerId, practiceId: practice.id, date: input.date ?? todayRome(), author: input.author ?? null, text: input.text, kind: input.kind },
   });
+  await logChanges(tx, registerId, 'diary', practice.code, null, { date: row.date, author: row.author, text: row.text, kind: row.kind });
+  return serializeDiaryEntry(row, practice.code);
 }
