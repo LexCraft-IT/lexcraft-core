@@ -295,6 +295,31 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
   rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
   second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
+- The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
+  `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
+  (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian
+  headers, each column input or computed (a computed header ends with ` (calcolato)`, a read-only sheet carries no
+  suffix), typed (text, day, time, datetime, integer, cents shown as euro, boolean) and required or not, with the
+  Italian text of each fixed list, `findColumns` (columns found by header text, never by letter), and the serials
+  (a day is Excel's date serial, with its 1900 quirk). Every scalar field of the models is either a column or on
+  `NOT_IN_WORKBOOK` (`tests/work/excelLayout.test.ts`): a new field of a Work model is placed in the same change.
+  Tasks are not in it. `xlsx.ts` writes a new workbook from rows: SpreadsheetML by hand, zipped with `fflate`, values
+  only (no `<f>` anywhere), text as inline strings (never a formula; a text that starts like one also gets the style
+  flag `quotePrefix`; Excel's `_xHHHH_` escape is itself escaped), dates as serials under a date format, the same bytes
+  for the same rows (fixed zip timestamp, no date in the properties). `csv.ts` prefixes OWASP's list (`=`, `+`, `-`,
+  `@`, tab, CR, LF, the full-width forms) in any CSV; nothing writes a CSV yet. `data.ts` reads the live rows of the
+  main register in the layout's terms (the computed columns by the views' own code), `export.ts` is the route's
+  service. The file is chosen by the shell, never by the page: `pick.ts` writes `LEXCRAFT_PICK ...` on stdout and
+  waits for the shell's `pick id=<uuid> path=<base64>` or `pick id=<uuid> cancel` on stdin (the exact lines are in
+  `src/local/main.ts`'s header); one request at a time (409), five minutes (409 «Nessun file scelto.»), a cancel is a
+  409 «Esportazione annullata.»; `file.ts` writes only that file, absolute and `.xlsx`, through a temporary sibling
+  that is flushed and renamed, never through a symbolic link, with fixed messages that name no path. Routes:
+  `GET /api/work/excel` (`{ linked: false, export: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
+  strict body: a path or any other key is a 400; answers `{ written: true, name }`, the base name only).
+  `src/local/work.ts` reaches the picker with a loose `require`; `src/local/main.ts`'s one reader of stdin hands it the
+  `pick` lines the access holder does not take. Runtime dependency: `fflate` 0.8.3 (MIT); development only: `exceljs`
+  4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
+  `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
@@ -306,7 +331,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   from `src/index.ts` (which refuses `LEXCRAFT_MODE=local`, so the online
   background jobs never start there). Its contract with the app's shell is in
   that file's header: the database key and a launch secret on stdin, a READY line
-  on stdout, the end when stdin closes. Its port listens on 127.0.0.1 only, and
+  on stdout, the alert job's `LEXCRAFT_NOTIFY` lines and the file dialog's `LEXCRAFT_PICK` request (answered on stdin
+  by one `pick` line), the end when stdin closes. Its port listens on 127.0.0.1 only, and
   every request passes `src/local/guards.ts`: the exact Host (421), no foreign
   Origin or `Sec-Fetch-Site` (403), the window's per-launch cookie, which only
   the shell obtains (`POST /__lexcraft/session` with the launch secret as a
@@ -344,7 +370,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (28 checks). The CI job «local» runs both after the tests.
+  app's shell would (28 checks, the export's pick exchange among them). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
