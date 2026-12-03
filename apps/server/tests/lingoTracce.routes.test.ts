@@ -3,6 +3,7 @@ import type { Prisma } from '../src/lib/db';
 import { request, app, createTestUser, authHeader, prisma, type TestUser } from './helpers';
 import { setSwitch } from '../src/assistant/switches';
 import { delegatedToken } from './oauth/oauthHelpers';
+import { CONDIZIONI_PROVA } from '../src/lingo/condizioniProva';
 
 const BASE = '/api/lingo/simulazioni/tracce';
 const TEXT = 'Tizio acquista da Caio un bene che si rivela difettoso. '.repeat(3);
@@ -13,7 +14,7 @@ async function switchTraces(enabled: boolean) {
   await setSwitch('lingo_traces', enabled, admin.id);
 }
 
-const SUMMARY_KEYS = ['difficolta', 'fonteTraccia', 'id', 'materia', 'sottoTipoAtto', 'tipoProva', 'titolo'];
+const SUMMARY_KEYS = ['difficolta', 'fonteTraccia', 'id', 'materia', 'origine', 'sottoTipoAtto', 'tipoProva', 'titolo'];
 
 // The answer key carries a marker that must never appear in any response.
 async function makeTraccia(overrides: Partial<Prisma.LingoTracciaUncheckedCreateInput> = {}) {
@@ -74,6 +75,24 @@ describe('GET /api/lingo/simulazioni/tracce', () => {
     for (const item of response.body.items) {
       expect(Object.keys(item).sort()).toEqual(SUMMARY_KEYS);
     }
+  });
+
+  it('says where each trace comes from, whatever its source', async () => {
+    await makeTraccia({ titolo: 'Ministero', fonteTraccia: 'sessione_2005' });
+    await makeTraccia({ titolo: 'Recente', fonteTraccia: 'sessione_2024' });
+    await makeTraccia({ titolo: 'Scuola', fonteTraccia: 'scuola_forense' });
+    await makeTraccia({ titolo: 'Originale', fonteTraccia: 'creata_validata' });
+
+    const response = await request(app).get(BASE).set(authHeader(alice));
+
+    const byTitle = Object.fromEntries(response.body.items.map((t: { titolo: string; origine: unknown; fonteTraccia: string }) => [t.titolo, t]));
+    expect(byTitle.Ministero.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(byTitle.Recente.origine).toMatchObject({ sessione: 2024, daAttualizzare: false });
+    expect(byTitle.Scuola.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false });
+    expect(byTitle.Originale.origine).toEqual({ etichetta: 'Traccia originale di LexCraft', sessione: null, daAttualizzare: false });
+    // The raw source stays in the answer beside the derived origin.
+    expect(byTitle.Scuola.fonteTraccia).toBe('scuola_forense');
+    expect(response.body.items[0]).not.toHaveProperty('condizioni');
   });
 
   it('filters by subject, kind of test and kind of act', async () => {
@@ -162,7 +181,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ id: traccia.id, titolo: 'Con testo', difficolta: 4, testoTraccia: TEXT });
-    expect(Object.keys(response.body).sort()).toEqual([...SUMMARY_KEYS, 'testoTraccia'].sort());
+    expect(Object.keys(response.body).sort()).toEqual([...SUMMARY_KEYS, 'condizioni', 'testoTraccia'].sort());
   });
 
   it('never serialises the answer key', async () => {
@@ -172,6 +191,17 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
     for (const key of ['normeRiferimento', 'questioniForma', 'questioniSostanza']) {
       expect(response.body).not.toHaveProperty(key);
     }
+  });
+
+  it('says where the trace comes from and under what conditions the real test is taken', async () => {
+    const traccia = await makeTraccia({ fonteTraccia: 'sessione_2005' });
+
+    const response = await request(app).get(`${BASE}/${traccia.id}`).set(authHeader(alice));
+
+    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(response.body.condizioni).toEqual(CONDIZIONI_PROVA);
+    expect(response.body.condizioni.durataOre).toBe(CONDIZIONI_PROVA.durataOre);
+    expect(response.body.fonteTraccia).toBe('sessione_2005');
   });
 
   it('answers 404 for an inactive trace, as for one that does not exist', async () => {

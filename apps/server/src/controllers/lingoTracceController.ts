@@ -1,6 +1,8 @@
 import { Request, Response } from 'express';
 import { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
+import { CONDIZIONI_PROVA } from '../lingo/condizioniProva';
+import { origineOf } from '../lingo/tracciaOrigine';
 import { AppError } from '../middleware/errorHandler';
 import { lingoTracceQuerySchema } from '../schemas/lingo/tracciaQuery';
 
@@ -45,7 +47,7 @@ export const listTracce = async (req: Request, res: Response) => {
     prisma.lingoTraccia.count({ where }),
   ]);
 
-  res.json({ items, total, limit, offset });
+  res.json({ items: items.map((item) => ({ ...item, origine: origineOf(item.fonteTraccia) })), total, limit, offset });
 };
 
 export const getTraccia = async (req: Request, res: Response) => {
@@ -56,5 +58,6 @@ export const getTraccia = async (req: Request, res: Response) => {
   });
   if (!traccia) throw new AppError(404, 'Trace not found');
 
-  res.json(traccia);
+  // The origin is derived from `fonteTraccia`, which stays in the answer; the conditions are the next test's.
+  res.json({ ...traccia, origine: origineOf(traccia.fonteTraccia), condizioni: CONDIZIONI_PROVA });
 };
