@@ -129,8 +129,26 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the shell obtains (`POST /__lexcraft/session` with the launch secret as a
   Bearer header, never in a URL). Locally there is no CORS, the online sections
   and the sign-in routes answer before the session (`src/local/online.ts`), and
-  the sources say the text needs the network (`src/local/sources.ts`). Any
-  change there runs `tests/local/guards.test.ts` and `tests/local/entry.test.ts`.
+  the sources say the text needs the network (`src/local/sources.ts`), unless the
+  shell names an online origin (G-659): with `LEXCRAFT_ONLINE_ORIGIN=https://<host>` (https
+  only, else a warning and the 503) the source routes, exactly `SOURCE_ROUTES`, are forwarded
+  there with the account's access token, which the shell writes on stdin as `access=<token>
+  expires=<unix s>` (`access=` signs out) and the server keeps in memory only
+  (`src/local/access.ts`, usable until 30 s before it expires). Only `Authorization` and
+  content-type, accept, accept-language go up, only content-type, content-disposition,
+  content-length, cache-control and retry-after come back, redirects are never followed (502),
+  the upstream address is built from the origin, the `SOURCE_ROUTES` entry the path begins with and
+  a rest whose segments are all `[A-Za-z0-9._~-]` (never `.` or `..`: so no `%2f`, `%5c`, `%2e` the
+  ingress would decode, no backslash), with the query rebuilt by `URLSearchParams`; anything else is
+  refused (400); forwarded bodies carry
+  `nosniff` and `default-src 'none'; sandbox` set here, no forwarding when `NODE_TLS_REJECT_UNAUTHORIZED=0`,
+  30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
+  `online_sign_in` (the web's background calls, `/health` and `/fetch_alias_catalog`, never ask the shell
+  for a token without one) and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
+  stdout (at most one per 5 s); a network failure is 503 `network_needed`. Nothing logs a
+  query, a body or the token. The whole contract is the header of `src/local/main.ts`. Any
+  change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
+  `tests/local/entryOnline.test.ts` and `tests/local/sourcesForward.test.ts`.
 - `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
   `tests/local/work-files.txt` on the encrypted local file
   (`LEXCRAFT_TEST_DB=local`: no Postgres; `tests/localRun.ts`), as the CI job
@@ -143,7 +161,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (22 checks). The CI job «local» runs both after the tests.
+  app's shell would (24 checks). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a

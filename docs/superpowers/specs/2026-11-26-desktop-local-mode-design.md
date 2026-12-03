@@ -323,7 +323,11 @@ the 17 November trial, whose port checks all passed.
 - **What answers where.**
   - The Work routes run as they are.
   - The source routes (`/fetch_article_text` and the others the web calls) answer from the local text copy, or 503
-    «serve la rete» until M3 forwards them. The Work routes that would resolve a reference through the Python API
+    «serve la rete» when the build has no online origin. With one (G-659) the local server forwards them to
+    LexCraft's online server with an access token the shell obtains for the lawyer's account (OAuth, a 10-minute token
+    scoped to the sources) and hands over on stdin; the token lives in the server's memory only, the web is never
+    answered 401 (no usable token: 503 `online_sign_in`, and a line on stdout asks the shell for one), and what leaves
+    the computer is the search, never a practice's data. The contract is the header of `src/local/main.ts`. The Work routes that would resolve a reference through the Python API
     (a norm or a decision added by reference, an entry's text) reach no source either: in M1 nothing leaves the
     process, not even for the Python API's default address, which another program on the computer could hold.
   - The online sections (Forum, Learn, the experts, OAuth, administration) answer 503 «sezione online» before
