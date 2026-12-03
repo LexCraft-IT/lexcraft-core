@@ -513,12 +513,12 @@ describe('the access lines the shell writes on stdin', () => {
   const lineHolder = () => holder();
 
   it('parses a valid line, a sign-out and refuses the rest', () => {
-    expect(parseAccessLine('access=abc_DEF-123 expires=1893456000')).toEqual({ kind: 'set', token: 'abc_DEF-123', expires: 1893456000 });
-    expect(parseAccessLine('access=abc expires=1893456000\r')).toEqual({ kind: 'set', token: 'abc', expires: 1893456000 });
+    expect(parseAccessLine('access=abc_DEF-123 expires=1893456000')).toEqual({ kind: 'set', token: 'abc_DEF-123', expires: 1893456000, scopes: ['sources:read'] });
+    expect(parseAccessLine('access=abc expires=1893456000\r')).toEqual({ kind: 'set', token: 'abc', expires: 1893456000, scopes: ['sources:read'] });
     expect(parseAccessLine('access=')).toEqual({ kind: 'clear' });
     expect(parseAccessLine('access= ')).toEqual({ kind: 'clear' });
     const max = 'a'.repeat(512);
-    expect(parseAccessLine(`access=${max} expires=1`)).toEqual({ kind: 'set', token: max, expires: 1 });
+    expect(parseAccessLine(`access=${max} expires=1`)).toEqual({ kind: 'set', token: max, expires: 1, scopes: ['sources:read'] });
     for (const bad of [
       '', 'access', 'access=abc', 'access=abc expires=', 'access=abc expires=-1', 'access=abc expires=1.5', 'access=abc expires=soon',
       `access=${'a'.repeat(513)} expires=1`, 'access=a+b expires=1', 'access=a/b expires=1', 'access=a=b expires=1', 'access=abc  expires=1',
