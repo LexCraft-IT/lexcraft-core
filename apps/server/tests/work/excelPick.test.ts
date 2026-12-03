@@ -299,6 +299,42 @@ describe('writing the file atomically', () => {
     expect(fs.readdirSync(asDirectory)).toEqual([]);
   });
 
+  // File modes are POSIX only: Windows has none to keep.
+  it.skipIf(process.platform === 'win32')('keeps the permissions of the file it replaces, and makes a new file private (0600)', () => {
+    const target = path.join(dir, 'registro.xlsx');
+    fs.writeFileSync(target, 'old');
+    fs.chmodSync(target, 0o640);
+    writeFileAtomic(target, bytes('new'));
+    expect(fs.statSync(target).mode & 0o7777).toBe(0o640);
+    expect(fs.readFileSync(target, 'utf8')).toBe('new');
+    const readOnly = path.join(dir, 'sola-lettura.xlsx');
+    fs.writeFileSync(readOnly, 'old');
+    fs.chmodSync(readOnly, 0o444);
+    writeFileAtomic(readOnly, bytes('new'));
+    expect(fs.statSync(readOnly).mode & 0o7777).toBe(0o444);
+    const fresh = path.join(dir, 'nuovo.xlsx');
+    writeFileAtomic(fresh, bytes('x'));
+    expect(fs.statSync(fresh).mode & 0o7777).toBe(0o600);
+  });
+
+  it.skipIf(process.platform === 'win32')('creates the temporary file private, whatever the umask', () => {
+    const opened: { path: string; mode: unknown }[] = [];
+    const open = fs.openSync.bind(fs);
+    vi.spyOn(fs, 'openSync').mockImplementation(((file: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode | null) => {
+      if (flags === 'wx') opened.push({ path: String(file), mode });
+      return open(file, flags, mode);
+    }) as typeof fs.openSync);
+    const previous = process.umask(0);
+    try {
+      writeFileAtomic(path.join(dir, 'registro.xlsx'), bytes('x'));
+    } finally {
+      process.umask(previous);
+    }
+    expect(opened).toHaveLength(1);
+    expect(opened[0].mode).toBe(0o600);
+    expect(path.basename(opened[0].path)).toMatch(/^\.lexcraft-[0-9a-f]{16}\.tmp$/);
+  });
+
   // Creating a symbolic link on Windows needs a privilege the CI runner may not give: the macOS job runs this one.
   it.skipIf(process.platform === 'win32')('never follows a symbolic link at the target: it is refused and what it points to is untouched', () => {
     const real = path.join(dir, 'real.xlsx');
@@ -325,7 +361,8 @@ describe('writing the file atomically', () => {
       fs.symlinkSync(real, to as string);
       rename(from, to);
     });
-    // The second check sees the link and refuses; and had it not, the rename would have replaced the link, not followed it.
+    // The link appears after the last check, at the very moment of the rename: the rename replaces the link, it never
+    // writes through it, so what the link pointed to is untouched and the target is a regular file with the new content.
     expect(() => writeFileAtomic(target, bytes('new content'))).not.toThrow();
     expect(fs.readFileSync(real, 'utf8')).toBe('the linked file');
     expect(fs.lstatSync(target).isSymbolicLink()).toBe(false);

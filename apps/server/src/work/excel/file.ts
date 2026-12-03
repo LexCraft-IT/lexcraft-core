@@ -10,7 +10,8 @@ import { AppError } from '../../middleware/errorHandler';
  * - **The path** is absolute, has no `..` segment and ends in `.xlsx` (`assertWorkbookPath`).
  * - **One file is written, atomically**: a temporary sibling in the same folder (created exclusively, so nothing that is
  *   already there is written through), its content flushed to disk, then renamed over the target. A crash or a failure
- *   leaves the old file as it was, or none, never half of a new one; the temporary file is removed on any failure.
+ *   leaves the old file as it was, or none, never half of a new one; the temporary file is removed on any failure. It is
+ *   private (0600) until complete; replacing a file keeps that file's permissions, a new file stays 0600 (POSIX).
  * - **A symbolic link at the target is refused**, and so is anything that is not a regular file. The rename replaces a link,
  *   it never follows it, so a link made between the check and the rename is not written through either; the check runs
  *   again just before the rename.
@@ -31,17 +32,18 @@ export function assertWorkbookPath(target: unknown): string {
   return target;
 }
 
-/** The target as it is on disk: absent (null) or a regular file; a link or any other kind of entry is refused. */
-function checkTarget(target: string): void {
+/** The target as it is on disk: absent (null) or a regular file, whose stat is answered; a link or any other kind of entry is refused. */
+function checkTarget(target: string): fs.Stats | null {
   let stat: fs.Stats;
   try {
     stat = fs.lstatSync(target);
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
   if (stat.isSymbolicLink()) throw refuse('Il file scelto è un collegamento: sceglierne uno vero.');
   if (!stat.isFile()) throw refuse(PATH_COPY);
+  return stat;
 }
 
 /** What the operating system's refusal means for the lawyer, in fixed words. */
@@ -73,11 +75,14 @@ export function writeFileAtomic(target: string, data: Uint8Array): void {
   let temp: string | null = null;
   try {
     if (!fs.statSync(dir).isDirectory()) throw refuse('La cartella scelta non esiste.');
-    checkTarget(target);
+    const existing = checkTarget(target);
     temp = path.join(dir, `.lexcraft-${crypto.randomBytes(8).toString('hex')}.tmp`);
-    // `wx`: created exclusively, so nothing already there (not even a link) is opened.
-    const fd = fs.openSync(temp, 'wx', 0o666);
+    // `wx`: created exclusively, so nothing already there (not even a link) is opened. Private until it is complete (0600).
+    const fd = fs.openSync(temp, 'wx', 0o600);
     try {
+      // Replacing a file keeps its permissions (POSIX; Windows has no such mode). A new file stays 0600: the lawyer widens
+      // it if he shares it, nobody else is given a client's register by default.
+      if (existing && process.platform !== 'win32') fs.fchmodSync(fd, existing.mode & 0o7777);
       for (let written = 0; written < data.length; ) written += fs.writeSync(fd, data, written, data.length - written);
       fs.fsyncSync(fd);
     } finally {

@@ -191,6 +191,10 @@ describe('characters', () => {
     expect(xmlText('_x0041_')).toBe('_x005F_x0041_');
     expect(xmlText('_x005F_')).toBe('_x005F_x005F_');
     expect(xmlText('a_b_x_')).toBe('a_b_x_');
+    // Sequences that touch each other share an underscore: each one is escaped, or Excel reads the second as an escape.
+    expect(xmlText('_x0041_x0042_')).toBe('_x005F_x0041_x005F_x0042_');
+    expect(xmlText('_x0041__x0042_')).toBe('_x005F_x0041__x005F_x0042_');
+    expect(xmlText('_x0041_x0042_x0043_')).toBe('_x005F_x0041_x005F_x0042_x005F_x0043_');
     // The writer's output holds the escaped form; Excel and LibreOffice read it back as the text (the LibreOffice test checks
     // that). `exceljs` does not decode the escape, so what it shows here is the stored form.
     const bytes = writeWorkbook({ practices: [{ code: 'P-001', notes: 'letter _x0041_ and _x005F_ and _x000D_' }] });

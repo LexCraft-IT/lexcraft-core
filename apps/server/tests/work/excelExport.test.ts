@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { attachShellPicker, detachShellPicker, type ShellPicker } from '../../src/work/excel/pick';
 import { authHeader, computedEvent, createTestUser, handEvent, lawyer, made, onLocalFile, prisma, request, app, type Lawyer } from './support';
+import { SHEETS } from '../../src/work/excel/layout';
 import { cellOf, headers, readWorkbook } from './support.excel';
 
 /**
@@ -140,6 +141,69 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     const events = workbook.getWorksheet('Eventi')!;
     expect(events.rowCount).toBe(2);
     expect(cellOf(events, 'Codice', 2).value).toBe(hearing.code);
+  });
+
+  it('writes a practice\'s computed columns as its card shows them: the undated event does not outrank the overdue one', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    // E-0001 a hearing far ahead; E-0002 without any date (the lowest code with an alarm); E-0003 long overdue.
+    const hearing = await handEvent(api, proceeding.code, '2099-01-01');
+    const undated = await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
+    await prisma.workEvent.updateMany({ where: { code: undated.code }, data: { computedDate: null } });
+    await handEvent(api, proceeding.code, '2020-01-01', { type: 'deadline', title: 'Scaduta' });
+    const card = (await api.get(`/views/practice/${practice.code}`)).body;
+    expect(card.alarm?.text).toBe('Scaduto');
+    expect(card.nextEvent.effectiveDate).toBe('2099-01-01');
+
+    const shell = fakeShell();
+    const target = path.join(folder(), 'carta.xlsx');
+    const answered = api.post('/excel/export', {}).then((res) => res);
+    await wait(() => shell.lines.length === 1, 'the request line');
+    shell.choose(target);
+    expect((await answered).status).toBe(200);
+    const practices = (await readWorkbook(new Uint8Array(fs.readFileSync(target)))).getWorksheet('Pratiche')!;
+    expect(cellOf(practices, 'Allarme (calcolato)', 2).value).toBe(card.alarm.text);
+    expect((cellOf(practices, 'Prossima data (calcolato)', 2).value as Date).toISOString().slice(0, 10)).toBe(card.nextEvent.effectiveDate);
+    expect(cellOf(practices, 'Giorni alla prossima data (calcolato)', 2).value).toBe(card.nextEvent.daysLeft);
+  });
+
+  it('puts no internal id and no raw field name in the log sheet, and shows the trash and the way back in Italian', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const hearing = await handEvent(api, proceeding.code, '2027-03-10');
+    const term = await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
+    expect((await api.del(`/events/${term.code}?version=${term.version}`)).status).toBe(200);
+    const trashed = await prisma.workEvent.findFirstOrThrow({ where: { code: term.code } });
+    expect((await api.post(`/events/${term.code}/restore`, { version: trashed.version })).status).toBe(200);
+    await api.patch(`/practices/${practice.code}`, { version: practice.version, notes: 'una nota' });
+    await api.put('/lists/courts', { items: [{ value: 'Tribunale di Prova' }] });
+    const shell = fakeShell();
+    const target = path.join(folder(), 'registro-log.xlsx');
+    const answered = api.post('/excel/export', { includeLog: true }).then((res) => res);
+    await wait(() => shell.lines.length === 1, 'the request line');
+    shell.choose(target);
+    expect((await answered).status).toBe(200);
+    const workbook = await readWorkbook(new Uint8Array(fs.readFileSync(target)));
+    const log = workbook.getWorksheet('Registro')!;
+    const rows = Array.from({ length: log.rowCount - 1 }, (_, at) => ['Foglio', 'Codice', 'Campo', 'Valore prima', 'Valore dopo'].map((header) => cellOf(log, header, at + 2).value));
+    // The trash and the restore of the event, as what they are, with no timestamp as a value.
+    expect(rows).toContainEqual(['Eventi', term.code, 'Cestino', null, null]);
+    expect(rows).toContainEqual(['Eventi', term.code, 'Ripristino', null, null]);
+    // A list is named in Italian.
+    expect(rows).toContainEqual(['Elenchi', 'Uffici giudiziari', 'Valore', null, 'Tribunale di Prova']);
+    expect(rows).toContainEqual(['Pratiche', practice.code, 'Note', null, 'una nota']);
+    const fields = new Set(rows.map((row) => row[2]));
+    for (const raw of ['deletedAt', 'dossierId', 'computedBy', 'marks', 'proceedingId', 'practiceId', 'originEventId', 'registerId', 'id']) expect(fields).not.toContain(raw);
+    // No field name of the model, in English, is a «Campo»: each is a header of the layout, or one of the two labels above.
+    const headersOfLayout = new Set(SHEETS.flatMap((sheet) => sheet.columns.map((column) => column.header)).concat(['Cestino', 'Ripristino']));
+    for (const field of fields) expect({ field, known: headersOfLayout.has(field as string) }).toEqual({ field, known: true });
+    // No internal id reaches any sheet: the dossier's, the rows'.
+    const uuid = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+    for (const sheet of workbook.worksheets) {
+      sheet.eachRow((row) => row.eachCell((cell) => expect({ sheet: sheet.name, found: uuid.test(String(cell.value)) }).toEqual({ sheet: sheet.name, found: false })));
+    }
+    const dossierId = (await prisma.workPractice.findFirst({ where: { code: practice.code } }))!.dossierId;
+    expect(JSON.stringify(rows)).not.toContain(dossierId);
   });
 
   it('answers 409 «Esportazione annullata.» on a cancel, and writes nothing', async () => {
