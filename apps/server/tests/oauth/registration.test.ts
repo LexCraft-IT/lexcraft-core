@@ -27,7 +27,7 @@ describe('GET /.well-known/oauth-authorization-server', () => {
       ],
       token_endpoint_auth_methods_supported: ['none', 'client_secret_basic'],
       scopes_supported: [
-        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
+        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write', 'lingo:traces:read',
         'content:delete',
       ],
       authorization_response_iss_parameter_supported: true,

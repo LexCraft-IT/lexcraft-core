@@ -101,6 +101,10 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
   { method: 'POST', path: '/lingo/corsi', scope: 'lingo:courses:write', weight: 2, counter: 'corso' },
   { method: 'POST', path: '/lingo/corsi/:id/moduli', scope: 'lingo:courses:write', weight: 3, counter: 'modulo' },
   { method: 'POST', path: '/lingo/corsi/:id/esami', scope: 'lingo:courses:write', weight: 3, counter: 'modulo' },
+  // Exam traces (spec 2026-12-03-learn-exam-traces-design, part 1a): the bank, read-only. The trace's text reaches
+  // the connected application; the answer key does not, until the correction route of the same spec answers it.
+  { method: 'GET', path: '/lingo/simulazioni/tracce', scope: 'lingo:traces:read', weight: 1 },
+  { method: 'GET', path: '/lingo/simulazioni/tracce/:id', scope: 'lingo:traces:read', weight: 1 },
   // LC56, a case's act files (owner, 16 November 2026, with the co-owner's review afterwards; testing only). Claude
   // reads the instructions and the list of live files, the text extracted from a file (never its bytes, and only
   // with the texts' consent: routes/praticaFiles.ts), and deposits an act as a new DOCX or a new version. Uploads,

@@ -10,9 +10,11 @@
 // approved with the words that name the notes (`NOTES_CONSENT_VERSION`); since LC56 the text of the acts uploaded to a
 // case, only for a grant approved with the words that name them (`TEXT_CONSENT_VERSION`).
 // `lingo:courses:*` (Percorsi, A1; G-371, G-372, G-379): worded in the one consent, never a consent of their own.
+// `lingo:traces:read` (exam traces and the correction guide, spec 2026-12-03-learn-exam-traces-design, part 1a): the
+// same, one consent. It is offered as soon as the core is released, whatever the switch `lingo_traces` says.
 export const SCOPES = [
   'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
-  'content:delete',
+  'lingo:traces:read', 'content:delete',
 ] as const;
 export type Scope = (typeof SCOPES)[number];
 

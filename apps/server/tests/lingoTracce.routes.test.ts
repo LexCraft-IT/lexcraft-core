@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../src/lib/db';
 import { request, app, createTestUser, authHeader, prisma, type TestUser } from './helpers';
 import { setSwitch } from '../src/assistant/switches';
+import { delegatedToken } from './oauth/oauthHelpers';
 
 const BASE = '/api/lingo/simulazioni/tracce';
 const TEXT = 'Tizio acquista da Caio un bene che si rivela difettoso. '.repeat(3);
@@ -185,5 +186,51 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
   it('answers 404 for an id that is not even an id', async () => {
     const response = await request(app).get(`${BASE}/abc`).set(authHeader(alice));
     expect(response.status).toBe(404);
+  });
+});
+
+describe('a connected application and the traces', () => {
+  let alice: TestUser;
+  const bearer = async (scope: string) => ({ Authorization: `Bearer ${(await delegatedToken(alice, scope)).apiToken}` });
+  beforeEach(async () => {
+    alice = await createTestUser('lingo-app');
+    await switchTraces(true);
+  });
+
+  it('lets a connected application with lingo:traces:read list and read a trace', async () => {
+    const traccia = await makeTraccia({ titolo: 'Per l’applicazione' });
+    const reader = await bearer('lingo:traces:read');
+
+    const list = await request(app).get(BASE).set(reader);
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((t: { titolo: string }) => t.titolo)).toEqual(['Per l’applicazione']);
+
+    const detail = await request(app).get(`${BASE}/${traccia.id}`).set(reader);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ id: traccia.id, testoTraccia: TEXT });
+    expect(JSON.stringify([list.body, detail.body])).not.toContain('SEGRETO');
+  });
+
+  it('refuses a connected application without the scope with 403', async () => {
+    const traccia = await makeTraccia();
+    const noScope = await bearer('dossier:read');
+
+    const list = await request(app).get(BASE).set(noScope);
+    const detail = await request(app).get(`${BASE}/${traccia.id}`).set(noScope);
+    expect(list.status).toBe(403);
+    expect(list.body.error).toBe('insufficient_scope');
+    expect(detail.status).toBe(403);
+  });
+
+  it('costs one point for each of the two reads', async () => {
+    const traccia = await makeTraccia();
+    const reader = await bearer('dossier:read lingo:traces:read');
+    const remaining = async () => (await request(app).get('/api/oauth/quota').set(reader)).body.points.remaining;
+
+    const before = await remaining();
+    await request(app).get(BASE).set(reader);
+    expect(before - (await remaining())).toBe(1);
+    await request(app).get(`${BASE}/${traccia.id}`).set(reader);
+    expect(before - (await remaining())).toBe(2);
   });
 });

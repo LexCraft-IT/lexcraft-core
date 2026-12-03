@@ -117,7 +117,7 @@ describe('the permission to delete', () => {
     const flow = await startAuthorization({ scope: 'content:delete' });
     const shown = await request(app).get(`/api/oauth/requests/${flow.requestId}`).set(authHeader(alice));
     expect(shown.body.scopes.map((s: { scope: string }) => s.scope)).toEqual([
-      'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
+      'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write', 'lingo:traces:read',
     ]);
   });
 

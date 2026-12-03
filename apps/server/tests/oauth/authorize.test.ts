@@ -56,7 +56,7 @@ describe('GET /oauth/authorize', () => {
     await request(app).get('/oauth/authorize').query(authorizeQuery(clientId, { scope: undefined }));
     const stored = await prisma.oAuthAuthorizationRequest.findMany({ orderBy: { createdAt: 'asc' } });
     expect(stored.map((r) => r.scopes)).toEqual([['dossier:read'], [
-      'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
+      'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write', 'lingo:traces:read',
     ]]);
   });
 
