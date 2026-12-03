@@ -16,6 +16,12 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     next();
     return;
   }
+  // The desktop app's token, already read by `desktopToken` for the one scope its route allows (G-659): only that
+  // middleware sets `authClient = 'desktop'`, and it is mounted only on those routes.
+  if (req.authClient === 'desktop' && req.user) {
+    next();
+    return;
+  }
   try {
     const authHeader = req.headers.authorization;
 

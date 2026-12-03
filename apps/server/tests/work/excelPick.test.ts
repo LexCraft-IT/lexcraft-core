@@ -134,7 +134,10 @@ describe('the shell\'s answer', () => {
       expect({ chosen, refusal: await refusal(asked) }).toEqual({ chosen, refusal: { status: 409, message: PATH_COPY } });
       expect(picker.pending()).toBe(false);
     }
-    for (const encoded of ['AAAA', '/w==', b64(ABSOLUTE).replace(/=+$/, '')]) {
+    // A path whose UTF-8 length is a multiple of three has no padding to drop: lengthen the name until it has some.
+    let padded = ABSOLUTE;
+    while (Buffer.byteLength(padded, 'utf8') % 3 === 0) padded = padded.replace(/\.xlsx$/, 'a.xlsx');
+    for (const encoded of ['AAAA', '/w==', b64(padded).replace(/=+$/, '')]) {
       const picker = createShellPicker({ write: () => undefined, newId: () => ID });
       const asked = picker.request(REQUEST);
       // «AAAA» is NULs, «/w==» a byte that is not UTF-8, and a path without its padding is not canonical base64.

@@ -325,7 +325,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
   scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
   for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
-  in one place, `desktopSourcesToken` in `middleware/scrapeGate.ts` at `GET /api/auth/verify`, then the quota applies;
+  in two places, both read by `desktopToken` (`middleware/desktopToken.ts`) for one scope: `GET /api/auth/verify`
+  with `sources:read` (`desktopSourcesToken` in `middleware/scrapeGate.ts`), then the quota applies; and, with
+  `community:read` (G-659, glosse (b), asked by the app besides the sources), the three glosse readings
+  `GET /api/article-discussions`, `/passages` and `/:threadId` (never the feed, never a write; mounted in `app.ts`
+  before the general limiter, so it counts per user);
   introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
   route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
   keeps that it exists and its last use (written at most every five minutes), never what it searched; the over-quota
