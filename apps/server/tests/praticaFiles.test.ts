@@ -367,6 +367,13 @@ describe('Pratica files — the role (atto | fonte)', () => {
     expect(fonte.body.file.ruolo).toBe('fonte');
   });
 
+  it('answers 429 past 60 deposits a minute from one account', async () => {
+    const { user, dossier } = await setup('pf-ruolo-rate');
+    let last = 0;
+    for (let i = 0; i < 61; i++) last = (await asRole(user, dossier.id, PDF, `A${i}.pdf`)).status;
+    expect(last).toBe(429);
+  }, 60_000);
+
   it('refuses a second field, and a field longer than a role (400)', async () => {
     const { user, dossier } = await setup('pf-ruolo-fields');
     const two = await request(app).post(`/api/dossiers/${dossier.id}/files`).set(authHeader(user)).attach('file', PDF, 'A.pdf').field('ruolo', 'fonte').field('altro', 'x');

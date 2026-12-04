@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import multer from 'multer';
 import { z, ZodError } from 'zod';
 import type { Prisma, PraticaFileAzione, PraticaFileRuolo } from '../lib/db';
@@ -166,7 +167,16 @@ const ownDossier = (req: Request, _res: Response, next: NextFunction) => {
 };
 
 const files = [authenticate, storeGuard, ownDossier];
-const uploads = [authenticate, storeGuard, rejectOversized, ownDossier, uploadSingle];
+// A ceiling per account on the deposits (the app's write limiter already holds every non-GET; this one is the route's
+// own, over the 25 MB bodies that take the most to read, as `routes/oauth.ts` does for its token routes).
+const uploadsPerMinute = rateLimit({
+  windowMs: 60_000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => req.user!.id,
+});
+const uploads = [authenticate, uploadsPerMinute, storeGuard, rejectOversized, ownDossier, uploadSingle];
 
 // ─── Rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
