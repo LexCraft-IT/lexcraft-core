@@ -1,0 +1,114 @@
+# The unified Agenda: one «impegno» (proposal, draft)
+
+Status: **proposal for Alfred and Guglielmo, not merged.** Everything here is a draft they decide on; the
+two draft pull requests (core, web) only make it concrete enough to try on the local bench.
+
+Luca's brief: Todoist's primitives, with what legal work needs; «one criterion for entering commitments,
+whether tasks, hearings or terms»; an agenda «as smart as possible».
+
+## 1. What exists today (read from the code, 4 Dec 2026)
+
+- A **task** (`Task`, `tasks/tasks.ts`): priority 1–4, labels, planned and due date, recurrence, dossier,
+  assignee. Edited through `/api/tasks`.
+- An **event** (`WorkEvent`, `work/service/events.ts`): hearing, term or check of a proceeding, with the rule
+  engine (`work/terms/`), the date computed from an origin event, the preview (`GET /work/rules/:code/preview`),
+  the states, the register's log. Edited through `/api/work/events`.
+- They already meet in `Task.workEventId` (local schema only): tasks **generated** by an event from the firm's
+  templates (G-643). Their due date is the event's effective date, kept by `service/linkedTasks.ts`; the task
+  routes refuse to change it (`tasks/linkedTaskGuard.ts`).
+- `/api/tasks` does not expose `workEventId`, so the web cannot tell a task from an event's task; it shows
+  tasks and events as two kinds of row, created in two forms (the web merged them into one window on 4 Dec,
+  `TaskDialog`, but still saves through two services).
+
+## 2. Model: the impegno is the `Task`
+
+One user-facing type, **impegno**; no new table.
+
+| | task | hearing | deadline (term) | check |
+|---|---|---|---|---|
+| row | `Task` | `Task` + `WorkEvent` | `Task` + `WorkEvent` | `Task` + `WorkEvent` |
+| kind | no event | `event.type = hearing` | `deadline` | `check` |
+
+- Kind is **derived** from the linked event, never stored twice.
+- Same attributes for all: title, description, **priority**, **labels**, date, **recurrence**, practice
+  (`dossierId`), **assignee** (`Task.assigneeId`). A hearing is born at **P1**; priority stays editable on the
+  task row, so it is never an event field.
+- The event keeps what is legal: type, proceeding, rule, origin, computed date, override, peremptory, states,
+  notice days, receipts. None of it is copied into the task.
+- **New local column `Task.isEventTask`** (boolean, default false; work fragment, `class: non-personal;
+  mirror: yes`): the one task that *is* the event, as against the tasks the event *generated*. Both link by
+  `workEventId`; without a flag they cannot be told apart. Exactly one event task per event.
+- The event task's `plannedDate` and `dueDate` are the event's effective date and stay so through the existing
+  `syncLinkedDueDates`; the guard keeps refusing a due date change from the task side. A hearing or term does
+  not repeat (as today: a due date never repeats); recurrence is for plain tasks.
+- **Responsible**: `WorkEvent.responsible` is free text and `mirror: never`; `Task.assigneeId` is a user. Proposal:
+  the impegno's responsible is the task's assignee; the event's text stays for the register. Open question for
+  Guglielmo (§7).
+
+## 3. Migration
+
+- One local migration: `ALTER TABLE task ADD COLUMN is_event_task` (SQLite, default 0). Nothing to rewrite.
+- **No backfill in the draft.** Existing events have no event task. The reading side lists tasks and the events
+  that have none, by `workEventId`, so a half-migrated database reads correctly. A backfill (one event task per
+  live event, idempotent, at start-up in local mode) is a separate decision: it touches every practice at once.
+
+## 4. API (core, local mode only)
+
+- **`/api/tasks` and the task in every answer** carry `work_event_id` and `is_event_task` (core `serializeTask`;
+  online `Task` has no such column, so the fields are absent there). The event itself is read where it is read
+  today (`/api/work/events`); the web matches them by `workEventId`.
+- **`POST /api/work/impegni`** — one entry point. `{ kind: task | hearing | deadline | check, title, priority?, labels?,
+  description?, practice?, proceeding?, date? | { origin, rule }, time?, plannedDate?, recurrence?, assigneeId? }`.
+  A `task` is `createTask`. The others need a proceeding (or a practice with one proceeding), create the event
+  through `insertEvent` (hand date or computed by a rule, exactly as `POST /work/events`) and the event task in
+  the **same transaction**, priority 1 for a hearing. The date preview is the existing `rules/:code/preview`.
+- **`PATCH /api/work/impegni/:id`** — one edit. Task fields go to `updateTask`; event fields (`title`, `date`,
+  `rule`, `origin`, `manualOverride`, `time`, `peremptory`) to `updateEvent`; both with their version, the answer is
+  the impegno. The date comes only from the event side, as today.
+- **`POST /api/work/impegni/:id/complete`**: a plain task completes as today; a term or check is marked done
+  (`markDone`); a hearing is marked held (`markHeld`), asking the outcome the event already asks for.
+- **`DELETE /api/work/impegni/:id`**: trash the task and its event together; restore likewise (the existing
+  trash rules of events and tasks, in one transaction).
+- Reads stay on `/api/tasks` (Oggi, Settimana, Mese are views over tasks and the events without an event task).
+
+**In the draft pull requests**: `POST`, `PATCH`, `complete` and `DELETE /api/work/impegni` exist in the core with
+tests (`tests/work/impegni.test.ts`); edit, completion and trash call the existing services one after the other
+(event first), not in one transaction: a transactional variant of each is the step before merging.
+
+## 5. MCP (a third, separate pull request, in lexcraft-mcp)
+
+Today there are **no task tools** («wave 2», `routes/tasks.ts`). Proposed: the delegated routes of core add the
+four calls above; the MCP server exposes `crea_impegno`, `modifica_impegno`, `completa_impegno`,
+`elimina_impegno`, `elenca_impegni`, with the same field names as the interface, so the connected AI creates
+and reorganises tasks, hearings and terms with the model the app uses. LexCraft is the bin: deletion is the
+trash, restorable for 30 days. A client's name may be in a title: no message repeats one. Not in this draft.
+
+## 6. Interface (web)
+
+- One entry point («Aggiungi»): a plain task, or hearing / term / check; the practice, the proceeding and the
+  rule date preview come from the same window as today's `AgendaEventPane`, now saving through
+  `/api/work/impegni`. One edit window for all.
+- Views: **Oggi, Settimana, Mese**. The **Lista d'ingresso** is removed from the tabs («una duplicazione che non
+  serve»): a task without a date is a task of Oggi's «Senza data» group.
+- A row shows kind (a small word for hearing / term), priority, labels, practice, responsible, date.
+- **In the draft**: the window saves a hearing / term / check through `/api/work/impegni` with a priority field
+  (P1 for a hearing, P4 otherwise); the Agenda's tabs are Oggi, Settimana, Mese. Not yet done: labels and
+  responsible in that window, one edit window for event tasks, de-duplicating an event and its task in
+  Settimana and Mese, the plain-task path through the same endpoint.
+
+## 7. Open questions for Alfred and Guglielmo
+
+1. **The flag**: is `Task.isEventTask` acceptable as a local column, or should the link carry a role?
+2. **Backfill** of existing events into event tasks: now, later, or never (the reading side merges)?
+3. **Responsible**: the task's assignee, the event's text, or both kept in step?
+4. **Default priority** of terms (P1 only for peremptory?) and of checks.
+5. **Inbox**: where do tasks with no date and no practice live once the Lista d'ingresso is gone?
+6. **Online**: this is local mode only; the online planner keeps its tasks as they are.
+
+## 8. Risks
+
+- The one transaction crosses the task and the work client; both are the same database in local mode
+  (`work/db.ts`), as `createEventTasks` already does.
+- A privacy line: titles and descriptions may name a client; no error or log repeats them (as in the task
+  routes). Nothing here goes into an export.
+- Rule 23 is untouched: nothing here changes how highlights are anchored.

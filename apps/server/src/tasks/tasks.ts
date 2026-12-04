@@ -59,7 +59,15 @@ export function serializeTask(task: Task) {
     deleted_at: task.deletedAt,
     created_at: task.createdAt,
     updated_at: task.updatedAt,
+    // Desktop app only: the online `Task` has no such columns, so the fields are absent there.
+    ...localLink(task),
   };
+}
+
+/** The event a task is linked to (`Task.workEventId`) and whether the task is that event (`Task.isEventTask`); local schema only. */
+function localLink(task: Task): { work_event_id?: string | null; is_event_task?: boolean } {
+  const local = task as Task & { workEventId?: string | null; isEventTask?: boolean };
+  return 'workEventId' in local ? { work_event_id: local.workEventId ?? null, is_event_task: local.isEventTask === true } : {};
 }
 
 /** What a client may write on a task. `undefined` leaves a field as it is; `null` clears it. */
