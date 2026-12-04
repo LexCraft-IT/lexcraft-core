@@ -134,7 +134,7 @@ describe('the data classes of Work (spec §11.1)', () => {
   it('keeps the same classes in the derived local schema, which the migrations are made from', () => {
     const key = (list: Field[]) => list.map((f) => `${f.model}.${f.name} ${f.cls}/${f.mirror}`).sort();
     const expected = [...fields(server, SERVER_MODELS), ...fields(fragment, null, allModels)].map((f) => `${f.model}.${f.name} ${f.cls}/${f.mirror}`);
-    expect(key(fields(local, [...SERVER_MODELS, ...fragmentModels]))).toEqual([...expected, 'Task.workEventId non-personal/yes', 'Task.isEventTask non-personal/yes'].sort());
+    expect(key(fields(local, [...SERVER_MODELS, ...fragmentModels]))).toEqual([...expected, 'Task.workEventId non-personal/yes', 'Task.isEventTask non-personal/yes', 'Task.responsible personal/never'].sort());
   });
 
   it('keeps the docket number and the decision number at home: personal, never', () => {

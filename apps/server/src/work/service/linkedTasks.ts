@@ -102,7 +102,17 @@ export async function createEventTask(
   userId: string,
   event: Parameters<typeof effectiveDay>[0] & { id: string },
   dossierId: string | null,
-  own: { title: string; description: string | null; priority: number; labels: string[]; assigneeId: string | null },
+  own: {
+    title: string;
+    description: string | null;
+    priority: number;
+    labels: string[];
+    assigneeId: string | null;
+    /** Only a check repeats (`events.ts`, `repeatCheck`). */
+    recurrence?: string | null;
+    recurrenceFrom?: 'pianificata' | 'completamento';
+    recurrenceDay?: number | null;
+  },
 ) {
   const due = effectiveDay(event);
   const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });

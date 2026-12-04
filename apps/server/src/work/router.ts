@@ -4,7 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
 import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
-import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, weekView } from './views';
+import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, rangeQuerySchema, impegniInRange, weekView } from './views';
 import { workClasses } from './classes';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
@@ -169,6 +169,9 @@ router.post('/events/:code/payment', async (req, res) => {
 // The impegno (docs/superpowers/specs/2026-12-04-agenda-impegni-design.md): a task, a hearing, a term or a check, one way in.
 router.post('/impegni', async (req, res) => {
   created(res, await createImpegno(who(req), createImpegnoSchema.parse(req.body)));
+});
+router.get('/impegni', async (req, res) => {
+  res.json(await impegniInRange(who(req), rangeQuerySchema.parse(req.query)));
 });
 router.get('/impegni/:id', async (req, res) => {
   res.json(await readImpegno(who(req), req.params.id));

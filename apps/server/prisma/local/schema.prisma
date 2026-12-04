@@ -2342,6 +2342,7 @@ model Task {
   workEventId String? @map("work_event_id") /// class: non-personal; mirror: yes
   workEvent WorkEvent? @relation(fields: [workEventId], references: [id], onDelete: SetNull)
   isEventTask Boolean @default(false) @map("is_event_task") /// class: non-personal; mirror: yes
+  responsible String? /// class: personal; mirror: never
 
   @@index([userId, plannedDate])
   @@index([userId, dueDate])

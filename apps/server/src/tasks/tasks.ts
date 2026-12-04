@@ -65,9 +65,9 @@ export function serializeTask(task: Task) {
 }
 
 /** The event a task is linked to (`Task.workEventId`) and whether the task is that event (`Task.isEventTask`); local schema only. */
-function localLink(task: Task): { work_event_id?: string | null; is_event_task?: boolean } {
-  const local = task as Task & { workEventId?: string | null; isEventTask?: boolean };
-  return 'workEventId' in local ? { work_event_id: local.workEventId ?? null, is_event_task: local.isEventTask === true } : {};
+function localLink(task: Task): { work_event_id?: string | null; is_event_task?: boolean; responsible?: string | null } {
+  const local = task as Task & { workEventId?: string | null; isEventTask?: boolean; responsible?: string | null };
+  return 'workEventId' in local ? { work_event_id: local.workEventId ?? null, is_event_task: local.isEventTask === true, responsible: local.responsible ?? null } : {};
 }
 
 /** What a client may write on a task. `undefined` leaves a field as it is; `null` clears it. */
@@ -86,7 +86,12 @@ export interface TaskInput {
   recurrence?: RecurrenceRule | null;
   recurrenceFrom?: TaskRecurrenceFrom;
   origin?: TaskOrigin;
+  /** Desktop app only (`Task.responsible`, a name of the firm's list): the online routes never send it. */
+  responsible?: string | null;
 }
+
+/** The local-only columns of an input, as Prisma data (nothing when the input names none, so the online client never sees one). */
+const localData = (input: TaskInput) => (input.responsible === undefined ? {} : { responsible: input.responsible });
 
 /** The fields whose pairing the server checks, as they will be once written. */
 interface Shape {
@@ -227,6 +232,7 @@ export async function createTask(userId: string, input: TaskInput & { title: str
         recurrenceFrom: input.recurrenceFrom ?? 'pianificata',
         recurrenceDay: shape.recurrence && shape.plannedDate ? dayOfMonth(shape.plannedDate) : null,
         origin: input.origin ?? 'lavoro',
+        ...localData(input),
       },
     });
   });
@@ -238,7 +244,12 @@ export async function createTask(userId: string, input: TaskInput & { title: str
  * changes only with its parent. A task moved to another dossier loses its entry, as do its subtasks.
  */
 export async function updateTask(userId: string, id: string, input: TaskInput): Promise<Task> {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction((tx) => updateTaskIn(tx, userId, id, input));
+}
+
+/** `updateTask` inside a transaction the caller opened: the impegno's edit writes an event and its task in one (`work/service/impegni.ts`). */
+export async function updateTaskIn(tx: Prisma.TransactionClient, userId: string, id: string, input: TaskInput): Promise<Task> {
+  {
     if (typeof input.parentId === 'string') await lockParentChanges(tx, userId);
     // The dossiers a move may touch are locked before the task, in the order the dossier's trash takes
     // them (dossier, then its tasks); the task is then re-read, and a dossier changed meanwhile is a 409.
@@ -343,9 +354,10 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
         recurrenceFrom: input.recurrenceFrom,
         recurrenceDay,
         origin: input.origin,
+        ...localData(input),
       },
     });
-  });
+  }
 }
 
 export interface CompleteResult {

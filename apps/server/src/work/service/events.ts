@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { nextOccurrence, type RecurrenceRule } from '../../tasks/recurrence';
+import { dateToDay } from '../../lingo/studyDays';
 import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { isClosingState } from '../alarms';
@@ -122,7 +124,10 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
 export function createEvent(userId: string, input: CreateEventInput) {
   return inWork(userId, async (tx, registerId) => {
     const proceeding = await liveProceeding(tx, registerId, input.proceeding);
-    return viewEvent(tx, await insertEvent(tx, registerId, proceeding, input), todayRome());
+    const row = await insertEvent(tx, registerId, proceeding, input);
+    // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
+    await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: row.type === 'hearing' || row.peremptory ? 1 : 4, labels: [], assigneeId: null });
+    return viewEvent(tx, row, todayRome());
   });
 }
 
@@ -160,7 +165,12 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
 }
 
 export function updateEvent(userId: string, code: string, input: z.infer<typeof updateEventSchema>) {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, (tx, registerId) => updateEventIn(tx, userId, registerId, code, input));
+}
+
+/** `updateEvent` inside a transaction the caller opened: the impegno's edit writes the event and its task in one. */
+export async function updateEventIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof updateEventSchema>) {
+  {
     const row = await liveEvent(tx, registerId, code);
     assertVersion(row.version, input.version);
     const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
@@ -189,7 +199,7 @@ export function updateEvent(userId: string, code: string, input: z.infer<typeof 
     }
     const written = await writeEvent(tx, userId, registerId, row, data, loggedOrigin);
     return viewEvent(tx, written, todayRome());
-  });
+  }
 }
 
 /** An event goes to the trash unless another live event is computed from it. */
@@ -256,8 +266,45 @@ export function markDone(userId: string, code: string, input: z.infer<typeof don
     assertVersion(row.version, input.version);
     if (row.type === 'hearing' && input.status !== 'not_due') throw new AppError(400, 'Un’udienza si chiude come «tenuta» o «rinviata».');
     if (row.status === 'postponed' || row.status === 'held') throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
-    return viewEvent(tx, await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) }), todayRome());
+    const closed = await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) });
+    const next = input.status === 'not_due' ? null : await repeatCheck(tx, userId, registerId, row, input.date ?? todayRome());
+    return { ...(await viewEvent(tx, closed, todayRome())), nextCheck: next };
   });
+}
+
+/**
+ * A check that repeats (the one kind of impegno that may: a hearing is the court's, a term runs once from the act that starts
+ * it, a check is the lawyer's own periodic look): closed, it gives the next one. The rule sits on the check's own task
+ * (`Task.recurrence`), the next date is the planner's (`nextOccurrence`), and the rule moves to the new check's task, so the
+ * series has one open check at a time. Returns the new check's code.
+ */
+async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string): Promise<string | null> {
+  if (row.type !== 'check') return null;
+  const own = await tx.task.findFirst({ where: { workEventId: row.id, isEventTask: true, deletedAt: null } });
+  if (!own?.recurrence || !own.plannedDate) return null;
+  const next = nextOccurrence(own.recurrence as RecurrenceRule, own.recurrenceFrom, dateToDay(own.plannedDate), doneOn, own.recurrenceDay ?? undefined);
+  const created = await insertEvent(tx, registerId, row.proceeding, {
+    proceeding: row.proceeding.code,
+    type: 'check',
+    title: row.title,
+    date: next,
+    ...(row.time === null ? {} : { time: row.time }),
+    responsible: row.responsible,
+    noticeDays: row.noticeDays,
+  });
+  await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, {
+    title: created.title,
+    description: own.description,
+    priority: own.priority,
+    labels: (own.labels ?? []) as string[],
+    assigneeId: own.assigneeId,
+    recurrence: own.recurrence,
+    recurrenceFrom: own.recurrenceFrom,
+    recurrenceDay: own.recurrenceDay,
+  });
+  // The series goes on in the new check: this one, closed, no longer repeats (reopened, it would double the series).
+  await tx.task.update({ where: { id: own.id }, data: { recurrence: null } });
+  return created.code;
 }
 
 /**
