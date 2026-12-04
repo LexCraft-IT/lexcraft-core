@@ -71,9 +71,17 @@ One user-facing type, **impegno**; no new table.
   trash rules of events and tasks, in one transaction).
 - Reads stay on `/api/tasks` (Oggi, Settimana, Mese are views over tasks and the events without an event task).
 
-**In the draft pull requests**: `POST`, `PATCH`, `complete` and `DELETE /api/work/impegni` exist in the core with
-tests (`tests/work/impegni.test.ts`); edit, completion and trash call the existing services one after the other
-(event first), not in one transaction: a transactional variant of each is the step before merging.
+**In the draft pull requests** (round 2, 4 Dec evening): `POST`, `GET`, `PATCH`, `complete` and `DELETE /api/work/impegni`
+exist in the core with tests (`tests/work/impegni.test.ts`).
+
+- **One door for the plain task too**: `kind: 'task'` is validated by the very fields `POST /api/tasks` uses
+  (`tasks/fields.ts`, shared), so deadline, repetition and origin go through; the MCP will have one model.
+- **The event task follows its event, in the event's transaction** (`syncEventTask`): closed and reopened with it, in the
+  trash and out of it with it; a postponed hearing hands the task to the new one, a held one with a next hearing gives
+  that one its own. So complete and trash of an impegno are the event's own transactional services: the earlier
+  «one write after the other» limit is gone for those two. Edit is still two writes (event, then task), event first.
+- **The event answers `impegno`** `{ id, priority, labels }`, and `openTasks` no longer counts its own task among the
+  tasks it generated («1 compito collegato» was the doubling). The web hides the task that IS an event from the lists.
 
 ## 5. MCP (a third, separate pull request, in lexcraft-mcp)
 
@@ -91,10 +99,19 @@ trash, restorable for 30 days. A client's name may be in a title: no message rep
 - Views: **Oggi, Settimana, Mese**. The **Lista d'ingresso** is removed from the tabs («una duplicazione che non
   serve»): a task without a date is a task of Oggi's «Senza data» group.
 - A row shows kind (a small word for hearing / term), priority, labels, practice, responsible, date.
-- **In the draft**: the window saves a hearing / term / check through `/api/work/impegni` with a priority field
-  (P1 for a hearing, P4 otherwise); the Agenda's tabs are Oggi, Settimana, Mese. Not yet done: labels and
-  responsible in that window, one edit window for event tasks, de-duplicating an event and its task in
-  Settimana and Mese, the plain-task path through the same endpoint.
+- **In the draft** (round 2, after Luca tried the bench: «ancora vedo aggiungi un compito»): the old entries are gone. One
+  entry, «Nuovo impegno», at the top of Oggi, Settimana and Mese, and at the top of the Quadro of a practice (the key «c»
+  opens the same one in a window). The kind is a row of segments (Compito · Udienza · Termine · Verifica) over the title;
+  the fields of the kind appear under it, in the same box: practice, proceeding, the date by hand or by a rule with its
+  preview, priority, labels (and, for a task, its dates, deadline, practice, repetition). Enter saves; a plain task is title
+  and Enter. The line is read as an aid: a first word «udienza», «termine» / «scadenza», «verifica» / «controllo» picks the
+  kind, a date and `p1`–`p4` fill the day and the priority, `#pratica` names the practice; a segment chosen by hand wins.
+  Enter with a field missing says which and puts the focus there. One window for an impegno: a row or a tick on the task
+  of a hearing, term or check opens the event's sheet, which now edits the priority and labels too. Online, Learn and the
+  Forum keep the planner's field as it was (`/api/work` does not exist there).
+- **Not yet done**: the responsible (the web `Task` has no assignee; for an event it is `event.responsible`, edited in the
+  sheet's fields), the month lists events only (the server has no month view of tasks, so a plain task with a date is not
+  in Mese, and no row is doubled there), recurrence for events (refused by the core), a transactional edit.
 
 ## 7. Open questions for Alfred and Guglielmo
 
