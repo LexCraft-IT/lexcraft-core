@@ -134,6 +134,9 @@ export const updateImpegnoSchema = z
     dueDate: v.day.nullable().optional(),
     dueTime: v.time.nullable().optional(),
     dossierId: z.string().min(1).max(64).nullable().optional(),
+    dossierItemId: taskFields.dossierItemId.optional(),
+    parentId: taskFields.parentId.optional(),
+    origin: taskFields.origin.optional(),
     recurrence: recurrence.optional(),
     recurrenceFrom: recurrenceFrom.optional(),
     // The event's fields (`updateEventSchema`, with its `version`): date, rule, origin, time, mode, peremptory…
@@ -170,7 +173,9 @@ export async function updateImpegno(userId: string, id: string, input: z.infer<t
     if (plannedDate !== undefined || plannedTime !== undefined || dueDate !== undefined || dueTime !== undefined) {
       throw new AppError(409, 'La data di un’udienza, di un termine o di una verifica è quella dell’evento: cambiarla nell’evento.');
     }
-    if (dossierId !== undefined && dossierId !== found.dossierId) throw new AppError(409, 'La pratica di un’udienza, di un termine o di una verifica è quella del suo procedimento.');
+    if ((dossierId !== undefined && dossierId !== found.dossierId) || own.dossierItemId !== undefined || own.parentId !== undefined || own.origin !== undefined) {
+      throw new AppError(409, 'La pratica di un’udienza, di un termine o di una verifica è quella del suo procedimento.');
+    }
     assertRepeats(event.type, rule);
     if (rule && !found.plannedDate) throw new AppError(400, 'Una verifica che si ripete ha bisogno di una data.');
 

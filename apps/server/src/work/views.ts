@@ -63,6 +63,20 @@ export async function tasksInRange(tx: WorkTx, userId: string, from: string, to:
   });
 }
 
+/** The Agenda's own tasks (origin «lavoro») with no date at all, top-level and open: Oggi's «Senza data». */
+export async function undatedTasks(tx: WorkTx, userId: string) {
+  const rows = await tx.task.findMany({
+    where: { userId, deletedAt: null, completedAt: null, isEventTask: false, parentId: null, origin: 'lavoro', plannedDate: null, dueDate: null },
+    orderBy: [{ priority: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }],
+    take: VIEW_LIMIT,
+  });
+  return rows.map((row) => serializeTask(row as never));
+}
+
+export function undatedImpegni(userId: string) {
+  return inWork(userId, async (tx) => ({ tasks: await undatedTasks(tx, userId) }));
+}
+
 const byDate = (a: View, b: View): number => {
   if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
   if (a.effectiveDate === null) return 1;

@@ -104,6 +104,17 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     expect(flat).toEqual(['Nel mese', 'Solo scadenza']);
   });
 
+  it('lists the tasks with no date, open and top-level, and not an event\'s', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    await api.post('/impegni', { kind: 'task', title: 'Da fare un giorno', priority: 2 });
+    await api.post('/impegni', { kind: 'task', title: 'Con data', plannedDate: '2027-05-12' });
+    await api.post('/impegni', { kind: 'hearing', title: 'Udienza', proceeding: proceeding.code, event: { date: '2027-05-15' } });
+    const res = await request(app).get('/api/work/impegni?undated=true').set(authHeader(api.user));
+    expect(res.status).toBe(200);
+    expect(res.body.tasks.map((t: { title: string }) => t.title)).toEqual(['Da fare un giorno']);
+  });
+
   it('gives every old event its task, once, and the task takes the state of its event', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);

@@ -63,14 +63,14 @@ export const plannedAfterDue = (tasks: readonly LinkedTask[]): Array<{ task: str
   tasks.flatMap((task) => (task.plannedDate !== null && task.dueDate !== null && task.plannedDate > task.dueDate ? [{ task: task.id, plannedDate: task.plannedDate, dueDate: task.dueDate }] : []));
 
 /** The task that IS the event (the impegno's, `Task.isEventTask`), with what the task keeps of its own. */
-export type EventTaskLink = { id: string; priority: number; labels: string[] };
+export type EventTaskLink = { id: string; priority: number; labels: string[]; recurrence: string | null; recurrenceFrom: string };
 
 /** The event task of each of these events (the one in the trash is not read: an event in the trash is not shown either). */
 export async function eventTasksByEvent(tx: WorkTx, eventIds: readonly string[]): Promise<Map<string, EventTaskLink>> {
   const out = new Map<string, EventTaskLink>();
   if (eventIds.length === 0) return out;
-  const rows = await tx.task.findMany({ where: { workEventId: { in: [...eventIds] }, isEventTask: true, deletedAt: null }, select: { id: true, priority: true, labels: true, workEventId: true } });
-  for (const row of rows) out.set(row.workEventId as string, { id: row.id, priority: row.priority, labels: (row.labels ?? []) as string[] });
+  const rows = await tx.task.findMany({ where: { workEventId: { in: [...eventIds] }, isEventTask: true, deletedAt: null }, select: { id: true, priority: true, labels: true, workEventId: true, recurrence: true, recurrenceFrom: true } });
+  for (const row of rows) out.set(row.workEventId as string, { id: row.id, priority: row.priority, labels: (row.labels ?? []) as string[], recurrence: row.recurrence, recurrenceFrom: row.recurrenceFrom });
   return out;
 }
 
