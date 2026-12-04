@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { request, app, authHeader } from '../helpers';
-import { backfillEventTasks } from '../../src/work/service/backfill';
 import { handEvent, lawyer, made, onLocalFile, prisma } from './support';
 
 /** The impegno, whole (round 3): responsible, repetition of a check, one transaction for the edit, the range read, the backfill. */
@@ -128,6 +127,8 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     await prisma.task.deleteMany({ where: { isEventTask: true } });
     expect(await prisma.task.count({ where: { isEventTask: true } })).toBe(0);
     const userId = (await prisma.workRegister.findFirstOrThrow()).userId;
+    // Loaded here: the module exists only in the desktop mode, and this file is also collected online (where it is skipped).
+    const { backfillEventTasks } = await import('../../src/work/service/backfill');
     const made1 = await prisma.$transaction((tx) => backfillEventTasks(tx as never, userId));
     expect(made1).toBeGreaterThanOrEqual(4);
     const tasks = await prisma.task.findMany({ where: { isEventTask: true }, include: { workEvent: true } });
