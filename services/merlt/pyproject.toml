@@ -50,7 +50,8 @@ dependencies = [
     "pandas>=2.0.0",
 
     # API
-    "fastapi>=0.100.0,<0.165",  # shortcut: 0.165.1 breaks its own telemetry with opentelemetry-api 1.46 (TypeError in get_logger); lift when upstream fixes it
+    "fastapi>=0.100.0",
+    "opentelemetry-api<1.46",  # shortcut: 1.46.0 changed get_logger and breaks FastAPI telemetry (TypeError); lift when FastAPI or OpenTelemetry fixes it
     "uvicorn>=0.35.0",
     "websockets",
 
