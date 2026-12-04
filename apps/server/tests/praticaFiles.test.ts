@@ -339,3 +339,46 @@ describe('Pratica files', () => {
     expect(await prisma.praticaFile.count({ where: { userId: user.id } })).toBe(0);
   });
 });
+
+describe('Pratica files — the role (atto | fonte)', () => {
+  const asRole = (user: TestUser, dossierId: string, buf: Buffer, name: string, ruolo?: string) => {
+    const req = request(app).post(`/api/dossiers/${dossierId}/files`).set(authHeader(user)).attach('file', buf, name);
+    return ruolo ? req.field('ruolo', ruolo) : req;
+  };
+
+  it('is an act unless the user says it is a source, and the list says which', async () => {
+    const { user, dossier } = await setup('pf-ruolo');
+    expect((await asRole(user, dossier.id, PDF, 'Atto.pdf')).body.file.ruolo).toBe('atto');
+    expect((await asRole(user, dossier.id, PDF, 'Linee guida.pdf', 'fonte')).body.file.ruolo).toBe('fonte');
+    const list = await request(app).get(`/api/dossiers/${dossier.id}/files`).set(authHeader(user));
+    expect(list.body.files.map((f: { nome: string; ruolo: string }) => [f.nome, f.ruolo])).toEqual([['Atto.pdf', 'atto'], ['Linee guida.pdf', 'fonte']]);
+  });
+
+  it('refuses a second field, and a field longer than a role (400)', async () => {
+    const { user, dossier } = await setup('pf-ruolo-fields');
+    const two = await request(app).post(`/api/dossiers/${dossier.id}/files`).set(authHeader(user)).attach('file', PDF, 'A.pdf').field('ruolo', 'fonte').field('altro', 'x');
+    expect(two.status).toBe(400);
+    const long = await asRole(user, dossier.id, PDF, 'A.pdf', 'fonte'.padEnd(64, 'x'));
+    expect(long.status).toBe(400);
+    expect(filesOnDisk()).toEqual([]);
+  });
+
+  it('refuses a role that is neither (400)', async () => {
+    const { user, dossier } = await setup('pf-ruolo-bad');
+    const res = await asRole(user, dossier.id, PDF, 'Atto.pdf', 'segreto');
+    expect(res.status).toBe(400);
+    expect(filesOnDisk()).toEqual([]);
+  });
+
+  it('gives a version its original\'s role, whatever the request says', async () => {
+    const { user, dossier } = await setup('pf-ruolo-ver');
+    const first = await asRole(user, dossier.id, PDF, 'Linee guida.pdf', 'fonte');
+    const second = await request(app)
+      .post(`/api/dossiers/${dossier.id}/files/${first.body.file.id}/versions`)
+      .set(authHeader(user))
+      .attach('file', PDF, 'Linee guida v2.pdf')
+      .field('ruolo', 'atto');
+    expect(second.status).toBe(201);
+    expect(second.body.file).toMatchObject({ versione: 2, ruolo: 'fonte' });
+  });
+});

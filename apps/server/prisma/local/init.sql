@@ -1259,6 +1259,7 @@ CREATE TABLE "pratica_files" (
     "versione_di" TEXT,
     "versione" INTEGER NOT NULL DEFAULT 1,
     "autore" TEXT NOT NULL DEFAULT 'utente',
+    "ruolo" TEXT NOT NULL DEFAULT 'atto',
     "created_by_client_id" TEXT,
     "created_by_client_name" TEXT,
     "pseudonimizzato" BOOLEAN NOT NULL DEFAULT false,

@@ -3,7 +3,7 @@ import path from 'node:path';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import multer from 'multer';
 import { z, ZodError } from 'zod';
-import type { Prisma, PraticaFileAzione } from '../lib/db';
+import type { Prisma, PraticaFileAzione, PraticaFileRuolo } from '../lib/db';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
@@ -107,8 +107,9 @@ function cleanName(raw: string): string {
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  // One file, nothing else buffered. UTF-8 file names: an accented Italian name otherwise arrives as latin1.
-  limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 0, parts: 1 },
+  // One file and at most one short text field, `ruolo` (16 bytes: «atto» or «fonte»); nothing else is buffered.
+  // UTF-8 file names: an accented Italian name otherwise arrives as latin1.
+  limits: { fileSize: MAX_FILE_BYTES, files: 1, fields: 1, fieldSize: 16, parts: 2 },
   defParamCharset: 'utf8',
 });
 
@@ -172,7 +173,7 @@ const uploads = [authenticate, storeGuard, rejectOversized, ownDossier, uploadSi
 // Every column but the wrapped key, which never leaves the server.
 const PUBLIC = {
   id: true, dossierId: true, nome: true, mime: true, peso: true, sha256: true, versioneDi: true, versione: true,
-  autore: true, createdByClientId: true, createdByClientName: true, pseudonimizzato: true, createdAt: true, updatedAt: true, deletedAt: true,
+  autore: true, ruolo: true, createdByClientId: true, createdByClientName: true, pseudonimizzato: true, createdAt: true, updatedAt: true, deletedAt: true,
 } as const satisfies Prisma.PraticaFileSelect;
 type PublicRow = Prisma.PraticaFileGetPayload<{ select: typeof PUBLIC }>;
 
@@ -219,7 +220,7 @@ const originals = (rows: PublicRow[]) => {
 };
 
 /** Stores a file, or a new version of `baseId`'s group, under the ceilings, the user's lock held. */
-async function deposit(req: Request, res: Response, file: { buffer: Buffer; originalname: string; size: number } | undefined, baseId?: string) {
+async function deposit(req: Request, res: Response, file: { buffer: Buffer; originalname: string; size: number } | undefined, baseId?: string, ruoloAsked: PraticaFileRuolo = 'atto') {
   const config = requireStore();
   if (!file) throw new AppError(400, 'Nessun file: va nel campo «file».');
   const mime = detectMime(file.buffer, file.originalname);
@@ -228,6 +229,8 @@ async function deposit(req: Request, res: Response, file: { buffer: Buffer; orig
   const { dossierId } = req.params;
   const fileId = randomUUID();
   const provenance = provenanceFromRequest(req);
+  // A connected app deposits acts only; the sources are the user's own to bring.
+  let ruolo: PraticaFileRuolo = provenance.createdByClientId ? 'atto' : ruoloAsked;
   let written = false;
   try {
     const row = await prisma.$transaction(async (tx) => {
@@ -239,6 +242,8 @@ async function deposit(req: Request, res: Response, file: { buffer: Buffer; orig
         const base = hasNoNul(baseId) ? await tx.praticaFile.findFirst({ where: { id: baseId, userId, dossierId, deletedAt: null } }) : null;
         if (!base) throw new AppError(404, 'File non trovato.');
         versioneDi = base.versioneDi ?? base.id;
+        // A version keeps its original's role, whatever the request says.
+        ruolo = base.ruolo;
         const last = await tx.praticaFile.aggregate({ where: { OR: [{ id: versioneDi }, { versioneDi }] }, _max: { versione: true } });
         versione = (last._max.versione ?? 1) + 1;
       }
@@ -262,6 +267,7 @@ async function deposit(req: Request, res: Response, file: { buffer: Buffer; orig
           versioneDi,
           versione,
           autore: provenance.createdByClientId ? 'claude' : 'utente',
+          ruolo,
           ...provenance,
           // Prisma 7 types Bytes as a Uint8Array over its own ArrayBuffer; a Buffer may sit on a shared one.
           chiaveCifrata: Uint8Array.from(chiaveCifrata),
@@ -279,7 +285,13 @@ async function deposit(req: Request, res: Response, file: { buffer: Buffer; orig
   }
 }
 
-router.post('/:dossierId/files', uploads, wrap((req, res) => deposit(req, res, req.file)));
+// The role is a text field of the form, next to «file»: `atto` (default) or `fonte`; anything else is refused.
+const uploadRole = z.object({ ruolo: z.enum(['atto', 'fonte']).optional() }).passthrough();
+router.post('/:dossierId/files', uploads, wrap((req, res) => {
+  const parsed = uploadRole.safeParse(req.body ?? {});
+  if (!parsed.success) throw new AppError(400, 'Il ruolo del file è «atto» o «fonte».');
+  return deposit(req, res, req.file, undefined, parsed.data.ruolo ?? 'atto');
+}));
 router.post('/:dossierId/files/:fileId/versions', uploads, wrap((req, res) => deposit(req, res, req.file, req.params.fileId)));
 
 router.get('/:dossierId/files/:fileId/content', files, wrap(async (req, res) => {
