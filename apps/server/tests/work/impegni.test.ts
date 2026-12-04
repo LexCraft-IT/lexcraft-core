@@ -15,6 +15,19 @@ describe.skipIf(!onLocalFile)('POST /work/impegni', () => {
     expect(res.body.task).toMatchObject({ title: 'Chiamare il cliente', priority: 2, labels: ['telefono'], is_event_task: false, work_event_id: null });
   });
 
+  it('makes a plain task with every field /api/tasks takes (deadline, origin, repetition) and refuses what it refuses', async () => {
+    const api = await lawyer();
+    const ok = await api.post('/impegni', { kind: 'task', title: 'Fatturare', plannedDate: '2027-02-01', plannedTime: '10:00', dueDate: '2027-02-10', dueTime: '12:00', origin: 'lavoro', priority: 1 });
+    expect(ok.status).toBe(201);
+    expect(ok.body.task).toMatchObject({ planned_date: '2027-02-01', planned_time: '10:00', due_date: '2027-02-10', due_time: '12:00', origin: 'lavoro', priority: 1 });
+    const repeating = await api.post('/impegni', { kind: 'task', title: 'Rassegna', plannedDate: '2027-02-01', recurrence: 'FREQ=WEEKLY', recurrenceFrom: 'completamento' });
+    expect(repeating.status).toBe(201);
+    expect(repeating.body.task).toMatchObject({ recurrence: 'FREQ=WEEKLY', recurrence_from: 'completamento' });
+    expect((await api.post('/impegni', { kind: 'task', title: 'x', recurrence: 'every day' })).status).toBe(400);
+    expect((await api.post('/impegni', { kind: 'task', title: 'x', dueDate: '2027-13-40' })).status).toBe(400);
+    expect((await api.post('/impegni', { kind: 'task', title: '   ' })).status).toBe(400);
+  });
+
   it('makes a hearing: the event and its task in one go, the task at P1, dated by the event, in the practice\'s dossier', async () => {
     const api = await lawyer();
     const { practice, proceeding } = await made(api);

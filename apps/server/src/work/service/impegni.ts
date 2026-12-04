@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { dayToDate } from '../../lingo/studyDays';
 import { AppError } from '../../middleware/errorHandler';
+import { taskFields } from '../../tasks/fields';
 import { completeTask, createTask, getTask, serializeTask, trashTask, updateTask } from '../../tasks/tasks';
 import { effectiveDay } from '../alarms';
 import * as v from '../validation';
@@ -23,6 +24,7 @@ import { liveProceeding, viewEvent, reloadEvent } from './read';
  */
 
 export const IMPEGNO_KINDS = ['task', 'hearing', 'deadline', 'check'] as const;
+export const EVENT_KINDS = ['hearing', 'deadline', 'check'] as const;
 
 const title = v.shortText.refine((value) => value.trim().length > 0, { message: 'Il titolo è obbligatorio.' });
 const description = z.string().max(10_000).nullable();
@@ -30,17 +32,14 @@ const priority = z.number().int().min(1).max(4);
 const labels = z.array(z.string().min(1).max(50)).max(20);
 const assigneeId = z.string().min(1).max(64).nullable();
 
-export const createImpegnoSchema = z
+// A plain task is validated by the very fields `POST /api/tasks` uses (`tasks/fields.ts`): one task model, two doors.
+const taskImpegnoSchema = z.object({ kind: z.literal('task'), ...taskFields }).partial().required({ kind: true, title: true }).strict();
+const eventImpegnoSchema = z
   .object({
-    kind: z.enum(IMPEGNO_KINDS, { error: 'Tipo di impegno non previsto.' }),
+    kind: z.enum(EVENT_KINDS, { error: 'Tipo di impegno non previsto.' }),
     title,
     practice: v.practiceCode.optional(),
     proceeding: v.proceedingCode.optional(),
-    // A task's own date; an event's date is the event's (`event.date`, or `event.origin` and `event.rule`).
-    plannedDate: v.day.optional(),
-    plannedTime: v.time.optional(),
-    dossierId: z.string().min(1).max(64).nullable().optional(),
-    recurrence: z.string().max(64).optional(),
     // What the event adds (`createEventSchema`'s own fields: date, time, origin, rule, mode, peremptory, noticeDays…).
     event: z.record(z.string(), z.unknown()).optional(),
     description: description.optional(),
@@ -49,7 +48,10 @@ export const createImpegnoSchema = z
     assigneeId: assigneeId.optional(),
   })
   .strict();
+
+export const createImpegnoSchema = z.union([taskImpegnoSchema, eventImpegnoSchema], { error: 'Tipo di impegno non previsto.' });
 export type CreateImpegnoInput = z.infer<typeof createImpegnoSchema>;
+type EventImpegnoInput = z.infer<typeof eventImpegnoSchema>;
 
 /** The priority a kind is born with when the client names none: a hearing is P1 (Luca, 4 Dec 2026); a peremptory term too. */
 export function defaultPriority(kind: string, peremptory: boolean): number {
@@ -59,12 +61,14 @@ export function defaultPriority(kind: string, peremptory: boolean): number {
 /** The task of a plain impegno, or the pair of an event impegno. */
 export async function createImpegno(userId: string, input: CreateImpegnoInput) {
   if (input.kind === 'task') {
-    if (input.event !== undefined) throw new AppError(400, 'Un compito semplice non ha dati di evento.');
-    const { kind: _kind, event: _event, practice: _practice, proceeding: _proceeding, ...rest } = input;
+    const { kind: _kind, ...rest } = input;
     const task = await createTask(userId, rest as never);
     return { task: serializeTask(task), event: null };
   }
-  if (input.recurrence !== undefined) throw new AppError(400, 'Un’udienza, un termine o una verifica non si ripetono.');
+  return createEventImpegno(userId, input);
+}
+
+async function createEventImpegno(userId: string, input: EventImpegnoInput) {
   if (input.proceeding === undefined && input.practice === undefined) throw new AppError(400, 'Indicare il procedimento (o la pratica che ne ha uno solo).');
 
   return inWork(userId, async (tx, registerId) => {
