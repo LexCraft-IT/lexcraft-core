@@ -51,6 +51,7 @@ dependencies = [
 
     # API
     "fastapi>=0.100.0",
+    "opentelemetry-api<1.46",  # shortcut: 1.46.0 changed get_logger and breaks FastAPI telemetry (TypeError); lift when FastAPI or OpenTelemetry fixes it
     "uvicorn>=0.35.0",
     "websockets",
 

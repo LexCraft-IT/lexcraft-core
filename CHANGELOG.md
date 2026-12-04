@@ -12,6 +12,26 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.77.0] - 2026-12-04
+
+The web's UI/UX revision of 4 December: one page per practice, the desktop app's Work screens reworked, Ricerca and
+Forum cleaned up. No migration, no change in the server.
+
+Pins: lexcraft-web v1.77.0, lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3.
+
+### Web
+
+- Pietra 2's character back: serif titles, warm neutrals, collapsed bar, scroll veil; clearer selectors in dark;
+  one `Tile` for the Scrivania's boxes (lexcraft-web #48, #54).
+- One page per practice (dossier and Work), icon buttons, Termini in Pietra 2, sans tabs and counters
+  (lexcraft-web #46, #50, #53).
+- Work in the desktop app: one Agenda with Avvisi on top, compact Quadro, Registro with listbox and table, Atti with
+  the practice name, «Regole e liste» in Settings, one dialog for a task, a hearing or a deadline
+  (lexcraft-web #44, #47, #49, #52, #55, #56, #57, #59).
+- Ricerca: single rubric, gloss opens in the Glosse tab, «Crea nuova pratica» from «Aggiungi alla pratica»; Forum
+  without ready-made dossiers; «Import articles from a norm» asks only what the source needs; «Open beside» as a row
+  of windows (lexcraft-web #51, #58, #60, #61).
+
 ## [1.76.1] - 2026-12-04
 
 Smoother web: no shift of a few pixels on click, reduced motion respected everywhere. No migration, no change in
