@@ -12,6 +12,20 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.76.1] - 2026-12-04
+
+Smoother web: no shift of a few pixels on click, reduced motion respected everywhere. No migration, no change in
+the server.
+
+Pins: lexcraft-web v1.76.1, lexcraft-mcp v1.70.0, lexcraft-contracts 711d15d3.
+
+### Fixes
+
+- The page no longer shifts 12 px when its content crosses the window's height; section tabs, the gloss order and
+  a dossier's card stay still when pressed; a loading button keeps its width; every animation honours reduced
+  motion (lexcraft-web #41).
+- DOMPurify 3.5.1 (GHSA-qm7q-q8h9-jg8q, GHSA-hrxw-jjj6-2g2j; SAFE_FOR_TEMPLATES is not used) (lexcraft-web #42).
+
 ## [1.76.0] - 2026-12-03
 
 The web's new look, Pietra 2. No migration, no change in the server.
