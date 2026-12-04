@@ -15,3 +15,8 @@ export function localNoticeJob(): (options: { userId: string; write: (line: stri
   return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })
     .startNoticeJob;
 }
+
+/** The backfill of event tasks (`work/service/backfill.ts`), reached the same way: a `require`, never an import. */
+export function localBackfill(): (userId: string) => Promise<unknown> {
+  return (require('../work/service/backfill') as { backfillForProfile: (userId: string) => Promise<unknown> }).backfillForProfile;
+}
