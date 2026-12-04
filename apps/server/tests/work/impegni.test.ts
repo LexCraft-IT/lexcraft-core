@@ -85,4 +85,50 @@ describe.skipIf(!onLocalFile)('POST /work/impegni', () => {
     expect((await prisma.task.findUniqueOrThrow({ where: { id: b.body.task.id } })).deletedAt).not.toBeNull();
     expect((await prisma.workEvent.findFirstOrThrow({ where: { code: b.body.event.code } })).deletedAt).not.toBeNull();
   });
+
+  it('closes the task when the event is closed from the event, keeps it out of the generated tasks, and gives the event its task', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const made1 = await api.post('/impegni', { kind: 'deadline', title: 'Deposito', proceeding: proceeding.code, event: { date: '2027-05-01' }, labels: ['atti'] });
+    expect(made1.body.event.openTasks).toEqual([]);
+    expect(made1.body.event.impegno).toMatchObject({ id: made1.body.task.id, priority: 4, labels: ['atti'] });
+    // Closed from the event's own action, as the Registro does: its task closes in the same transaction.
+    const done = await api.post(`/events/${made1.body.event.code}/done`, { version: made1.body.event.version, status: 'done', date: '2027-04-30' });
+    expect(done.status).toBe(200);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: made1.body.task.id } })).completedAt).not.toBeNull();
+    // Reopened, the task is open again.
+    const reopened = await api.patch(`/events/${made1.body.event.code}`, { version: done.body.version, status: 'to_do' });
+    expect(reopened.status).toBe(200);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: made1.body.task.id } })).completedAt).toBeNull();
+  });
+
+  it('trashes and restores the task with its event, and hands it on to the next hearing when one is held or postponed', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const a = await api.post('/impegni', { kind: 'hearing', title: 'Udienza', proceeding: proceeding.code, event: { date: '2027-06-15' }, priority: 2 });
+    const postponed = await api.post(`/events/${a.body.event.code}/postpone`, { version: a.body.event.version, date: '2027-06-30' });
+    expect(postponed.status).toBe(200);
+    const row = await prisma.task.findUniqueOrThrow({ where: { id: a.body.task.id } });
+    expect(row.completedAt).toBeNull();
+    const nextEvent = await prisma.workEvent.findFirstOrThrow({ where: { code: postponed.body.nextHearing.code } });
+    expect(row.workEventId).toBe(nextEvent.id);
+    expect(postponed.body.nextHearing.impegno).toMatchObject({ id: a.body.task.id, priority: 2 });
+    const trashed = await request(app).delete(`/api/work/impegni/${a.body.task.id}`).set(authHeader(api.user));
+    expect(trashed.status).toBe(200);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: a.body.task.id } })).deletedAt).not.toBeNull();
+    const restored = await api.post(`/events/${postponed.body.nextHearing.code}/restore`, { version: nextEvent.version + 1 });
+    expect(restored.status).toBe(200);
+    expect((await prisma.task.findUniqueOrThrow({ where: { id: a.body.task.id } })).deletedAt).toBeNull();
+  });
+
+  it('reads an impegno: the task, and its event for a hearing, a term or a check', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const a = await api.post('/impegni', { kind: 'check', title: 'Verifica', proceeding: proceeding.code, event: { date: '2027-07-01' } });
+    const read = await request(app).get(`/api/work/impegni/${a.body.task.id}`).set(authHeader(api.user));
+    expect(read.status).toBe(200);
+    expect(read.body.event).toMatchObject({ code: a.body.event.code });
+    const plain = await api.post('/impegni', { kind: 'task', title: 'Chiamare' });
+    expect((await request(app).get(`/api/work/impegni/${plain.body.task.id}`).set(authHeader(api.user))).body.event).toBeNull();
+  });
 });

@@ -1,12 +1,11 @@
 import { z } from 'zod';
-import { dayToDate } from '../../lingo/studyDays';
 import { AppError } from '../../middleware/errorHandler';
 import { taskFields } from '../../tasks/fields';
 import { completeTask, createTask, getTask, serializeTask, trashTask, updateTask } from '../../tasks/tasks';
-import { effectiveDay } from '../alarms';
 import * as v from '../validation';
 import { inWork, todayRome } from './common';
-import { createEventSchema, doneSchema, heldSchema, insertEvent, markDone, markHeld, trashEvent, updateEvent, updateEventSchema } from './events';
+import { createEventSchema, doneSchema, getEvent, heldSchema, insertEvent, markDone, markHeld, trashEvent, updateEvent, updateEventSchema } from './events';
+import { createEventTask } from './linkedTasks';
 import { liveProceeding, viewEvent, reloadEvent } from './read';
 
 /**
@@ -84,25 +83,12 @@ async function createEventImpegno(userId: string, input: EventImpegnoInput) {
     }
     const eventInput = createEventSchema.parse({ ...input.event, proceeding: proceeding.code, title: input.title, type: input.kind });
     const row = await insertEvent(tx, registerId, proceeding, eventInput);
-    const due = effectiveDay(row);
-    const dossierId = proceeding.practice.dossierId;
-    const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });
-    const task = await tx.task.create({
-      data: {
-        userId,
-        dossierId,
-        position: (last._max.position ?? -1) + 1,
-        title: input.title,
-        description: input.description ?? null,
-        priority: input.priority ?? defaultPriority(input.kind, row.peremptory),
-        labels: input.labels ?? [],
-        assigneeId: input.assigneeId ?? null,
-        plannedDate: due === null ? null : dayToDate(due),
-        dueDate: due === null ? null : dayToDate(due),
-        origin: 'lavoro',
-        workEventId: row.id,
-        isEventTask: true,
-      },
+    const task = await createEventTask(tx, userId, row, proceeding.practice.dossierId, {
+      title: input.title,
+      description: input.description ?? null,
+      priority: input.priority ?? defaultPriority(input.kind, row.peremptory),
+      labels: input.labels ?? [],
+      assigneeId: input.assigneeId ?? null,
     });
     return { task: serializeTask(task as never), event: await viewEvent(tx, await reloadEvent(tx, row.id), todayRome()) };
   });
@@ -150,25 +136,33 @@ export async function updateImpegno(userId: string, id: string, input: z.infer<t
   return { task: serializeTask(task), event };
 }
 
-/** A task completes as ever; a term or check is marked done, a hearing held (its outcome is asked as the event asks it). */
+/** A task completes as ever; a term or check is marked done, a hearing held (its outcome is asked as the event asks it): the event closes its own task. */
 export async function completeImpegno(userId: string, id: string, input: { plannedDate?: string | null; forever?: boolean; event?: Record<string, unknown> }) {
   const link = await linkOf(userId, id);
   if (!link) {
     const result = await completeTask(userId, id, input.plannedDate ?? undefined, new Date(), input.forever ?? false);
     return { ...result, task: serializeTask(result.task) };
   }
-  const hearing = link.type === 'hearing';
-  const closed = hearing
+  const closed = link.type === 'hearing'
     ? await markHeld(userId, link.code, heldSchema.parse({ version: link.version, ...input.event }))
     : await markDone(userId, link.code, doneSchema.parse({ version: link.version, status: 'done', date: todayRome(), ...input.event }));
-  const result = await completeTask(userId, id);
-  return { task: serializeTask(result.task), event: closed };
+  return { task: serializeTask(await getTask(userId, id)), event: closed };
 }
 
-/** To the trash: the task, and its event with it. */
+/** To the trash: the event, and its task with it (one transaction, in `trashEvent`). */
 export async function trashImpegno(userId: string, id: string) {
   const link = await linkOf(userId, id);
-  if (link) await trashEvent(userId, link.code, link.version);
+  if (link) {
+    await trashEvent(userId, link.code, link.version);
+    return { id, deletedAt: new Date().toISOString(), event: link.code };
+  }
   const result = await trashTask(userId, id);
-  return { id, deletedAt: result.deletedAt, event: link?.code ?? null };
+  return { id, deletedAt: result.deletedAt, event: null };
+}
+
+/** An impegno read: its task, and its event for a hearing, a term or a check. */
+export async function readImpegno(userId: string, id: string) {
+  const link = await linkOf(userId, id);
+  const task = await getTask(userId, id);
+  return { task: serializeTask(task), event: link ? await getEvent(userId, link.code) : null };
 }

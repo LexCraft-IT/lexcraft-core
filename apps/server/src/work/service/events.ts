@@ -6,7 +6,7 @@ import { nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
-import { moveOpenTasks, syncLinkedDueDates } from './linkedTasks';
+import { createEventTask, eventTasksByEvent, moveOpenTasks, syncEventTask, syncLinkedDueDates } from './linkedTasks';
 import { areasByType } from './lists';
 import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
 
@@ -153,6 +153,8 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
   const { originEventId, ...loggedDiff } = diff;
   await logChanges(tx, registerId, 'event', row.code, { ...row, origin: row.originEvent?.code ?? null }, originEventId === undefined ? loggedDiff : { ...loggedDiff, origin: origin ?? null });
   if (DATE_FIELDS.some((field) => field in diff)) await syncLinkedDueDates(tx, [row.id]);
+  // The event's own task closes with it and opens with it; a postponed hearing hands it on to the new one (`postponeHearing`).
+  if ('status' in diff && diff.status !== 'postponed') await syncEventTask(tx, row.id, { closed: isClosingState(String(diff.status)) });
   if (ORIGIN_FIELDS.some((field) => field in diff)) await recomputeEvents(tx, await dependentsOf(tx, userId, [row.id]));
   return reloadEvent(tx, row.id);
 }
@@ -201,6 +203,7 @@ export function trashEvent(userId: string, code: string, version: number) {
     const deletedAt = new Date();
     assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'event', code, row, { deletedAt });
+    await syncEventTask(tx, row.id, { trashed: true });
     return { code, version: row.version + 1 };
   });
 }
@@ -216,6 +219,7 @@ export function restoreEvent(userId: string, code: string, version: number) {
     assertVersion(row.version, version);
     assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'event', code, row, { deletedAt: null });
+    await syncEventTask(tx, row.id, { trashed: false });
     await recomputeEvents(tx, [await tx.workEvent.findUniqueOrThrow({ where: { id: row.id } })]);
     return viewEvent(tx, await reloadEvent(tx, row.id), todayRome());
   });
@@ -285,6 +289,12 @@ export function markHeld(userId: string, code: string, input: z.infer<typeof hel
         responsible: row.responsible,
         noticeDays: row.noticeDays,
       });
+      // A hearing made as an impegno has a task of its own: the next one gets one too, with what the lawyer set on this.
+      const own = (await eventTasksByEvent(tx, [row.id])).get(row.id);
+      if (own) {
+        const task = await tx.task.findUniqueOrThrow({ where: { id: own.id } });
+        await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, { title: created.title, description: task.description, priority: task.priority, labels: (task.labels ?? []) as string[], assigneeId: task.assigneeId });
+      }
       next = await viewEvent(tx, created, today);
     }
     return { event: await viewEvent(tx, held, today), nextHearing: next };
