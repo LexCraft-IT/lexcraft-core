@@ -354,6 +354,19 @@ describe('Pratica files — the role (atto | fonte)', () => {
     expect(list.body.files.map((f: { nome: string; ruolo: string }) => [f.nome, f.ruolo])).toEqual([['Atto.pdf', 'atto'], ['Linee guida.pdf', 'fonte']]);
   });
 
+  it('the dossier says how many sources it holds, in the list and alone (not versions, not trashed)', async () => {
+    const { user, dossier } = await setup('pf-ruolo-count');
+    await asRole(user, dossier.id, PDF, 'Atto.pdf');
+    const fonte = await asRole(user, dossier.id, PDF, 'Linee guida.pdf', 'fonte');
+    const gone = await asRole(user, dossier.id, PDF, 'Vecchia.pdf', 'fonte');
+    await request(app).post(`/api/dossiers/${dossier.id}/files/${gone.body.file.id}/trash`).set(authHeader(user));
+    const listed = await request(app).get('/api/dossiers').set(authHeader(user));
+    expect(listed.body.find((d: { id: string }) => d.id === dossier.id).external_source_count).toBe(1);
+    const alone = await request(app).get(`/api/dossiers/${dossier.id}`).set(authHeader(user));
+    expect(alone.body.external_source_count).toBe(1);
+    expect(fonte.body.file.ruolo).toBe('fonte');
+  });
+
   it('refuses a second field, and a field longer than a role (400)', async () => {
     const { user, dossier } = await setup('pf-ruolo-fields');
     const two = await request(app).post(`/api/dossiers/${dossier.id}/files`).set(authHeader(user)).attach('file', PDF, 'A.pdf').field('ruolo', 'fonte').field('altro', 'x');
