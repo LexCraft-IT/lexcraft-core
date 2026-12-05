@@ -108,6 +108,13 @@ describe('POST /oauth/register', () => {
     expect(response.body.client_name).not.toMatch(/[‮\u0000]/);
     expect(response.body.client_name.length).toBeLessThanOrEqual(80);
     expect(cleanClientName('‮⁦')).toBeUndefined();
+    // Every character that is drawn as nothing: zero-width marks, the word joiner, the soft hyphen, the Arabic
+    // letter mark, the tag characters. With them «Claude» could be two different names that read the same.
+    expect(cleanClientName('Cl\u200ba\u200cu\u200dd\u2060e')).toBe('Claude');
+    expect(cleanClientName('Cl\u061cau\u00adde\u{e0041}\u{e007f}')).toBe('Claude');
+    expect(cleanClientName('\ufeffClaude Code')).toBe('Claude Code');
+    // What is drawn stays: accents, other scripts, emoji.
+    expect(cleanClientName('Caffè 法律 ⚖')).toBe('Caffè 法律 ⚖');
   });
 
   it('stops a flood from one address', async () => {

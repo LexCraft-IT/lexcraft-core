@@ -340,6 +340,58 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   deadlocked the test suite's TRUNCATE (the suite now empties tables with DELETEs, which
   take no table lock but still wait on the rows a write in flight holds, and can deadlock
   with it; a write that commits after its table's DELETE leaves a row for the next test).
+- **CIMD clients** (MCP 2026-07-28; spec `docs/superpowers/specs/2026-12-05-mcp-2026-07-28-design.md` §5;
+  `src/oauth/cimd/`). A client may identify itself by the HTTPS address of its metadata document instead of
+  registering; the server fetches that address on a stranger's word, so **this is a server-side request forgery
+  surface, and every rule below is a limit on it: loosening one is a security decision.** Behind
+  `OAUTH_CIMD_ENABLED` (off unless `true`: off, such a client does not exist on `/oauth/authorize` and the metadata
+  says `client_id_metadata_document_supported: false`; clients already stored keep their grants). **Only
+  `/oauth/authorize` fetches** (the endpoint itself, not a path under it), in `cimdClients` (`resolver.ts`),
+  mounted after the route's limit and before anything looks the client up; the token and revocation endpoints read
+  the stored row, so a refresh never depends on the client's host.
+  - *The identifier* (`url.ts`): `https`, no credentials, port, query or fragment, a path, a public DNS name (never
+    an address in any notation, a single label, a special-use name, or one of this server's own hosts), at most 512
+    characters, and written exactly as the parser writes it back.
+  - *The name's addresses* (`dns.ts`, `address.ts`): asked of the DNS from the event loop with a `Resolver`, both
+    families, the name as it is with its final dot. **Never `dns.lookup`**: `getaddrinfo` runs on libuv's four
+    threads and cannot be interrupted (a few names whose DNS never answers would stall file reads and the server's
+    own connections), and it reads `/etc/hosts` and adds the network's search domains. The look-up is cancelled at
+    the fetch's deadline. The name is refused unless **every** address is public (IPv4: every special-use block out;
+    IPv6: only 2000::/3 less the blocks set apart inside it); a family that could not be asked leaves the name
+    unresolved.
+  - *The fetch* (`fetch.ts`): the connection goes to the addresses just checked (the socket's `lookup` is pinned to
+    them, and Node tries each in turn), with the name kept for TLS; no redirect is followed; `GET`, `Accept:
+    application/json`, nothing of the user; only a 200 with a JSON media type, not encoded; 5 kB read, 5 seconds for
+    everything; not at all when `NODE_TLS_REJECT_UNAUTHORIZED=0`; it never throws. Nothing else is ever fetched (no
+    `logo_uri`, no `jwks_uri`).
+  - *The document* (`document.ts`): `client_id` exactly the address; one to five redirect URIs under
+    `isRegistrableRedirectUri` (CIMD does not widen where a code may be sent); a name, required and cleaned; a public
+    client (`none`), no secret, the authorization code flow; nothing else is kept, in particular not `software_id`,
+    so a CIMD client is never the desktop app.
+  - *What is kept* (`resolver.ts`): what is accepted becomes an `oauth_clients` row whose id is the address (no
+    migration), fresh for the document's `Cache-Control` `max-age` between 5 minutes and 24 hours; a failure is
+    never kept as an answer. Storing a document runs the sweep (`sweepAtMostEvery`), as registration does: once
+    clients prefer their document nobody registers, and nothing else would run it. A CIMD row with no grant and no
+    request under way is swept after an hour (`sweep.ts`; it is a copy of a document read again at the next sign-in,
+    and anyone who publishes documents can have rows made); a row is never deleted otherwise (its grants would go
+    with it).
+  - *The limits*, counted in this process: one fetch for requests arriving together; at most 6 a minute towards one
+    host and 30 in all; at most 3 a minute caused by one address for identifiers never accepted here; after a
+    failure the same identifier is not fetched again for 30 seconds. They bound what a stranger can make the server
+    do; they are also a lever to hold a client back, so **a client read well within the last 24 hours keeps signing
+    in on its stored row when its document cannot be read now** (its host down, a limit met; the draft's §6.1), and
+    is logged as `stale`. Not after its document was read and refused. What remains: sign-ins of clients never seen
+    here can be held back by whoever spends the fetches.
+  - *The answers*: a document that cannot be read or is refused ends the request, 503 or 400, never a redirect to
+    the client. The log has the host and the reason's code; the answer never says why a fetch was refused, and a
+    name that resolves to an address that is not public is answered exactly as one that does not resolve (the
+    difference would say which names exist on the network the server sits in).
+  - *The consent*: the request carries `client.idHost` (the document's host, null for a registered client) and
+    `client.loopbackRedirect` (this request goes back to this computer); `GET /api/oauth/grants` carries `idHost`. A
+    pending request whose redirect is no longer among the client's (its document changed meanwhile) can neither be
+    shown nor approved (410). Client names are cleaned of every control and format character (`cleanClientName`).
+  - Tests script the DNS, the resolver and the connection (`tests/oauth/cimd/`; `dns.test.ts` runs a DNS server on
+    the test machine): none reaches the network.
 - **The desktop app's sources token** (G-659; spec
   `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
   (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
