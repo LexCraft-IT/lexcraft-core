@@ -4,6 +4,8 @@ import { AppError } from '../../middleware/errorHandler';
 import { writeFromNowAs } from '../author';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
+import type { Group, Member, MemberRole, MemberState, Organisation } from '../contract';
+import { MEMBERS_PENDING, selfOf } from './people';
 
 /**
  * The firm (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §3, §6): the organisation, its
@@ -21,36 +23,13 @@ import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type W
 
 const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
 
-/** A member as other rows carry it (spec §7). */
-export type MemberRef = { id: string; name: string; shortName: string | null; state: string };
-export type GroupRef = { id: string; name: string };
-/** The firm's people and groups, by id: what the serializers of practices, events and the diary read. */
-export type People = { members: ReadonlyMap<string, MemberRef>; groups: ReadonlyMap<string, GroupRef> };
-
-/**
- * Every member and group of the file, by id, trashed ones included: a row may still name one. One small read each:
- * a firm has tens of members, not thousands.
- */
-export async function loadPeople(tx: WorkTx): Promise<People> {
-  const members = await tx.workMember.findMany({ select: { id: true, name: true, shortName: true, state: true } });
-  const groups = await tx.workGroup.findMany({ select: { id: true, name: true } });
-  return { members: new Map(members.map((member) => [member.id, member])), groups: new Map(groups.map((group) => [group.id, group])) };
-}
-
-export const memberRef = (people: People, id: string | null): MemberRef | null => (id === null ? null : (people.members.get(id) ?? null));
-
-export const MEMBERS_PENDING = 'Lo studio non è ancora impostato in questo archivio: chiudere e riaprire LexCraft.';
+export { MEMBERS_PENDING } from './people';
 
 /** The file's organisation (409 `members_pending` when the members step has not made it). */
 export async function organisationOf(tx: WorkTx): Promise<WorkOrganisation> {
   const row = await tx.workOrganisation.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
   if (!row) throw new AppError(409, MEMBERS_PENDING, 'members_pending');
   return row;
-}
-
-function selfOf(selfMemberId: string | null): string {
-  if (selfMemberId === null) throw new AppError(409, MEMBERS_PENDING, 'members_pending');
-  return selfMemberId;
 }
 
 /** The member of an id, live, in the file's organisation (404 otherwise). */
@@ -60,18 +39,11 @@ export async function liveMember(tx: WorkTx, id: string): Promise<WorkMember> {
   return row;
 }
 
-/** The member a write names: live and not gone (400 otherwise: the page offered a member that is no longer one). */
-export async function assignableMember(tx: WorkTx, id: string): Promise<WorkMember> {
-  const row = await tx.workMember.findFirst({ where: { id, deletedAt: null } });
-  if (!row) throw new AppError(400, 'Il membro indicato non esiste.');
-  return row;
-}
-
 // --- The organisation --------------------------------------------------------------------------------------------
 
 export const updateOrganisationSchema = z.object({ name: v.personName, version: v.version }).strict();
 
-const serializeOrganisation = (row: WorkOrganisation, self: WorkMember) => ({ id: row.id, name: row.name, version: row.version, self: self.id, selfUnclaimed: self.claimPending });
+const serializeOrganisation = (row: WorkOrganisation, self: WorkMember): Organisation => ({ id: row.id, name: row.name, version: row.version, self: self.id, selfUnclaimed: self.claimPending });
 
 export function getOrganisation(userId: string) {
   return inWork(userId, async (tx, _registerId, selfMemberId) => {
@@ -119,13 +91,14 @@ async function groupsOfMembers(tx: WorkTx): Promise<Map<string, string[]>> {
   return out;
 }
 
-const serializeMember = (row: WorkMember, selfMemberId: string, groups: ReadonlyMap<string, string[]>) => ({
+const serializeMember = (row: WorkMember, selfMemberId: string, groups: ReadonlyMap<string, string[]>): Member => ({
   id: row.id,
   name: row.name,
   shortName: row.shortName,
   email: row.email,
-  role: row.role,
-  state: row.state,
+  // One of the values the table's CHECKs allow.
+  role: row.role as MemberRole,
+  state: row.state as MemberState,
   position: row.position,
   isSelf: row.id === selfMemberId,
   groups: groups.get(row.id) ?? [],
@@ -260,7 +233,7 @@ const group = z
 export const putGroupsSchema = z.object({ groups: z.array(group).max(200, { message: 'Troppi gruppi.' }) }).strict();
 
 /** The live groups, by name, each with its live members in the firm's order of members. */
-async function serializeGroups(tx: WorkTx, organisationId: string) {
+async function serializeGroups(tx: WorkTx, organisationId: string): Promise<Group[]> {
   const rows = await tx.workGroup.findMany({ where: { organisationId, deletedAt: null }, orderBy: [...GROUP_ORDER] });
   const links = await tx.workGroupMember.findMany({ where: { deletedAt: null, member: { deletedAt: null } }, select: { groupId: true, memberId: true, member: { select: { position: true, name: true } } } });
   links.sort((a, b) => a.member.position - b.member.position || (a.member.name < b.member.name ? -1 : a.member.name > b.member.name ? 1 : a.memberId < b.memberId ? -1 : 1));

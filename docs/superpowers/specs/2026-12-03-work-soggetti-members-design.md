@@ -403,9 +403,9 @@ else, a NUL byte included, answers 404.
 | Organisation | `GET /org`; `PATCH /org` |
 | Members | `GET /members` (filter: `state`); `POST /members`; `PATCH /members/:id`.<br>`DELETE /members/:id?version=`: 409 `member_in_use` or `self_member`.<br>`POST /members/:id/claim` |
 | Groups | `GET /groups`; `PUT /groups`: the whole set with its members, written as the lists are |
-| Tasks | `POST /tasks/:id/assignee` with `{ memberId: string \| null }`. A task of another user answers 404 |
-| Changed | **Practices and events:** the `*MemberId` fields, `visibility` and `groupId`, in bodies and answers.<br>**Views:** `scope`, and `GET /views/person/:memberId` (a member id, no longer a name).<br>**Diary:** `authorMemberId`.<br>**Rule validation:** `validatedByMemberId` |
-| Gone | `GET` and `PUT /lists/persons` answer 404 |
+| Tasks | `POST /tasks/:taskId/assignee` with `{ memberId: string \| null }`: any live task of the session's user, whether an event generated it or not. A task of another user, or one in the trash, answers 404 |
+| Changed | **Practices and events:** a write takes the `*MemberId` fields, `visibility` and `groupId`; an answer carries members as `MemberRef` and the group as `{ id, name }`, never the ids alone. A member a write gives a row exists and has not left the firm (400 otherwise); one the row already names is kept, whatever became of it.<br>**Practices' list:** `member=<id>`, `scope=firm\|mine`, `visibility=`.<br>**Views:** `scope` on the week, the month, the acts and the alarms, and `GET /views/person/:memberId` (a member id, no longer a name; a member who left still has his open events).<br>**Diary:** `authorMemberId`, the session's member when absent.<br>**Rule validation:** `validatedByMemberId`, the session's member when absent; the text is emptied |
+| Gone | `GET` and `PUT /lists/persons` answer 404. The names once written as text (`responsible`, `collaborator`, a diary entry's `author`, a validation's `validatedBy`) answer 400 in a body |
 
 ## 7. The types (TypeScript), as the routes answer them
 
@@ -587,10 +587,12 @@ to close and reopen the app).
     models, and the local fields of `Task`) and `workOnline.test.ts` (the directives).
   - A new test holds every field of `WorkSubject` and `WorkSubjectAlias`, and every `*MemberId` and `subjectId`, to
     `personal; never`.
-- **The canary.** Subjects and members carry canary strings, in a practice. No canary may appear:
-  - in the answers of events, proceedings, the views or the alerts;
-  - in the log's `entity`, `field` or `code`;
-  - in what the steps log.
+- **The canary.** Subjects and members carry canary strings, in a practice.
+  - No canary, of a subject or of a member, may appear in the log's `entity`, `field`, `code` or `source`; in a
+    refusal (a 400, a 404, a 409); in what the steps log; in the alerts' line to the shell.
+  - A subject's canary may not appear in the answers of events, proceedings, the views or the alerts either.
+  - A member's name is in those answers on purpose, as `MemberRef`: the app's own pages say who answers for a row. The
+    mirror never reuses them (§5).
 - **The migration.** It rebuilds six tables to give them their link to a member, and a rebuild copies only the columns
   the schema it was written from knew.
   - A file of the release before, with a firm's work in it, keeps every row of those tables, value by value.

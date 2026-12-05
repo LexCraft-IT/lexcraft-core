@@ -5,6 +5,7 @@ import { computeTerm } from '../terms/engine';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computedEventsWhere, holidaysOf, loadHolidays, MARK_TEXT, recomputeEvents } from './computation';
+import { assertAssignable, loadPeople, selfOf } from './people';
 import { serializeRule } from './serialize';
 
 /**
@@ -34,7 +35,7 @@ export const createRuleSchema = z
   .object({ code: v.ruleCode, ...settings, reference: settings.reference.optional(), notes: settings.notes.optional() })
   .strict();
 export const updateRuleSchema = z.object({ ...settings, version: v.version }).partial().required({ version: true }).strict();
-export const validateRuleSchema = z.object({ version: v.version, validatedBy: v.name }).strict();
+export const validateRuleSchema = z.object({ version: v.version, validatedByMemberId: v.uuid.optional() }).strict();
 /** The version of a DELETE (in the query) or of a restore (in the body). */
 export const versionQuerySchema = z.object({ version: z.coerce.number().int().min(1, { message: 'Versione non valida.' }) });
 export const previewSchema = z.object({
@@ -58,11 +59,14 @@ async function liveRule(tx: WorkTx, code: string): Promise<WorkRule> {
 }
 
 export function listRules(userId: string, trashed = false) {
-  return inWork(userId, async (tx) => (await tx.workRule.findMany({ where: { deletedAt: trashed ? { not: null } : null }, orderBy: { code: 'asc' } })).map(serializeRule));
+  return inWork(userId, async (tx) => {
+    const people = await loadPeople(tx);
+    return (await tx.workRule.findMany({ where: { deletedAt: trashed ? { not: null } : null }, orderBy: { code: 'asc' } })).map((row) => serializeRule(row, people));
+  });
 }
 
 export function getRule(userId: string, code: string) {
-  return inWork(userId, async (tx) => serializeRule(await liveRule(tx, code)));
+  return inWork(userId, async (tx) => serializeRule(await liveRule(tx, code), await loadPeople(tx)));
 }
 
 export function createRule(userId: string, input: z.infer<typeof createRuleSchema>) {
@@ -72,7 +76,7 @@ export function createRule(userId: string, input: z.infer<typeof createRuleSchem
     // A rule a firm adds computes at once and says so: it starts unvalidated (spec §4.6).
     const row = await tx.workRule.create({ data: { ...input, reference: input.reference ?? null, notes: input.notes ?? null, origin: 'firm' } });
     await logChanges(tx, registerId, 'rule', row.code, null, { ...input, origin: 'firm' });
-    return serializeRule(row);
+    return serializeRule(row, await loadPeople(tx));
   });
 }
 
@@ -83,14 +87,14 @@ export function updateRule(userId: string, code: string, input: z.infer<typeof u
     const { version: _version, ...patch } = input;
     const diff = changedFields(row, patch);
     assertCoherent({ direction: String(diff.direction ?? row.direction), unit: String(diff.unit ?? row.unit) });
-    if (Object.keys(diff).length === 0) return serializeRule(row);
+    if (Object.keys(diff).length === 0) return serializeRule(row, await loadPeople(tx));
     // A rule changed after validation goes back to unvalidated, and its events' marks with it (spec §4.6).
     const unvalidate = row.validatedAt !== null && COMPUTING_SETTINGS.some((field) => field in diff);
-    const data = unvalidate ? { ...diff, validatedAt: null, validatedBy: null } : diff;
+    const data = unvalidate ? { ...diff, validatedAt: null, validatedBy: null, validatedByMemberId: null } : diff;
     assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'rule', row.code, row, data);
     if (DATE_SETTINGS.some((field) => field in diff)) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { ruleCode: row.code }));
-    return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }));
+    return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
   });
 }
 
@@ -117,21 +121,26 @@ export function restoreRule(userId: string, code: string, version: number) {
     assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'rule', code, row, { deletedAt: null });
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { ruleCode: code }));
-    return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }));
+    return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
   });
 }
 
 /**
- * The lawyer validates a rule: `validatedAt` and `validatedBy`, and a diary entry on every practice that has an event
- * computed by it (spec §4.6).
+ * The lawyer validates a rule: `validatedAt` and the member who did it (the session's, unless another is named), and a
+ * diary entry on every practice that has an event computed by it (spec §4.6; spec 2026-12-03 §3.3). The text column
+ * is emptied: it is the catalogue's own mark, and the rule is now the firm's to answer for.
  */
 export function validateRule(userId: string, code: string, input: z.infer<typeof validateRuleSchema>) {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const row = await liveRule(tx, code);
     assertVersion(row.version, input.version);
+    await assertAssignable(tx, input.validatedByMemberId, null);
+    const memberId = input.validatedByMemberId ?? selfOf(selfMemberId);
+    const member = await tx.workMember.findUniqueOrThrow({ where: { id: memberId }, select: { name: true } });
     const validatedAt = new Date();
-    assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { validatedAt, validatedBy: input.validatedBy, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'rule', code, row, { validatedAt, validatedBy: input.validatedBy });
+    const data = { validatedAt, validatedByMemberId: memberId, validatedBy: null };
+    assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'rule', code, row, data);
     const events = await tx.workEvent.findMany({
       where: { ruleCode: code, deletedAt: null, register: { userId }, proceeding: { deletedAt: null, practice: { deletedAt: null } } },
       select: { proceeding: { select: { practice: { select: { id: true, code: true, registerId: true } } } } },
@@ -140,11 +149,11 @@ export function validateRule(userId: string, code: string, input: z.infer<typeof
     const today = todayRome();
     for (const practice of practices.values()) {
       const entry = await tx.workDiaryEntry.create({
-        data: { registerId: practice.registerId, practiceId: practice.id, date: today, author: input.validatedBy, text: `Regola ${code} validata da ${input.validatedBy}.`, kind: 'rule_validation' },
+        data: { registerId: practice.registerId, practiceId: practice.id, date: today, authorMemberId: memberId, text: `Regola ${code} validata da ${member.name}.`, kind: 'rule_validation' },
       });
-      await logChanges(tx, practice.registerId, 'diary', practice.code, null, { date: entry.date, author: entry.author, text: entry.text, kind: entry.kind });
+      await logChanges(tx, practice.registerId, 'diary', practice.code, null, { date: entry.date, authorMemberId: entry.authorMemberId, text: entry.text, kind: entry.kind });
     }
-    return { rule: serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } })), practices: practices.size };
+    return { rule: serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx)), practices: practices.size };
   });
 }
 

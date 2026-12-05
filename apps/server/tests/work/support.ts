@@ -43,6 +43,23 @@ export async function lawyer(name = 'avvocato', { gate = true }: { gate?: boolea
 
 export type Lawyer = Awaited<ReturnType<typeof lawyer>>;
 
+/** A member of the firm, added through the route: its id. Invented names only. */
+export async function addMember(api: Lawyer, name: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const res = await api.post('/members', { name, role: 'collaborator', ...extra });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+/** The session's member: the one that holds the lawyer's account. */
+export async function selfMember(api: Lawyer): Promise<string> {
+  const res = await api.get('/org');
+  expect(res.status).toBe(200);
+  return res.body.self as string;
+}
+
+/** A member as an answer carries it. */
+export const ref = (id: string, name: string, state = 'active') => ({ id, name, shortName: null, state });
+
 /** A practice, one proceeding and the rows a test then adds to. Each call answers the created row, which a test may rely on. */
 export async function made(api: Lawyer, practice: Record<string, unknown> = {}, proceeding: Record<string, unknown> = {}) {
   const p = await api.post('/practices', practice);

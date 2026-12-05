@@ -1,14 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { app, authHeader, changesOf, computedEvent, lawyer, made, onLocalFile, prisma, request, handEvent, noLostDates } from './support';
+import { addMember, app, authHeader, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref, request, selfMember } from './support';
 
 noLostDates();
 
 describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
   it('creates a practice with its dossier of kind lavoro, named after the code unless the lawyer says', async () => {
     const api = await lawyer();
-    const res = await api.post('/practices', { client: 'Rossi S.r.l.', responsible: 'Avv. Bianchi' });
+    const self = await selfMember(api);
+    const res = await api.post('/practices', { client: 'Rossi S.r.l.', responsibleMemberId: self });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ code: 'P-001', client: 'Rossi S.r.l.', status: 'active', version: 1, insolvencyProcedure: false, deletedAt: null });
+    // Who answers for it is a member; its visibility is the firm's unless said otherwise.
+    expect(res.body).toMatchObject({ responsible: ref(self, 'avvocato'), collaborator: null, visibility: 'firm', group: null });
     const dossier = await prisma.dossier.findUniqueOrThrow({ where: { id: res.body.dossierId } });
     expect(dossier).toMatchObject({ userId: api.user.id, kind: 'lavoro', name: 'P-001' });
     const named = await api.post('/practices', { name: 'Pratica Verdi' });
@@ -34,13 +37,16 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
 
   it('reads, lists with filters, and updates under the version', async () => {
     const api = await lawyer();
-    const a = await api.post('/practices', { client: 'Alfa', responsible: 'Bianchi' });
-    const b = await api.post('/practices', { client: 'Beta', responsible: 'Verdi', collaborator: 'Bianchi', status: 'waiting' });
+    const [bianchi, verdi] = [await addMember(api, 'Bianchi'), await addMember(api, 'Verdi')];
+    const a = await api.post('/practices', { client: 'Alfa', responsibleMemberId: bianchi });
+    const b = await api.post('/practices', { client: 'Beta', responsibleMemberId: verdi, collaboratorMemberId: bianchi, status: 'waiting' });
+    expect(b.body).toMatchObject({ responsible: ref(verdi, 'Verdi'), collaborator: ref(bianchi, 'Bianchi') });
     expect((await api.get('/practices/P-001')).body.client).toBe('Alfa');
     expect((await api.get('/practices/P-009')).status).toBe(404);
     expect((await api.get('/practices')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001', 'P-002']);
     expect((await api.get('/practices?status=waiting')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-002']);
-    expect((await api.get('/practices?person=Bianchi')).body.practices).toHaveLength(2);
+    expect((await api.get(`/practices?member=${bianchi}`)).body.practices).toHaveLength(2);
+    expect((await api.get(`/practices?member=${verdi}`)).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-002']);
     expect((await api.get('/practices?text=Alf')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001']);
     expect((await api.get('/practices?status=bogus')).status).toBe(400);
 
@@ -69,7 +75,9 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
     expect(byField['client:null']).toBe('Alfa');
     expect(byField['notes:prima']).toBe('dopo');
     expect(byField['status:active']).toBe('suspended');
-    expect(rows.every((row) => row.source === 'app' && row.author === null)).toBe(true);
+    // Each is the session's member's, by its id: no name is written as the author.
+    const self = await selfMember(api);
+    expect(rows.every((row) => row.source === 'app' && row.author === null && row.authorMemberId === self)).toBe(true);
     // A refused write (stale version) writes no log row.
     const before = await prisma.workChange.count();
     await api.patch('/practices/P-001', { version: 1, notes: 'no' });
@@ -170,3 +178,67 @@ describe.skipIf(!onLocalFile)('the trash of a dossier that has a practice (carri
     expect((await trashDossierRoute(api, dossier.id)).status).toBe(200);
   });
 });
+
+/** Who answers for a practice, and who may see it (spec 2026-12-03-work-soggetti-members-design §3.3, §3.5). */
+describe.skipIf(!onLocalFile)('a practice\'s members and its visibility', () => {
+  it('names members by id: one that is not there, or that left, is refused; one it already names is kept', async () => {
+    const api = await lawyer();
+    const paolo = await addMember(api, 'Paolo Conti');
+    const giulia = await addMember(api, 'Giulia Sala');
+    const NOBODY = '00000000-0000-4000-8000-000000000000';
+    expect((await api.post('/practices', { responsibleMemberId: NOBODY })).status).toBe(400);
+    expect((await api.post('/practices', { collaboratorMemberId: 'Paolo Conti' })).status).toBe(400);
+    const created = await api.post('/practices', { responsibleMemberId: paolo, collaboratorMemberId: giulia });
+    expect(created.status).toBe(201);
+    // Paolo leaves the firm: the practice keeps naming him, and saving the card again does not lose him.
+    const row = (await api.get('/members')).body.members.find((member: { id: string }) => member.id === paolo);
+    await api.patch(`/members/${paolo}`, { version: row.version, state: 'left' });
+    const kept = await api.patch('/practices/P-001', { version: 1, responsibleMemberId: paolo, notes: 'salvata di nuovo' });
+    expect(kept.status).toBe(200);
+    expect(kept.body).toMatchObject({ responsible: ref(paolo, 'Paolo Conti', 'left'), collaborator: ref(giulia, 'Giulia Sala'), version: 2 });
+    // But he is given no new practice, and no practice he was not on.
+    expect((await api.post('/practices', { responsibleMemberId: paolo })).status).toBe(400);
+    expect((await api.patch('/practices/P-001', { version: 2, collaboratorMemberId: paolo })).status).toBe(400);
+    // Emptied, a place stays empty.
+    const emptied = await api.patch('/practices/P-001', { version: 2, responsibleMemberId: null, collaboratorMemberId: null });
+    expect(emptied.body).toMatchObject({ responsible: null, collaborator: null, version: 3 });
+    expect(await changesOf('practice', 'P-001')).toEqual(expect.arrayContaining([['responsibleMemberId', null, paolo], ['responsibleMemberId', paolo, null], ['collaboratorMemberId', giulia, null]]));
+    expect(await prisma.workPractice.count()).toBe(1);
+  });
+
+  it('takes no name written as text any more: the fields the members step read are refused in a write', async () => {
+    const api = await lawyer();
+    for (const body of [{ responsible: 'Elena Marchetti' }, { collaborator: 'Paolo Conti' }]) {
+      expect({ body, status: (await api.post('/practices', body)).status }).toEqual({ body, status: 400 });
+    }
+    const { practice } = await made(api);
+    expect((await api.patch(`/practices/${practice.code}`, { version: 1, responsible: 'Elena Marchetti' })).status).toBe(400);
+    // And no answer carries them as text: a responsible is a member or nothing.
+    expect((await api.get(`/practices/${practice.code}`)).body).toMatchObject({ responsible: null, collaborator: null });
+    expect(await prisma.workPractice.count({ where: { OR: [{ responsible: { not: null } }, { collaborator: { not: null } }] } })).toBe(0);
+  });
+
+  it('stores its visibility: the firm\'s, a group\'s with its group, its own people\'s', async () => {
+    const api = await lawyer();
+    const [group, second] = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [] }, { name: 'Societario', members: [] }] })).body.groups as Array<{ id: string; name: string }>;
+    const own = await api.post('/practices', { visibility: 'own' });
+    expect(own.body).toMatchObject({ visibility: 'own', group: null });
+    const grouped = await api.post('/practices', { visibility: 'group', groupId: group.id });
+    expect(grouped.body).toMatchObject({ visibility: 'group', group: { id: group.id, name: 'Contenzioso' } });
+    // A group goes with the visibility «group», and only with it.
+    for (const body of [{ visibility: 'group' }, { visibility: 'firm', groupId: group.id }, { groupId: group.id }, { visibility: 'group', groupId: '00000000-0000-4000-8000-000000000000' }, { visibility: 'public' }]) {
+      expect({ body, status: (await api.post('/practices', body)).status }).toEqual({ body, status: 400 });
+    }
+    // Another group, by naming it alone; back to the firm, and the group is emptied by itself.
+    const moved = await api.patch('/practices/P-002', { version: 1, groupId: second.id });
+    expect(moved.body).toMatchObject({ visibility: 'group', group: { id: second.id, name: 'Societario' }, version: 2 });
+    expect((await api.patch('/practices/P-002', { version: 2, groupId: null })).status).toBe(400);
+    const back = await api.patch('/practices/P-002', { version: 2, visibility: 'firm' });
+    expect(back.body).toMatchObject({ visibility: 'firm', group: null, version: 3 });
+    expect((await api.patch('/practices/P-001', { version: 1, visibility: 'group' })).status).toBe(400);
+    expect((await api.get('/practices?visibility=own')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001']);
+    // Stored, never enforced (G-667): a practice of «its own people» is read by the lawyer who is not one of them.
+    expect((await api.get('/practices/P-001')).status).toBe(200);
+  });
+});
+

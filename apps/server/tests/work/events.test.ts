@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+import { addMember, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref } from './support';
 
 noLostDates();
 
@@ -50,12 +50,16 @@ describe.skipIf(!onLocalFile)('events with a hand-written date', () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const h = await handEvent(api, proceeding.code, '2027-03-10', { time: '09:30' });
-    const upd = await api.patch(`/events/${h.code}`, { version: 1, title: 'Udienza di precisazione', time: '11:00', responsible: 'Verdi' });
+    const verdi = await addMember(api, 'Verdi');
+    const upd = await api.patch(`/events/${h.code}`, { version: 1, title: 'Udienza di precisazione', time: '11:00', responsibleMemberId: verdi });
     expect(upd.status).toBe(200);
-    expect(upd.body).toMatchObject({ title: 'Udienza di precisazione', time: '11:00', responsible: 'Verdi', version: 2 });
+    expect(upd.body).toMatchObject({ title: 'Udienza di precisazione', time: '11:00', responsible: ref(verdi, 'Verdi'), answeringMember: ref(verdi, 'Verdi'), version: 2 });
     expect((await api.patch(`/events/${h.code}`, { version: 1, title: 'x' })).status).toBe(409);
     const log = await changesOf('event', h.code);
-    expect(log).toEqual(expect.arrayContaining([['title', 'Prima udienza', 'Udienza di precisazione'], ['time', '09:30', '11:00'], ['responsible', null, 'Verdi']]));
+    expect(log).toEqual(expect.arrayContaining([['title', 'Prima udienza', 'Udienza di precisazione'], ['time', '09:30', '11:00'], ['responsibleMemberId', null, verdi]]));
+    // A name written as text, or a member that is not there, is refused.
+    expect((await api.patch(`/events/${h.code}`, { version: 2, responsible: 'Verdi' })).status).toBe(400);
+    expect((await api.patch(`/events/${h.code}`, { version: 2, responsibleMemberId: '00000000-0000-4000-8000-000000000000' })).status).toBe(400);
     // States only the actions set, and a field the schema does not know.
     expect((await api.patch(`/events/${h.code}`, { version: 2, status: 'held' })).status).toBe(400);
     expect((await api.patch(`/events/${h.code}`, { version: 2, status: 'postponed' })).status).toBe(400);

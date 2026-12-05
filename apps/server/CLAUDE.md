@@ -159,6 +159,28 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the kind of the error (`describeUnexpectedError`), never its message. Any change there runs
   `tests/local/guards.test.ts`, `tests/local/serverGate.test.ts` (the real `buildLocalServer` with the gate held) and
   `tests/work/upgradeStartup.test.ts`.
+- The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
+  `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The
+  self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`); a
+  member a row names is not trashed, it leaves (409 `member_in_use`); a file the members step has not been through
+  answers 409 `members_pending` there. **Who writes**: `inWork` sets the session's member for the length of its
+  transaction (`src/work/author.ts`, an `AsyncLocalStorage`) and `logChanges` reads it, so every change a request
+  makes is the self member's and the services keep their calls; `inWork`'s callback gets the self member's id as its
+  third argument; `src/work/self.ts` gives an account that opens Work after the step its own self member. A row
+  without a code (a member, a group, the organisation) logs an empty `code`, never an id or a name. **People in the
+  answers**: `service/people.ts` loads the firm's members and groups once per request (`loadPeople`) and the
+  serializers answer a member as a `MemberRef` (a practice's `responsible` and `collaborator`, an event's `responsible`
+  and `answeringMember`, a diary entry's `author` beside `authorText`, a rule's `validatedBy` beside
+  `validatedByText`); a write takes the `*MemberId`, checked by `assertAssignable` (the member exists and has not left;
+  one the row already names is kept). The text columns for people are no longer written nor read by any route; the
+  `persons` list answers 404. A practice's `visibility` and `groupId` are stored, served and filterable, never
+  enforced; `scope=firm|mine` on the week, the month, the acts, the alarms and the practices is a way of looking, not
+  a permission. A task's assignee is a member (`Task.workAssigneeMemberId`, local only), and the planner's own
+  `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`). `src/work/contract.ts` is
+  the contract's types (B5), types only: its last lines hold the serializers to them at compile time, so a changed
+  answer fails `npm run typecheck:work`. In the tests, `lawyer()` of `tests/work/support.ts` passes the gate of the
+  members step at its first request, as the shell's exchange does in the app; `lawyer(name, { gate: false })` leaves
+  the file before the step.
 - A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the
   columns the schema it was written from knew. Two written on two branches for the same table lose each other's
   columns. `tests/local/workMigration.test.ts` takes a file of the first release (`m1-init.sql`) through every

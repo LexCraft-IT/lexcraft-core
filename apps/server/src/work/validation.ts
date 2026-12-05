@@ -67,7 +67,9 @@ export const EVENT_CHANNELS = ['telematic', 'pec'] as const;
 export const RULE_DIRECTIONS = ['forward', 'backward'] as const;
 export const RULE_UNITS = ['days', 'months', 'years'] as const;
 export const HOLIDAY_POLICIES = ['extend', 'anticipate'] as const;
-export const LISTS = ['persons', 'courts', 'proceeding_types', 'rites', 'client_roles', 'hearing_modes'] as const;
+/** The firm's lists. The «persons» list is gone: the members are the list (spec 2026-12-03 §1). */
+export const LISTS = ['courts', 'proceeding_types', 'rites', 'client_roles', 'hearing_modes'] as const;
+export const SCOPES = ['firm', 'mine'] as const;
 export const AREAS = ['judicial', 'out_of_court', 'enforcement', 'insolvency'] as const;
 export const DIARY_KINDS = ['note', 'outcome'] as const;
 export const MEMBER_ROLES = ['owner', 'associate', 'collaborator', 'trainee', 'staff'] as const;

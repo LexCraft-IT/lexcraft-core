@@ -209,15 +209,15 @@ describe('the steps are not switched on yet', () => {
     expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
   });
 
-  it.skipIf(!onLocalFile)('the routes still write the names as text, and no request makes a member, a subject or a record of a step', async () => {
+  it.skipIf(!onLocalFile)('with no step run, no request makes a member, a subject or a record of a step; the client and the judge are still text', async () => {
     const at = await ground();
-    const { practice, proceeding } = await made(at.api, { client: 'Mario Rossi', responsible: 'Elena Marchetti' }, { judge: 'Dott.ssa Anna Neri' });
-    expect((await at.api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-01-12', responsible: 'Paolo Conti' })).status).toBe(201);
-    expect((await at.api.put('/lists/persons', { items: [{ value: 'Elena Marchetti' }] })).status).toBe(200);
+    // The client and the judge are written as text until the subjects' pull request (PR 4): its step reads them.
+    const { practice, proceeding } = await made(at.api, { client: 'Mario Rossi' }, { judge: 'Dott.ssa Anna Neri' });
+    expect((await at.api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-01-12' })).status).toBe(201);
     for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week?from=2027-01-11', '/alerts', '/rules']) await at.api.get(route);
-    expect(await census()).toEqual({ organisations: 0, members: 0, subjects: 0, aliases: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 1 });
-    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: 'Elena Marchetti', responsibleMemberId: null, visibility: 'firm', groupId: null, mirrorId: null });
-    expect(await prisma.workEvent.findFirstOrThrow()).toMatchObject({ responsible: 'Paolo Conti', responsibleMemberId: null });
+    expect(await census()).toEqual({ organisations: 0, members: 0, subjects: 0, aliases: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 0 });
+    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: null, responsibleMemberId: null, visibility: 'firm', groupId: null, mirrorId: null });
+    expect(await prisma.workProceeding.findFirstOrThrow()).toMatchObject({ judge: 'Dott.ssa Anna Neri' });
     expect(await prisma.task.count({ where: { workAssigneeMemberId: { not: null } } })).toBe(0);
   });
 });

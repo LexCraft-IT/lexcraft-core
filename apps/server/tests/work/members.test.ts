@@ -331,3 +331,72 @@ describe.skipIf(!onLocalFile)('«Quale di questi nomi sei tu?»: the claim', () 
     expect(await prisma.workMember.findUniqueOrThrow({ where: { id: otherSelf }, select: { userId: true } })).toEqual({ userId: other.user.id });
   });
 });
+
+/**
+ * The canary (spec 2026-12-03-work-soggetti-members-design §8): a member's name is for the app's own pages, where an
+ * answer names who answers for a row. It is never in what the mirror could carry of the change log (the entity, the
+ * code, the field, the source), never in a refusal, and never in the alerts' line to the shell
+ * (tests/work/noticeJob.test.ts has that one).
+ */
+describe.skipIf(!onLocalFile)('the canary: a member\'s name stays in the names', () => {
+  const CANARIES = ['Canarina Marchetti', 'Canarino Conti', 'Gruppo Canarini', 'Studio Canarino'];
+  const has = (text: string) => CANARIES.some((canary) => text.toLowerCase().includes(canary.toLowerCase()) || text.toLowerCase().includes('canarin'));
+
+  it('is never in the log\'s entity, code, field or source, and a row without a code logs an empty one, never an id', async () => {
+    const api = await lawyer('avvocato');
+    const self = (await org(api)).self;
+    await api.patch('/org', { name: CANARIES[3], version: 1 });
+    await api.patch(`/members/${self}`, { version: 1, name: CANARIES[0] });
+    const other = await member(api, { name: CANARIES[1] });
+    await api.put('/groups', { groups: [{ name: CANARIES[2], members: [self, other.id] }] });
+    const { practice, proceeding } = await made(api, { responsibleMemberId: self, collaboratorMemberId: other.id });
+    const event = await api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-03-10', responsibleMemberId: other.id });
+    expect(event.status).toBe(201);
+    await api.post('/diary', { practice: practice.code, text: 'Nota', authorMemberId: other.id });
+    const rule = await api.post('/rules', { code: 'MIA-REGOLA-12', description: 'Un termine dello studio', reference: 'prassi', direction: 'forward', quantity: 12, unit: 'days', summerSuspension: true, holidayPolicy: 'extend', saturdayIsHoliday: true, followsPostponement: false });
+    expect(rule.status).toBe(201);
+    expect((await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Termine', origin: event.body.code, rule: 'MIA-REGOLA-12' })).status).toBe(201);
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedByMemberId: other.id })).status).toBe(200);
+    await api.patch(`/members/${other.id}`, { version: other.version, state: 'left' });
+
+    const rows = await prisma.workChange.findMany({ select: { entity: true, code: true, field: true, source: true, before: true, after: true } });
+    expect(rows.length).toBeGreaterThan(20);
+    const ids = [self, other.id];
+    for (const row of rows) {
+      const mirrored = `${row.entity}|${row.code}|${row.field}|${row.source}`;
+      expect({ mirrored, named: has(mirrored), id: ids.some((id) => mirrored.includes(id)) || /[0-9a-f]{8}-[0-9a-f]{4}-/.test(mirrored) }).toEqual({ mirrored, named: false, id: false });
+    }
+    // The names are where they belong: in the values, which are never mirrored.
+    expect(rows.some((row) => row.entity === 'member' && row.code === '' && row.after === CANARIES[1])).toBe(true);
+    // The diary's line of the validation names the member, in its text: pseudonymisable, and the member's name is in
+    // the list the pseudonymiser replaces (spec «Risks first»).
+    const diary = await prisma.workDiaryEntry.findFirstOrThrow({ where: { kind: 'rule_validation' } });
+    expect(diary.text).toBe(`Regola MIA-REGOLA-12 validata da ${CANARIES[1]}.`);
+    expect(diary).toMatchObject({ author: null, authorMemberId: other.id });
+  });
+
+  it('is never in a refusal: a body, a path or a query with a name in it is answered in fixed words', async () => {
+    const api = await lawyer('avvocato');
+    const other = await member(api, { name: CANARIES[1] });
+    const refusals = [
+      await api.post('/members', { name: `${CANARIES[0]}\u0000`, role: 'collaborator' }),
+      await api.post('/members', { name: CANARIES[0], role: CANARIES[1] }),
+      await api.post('/members', { name: CANARIES[0], role: 'collaborator', nickname: CANARIES[1] }),
+      await api.patch(`/members/${other.id}`, { version: 99, name: CANARIES[0] }),
+      await api.patch(`/members/${encodeURIComponent(CANARIES[0])}`, { version: 1, name: CANARIES[1] }),
+      await api.get(`/members?state=${encodeURIComponent(CANARIES[0])}`),
+      await api.put('/groups', { groups: [{ name: CANARIES[2], members: [CANARIES[0]] }] }),
+      await api.patch('/org', { name: CANARIES[3], version: 99 }),
+      await api.post('/practices', { responsible: CANARIES[0] }),
+      await api.post('/practices', { responsibleMemberId: CANARIES[0] }),
+      await api.get(`/views/person/${encodeURIComponent(CANARIES[0])}`),
+      await api.post(`/members/${other.id}/claim`, { version: other.version, name: CANARIES[0] }),
+      await api.post('/diary', { practice: 'P-001', text: 'Nota', author: CANARIES[0] }),
+    ];
+    for (const refusal of refusals) {
+      expect(refusal.status).toBeGreaterThanOrEqual(400);
+      expect(refusal.status).toBeLessThan(500);
+      expect({ body: refusal.text, named: has(refusal.text) }).toEqual({ body: refusal.text, named: false });
+    }
+  });
+});

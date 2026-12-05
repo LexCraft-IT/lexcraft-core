@@ -2,6 +2,7 @@ import type { WorkEvent, WorkPractice, WorkProceeding } from '../../generated/pr
 import { AppError } from '../../middleware/errorHandler';
 import type { WorkTx } from './common';
 import { openTasksByEvent } from './linkedTasks';
+import { loadPeople } from './people';
 import { serializeEvent } from './serialize';
 
 /** An event with the rows its answer names: its proceeding and practice, and its origin's code. */
@@ -14,6 +15,7 @@ export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today
   const codes = [...new Set(rows.map((row) => row.ruleCode).filter((code): code is string => code !== null))];
   const rules = new Map((codes.length ? await tx.workRule.findMany({ where: { code: { in: codes } }, select: { code: true, validatedAt: true } }) : []).map((rule) => [rule.code, rule]));
   const tasks = await openTasksByEvent(tx, rows.map((row) => row.id));
+  const people = await loadPeople(tx);
   return rows.map((row) =>
     serializeEvent(row, {
       proceedingCode: row.proceeding.code,
@@ -21,6 +23,7 @@ export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today
       originCode: row.originEvent?.code ?? null,
       rule: row.ruleCode === null ? null : (rules.get(row.ruleCode) ?? null),
       today,
+      people,
       openTasks: tasks.get(row.id) ?? [],
     }),
   );

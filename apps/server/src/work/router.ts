@@ -4,7 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
 import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
-import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, weekView } from './views';
+import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, memberView, monthQuerySchema, monthView, practiceCard, scopedDayQuerySchema, weekView } from './views';
 import { workClasses } from './classes';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
@@ -15,7 +15,7 @@ import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, 
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
-import { createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, taskProposals } from './service/eventTasks';
+import { assigneeSchema, createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
@@ -59,11 +59,13 @@ router.use((req, res, next) => {
   next();
 });
 // A code with a NUL byte names nothing (and would be a 500 in the database).
-for (const name of ['code', 'person', 'list']) {
+for (const name of ['code', 'list']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Non trovato.')));
 }
-// The id of a member is a uuid: anything else, a NUL byte included, names nothing (spec 2026-12-03 §6).
-router.param('memberId', (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
+// The id of a member or of a task is a uuid: anything else, a NUL byte included, names nothing (spec 2026-12-03 §6).
+for (const name of ['memberId', 'taskId']) {
+  router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
+}
 
 /** The session's user: `authenticate` has set it. */
 const who = (req: Request): string => (req.user as { id: string }).id;
@@ -182,6 +184,9 @@ router.get('/events/:code/task-proposals', async (req, res) => {
 router.post('/events/:code/tasks', async (req, res) => {
   created(res, await createEventTasks(who(req), req.params.code, createTasksSchema.parse(req.body)));
 });
+router.post('/tasks/:taskId/assignee', async (req, res) => {
+  res.json(await setTaskAssignee(who(req), req.params.taskId, assigneeSchema.parse(req.body)));
+});
 router.get('/task-templates', async (req, res) => {
   res.json({ templates: await listTemplates(who(req)) });
 });
@@ -212,22 +217,22 @@ router.post('/alerts/:id/snooze', async (req, res) => {
 // --- Views -------------------------------------------------------------------------------------------------
 
 router.get('/views/week', async (req, res) => {
-  res.json(await weekView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await weekView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/month', async (req, res) => {
   res.json(await monthView(who(req), monthQuerySchema.parse(req.query)));
 });
 router.get('/views/acts', async (req, res) => {
-  res.json(await actsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await actsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/alarms', async (req, res) => {
-  res.json(await alarmsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await alarmsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/practice/:code', async (req, res) => {
   res.json(await practiceCard(who(req), req.params.code, dayQuerySchema.parse(req.query)));
 });
-router.get('/views/person/:person', async (req, res) => {
-  res.json(await personView(who(req), personParamSchema.parse(req.params.person), dayQuerySchema.parse(req.query)));
+router.get('/views/person/:memberId', async (req, res) => {
+  res.json(await memberView(who(req), req.params.memberId, dayQuerySchema.parse(req.query)));
 });
 router.get('/views/area/:area', async (req, res) => {
   res.json(await areaView(who(req), areaParamSchema.parse(req.params.area), dayQuerySchema.parse(req.query)));
@@ -298,6 +303,8 @@ router.get('/holidays', async (req, res) => {
 router.put('/holidays', async (req, res) => {
   res.json({ holidays: await putHolidays(who(req), putHolidaysSchema.parse(req.body)) });
 });
+// The «persons» list is gone: the members are the list (spec 2026-12-03 §1). Its name names nothing now.
+router.param('list', (_req, _res, next, value: string) => next(value === 'persons' ? new AppError(404, 'Non trovato.') : undefined));
 router.get('/lists/:list', async (req, res) => {
   res.json({ items: await readList(who(req), listNameSchema.parse(req.params.list)) });
 });

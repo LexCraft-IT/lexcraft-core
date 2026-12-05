@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+import { addMember, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref, selfMember } from './support';
 
 noLostDates();
 
@@ -35,7 +35,7 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     const api = await lawyer();
     const res = await api.post('/rules', NEW_RULE);
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ code: 'MIA-REGOLA-12', origin: 'firm', validated: false, validatedAt: null, validatedBy: null, version: 1 });
+    expect(res.body).toMatchObject({ code: 'MIA-REGOLA-12', origin: 'firm', validated: false, validatedAt: null, validatedBy: null, validatedByText: null, version: 1 });
     expect((await api.post('/rules', NEW_RULE)).status).toBe(409);
     expect((await api.post('/rules', { ...NEW_RULE, code: 'minuscolo' })).status).toBe(400);
     expect((await api.post('/rules', { ...NEW_RULE, code: 'ALTRA', unit: 'weeks' })).status).toBe(400);
@@ -88,17 +88,20 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     const c3 = await computedEvent(api, idle.proceeding.code, h3.code, 'MIA-REGOLA-12');
     await api.del(`/events/${c3.code}?version=${c3.version}`);
 
-    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 9, validatedBy: 'Avv. Bianchi' })).status).toBe(409);
-    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1 })).status).toBe(400);
-    const res = await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedBy: 'Avv. Bianchi' });
+    const bianchi = await addMember(api, 'Avv. Bianchi');
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 9, validatedByMemberId: bianchi })).status).toBe(409);
+    // A name written as text is no longer a validator, nor is a member that is not there.
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedBy: 'Avv. Bianchi' })).status).toBe(400);
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedByMemberId: '00000000-0000-4000-8000-000000000000' })).status).toBe(400);
+    const res = await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedByMemberId: bianchi });
     expect(res.status).toBe(200);
     expect(res.body.practices).toBe(2);
-    expect(res.body.rule).toMatchObject({ validated: true, validatedBy: 'Avv. Bianchi', version: 2 });
+    expect(res.body.rule).toMatchObject({ validated: true, validatedBy: ref(bianchi, 'Avv. Bianchi'), validatedByText: null, version: 2 });
     expect(res.body.rule.validatedAt).toMatch(/^\d{4}-\d\d-\d\dT/);
     for (const code of [one.practice.code, two.practice.code]) {
       const diary = (await api.get(`/diary?practice=${code}`)).body.entries;
       expect(diary).toHaveLength(1);
-      expect(diary[0]).toMatchObject({ kind: 'rule_validation', author: 'Avv. Bianchi', text: 'Regola MIA-REGOLA-12 validata da Avv. Bianchi.' });
+      expect(diary[0]).toMatchObject({ kind: 'rule_validation', author: ref(bianchi, 'Avv. Bianchi'), authorText: null, text: 'Regola MIA-REGOLA-12 validata da Avv. Bianchi.' });
     }
     expect((await api.get(`/diary?practice=${idle.practice.code}`)).body.entries).toHaveLength(0);
     // The events' marks follow the validation.
@@ -107,7 +110,20 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
       expect(event.ruleValidated).toBe(true);
       expect(event.marks.map((mark) => mark.code)).not.toContain('rule-unvalidated');
     }
-    expect(await changesOf('rule', 'MIA-REGOLA-12')).toEqual(expect.arrayContaining([['validatedBy', null, 'Avv. Bianchi']]));
+    expect(await changesOf('rule', 'MIA-REGOLA-12')).toEqual(expect.arrayContaining([['validatedByMemberId', null, bianchi]]));
+  });
+
+  it('is validated by the session\'s member when none is named, and a catalogue rule the firm validates loses the catalogue\'s mark', async () => {
+    const api = await lawyer();
+    const self = await selfMember(api);
+    const catalogue = (await api.get('/rules/MEM-171TER-1')).body;
+    expect(catalogue).toMatchObject({ validated: true, validatedBy: null, validatedByText: 'LexCraft (G-633)' });
+    // Changed, it is no longer the catalogue's to answer for: nobody validated it.
+    const changed = await api.patch('/rules/MEM-171TER-1', { version: catalogue.version, quantity: 41 });
+    expect(changed.body).toMatchObject({ validated: false, validatedBy: null, validatedByText: null });
+    const validated = await api.post('/rules/MEM-171TER-1/validate', { version: changed.body.version });
+    expect(validated.status).toBe(200);
+    expect(validated.body.rule).toMatchObject({ validated: true, validatedBy: ref(self, 'avvocato'), validatedByText: null });
   });
 
   it('sends a validated rule back to unvalidated when a computing setting changes, and not for the rest', async () => {
@@ -122,7 +138,7 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     const changes: object[] = [{ quantity: 41 }, { holidayPolicy: 'extend' }, { saturdayIsHoliday: false }, { summerSuspension: false }, { direction: 'forward' }, { followsPostponement: false }];
     for (const change of changes) {
       const rule = (await api.get('/rules/MEM-171TER-1')).body;
-      if (!rule.validated) await api.post('/rules/MEM-171TER-1/validate', { version: rule.version, validatedBy: 'Bianchi' });
+      if (!rule.validated) await api.post('/rules/MEM-171TER-1/validate', { version: rule.version });
       const current = (await api.get('/rules/MEM-171TER-1')).body;
       expect(current.validated).toBe(true);
       const res = await api.patch('/rules/MEM-171TER-1', { version: current.version, ...change });
