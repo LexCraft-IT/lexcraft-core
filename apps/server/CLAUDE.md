@@ -249,8 +249,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   included (RFC 9207; a client of MCP 2026-07-28 rejects a response without it): the SDK's handler writes some
   redirects by itself, without it, so `oauth/issRedirect.ts` sits in front of that handler and adds it to whatever is
   redirected; the redirect to the consent page is not an authorization response and goes through `redirectToOwnPage`.
-  A redirect URI `oauth/redirectUri.ts` refuses is answered 400 by `beginAuthorization`, never thrown: the SDK's own
-  comparison ignores a fragment, and it turns a throw from the provider into a redirect to that URI. Registration makes every client public
+  A redirect URI `oauth/redirectUri.ts` refuses is never followed: `refuseUnregisteredRedirect` (`oauth/authorize.ts`)
+  applies the rule before the SDK's handler and answers 400. The SDK compares more loosely (the port free on a
+  loopback host over any scheme; a fragment and credentials not looked at) and, for a request of the wrong shape,
+  redirects by itself before `beginAuthorization` runs; that one checks again and answers, never throws (a throw from
+  the provider becomes a redirect too). The route's limit is the SDK's, taken out of its handler (`rateLimit: false`)
+  and put first, so that nothing reads the database before it. Registration makes every client public
   (no secret, whatever it asked) and accepts only loopback redirect URIs and
   the `OAUTH_ALLOWED_REDIRECT_URIS` allow-list, at most five; on a loopback
   address only the port may differ (`oauth/redirectUri.ts`). `/oauth/authorize`

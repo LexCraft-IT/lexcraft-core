@@ -1,6 +1,9 @@
+import express from 'express';
 import { describe, expect, it, vi } from 'vitest';
 import { request, app, prisma } from '../helpers';
 import { prisma as serverPrisma } from '../../src/lib/prisma';
+import { readOAuthConfig } from '../../src/oauth/config';
+import { createOAuthRouter } from '../../src/routes/oauth';
 import { authorizeQuery, ISSUER, LOOPBACK_REDIRECT, registeredClientId } from './oauthHelpers';
 
 const CONSENT = 'http://localhost:5173/connect';
@@ -129,5 +132,100 @@ describe('GET /oauth/authorize', () => {
       expect(response.headers.location).toBeUndefined();
     }
     expect(await prisma.oAuthAuthorizationRequest.count()).toBe(0);
+  });
+
+  // The SDK's handler checks the redirect URI by its own, looser comparison (the port free on any loopback host
+  // whatever the scheme, fragment and credentials not looked at) and, when the rest of the request is of the wrong
+  // shape, redirects there by itself, before this server's code is reached. This server's rule comes first.
+  it('never follows a redirect its own rule refuses, even when the rest of the request is wrong too', async () => {
+    const clientId = await registeredClientId();
+    for (const overrides of [
+      { redirect_uri: 'http://127.0.0.1:33418/callback#fragment', response_type: 'token' },
+      { redirect_uri: 'http://127.0.0.1:40000/callback#fragment', code_challenge: undefined },
+      { redirect_uri: 'http://127.0.0.1:33418/callback#fragment', code_challenge_method: 'plain' },
+      { redirect_uri: 'http://user:secret@127.0.0.1:33418/callback', code_challenge_method: 'plain' },
+      { redirect_uri: 'http://user:secret@127.0.0.1:33418/callback' },
+    ]) {
+      const response = await request(app).get('/oauth/authorize').query(authorizeQuery(clientId, overrides));
+      expect(response.status).toBe(400);
+      expect(response.headers.location).toBeUndefined();
+      expect(response.body.error).toBe('invalid_request');
+      expect(response.headers['cache-control']).toBe('no-store');
+    }
+    expect(await prisma.oAuthAuthorizationRequest.count()).toBe(0);
+  });
+
+  it('never frees the port of an allow-listed HTTPS callback, on a loopback host either', async () => {
+    // The SDK frees the port on a loopback host over any scheme; this server only over plain HTTP.
+    const local = express();
+    local.use(createOAuthRouter({ ...readOAuthConfig(process.env), allowedRedirectUris: ['https://localhost:8443/callback'] }));
+    const server = local.listen(0, '127.0.0.1');
+    try {
+      const registered = await request(server)
+        .post('/oauth/register')
+        .send({ client_name: 'Local HTTPS', redirect_uris: ['https://localhost:8443/callback'] });
+      expect(registered.status).toBe(201);
+      const clientId = registered.body.client_id as string;
+      for (const overrides of [{ code_challenge_method: 'plain' }, {}]) {
+        const response = await request(server)
+          .get('/oauth/authorize')
+          .query(authorizeQuery(clientId, { redirect_uri: 'https://localhost:9999/callback', ...overrides }));
+        expect(response.status).toBe(400);
+        expect(response.headers.location).toBeUndefined();
+      }
+      const exact = await request(server).get('/oauth/authorize').query(authorizeQuery(clientId, { redirect_uri: 'https://localhost:8443/callback' }));
+      expect(exact.status).toBe(302);
+      expect(exact.headers.location).toContain('/connect?request=');
+    } finally {
+      server.close();
+    }
+  });
+
+  describe('as a POST (the request in the body)', () => {
+    const post = (form: Record<string, string>) => request(app).post('/oauth/authorize').type('form').send(form);
+
+    it('reaches the consent page, without iss', async () => {
+      const clientId = await registeredClientId();
+      const response = await post(authorizeQuery(clientId));
+      expect(response.status).toBe(302);
+      const location = new URL(response.headers.location);
+      expect(location.searchParams.get('request')).toBeTruthy();
+      expect(location.searchParams.get('iss')).toBeNull();
+    });
+
+    it('carries iss on an error redirect the SDK writes', async () => {
+      const clientId = await registeredClientId();
+      const response = await post(authorizeQuery(clientId, { code_challenge_method: 'plain' }));
+      expect(response.status).toBe(302);
+      const location = new URL(response.headers.location);
+      expect(`${location.origin}${location.pathname}`).toBe(LOOPBACK_REDIRECT);
+      expect(location.searchParams.get('error')).toBe('invalid_request');
+      expect(location.searchParams.getAll('iss')).toEqual([ISSUER]);
+    });
+
+    it('never follows a redirect the rule refuses', async () => {
+      const clientId = await registeredClientId();
+      for (const overrides of [
+        { redirect_uri: 'http://127.0.0.1:33418/callback#fragment', response_type: 'token' },
+        { redirect_uri: 'https://evil.test/callback' },
+      ]) {
+        const response = await post(authorizeQuery(clientId, overrides));
+        expect(response.status).toBe(400);
+        expect(response.headers.location).toBeUndefined();
+      }
+    });
+  });
+
+  it('still limits the requests of one address', async () => {
+    const limited = express();
+    limited.use(createOAuthRouter({ ...readOAuthConfig(process.env), requestsPer15Minutes: 2 }));
+    const server = limited.listen(0, '127.0.0.1');
+    try {
+      const statuses: number[] = [];
+      for (let i = 0; i < 3; i++) statuses.push((await request(server).get('/oauth/authorize').query(authorizeQuery('no-such-client'))).status);
+      expect(statuses).toEqual([400, 400, 429]);
+    } finally {
+      server.close();
+    }
   });
 });

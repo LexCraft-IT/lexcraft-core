@@ -29,6 +29,13 @@ describe('matchesRedirectUri', () => {
   it('refuses what is not a URL', () => {
     expect(matchesRedirectUri(['http://127.0.0.1/callback'], 'not a url')).toBe(false);
   });
+
+  it('refuses a fragment or credentials, on a loopback address too', () => {
+    const registered = ['http://127.0.0.1:1234/callback'];
+    expect(matchesRedirectUri(registered, 'http://127.0.0.1:1234/callback#x')).toBe(false);
+    expect(matchesRedirectUri(registered, 'http://user@127.0.0.1:1234/callback')).toBe(false);
+    expect(matchesRedirectUri(registered, 'http://user:secret@127.0.0.1:55555/callback')).toBe(false);
+  });
 });
 
 describe('isRegistrableRedirectUri', () => {
