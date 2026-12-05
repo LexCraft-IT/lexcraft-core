@@ -47,6 +47,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import { AccessHolder, onlineFromEnv } from './access';
@@ -108,19 +109,26 @@ function readStdin(access: AccessHolder): Promise<string> {
   });
 }
 
-/** A fixed port, so the page's origin (and its local storage) stays the same across launches; a few fallbacks. */
+/**
+ * A fixed port, so the page's origin (and its local storage) stays the same across launches; a few fallbacks, then a
+ * port the system assigns. On Windows, Hyper-V and WinNAT reserve whole ranges of ports, which answer EACCES: the next
+ * few ports may sit in the same range, and an app that does not start is worse than one whose page starts afresh.
+ */
 function listen(server: http.Server, first: number): Promise<number> {
   return new Promise((resolve, reject) => {
     const attempt = (port: number, left: number) => {
       const onError = (error: NodeJS.ErrnoException) => {
         server.off('listening', onListening);
-        // Taken, or reserved (on Windows a port Hyper-V or WinNAT keeps answers EACCES): the next one.
-        if ((error.code === 'EADDRINUSE' || error.code === 'EACCES') && left > 1) attempt(port + 1, left - 1);
-        else reject(error);
+        const unavailable = error.code === 'EADDRINUSE' || error.code === 'EACCES';
+        if (unavailable && left > 1) attempt(port + 1, left - 1);
+        else if (unavailable && port !== 0) {
+          process.stderr.write(`[lexcraft] ports ${first}-${port} unavailable (${error.code}): a port the system assigns, this time\n`);
+          attempt(0, 1);
+        } else reject(error);
       };
       const onListening = () => {
         server.off('error', onError);
-        resolve(port);
+        resolve((server.address() as AddressInfo).port);
       };
       server.once('error', onError);
       server.once('listening', onListening);
