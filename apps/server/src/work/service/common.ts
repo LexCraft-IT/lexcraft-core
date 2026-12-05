@@ -1,8 +1,10 @@
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
+import { currentWriter, writingAs, type Writer } from '../author';
 import { workDb } from '../db';
 import { ensureWorkReady } from '../registers';
+import { ensureSelfMember } from '../self';
 
 export type WorkTx = Prisma.TransactionClient;
 
@@ -12,9 +14,19 @@ export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
 /**
  * Runs `fn` in one transaction, on the profile's main register (the catalogue and the register made at first use).
  * Everything a request writes, its change log and the dates it recomputes included, happens inside it.
+ *
+ * The session's member is who writes: every change logged inside is the self member's (spec 2026-12-03 §3.3). `fn`
+ * gets its id too, null on a file the members step has not been through.
  */
-export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string) => Promise<T>): Promise<T> {
-  return workDb.$transaction(async (tx) => fn(tx, (await ensureWorkReady(tx, userId)).id), TX_OPTIONS);
+export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>): Promise<T> {
+  const writer: Writer = { memberId: null, source: 'app' };
+  return writingAs(writer, () =>
+    workDb.$transaction(async (tx) => {
+      const register = await ensureWorkReady(tx, userId);
+      writer.memberId = await ensureSelfMember(tx, userId);
+      return fn(tx, register.id, writer.memberId);
+    }, TX_OPTIONS),
+  );
 }
 
 export const STALE_COPY = 'La scheda è stata modificata altrove: ricaricarla e riprovare.';
@@ -45,8 +57,10 @@ export function changedFields(row: Row, patch: Row): Row {
 }
 
 /**
- * One WorkChange row per field written (spec §2.6), source `app`. `before` is null for a row just created: every field
- * it was given is logged (so its code stays in the log for good, see `codes.ts`). Fields that did not change are not.
+ * One WorkChange row per field written (spec §2.6), by who is writing (`author.ts`: inside `inWork`, the session's
+ * member, source `app`). `before` is null for a row just created: every field it was given is logged (so its code
+ * stays in the log for good, see `codes.ts`). Fields that did not change are not. A row without a code (a member, a
+ * group, the organisation) logs an empty `code`, never its id or its name.
  */
 export async function logChanges(
   tx: WorkTx,
@@ -57,18 +71,20 @@ export async function logChanges(
   after: Row,
   at: Date = new Date(),
 ): Promise<void> {
+  const writer = currentWriter();
   const data = Object.entries(after)
     .filter(([field, value]) => (before === null ? value !== null && value !== undefined : changed(before[field], value)))
     .map(([field, value]) => ({
       registerId,
       at,
       author: null,
+      authorMemberId: writer.memberId,
       entity,
       code,
       field,
       before: before === null ? null : loggedValue(before[field]),
       after: loggedValue(value),
-      source: 'app',
+      source: writer.source,
     }));
   if (data.length > 0) await tx.workChange.createMany({ data });
 }

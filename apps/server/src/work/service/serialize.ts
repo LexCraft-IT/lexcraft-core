@@ -2,10 +2,15 @@ import type { WorkDiaryEntry, WorkEvent, WorkHoliday, WorkListItem, WorkPractice
 import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
 import { MARK_TEXT, readComputedBy } from './computation';
 import { plannedAfterDue, type LinkedTask } from './linkedTasks';
+import type { Visibility } from '../contract';
+import { groupRef, memberRef, type People } from './people';
 
 /**
  * The answers of the routes: a row as the page reads it. Ids of other rows are replaced by their codes (the identity a
  * workbook and a lawyer use), the register is left out, dates of rows travel as ISO instants and civil days as written.
+ * A member is answered as a `MemberRef` (`people.ts`): who answers for a practice or an event, who wrote a diary entry,
+ * who validated a rule. These answers carry names for the app's own pages: the mirror never reuses them (spec
+ * 2026-12-03 §5).
  */
 
 const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
@@ -14,7 +19,7 @@ export function serializeRegister(row: WorkRegister) {
   return { id: row.id, name: row.name, kind: row.kind, state: row.state, parentId: row.parentId, forkedAt: iso(row.forkedAt), version: row.version, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) };
 }
 
-export function serializePractice(row: WorkPractice) {
+export function serializePractice(row: WorkPractice, people: People) {
   return {
     code: row.code,
     dossierId: row.dossierId,
@@ -22,8 +27,11 @@ export function serializePractice(row: WorkPractice) {
     counterparty: row.counterparty,
     counterpartyLawyer: row.counterpartyLawyer,
     counterpartyLawyerPec: row.counterpartyLawyerPec,
-    responsible: row.responsible,
-    collaborator: row.collaborator,
+    responsible: memberRef(people, row.responsibleMemberId),
+    collaborator: memberRef(people, row.collaboratorMemberId),
+    // Stored and served, not enforced (G-667): on this computer everyone sees everything.
+    visibility: row.visibility as Visibility,
+    group: groupRef(people, row.groupId),
     status: row.status,
     outcome: row.outcome,
     quoteStatus: row.quoteStatus,
@@ -69,7 +77,8 @@ export function serializeProceeding(row: WorkProceeding, practiceCode: string) {
 /** What an event needs from the rows around it. */
 export type EventContext = {
   proceedingCode: string;
-  practice: Pick<WorkPractice, 'code' | 'status'>;
+  practice: Pick<WorkPractice, 'code' | 'status' | 'responsibleMemberId'>;
+  people: People;
   originCode: string | null;
   /** The rule that computed it, to say whether it is validated. */
   rule: Pick<WorkRule, 'validatedAt'> | null;
@@ -101,7 +110,9 @@ export function serializeEvent(row: WorkEvent, context: EventContext) {
     marks: marks.map((code) => ({ code, text: MARK_TEXT[code] ?? code })),
     mode: row.mode,
     peremptory: row.peremptory,
-    responsible: row.responsible,
+    // Its own, and who answers for it: its own or, when it has none, the practice's.
+    responsible: memberRef(context.people, row.responsibleMemberId),
+    answeringMember: memberRef(context.people, row.responsibleMemberId ?? context.practice.responsibleMemberId),
     noticeDays: row.noticeDays,
     toVerify: row.toVerify,
     notes: row.notes,
@@ -129,7 +140,7 @@ export function serializeEvent(row: WorkEvent, context: EventContext) {
   };
 }
 
-export function serializeRule(row: WorkRule) {
+export function serializeRule(row: WorkRule, people: People) {
   return {
     code: row.code,
     description: row.description,
@@ -143,7 +154,9 @@ export function serializeRule(row: WorkRule) {
     followsPostponement: row.followsPostponement,
     validated: row.validatedAt !== null,
     validatedAt: iso(row.validatedAt),
-    validatedBy: row.validatedBy,
+    // The member who validated it; the text is the catalogue's own mark («LexCraft (G-633)»), which is not a member.
+    validatedBy: memberRef(people, row.validatedByMemberId),
+    validatedByText: row.validatedBy,
     notes: row.notes,
     origin: row.origin,
     version: row.version,
@@ -156,11 +169,13 @@ export const serializeHoliday = (row: WorkHoliday) => ({ id: row.id, date: row.d
 
 export const serializeListItem = (row: WorkListItem) => ({ id: row.id, list: row.list, value: row.value, position: row.position, extra: row.extra, version: row.version });
 
-export const serializeDiaryEntry = (row: WorkDiaryEntry, practiceCode: string) => ({
+export const serializeDiaryEntry = (row: WorkDiaryEntry, practiceCode: string, people: People) => ({
   id: row.id,
   practice: practiceCode,
   date: row.date,
-  author: row.author,
+  // A member, for what the app writes; the text, for an author that came as a written name (the workbook, an import).
+  author: memberRef(people, row.authorMemberId),
+  authorText: row.author,
   text: row.text,
   kind: row.kind,
   version: row.version,

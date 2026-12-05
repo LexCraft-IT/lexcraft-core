@@ -10,9 +10,12 @@ import { lawyer, prisma } from './support';
 
 type Tx = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
-/** A profile with its main register and the catalogue's rules, as any first request leaves it. */
+/**
+ * A profile with its main register and the catalogue's rules, as a first request left it before any step: its lawyer
+ * does not pass the gate, the test runs the steps itself.
+ */
 export async function ground(username = 'avvocato') {
-  const api = await lawyer(username);
+  const api = await lawyer(username, { gate: false });
   expect((await api.get('/status')).status).toBe(200);
   const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
   return { api, userId: api.user.id, registerId: register.id };

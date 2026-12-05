@@ -2,6 +2,7 @@ import type { WorkEvent, WorkPractice, WorkProceeding } from '../../generated/pr
 import { AppError } from '../../middleware/errorHandler';
 import type { WorkTx } from './common';
 import { openTasksByEvent } from './linkedTasks';
+import { loadPeople, type People } from './people';
 import { serializeEvent } from './serialize';
 
 /** An event with the rows its answer names: its proceeding and practice, and its origin's code. */
@@ -9,11 +10,15 @@ export type LoadedEvent = WorkEvent & { proceeding: WorkProceeding & { practice:
 
 export const EVENT_INCLUDE = { proceeding: { include: { practice: true } }, originEvent: { select: { code: true } } } as const;
 
-/** The events as the page reads them: each with its alarm, its marks and whether its rule is validated. */
-export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today: string) {
+/**
+ * The events as the page reads them: each with its alarm, its marks, whether its rule is validated, who answers for it
+ * and its open tasks. `people` is the firm's members and groups, when the caller has read them already.
+ */
+export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today: string, known?: People) {
   const codes = [...new Set(rows.map((row) => row.ruleCode).filter((code): code is string => code !== null))];
   const rules = new Map((codes.length ? await tx.workRule.findMany({ where: { code: { in: codes } }, select: { code: true, validatedAt: true } }) : []).map((rule) => [rule.code, rule]));
-  const tasks = await openTasksByEvent(tx, rows.map((row) => row.id));
+  const people = known ?? (await loadPeople(tx));
+  const tasks = await openTasksByEvent(tx, rows.map((row) => row.id), people);
   return rows.map((row) =>
     serializeEvent(row, {
       proceedingCode: row.proceeding.code,
@@ -21,6 +26,7 @@ export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today
       originCode: row.originEvent?.code ?? null,
       rule: row.ruleCode === null ? null : (rules.get(row.ruleCode) ?? null),
       today,
+      people,
       openTasks: tasks.get(row.id) ?? [],
     }),
   );

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, lawyer, onLocalFile, noLostDates } from './support';
+import { changesOf, lawyer, noLostDates, onLocalFile, prisma } from './support';
 
 noLostDates();
 
@@ -41,9 +41,9 @@ describe.skipIf(!onLocalFile)('lists (spec §2.5)', () => {
     const types = await api.put('/lists/proceeding_types', { items: [{ value: 'Giudizio ordinario', extra: { area: 'judicial' } }, { value: 'Mediazione', extra: { area: 'out_of_court' } }, { value: 'Pignoramento' }] });
     expect(types.status).toBe(200);
     expect(types.body.items.map((i: { value: string; extra: object }) => [i.value, i.extra])).toEqual([['Giudizio ordinario', { area: 'judicial' }], ['Mediazione', { area: 'out_of_court' }], ['Pignoramento', {}]]);
-    await api.put('/lists/persons', { items: [{ value: 'Avv. Bianchi' }, { value: 'Dott. Verdi' }] });
-    expect((await api.get('/lists/persons')).body.items.map((i: { value: string }) => i.value)).toEqual(['Avv. Bianchi', 'Dott. Verdi']);
-    expect((await api.get('/lists/courts')).body.items).toEqual([]);
+    await api.put('/lists/courts', { items: [{ value: 'Tribunale di Roma' }, { value: 'Tribunale di Milano' }] });
+    expect((await api.get('/lists/courts')).body.items.map((i: { value: string }) => i.value)).toEqual(['Tribunale di Roma', 'Tribunale di Milano']);
+    expect((await api.get('/lists/rites')).body.items).toEqual([]);
     // Reordering and renaming under the versions.
     const [a, b, c] = types.body.items;
     const next = await api.put('/lists/proceeding_types', { items: [{ ...c, extra: undefined }, { ...a }, { ...b, value: 'Mediazione civile' }] });
@@ -56,8 +56,8 @@ describe.skipIf(!onLocalFile)('lists (spec §2.5)', () => {
   it('refuses an unknown list, a value twice, an area outside the types, a bad area, and an old version', async () => {
     const api = await lawyer();
     expect((await api.get('/lists/colours')).status).toBe(400);
-    expect((await api.put('/lists/persons', { items: [{ value: 'A' }, { value: 'A' }] })).status).toBe(400);
-    expect((await api.put('/lists/persons', { items: [{ value: 'A', extra: { area: 'judicial' } }] })).status).toBe(400);
+    expect((await api.put('/lists/courts', { items: [{ value: 'A' }, { value: 'A' }] })).status).toBe(400);
+    expect((await api.put('/lists/courts', { items: [{ value: 'A', extra: { area: 'judicial' } }] })).status).toBe(400);
     expect((await api.put('/lists/proceeding_types', { items: [{ value: 'A', extra: { area: 'nowhere' } }] })).status).toBe(400);
     expect((await api.put('/lists/proceeding_types', { items: [{ value: ' ' }] })).status).toBe(400);
     const first = await api.put('/lists/rites', { items: [{ value: 'Ordinario' }] });
@@ -65,3 +65,15 @@ describe.skipIf(!onLocalFile)('lists (spec §2.5)', () => {
     expect((await api.get('/lists/rites')).body.items[0].value).toBe('Ordinario');
   });
 });
+
+describe.skipIf(!onLocalFile)('the «persons» list is gone: the members are the list (spec 2026-12-03 §1)', () => {
+  it('answers 404 to a read and to a write of it, and writes nothing', async () => {
+    const api = await lawyer();
+    expect((await api.get('/lists/persons')).status).toBe(404);
+    expect((await api.put('/lists/persons', { items: [{ value: 'Elena Marchetti' }] })).status).toBe(404);
+    expect(await prisma.workListItem.count({ where: { list: 'persons', deletedAt: null } })).toBe(0);
+    // The firm's people are read where they are now.
+    expect((await api.get('/members')).body.members.map((member: { name: string }) => member.name)).toEqual(['avvocato']);
+  });
+});
+

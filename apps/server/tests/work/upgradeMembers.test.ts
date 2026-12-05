@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LOCAL_PROFILE } from '../../src/local/profile';
 import { CATALOGUE } from '../../src/work/terms/catalogue';
-import { LOCAL_ACCOUNT_NAME } from '../../src/work/upgrade/membersFromNames';
+import { LOCAL_ACCOUNT_NAME } from '../../src/work/names';
 import { onLocalFile, prisma } from './support';
 import { census, diaryRow, eventRow, expectNoNameInLogKeys, ground, imported, person, practiceRow, proceedingRow, ruleRow, upgrade } from './upgradeSupport';
 

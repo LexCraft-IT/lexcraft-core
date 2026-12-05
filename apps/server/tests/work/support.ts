@@ -9,24 +9,56 @@ import { setWorkClock } from '../../src/work/clock';
  */
 export const onLocalFile = isLocalRun();
 
+/**
+ * The one-time step every test of Work starts behind (spec 2026-12-03 §4): the firm's members. In the app the page's
+ * first request passes the gate (`src/work/upgrade/startup.ts`) before it reaches Work; here there is no local server
+ * in front of `app`, so a lawyer's first request passes it itself. Named by hand until the step is switched on.
+ */
+export const MEMBERS_STEP = ['members_from_names'] as const;
+
 export { app, prisma, request, createTestUser, authHeader, type TestUser };
 
-/** A signed-in lawyer and the verbs of `/api/work`, each answering supertest's response. */
-export async function lawyer(name = 'avvocato') {
+/**
+ * A signed-in lawyer and the verbs of `/api/work`, each answering supertest's response. The first request passes the
+ * gate of the members step, as the page's first request does in the app; `gate: false` leaves the file as it is.
+ */
+export async function lawyer(name = 'avvocato', { gate = true }: { gate?: boolean } = {}) {
   const user = await createTestUser(name);
   const headers = authHeader(user);
   const at = (path: string) => `/api/work${path}`;
+  const opened = gate && onLocalFile ? (await import('../../src/work/upgrade/startup')).upgradeGate(user.id, MEMBERS_STEP, () => undefined) : null;
+  const through = async <T>(send: () => PromiseLike<T>): Promise<T> => {
+    await opened?.pass();
+    return send();
+  };
   return {
     user,
-    get: (path: string) => request(app).get(at(path)).set(headers),
-    post: (path: string, body: unknown = {}) => request(app).post(at(path)).set(headers).send(body as object),
-    patch: (path: string, body: unknown) => request(app).patch(at(path)).set(headers).send(body as object),
-    put: (path: string, body: unknown) => request(app).put(at(path)).set(headers).send(body as object),
-    del: (path: string) => request(app).delete(at(path)).set(headers),
+    get: (path: string) => through(() => request(app).get(at(path)).set(headers)),
+    post: (path: string, body: unknown = {}) => through(() => request(app).post(at(path)).set(headers).send(body as object)),
+    patch: (path: string, body: unknown) => through(() => request(app).patch(at(path)).set(headers).send(body as object)),
+    put: (path: string, body: unknown) => through(() => request(app).put(at(path)).set(headers).send(body as object)),
+    del: (path: string) => through(() => request(app).delete(at(path)).set(headers)),
   };
 }
 
 export type Lawyer = Awaited<ReturnType<typeof lawyer>>;
+
+/** A member of the firm, added through the route: its id. Invented names only. */
+export async function addMember(api: Lawyer, name: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const res = await api.post('/members', { name, role: 'collaborator', ...extra });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+/** The session's member: the one that holds the lawyer's account. */
+export async function selfMember(api: Lawyer): Promise<string> {
+  const res = await api.get('/org');
+  expect(res.status).toBe(200);
+  return res.body.self as string;
+}
+
+/** A member as an answer carries it. */
+export const ref = (id: string, name: string, state = 'active') => ({ id, name, shortName: null, state });
 
 /** A practice, one proceeding and the rows a test then adds to. Each call answers the created row, which a test may rely on. */
 export async function made(api: Lawyer, practice: Record<string, unknown> = {}, proceeding: Record<string, unknown> = {}) {

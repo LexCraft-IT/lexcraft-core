@@ -81,13 +81,17 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     expect(await census()).toMatchObject({ members: 3, subjects: 3, parties: 3, upgrades: 2 });
   });
 
-  it('is once per file, whoever asks: another profile of the same file does not run it again', async () => {
+  it('is once per file, whoever asks: another profile of the same file does not run it again, and gets its own member', async () => {
     const at = await firm();
     await upgrade(at, UPGRADES);
     const after = await census();
+    // Its first request to Work gives the other account its self member (`src/work/self.ts`): nothing else is made.
     const other = await ground('altro-avvocato');
     expect((await upgrade(other, UPGRADES)).ran).toEqual([]);
-    expect(await census()).toEqual(after);
+    expect(await census()).toEqual({ ...after, members: after.members + 1 });
+    expect(await prisma.workMember.findUniqueOrThrow({ where: { userId: other.userId }, select: { name: true, role: true, state: true, claimPending: true } }))
+      .toEqual({ name: 'altro-avvocato', role: 'owner', state: 'active', claimPending: false });
+    expect(await prisma.workOrganisation.count()).toBe(1);
   });
 
   it('takes a large firm\'s file: more practices, parties and log rows than one statement takes values', async () => {
@@ -205,15 +209,15 @@ describe('the steps are not switched on yet', () => {
     expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
   });
 
-  it.skipIf(!onLocalFile)('the routes still write the names as text, and no request makes a member, a subject or a record of a step', async () => {
+  it.skipIf(!onLocalFile)('with no step run, no request makes a member, a subject or a record of a step; the client and the judge are still text', async () => {
     const at = await ground();
-    const { practice, proceeding } = await made(at.api, { client: 'Mario Rossi', responsible: 'Elena Marchetti' }, { judge: 'Dott.ssa Anna Neri' });
-    expect((await at.api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-01-12', responsible: 'Paolo Conti' })).status).toBe(201);
-    expect((await at.api.put('/lists/persons', { items: [{ value: 'Elena Marchetti' }] })).status).toBe(200);
+    // The client and the judge are written as text until the subjects' pull request (PR 4): its step reads them.
+    const { practice, proceeding } = await made(at.api, { client: 'Mario Rossi' }, { judge: 'Dott.ssa Anna Neri' });
+    expect((await at.api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-01-12' })).status).toBe(201);
     for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week?from=2027-01-11', '/alerts', '/rules']) await at.api.get(route);
-    expect(await census()).toEqual({ organisations: 0, members: 0, subjects: 0, aliases: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 1 });
-    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: 'Elena Marchetti', responsibleMemberId: null, visibility: 'firm', groupId: null, mirrorId: null });
-    expect(await prisma.workEvent.findFirstOrThrow()).toMatchObject({ responsible: 'Paolo Conti', responsibleMemberId: null });
+    expect(await census()).toEqual({ organisations: 0, members: 0, subjects: 0, aliases: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 0 });
+    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: null, responsibleMemberId: null, visibility: 'firm', groupId: null, mirrorId: null });
+    expect(await prisma.workProceeding.findFirstOrThrow()).toMatchObject({ judge: 'Dott.ssa Anna Neri' });
     expect(await prisma.task.count({ where: { workAssigneeMemberId: { not: null } } })).toBe(0);
   });
 });

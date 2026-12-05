@@ -2,14 +2,21 @@ import { z } from 'zod';
 import { addDays } from '../lingo/studyDay';
 import * as v from './validation';
 import { inWork, todayRome, type WorkTx } from './service/common';
+import { AppError } from '../middleware/errorHandler';
 import { areasByType } from './service/lists';
-import { EVENT_INCLUDE, livePractice, viewEvents } from './service/read';
+import { loadPeople, memberRef } from './service/people';
+import { EVENT_INCLUDE, livePractice, viewEvents, type LoadedEvent } from './service/read';
 import { serializePractice, serializeProceeding } from './service/serialize';
 
 /**
- * The views (spec §7.2): week, month, acts, alarms, a practice's card, by person, by area. Computed from the live rows
+ * The views (spec §7.2): week, month, acts, alarms, a practice's card, by member, by area. Computed from the live rows
  * of the main register on every call and never stored. «Open» is `isOpenEvent`: not in a closing state, not in a
  * closed practice. `today` is Rome's day unless a request names one (a test, or a page that wants to look at another day).
+ *
+ * «Tutto lo studio / I miei» (spec 2026-12-03 §3.5): week, month, acts and alarms take `scope=firm|mine`. An event is
+ * a member's when the member answers for it: the event's own responsible or, when it has none, the practice's. The
+ * same rule as the view by member, so «I miei» is that view of oneself. A way of looking, not a permission: `firm`
+ * shows everything, to everyone (G-667).
  */
 
 /** A hearing is on the week's list from this many days away; any other event from `OTHER_DAYS`. */
@@ -19,13 +26,15 @@ export const OTHER_DAYS = 30;
 export const MONTH_DAYS = 42;
 
 const today = v.day.optional();
+const scope = v.closed(v.SCOPES, 'Ambito non previsto.').default('firm');
 export const dayQuerySchema = z.object({ today });
+export const scopedDayQuerySchema = z.object({ today, scope });
 export const monthQuerySchema = z.object({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, { message: 'Un mese si scrive AAAA-MM.' }).refine((value) => v.isDay(`${value}-01`), { message: 'Mese non valido.' }).optional(),
   area: v.closed(v.AREAS, 'Area non prevista.').optional(),
   today,
+  scope,
 });
-export const personParamSchema = v.name;
 export const areaParamSchema = v.closed(v.AREAS, 'Area non prevista.');
 
 type View = Awaited<ReturnType<typeof viewEvents>>[number];
@@ -41,6 +50,11 @@ async function loadAll(tx: WorkTx, registerId: string, day: string) {
   return rows.map((row, index) => ({ row, view: views[index] }));
 }
 
+/** Whether the member answers for an event: its own responsible or, when it has none, the practice's. */
+const isOf = (row: LoadedEvent, memberId: string | null): boolean => memberId !== null && (row.responsibleMemberId ?? row.proceeding.practice.responsibleMemberId) === memberId;
+/** The filter of a scope: everything for the firm, the session's member's for «I miei» (nothing, on a file without members). */
+const inScope = (wanted: (typeof v.SCOPES)[number], selfMemberId: string | null) => ({ row }: { row: LoadedEvent }): boolean => wanted === 'firm' || isOf(row, selfMemberId);
+
 const byDate = (a: View, b: View): number => {
   if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
   if (a.effectiveDate === null) return 1;
@@ -49,10 +63,11 @@ const byDate = (a: View, b: View): number => {
 };
 
 /** The week: open events with an alarm, hearings within 14 days, the others within 30. Only open events: the firm's workbook limits its week to them too. */
-export function weekView(userId: string, query: z.infer<typeof dayQuerySchema>) {
-  return inWork(userId, async (tx, registerId) => {
+export function weekView(userId: string, query: z.infer<typeof scopedDayQuerySchema>) {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const day = query.today ?? todayRome();
     const events = (await loadAll(tx, registerId, day))
+      .filter(inScope(query.scope, selfMemberId))
       .filter(({ view }) => view.open)
       .filter(({ view }) => {
         if (view.alarm) return true;
@@ -61,18 +76,19 @@ export function weekView(userId: string, query: z.infer<typeof dayQuerySchema>) 
       })
       .map(({ view }) => view)
       .sort(byDate);
-    return { today: day, hearingDays: HEARING_DAYS, otherDays: OTHER_DAYS, events };
+    return { today: day, scope: query.scope, hearingDays: HEARING_DAYS, otherDays: OTHER_DAYS, events };
   });
 }
 
 /** The month: 42 days from the first of the month, every live event by its effective day, optionally of one area. */
 export function monthView(userId: string, query: z.infer<typeof monthQuerySchema>) {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const day = query.today ?? todayRome();
     const first = `${query.month ?? day.slice(0, 7)}-01`;
     const last = addDays(first, MONTH_DAYS - 1);
     const areas = query.area ? await areasByType(tx) : null;
     const events = (await loadAll(tx, registerId, day))
+      .filter(inScope(query.scope, selfMemberId))
       .filter(({ view }) => view.effectiveDate !== null && view.effectiveDate >= first && view.effectiveDate <= last)
       .filter(({ row }) => !areas || (row.proceeding.type !== null && areas.get(row.proceeding.type) === query.area))
       .map(({ view }) => view)
@@ -81,16 +97,16 @@ export function monthView(userId: string, query: z.infer<typeof monthQuerySchema
       const date = addDays(first, index);
       return { date, events: events.filter((event) => event.effectiveDate === date) };
     });
-    return { today: day, first, last, area: query.area ?? null, days };
+    return { today: day, scope: query.scope, first, last, area: query.area ?? null, days };
   });
 }
 
 /** The acts: the open deadlines, in date order (what is to be drafted or filed). */
-export function actsView(userId: string, query: z.infer<typeof dayQuerySchema>) {
-  return inWork(userId, async (tx, registerId) => {
+export function actsView(userId: string, query: z.infer<typeof scopedDayQuerySchema>) {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const day = query.today ?? todayRome();
-    const events = (await loadAll(tx, registerId, day)).filter(({ view }) => view.open && view.type === 'deadline').map(({ view }) => view).sort(byDate);
-    return { today: day, events };
+    const events = (await loadAll(tx, registerId, day)).filter(inScope(query.scope, selfMemberId)).filter(({ view }) => view.open && view.type === 'deadline').map(({ view }) => view).sort(byDate);
+    return { today: day, scope: query.scope, events };
   });
 }
 
@@ -99,10 +115,11 @@ export async function alarmEvents(tx: WorkTx, registerId: string, day: string): 
   return (await loadAll(tx, registerId, day)).filter(({ view }) => view.alarm !== null).map(({ view }) => view).sort(byDate);
 }
 
-export function alarmsView(userId: string, query: z.infer<typeof dayQuerySchema>) {
-  return inWork(userId, async (tx, registerId) => {
+export function alarmsView(userId: string, query: z.infer<typeof scopedDayQuerySchema>) {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const day = query.today ?? todayRome();
-    return { today: day, events: await alarmEvents(tx, registerId, day) };
+    const events = (await loadAll(tx, registerId, day)).filter(inScope(query.scope, selfMemberId)).filter(({ view }) => view.alarm !== null).map(({ view }) => view).sort(byDate);
+    return { today: day, scope: query.scope, events };
   });
 }
 
@@ -113,30 +130,36 @@ export function practiceCard(userId: string, code: string, query: z.infer<typeof
     const practice = await livePractice(tx, registerId, code);
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: practice.id, deletedAt: null }, orderBy: { code: 'asc' } });
     const rows = await tx.workEvent.findMany({ where: { registerId, deletedAt: null, proceeding: { practiceId: practice.id, deletedAt: null } }, include: EVENT_INCLUDE, orderBy: { code: 'asc' } });
-    const events = (await viewEvents(tx, rows, day)).sort(byDate);
+    const people = await loadPeople(tx);
+    const events = (await viewEvents(tx, rows, day, people)).sort(byDate);
     const diary = await tx.workDiaryEntry.findMany({ where: { practiceId: practice.id, deletedAt: null }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 20 });
     const next = events.find((event) => event.open && event.effectiveDate !== null && (event.daysLeft as number) >= 0) ?? null;
     return {
       today: day,
-      practice: serializePractice(practice),
+      practice: serializePractice(practice, people),
       proceedings: proceedings.map((proceeding) => serializeProceeding(proceeding, practice.code)),
       events,
       nextEvent: next && { code: next.code, title: next.title, effectiveDate: next.effectiveDate, daysLeft: next.daysLeft },
       alarm: practice.status === 'closed' ? null : (events.find((event) => event.alarm)?.alarm ?? null),
-      diary: diary.map((entry) => ({ id: entry.id, date: entry.date, author: entry.author, text: entry.text, kind: entry.kind })),
+      diary: diary.map((entry) => ({ id: entry.id, date: entry.date, author: memberRef(people, entry.authorMemberId), authorText: entry.author, text: entry.text, kind: entry.kind })),
     };
   });
 }
 
-/** The open events a person answers for: the event's own responsible, or, when it has none, the practice's. */
-export function personView(userId: string, person: string, query: z.infer<typeof dayQuerySchema>) {
+/**
+ * The open events a member answers for: the event's own responsible, or, when it has none, the practice's. A member
+ * who left is still a member here (his open events are what the firm must hand over); one in the trash is nobody (404).
+ */
+export function memberView(userId: string, memberId: string, query: z.infer<typeof dayQuerySchema>) {
   return inWork(userId, async (tx, registerId) => {
     const day = query.today ?? todayRome();
+    const member = memberRef(await loadPeople(tx), (await tx.workMember.findFirst({ where: { id: memberId, deletedAt: null }, select: { id: true } }))?.id ?? null);
+    if (!member) throw new AppError(404, 'Membro non trovato.');
     const events = (await loadAll(tx, registerId, day))
-      .filter(({ view, row }) => view.open && (row.responsible ?? row.proceeding.practice.responsible) === person)
+      .filter(({ view, row }) => view.open && isOf(row, memberId))
       .map(({ view }) => view)
       .sort(byDate);
-    return { today: day, person, events };
+    return { today: day, member, events };
   });
 }
 
