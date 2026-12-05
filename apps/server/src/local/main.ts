@@ -192,6 +192,8 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
+  // Every event has the task that IS it (the impegno): the ones made before it get theirs now, once (idempotent).
+  await (await import('./work')).localBackfill()(profile.id);
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.

@@ -4,7 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
 import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
-import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, weekView } from './views';
+import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, rangeQuerySchema, impegniInRange, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
@@ -15,6 +15,7 @@ import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, taskProposals } from './service/eventTasks';
+import { completeImpegno, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, listPractices, practiceQuerySchema, restorePractice, trashPractice, updatePractice, updatePracticeSchema } from './service/practices';
@@ -163,6 +164,28 @@ router.post('/events/:code/recheck', async (req, res) => {
 });
 router.post('/events/:code/payment', async (req, res) => {
   res.json(await recordPayment(who(req), req.params.code, paymentSchema.parse(req.body)));
+});
+
+// The impegno (docs/superpowers/specs/2026-12-04-agenda-impegni-design.md): a task, a hearing, a term or a check, one way in.
+router.post('/impegni', async (req, res) => {
+  created(res, await createImpegno(who(req), createImpegnoSchema.parse(req.body)));
+});
+router.get('/impegni', async (req, res) => {
+  // `?undated=true`: the tasks with no date (Oggi's «Senza data»); else an interval, `?from=&to=`.
+  if (req.query.undated === 'true') return void res.json(await undatedImpegni(who(req)));
+  res.json(await impegniInRange(who(req), rangeQuerySchema.parse(req.query)));
+});
+router.get('/impegni/:id', async (req, res) => {
+  res.json(await readImpegno(who(req), req.params.id));
+});
+router.patch('/impegni/:id', async (req, res) => {
+  res.json(await updateImpegno(who(req), req.params.id, updateImpegnoSchema.parse(req.body)));
+});
+router.post('/impegni/:id/complete', async (req, res) => {
+  res.json(await completeImpegno(who(req), req.params.id, (req.body ?? {}) as never));
+});
+router.delete('/impegni/:id', async (req, res) => {
+  res.json(await trashImpegno(who(req), req.params.id));
 });
 
 router.get('/events/:code/task-proposals', async (req, res) => {

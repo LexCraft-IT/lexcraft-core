@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { addDays } from '../lingo/studyDay';
+import { dayToDate } from '../lingo/studyDays';
+import { serializeTask, VIEW_LIMIT } from '../tasks/tasks';
 import * as v from './validation';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { areasByType } from './service/lists';
@@ -41,6 +43,40 @@ async function loadAll(tx: WorkTx, registerId: string, day: string) {
   return rows.map((row, index) => ({ row, view: views[index] }));
 }
 
+/**
+ * The open tasks of the days from `from` to `to`, by the day they are planned (or, with none, due): the plain ones and the ones
+ * an event generated, never the task that IS an event (the event is listed). With the code of the practice they are filed under.
+ */
+export async function tasksInRange(tx: WorkTx, userId: string, from: string, to: string) {
+  const range = { gte: dayToDate(from), lte: dayToDate(to) };
+  const rows = await tx.task.findMany({
+    where: { userId, deletedAt: null, completedAt: null, isEventTask: false, OR: [{ plannedDate: range }, { plannedDate: null, dueDate: range }] },
+    orderBy: [{ plannedDate: 'asc' }, { dueDate: 'asc' }, { priority: 'asc' }, { position: 'asc' }],
+    take: VIEW_LIMIT,
+  });
+  const dossiers = [...new Set(rows.flatMap((row) => (row.dossierId ? [row.dossierId] : [])))];
+  const practices = dossiers.length === 0 ? [] : await tx.workPractice.findMany({ where: { dossierId: { in: dossiers }, deletedAt: null }, select: { dossierId: true, code: true } });
+  const code = new Map(practices.map((p) => [p.dossierId, p.code]));
+  return rows.map((row) => {
+    const task = serializeTask(row as never);
+    return { ...task, day: task.planned_date ?? task.due_date, practice: row.dossierId ? code.get(row.dossierId) ?? null : null };
+  });
+}
+
+/** The Agenda's own tasks (origin «lavoro») with no date at all, top-level and open: Oggi's «Senza data». */
+export async function undatedTasks(tx: WorkTx, userId: string) {
+  const rows = await tx.task.findMany({
+    where: { userId, deletedAt: null, completedAt: null, isEventTask: false, parentId: null, origin: 'lavoro', plannedDate: null, dueDate: null },
+    orderBy: [{ priority: 'asc' }, { position: 'asc' }, { createdAt: 'asc' }],
+    take: VIEW_LIMIT,
+  });
+  return rows.map((row) => serializeTask(row as never));
+}
+
+export function undatedImpegni(userId: string) {
+  return inWork(userId, async (tx) => ({ tasks: await undatedTasks(tx, userId) }));
+}
+
 const byDate = (a: View, b: View): number => {
   if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
   if (a.effectiveDate === null) return 1;
@@ -77,11 +113,30 @@ export function monthView(userId: string, query: z.infer<typeof monthQuerySchema
       .filter(({ row }) => !areas || (row.proceeding.type !== null && areas.get(row.proceeding.type) === query.area))
       .map(({ view }) => view)
       .sort(byDate);
+    // The tasks of the month too (the plain ones and the ones an event generated): no area, a task has none.
+    const tasks = query.area ? [] : await tasksInRange(tx, userId, first, last);
     const days = Array.from({ length: MONTH_DAYS }, (_, index) => {
       const date = addDays(first, index);
-      return { date, events: events.filter((event) => event.effectiveDate === date) };
+      return { date, events: events.filter((event) => event.effectiveDate === date), tasks: tasks.filter((task) => task.day === date) };
     });
     return { today: day, first, last, area: query.area ?? null, days };
+  });
+}
+
+export const rangeQuerySchema = z
+  .object({ from: v.day, to: v.day })
+  .strict()
+  .refine((query) => query.from <= query.to, { message: 'La prima data non può seguire la seconda.' })
+  .refine((query) => query.to <= addDays(query.from, 366), { message: 'Un intervallo è al più di un anno.' });
+
+/** The impegni of an interval: the open tasks and the events (open or closed) that fall in it, for the client and the MCP to list. */
+export function impegniInRange(userId: string, query: z.infer<typeof rangeQuerySchema>) {
+  return inWork(userId, async (tx, registerId) => {
+    const events = (await loadAll(tx, registerId, todayRome()))
+      .filter(({ view }) => view.effectiveDate !== null && view.effectiveDate >= query.from && view.effectiveDate <= query.to)
+      .map(({ view }) => view)
+      .sort(byDate);
+    return { from: query.from, to: query.to, tasks: await tasksInRange(tx, userId, query.from, query.to), events };
   });
 }
 

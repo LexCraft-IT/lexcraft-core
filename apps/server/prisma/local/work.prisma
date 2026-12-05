@@ -10,6 +10,8 @@
 /// back-relation Dossier.workPractices WorkPractice[]
 /// local-field Task.workEventId String? @map("work_event_id") /// class: non-personal; mirror: yes
 /// local-field Task.workEvent WorkEvent? @relation(fields: [workEventId], references: [id], onDelete: SetNull)
+/// local-field Task.isEventTask Boolean @default(false) @map("is_event_task") /// class: non-personal; mirror: yes
+/// local-field Task.responsible String? /// class: personal; mirror: never
 
 // Every scalar field carries `/// class: <personal|pseudonymisable|non-personal>; mirror: <never|confirm|pseudonymise|yes>`
 // (spec §11.1), which tests/local/workClasses.test.ts holds to the rules. State lists are text with a CHECK in

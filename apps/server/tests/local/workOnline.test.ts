@@ -62,7 +62,7 @@ describe('the derived local schema holds the fragment', () => {
 
   it('has the field of every directive in its model', () => {
     const { directives } = parseFragment(fragment);
-    expect(directives.map((d) => `${d.model}.${d.field}`)).toEqual(['User.workRegisters', 'Dossier.workPractices', 'Task.workEventId', 'Task.workEvent']);
+    expect(directives.map((d) => `${d.model}.${d.field}`)).toEqual(['User.workRegisters', 'Dossier.workPractices', 'Task.workEventId', 'Task.workEvent', 'Task.isEventTask', 'Task.responsible']);
     for (const { model, field, rest } of directives) {
       expect(body(derived, model)).toMatch(new RegExp(`^\\s+${field} ${rest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
     }
