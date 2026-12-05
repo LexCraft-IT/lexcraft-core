@@ -1,11 +1,20 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Prisma } from '../src/lib/db';
 import { request, app, createTestUser, authHeader, prisma, type TestUser } from './helpers';
+import { setSwitch } from '../src/assistant/switches';
+import { delegatedToken } from './oauth/oauthHelpers';
+import { CONDIZIONI_PROVA } from '../src/lingo/condizioniProva';
 
 const BASE = '/api/lingo/simulazioni/tracce';
 const TEXT = 'Tizio acquista da Caio un bene che si rivela difettoso. '.repeat(3);
 
-const SUMMARY_KEYS = ['difficolta', 'fonteTraccia', 'id', 'materia', 'sottoTipoAtto', 'tipoProva', 'titolo'];
+/** As an administrator switches it: `GET /features`' few seconds of memory are cleared too. */
+async function switchTraces(enabled: boolean) {
+  const admin = await prisma.user.findFirstOrThrow();
+  await setSwitch('lingo_traces', enabled, admin.id);
+}
+
+const SUMMARY_KEYS = ['difficolta', 'fonteTraccia', 'id', 'materia', 'origine', 'sottoTipoAtto', 'tipoProva', 'titolo'];
 
 // The answer key carries a marker that must never appear in any response.
 async function makeTraccia(overrides: Partial<Prisma.LingoTracciaUncheckedCreateInput> = {}) {
@@ -25,10 +34,28 @@ async function makeTraccia(overrides: Partial<Prisma.LingoTracciaUncheckedCreate
   });
 }
 
+describe('the switch lingo_traces', () => {
+  it('answers 404 on every route while lingo_traces is off', async () => {
+    const alice = await createTestUser('lingo-switch');
+    const traccia = await makeTraccia();
+    await switchTraces(true);
+    expect((await request(app).get(BASE).set(authHeader(alice))).status).toBe(200);
+
+    await switchTraces(false);
+    expect((await request(app).get(BASE).set(authHeader(alice))).status).toBe(404);
+    expect((await request(app).get(`${BASE}/${traccia.id}`).set(authHeader(alice))).status).toBe(404);
+    expect((await request(app).get('/api/features')).body).toMatchObject({ lingoTraces: false });
+
+    await switchTraces(true);
+    expect((await request(app).get('/api/features')).body).toMatchObject({ lingoTraces: true });
+  });
+});
+
 describe('GET /api/lingo/simulazioni/tracce', () => {
   let alice: TestUser;
   beforeEach(async () => {
     alice = await createTestUser('lingo-alice');
+    await switchTraces(true);
   });
 
   it('answers 401 without a token', async () => {
@@ -48,6 +75,24 @@ describe('GET /api/lingo/simulazioni/tracce', () => {
     for (const item of response.body.items) {
       expect(Object.keys(item).sort()).toEqual(SUMMARY_KEYS);
     }
+  });
+
+  it('says where each trace comes from, whatever its source', async () => {
+    await makeTraccia({ titolo: 'Ministero', fonteTraccia: 'sessione_2005' });
+    await makeTraccia({ titolo: 'Recente', fonteTraccia: 'sessione_2024' });
+    await makeTraccia({ titolo: 'Scuola', fonteTraccia: 'scuola_forense' });
+    await makeTraccia({ titolo: 'Originale', fonteTraccia: 'creata_validata' });
+
+    const response = await request(app).get(BASE).set(authHeader(alice));
+
+    const byTitle = Object.fromEntries(response.body.items.map((t: { titolo: string; origine: unknown; fonteTraccia: string }) => [t.titolo, t]));
+    expect(byTitle.Ministero.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(byTitle.Recente.origine).toMatchObject({ sessione: 2024, daAttualizzare: false });
+    expect(byTitle.Scuola.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false });
+    expect(byTitle.Originale.origine).toEqual({ etichetta: 'Traccia originale di LexCraft', sessione: null, daAttualizzare: false });
+    // The raw source stays in the answer beside the derived origin.
+    expect(byTitle.Scuola.fonteTraccia).toBe('scuola_forense');
+    expect(response.body.items[0]).not.toHaveProperty('condizioni');
   });
 
   it('filters by subject, kind of test and kind of act', async () => {
@@ -121,6 +166,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
   let alice: TestUser;
   beforeEach(async () => {
     alice = await createTestUser('lingo-bob');
+    await switchTraces(true);
   });
 
   it('answers 401 without a token', async () => {
@@ -135,7 +181,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
 
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ id: traccia.id, titolo: 'Con testo', difficolta: 4, testoTraccia: TEXT });
-    expect(Object.keys(response.body).sort()).toEqual([...SUMMARY_KEYS, 'testoTraccia'].sort());
+    expect(Object.keys(response.body).sort()).toEqual([...SUMMARY_KEYS, 'condizioni', 'testoTraccia'].sort());
   });
 
   it('never serialises the answer key', async () => {
@@ -145,6 +191,17 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
     for (const key of ['normeRiferimento', 'questioniForma', 'questioniSostanza']) {
       expect(response.body).not.toHaveProperty(key);
     }
+  });
+
+  it('says where the trace comes from and under what conditions the real test is taken', async () => {
+    const traccia = await makeTraccia({ fonteTraccia: 'sessione_2005' });
+
+    const response = await request(app).get(`${BASE}/${traccia.id}`).set(authHeader(alice));
+
+    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(response.body.condizioni).toEqual(CONDIZIONI_PROVA);
+    expect(response.body.condizioni.durataOre).toBe(CONDIZIONI_PROVA.durataOre);
+    expect(response.body.fonteTraccia).toBe('sessione_2005');
   });
 
   it('answers 404 for an inactive trace, as for one that does not exist', async () => {
@@ -159,5 +216,51 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
   it('answers 404 for an id that is not even an id', async () => {
     const response = await request(app).get(`${BASE}/abc`).set(authHeader(alice));
     expect(response.status).toBe(404);
+  });
+});
+
+describe('a connected application and the traces', () => {
+  let alice: TestUser;
+  const bearer = async (scope: string) => ({ Authorization: `Bearer ${(await delegatedToken(alice, scope)).apiToken}` });
+  beforeEach(async () => {
+    alice = await createTestUser('lingo-app');
+    await switchTraces(true);
+  });
+
+  it('lets a connected application with lingo:traces:read list and read a trace', async () => {
+    const traccia = await makeTraccia({ titolo: 'Per l’applicazione' });
+    const reader = await bearer('lingo:traces:read');
+
+    const list = await request(app).get(BASE).set(reader);
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((t: { titolo: string }) => t.titolo)).toEqual(['Per l’applicazione']);
+
+    const detail = await request(app).get(`${BASE}/${traccia.id}`).set(reader);
+    expect(detail.status).toBe(200);
+    expect(detail.body).toMatchObject({ id: traccia.id, testoTraccia: TEXT });
+    expect(JSON.stringify([list.body, detail.body])).not.toContain('SEGRETO');
+  });
+
+  it('refuses a connected application without the scope with 403', async () => {
+    const traccia = await makeTraccia();
+    const noScope = await bearer('dossier:read');
+
+    const list = await request(app).get(BASE).set(noScope);
+    const detail = await request(app).get(`${BASE}/${traccia.id}`).set(noScope);
+    expect(list.status).toBe(403);
+    expect(list.body.error).toBe('insufficient_scope');
+    expect(detail.status).toBe(403);
+  });
+
+  it('costs one point for each of the two reads', async () => {
+    const traccia = await makeTraccia();
+    const reader = await bearer('dossier:read lingo:traces:read');
+    const remaining = async () => (await request(app).get('/api/oauth/quota').set(reader)).body.points.remaining;
+
+    const before = await remaining();
+    await request(app).get(BASE).set(reader);
+    expect(before - (await remaining())).toBe(1);
+    await request(app).get(`${BASE}/${traccia.id}`).set(reader);
+    expect(before - (await remaining())).toBe(2);
   });
 });

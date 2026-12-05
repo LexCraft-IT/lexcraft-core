@@ -18,6 +18,8 @@ export const SCOPE_LABELS: Record<string, string> = {
   // Percorsi (A1, spec 2026-10-23 §10.6): they join this one consent (G-372), worded as the spec proposes.
   'lingo:courses:read': 'Leggere i tuoi percorsi di studio, i tuoi esiti e le tue segnalazioni',
   'lingo:courses:write': 'Creare percorsi di studio e aggiungervi moduli ed esami (non può modificare né cancellare nulla)',
+  // Exam traces (spec 2026-12-03-learn-exam-traces-design, part 1a): the bank and the guide to the correction.
+  'lingo:traces:read': 'Leggere le tracce d’esame di LexCraft e la guida alla correzione',
   [DELETE_SCOPE]: 'Eliminare pratiche, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
   // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
   [SOURCES_SCOPE]:

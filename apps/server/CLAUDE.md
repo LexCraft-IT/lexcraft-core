@@ -373,7 +373,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   23), with the same original position, boundary move and note states as a proposal. The general gloss on a norm is the
   dossier note about the whole article (`POST /dossiers/:id/notes` with `aboutItemId`), unchanged. Two runtime switches
   (`assistant/switches.ts`, table `app_switches`, a missing row is off; `GET /api/features` is public, mounted before every
-  limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, articleParts }` from five seconds' memory, which an admin's change clears;
+  limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, lingoTraces, articleParts }` from five seconds' memory, which an admin's change clears;
   an admin switches them with `PUT /api/admin/switches/:key { enabled }`): `assistant_passages` is the web app's side (off,
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
   side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
@@ -917,6 +917,24 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   correction compares an essay against) and never an inactive trace (404, like
   a missing one). The list carries no text; the detail does. Keep it that way
   when adding fields: a new column stays hidden until someone shows it.
+  **The correction through MCP** (spec `docs/superpowers/specs/2026-12-03-learn-exam-traces-design.md`,
+  part 1a; nothing stored, no model called, the essay never reaches the server). The whole router is behind
+  the switch `lingo_traces` (`GET /features` answers `lingoTraces`; off, every route 404, for a session too) and
+  the three routes are in the delegated table under the scope `lingo:traces:read` (worded on the consent page
+  in `SCOPE_LABELS`; offered as soon as the core is released, whatever the switch says). Both answers carry
+  `origine` (`lingo/tracciaOrigine.ts`, derived from `fonteTraccia`, which stays in them: «Ministero della
+  giustizia, sessione 2005»; `daAttualizzare` is true for a session before 2023; a trace that is not of a
+  session has a label, `sessione` null and `daAttualizzare` false), the detail also `condizioni`
+  (`lingo/condizioniProva.ts`: the next session's duration and admitted texts, with the article of the decree
+  they come from; a new session changes that file). `GET /tracce/:id/correzione` (two points) answers a
+  connected application only (a session gets 403) with `{ guida, traccia, origine, chiave }`: `guida` is
+  `lingo/guidaCorrezione.ts`, one versioned Italian text addressed to a model, quoting the criteria of art. 9
+  and the pass mark of art. 10 of the D.M. 3 settembre 2026 (the decree states no maximum total, and the code
+  states none; raise `versione` when the words change); `chiave` is the key as stored, empty lists when the
+  bank has none (every act today). The route has its own `select`, so the key is shown nowhere else.
+  `router.param('id')` makes an id that is not a uuid a 404 on the detail and the correction; an id with a
+  `%00` never reaches it from a connected application, whose path fails the delegated table's segment
+  pattern first (403, default deny).
 - **`src/srs/fsrsEngine.ts`** — the spaced-repetition engine: FSRS v4 as a pure
   function (`review(previous, rating, elapsedDays, options)`), no database and
   no dependency. Checked against `ts-fsrs@3.0.0`, which is FSRS v4 proper

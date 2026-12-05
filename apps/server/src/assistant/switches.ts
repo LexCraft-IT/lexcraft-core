@@ -20,6 +20,10 @@ export const APP_SWITCHES = {
   // declaration's accept route answer 404, the card route refuses a module, the trash hides a course and a module
   // (`trash/trash.ts`), the MCP lists none of the tools. Switching off hides, never deletes.
   lingo_courses: 'Percorsi di studio creati dall’assistente (A1).',
+  // Exam traces and the correction guide (spec 2026-12-03-learn-exam-traces-design, part 1a). Off: every
+  // /api/lingo/simulazioni route answers 404, for a browser session too, and the MCP lists none of the three trace
+  // tools. Switching off hides, never deletes.
+  lingo_traces: 'Tracce d’esame e guida alla correzione per le applicazioni collegate (parte 1a).',
   // G-387 (a): a part of an article Normattiva splits («art. 1 (commi 701-800)») as an entry of its own. Off: a
   // reference's comma is not sent on and the article is stored, as before (`norms/resolveReference.ts`); an entry
   // already stored as a part is still read as that part. Switch this on only once the web opens parts (3c).

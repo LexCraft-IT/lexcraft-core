@@ -1,6 +1,9 @@
 import { Request, Response } from 'express';
 import { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
+import { CONDIZIONI_PROVA } from '../lingo/condizioniProva';
+import { GUIDA_CORREZIONE } from '../lingo/guidaCorrezione';
+import { origineOf } from '../lingo/tracciaOrigine';
 import { AppError } from '../middleware/errorHandler';
 import { lingoTracceQuerySchema } from '../schemas/lingo/tracciaQuery';
 
@@ -21,6 +24,26 @@ const SUMMARY_SELECT = {
 } satisfies Prisma.LingoTracciaSelect;
 
 const DETAIL_SELECT = { ...SUMMARY_SELECT, testoTraccia: true } satisfies Prisma.LingoTracciaSelect;
+
+/**
+ * What only the correction package carries: the trace's text and the three key columns, in a `select` of their own
+ * so that neither the list nor the detail can show the key by sharing this one.
+ */
+const CORRECTION_SELECT = {
+  id: true,
+  titolo: true,
+  materia: true,
+  tipoProva: true,
+  sottoTipoAtto: true,
+  fonteTraccia: true,
+  testoTraccia: true,
+  normeRiferimento: true,
+  questioniForma: true,
+  questioniSostanza: true,
+} satisfies Prisma.LingoTracciaSelect;
+
+/** A key column is a JSON list of strings, empty until a lawyer has written it: anything else reads as empty. */
+const stringList = (value: Prisma.JsonValue): string[] => (Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : []);
 
 // Newest session first ("sessione_2006" sorts after "sessione_2005"), then a stable order.
 const ORDER: Prisma.LingoTracciaOrderByWithRelationInput[] = [
@@ -45,7 +68,7 @@ export const listTracce = async (req: Request, res: Response) => {
     prisma.lingoTraccia.count({ where }),
   ]);
 
-  res.json({ items, total, limit, offset });
+  res.json({ items: items.map((item) => ({ ...item, origine: origineOf(item.fonteTraccia) })), total, limit, offset });
 };
 
 export const getTraccia = async (req: Request, res: Response) => {
@@ -56,5 +79,40 @@ export const getTraccia = async (req: Request, res: Response) => {
   });
   if (!traccia) throw new AppError(404, 'Trace not found');
 
-  res.json(traccia);
+  // The origin is derived from `fonteTraccia`, which stays in the answer; the conditions are the next test's.
+  res.json({ ...traccia, origine: origineOf(traccia.fonteTraccia), condizioni: CONDIZIONI_PROVA });
+};
+
+/**
+ * `GET /tracce/:id/correzione`: the guide, the trace, its origin and what the bank knows of it, for a connected
+ * application's model to correct an essay with. Delegated callers only: on the web the key stays hidden. The essay
+ * never reaches this route and nothing about a correction is stored.
+ */
+export const getCorrezione = async (req: Request, res: Response) => {
+  if (!req.delegation) throw new AppError(403, 'Solo un’applicazione collegata riceve la guida alla correzione.');
+
+  // An inactive trace answers exactly as one that does not exist.
+  const traccia = await prisma.lingoTraccia.findFirst({
+    where: { id: req.params.id, attiva: true },
+    select: CORRECTION_SELECT,
+  });
+  if (!traccia) throw new AppError(404, 'Trace not found');
+
+  res.json({
+    guida: GUIDA_CORREZIONE,
+    traccia: {
+      id: traccia.id,
+      titolo: traccia.titolo,
+      materia: traccia.materia,
+      tipoProva: traccia.tipoProva,
+      sottoTipoAtto: traccia.sottoTipoAtto,
+      testo: traccia.testoTraccia,
+    },
+    origine: origineOf(traccia.fonteTraccia),
+    chiave: {
+      norme: stringList(traccia.normeRiferimento),
+      questioniForma: stringList(traccia.questioniForma),
+      questioniSostanza: stringList(traccia.questioniSostanza),
+    },
+  });
 };
