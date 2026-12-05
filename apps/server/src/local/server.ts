@@ -37,8 +37,9 @@ export interface LocalServerOptions {
   /** The online origin and the account's access (G-659): the sources are forwarded; without it they answer 503. */
   online?: SourcesForward | null;
   /**
-   * What the app waits for before it answers `/api`: the gate of Work's one-time steps (`src/work/upgrade/startup.ts`).
-   * Its first call starts them; it never rejects. Without it nothing is waited for.
+   * What the app waits for before it answers: the gate of Work's one-time steps (`src/work/upgrade/startup.ts`). Its
+   * first call starts them; it never rejects. Called when the shell's exchange has been answered, and by every
+   * request that reaches the app. Without it nothing is waited for.
    */
   ready?: () => Promise<void>;
 }
@@ -58,6 +59,15 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   local.set('trust proxy', false);
 
   local.use(portGuard(port));
+  // The exchange is the shell's one use of the database, and the shell gives it 10 seconds: once it has been answered
+  // the file may be made ready (Work's one-time steps), whatever the page then does. Not before: the steps hold the
+  // one connection. And not left to the page alone: started at login the window is hidden, and the alerts wait for it.
+  local.post(SESSION_PATH, (_req, res, next) => {
+    res.once('finish', () => {
+      if (res.statusCode === 200) void ready();
+    });
+    next();
+  });
   local.post(SESSION_PATH, sessionExchange(launchSecret, async (userAgent) => ({
     cookies: [
       { name: WINDOW_COOKIE, value: windowToken },
@@ -69,8 +79,9 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
   local.use(onlineStatus(online?.access ?? null));
   local.use(localSources(version, online));
-  // The app answers /api, as online behind the ingress; its own 404 is the last word there. It is the one part that
-  // reads the database, so it waits for the file to be ready; the page's own files, below, do not.
+  // The app answers /api, as online behind the ingress; its own 404 is the last word there. After the exchange above
+  // it is the one part that reads the database, so it waits for the file to be ready; the online status and the
+  // sources' routes before it, and the page's own files below, do not.
   const api = whenReady(ready, app);
   local.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? api(req, res, next) : next()));
 

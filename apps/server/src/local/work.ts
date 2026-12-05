@@ -11,7 +11,7 @@ export function localWork(): RequestHandler {
 }
 
 /** The gate of Work's one-time steps (`src/work/upgrade/startup.ts`), reached the same way. */
-export type LocalUpgradeGate = { pass: () => Promise<void>; passed: Promise<void> };
+export type LocalUpgradeGate = { pass: () => Promise<void>; passed: Promise<boolean> };
 export function localUpgradeGate(): (userId: string) => LocalUpgradeGate {
   return (require('../work/upgrade/startup') as { upgradeGate: (userId: string) => LocalUpgradeGate }).upgradeGate;
 }

@@ -45,7 +45,7 @@ describe.skipIf(!onLocalFile)('with nothing switched on, as now', () => {
     const read = vi.spyOn(prisma.workUpgrade, 'findMany');
     const transaction = vi.spyOn(prisma, '$transaction');
     const gate = upgradeGate('whoever');
-    await gate.passed;
+    expect(await gate.passed).toBe(true);
     await gate.pass();
     expect(await upgradeWork('whoever')).toEqual([]);
     expect(read).not.toHaveBeenCalled();
@@ -110,14 +110,15 @@ describe.skipIf(!onLocalFile)('the gate of a launch', () => {
     const transaction = vi.spyOn(prisma, '$transaction');
     const said: string[] = [];
     const gate = upgradeGate(at.userId, STEPS, (line) => void said.push(line));
-    let passed = false;
-    void gate.passed.then(() => { passed = true; });
-    // Nothing runs until something passes: the shell's exchange and the page's files never do.
+    let passed: boolean | null = null;
+    void gate.passed.then((ready) => { passed = ready; });
+    // Nothing runs until something passes: making the gate starts nothing.
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(passed).toBe(false);
+    expect(passed).toBeNull();
     expect(await census()).toMatchObject({ members: 0, upgrades: 0 });
     await Promise.all([gate.pass(), gate.pass(), gate.pass()]);
-    expect(passed).toBe(true);
+    // The file is ready: what waited on the steps may start (the alert job).
+    expect(await gate.passed).toBe(true);
     expect(transaction).toHaveBeenCalledTimes(1);
     expect(said).toHaveLength(2);
     expect(await census()).toMatchObject({ members: 3, subjects: 3, upgrades: 2 });
@@ -133,7 +134,8 @@ describe.skipIf(!onLocalFile)('the gate of a launch', () => {
     // No such account: the steps cannot even make its register.
     const gate = upgradeGate('no-such-account', STEPS, (line) => void said.push(line));
     await expect(gate.pass()).resolves.toBeUndefined();
-    await gate.passed;
+    // Passed, and not ready: what waited on the steps does not start (the alert job would read a file Work refuses).
+    expect(await gate.passed).toBe(false);
     expect(await census()).toEqual(before);
     // One line, by the kind of the error: a class, a code, a model. Nothing a row holds, and no stack.
     expect(said).toHaveLength(1);

@@ -60,13 +60,18 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
 
 Mergeable before the owner's answers: nothing changes for the lawyer.
 
-1. `src/work/upgrade/startup.ts`: `ENABLED_UPGRADES` (empty), `upgradeWork` (the steps' own transaction, the report
-   after the commit), `upgradeGate` (the first pass starts them; a failure is recorded, never thrown).
-2. The local server: `/api` waits behind the gate (`whenReady` in `src/local/guards.ts`), after the shell's exchange and
-   the window's cookie; the alert job starts after the gate. The Work router answers 503 `work_upgrade_failed` after a
-   failed step.
-3. Tests: the gate's order on a small server; the steps' own transaction and the report after the commit; a failed step
-   (the file as it was, Work 503, the rest answering, no name in the line); nothing switched on.
+1. `src/work/upgrade/index.ts`: `ENABLED_UPGRADES` (empty). `src/work/upgrade/startup.ts`: `upgradeWork` (the steps'
+   own transaction, the report after the commit), `upgradeGate` (the first pass starts them; a failure is recorded,
+   never thrown; `passed` says whether the file is ready).
+2. The local server: the answer to the shell's exchange starts the steps; what reaches the app waits behind the gate
+   (`whenReady` in `src/local/guards.ts`: 20 seconds, then 503 `work_upgrading`; a request whose client went away is
+   not run); the alert job starts after the gate, and not after a failure. The Work router answers 503
+   `work_upgrade_failed` after a failed step.
+3. Tests: the gate on a small server (the wait's limit, a client that went away) and on the real local server (what
+   starts the steps, who waits and who does not); the steps' own transaction and the report after the commit; a failed
+   step (the file as it was, Work 503, the rest answering, no name in the line); nothing switched on.
+4. For the web, with PR 3b: a 503 `work_upgrading` is waited out and asked again (`Retry-After`), with a line that the
+   archive is being brought up to date; a 503 `work_upgrade_failed` says to close and reopen the app.
 
 ## PR 3b: members, groups, organisation, assignee and author
 

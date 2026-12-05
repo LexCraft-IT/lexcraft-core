@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import { connect, type AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import express from 'express';
-import { SESSION_PATH, WINDOW_COOKIE, portGuard, readCookie, sameSecret, sessionExchange, whenReady, windowGuard } from '../../src/local/guards';
+import { READY_WAIT_MS, SESSION_PATH, UPGRADING, WINDOW_COOKIE, portGuard, readCookie, sameSecret, sessionExchange, whenReady, windowGuard } from '../../src/local/guards';
 import { derivedSecrets, parseLaunchLine } from '../../src/local/main';
 import { call } from './http';
 
@@ -123,8 +123,9 @@ describe("the window's cookie", () => {
 });
 
 /**
- * Step 4 (`whenReady`): what reads the database waits for the file to be ready, behind the shell's exchange and the
+ * Step 4 (`whenReady`): what reaches the app waits for the file to be ready, behind the shell's exchange and the
  * window's cookie. The gate is Work's one-time steps (`src/work/upgrade/startup.ts`); here a promise the test holds.
+ * The real server's order is held on the real server (tests/local/serverGate.test.ts).
  */
 describe('what waits for the file to be ready', () => {
   let gated: http.Server;
@@ -133,10 +134,21 @@ describe('what waits for the file to be ready', () => {
   let open!: () => void;
   let fail!: (error: Error) => void;
   let ready: Promise<void>;
+  /** The requests the app ran, and the server's side of each connection that reached the gate. */
+  const ran: string[] = [];
+  const reached: Array<{ path: string; closed: Promise<void> }> = [];
   const hold = () => {
     ready = new Promise<void>((resolve, reject) => { open = resolve; fail = reject; });
     // A failure is the test's to make and to watch: never an unhandled one.
     ready.catch(() => undefined);
+  };
+  /** Waits for a condition, never for a time: a loaded machine is late, not wrong. */
+  const until = async (condition: () => boolean, what: string): Promise<void> => {
+    for (let n = 0; n < 500; n += 1) {
+      if (condition()) return;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    throw new Error(`still waiting for ${what}`);
   };
 
   beforeAll(async () => {
@@ -148,8 +160,16 @@ describe('what waits for the file to be ready', () => {
     local.use(portGuard(gatedPort));
     local.post(SESSION_PATH, sessionExchange(launchSecret, async () => ({ cookies: [{ name: WINDOW_COOKIE, value: windowToken }] })));
     local.use(windowGuard(windowToken));
-    const api = whenReady(() => { passes += 1; return ready; }, (req, res) => void res.json({ api: req.path }));
-    local.use((req, res, next) => (req.path.startsWith('/api/') ? api(req, res, next) : next()));
+    const gate = () => { passes += 1; return ready; };
+    const app: express.RequestHandler = (req, res) => { ran.push(`${req.method} ${req.path}`); res.json({ api: req.path }); };
+    // `/api/` waits as long as a test holds the gate; `/short/` is told to come back after 100 ms.
+    const api = whenReady(gate, app, 60_000);
+    const short = whenReady(gate, app, 100);
+    local.use((req, res, next) => {
+      if (!req.path.startsWith('/api/') && !req.path.startsWith('/short/')) return next();
+      reached.push({ path: req.path, closed: new Promise<void>((resolve) => req.socket.once('close', () => resolve())) });
+      return req.path.startsWith('/api/') ? api(req, res, next) : short(req, res, next);
+    });
     local.get('/page', (_req, res) => void res.send('the page'));
     local.use((_error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => void res.status(500).send('failed'));
     gated.on('request', local);
@@ -161,28 +181,97 @@ describe('what waits for the file to be ready', () => {
   it('holds a request to the app until the file is ready, and not the exchange, the page or a refusal', async () => {
     const first = call(gatedPort, { path: '/api/work/status', headers: withWindow });
     const second = call(gatedPort, { path: '/api/dossiers', headers: withWindow });
+    await until(() => passes === 2, 'both requests at the gate');
     expect(await settledWithin(first, 150)).toBe('waiting');
     // The shell's exchange, which the shell gives 10 seconds, and the page's own files are answered meanwhile.
     expect((await call(gatedPort, { method: 'POST', path: SESSION_PATH, headers: { authorization: `Bearer ${launchSecret}` } })).status).toBe(200);
     expect((await call(gatedPort, { path: '/page', headers: withWindow })).text).toBe('the page');
     // A request the guards refuse never reaches the gate: it does not start the steps.
-    expect(passes).toBe(2);
     expect((await call(gatedPort, { path: '/api/work/status' })).status).toBe(403);
     expect((await call(gatedPort, { path: '/api/work/status', headers: { ...withWindow, host: 'evil.example' } })).status).toBe(421);
     expect(passes).toBe(2);
     expect(await settledWithin(second, 50)).toBe('waiting');
+    expect(ran).toEqual([]);
 
     open();
     expect([(await first).text, (await second).text]).toEqual(['{"api":"/api/work/status"}', '{"api":"/api/dossiers"}']);
     // Once it is ready, a request passes at once.
-    expect(await settledWithin(call(gatedPort, { path: '/api/x', headers: withWindow }), 2000)).toMatchObject({ status: 200 });
+    expect(await settledWithin(call(gatedPort, { path: '/api/x', headers: withWindow }), 5000)).toMatchObject({ status: 200 });
+  });
+
+  it('tells a request that waited too long to come back, 503 with Retry-After, and never runs it afterwards', async () => {
+    hold();
+    ran.length = 0;
+    const answer = await call(gatedPort, { method: 'POST', path: '/short/work/practices', headers: withWindow, body: { client: 'Mario Rossi' } });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toEqual({ detail: UPGRADING, error: 'work_upgrading' });
+    expect(answer.headers['retry-after']).toBe('5');
+    expect(answer.headers['cache-control']).toBe('no-store');
+    // Its limit is under the page's own 30 seconds, so the page hears this and not a timeout of its own.
+    expect(READY_WAIT_MS).toBeLessThan(30_000);
+    // The same on a connection the client keeps open, as a browser does: it is still there when the file is ready,
+    // and the request it was told to send again is not run behind the answer it already has.
+    const kept = connect(gatedPort, '127.0.0.1');
+    kept.on('error', () => undefined);
+    let heard = '';
+    kept.on('data', (chunk) => { heard += String(chunk); });
+    const body = JSON.stringify({ client: 'Mario Rossi' });
+    kept.write(`POST /short/work/practices HTTP/1.1\r\nHost: 127.0.0.1:${gatedPort}\r\nCookie: ${WINDOW_COOKIE}=${windowToken}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    await until(() => heard.includes('work_upgrading'), 'the 503 on the kept connection');
+    expect(heard).toMatch(/^HTTP\/1\.1 503 /);
+    expect(kept.destroyed).toBe(false);
+
+    open();
+    // The file is ready: the next request runs, the ones that were sent away do not, late.
+    expect((await call(gatedPort, { path: '/api/after-the-wait', headers: withWindow })).status).toBe(200);
+    expect(ran).toEqual(['GET /api/after-the-wait']);
+    expect(heard.match(/HTTP\/1\.1 /g)).toHaveLength(1);
+    kept.destroy();
+  });
+
+  it('a request told to come back is not run even when its client and its request are still whole: the answer it has is the reason', async () => {
+    // Node destroys a request once its answer is out, which alone would stop the app in the test above. Here neither
+    // the request nor its socket is destroyed, as in the instant between the answer and its end: only the gate's own
+    // memory of having answered keeps the app from running behind that answer (and from throwing on a sent header).
+    let ready!: () => void;
+    const gate = new Promise<void>((resolve) => { ready = resolve; });
+    const sent: unknown[] = [];
+    const res = { headersSent: false, status(code: number) { sent.push(code); return res; }, set() { return res; }, json(body: unknown) { res.headersSent = true; sent.push(body); return res; } };
+    let runs = 0;
+    whenReady(() => gate, () => { runs += 1; }, 10)({ destroyed: false, socket: { destroyed: false } } as never, res as never, () => { runs += 100; });
+    await until(() => sent.length === 2, 'the 503');
+    expect(sent).toEqual([503, { detail: UPGRADING, error: 'work_upgrading' }]);
+    ready();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(runs).toBe(0);
+  });
+
+  it('never runs a request whose client went away while it waited: a write the lawyer saw fail does not happen later', async () => {
+    hold();
+    ran.length = 0;
+    reached.length = 0;
+    // A DELETE and a POST without a body, as the page sends them: nothing to read, so nothing else would stop them.
+    const sockets = ['DELETE /api/work/practices/P-001?version=1', 'POST /api/work/events/E-0001/done'].map((line) => {
+      const socket = connect(gatedPort, '127.0.0.1');
+      socket.on('error', () => undefined);
+      socket.write(`${line} HTTP/1.1\r\nHost: 127.0.0.1:${gatedPort}\r\nCookie: ${WINDOW_COOKIE}=${windowToken}\r\nContent-Length: 0\r\n\r\n`);
+      return socket;
+    });
+    await until(() => reached.length === 2, 'both requests at the gate');
+    for (const socket of sockets) socket.destroy();
+    await Promise.all(reached.map((request) => request.closed));
+    open();
+    expect((await call(gatedPort, { path: '/api/after-the-gate', headers: withWindow })).status).toBe(200);
+    expect(ran).toEqual(['GET /api/after-the-gate']);
   });
 
   it('never runs the app on a gate that broke: the error goes to the error handler', async () => {
     hold();
+    ran.length = 0;
     const waiting = call(gatedPort, { path: '/api/work/status', headers: withWindow });
     fail(new Error('the gate broke'));
     expect(await waiting).toMatchObject({ status: 500, text: 'failed' });
+    expect(ran).toEqual([]);
     hold();
     open();
   });
