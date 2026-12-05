@@ -118,10 +118,10 @@ export function pinnedGet(
  */
 export async function fetchDocument(
   url: URL,
-  options: { lookup?: Lookup; request?: RequestFn; deadlineMs?: number; maxBytes?: number } = {},
+  options: { lookup?: Lookup; request?: RequestFn; deadlineMs?: number; maxBytes?: number; /** The process's environment, as a seam for its test. */ env?: NodeJS.ProcessEnv } = {},
 ): Promise<FetchOutcome> {
   // A process told not to verify certificates would take anyone's word for being the client's host.
-  if (process.env.NODE_TLS_REJECT_UNAUTHORIZED === '0') return { ok: false, kind: 'unavailable', reason: 'tls_off' };
+  if ((options.env ?? process.env).NODE_TLS_REJECT_UNAUTHORIZED === '0') return { ok: false, kind: 'unavailable', reason: 'tls_off' };
   const signal = AbortSignal.timeout(options.deadlineMs ?? FETCH_DEADLINE_MS);
   const expired = new Promise<'expired'>((resolve) => signal.addEventListener('abort', () => resolve('expired'), { once: true }));
   // A resolver cannot be interrupted: the deadline simply stops waiting for it.

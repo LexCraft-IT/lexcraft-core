@@ -28,7 +28,6 @@ afterAll(async () => {
 afterEach(() => {
   requests = [];
   dialled = [];
-  delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
 });
 
 const URL_ = new URL('https://client.example/oauth/client.json');
@@ -180,9 +179,11 @@ describe('fetchDocument', () => {
 
   it('does not fetch at all in a process told not to verify certificates', async () => {
     handler = json({});
-    process.env.NODE_TLS_REJECT_UNAUTHORIZED = '0';
-    expect(await fetchIt()).toEqual({ ok: false, kind: 'unavailable', reason: 'tls_off' });
+    // The environment is handed to the fetch, never set on this process: nothing here turns verification off.
+    const told = { ...process.env, NODE_TLS_REJECT_UNAUTHORIZED: '0' };
+    expect(await fetchIt({ env: told })).toEqual({ ok: false, kind: 'unavailable', reason: 'tls_off' });
     expect(requests).toEqual([]);
+    expect((await fetchIt({ env: { ...process.env } })).ok).toBe(true);
   });
 });
 
