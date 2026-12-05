@@ -112,6 +112,33 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
   the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
   `taskWarnings`.
+- Subjects and the firm's members (G-663…G-668,
+  `docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): so far the schema and the one-time steps, with
+  no route. The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
+  code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
+  side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
+  self member; `claimPending` marks the one a step made up), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
+  to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
+  log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
+  and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a
+  subject, a member or the organisation, is `personal; never`, which `tests/local/workClasses.test.ts` holds. A name is
+  never blank and holds no NUL (CHECKs), a tax code is 16 capital letters and digits or 11 digits. The text columns the
+  routes still write (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a proceeding's
+  judge; an event's responsible) are what the steps read. `src/work/names.ts` is how names are compared, pure:
+  `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
+  aside), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
+  { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
+  transaction (whole or not at all), and reports counts, never a name; `members_from_names` makes the organisation and
+  the members and writes their ids, `subjects_from_names` makes the subjects and the parties. A step never throws on
+  what a row holds, since its failure would fail every Work route. **Nothing calls `runUpgrades` yet**
+  (`tests/work/upgrades.test.ts`): a step is switched on only in the pull request that stops the routes from writing
+  the text it reads, or what is written after it runs is never migrated.
+- A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the
+  columns the schema it was written from knew. Two written on two branches for the same table lose each other's
+  columns. `tests/local/workMigration.test.ts` takes a file of the first release (`m1-init.sql`) through every
+  migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
+  rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
+  second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

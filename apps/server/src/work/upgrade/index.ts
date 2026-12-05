@@ -1,0 +1,67 @@
+import type { WorkTx } from '../service/common';
+import { membersFromNames } from './membersFromNames';
+import { subjectsFromNames } from './subjectsFromNames';
+import type { UpgradeContext, UpgradeCounts } from './common';
+
+/**
+ * The one-time steps of Work (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §4): what turns
+ * the names a firm had written as text into members, then into subjects and parties.
+ *
+ * - A step runs once per local file, recorded in `work_upgrades`, in the caller's transaction: it runs whole or not at
+ *   all, and so does its record.
+ * - A step depends on the user and the transaction, never on a request: the first `inWork` of a session is usually
+ *   the alert job, not a page.
+ * - A step that fails makes the caller fail. So a step never refuses a row for what it holds: a name it cannot keep
+ *   as it is (blank, a NUL) is cleaned or left out, never thrown.
+ * - A step reports counts, never a name.
+ * - **A step is switched on in the pull request that stops the routes from writing the text it reads** (spec §9):
+ *   anything written after a step has run would never be migrated. `enabled` is that switch, and until then nothing
+ *   calls `runUpgrades`.
+ */
+
+export const UPGRADES = ['members_from_names', 'subjects_from_names'] as const;
+export type UpgradeName = (typeof UPGRADES)[number];
+export type { UpgradeContext, UpgradeCounts } from './common';
+
+type Step = (tx: WorkTx, context: UpgradeContext & { at: Date }) => Promise<UpgradeCounts>;
+
+/** The steps in the order they run: members first, since nothing of a subject depends on it and the order is fixed. */
+const STEPS: Record<UpgradeName, Step> = {
+  members_from_names: membersFromNames,
+  subjects_from_names: subjectsFromNames,
+};
+
+/**
+ * What a step reports: its name, and for each thing it counted a word of the code and a whole number. A step hands
+ * back numbers only (`UpgradeCounts`), so nothing a row holds can enter this line.
+ */
+export function upgradeReport(name: UpgradeName, counts: UpgradeCounts): string {
+  const numbers = Object.entries(counts).map(([what, n]) => `${what}=${Math.trunc(Number(n)) || 0}`);
+  return `work upgrade ${name}: ${numbers.join(' ')}`;
+}
+
+const toStderr = (message: string): void => void process.stderr.write(`[lexcraft] ${message}\n`);
+
+/**
+ * Runs the enabled steps that have not run on this file, in order, and records each. Returns the names it ran: none
+ * when nothing is enabled or everything has run, which costs one small read.
+ */
+export async function runUpgrades(
+  tx: WorkTx,
+  context: UpgradeContext,
+  enabled: readonly UpgradeName[],
+  report: (message: string) => void = toStderr,
+): Promise<UpgradeName[]> {
+  if (enabled.length === 0) return [];
+  const done = new Set((await tx.workUpgrade.findMany({ select: { name: true } })).map((row) => row.name));
+  const ran: UpgradeName[] = [];
+  for (const name of UPGRADES) {
+    if (!enabled.includes(name) || done.has(name)) continue;
+    const at = new Date();
+    const counts = await STEPS[name](tx, { ...context, at });
+    await tx.workUpgrade.create({ data: { name, doneAt: at } });
+    report(upgradeReport(name, counts));
+    ran.push(name);
+  }
+  return ran;
+}

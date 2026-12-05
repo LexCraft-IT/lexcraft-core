@@ -1,0 +1,115 @@
+import { randomUUID } from 'node:crypto';
+import type { WorkTx } from '../service/common';
+import { cleanName, kindOfName, nameKey, searchNameOf } from '../names';
+import { chunks, logImport, type ImportChange, type UpgradeContext, type UpgradeCounts } from './common';
+
+/**
+ * The step `subjects_from_names` (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §4): the
+ * client, the counterparty and the counterparty's lawyer a practice had as text, and the judge of a proceeding, become
+ * subjects of the address book and parties of the practice.
+ *
+ * 1. A subject per distinct name: names equal ignoring case, in whatever practice and role, are one subject (which is
+ *    what lets the conflict check see the same person on both sides), and nothing else is joined. Its kind is a guess
+ *    from the company form the name ends in. The lawyer's PEC goes on the lawyer's subject.
+ * 2. A party per name, with the matching role and the role's default side; the judge on its proceeding. A party is in
+ *    the trash exactly when its practice or its proceeding is, with the same instant, so that restoring the one brings
+ *    back the other.
+ * 3. One change-log row per field written, source `import`.
+ *
+ * It starts from an empty address book: it is switched on with the routes that write subjects (spec §9), so it runs
+ * before any of them can. The written names stay where they were, and nothing reads them again.
+ *
+ * Nothing of what a practice says is lost on the way:
+ * - a second, different PEC for the same lawyer is kept in the subject's notes;
+ * - a PEC written without the lawyer's name becomes a subject named after the address, for the lawyer to rename.
+ */
+
+/** The default side of the roles this step gives (spec §2.2). */
+const SIDE = { client: 'ours', counterparty: 'theirs', counterparty_lawyer: 'theirs', judge: 'neutral' } as const;
+type Role = keyof typeof SIDE;
+
+type Subject = { id: string; name: string; pec: string | null; otherPecs: string[] };
+
+export async function subjectsFromNames(tx: WorkTx, { registerId, at }: UpgradeContext & { at: Date }): Promise<UpgradeCounts> {
+  const changes: ImportChange[] = [];
+  const practices = await tx.workPractice.findMany({
+    orderBy: [{ createdAt: 'asc' }, { code: 'asc' }, { id: 'asc' }],
+    select: {
+      id: true, registerId: true, code: true, deletedAt: true,
+      client: true, counterparty: true, counterpartyLawyer: true, counterpartyLawyerPec: true,
+      proceedings: { orderBy: [{ code: 'asc' }, { id: 'asc' }], select: { id: true, code: true, judge: true, deletedAt: true } },
+    },
+  });
+
+  // 1. The subjects, by name.
+  const subjects = new Map<string, Subject>();
+  const subjectFor = (name: string, pec: string | null = null): Subject => {
+    const key = nameKey(name);
+    const subject = subjects.get(key) ?? { id: randomUUID(), name, pec: null, otherPecs: [] };
+    subjects.set(key, subject);
+    if (pec !== null) {
+      if (subject.pec === null) subject.pec = pec;
+      else if (nameKey(subject.pec) !== nameKey(pec) && !subject.otherPecs.some((other) => nameKey(other) === nameKey(pec))) subject.otherPecs.push(pec);
+    }
+    return subject;
+  };
+
+  // 2. The parties, in the order a practice shows them: client, counterparty, its lawyer, then the judges.
+  const parties: Array<{
+    id: string; registerId: string; practiceId: string; proceedingId: string | null; subjectId: string;
+    role: Role; side: string; position: number; deletedAt: Date | null;
+  }> = [];
+  let withParties = 0;
+  let judges = 0;
+  for (const practice of practices) {
+    let position = 0;
+    const add = (subject: Subject, role: Role, proceeding: { id: string; code: string; deletedAt: Date | null } | null): void => {
+      parties.push({
+        id: randomUUID(), registerId: practice.registerId, practiceId: practice.id, proceedingId: proceeding?.id ?? null, subjectId: subject.id,
+        role, side: SIDE[role], position,
+        // No party is live under a practice or a proceeding in the trash.
+        deletedAt: proceeding ? proceeding.deletedAt ?? practice.deletedAt : practice.deletedAt,
+      });
+      position += 1;
+      const row = { registerId: practice.registerId, entity: 'party', code: practice.code, before: null };
+      changes.push({ ...row, field: 'subjectId', after: subject.id }, { ...row, field: 'role', after: role }, { ...row, field: 'side', after: SIDE[role] });
+      if (proceeding) changes.push({ ...row, field: 'proceeding', after: proceeding.code });
+    };
+    const client = cleanName(practice.client);
+    if (client) add(subjectFor(client), 'client', null);
+    const counterparty = cleanName(practice.counterparty);
+    if (counterparty) add(subjectFor(counterparty), 'counterparty', null);
+    const lawyer = cleanName(practice.counterpartyLawyer);
+    const pec = cleanName(practice.counterpartyLawyerPec);
+    const lawyerName = lawyer ?? pec;
+    if (lawyerName) add(subjectFor(lawyerName, pec), 'counterparty_lawyer', null);
+    for (const proceeding of practice.proceedings) {
+      const judge = cleanName(proceeding.judge);
+      if (!judge) continue;
+      add(subjectFor(judge), 'judge', proceeding);
+      judges += 1;
+    }
+    if (position > 0) withParties += 1;
+  }
+
+  const rows = [...subjects.values()].map((subject) => ({
+    id: subject.id,
+    kind: kindOfName(subject.name),
+    name: subject.name,
+    searchName: searchNameOf(subject.name),
+    pec: subject.pec,
+    notes: subject.otherPecs.length > 0 ? `Altra PEC indicata nelle pratiche: ${subject.otherPecs.join('; ')}` : null,
+  }));
+  for (const part of chunks(rows)) await tx.workSubject.createMany({ data: part });
+  for (const part of chunks(parties)) await tx.workParty.createMany({ data: part });
+
+  // 3. The log. A subject is the firm's, whatever the register: it is logged in the profile's main one, without a code.
+  for (const subject of rows) {
+    const row = { registerId, entity: 'subject', code: '', before: null };
+    changes.push({ ...row, field: 'kind', after: subject.kind }, { ...row, field: 'name', after: subject.name });
+    if (subject.pec !== null) changes.push({ ...row, field: 'pec', after: subject.pec });
+    if (subject.notes !== null) changes.push({ ...row, field: 'notes', after: subject.notes });
+  }
+  await logImport(tx, at, changes);
+  return { subjects: rows.length, parties: parties.length, practices: withParties, judges };
+}
