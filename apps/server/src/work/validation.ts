@@ -39,6 +39,17 @@ export const personName = z
   .max(300, { message: 'Il nome è troppo lungo.' })
   .refine(hasNoNul, NO_NUL)
   .refine((value) => /[\p{L}\p{N}]/u.test(value), { message: 'Un nome contiene almeno una lettera o una cifra.' });
+/**
+ * A member's short name, for the rows of the views. It names somebody too, as a name does: the pseudonymiser replaces
+ * the members' short names in a text, and one that is empty or a dash would match everywhere.
+ */
+export const shortPersonName = z
+  .string()
+  .trim()
+  .min(1, { message: 'Il nome breve non può essere vuoto.' })
+  .max(100, { message: 'Il nome breve è troppo lungo.' })
+  .refine(hasNoNul, NO_NUL)
+  .refine((value) => /[\p{L}\p{N}]/u.test(value), { message: 'Un nome contiene almeno una lettera o una cifra.' });
 /** The id of a member, a group, a task: a uuid. */
 export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'Identificativo non valido.' });
 export const cents = z.number().int({ message: 'Un importo è un numero intero di centesimi.' }).min(0, { message: "L'importo non può essere negativo." }).max(100_000_000_000_000, { message: "L'importo è troppo grande." });

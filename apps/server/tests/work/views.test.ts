@@ -190,6 +190,10 @@ describe.skipIf(!onLocalFile)('month, acts, the card, by person, by area', () =>
     expect((await api.get(`/views/person/${verdi}?today=${TODAY}`)).body).toMatchObject({ member: ref(verdi, 'Verdi', 'left'), events: [{ code: mine.code }] });
     expect((await api.get('/views/person/Verdi')).status).toBe(404);
     expect((await api.get('/views/person/00000000-0000-4000-8000-000000000000')).status).toBe(404);
+    // A member in the trash is nobody.
+    const unused = (await api.get('/members')).body.members.find((member: { id: string }) => member.id === nobody);
+    expect((await api.del(`/members/${nobody}?version=${unused.version}`)).status).toBe(200);
+    expect((await api.get(`/views/person/${nobody}`)).status).toBe(404);
     expect(codes((await api.get(`/views/area/judicial?today=${TODAY}`)).body)).toEqual([mine.code, inherits.code]);
     expect(codes((await api.get(`/views/area/enforcement?today=${TODAY}`)).body)).toEqual([]);
     expect((await api.get('/views/area/nowhere')).status).toBe(400);
@@ -202,14 +206,14 @@ describe.skipIf(!onLocalFile)('the scope of the views: the firm\'s, or the sessi
     const api = await lawyer();
     const self = await selfMember(api);
     const other = await addMember(api, 'Paolo Conti');
-    // Mine as responsible; mine as collaborator; another's, with one event that is mine; another's altogether.
+    // A practice I answer for; one I only collaborate on; another's, with one event that is mine; nobody's.
     const asResponsible = await made(api, { responsibleMemberId: self });
     const asCollaborator = await made(api, { responsibleMemberId: other, collaboratorMemberId: self });
     const others = await made(api, { responsibleMemberId: other });
     const nobodys = await made(api);
     const e = {
       responsible: await handEvent(api, asResponsible.proceeding.code, '2027-03-05', { type: 'deadline', title: 'Mia, da responsabile' }),
-      // In my practice, though another member's event: the practice is mine.
+      // In my practice, and given to another member: he answers for it, not I.
       delegated: await handEvent(api, asResponsible.proceeding.code, '2027-03-06', { type: 'deadline', title: 'Mia pratica, evento di un altro', responsibleMemberId: other }),
       collaborator: await handEvent(api, asCollaborator.proceeding.code, '2027-03-07', { type: 'deadline', title: 'Mia, da collaboratore' }),
       own: await handEvent(api, others.proceeding.code, '2027-03-08', { type: 'deadline', title: 'Evento mio in pratica altrui', responsibleMemberId: self }),
@@ -219,10 +223,12 @@ describe.skipIf(!onLocalFile)('the scope of the views: the firm\'s, or the sessi
     return { api, self, other, e, practices: { asResponsible, asCollaborator, others, nobodys } };
   }
 
-  it('shows everything to the firm, by default, and to «mine» the member\'s events and the events of its practices', async () => {
-    const { api, e } = await firm();
+  it('shows everything to the firm, by default, and to «mine» the events the member answers for: its own, or its practices\' that nobody else has', async () => {
+    const { api, self, e } = await firm();
     const all = [e.unassigned.code, e.responsible.code, e.delegated.code, e.collaborator.code, e.own.code, e.theirs.code];
-    const mine = [e.responsible.code, e.delegated.code, e.collaborator.code, e.own.code];
+    const mine = [e.responsible.code, e.own.code];
+    // One rule, the view by member's: «I miei» is that view of oneself.
+    expect(codes((await api.get(`/views/person/${self}?today=${TODAY}`)).body)).toEqual(mine);
     for (const view of ['week', 'acts']) {
       expect({ view, codes: codes((await api.get(`/views/${view}?today=${TODAY}`)).body) }).toEqual({ view, codes: all });
       const firmWide = (await api.get(`/views/${view}?today=${TODAY}&scope=firm`)).body;

@@ -10,8 +10,15 @@ import { LOCAL_ACCOUNT_NAME, UNNAMED_SELF, cleanName, nameKey } from './names';
  * Null before the step has run: the file has no organisation yet, and no change is anybody's.
  */
 export async function ensureSelfMember(tx: WorkTx, userId: string): Promise<string | null> {
-  const member = await tx.workMember.findUnique({ where: { userId }, select: { id: true } });
-  if (member) return member.id;
+  const member = await tx.workMember.findUnique({ where: { userId }, select: { id: true, deletedAt: true, state: true } });
+  if (member) {
+    // The account's member is live and in the firm, whatever happened to its row: no route trashes it or makes it
+    // leave, and if anything else did, the account is not left writing as a member that is gone.
+    if (member.deletedAt !== null || member.state !== 'active') {
+      await tx.workMember.update({ where: { id: member.id }, data: { deletedAt: null, state: 'active', version: { increment: 1 } } });
+    }
+    return member.id;
+  }
   if (!(await tx.workUpgrade.findUnique({ where: { name: 'members_from_names' }, select: { id: true } }))) return null;
   const organisation = await tx.workOrganisation.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
   if (!organisation) return null;

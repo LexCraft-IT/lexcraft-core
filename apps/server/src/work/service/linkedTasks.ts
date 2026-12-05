@@ -1,6 +1,7 @@
 import { dateToDay, dayToDate } from '../../lingo/studyDays';
 import { effectiveDay } from '../alarms';
 import type { WorkTx } from './common';
+import { memberRef, type MemberRef, type People } from './people';
 
 /**
  * The tasks an event generated (spec §2.8, G-643), seen from the event's side: the link is `Task.workEventId`, which exists
@@ -9,8 +10,8 @@ import type { WorkTx } from './common';
  * writes tasks through Work's own client and imports no other service, so the services that move dates can use it.
  */
 
-/** What an event's page needs of a task: enough to propose closing it, never its description. */
-export type LinkedTask = { id: string; title: string; plannedDate: string | null; dueDate: string | null };
+/** What an event's page needs of a task: enough to propose closing it and to say whose it is, never its description. */
+export type LinkedTask = { id: string; title: string; plannedDate: string | null; dueDate: string | null; assignee: MemberRef | null };
 
 const day = (date: Date | null): string | null => (date ? dateToDay(date) : null);
 
@@ -42,17 +43,17 @@ export async function moveOpenTasks(tx: WorkTx, fromEventId: string, toEventId: 
 }
 
 /** The open tasks (not done, not in the trash) linked to each of these events, in planned order. */
-export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[]): Promise<Map<string, LinkedTask[]>> {
+export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[], people: People): Promise<Map<string, LinkedTask[]>> {
   const out = new Map<string, LinkedTask[]>();
   if (eventIds.length === 0) return out;
   const rows = await tx.task.findMany({
     where: { workEventId: { in: [...eventIds] }, completedAt: null, deletedAt: null },
-    select: { id: true, title: true, plannedDate: true, dueDate: true, workEventId: true },
+    select: { id: true, title: true, plannedDate: true, dueDate: true, workEventId: true, workAssigneeMemberId: true },
     orderBy: [{ plannedDate: { sort: 'asc', nulls: 'last' } }, { position: 'asc' }, { id: 'asc' }],
   });
   for (const row of rows) {
     const list = out.get(row.workEventId as string) ?? [];
-    list.push({ id: row.id, title: row.title, plannedDate: day(row.plannedDate), dueDate: day(row.dueDate) });
+    list.push({ id: row.id, title: row.title, plannedDate: day(row.plannedDate), dueDate: day(row.dueDate), assignee: memberRef(people, row.workAssigneeMemberId) });
     out.set(row.workEventId as string, list);
   }
   return out;

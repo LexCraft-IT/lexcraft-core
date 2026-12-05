@@ -129,6 +129,10 @@ export function restoreRule(userId: string, code: string, version: number) {
  * The lawyer validates a rule: `validatedAt` and the member who did it (the session's, unless another is named), and a
  * diary entry on every practice that has an event computed by it (spec §4.6; spec 2026-12-03 §3.3). The text column
  * is emptied: it is the catalogue's own mark, and the rule is now the firm's to answer for.
+ *
+ * The diary's line does not say who: its author is the member, and the page shows it. A name written in the text would
+ * stay there under the member's old name if he were renamed, where the pseudonymiser, which replaces the names the
+ * firm has now, would not find it.
  */
 export function validateRule(userId: string, code: string, input: z.infer<typeof validateRuleSchema>) {
   return inWork(userId, async (tx, registerId, selfMemberId) => {
@@ -136,7 +140,6 @@ export function validateRule(userId: string, code: string, input: z.infer<typeof
     assertVersion(row.version, input.version);
     await assertAssignable(tx, input.validatedByMemberId, null);
     const memberId = input.validatedByMemberId ?? selfOf(selfMemberId);
-    const member = await tx.workMember.findUniqueOrThrow({ where: { id: memberId }, select: { name: true } });
     const validatedAt = new Date();
     const data = { validatedAt, validatedByMemberId: memberId, validatedBy: null };
     assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
@@ -149,7 +152,7 @@ export function validateRule(userId: string, code: string, input: z.infer<typeof
     const today = todayRome();
     for (const practice of practices.values()) {
       const entry = await tx.workDiaryEntry.create({
-        data: { registerId: practice.registerId, practiceId: practice.id, date: today, authorMemberId: memberId, text: `Regola ${code} validata da ${member.name}.`, kind: 'rule_validation' },
+        data: { registerId: practice.registerId, practiceId: practice.id, date: today, authorMemberId: memberId, text: `Regola ${code} validata.`, kind: 'rule_validation' },
       });
       await logChanges(tx, practice.registerId, 'diary', practice.code, null, { date: entry.date, authorMemberId: entry.authorMemberId, text: entry.text, kind: entry.kind });
     }

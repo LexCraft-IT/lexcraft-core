@@ -7,7 +7,7 @@ import { addDays } from '../terms/calendar';
 import { effectiveDay, isClosingState } from '../alarms';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, inWork, logChanges, changedFields, type WorkTx } from './common';
-import { assertAssignable, loadPeople, memberRef, type MemberRef } from './people';
+import { assertAssignable, loadPeople, memberRef, type MemberRef, type People } from './people';
 import { liveEvent, type LoadedEvent } from './read';
 
 /**
@@ -106,6 +106,12 @@ const plannedFor = (due: string | null, template: { daysBefore: number }): strin
 /** The member who answers for an event: its own responsible or, when it has none, the practice's. */
 const answeringMemberId = (event: LoadedEvent): string | null => event.responsibleMemberId ?? event.proceeding.practice.responsibleMemberId;
 
+/** Who a task of the event is for: the member who answers for it, unless he left the firm (then nobody: no new work is given to one who left). */
+function assigneeOf(event: LoadedEvent, people: People): MemberRef | null {
+  const member = memberRef(people, answeringMemberId(event));
+  return member !== null && member.state !== 'left' ? member : null;
+}
+
 /**
  * The tasks an event would generate: title, planned date (the effective date minus the days before), due date (the effective
  * date), assignee (the member who answers for the event). Nothing is created; the lawyer confirms with `createEventTasks`.
@@ -115,7 +121,7 @@ export function taskProposals(userId: string, code: string) {
     const event = await liveEvent(tx, registerId, code);
     const due = effectiveDay(event);
     const templates = isClosingState(event.status) ? [] : await templatesFor(tx, event);
-    const assignee = memberRef(await loadPeople(tx), answeringMemberId(event));
+    const assignee = assigneeOf(event, await loadPeople(tx));
     return {
       event: event.code,
       effectiveDate: due,
@@ -158,8 +164,8 @@ export function createEventTasks(userId: string, code: string, input: z.infer<ty
 
     const due = effectiveDay(event);
     const dossierId = event.proceeding.practice.dossierId;
-    const assigneeId = answeringMemberId(event);
-    const assignee = assigneeId === null ? null : await tx.workMember.findUnique({ where: { id: assigneeId }, select: { id: true, name: true, shortName: true, state: true, userId: true } });
+    const proposed = assigneeOf(event, await loadPeople(tx));
+    const assignee = proposed === null ? null : await tx.workMember.findUnique({ where: { id: proposed.id }, select: { id: true, name: true, shortName: true, state: true, userId: true } });
     const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });
     let position = (last._max.position ?? -1) + 1;
     const created = [];
@@ -212,6 +218,26 @@ export function setTaskAssignee(userId: string, taskId: string, input: z.infer<t
     const member = input.memberId === null ? null : await tx.workMember.findUnique({ where: { id: input.memberId }, select: { id: true, name: true, shortName: true, state: true, userId: true } });
     await tx.task.update({ where: { id: task.id }, data: { workAssigneeMemberId: member?.id ?? null, assigneeId: member?.userId ?? null } });
     return { task: task.id, assignee: refOf(member), assigneeUserId: member?.userId ?? null };
+  });
+}
+
+export const assigneesQuerySchema = z.object({ scope: v.closed(v.SCOPES, 'Ambito non previsto.').default('firm') });
+
+/**
+ * Whose the planner's tasks are (spec 2026-12-03 §3.5): for each live task of the session's user that has a member, the
+ * task's id and the member. The planner's own list does not know the firm's members (it is the same online, where
+ * there are none), so the page reads this beside it. `scope=mine`: the tasks of the session's member, «I miei».
+ */
+export function listTaskAssignees(userId: string, query: z.infer<typeof assigneesQuerySchema>) {
+  return inWork(userId, async (tx, _registerId, selfMemberId) => {
+    if (query.scope === 'mine' && selfMemberId === null) return { scope: query.scope, assignees: [] };
+    const tasks = await tx.task.findMany({
+      where: { userId, deletedAt: null, workAssigneeMemberId: query.scope === 'mine' ? selfMemberId : { not: null } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, workAssigneeMemberId: true },
+    });
+    const people = await loadPeople(tx);
+    return { scope: query.scope, assignees: tasks.flatMap((task) => { const assignee = memberRef(people, task.workAssigneeMemberId); return assignee === null ? [] : [{ task: task.id, assignee }]; }) };
   });
 }
 

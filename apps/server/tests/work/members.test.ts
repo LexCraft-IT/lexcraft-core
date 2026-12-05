@@ -76,9 +76,17 @@ describe.skipIf(!onLocalFile)('the members', () => {
 
   it('refuses a member that names nobody, an unknown role or state, and a field it does not know', async () => {
     const api = await lawyer();
-    const bad = [{ name: '-' }, { name: '' }, { name: 'Paolo\u0000Conti' }, { name: 'x'.repeat(301) }, { name: 'Paolo Conti', role: 'partner' }, { name: 'Paolo Conti', state: 'retired' }, { name: 'Paolo Conti', userId: api.user.id }, { name: 'Paolo Conti', claimPending: true }, { role: 'collaborator', name: undefined }];
+    const bad = [
+      { name: '-' }, { name: '' }, { name: 'Paolo\u0000Conti' }, { name: 'x'.repeat(301) }, { name: 'Paolo Conti', role: 'partner' }, { name: 'Paolo Conti', state: 'retired' },
+      { name: 'Paolo Conti', userId: api.user.id }, { name: 'Paolo Conti', claimPending: true }, { role: 'collaborator', name: undefined },
+      // A short name names somebody too: the pseudonymiser replaces it, and an empty one or a dash would match everywhere.
+      { name: 'Paolo Conti', shortName: '' }, { name: 'Paolo Conti', shortName: '-' }, { name: 'Paolo Conti', shortName: '   ' }, { name: 'Paolo Conti', shortName: '\u200b' }, { name: 'Paolo Conti', shortName: 'x'.repeat(101) },
+    ];
     for (const body of bad) expect({ body, status: (await api.post('/members', { role: 'collaborator', ...body })).status }).toEqual({ body, status: 400 });
     expect(await prisma.workMember.count()).toBe(1);
+    // None is kept as written, and no short name at all is fine.
+    expect((await member(api, { name: 'Paolo Conti', shortName: ' Conti ' }))).toMatchObject({ shortName: 'Conti' });
+    expect((await member(api, { name: 'Giulia Sala', shortName: null }))).toMatchObject({ shortName: null });
   });
 
   it('are changed by the version read; one who left stays, out of the active ones', async () => {
@@ -117,6 +125,33 @@ describe.skipIf(!onLocalFile)('the members', () => {
     // What it may change: its name and how it is shown.
     const renamed = await api.patch(`/members/${self.id}`, { version: self.version, name: 'Avv. Elena Marchetti', shortName: 'Marchetti', role: 'owner' });
     expect(renamed.body).toMatchObject({ name: 'Avv. Elena Marchetti', shortName: 'Marchetti', role: 'owner', isSelf: true, version: 2 });
+  });
+
+  it('no account trashes another account\'s member, makes it leave or changes its role: that account would be left without one', async () => {
+    const api = await lawyer('avvocato');
+    const other = await lawyer('altro-avvocato');
+    const theirs = (await org(other)).self;
+    const row = (await members(api)).find((entry) => entry.id === theirs)!;
+    expect(row).toMatchObject({ name: 'altro-avvocato', role: 'owner', isSelf: false });
+    for (const change of [{ state: 'left' }, { state: 'invited' }, { role: 'staff' }]) {
+      const res = await api.patch(`/members/${theirs}`, { version: row.version, ...change });
+      expect({ change, status: res.status, error: res.body.error }).toEqual({ change, status: 409, error: 'self_member' });
+    }
+    const trashed = await api.del(`/members/${theirs}?version=${row.version}`);
+    expect({ status: trashed.status, error: trashed.body.error }).toEqual({ status: 409, error: 'self_member' });
+    // The other account still has its member, and still writes as it.
+    expect(await org(other)).toMatchObject({ self: theirs });
+    expect((await members(other)).find((entry) => entry.id === theirs)).toMatchObject({ isSelf: true, state: 'active', role: 'owner' });
+  });
+
+  it('an account whose member was trashed or made to leave by anything else gets it back, live and in the firm, at its next request', async () => {
+    const api = await lawyer('avvocato');
+    const self = (await org(api)).self;
+    // Not through a route (none does it): the row, by hand.
+    await prisma.workMember.update({ where: { id: self }, data: { deletedAt: new Date(), state: 'left' } });
+    expect(await org(api)).toMatchObject({ self });
+    expect(await prisma.workMember.findUniqueOrThrow({ where: { id: self }, select: { deletedAt: true, state: true, userId: true } })).toEqual({ deletedAt: null, state: 'active', userId: api.user.id });
+    expect((await members(api)).map((entry) => entry.isSelf)).toEqual([true]);
   });
 
   it('a member a row names is not trashed: it leaves instead; one nobody names goes to the trash with its groups', async () => {
@@ -219,6 +254,19 @@ describe.skipIf(!onLocalFile)('the groups', () => {
     for (const row of logged) for (const id of [paolo.id, giulia.id]) expect(`${row.before}|${row.after}`).not.toContain(id);
   });
 
+  it('holds a group once and a name once, as the lists do', async () => {
+    const api = await lawyer();
+    const [group] = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [] }] })).body.groups as Group[];
+    const twice = [
+      [{ name: 'Societario', members: [] }, { name: 'Societario', members: [] }],
+      [{ name: 'Societario', members: [] }, { name: ' societario ', members: [] }],
+      [{ id: group.id, version: 1, name: 'Contenzioso', members: [] }, { name: 'CONTENZIOSO', members: [] }],
+      [{ id: group.id, version: 1, name: 'Uno', members: [] }, { id: group.id, version: 1, name: 'Due', members: [] }],
+    ];
+    for (const groups of twice) expect({ groups, status: (await api.put('/groups', { groups })).status }).toEqual({ groups, status: 400 });
+    expect(await groups(api)).toEqual([group]);
+  });
+
   it('refuses a stale version, an unknown group, a member that is not one, a name that names nobody', async () => {
     const api = await lawyer();
     const paolo = await member(api, { name: 'Paolo Conti' });
@@ -268,29 +316,111 @@ describe.skipIf(!onLocalFile)('«Quale di questi nomi sei tu?»: the claim', () 
     expect(await org(api)).toMatchObject({ name: 'Studio', self: titolare, selfUnclaimed: true });
   });
 
-  it('gives the member the account and makes it the owner; what named the made-up member names it, and that one goes', async () => {
-    const { api, practice, titolare, elena } = await unclaimed();
-    // What the lawyer did before he was asked is the made-up member's: a change, a group, a task.
-    await api.patch('/practices/P-001', { version: (await api.get('/practices/P-001')).body.version, status: 'waiting' });
+  it('gives the member the account and makes it the owner; the made-up member goes to the trash', async () => {
+    const { api, titolare, elena } = await unclaimed();
     const [group] = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [titolare] }] })).body.groups as Array<{ id: string }>;
-    await prisma.workPractice.update({ where: { id: practice.id }, data: { collaboratorMemberId: titolare } });
-    const before = await prisma.workChange.count({ where: { authorMemberId: titolare } });
-    expect(before).toBeGreaterThan(0);
-
     const claimed = await api.post(`/members/${elena}/claim`, { version: 1 });
     expect(claimed.status).toBe(200);
-    expect(claimed.body).toMatchObject({ id: elena, name: 'Elena Marchetti', role: 'owner', isSelf: true, groups: [group.id], version: 2 });
+    expect(claimed.body).toMatchObject({ id: elena, name: 'Elena Marchetti', role: 'owner', state: 'active', isSelf: true, groups: [group.id], version: 2 });
     expect(await org(api)).toMatchObject({ self: elena, selfUnclaimed: false });
     expect((await members(api)).map((row) => `${row.name} ${row.role}${row.isSelf ? ' self' : ''}`)).toEqual(['Elena Marchetti owner self', 'Paolo Conti collaborator']);
     expect(await prisma.workMember.findUniqueOrThrow({ where: { id: titolare }, select: { userId: true, claimPending: true, deletedAt: true } })).toMatchObject({ userId: null, claimPending: false, deletedAt: expect.any(Date) });
     expect(await prisma.workMember.findUniqueOrThrow({ where: { id: elena }, select: { userId: true } })).toEqual({ userId: api.user.id });
-    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id }, select: { responsibleMemberId: true, collaboratorMemberId: true } })).toEqual({ responsibleMemberId: elena, collaboratorMemberId: elena });
-    expect(await prisma.workChange.count({ where: { authorMemberId: titolare } })).toBe(0);
-    expect(await prisma.workChange.count({ where: { authorMemberId: elena } })).toBeGreaterThanOrEqual(before);
     // From now on the lawyer writes as that member.
-    await api.patch('/practices/P-001', { version: (await api.get('/practices/P-001')).body.version, status: 'active' });
-    const last = await prisma.workChange.findFirstOrThrow({ where: { entity: 'practice', field: 'status', after: 'active' }, select: { authorMemberId: true } });
+    await api.patch('/practices/P-001', { version: (await api.get('/practices/P-001')).body.version, status: 'waiting' });
+    const last = await prisma.workChange.findFirstOrThrow({ where: { entity: 'practice', field: 'status', after: 'waiting' }, select: { authorMemberId: true } });
     expect(last.authorMemberId).toBe(elena);
+  });
+
+  it('moves everything that named the made-up member: a practice, an event, a diary entry, a rule, a task, each with its row in the log', async () => {
+    const { api, titolare, elena, paolo } = await unclaimed();
+    // What the lawyer did before he was asked is the made-up member's, in every place a member is named.
+    const card = (await api.get('/practices/P-001')).body;
+    expect((await api.patch('/practices/P-001', { version: card.version, collaboratorMemberId: titolare })).status).toBe(200);
+    const second = await api.post('/practices', { responsibleMemberId: titolare, collaboratorMemberId: paolo });
+    const proceeding = await api.post('/proceedings', { practice: second.body.code });
+    const event = await api.post('/events', { proceeding: proceeding.body.code, type: 'hearing', title: 'Udienza', date: '2027-03-10', responsibleMemberId: titolare });
+    const entry = await api.post('/diary', { practice: second.body.code, text: 'Sentito il cliente' });
+    expect(entry.body.author).toMatchObject({ id: titolare });
+    await api.post('/rules', { code: 'MIA-REGOLA-12', description: 'Un termine dello studio', reference: 'prassi', direction: 'forward', quantity: 12, unit: 'days', summerSuspension: true, holidayPolicy: 'extend', saturdayIsHoliday: true, followsPostponement: false });
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1 })).body.rule.validatedBy).toMatchObject({ id: titolare });
+    const [template] = (await api.put('/task-templates', { templates: [{ eventType: 'hearing', title: 'Preparare le note', daysBefore: 5 }] })).body.templates;
+    const task = (await api.post(`/events/${event.body.code}/tasks`, { proposals: [{ template: template.id }] })).body.tasks[0];
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: task.id }, select: { workAssigneeMemberId: true, assigneeId: true } })).toEqual({ workAssigneeMemberId: titolare, assigneeId: api.user.id });
+    const written = await prisma.workChange.count({ where: { authorMemberId: titolare } });
+    expect(written).toBeGreaterThan(10);
+    const versions = { practice: (await api.get('/practices/P-001')).body.version, second: (await api.get(`/practices/${second.body.code}`)).body.version, event: (await api.get(`/events/${event.body.code}`)).body.version };
+
+    expect((await api.post(`/members/${elena}/claim`, { version: 1 })).status).toBe(200);
+
+    // Nothing names the made-up member any more; every place names the claimed one.
+    const named = { practices: await prisma.workPractice.count({ where: { OR: [{ responsibleMemberId: titolare }, { collaboratorMemberId: titolare }] } }), events: await prisma.workEvent.count({ where: { responsibleMemberId: titolare } }), diary: await prisma.workDiaryEntry.count({ where: { authorMemberId: titolare } }), rules: await prisma.workRule.count({ where: { validatedByMemberId: titolare } }), tasks: await prisma.task.count({ where: { workAssigneeMemberId: titolare } }), changes: await prisma.workChange.count({ where: { authorMemberId: titolare } }) };
+    expect(named).toEqual({ practices: 0, events: 0, diary: 0, rules: 0, tasks: 0, changes: 0 });
+    expect((await api.get('/practices/P-001')).body).toMatchObject({ responsible: { id: elena }, collaborator: { id: elena }, version: versions.practice + 1 });
+    expect((await api.get(`/practices/${second.body.code}`)).body).toMatchObject({ responsible: { id: elena }, collaborator: { id: paolo }, version: versions.second + 1 });
+    expect((await api.get(`/events/${event.body.code}`)).body).toMatchObject({ responsible: { id: elena }, version: versions.event + 1, openTasks: [{ id: task.id, assignee: { id: elena } }] });
+    expect((await api.get(`/diary?practice=${second.body.code}`)).body.entries.map((row: { author: { id: string } }) => row.author.id)).toEqual([elena]);
+    expect((await api.get('/rules/MIA-REGOLA-12')).body.validatedBy).toMatchObject({ id: elena });
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: task.id }, select: { workAssigneeMemberId: true, assigneeId: true } })).toEqual({ workAssigneeMemberId: elena, assigneeId: api.user.id });
+
+    // Each move is a row of the log, under the row's own code, written by the claimed member.
+    const moves = await prisma.workChange.findMany({ where: { before: titolare, after: elena }, select: { entity: true, code: true, field: true, authorMemberId: true, source: true } });
+    expect(moves.map((row) => `${row.entity} ${row.code} ${row.field}`).sort()).toEqual([
+      `diary ${second.body.code} authorMemberId`, `event ${event.body.code} responsibleMemberId`, 'practice P-001 collaboratorMemberId',
+      `practice ${second.body.code} responsibleMemberId`, 'rule MIA-REGOLA-12 validatedByMemberId',
+    ].sort());
+    for (const row of moves) expect(row).toMatchObject({ authorMemberId: elena, source: 'app' });
+    // The rows the account wrote before it had a name are the claimed member's, and the log says how many moved.
+    expect(await changesOf('member', '')).toEqual(expect.arrayContaining([['changesTakenOver', '0', String(written)]]));
+    expect(await prisma.workChange.count({ where: { authorMemberId: elena } })).toBeGreaterThan(written);
+  });
+
+  it('tells another account\'s register of what it moved there: its row, its version, and a line in its own log', async () => {
+    const { api, titolare, elena } = await unclaimed();
+    // Another account of the same file named the made-up member on a practice of its own register.
+    const other = await lawyer('altro-avvocato');
+    const theirs = await other.post('/practices', { responsibleMemberId: titolare });
+    expect(theirs.status).toBe(201);
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: other.user.id } });
+    const before = await prisma.workChange.count({ where: { registerId: register.id } });
+    expect((await api.post(`/members/${elena}/claim`, { version: 1 })).status).toBe(200);
+    // The member is the firm's: the practice names the claimed one, and its owner reads why in his own log.
+    const after = (await other.get(`/practices/${theirs.body.code}`)).body;
+    expect(after).toMatchObject({ responsible: { id: elena }, version: theirs.body.version + 1 });
+    const logged = await prisma.workChange.findMany({ where: { registerId: register.id, field: 'responsibleMemberId', after: elena }, select: { entity: true, code: true, before: true, authorMemberId: true } });
+    expect(logged).toEqual([{ entity: 'practice', code: theirs.body.code, before: titolare, authorMemberId: elena }]);
+    expect(await prisma.workChange.count({ where: { registerId: register.id } })).toBe(before + 1);
+    // A save with the version he had read before is told that the card changed, as for any other change.
+    expect((await other.patch(`/practices/${theirs.body.code}`, { version: theirs.body.version, notes: 'x' })).body).toMatchObject({ error: 'version_conflict' });
+    expect((await other.patch(`/practices/${theirs.body.code}`, { version: after.version, notes: 'x' })).status).toBe(200);
+  });
+
+  it.each(['left', 'invited'])('a member written as «%s» who claims is in the firm: at the keyboard, he is neither', async (state) => {
+    const { api, paolo } = await unclaimed();
+    const row = (await members(api)).find((entry) => entry.id === paolo)!;
+    expect((await api.patch(`/members/${paolo}`, { version: row.version, state })).status).toBe(200);
+    const claimed = await api.post(`/members/${paolo}/claim`, { version: row.version + 1 });
+    expect(claimed.status).toBe(200);
+    expect(claimed.body).toMatchObject({ id: paolo, state: 'active', role: 'owner', isSelf: true });
+    expect((await members(api, '?state=active')).map((entry) => entry.id)).toContain(paolo);
+    // And he can be given a practice and sign a note, as the self member must.
+    expect((await api.post('/practices', { responsibleMemberId: paolo })).status).toBe(201);
+    expect((await api.post('/diary', { practice: 'P-001', text: 'Nota', authorMemberId: paolo })).status).toBe(201);
+    expect(await changesOf('member', '')).toEqual(expect.arrayContaining([['state', state, 'active']]));
+  });
+
+  it('the tasks the claimed member already had become the account\'s: the planner\'s own column follows the member', async () => {
+    const { api, elena } = await unclaimed();
+    // P-001 is Elena's: its hearing's task is hers, and she has no account yet.
+    const proceeding = await api.post('/proceedings', { practice: 'P-001' });
+    const event = await api.post('/events', { proceeding: proceeding.body.code, type: 'hearing', title: 'Udienza', date: '2027-03-10' });
+    const [template] = (await api.put('/task-templates', { templates: [{ eventType: 'hearing', title: 'Preparare le note', daysBefore: 5 }] })).body.templates;
+    const task = (await api.post(`/events/${event.body.code}/tasks`, { proposals: [{ template: template.id }] })).body.tasks[0];
+    const row = () => prisma.task.findUniqueOrThrow({ where: { id: task.id }, select: { workAssigneeMemberId: true, assigneeId: true } });
+    expect(await row()).toEqual({ workAssigneeMemberId: elena, assigneeId: null });
+    expect((await api.post(`/members/${elena}/claim`, { version: 1 })).status).toBe(200);
+    expect(await row()).toEqual({ workAssigneeMemberId: elena, assigneeId: api.user.id });
+    expect((await api.get('/tasks/assignees?scope=mine')).body.assignees).toEqual([{ task: task.id, assignee: expect.objectContaining({ id: elena }) }]);
   });
 
   it('is asked once: a second claim is refused, and so is one on a file with nothing to claim', async () => {
@@ -368,11 +498,14 @@ describe.skipIf(!onLocalFile)('the canary: a member\'s name stays in the names',
     }
     // The names are where they belong: in the values, which are never mirrored.
     expect(rows.some((row) => row.entity === 'member' && row.code === '' && row.after === CANARIES[1])).toBe(true);
-    // The diary's line of the validation names the member, in its text: pseudonymisable, and the member's name is in
-    // the list the pseudonymiser replaces (spec «Risks first»).
+    // The diary's line of the validation does not name the member in its text, which the mirror would pseudonymise by
+    // the names the firm has now: who validated is the entry's author, an id that never leaves the computer.
     const diary = await prisma.workDiaryEntry.findFirstOrThrow({ where: { kind: 'rule_validation' } });
-    expect(diary.text).toBe(`Regola MIA-REGOLA-12 validata da ${CANARIES[1]}.`);
+    expect(diary.text).toBe('Regola MIA-REGOLA-12 validata.');
     expect(diary).toMatchObject({ author: null, authorMemberId: other.id });
+    // No text the app writes by itself carries a member's name.
+    const texts = await prisma.workDiaryEntry.findMany({ select: { text: true } });
+    for (const row of texts.filter((entry) => entry.text !== 'Nota')) expect({ text: row.text, named: has(row.text) }).toEqual({ text: row.text, named: false });
   });
 
   it('is never in a refusal: a body, a path or a query with a name in it is answered in fixed words', async () => {

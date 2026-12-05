@@ -182,8 +182,12 @@ export function restorePractice(userId: string, code: string, version: number) {
     // Events that come back are computed from origins that come back with them, or from live ones: else refused.
     const coming = await tx.workEvent.findMany({ where: { deletedAt: at, proceeding: { practiceId: row.id } }, select: { id: true, originEventId: true } });
     await assertOriginsRestorable(tx, coming, new Set(coming.map((event) => event.id)));
-    assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'practice', code, row, { deletedAt: null });
+    // Its group may have gone to the trash while it was away. It comes back to its own people, the narrowest
+    // visibility: never to a group that is no longer one, and never wider than it was.
+    const groupGone = row.groupId !== null && !(await tx.workGroup.findFirst({ where: { id: row.groupId, deletedAt: null }, select: { id: true } }));
+    const back = groupGone ? { deletedAt: null, visibility: 'own', groupId: null } : { deletedAt: null };
+    assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...back, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'practice', code, row, back);
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: row.id, deletedAt: at }, select: { id: true, code: true } });
     await tx.workProceeding.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (const proceeding of proceedings) {

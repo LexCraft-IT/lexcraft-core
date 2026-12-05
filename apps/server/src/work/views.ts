@@ -14,8 +14,9 @@ import { serializePractice, serializeProceeding } from './service/serialize';
  * closed practice. `today` is Rome's day unless a request names one (a test, or a page that wants to look at another day).
  *
  * «Tutto lo studio / I miei» (spec 2026-12-03 §3.5): week, month, acts and alarms take `scope=firm|mine`. An event is
- * the session's member's when it is the event's responsible, or the responsible or the collaborator of its practice.
- * A way of looking, not a permission: `firm` shows everything, to everyone (G-667).
+ * a member's when the member answers for it: the event's own responsible or, when it has none, the practice's. The
+ * same rule as the view by member, so «I miei» is that view of oneself. A way of looking, not a permission: `firm`
+ * shows everything, to everyone (G-667).
  */
 
 /** A hearing is on the week's list from this many days away; any other event from `OTHER_DAYS`. */
@@ -49,9 +50,8 @@ async function loadAll(tx: WorkTx, registerId: string, day: string) {
   return rows.map((row, index) => ({ row, view: views[index] }));
 }
 
-/** Whether an event is the member's: its own responsible, or the responsible or the collaborator of its practice. */
-const isOf = (row: LoadedEvent, memberId: string | null): boolean =>
-  memberId !== null && (row.responsibleMemberId === memberId || row.proceeding.practice.responsibleMemberId === memberId || row.proceeding.practice.collaboratorMemberId === memberId);
+/** Whether the member answers for an event: its own responsible or, when it has none, the practice's. */
+const isOf = (row: LoadedEvent, memberId: string | null): boolean => memberId !== null && (row.responsibleMemberId ?? row.proceeding.practice.responsibleMemberId) === memberId;
 /** The filter of a scope: everything for the firm, the session's member's for «I miei» (nothing, on a file without members). */
 const inScope = (wanted: (typeof v.SCOPES)[number], selfMemberId: string | null) => ({ row }: { row: LoadedEvent }): boolean => wanted === 'firm' || isOf(row, selfMemberId);
 
@@ -130,9 +130,9 @@ export function practiceCard(userId: string, code: string, query: z.infer<typeof
     const practice = await livePractice(tx, registerId, code);
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: practice.id, deletedAt: null }, orderBy: { code: 'asc' } });
     const rows = await tx.workEvent.findMany({ where: { registerId, deletedAt: null, proceeding: { practiceId: practice.id, deletedAt: null } }, include: EVENT_INCLUDE, orderBy: { code: 'asc' } });
-    const events = (await viewEvents(tx, rows, day)).sort(byDate);
-    const diary = await tx.workDiaryEntry.findMany({ where: { practiceId: practice.id, deletedAt: null }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 20 });
     const people = await loadPeople(tx);
+    const events = (await viewEvents(tx, rows, day, people)).sort(byDate);
+    const diary = await tx.workDiaryEntry.findMany({ where: { practiceId: practice.id, deletedAt: null }, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 20 });
     const next = events.find((event) => event.open && event.effectiveDate !== null && (event.daysLeft as number) >= 0) ?? null;
     return {
       today: day,
@@ -156,7 +156,7 @@ export function memberView(userId: string, memberId: string, query: z.infer<type
     const member = memberRef(await loadPeople(tx), (await tx.workMember.findFirst({ where: { id: memberId, deletedAt: null }, select: { id: true } }))?.id ?? null);
     if (!member) throw new AppError(404, 'Membro non trovato.');
     const events = (await loadAll(tx, registerId, day))
-      .filter(({ view, row }) => view.open && (row.responsibleMemberId ?? row.proceeding.practice.responsibleMemberId) === memberId)
+      .filter(({ view, row }) => view.open && isOf(row, memberId))
       .map(({ view }) => view)
       .sort(byDate);
     return { today: day, member, events };

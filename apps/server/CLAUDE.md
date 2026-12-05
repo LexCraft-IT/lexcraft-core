@@ -161,22 +161,32 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `tests/work/upgradeStartup.test.ts`.
 - The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
   `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The
-  self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`); a
-  member a row names is not trashed, it leaves (409 `member_in_use`); a file the members step has not been through
-  answers 409 `members_pending` there. **Who writes**: `inWork` sets the session's member for the length of its
+  self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`), and
+  the same holds for a member that holds any account of the file (`src/work/self.ts` puts an account's member back if
+  anything else ever trashed it); a member a row names is not trashed, it leaves (409 `member_in_use`); a file the
+  members step has not been through answers 409 `members_pending` there. The claim (`claimMember`) gives a member the
+  account, makes it the owner and active, and moves what named the made-up self member: each practice, event, diary
+  entry and rule with a change-log row in its own register, the log's own authors with a count (`changesTakenOver`),
+  the tasks with the account in `assigneeId`. **Who writes**: `inWork` sets the session's member for the length of its
   transaction (`src/work/author.ts`, an `AsyncLocalStorage`) and `logChanges` reads it, so every change a request
   makes is the self member's and the services keep their calls; `inWork`'s callback gets the self member's id as its
   third argument; `src/work/self.ts` gives an account that opens Work after the step its own self member. A row
   without a code (a member, a group, the organisation) logs an empty `code`, never an id or a name. **People in the
-  answers**: `service/people.ts` loads the firm's members and groups once per request (`loadPeople`) and the
+  answers**: `service/people.ts` loads the firm's members and groups (`loadPeople`, two small reads) and the
   serializers answer a member as a `MemberRef` (a practice's `responsible` and `collaborator`, an event's `responsible`
   and `answeringMember`, a diary entry's `author` beside `authorText`, a rule's `validatedBy` beside
   `validatedByText`); a write takes the `*MemberId`, checked by `assertAssignable` (the member exists and has not left;
-  one the row already names is kept). The text columns for people are no longer written nor read by any route; the
+  one the row already names is kept). The text columns for people are no longer written by any route (a body that
+  carries one is 400); two are still read, for what came as a written name: a diary entry's (`authorText`) and the
+  catalogue's mark on a rule (`validatedByText`). No text the app writes names a member (a validation's diary line is
+  «Regola X validata.», its author the member): a name in a text would outlive a change of the member's name. The
   `persons` list answers 404. A practice's `visibility` and `groupId` are stored, served and filterable, never
-  enforced; `scope=firm|mine` on the week, the month, the acts, the alarms and the practices is a way of looking, not
-  a permission. A task's assignee is a member (`Task.workAssigneeMemberId`, local only), and the planner's own
-  `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`). `src/work/contract.ts` is
+  enforced; a practice restored after its group went to the trash comes back as `own`. `scope=firm|mine` on the week,
+  the month, the acts, the alarms and the practices is a way of looking, not a permission; an event is a member's when
+  the member answers for it (its own responsible, or else the practice's), the rule of `/views/person/:memberId`. A
+  task's assignee is a member (`Task.workAssigneeMemberId`, local only), the one who answers for the event unless he
+  left, and the planner's own `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`;
+  read back on an event's `openTasks` and with `GET /tasks/assignees`). `src/work/contract.ts` is
   the contract's types (B5), types only: its last lines hold the serializers to them at compile time, so a changed
   answer fails `npm run typecheck:work`. In the tests, `lawyer()` of `tests/work/support.ts` passes the gate of the
   members step at its first request, as the shell's exchange does in the app; `lawyer(name, { gate: false })` leaves

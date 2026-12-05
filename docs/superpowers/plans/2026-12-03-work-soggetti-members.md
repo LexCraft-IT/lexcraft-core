@@ -102,6 +102,10 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
 7. `src/work/contract.ts`: the B5 types of spec §7. The serializers are held to them at compile time (checks in the
    file itself, run by `typecheck:work`), and `tests/work/contract.test.ts` holds the answers' keys at run time.
 8. The canary for members (spec §8): no name in the log's keys, nor in a refusal.
+9. After the two reviews of the draft: the claim (a member written as left becomes active; every reference moved is
+   logged in its own register; the tasks' account), a member that holds any account is protected, a group or a name
+   once in the set, a practice restored after its group went, «mine» as the view by member, the tasks' assignee read
+   back, a short name that names somebody, no member's name in a text the app writes.
 
 ## PR 4: subjects and parties
 

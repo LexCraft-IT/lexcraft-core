@@ -133,7 +133,8 @@ describe.skipIf(!onLocalFile)('creating the confirmed tasks', () => {
     expect(list.body.tasks.map((t: { title: string }) => t.title)).toContain(HEARING_TEMPLATE.title);
     // The event answers with the task still to do.
     const view = (await api.get(`/events/${event.code}`)).body;
-    expect(view.openTasks).toEqual([{ id: task.id, title: HEARING_TEMPLATE.title, plannedDate: '2027-03-05', dueDate: '2027-03-10' }]);
+    // With whose it is: the member who answers for the event.
+    expect(view.openTasks).toEqual([{ id: task.id, title: HEARING_TEMPLATE.title, plannedDate: '2027-03-05', dueDate: '2027-03-10', assignee: expect.objectContaining({ name: 'Verdi', state: 'active' }) }]);
     expect(view.taskWarnings).toEqual([]);
   });
 
@@ -236,7 +237,7 @@ describe.skipIf(!onLocalFile)('a linked task\'s due date follows the event (spec
     expect(postponed.status).toBe(200);
     const next = postponed.body.nextHearing;
     expect(postponed.body.event).toMatchObject({ status: 'postponed', openTasks: [] });
-    expect(next.openTasks).toEqual([{ id: task.id, title: HEARING_TEMPLATE.title, plannedDate: '2027-03-05', dueDate: '2027-04-20' }]);
+    expect(next.openTasks).toEqual([{ id: task.id, title: HEARING_TEMPLATE.title, plannedDate: '2027-03-05', dueDate: '2027-04-20', assignee: expect.objectContaining({ name: 'Verdi' }) }]);
     const moved = await row(task.id);
     expect(day(moved.dueDate)).toBe('2027-04-20');
     expect(moved.workEventId).toBe((await prisma.workEvent.findFirstOrThrow({ where: { code: next.code } })).id);
@@ -483,6 +484,46 @@ describe.skipIf(!onLocalFile)('a task\'s assignee: a member of the firm', () => 
     }
     for (const id of ['nobody', '1', '%00', NOBODY]) expect({ id, status: (await api.post(`/tasks/${id}/assignee`, { memberId: null })).status }).toEqual({ id, status: 404 });
     expect(await stored(task.id)).toEqual({ workAssigneeMemberId: null, assigneeId: null });
+  });
+
+  it('gives no new work to a member who left: the proposal and the task have no assignee', async () => {
+    const api = await lawyer();
+    const other = await addMember(api, 'Paolo Conti');
+    const { proceeding } = await made(api);
+    const event = await handEvent(api, proceeding.code, '2027-03-10', { responsibleMemberId: other });
+    const [template] = await putTemplates(api, [HEARING_TEMPLATE]);
+    const row = (await api.get('/members')).body.members.find((member: { id: string }) => member.id === other);
+    await api.patch(`/members/${other}`, { version: row.version, state: 'left' });
+    // The event still says who answered for it; the work it generates now is nobody's until the lawyer gives it.
+    expect((await api.get(`/events/${event.code}`)).body.responsible).toEqual(ref(other, 'Paolo Conti', 'left'));
+    expect((await api.get(`/events/${event.code}/task-proposals`)).body.proposals[0].assignee).toBeNull();
+    const created = await api.post(`/events/${event.code}/tasks`, { proposals: [{ template: template.id }] });
+    expect(created.body.tasks[0].assignee).toBeNull();
+    expect(await stored(created.body.tasks[0].id)).toEqual({ workAssigneeMemberId: null, assigneeId: null });
+  });
+
+  it('is read back: on the event\'s open tasks, and for the planner with GET /tasks/assignees, the firm\'s or «mine»', async () => {
+    const api = await lawyer();
+    const self = await selfMember(api);
+    const other = await addMember(api, 'Paolo Conti');
+    const mine = await taskOf(api, { event: self });
+    const theirs = await taskOf(api, { event: other });
+    const nobodys = await taskOf(api, {});
+    const all = (await api.get('/tasks/assignees')).body;
+    expect(all).toEqual({ scope: 'firm', assignees: [{ task: mine.id, assignee: ref(self, 'avvocato') }, { task: theirs.id, assignee: ref(other, 'Paolo Conti') }] });
+    expect((await api.get('/tasks/assignees?scope=mine')).body).toEqual({ scope: 'mine', assignees: [{ task: mine.id, assignee: ref(self, 'avvocato') }] });
+    expect((await api.get('/tasks/assignees?scope=theirs')).status).toBe(400);
+    // A task given by hand is there too, and one taken back is not.
+    await api.post(`/tasks/${nobodys.id}/assignee`, { memberId: self });
+    await api.post(`/tasks/${mine.id}/assignee`, { memberId: null });
+    expect(((await api.get('/tasks/assignees?scope=mine')).body.assignees as Array<{ task: string }>).map((entry) => entry.task)).toEqual([nobodys.id]);
+    // Another account's tasks are its own: this one reads none of them.
+    const stranger = await lawyer('altro-avvocato');
+    await taskOf(stranger, { event: await selfMember(stranger) });
+    expect(((await api.get('/tasks/assignees')).body.assignees as Array<{ task: string }>).map((entry) => entry.task).sort()).toEqual([nobodys.id, theirs.id].sort());
+    // A task in the trash is not listed.
+    await prisma.task.update({ where: { id: theirs.id }, data: { deletedAt: new Date() } });
+    expect(((await api.get('/tasks/assignees')).body.assignees as Array<{ task: string }>).map((entry) => entry.task)).toEqual([nobodys.id]);
   });
 
   it('never touches another user\'s task, nor one in the trash: 404', async () => {

@@ -9,7 +9,8 @@
  */
 import type { serializeDiaryEntry, serializeEvent, serializePractice, serializeRule } from './service/serialize';
 import type { claimMember, getOrganisation, listGroups, listMembers } from './service/members';
-import type { setTaskAssignee, taskProposals } from './service/eventTasks';
+import type { createEventTasks, listTaskAssignees, setTaskAssignee, taskProposals } from './service/eventTasks';
+import type { LinkedTask } from './service/linkedTasks';
 
 /** An instant, ISO 8601. */
 export type Iso = string;
@@ -44,12 +45,15 @@ export interface Member {
   /** The ids of its groups. */
   groups: string[];
   version: number;
-  createdAt: Iso | null;
-  updatedAt: Iso | null;
+  createdAt: Iso;
+  updatedAt: Iso;
   deletedAt: Iso | null;
 }
 
-/** `POST /members`; `PATCH` takes any of these and `version`. A name has a letter or a digit, up to 300 characters. */
+/**
+ * `POST /members`; `PATCH` takes any of these and `version`. A name has a letter or a digit, up to 300 characters; a
+ * short name too, up to 100.
+ */
 export interface MemberInput {
   name: string;
   shortName?: string | null;
@@ -114,9 +118,18 @@ export interface RuleValidator {
   validatedByText: string | null;
 }
 
-/** In each proposal of `GET /events/:code/task-proposals`, and in each task of `POST /events/:code/tasks`. */
+/**
+ * In each proposal of `GET /events/:code/task-proposals`, in each task of `POST /events/:code/tasks`, and in each of an
+ * event's `openTasks`. The member who answers for the event, unless he left the firm.
+ */
 export interface TaskProposalAssignee {
   assignee: MemberRef | null;
+}
+
+/** `GET /tasks/assignees?scope=firm|mine`: whose the planner's tasks are. `mine`: the session's member's, «I miei». */
+export interface TaskAssignees {
+  scope: Scope;
+  assignees: Array<{ task: string; assignee: MemberRef }>;
 }
 
 /** `POST /tasks/:taskId/assignee`, body `{ memberId: string | null }`. */
@@ -137,9 +150,13 @@ export interface MemberView {
 /** The stable names of the refusals a page acts on (`error`), beside the Italian sentence (`detail`). */
 export type WorkErrorName =
   | 'version_conflict'
+  /** A member that holds an account stays the owner, in the firm, and is never trashed; a claim asked twice. */
   | 'self_member'
+  /** A member a row names is not trashed: it leaves. */
   | 'member_in_use'
+  /** A group a live practice is visible to is not left out of `PUT /groups`. */
   | 'group_in_use'
+  /** The firm is not set up on this file yet (the members step has not run): close and reopen the app. */
   | 'members_pending'
   | 'work_upgrading'
   | 'work_upgrade_failed';
@@ -150,7 +167,8 @@ export interface WorkError {
 
 // --- The serializers are held to the contract, at compile time -----------------------------------------------------
 
-type Holds<Answer, Shape> = Answer extends Shape ? true : never;
+// In brackets, so that an answer that is a union is held whole: every variant must satisfy the shape, not one.
+type Holds<Answer, Shape> = [Answer] extends [Shape] ? true : never;
 type Answer<F extends (...args: never[]) => unknown> = Awaited<ReturnType<F>>;
 
 /** Each line fails to compile when a route's answer no longer satisfies its type. */
@@ -164,7 +182,10 @@ export type ContractHolds = [
   Holds<ReturnType<typeof serializeDiaryEntry>, DiaryAuthor>,
   Holds<ReturnType<typeof serializeRule>, RuleValidator>,
   Holds<Answer<typeof taskProposals>['proposals'][number], TaskProposalAssignee>,
+  Holds<Answer<typeof createEventTasks>['tasks'][number], TaskProposalAssignee>,
+  Holds<LinkedTask, TaskProposalAssignee>,
   Holds<Answer<typeof setTaskAssignee>, TaskAssignee>,
+  Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true];

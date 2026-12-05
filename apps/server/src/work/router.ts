@@ -15,7 +15,7 @@ import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, 
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
-import { assigneeSchema, createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
+import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
@@ -183,6 +183,9 @@ router.get('/events/:code/task-proposals', async (req, res) => {
 });
 router.post('/events/:code/tasks', async (req, res) => {
   created(res, await createEventTasks(who(req), req.params.code, createTasksSchema.parse(req.body)));
+});
+router.get('/tasks/assignees', async (req, res) => {
+  res.json(await listTaskAssignees(who(req), assigneesQuerySchema.parse(req.query)));
 });
 router.post('/tasks/:taskId/assignee', async (req, res) => {
   res.json(await setTaskAssignee(who(req), req.params.taskId, assigneeSchema.parse(req.body)));

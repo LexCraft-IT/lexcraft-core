@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { WorkGroup, WorkMember, WorkOrganisation } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { writeFromNowAs } from '../author';
+import { nameKey } from '../names';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import type { Group, Member, MemberRole, MemberState, Organisation } from '../contract';
@@ -15,7 +16,8 @@ import { MEMBERS_PENDING, selfOf } from './people';
  * - The organisation is one row per file, made by the members step. A file the step has not been through has none,
  *   and these routes answer 409 `members_pending`.
  * - The self member holds the session's account. It is the owner, and it is never trashed nor set to `left` (409
- *   `self_member`).
+ *   `self_member`). The same holds for a member that holds any account of this file: no account trashes another's
+ *   member, makes it leave or changes its role.
  * - A member a row names is never trashed (409 `member_in_use`): it leaves with the state `left`, which keeps the
  *   history's author.
  * - A row without a code logs an empty code (`logChanges`): a member's change is `member`, ``.
@@ -69,7 +71,7 @@ export function updateOrganisation(userId: string, input: z.infer<typeof updateO
 
 const memberFields = {
   name: v.personName,
-  shortName: v.text(100).nullable(),
+  shortName: v.shortPersonName.nullable(),
   email: v.text(320).nullable(),
   role: v.closed(v.MEMBER_ROLES, 'Ruolo non previsto.'),
   state: v.closed(v.MEMBER_STATES, 'Stato non previsto.'),
@@ -103,8 +105,8 @@ const serializeMember = (row: WorkMember, selfMemberId: string, groups: Readonly
   isSelf: row.id === selfMemberId,
   groups: groups.get(row.id) ?? [],
   version: row.version,
-  createdAt: iso(row.createdAt),
-  updatedAt: iso(row.updatedAt),
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
   deletedAt: iso(row.deletedAt),
 });
 
@@ -130,7 +132,7 @@ export function createMember(userId: string, input: z.infer<typeof createMemberS
   });
 }
 
-const SELF_MEMBER = 'È il membro che usa questo archivio: resta titolare, non lascia lo studio e non si elimina.';
+const SELF_MEMBER = 'Chi usa LexCraft su questo computer resta titolare e attivo nello studio, e non si elimina.';
 
 export function updateMember(userId: string, id: string, input: z.infer<typeof updateMemberSchema>) {
   return inWork(userId, async (tx, registerId, selfMemberId) => {
@@ -139,7 +141,8 @@ export function updateMember(userId: string, id: string, input: z.infer<typeof u
     assertVersion(row.version, input.version);
     const { version: _version, ...patch } = input;
     const diff = changedFields(row, patch);
-    if (row.id === self && (diff.state === 'left' || (diff.role !== undefined && diff.role !== 'owner'))) throw new AppError(409, SELF_MEMBER, 'self_member');
+    // A member that holds an account, the session's or another's, stays in the firm with its role.
+    if (row.userId !== null && ((diff.state !== undefined && diff.state !== 'active') || diff.role !== undefined)) throw new AppError(409, SELF_MEMBER, 'self_member');
     // The self member the step made up, named by the lawyer: there is nothing left to claim.
     const settled = row.id === self && row.claimPending && diff.name !== undefined ? { claimPending: false } : {};
     if (Object.keys(diff).length > 0) {
@@ -167,7 +170,8 @@ export function trashMember(userId: string, id: string, version: number) {
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const row = await liveMember(tx, id);
     assertVersion(row.version, version);
-    if (row.id === selfOf(selfMemberId)) throw new AppError(409, SELF_MEMBER, 'self_member');
+    selfOf(selfMemberId);
+    if (row.userId !== null) throw new AppError(409, SELF_MEMBER, 'self_member');
     if (await memberIsNamed(tx, row.id)) {
       throw new AppError(409, 'Pratiche, eventi o la cronologia nominano questo membro: non si elimina. Se ha lasciato lo studio, indicarlo come uscito.', 'member_in_use');
     }
@@ -180,9 +184,52 @@ export function trashMember(userId: string, id: string, version: number) {
 }
 
 /**
- * «Quale di questi nomi sei tu?» (spec §4): the lawyer says that this member is him. The member takes the account and
- * becomes the owner; the self member the step had made up is merged into it (what named it names this one) and goes
- * to the trash. Only while the self member is still to be claimed: a second claim is refused (409 `self_member`).
+ * Everything that names one member names another instead: the claim, where the member the step made up was this person
+ * all along. Each practice, event, diary entry and rule gains a version and a change-log row for the field **in its own
+ * register**, whoever's it is: a member is the firm's, and a row another account's register holds is told of the change
+ * where its owner reads it. The planner's tasks follow without a row (the log does not keep tasks).
+ *
+ * Read plainly and joined here, never through a relation (Prisma gives SQLite 999 bound values a statement).
+ */
+async function moveReferences(tx: WorkTx, mainRegisterId: string, from: string, to: string): Promise<void> {
+  const practices = await tx.workPractice.findMany({
+    where: { OR: [{ responsibleMemberId: from }, { collaboratorMemberId: from }] },
+    select: { id: true, registerId: true, code: true, responsibleMemberId: true, collaboratorMemberId: true },
+  });
+  for (const practice of practices) {
+    const data = { ...(practice.responsibleMemberId === from ? { responsibleMemberId: to } : {}), ...(practice.collaboratorMemberId === from ? { collaboratorMemberId: to } : {}) };
+    await tx.workPractice.update({ where: { id: practice.id }, data: { ...data, version: { increment: 1 } } });
+    await logChanges(tx, practice.registerId, 'practice', practice.code, practice, data);
+  }
+  for (const event of await tx.workEvent.findMany({ where: { responsibleMemberId: from }, select: { id: true, registerId: true, code: true, responsibleMemberId: true } })) {
+    await tx.workEvent.update({ where: { id: event.id }, data: { responsibleMemberId: to, version: { increment: 1 } } });
+    await logChanges(tx, event.registerId, 'event', event.code, event, { responsibleMemberId: to });
+  }
+  const entries = await tx.workDiaryEntry.findMany({ where: { authorMemberId: from }, select: { id: true, registerId: true, practiceId: true, authorMemberId: true } });
+  if (entries.length > 0) {
+    const codes = new Map((await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
+    for (const entry of entries) {
+      await tx.workDiaryEntry.update({ where: { id: entry.id }, data: { authorMemberId: to, version: { increment: 1 } } });
+      await logChanges(tx, entry.registerId, 'diary', codes.get(entry.practiceId) ?? '', entry, { authorMemberId: to });
+    }
+  }
+  // A rule is the firm's, whatever the register: its change is logged in the session's main one, as the routes do.
+  for (const rule of await tx.workRule.findMany({ where: { validatedByMemberId: from }, select: { id: true, code: true, validatedByMemberId: true } })) {
+    await tx.workRule.update({ where: { id: rule.id }, data: { validatedByMemberId: to, version: { increment: 1 } } });
+    await logChanges(tx, mainRegisterId, 'rule', rule.code, rule, { validatedByMemberId: to });
+  }
+  await tx.task.updateMany({ where: { workAssigneeMemberId: from }, data: { workAssigneeMemberId: to } });
+}
+
+/**
+ * «Quale di questi nomi sei tu?» (spec §4): the lawyer says that this member is him. The member takes the account,
+ * becomes the owner and is in the firm (a member written as «left» or «invited» who is at the keyboard is neither);
+ * the self member the step had made up is merged into it (what named it names this one) and goes to the trash. Only
+ * while the self member is still to be claimed: a second claim is refused (409 `self_member`).
+ *
+ * The change log keeps what happened: a row for every reference moved, and how many of its own rows changed author.
+ * Those rows were written by the account before it had a name; they are the claimed member's, and the count says so
+ * for whoever reads the log later.
  */
 export function claimMember(userId: string, id: string, input: z.infer<typeof claimSchema>) {
   return inWork(userId, async (tx, registerId, selfMemberId) => {
@@ -196,30 +243,28 @@ export function claimMember(userId: string, id: string, input: z.infer<typeof cl
       await logChanges(tx, registerId, 'member', '', self, { claimPending: false });
       return serializeMember(await tx.workMember.findUniqueOrThrow({ where: { id: self.id } }), self.id, await groupsOfMembers(tx));
     }
-    if (row.userId !== null) throw new AppError(409, 'Questo membro usa già un altro archivio.', 'self_member');
-    // What named the made-up member names the claimed one. The planner's `assigneeId` is the account's and stays.
-    const moved = { from: self.id, to: row.id };
-    await tx.workPractice.updateMany({ where: { responsibleMemberId: moved.from }, data: { responsibleMemberId: moved.to, version: { increment: 1 } } });
-    await tx.workPractice.updateMany({ where: { collaboratorMemberId: moved.from }, data: { collaboratorMemberId: moved.to, version: { increment: 1 } } });
-    await tx.workEvent.updateMany({ where: { responsibleMemberId: moved.from }, data: { responsibleMemberId: moved.to, version: { increment: 1 } } });
-    await tx.workDiaryEntry.updateMany({ where: { authorMemberId: moved.from }, data: { authorMemberId: moved.to, version: { increment: 1 } } });
-    await tx.workRule.updateMany({ where: { validatedByMemberId: moved.from }, data: { validatedByMemberId: moved.to, version: { increment: 1 } } });
-    await tx.workChange.updateMany({ where: { authorMemberId: moved.from }, data: { authorMemberId: moved.to } });
-    await tx.task.updateMany({ where: { workAssigneeMemberId: moved.from }, data: { workAssigneeMemberId: moved.to } });
+    if (row.userId !== null) throw new AppError(409, 'Questo membro usa già LexCraft con un proprio accesso.', 'self_member');
+    // The claim is the claimed member's doing, like everything the lawyer writes from here on.
+    writeFromNowAs(row.id);
+    await moveReferences(tx, registerId, self.id, row.id);
+    // The changes the account wrote before it had a name are this member's: their author moves, and the log says how many.
+    const reattributed = (await tx.workChange.updateMany({ where: { authorMemberId: self.id }, data: { authorMemberId: row.id } })).count;
     // Its groups: the ones the claimed member is not in already.
-    const inGroups = new Set((await tx.workGroupMember.findMany({ where: { memberId: moved.to, deletedAt: null }, select: { groupId: true } })).map((link) => link.groupId));
+    const inGroups = new Set((await tx.workGroupMember.findMany({ where: { memberId: row.id, deletedAt: null }, select: { groupId: true } })).map((link) => link.groupId));
     const deletedAt = new Date();
-    for (const link of await tx.workGroupMember.findMany({ where: { memberId: moved.from, deletedAt: null }, select: { id: true, groupId: true } })) {
+    for (const link of await tx.workGroupMember.findMany({ where: { memberId: self.id, deletedAt: null }, select: { id: true, groupId: true } })) {
       if (inGroups.has(link.groupId)) await tx.workGroupMember.update({ where: { id: link.id }, data: { deletedAt, version: { increment: 1 } } });
-      else await tx.workGroupMember.update({ where: { id: link.id }, data: { memberId: moved.to, version: { increment: 1 } } });
+      else await tx.workGroupMember.update({ where: { id: link.id }, data: { memberId: row.id, version: { increment: 1 } } });
     }
     // The account is one member's (a unique index): it leaves the made-up one first.
+    const taken = { userId, role: 'owner', state: 'active' };
     assertUpdated((await tx.workMember.updateMany({ where: { id: self.id, version: self.version }, data: { userId: null, claimPending: false, deletedAt, version: { increment: 1 } } })).count);
-    assertUpdated((await tx.workMember.updateMany({ where: { id: row.id, version: row.version }, data: { userId, role: 'owner', version: { increment: 1 } } })).count);
-    // The claim itself is the claimed member's doing, like everything the lawyer writes from here on.
-    writeFromNowAs(row.id);
+    assertUpdated((await tx.workMember.updateMany({ where: { id: row.id, version: row.version }, data: { ...taken, version: { increment: 1 } } })).count);
+    // The planner's own column is the account's: every task of the member, the ones it had before too, is now this account's.
+    await tx.task.updateMany({ where: { workAssigneeMemberId: row.id }, data: { assigneeId: userId } });
     await logChanges(tx, registerId, 'member', '', self, { userId: null, claimPending: false, deletedAt });
-    await logChanges(tx, registerId, 'member', '', row, { userId, role: 'owner' });
+    await logChanges(tx, registerId, 'member', '', row, taken);
+    if (reattributed > 0) await logChanges(tx, registerId, 'member', '', { changesTakenOver: 0 }, { changesTakenOver: reattributed });
     return serializeMember(await tx.workMember.findUniqueOrThrow({ where: { id: row.id } }), row.id, await groupsOfMembers(tx));
   });
 }
@@ -247,7 +292,8 @@ export function listGroups(userId: string) {
 /**
  * The whole set of groups with their members, written as the lists are (spec §6): a group with an `id` names the
  * version it read, one without is new, one left out goes to the trash. A group a live practice is visible to is not
- * left out (409 `group_in_use`).
+ * left out (409 `group_in_use`). A practice in the trash does not hold its group: if it comes back after the group went,
+ * it comes back to its own people (`restorePractice`), so no live practice names a group that is no longer one.
  */
 export function putGroups(userId: string, input: z.infer<typeof putGroupsSchema>) {
   return inWork(userId, async (tx, registerId) => {
@@ -255,6 +301,11 @@ export function putGroups(userId: string, input: z.infer<typeof putGroupsSchema>
     const live = await tx.workGroup.findMany({ where: { organisationId: organisation.id, deletedAt: null } });
     const byId = new Map(live.map((row) => [row.id, row]));
     const memberIds = new Set((await tx.workMember.findMany({ where: { organisationId: organisation.id, deletedAt: null }, select: { id: true } })).map((member) => member.id));
+    // As the lists: a group is in the set once, and no two groups share a name.
+    const ids = input.groups.flatMap((entry) => (entry.id === undefined ? [] : [entry.id]));
+    if (new Set(ids).size !== ids.length) throw new AppError(400, 'Un gruppo è indicato due volte.');
+    const names = input.groups.map((entry) => nameKey(entry.name));
+    if (new Set(names).size !== names.length) throw new AppError(400, 'Due gruppi hanno lo stesso nome.');
     const kept = new Set<string>();
     const now = new Date();
     for (const entry of input.groups) {

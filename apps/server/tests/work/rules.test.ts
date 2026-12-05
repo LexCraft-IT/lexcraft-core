@@ -101,7 +101,8 @@ describe.skipIf(!onLocalFile)('rules (spec §2.5, §4.6)', () => {
     for (const code of [one.practice.code, two.practice.code]) {
       const diary = (await api.get(`/diary?practice=${code}`)).body.entries;
       expect(diary).toHaveLength(1);
-      expect(diary[0]).toMatchObject({ kind: 'rule_validation', author: ref(bianchi, 'Avv. Bianchi'), authorText: null, text: 'Regola MIA-REGOLA-12 validata da Avv. Bianchi.' });
+      // Who validated it is the entry's author, a member: the text does not carry his name.
+      expect(diary[0]).toMatchObject({ kind: 'rule_validation', author: ref(bianchi, 'Avv. Bianchi'), authorText: null, text: 'Regola MIA-REGOLA-12 validata.' });
     }
     expect((await api.get(`/diary?practice=${idle.practice.code}`)).body.entries).toHaveLength(0);
     // The events' marks follow the validation.

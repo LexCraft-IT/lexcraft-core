@@ -19,8 +19,13 @@ describe('the contract file', () => {
     expect(source.match(/^export (?:const|function|class|let|var) /gm)).toEqual(['export const ']);
     expect(source).toMatch(/^import type /m);
     expect(source).not.toMatch(/^import (?!type )/m);
-    const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>)/gm)].map((m) => m[1] ?? m[2]);
-    expect(held).toEqual(['getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule', 'taskProposals', 'setTaskAssignee']);
+    const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>|(\w+),)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
+    expect(held).toEqual([
+      'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',
+      'taskProposals', 'createEventTasks', 'LinkedTask', 'setTaskAssignee', 'listTaskAssignees',
+    ]);
+    // A union is held whole: the check does not distribute over it.
+    expect(source).toMatch(/type Holds<Answer, Shape> = \[Answer\] extends \[Shape\] \? true : never;/);
     // One `true` per check: a check that failed would be `never`, and the file would not compile.
     expect(source.match(/CONTRACT_HOLDS: ContractHolds = \[(.+)\];/)?.[1].split(', ')).toHaveLength(held.length);
   });
@@ -84,6 +89,13 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     expect(keys(proposal.assignee)).toEqual(MEMBER_REF);
     const task = (await api.post(`/events/${event.code}/tasks`, { proposals: [{ template: template.id }] })).body.tasks[0];
     expect(keys(task.assignee)).toEqual(MEMBER_REF);
+    const open = (await api.get(`/events/${event.code}`)).body.openTasks[0];
+    expect(keys(open)).toEqual(['assignee', 'dueDate', 'id', 'plannedDate', 'title']);
+    expect(keys(open.assignee)).toEqual(MEMBER_REF);
+    const listed = (await api.get('/tasks/assignees')).body;
+    expect(keys(listed)).toEqual(['assignees', 'scope']);
+    expect(keys(listed.assignees[0])).toEqual(['assignee', 'task']);
+    expect(keys(listed.assignees[0].assignee)).toEqual(MEMBER_REF);
     const assigned = (await api.post(`/tasks/${task.id}/assignee`, { memberId: null })).body;
     expect(keys(assigned)).toEqual(['assignee', 'assigneeUserId', 'task']);
   });

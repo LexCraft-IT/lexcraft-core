@@ -240,5 +240,26 @@ describe.skipIf(!onLocalFile)('a practice\'s members and its visibility', () => 
     // Stored, never enforced (G-667): a practice of «its own people» is read by the lawyer who is not one of them.
     expect((await api.get('/practices/P-001')).status).toBe(200);
   });
+
+  it('comes back from the trash to its own people when its group went meanwhile: never to a group that is no longer one', async () => {
+    const api = await lawyer();
+    const [group] = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [] }] })).body.groups as Array<{ id: string }>;
+    const created = await api.post('/practices', { visibility: 'group', groupId: group.id });
+    expect((await api.del(`/practices/P-001?version=${created.body.version}`)).status).toBe(200);
+    // A practice in the trash does not hold its group.
+    expect((await api.put('/groups', { groups: [] })).body.groups).toEqual([]);
+    const restored = await api.post('/practices/P-001/restore', { version: 2 });
+    expect(restored.status).toBe(200);
+    // The narrowest visibility, not the widest: what was a group's is not opened to the whole firm by a restore.
+    expect(restored.body).toMatchObject({ visibility: 'own', group: null, deletedAt: null, version: 3 });
+    expect(await changesOf('practice', 'P-001')).toEqual(expect.arrayContaining([['visibility', 'group', 'own'], ['groupId', group.id, null]]));
+    // No live practice names a group that is in the trash.
+    expect(await prisma.workPractice.count({ where: { deletedAt: null, group: { deletedAt: { not: null } } } })).toBe(0);
+    // With its group still there, it comes back as it was.
+    const [kept] = (await api.put('/groups', { groups: [{ name: 'Societario', members: [] }] })).body.groups as Array<{ id: string }>;
+    const second = await api.post('/practices', { visibility: 'group', groupId: kept.id });
+    await api.del(`/practices/${second.body.code}?version=1`);
+    expect((await api.post(`/practices/${second.body.code}/restore`, { version: 2 })).body).toMatchObject({ visibility: 'group', group: { id: kept.id, name: 'Societario' } });
+  });
 });
 
