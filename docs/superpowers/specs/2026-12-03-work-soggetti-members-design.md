@@ -92,7 +92,7 @@ One table for the firm, whatever the register, like rules and lists: a subject i
 | --- | --- | --- |
 | `id` | uuid | the route's key; never leaves the computer |
 | `kind` | `person` \| `organisation` | «Persona», «Società o ente» |
-| `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri». Never blank and without a NUL (a CHECK): the pseudonymiser replaces the exact names, and an empty one would match everywhere. Up to 300 characters, the width the written names had |
+| `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri». It names somebody: it has a letter or a digit, and no NUL. The pseudonymiser replaces the exact names, and one that is empty, a dash or a zero-width space would match everywhere. The service refuses such a name, the steps leave it out, and a CHECK holds what it can without the code (no NUL, not blank, not ASCII punctuation alone). Up to 300 characters, the width the written names had |
 | `searchName` | text | `name` in lower case, without accents and without the titles of §2.5. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII |
 | `taxCode` | text? | codice fiscale. Its shape is checked (16 letters and digits, or 11 digits) for either kind, because a sole trader's is the owner's 16 characters. Its existence is never checked |
 | `vatNumber` | text? | partita IVA, 11 digits |
@@ -267,18 +267,20 @@ it.
 - **The migration.** One local migration (`npm run local:migration`, then read by hand) adds the tables, the new columns
   and `work_upgrades`. `work_upgrades` records which one-time steps have run: `id`, `name` and `version` are
   `non-personal; yes`; `doneAt`, `createdAt` and `updatedAt` are `personal; confirm`.
-- **Where the steps run.** Two steps in code run at the first `inWork` of a session, beside the catalogue seed. At
-  start-up that is usually the alert job (`noticeJob.ts`), not a request. So a step depends on the user id and the
-  transaction, never on a request.
-  - **In a transaction of their own, with a limit of its own**, before the first request's. A request's transaction
-    has 30 seconds, and a large firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary
-    entries measured 5 seconds for the members step and 8.5 for the subjects step on an Apple Silicon Mac. A step that
-    ran out of time inside a request would roll back and fail every request after it, for good.
+- **Where the steps run.** Two steps in code run at start-up, after the file's migrations and before the server answers
+  its first request, as the migrations do. So a step depends on the user id and the transaction, never on a request.
+  - **In a transaction of their own, with a limit of its own.** A request's transaction has 30 seconds, and a large
+    firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary entries measured 5 seconds
+    for the members step and 8.5 to 10.7 for the subjects step on an Apple Silicon Mac, and twice that file takes all
+    30. The file has one connection behind one lock: a step that ran out of time inside a request would hold the whole
+    app for that long, roll back, and do it again at every request after it, for good.
   - A step never selects through a relation: Prisma gives SQLite 999 bound values a statement and does not split the
     list of a nested relation's load, which fails outright at a thousand practices. It reads each table plainly.
   - Each runs once per local file, recorded in `work_upgrades`. An interrupted run rolls back whole.
   - A step's failure makes every Work route fail, so the steps are tested on every case below, and a step never
-    refuses a row for what it holds: a name is trimmed and loses its NULs, and a name left blank is left out.
+    refuses a row for what it holds: a name is trimmed and loses its NULs, and what names nobody is left out: a blank,
+    and what a firm writes where it has no name («-», «/», «?»). As a subject, a dash would stand on both sides of half
+    the practices.
   - A step logs counts only, never a name, and only once its transaction has committed.
   - Rows in the trash count, in every register: a practice that comes back must come back with its people.
 - **When each step is switched on.** A step is switched on in the same pull request that stops the stage-1 routes from
@@ -317,8 +319,13 @@ it.
 
 1. The practices' client, counterparty and counterparty's lawyer become subjects, the PEC going on the lawyer's subject.
    So does the proceedings' judge.
-   - Nothing a practice says is lost: a second, different PEC for the same lawyer is kept in the subject's notes, and a
-     PEC written without the lawyer's name becomes a subject named after the address, for the lawyer to rename.
+   - **A lawyer of the same name with another PEC is another subject.** The address is the one sign the file gives
+     that «Avv. Rossi» of one practice is not «Avv. Rossi» of another; two subjects can be merged by the lawyer (§2.5,
+     and the duplicates propose them, since they share a search name), and one cannot be split. A name written without
+     an address is the first subject of that name, and takes the address a later practice has for it.
+   - A PEC is kept only in a subject's `pec`, never in its notes: the pseudonymiser's list is built from the names,
+     PECs, tax codes and addresses, and an address in a note would pass in clear.
+   - A PEC written without the lawyer's name becomes a subject named after the address, for the lawyer to rename.
    - A subject's kind is `organisation` when the name ends in a company form: S.r.l., S.r.l.s., S.p.A., S.a.s., S.n.c.,
      S.s. or soc. coop. Otherwise it is `person`.
    - Names equal ignoring case, in different practices, become one subject. Nothing else is joined.
@@ -354,6 +361,12 @@ it.
   names a party, it carries the pseudonym of Work spec §11.3 («Controparte A»).
 - **The mirror builder** builds its payload from the class table, field by field. It never reuses the routes'
   serializers, which carry names for the app's own pages (§7).
+- **No local id goes to the mirror, whatever its class.** A reference marked `yes` (`WorkParty.practiceId`,
+  `WorkPractice.groupId`, a row's own `id`) says that the link may be mirrored, that a party belongs to this practice,
+  not that the local id travels: a local id never changes, so it would link a withdrawn practice to its return, which
+  the mirror id is drawn anew to prevent. The builder gives every row it carries an id of the mirror's own: the mirror
+  id for a practice, one drawn for the mirror for anything else. To be settled with the mirror's stage (Work spec §11),
+  which marked the practice's own `id` and `dossierId` as `yes` before this.
 
 ## 6. The routes
 
@@ -598,6 +611,16 @@ The owner, verbatim: «ok ai tre, aggiungi domiciliatario».
 
 ## Open on 5 December
 
-The words «Studio» and «Titolare» (§3.1, §4) are the owner's to confirm before PR 3 switches the members step on. They
-are two constants of the step, and they stand in for the local profile's username, which the first draft of this
-contract gave as the name and which names nobody.
+Both are the owner's to settle before PR 3 switches the members step on. Neither changes the schema.
+
+1. **The words «Studio» and «Titolare»** (§3.1, §4). They are two constants of the step, and they stand in for the
+   local profile's username, which the first draft of this contract gave as the name and which names nobody.
+2. **«Exactly one name: that name is the self member» (G-666), when the one name is not the lawyer's.** A lawyer alone
+   who wrote only his trainee as a practice's collaborator, and never himself, has one name in the file: the trainee
+   becomes the owner with the account, nothing asks, and from then on every change the lawyer makes is logged as the
+   trainee's. In the desktop app nothing can tell the two cases apart, since the account's name names nobody.
+   - (a) As decided: the one name is the user. Nothing to click, wrong in that case.
+   - (b) The one name is the user, and the page asks once «Sei tu …?». A «no» gives the account to a member the
+     lawyer names, and the other keeps its practices. One click, never wrong for long. It needs the claim route to
+     tell a self member made up by the step from one guessed from a name.
+   - (c) Never guess: «Titolare» holds the account until the lawyer says which name is his, also when there is one.

@@ -75,11 +75,13 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
 5. Task proposals carry the member. `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`, and
    `POST /tasks/:id/assignee` is added.
    - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
-6. **Switch on `members_from_names`**: before the first `inWork` of a session, in a transaction of its own with a limit
-   far above a request's 30 seconds (spec §4), never inside the request's. A cheap read outside any transaction says
-   whether a step is pending.
-   - Tests: the step runs once at first use; a request that fails afterwards does not undo it; the two tests «the steps
-     are not switched on yet» of `tests/work/upgrades.test.ts` are replaced.
+6. **Switch on `members_from_names`**: at start-up, after the migrations and before the server answers (spec §4), in a
+   transaction of its own with a limit far above a request's 30 seconds, never inside a request's. The report is
+   written after the commit (`reportUpgrades`). **Not before the owner has settled the two points open in the spec**
+   («Open on 5 December»): the two words, and the one-name rule of G-666.
+   - Tests: the step runs once at start-up; a request that fails afterwards does not undo it; the two tests «the steps
+     are not switched on yet» of `tests/work/upgrades.test.ts` are replaced; the suite's own start (no `main.ts`) runs
+     it the same way.
 7. `src/work/contract.ts`: the B5 types of spec §7, and a test that the serializers satisfy them.
 
 ## PR 4: subjects and parties
