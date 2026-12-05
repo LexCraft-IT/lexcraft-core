@@ -67,15 +67,19 @@ export function refuseUnregisteredRedirect(clients: OAuthRegisteredClientsStore)
     const params = ((req.method === 'POST' ? req.body : req.query) ?? {}) as Record<string, unknown>;
     const { client_id: clientId, redirect_uri: redirectUri } = params;
     if (typeof clientId !== 'string' || typeof redirectUri !== 'string') return next();
-    Promise.resolve(clients.getClient(clientId))
-      .then((client) => {
-        if (!client || matchesRedirectUri(client.redirect_uris, redirectUri)) return next();
-        refuseRedirectUri(res);
-      })
-      .catch(() => {
-        res.setHeader('Cache-Control', 'no-store');
-        res.status(500).json(new ServerError('Internal Server Error').toResponseObject());
-      });
+    // The second argument, not a `.catch`: the 500 is for a failed look-up only, never for what runs after `next()`.
+    void Promise.resolve()
+      .then(() => clients.getClient(clientId))
+      .then(
+        (client) => {
+          if (!client || matchesRedirectUri(client.redirect_uris, redirectUri)) return next();
+          refuseRedirectUri(res);
+        },
+        () => {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(500).json(new ServerError('Internal Server Error').toResponseObject());
+        },
+      );
   };
 }
 

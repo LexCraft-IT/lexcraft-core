@@ -33,6 +33,8 @@ describe('matchesRedirectUri', () => {
   it('refuses a fragment or credentials, on a loopback address too', () => {
     const registered = ['http://127.0.0.1:1234/callback'];
     expect(matchesRedirectUri(registered, 'http://127.0.0.1:1234/callback#x')).toBe(false);
+    // An empty fragment is a fragment (RFC 6749 §3.1.2), though the parser reports none.
+    expect(matchesRedirectUri(registered, 'http://127.0.0.1:1234/callback#')).toBe(false);
     expect(matchesRedirectUri(registered, 'http://user@127.0.0.1:1234/callback')).toBe(false);
     expect(matchesRedirectUri(registered, 'http://user:secret@127.0.0.1:55555/callback')).toBe(false);
   });

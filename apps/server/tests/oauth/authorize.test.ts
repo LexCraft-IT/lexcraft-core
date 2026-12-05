@@ -143,6 +143,7 @@ describe('GET /oauth/authorize', () => {
       { redirect_uri: 'http://127.0.0.1:33418/callback#fragment', response_type: 'token' },
       { redirect_uri: 'http://127.0.0.1:40000/callback#fragment', code_challenge: undefined },
       { redirect_uri: 'http://127.0.0.1:33418/callback#fragment', code_challenge_method: 'plain' },
+      { redirect_uri: 'http://127.0.0.1:33418/callback#', code_challenge_method: 'plain' },
       { redirect_uri: 'http://user:secret@127.0.0.1:33418/callback', code_challenge_method: 'plain' },
       { redirect_uri: 'http://user:secret@127.0.0.1:33418/callback' },
     ]) {
@@ -216,15 +217,24 @@ describe('GET /oauth/authorize', () => {
     });
   });
 
-  it('still limits the requests of one address', async () => {
+  it('limits the requests of one address, before anything reads the database', async () => {
+    const clientId = await registeredClientId();
     const limited = express();
     limited.use(createOAuthRouter({ ...readOAuthConfig(process.env), requestsPer15Minutes: 2 }));
     const server = limited.listen(0, '127.0.0.1');
+    const lookups = vi.spyOn(serverPrisma.oAuthClient, 'findUnique');
     try {
-      const statuses: number[] = [];
-      for (let i = 0; i < 3; i++) statuses.push((await request(server).get('/oauth/authorize').query(authorizeQuery('no-such-client'))).status);
-      expect(statuses).toEqual([400, 400, 429]);
+      const ask = () => request(server).get('/oauth/authorize').query(authorizeQuery(clientId));
+      expect([(await ask()).status, (await ask()).status]).toEqual([302, 302]);
+      // The redirect rule and the SDK's handler each read the client: the look-ups of the two requests let through.
+      expect(lookups.mock.calls.length).toBeGreaterThan(0);
+      lookups.mockClear();
+      const third = await ask();
+      expect(third.status).toBe(429);
+      expect(third.headers.location).toBeUndefined();
+      expect(lookups).not.toHaveBeenCalled();
     } finally {
+      lookups.mockRestore();
       server.close();
     }
   });

@@ -23,7 +23,8 @@ const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK_H
 
 export function matchesRedirectUri(registered: string[], requested: string): boolean {
   const req = parse(requested);
-  if (!req || req.hash || req.username || req.password) return false;
+  // `includes('#')`, not `req.hash`: a bare `#` at the end parses to an empty fragment.
+  if (!req || requested.includes('#') || req.username || req.password) return false;
   return registered.some((uri) => {
     if (uri === requested) return true;
     const reg = parse(uri);

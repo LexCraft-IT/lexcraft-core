@@ -254,7 +254,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   loopback host over any scheme; a fragment and credentials not looked at) and, for a request of the wrong shape,
   redirects by itself before `beginAuthorization` runs; that one checks again and answers, never throws (a throw from
   the provider becomes a redirect too). The route's limit is the SDK's, taken out of its handler (`rateLimit: false`)
-  and put first, so that nothing reads the database before it. Registration makes every client public
+  and put first, so that nothing reads the database before it (it therefore also counts what the SDK used to refuse
+  before counting: other methods, a body it cannot parse). Registration makes every client public
   (no secret, whatever it asked) and accepts only loopback redirect URIs and
   the `OAUTH_ALLOWED_REDIRECT_URIS` allow-list, at most five; on a loopback
   address only the port may differ (`oauth/redirectUri.ts`). `/oauth/authorize`
