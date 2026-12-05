@@ -9,10 +9,17 @@ describe('where /api/work answers (spec §7.1)', () => {
   // The server job: the app as the online server builds it, with no LEXCRAFT_MODE=local, has no such route.
   it.skipIf(onLocalFile)('does not exist online: an authenticated request gets the 404 of an unknown route', async () => {
     const user = await createTestUser('online-work');
-    for (const route of ['/api/work/status', '/api/work/classes', '/api/work/practices', '/api/work/views/week']) {
+    const routes = [
+      '/api/work/status', '/api/work/classes', '/api/work/practices', '/api/work/views/week',
+      // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §8): the address book holds the
+      // names, tax codes and addresses of clients, counterparties and judges, and never has a route online.
+      '/api/work/subjects', '/api/work/subjects/duplicates', '/api/work/practices/P-001/parties', '/api/work/members', '/api/work/org', '/api/work/groups',
+    ];
+    for (const route of routes) {
       const res = await request(app).get(route).set(authHeader(user));
       expect({ route, status: res.status }).toEqual({ route, status: 404 });
     }
+    expect((await request(app).post('/api/work/subjects').set(authHeader(user)).send({ kind: 'person', name: 'Mario Rossi' })).status).toBe(404);
     expect((await request(app).post('/api/work/practices').set(authHeader(user)).send({})).status).toBe(404);
   });
 
