@@ -25,7 +25,7 @@ export const SCOPE_LABELS: Record<string, string> = {
   [SOURCES_SCOPE]:
     'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
   // G-659, glosse (b): reading only; nothing is written from the app.
-  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall’app non si pubblica nulla)',
+  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse e le discussioni della comunità (solo lettura: dall’app non si pubblica nulla)',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;

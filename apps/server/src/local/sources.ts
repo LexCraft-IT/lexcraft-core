@@ -26,9 +26,9 @@ export const SOURCE_ROUTES = [
 ];
 
 /**
- * The community's glosse, read-only (G-659, glosse (b)): an article's discussions, its passages' and one discussion,
- * GET only, forwarded with the account's token when it holds `community:read`. Never the feed, never a write: those
- * fall through to the app, which answers 503 «sezione online».
+ * The community, read-only: an article's discussions, its passages' and one discussion (G-659, glosse (b)), and the
+ * Forum's Community feed (G-677), GET only, forwarded with the account's token when it holds `community:read`. Never a
+ * write: those fall through to the app, which answers 503 «sezione online».
  */
 export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
 const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
@@ -292,11 +292,9 @@ export function localSources(version: string, forward?: SourcesForward | null): 
     const sources = forwardFor(SOURCES_KIND);
     const glosse = forwardFor(GLOSSE_KIND);
     router.use(SOURCE_ROUTES, (req: Request, res: Response) => void sources(req, res));
-    // The glosse, GET only: the feed and every write fall through to the app's 503 «sezione online».
-    router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response, next) => {
-      if (req.params.threadId?.toLowerCase() === 'feed') return next();
-      void glosse(req, res);
-    });
+    // The community's readings, GET only (`:threadId` covers the feed): every write falls through to the app's 503
+    // «sezione online».
+    router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => void glosse(req, res));
   } else {
     router.use(SOURCE_ROUTES, (_req: Request, res: Response) => void networkNeeded(res));
   }
