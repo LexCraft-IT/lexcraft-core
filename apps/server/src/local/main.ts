@@ -6,6 +6,13 @@
  * - environment: LEXCRAFT_DATA_DIR (the data folder), LEXCRAFT_WEB_DIR (the built web), optionally LEXCRAFT_PORT
  *   (the preferred port, 47310 by default) and LEXCRAFT_SQL_DIR (the local SQL: `sql/` beside the bundle that
  *   `npm run build:local` makes, else prisma/local);
+ * - environment, the practice folder (spec docs/superpowers/specs/2026-11-28-work-three-levels-design.md §8): LEXCRAFT_FOLDER_DIR,
+ *   an absolute path the shell chose with its native dialog, like LEXCRAFT_DATA_DIR (no route ever takes a path, so the page
+ *   never chooses one). Without it the folder is off. With it the server writes the practices there as plain files, at start-up
+ *   and after each write to Work, and tells nothing on stdout. It refuses a folder that is the filesystem root, the data folder,
+ *   inside it, or around it (the encrypted database never sits in a plain-text folder): it logs that on stderr, once, and runs
+ *   without the folder. Optionally LEXCRAFT_FOLDER_NAMES=`codes`: the folders of the practices are named by code alone, so a path
+ *   carries no name (default `titles`: a code and a short title);
  * - stdin, first line: `key=<64 hex> launch=<secret>`. The database key comes from the system's keychain; the launch
  *   secret is made by the shell for this launch. Neither is ever written to a file, a log or the environment;
  * - stdout, once it listens on 127.0.0.1: `LEXCRAFT_READY port=<n> ready_ms=<t>`;
@@ -48,6 +55,21 @@ import { LAUNCH_SECRET } from './guards';
 const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
 const PORT_TRIES = 5;
+
+/**
+ * Why a folder the shell gave cannot hold the practice folder, or null when it can: it must be absolute, and neither the
+ * filesystem root nor the data folder, nor inside it, nor around it (the encrypted database never sits in a plain-text
+ * folder, and a plain-text folder never holds the database). The words carry no path.
+ */
+export function folderRootProblem(folderDir: string, dataDir: string): string | null {
+  if (!path.isAbsolute(folderDir)) return 'LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off';
+  const root = path.resolve(folderDir);
+  const data = path.resolve(dataDir);
+  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  if (root === path.parse(root).root) return 'LEXCRAFT_FOLDER_DIR is the filesystem root: the practice folder is off';
+  if (within(root, data) || within(data, root)) return 'LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off';
+  return null;
+}
 
 function fail(message: string): never {
   process.stderr.write(`[lexcraft] ${message}\n`);
@@ -198,11 +220,25 @@ async function main(): Promise<void> {
   const startNoticeJob = (await import('./work')).localNoticeJob();
   const noticeJob = startNoticeJob({ userId: profile.id, write: (line) => process.stdout.write(line) });
 
+  // The practice folder (spec §8): on only when the shell gave one. A reason to refuse is told once, with no path.
+  let folderJob: { stop: () => void } | null = null;
+  const folderDir = process.env.LEXCRAFT_FOLDER_DIR;
+  if (folderDir) {
+    const root = path.resolve(folderDir);
+    const problem = folderRootProblem(folderDir, dataDir);
+    if (problem) process.stderr.write(`[lexcraft] ${problem}\n`);
+    else {
+      const names = process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles';
+      folderJob = (await import('./work')).localFolderJob()({ userId: profile.id, root, names });
+    }
+  }
+
   let stopping = false;
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
     noticeJob.stop();
+    folderJob?.stop();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

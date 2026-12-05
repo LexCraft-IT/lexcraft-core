@@ -112,6 +112,32 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
   the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
   `taskWarnings`.
+- The practice folder (spec §8, G-629; `src/work/folder/`), written by the app, never read back yet (the read-back, the
+  conflicts and the invalid-file list are the next pull request). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
+  (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
+  filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
+  code and short title): an environment flag, because the app keeps no settings table yet. `job.ts` writes at start-up and,
+  debounced, after each Work write (`notifier.ts`), reached from `main.ts` through `localFolderJob()` in `src/local/work.ts`
+  (loosely typed `require`, never an import); a failure is logged by error code only and never fails a Work write.
+  `GET /api/work/folder` (state) and `POST /api/work/folder/rewrite`; no route takes a path (spec §5.8).
+  `model.ts` is the plain data, `load.ts` reads it from the database (the only file here that does), `layout.ts` is a pure
+  function from the model to the list of files (paths, names, keys), `keys.ts` the one table of front matter keys the files
+  and the JSON Schemas of `_lexcraft/schema/` are both made from, `guide.ts` the text of `AGENTS.md`, `names.ts` the
+  sanitising of every name that becomes a path (`safeName`) and the lock (`resolveInside`), `frontMatter.ts` the flat YAML
+  (the `yaml` package, core schema, no custom tags; keys are Italian labels, computed ones `calcolato_*`, links wikilinks),
+  `writer.ts` the atomic write. The writer touches only a file whose text changed, never writes over an editable file
+  changed or removed outside (`heldBack`; a rewrite on request brings back the removed ones), keeps a practice's folder and
+  a note's or source's name once written but only a name of the style in force (`pinsFrom`: with `codes` no title is ever
+  carried over, and when the style changes the files nobody touched are moved to their new names), and takes the names from
+  one table passed to `layoutFolder`, so files and wikilinks agree (a pinned name is never given to another item, in any
+  case). It never reads, changes or replaces through a link at the file itself (`ELINK`) and checks the real path of the
+  deepest existing folder before every `mkdir` (`EOUTSIDE`). `Fonti/` is the stored `article_text` byte for byte, `0o444`;
+  one changed outside is put back and its copy kept in `_lexcraft/fonti-modificate/` (an update of the stored text keeps no
+  copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
+  `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
+  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back will
+  compare with: path, content and fingerprint are personal and never mirrored. The pure tests are
+  `tests/work/folderLayout.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

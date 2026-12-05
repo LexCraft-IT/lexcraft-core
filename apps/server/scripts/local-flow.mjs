@@ -5,7 +5,7 @@
 // everything again, one process per data folder. Each check prints one line; any failure exits 1.
 //   npm run local:flow
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,6 +22,7 @@ if (!existsSync(MAIN)) {
 const work = mkdtempSync(path.join(tmpdir(), 'lexcraft-flow-'));
 const dataDir = path.join(work, 'data');
 const webDir = path.join(work, 'web');
+const folderDir = path.join(work, 'cartella');
 mkdirSync(webDir, { recursive: true });
 writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>LexCraft</title>');
 const keyHex = randomBytes(32).toString('hex');
@@ -40,7 +41,7 @@ function check(name, ok, detail = '') {
 function start(launchSecret) {
   const child = spawn(process.execPath, [MAIN], {
     cwd: work,
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_FOLDER_DIR: folderDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   running.add(child);
@@ -170,6 +171,20 @@ async function flow() {
   const hearing = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'hearing', title: 'Prima udienza', date: '2027-03-10' } });
   const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
   check('a term is computed from a hearing by a catalogue rule', term.status === 201 && term.json?.computedDate === '2026-12-30', `status ${term.status}, ${term.json?.computedDate}`);
+
+  // The practice folder (spec §8, LEXCRAFT_FOLDER_DIR): the job is in the bundle, writes the folder after the write above, and
+  // the routes say so. A rewrite takes no path.
+  const written = () => existsSync(path.join(folderDir, 'Pratiche')) && readdirSync(path.join(folderDir, 'Pratiche')).some((name) => existsSync(path.join(folderDir, 'Pratiche', name, 'Eventi', 'E-0002.md')));
+  for (let tries = 0; tries < 60 && !written(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 250));
+  const folder = await call(port, { path: '/api/work/folder', headers: { cookie: window1.cookie } });
+  const rewritten = await call(port, { method: 'POST', path: '/api/work/folder/rewrite', headers: web, body: { path: path.join(work, 'altrove') } });
+  const practiceFolders = existsSync(path.join(folderDir, 'Pratiche')) ? readdirSync(path.join(folderDir, 'Pratiche')) : [];
+  check(
+    'the practice folder is written: guides, schemas, the practice and its event',
+    folder.status === 200 && folder.json?.enabled === true && existsSync(path.join(folderDir, 'AGENTS.md')) && existsSync(path.join(folderDir, '_lexcraft/schema/evento.json')) && practiceFolders.length === 1 && existsSync(path.join(folderDir, 'Pratiche', practiceFolders[0], 'Eventi', 'E-0002.md')),
+    `status ${folder.status}, ${JSON.stringify(folder.json)}`,
+  );
+  check('a rewrite writes nothing new and takes no path', rewritten.status === 200 && rewritten.json?.lastReport?.written === 0 && !existsSync(path.join(work, 'altrove')), `status ${rewritten.status}`);
 
   // The alert job's line for the shell (spec §6.3, the contract in src/local/main.ts): a deadline due today, written by the
   // web, is told at once, in counts, with no name of the client or of the event.

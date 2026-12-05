@@ -73,7 +73,7 @@ describe('local migrations', () => {
     const tables = db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number };
     const recorded = db.prepare('SELECT count(*) AS n FROM "_lexcraft_migrations"').get() as { n: number };
     db.close();
-    expect(tables.n).toBe(82 + 11 + 2);
+    expect(tables.n).toBe(82 + 12 + 2);
     expect(recorded.n).toBe(shippedMigrations(SQL_DIR).length);
   });
 
@@ -87,7 +87,7 @@ describe('local migrations', () => {
     const good = { ...local, sqlDir: SQL_DIR };
     expect(migrateLocal(good).created).toBe(true);
     const db = open(local);
-    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(82 + 11 + 2);
+    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(82 + 12 + 2);
     db.close();
   });
 

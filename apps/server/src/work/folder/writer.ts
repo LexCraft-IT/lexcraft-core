@@ -1,0 +1,318 @@
+import { createHash, randomBytes } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type { WorkDb } from '../db';
+import { noteCodeName, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
+import { resolveInside } from './names';
+
+/**
+ * Writes a plan to disk (spec §8.1, §8.2 «Writing back», §8.5): the files whose content changed, nothing else.
+ *
+ * - **Atomic.** A file is written to a temporary file in its own folder and renamed over the target, so an editor, a sync
+ *   client or an agent never reads half of it.
+ * - **Never rewritten for nothing.** A file whose text on disk is the plan's is not touched (not its mtime either), and an
+ *   editor that has it open is not disturbed.
+ * - **What a person edited stays.** An `editable` file whose text on disk is neither the plan's nor the last the app wrote
+ *   (`WorkFolderFile`) was changed outside: the app does not write over it (reading it back is the next pull request). A
+ *   file that is gone is written again only when `recreateMissing` says so, never by itself.
+ * - **What was there before stays.** A file of the app's own (guides, views, schemas) that is already in the folder with
+ *   other content, and that the app did not write, is copied to `_lexcraft/preesistenti/` before the first write over it:
+ *   the folder may be an Obsidian vault the lawyer already had.
+ * - **The sources are the app's.** A `source` is the stored text of a norm, read-only on disk (`0o444`: no write permission
+ *   on macOS, the read-only attribute on Windows). If one was changed outside (its text is not the last the app wrote) it is
+ *   put back from the database and the changed copy is kept in `_lexcraft/fonti-modificate/` (spec §8.5); an update of the
+ *   stored text is not a tampering and keeps no copy.
+ * - **Inside the root.** Every path is resolved under the root; the real path of the deepest folder that exists is checked
+ *   before a folder is made and again before a file is written; a target that is a link, or not a regular file, is never
+ *   read, changed or replaced (`ELINK`). Neither a name nor a link inside the folder can send a write elsewhere.
+ * - **A name that stays, in the style in force.** A practice's folder, and a note's or a source's file, keep the name they
+ *   were first written under (`pinsFrom`), so a renamed dossier does not leave two folders behind, but only a name of the
+ *   current style: with `codes` no title of the lawyer's is ever carried over. When the style changes, the files the app
+ *   wrote and nobody touched are moved to their new names (`moveRecorded`); a file somebody edited stays where it is.
+ *
+ * A failure on one file is recorded by its error code and never stops the others. Nothing here logs a path or a value.
+ */
+
+export const SOURCES_CHANGED_DIR = '_lexcraft/fonti-modificate';
+export const PREEXISTING_DIR = '_lexcraft/preesistenti';
+
+export type FolderRecord = { path: string; entity: string; code: string | null; fingerprint: string; content: string };
+
+export type WriteOptions = {
+  db: WorkDb;
+  registerId: string;
+  /** The folder's root, absolute. */
+  root: string;
+  /** The naming style in force: the names pinned from an earlier run are kept only if they have this style. */
+  names: NameStyle;
+  now?: () => Date;
+  /** Write again the editable files that are gone (the lawyer asked for a full rewrite). */
+  recreateMissing?: boolean;
+};
+
+export type WriteReport = {
+  files: number;
+  written: number;
+  unchanged: number;
+  /** Editable files changed or removed outside: left as they are. */
+  heldBack: number;
+  /** Sources found changed on disk and put back. */
+  restored: number;
+  /** Files the app wrote before and the plan no longer has: left in place. */
+  stale: number;
+  /** Failures, by error code and relative path. */
+  errors: Array<{ path: string; code: string }>;
+};
+
+export const fingerprintOf = (content: string): string => createHash('sha256').update(content, 'utf8').digest('hex');
+
+const practiceFolderOf = (file: string): string | null => /^Pratiche\/([^/]+)/.exec(file)?.[1] ?? null;
+const stemOf = (file: string): string => path.posix.basename(file).replace(/\.md$/, '');
+const practiceCodeOf = (file: string): string => /^Pratiche\/(P-\d+)/.exec(file)?.[1] ?? 'x';
+
+/**
+ * The names already in the folder that the layout keeps, from what the app wrote: only names of the style in force. A
+ * `codes` folder is exactly the code and a note `N-<id>`; a `titles` one is anything else, so switching style never leaves a
+ * client's name in a path (or a code where the lawyer asked for titles).
+ */
+export function pinsFrom(records: readonly FolderRecord[], names: NameStyle): Pins {
+  const folders = new Map<string, string>();
+  const stems = new Map<string, string>();
+  for (const record of records) {
+    if (!record.code) continue;
+    if (record.entity === 'practice') {
+      const folder = practiceFolderOf(record.path);
+      if (folder !== null && (folder === record.code) === (names === 'codes')) folders.set(record.code, folder);
+    } else if (record.entity === 'note' || record.entity === 'source') {
+      const stem = stemOf(record.path);
+      const codeStyle = record.entity === 'note' && (stem === noteCodeName(record.code) || stem.startsWith(`${noteCodeName(record.code)} `));
+      if (record.entity === 'source' || codeStyle === (names === 'codes')) stems.set(`${record.entity}:${record.code}`, stem);
+    }
+  }
+  return { folders, stems };
+}
+
+const exists = (target: string): Promise<boolean> => fs.lstat(target).then(() => true, () => false);
+
+type Seen = { kind: 'missing' } | { kind: 'file' } | { kind: 'other' };
+
+/** What is at a path, without following a link: nothing, a regular file, or anything else (a link, a folder…). */
+async function seen(target: string): Promise<Seen> {
+  try {
+    const stat = await fs.lstat(target);
+    return stat.isFile() ? { kind: 'file' } : { kind: 'other' };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { kind: 'missing' };
+    throw error;
+  }
+}
+
+const fail = (code: string): Error => Object.assign(new Error(code), { code });
+
+function isInside(rootReal: string, real: string): boolean {
+  return real === rootReal || real.startsWith(rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep);
+}
+
+async function assertRealInside(rootReal: string, folder: string): Promise<void> {
+  if (!isInside(rootReal, await fs.realpath(folder))) throw fail('EOUTSIDE');
+}
+
+/** Makes a folder, after checking where the deepest part of it that already exists really is: no link takes it outside. */
+async function mkdirInside(rootReal: string, folder: string): Promise<void> {
+  let ancestor = folder;
+  for (;;) {
+    try {
+      await fs.lstat(ancestor);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+      const parent = path.dirname(ancestor);
+      if (parent === ancestor) throw fail('EOUTSIDE');
+      ancestor = parent;
+    }
+  }
+  await assertRealInside(rootReal, ancestor);
+  await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+  await assertRealInside(rootReal, folder);
+}
+
+/** A file's text, or null when it is not there. The caller has seen that it is a regular file. */
+const readFile = (file: string): Promise<string> => fs.readFile(file, 'utf8');
+
+/** Writes `content` to `target` through a temporary file beside it. The caller has seen that `target` is not a link. */
+async function writeAtomic(target: string, content: string, readOnly: boolean): Promise<void> {
+  const folder = path.dirname(target);
+  const temp = path.join(folder, `.${path.basename(target).slice(0, 40)}.${randomBytes(6).toString('hex')}.tmp`);
+  try {
+    await fs.writeFile(temp, content, { encoding: 'utf8', mode: readOnly ? 0o444 : 0o600, flag: 'wx' });
+    // A read-only target cannot be replaced on Windows: make it writable first (a no-op elsewhere, and never a link).
+    if ((await seen(target)).kind === 'file') await fs.chmod(target, 0o600).catch(() => undefined);
+    await fs.rename(temp, target);
+    if (readOnly) await fs.chmod(target, 0o444);
+  } catch (error) {
+    await fs.rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
+/** A name for a copy kept in `_lexcraft/`: the day, the practice, a random part (two copies never share one), the file. */
+const copyName = (dir: string, stamp: string, file: string): string =>
+  `${dir}/${stamp}-${practiceCodeOf(file)}-${randomBytes(3).toString('hex')}-${file.replace(/^Pratiche\/[^/]+\//, '').replace(/\//g, '__')}`.slice(0, 200);
+
+/** Removes the empty folders under `dir` and `dir` itself if nothing is left in it. Never follows a link. */
+async function pruneEmpty(dir: string): Promise<void> {
+  try {
+    for (const entry of await fs.readdir(dir, { withFileTypes: true })) if (entry.isDirectory()) await pruneEmpty(path.join(dir, entry.name));
+    await fs.rmdir(dir);
+  } catch {
+    // Not empty, or not there: left as it is.
+  }
+}
+
+/**
+ * The files the app wrote under another name (the style changed, a title or a code did) and nobody touched, moved to their
+ * new name. A file edited since, or one whose new name is taken, stays where it is (it is then `stale`). Returns the rows as
+ * they are after the moves.
+ */
+async function moveRecorded(db: WorkDb, registerId: string, root: string, rootReal: string, plan: FolderPlan, rows: Array<FolderRecord & { id: string }>): Promise<void> {
+  const planned = new Map<string, FolderFile[]>();
+  for (const file of plan.files) if (file.code) planned.set(`${file.entity}:${file.code}`, [...(planned.get(`${file.entity}:${file.code}`) ?? []), file]);
+  const recorded = new Map<string, Array<FolderRecord & { id: string }>>();
+  for (const row of rows) if (row.code) recorded.set(`${row.entity}:${row.code}`, [...(recorded.get(`${row.entity}:${row.code}`) ?? []), row]);
+  const paths = new Set(plan.files.map((file) => file.path));
+  const left = new Set<string>();
+  for (const [key, wanted] of planned) {
+    const had = recorded.get(key) ?? [];
+    // Only one file and one record of that identity: an anchored note in several practices is not one file.
+    if (wanted.length !== 1 || had.length !== 1) continue;
+    const [file] = wanted;
+    const [row] = had;
+    if (row.path === file.path || paths.has(row.path)) continue;
+    try {
+      const from = resolveInside(root, row.path);
+      const to = resolveInside(root, file.path);
+      const [now, there] = [await seen(from), await seen(to)];
+      if (now.kind !== 'file' || there.kind !== 'missing' || fingerprintOf(await readFile(from)) !== row.fingerprint) continue;
+      await mkdirInside(rootReal, path.dirname(to));
+      await assertRealInside(rootReal, path.dirname(from));
+      await fs.rename(from, to);
+      // A row left at the new path by an earlier life of it would make the new one a duplicate.
+      await db.workFolderFile.deleteMany({ where: { registerId, path: file.path, NOT: { id: row.id } } });
+      await db.workFolderFile.update({ where: { id: row.id }, data: { path: file.path } });
+      row.path = file.path;
+      left.add(practiceFolderOf(from.slice(root.length + 1).split(path.sep).join('/')) ?? '');
+    } catch {
+      // The file stays where it was; the run goes on.
+    }
+  }
+  // The practice folders the files left: their empty folders go (a folder that still holds a person's file stays).
+  for (const folder of left) if (folder !== '') await pruneEmpty(path.join(root, 'Pratiche', folder));
+}
+
+/** Writes what changed; returns what was done. */
+export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: WriteOptions): Promise<WriteReport> {
+  const { db, registerId, names, now = () => new Date(), recreateMissing = false } = options;
+  const root = path.resolve(options.root);
+  await fs.mkdir(root, { recursive: true });
+  const rootReal = await fs.realpath(root);
+
+  const rows = await db.workFolderFile.findMany({ where: { registerId }, orderBy: [{ writtenAt: 'asc' }, { path: 'asc' }] });
+  // A root with no `_lexcraft/` is a new folder (the shell was given another, or it was emptied): what the app wrote
+  // elsewhere says nothing about it, so no name is kept, no file counts as «deleted», no row is a base.
+  const fresh = !(await exists(path.join(root, '_lexcraft')));
+  const known = fresh ? [] : rows;
+  const plan = layout(pinsFrom(known, names));
+  if (!fresh) await moveRecorded(db, registerId, root, rootReal, plan, known);
+  const records = new Map(rows.map((row) => [row.path, row]));
+  const report: WriteReport = { files: plan.files.length, written: 0, unchanged: 0, heldBack: 0, restored: 0, stale: 0, errors: [] };
+
+  const record = async (file: FolderFile, fingerprint: string): Promise<void> => {
+    const data = { entity: file.entity, code: file.code, fingerprint, content: file.content, writtenAt: now() };
+    const existing = records.get(file.path);
+    if (existing) await db.workFolderFile.update({ where: { id: existing.id }, data: { ...data, version: { increment: 1 } } });
+    else await db.workFolderFile.create({ data: { registerId, path: file.path, ...data } });
+  };
+  const stamp = now().toISOString().replace(/[:.]/g, '-');
+  /** Keeps what is at `target` (its text read by the caller) in a folder of the app's, before the app writes over it. */
+  const keep = async (dir: string, file: FolderFile, text: string): Promise<void> => {
+    const copy = resolveInside(root, copyName(dir, stamp, file.path));
+    await mkdirInside(rootReal, path.dirname(copy));
+    await writeAtomic(copy, text, false);
+  };
+
+  // The folders, empty ones too (Note/, Compiti/…): a person drops a file into them.
+  for (const dir of plan.dirs) {
+    try {
+      await mkdirInside(rootReal, resolveInside(root, dir));
+    } catch (error) {
+      report.errors.push({ path: dir, code: (error as NodeJS.ErrnoException).code ?? 'EFAIL' });
+    }
+  }
+
+  for (const file of plan.files) {
+    try {
+      const target = resolveInside(root, file.path);
+      const fingerprint = fingerprintOf(file.content);
+      const previous = fresh ? undefined : records.get(file.path);
+      const readOnly = file.owner === 'source';
+      // Never through a link, never over a folder: only a regular file is read, changed or replaced.
+      const found = await seen(target);
+      if (found.kind === 'other') throw fail('ELINK');
+      const onDisk = found.kind === 'file' ? await readFile(target) : null;
+      // What is there is the app's own last version: not a person's, not a stranger's.
+      const ours = onDisk !== null && previous !== undefined && fingerprintOf(onDisk) === previous.fingerprint;
+
+      if (onDisk === file.content) {
+        // The text is right. A source must also be read-only (a copy restored from a backup may not be).
+        if (readOnly && ((await fs.stat(target)).mode & 0o222) !== 0) await fs.chmod(target, 0o444);
+        if (!previous || previous.fingerprint !== fingerprint) await record(file, fingerprint);
+        report.unchanged += 1;
+        continue;
+      }
+
+      if (onDisk !== null && file.owner === 'editable' && !ours) {
+        // Changed outside the app (or never written by it): not ours to overwrite.
+        report.heldBack += 1;
+        continue;
+      }
+      if (onDisk === null && file.owner === 'editable' && previous && !recreateMissing) {
+        report.heldBack += 1;
+        continue;
+      }
+
+      await mkdirInside(rootReal, path.dirname(target));
+      if (onDisk !== null && !ours) {
+        // A source changed outside, or a file of the app's that was in the folder before the app (a vault's README): kept.
+        if (file.owner === 'source') {
+          await keep(SOURCES_CHANGED_DIR, file, onDisk);
+          report.restored += 1;
+        } else if (file.owner === 'app') {
+          await keep(PREEXISTING_DIR, file, onDisk);
+        }
+      }
+      await writeAtomic(target, file.content, readOnly);
+      await record(file, fingerprint);
+      report.written += 1;
+    } catch (error) {
+      report.errors.push({ path: file.path, code: (error as NodeJS.ErrnoException).code ?? 'EFAIL' });
+    }
+  }
+
+  // What the app wrote and the plan no longer has: a row whose file is gone goes with it; a file still there is left alone.
+  // (A new folder has no past: the rows of another one are not its to count or to drop.)
+  if (!fresh) {
+    const planned = new Set(plan.files.map((file) => file.path));
+    const [gone, left] = [[] as string[], [] as string[]];
+    for (const row of rows) {
+      if (planned.has(row.path)) continue;
+      try {
+        ((await exists(resolveInside(root, row.path))) ? left : gone).push(row.id);
+      } catch {
+        left.push(row.id);
+      }
+    }
+    if (gone.length > 0) await db.workFolderFile.deleteMany({ where: { id: { in: gone } } });
+    report.stale = left.length;
+  }
+  return report;
+}

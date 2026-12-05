@@ -16,7 +16,7 @@ describe('the classes of the Work fields (spec §11.1)', () => {
     expect(classes).toContainEqual({ model: 'WorkEvent', field: 'date', class: 'personal', mirror: 'confirm' });
     expect(classes).toContainEqual({ model: 'WorkEvent', field: 'title', class: 'pseudonymisable', mirror: 'pseudonymise' });
     expect(classes).toContainEqual({ model: 'WorkRule', field: 'code', class: 'non-personal', mirror: 'yes' });
-    expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set(['WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState']));
+    expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set(['WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState', 'WorkFolderFile']));
   });
 
   it('holds every scalar field of the fragment: none is left without a class', () => {
