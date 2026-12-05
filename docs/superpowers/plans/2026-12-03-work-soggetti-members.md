@@ -56,7 +56,19 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
      - log rows with source `import`;
      - no name in the logs (the logger spied).
 
-## PR 3: members, groups, organisation, assignee and author
+## PR 3a: the steps wired, none switched on
+
+Mergeable before the owner's answers: nothing changes for the lawyer.
+
+1. `src/work/upgrade/startup.ts`: `ENABLED_UPGRADES` (empty), `upgradeWork` (the steps' own transaction, the report
+   after the commit), `upgradeGate` (the first pass starts them; a failure is recorded, never thrown).
+2. The local server: `/api` waits behind the gate (`whenReady` in `src/local/guards.ts`), after the shell's exchange and
+   the window's cookie; the alert job starts after the gate. The Work router answers 503 `work_upgrade_failed` after a
+   failed step.
+3. Tests: the gate's order on a small server; the steps' own transaction and the report after the commit; a failed step
+   (the file as it was, Work 503, the rest answering, no name in the line); nothing switched on.
+
+## PR 3b: members, groups, organisation, assignee and author
 
 1. `logChanges` takes the author member and the source. The change log's `code` is empty for rows without a code.
 2. `src/work/service/members.ts`, and the routes `/org`, `/members`, `/members/:id/claim` and `/groups`, with a uuid
@@ -75,13 +87,11 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
 5. Task proposals carry the member. `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`, and
    `POST /tasks/:id/assignee` is added.
    - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
-6. **Switch on `members_from_names`**: at start-up, after the migrations and before the server answers (spec §4), in a
-   transaction of its own with a limit far above a request's 30 seconds, never inside a request's. The report is
-   written after the commit (`reportUpgrades`). **Not before the owner has settled the two points open in the spec**
-   («Open on 5 December»): the two words, and the one-name rule of G-666.
-   - Tests: the step runs once at start-up; a request that fails afterwards does not undo it; the two tests «the steps
-     are not switched on yet» of `tests/work/upgrades.test.ts` are replaced; the suite's own start (no `main.ts`) runs
-     it the same way.
+6. **Switch on `members_from_names`**: its name goes into `ENABLED_UPGRADES` (PR 3a wired the rest), as the last commit
+   of the pull request. **Not before the owner has settled the two points open in the spec** («Open on 5 December»):
+   the two words, and the one-name rule of G-666.
+   - Tests: the tests «the steps are not switched on yet» of `tests/work/upgrades.test.ts` are replaced; the suite,
+     which has no local server in front of the app, passes the gate itself before a Work request.
 7. `src/work/contract.ts`: the B5 types of spec §7, and a test that the serializers satisfy them.
 
 ## PR 4: subjects and parties

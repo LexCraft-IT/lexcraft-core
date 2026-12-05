@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { randomBytes } from 'node:crypto';
 import express from 'express';
-import { SESSION_PATH, WINDOW_COOKIE, portGuard, readCookie, sameSecret, sessionExchange, windowGuard } from '../../src/local/guards';
+import { SESSION_PATH, WINDOW_COOKIE, portGuard, readCookie, sameSecret, sessionExchange, whenReady, windowGuard } from '../../src/local/guards';
 import { derivedSecrets, parseLaunchLine } from '../../src/local/main';
 import { call } from './http';
 
@@ -119,6 +119,72 @@ describe("the window's cookie", () => {
     expect((await call(port, { path: '/api/health', headers: { cookie: `${WINDOW_COOKIE}=${windowToken}x` } })).status).toBe(403);
     expect((await call(port, { path: '/nowhere', headers: {} })).status).toBe(403);
     expect((await call(port, { path: '/api/health', headers: { cookie: `other=1; ${WINDOW_COOKIE}=${windowToken}` } })).status).toBe(200);
+  });
+});
+
+/**
+ * Step 4 (`whenReady`): what reads the database waits for the file to be ready, behind the shell's exchange and the
+ * window's cookie. The gate is Work's one-time steps (`src/work/upgrade/startup.ts`); here a promise the test holds.
+ */
+describe('what waits for the file to be ready', () => {
+  let gated: http.Server;
+  let gatedPort: number;
+  let passes = 0;
+  let open!: () => void;
+  let fail!: (error: Error) => void;
+  let ready: Promise<void>;
+  const hold = () => {
+    ready = new Promise<void>((resolve, reject) => { open = resolve; fail = reject; });
+    // A failure is the test's to make and to watch: never an unhandled one.
+    ready.catch(() => undefined);
+  };
+
+  beforeAll(async () => {
+    hold();
+    gated = http.createServer();
+    await new Promise<void>((resolve) => gated.listen(0, '127.0.0.1', resolve));
+    gatedPort = (gated.address() as AddressInfo).port;
+    const local = express();
+    local.use(portGuard(gatedPort));
+    local.post(SESSION_PATH, sessionExchange(launchSecret, async () => ({ cookies: [{ name: WINDOW_COOKIE, value: windowToken }] })));
+    local.use(windowGuard(windowToken));
+    const api = whenReady(() => { passes += 1; return ready; }, (req, res) => void res.json({ api: req.path }));
+    local.use((req, res, next) => (req.path.startsWith('/api/') ? api(req, res, next) : next()));
+    local.get('/page', (_req, res) => void res.send('the page'));
+    local.use((_error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => void res.status(500).send('failed'));
+    gated.on('request', local);
+  });
+  afterAll(() => new Promise<void>((resolve) => gated.close(() => resolve())));
+
+  const settledWithin = async <T,>(promise: Promise<T>, ms: number): Promise<T | 'waiting'> => Promise.race([promise, new Promise<'waiting'>((resolve) => setTimeout(() => resolve('waiting'), ms))]);
+
+  it('holds a request to the app until the file is ready, and not the exchange, the page or a refusal', async () => {
+    const first = call(gatedPort, { path: '/api/work/status', headers: withWindow });
+    const second = call(gatedPort, { path: '/api/dossiers', headers: withWindow });
+    expect(await settledWithin(first, 150)).toBe('waiting');
+    // The shell's exchange, which the shell gives 10 seconds, and the page's own files are answered meanwhile.
+    expect((await call(gatedPort, { method: 'POST', path: SESSION_PATH, headers: { authorization: `Bearer ${launchSecret}` } })).status).toBe(200);
+    expect((await call(gatedPort, { path: '/page', headers: withWindow })).text).toBe('the page');
+    // A request the guards refuse never reaches the gate: it does not start the steps.
+    expect(passes).toBe(2);
+    expect((await call(gatedPort, { path: '/api/work/status' })).status).toBe(403);
+    expect((await call(gatedPort, { path: '/api/work/status', headers: { ...withWindow, host: 'evil.example' } })).status).toBe(421);
+    expect(passes).toBe(2);
+    expect(await settledWithin(second, 50)).toBe('waiting');
+
+    open();
+    expect([(await first).text, (await second).text]).toEqual(['{"api":"/api/work/status"}', '{"api":"/api/dossiers"}']);
+    // Once it is ready, a request passes at once.
+    expect(await settledWithin(call(gatedPort, { path: '/api/x', headers: withWindow }), 2000)).toMatchObject({ status: 200 });
+  });
+
+  it('never runs the app on a gate that broke: the error goes to the error handler', async () => {
+    hold();
+    const waiting = call(gatedPort, { path: '/api/work/status', headers: withWindow });
+    fail(new Error('the gate broke'));
+    expect(await waiting).toMatchObject({ status: 500, text: 'failed' });
+    hold();
+    open();
   });
 });
 

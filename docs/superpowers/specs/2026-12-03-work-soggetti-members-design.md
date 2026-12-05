@@ -267,13 +267,22 @@ it.
 - **The migration.** One local migration (`npm run local:migration`, then read by hand) adds the tables, the new columns
   and `work_upgrades`. `work_upgrades` records which one-time steps have run: `id`, `name` and `version` are
   `non-personal; yes`; `doneAt`, `createdAt` and `updatedAt` are `personal; confirm`.
-- **Where the steps run.** Two steps in code run at start-up, after the file's migrations and before the server answers
-  its first request, as the migrations do. So a step depends on the user id and the transaction, never on a request.
-  - **In a transaction of their own, with a limit of its own.** A request's transaction has 30 seconds, and a large
-    firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary entries measured 5 seconds
-    for the members step and 8.5 to 10.7 for the subjects step on an Apple Silicon Mac, and twice that file takes all
-    30. The file has one connection behind one lock: a step that ran out of time inside a request would hold the whole
-    app for that long, roll back, and do it again at every request after it, for good.
+- **Where the steps run.** Once per launch, behind a gate that the page's first request to `/api` opens
+  (`src/work/upgrade/startup.ts`). That request and every one after it wait for the steps before they reach the
+  database; the page's own files do not wait; the alert job starts after them. A step depends on the user id and the
+  transaction, never on a request's content.
+  - **In a transaction of their own, with a limit of its own** (half an hour). A request's transaction has 30 seconds,
+    and a large firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary entries measured
+    5 seconds for the members step and 8.5 to 10.7 for the subjects step on an Apple Silicon Mac, and twice that file
+    takes all 30. The file has one connection behind one lock: a step that ran out of time inside a request would hold
+    the whole app for that long, roll back, and do it again at every request after it, for good.
+  - **Not before the server says it is ready, and not right after.** The app's shell waits 30 seconds for the READY
+    line and then kills the process: a step killed half-way rolls back, and the app would never start again. Once
+    ready, the shell opens the window's session, which reads and writes the database, and gives that answer 10
+    seconds: behind a step holding the lock it would not come. The page's first request comes after both.
+  - **A step that fails** leaves the file as it was and the gate open. The rest of the app works; every Work route
+    answers 503 `work_upgrade_failed` until the next launch tries again; one line on stderr says the kind of the error,
+    never its message.
   - A step never selects through a relation: Prisma gives SQLite 999 bound values a statement and does not split the
     list of a nested relation's load, which fails outright at a thousand practices. It reads each table plainly.
   - Each runs once per local file, recorded in `work_upgrades`. An interrupted run rolls back whole.
@@ -548,7 +557,12 @@ interface TaskAssignee { task: string; assignee: MemberRef | null; assigneeUserI
 type Scope = 'firm' | 'mine';
 ```
 
-Errors follow stage 1: `{ error: string /* Italian */, code?: 'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' }`.
+Errors follow stage 1, as the server answers them (`src/middleware/errorHandler.ts`): `{ detail: string, error?: string }`.
+`detail` is the Italian sentence for the lawyer, `error` the stable name a page acts on:
+`'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' | 'work_upgrade_failed'`. (The
+first draft of this contract had the two the other way round, as `error` and `code`.) A body that does not validate is
+`{ detail, errors: [{ field, message }] }` with 400. `work_upgrade_failed` is a 503 of every Work route after a one-time
+step failed at this launch (§4): the page says to close and reopen the app.
 
 ## 8. Tests
 

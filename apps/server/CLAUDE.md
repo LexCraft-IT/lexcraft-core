@@ -141,9 +141,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
   throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:
   Prisma gives SQLite 999 bound values a statement and does not split the list of a nested relation's load, which fails
-  at a thousand practices (P2029). **Nothing calls `runUpgrades` yet**
-  (`tests/work/upgrades.test.ts`): a step is switched on only in the pull request that stops the routes from writing
-  the text it reads, or what is written after it runs is never migrated.
+  at a thousand practices (P2029). **No step is switched on yet**: `ENABLED_UPGRADES` of `upgrade/index.ts` is
+  empty (`tests/work/upgrades.test.ts`), and a step goes in it only in the pull request that stops the routes from
+  writing the text it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
+  no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
+  only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the page's first
+  request to `/api` starts them, in a transaction of their own with half an
+  hour (`upgradeWork`; a request's has 30 s, and the file has one connection behind one lock), and that request and the
+  ones after it wait in `src/local/guards.ts`'s `whenReady`, before the app, while the page's files do not; the alert
+  job starts after the gate. Never before READY, which the app's shell waits 30 s for before it kills the process, nor
+  before the shell's session exchange, which it gives 10 s and which uses the database. A step that fails leaves the
+  file as it was and the gate open: every Work route answers 503 `work_upgrade_failed` until the next launch, the rest
+  of the app works, and stderr gets the kind of the error (`describeUnexpectedError`), never its message.
 - A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the
   columns the schema it was written from knew. Two written on two branches for the same table lose each other's
   columns. `tests/local/workMigration.test.ts` takes a file of the first release (`m1-init.sql`) through every

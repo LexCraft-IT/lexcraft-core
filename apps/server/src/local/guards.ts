@@ -87,3 +87,16 @@ export function windowGuard(windowToken: string): RequestHandler {
     next();
   };
 }
+
+/**
+ * Step 4, for what reads the database: the request waits for the file to be ready. `ready` is the gate of Work's
+ * one-time steps (`src/work/upgrade/startup.ts`): its first call starts them, and it never rejects. It stands after
+ * the shell's exchange and the window's cookie, so the exchange, which the shell gives 10 seconds, never waits on it,
+ * and before the app, so no request reaches the database while a step holds its one connection.
+ */
+export function whenReady(ready: () => Promise<void>, handler: RequestHandler): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) => {
+    void ready().then(() => handler(req, res, next), next);
+  };
+}
+

@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { UPGRADES, reportUpgrades, runUpgrades, upgradeReport } from '../../src/work/upgrade';
+import { ENABLED_UPGRADES, UPGRADES, reportUpgrades, runUpgrades, upgradeReport } from '../../src/work/upgrade';
 import { made, onLocalFile, prisma } from './support';
 import { census, eventRow, ground, person, practiceRow, proceedingRow, upgrade, type Ground } from './upgradeSupport';
 
@@ -174,22 +174,35 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
 });
 
 /**
- * Until the pull request that stops the routes from writing the names a step reads (spec §9), nothing calls
- * `runUpgrades`: a step that ran now would miss every name written after it. That pull request replaces these two tests
- * with the ones of the step switched on.
+ * Until the pull request that stops the routes from writing the names a step reads (spec §9), no step is switched on: a
+ * step that ran now would miss every name written after it. They are wired (`upgrade/startup.ts`: the gate the page's
+ * first request opens), and the list of the steps that run is empty. That pull request replaces these tests with the
+ * ones of the step switched on.
  */
 describe('the steps are not switched on yet', () => {
+  it('the list of the steps that run is empty', () => {
+    expect([...ENABLED_UPGRADES]).toEqual([]);
+  });
+
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) return entry.name === 'generated' ? [] : files(full);
     return /\.[cm]?[jt]s$/.test(entry.name) ? [full] : [];
   });
 
-  it('no source file outside src/work/upgrade/ names the steps or their runner', () => {
+  it('nothing outside src/work/upgrade/ runs a step: the rest of the server knows the gate and the refusal, nothing else', () => {
     const upgradeDir = path.join(SRC, 'work/upgrade') + path.sep;
-    const naming = files(SRC).filter((file) => !file.startsWith(upgradeDir) && /runUpgrades|reportUpgrades|work\/upgrade|\.\/upgrade|membersFromNames|subjectsFromNames/.test(readFileSync(file, 'utf8')));
-    expect(naming.map((file) => path.relative(SRC, file))).toEqual([]);
-    expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'subjectsFromNames.ts']);
+    const outside = files(SRC).filter((file) => !file.startsWith(upgradeDir));
+    const running = outside.filter((file) => /runUpgrades|reportUpgrades|upgradeWork|membersFromNames|subjectsFromNames|ENABLED_UPGRADES/.test(readFileSync(file, 'utf8')));
+    // (The list of the switched-on steps is in the folder's `index.ts`, and only `startup.ts` reads it.)
+    expect(running.map((file) => path.relative(SRC, file))).toEqual([]);
+    // The seam of the local entry point (the gate) and the Work router (the 503 after a failed step) are the two
+    // files that reach into the folder, and only into its `startup`.
+    const imported = (file: string) => [...readFileSync(file, 'utf8').matchAll(/\b(?:from|import|require)\s*\(?\s*['"]([^'"]*upgrade[^'"]*)['"]/g)].map((m) => m[1]);
+    const reaching = outside.filter((file) => imported(file).length > 0);
+    expect(reaching.map((file) => path.relative(SRC, file).split(path.sep).join('/')).sort()).toEqual(['local/work.ts', 'work/router.ts']);
+    for (const file of reaching) expect(imported(file)).toEqual([expect.stringMatching(/upgrade\/startup$/)]);
+    expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
   });
 
   it.skipIf(!onLocalFile)('the routes still write the names as text, and no request makes a member, a subject or a record of a step', async () => {

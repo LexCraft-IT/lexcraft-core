@@ -16,12 +16,20 @@ import type { UpgradeContext, UpgradeCounts } from './common';
  * - A step hands back counts, never a name, and reports nothing itself: its caller reports once the transaction has
  *   committed (`reportUpgrades`), since a line about a step that was then rolled back would be untrue.
  * - **A step is switched on in the pull request that stops the routes from writing the text it reads** (spec §9):
- *   anything written after a step has run would never be migrated. `enabled` is that switch, and until then nothing
- *   calls `runUpgrades`.
+ *   anything written after a step has run would never be migrated. `ENABLED_UPGRADES` below is that switch.
+ * - This module reads no database of its own (a step is handed its transaction), so a test of the server job can load
+ *   it; `startup.ts`, which opens the transaction, loads only in the desktop app.
  */
 
 export const UPGRADES = ['members_from_names', 'subjects_from_names'] as const;
 export type UpgradeName = (typeof UPGRADES)[number];
+
+/**
+ * The steps that are switched on: the ones `startup.ts` runs behind its gate. **A step goes in this list only in the
+ * pull request that stops the routes from writing the text it reads** (spec §9): what is written after a step has run
+ * is never migrated. None is, yet.
+ */
+export const ENABLED_UPGRADES: readonly UpgradeName[] = [];
 export type { UpgradeContext, UpgradeCounts } from './common';
 /** A step that ran, with what it counted. */
 export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };
