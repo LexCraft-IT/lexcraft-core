@@ -88,6 +88,12 @@ export interface OAuthConfig {
   /** Dynamic registrations allowed per address per hour. */
   registrationsPerHour: number;
   /**
+   * Whether a client may identify itself by the HTTPS address of its metadata document (CIMD, `oauth/cimd/`),
+   * beside dynamic registration. Off, such a client does not exist and the metadata does not announce the feature.
+   * Clients already stored keep their grants either way: the switch decides new sign-ins.
+   */
+  cimdEnabled: boolean;
+  /**
    * Requests per address per 15 minutes on authorize, token and revoke; unset
    * keeps the SDK's defaults (100, 50, 50). Introspection and the token
    * exchange, which the MCP server calls for every user from one address,
@@ -113,6 +119,7 @@ export function readOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
     // Claude's hosted apps (verified on Anthropic's documentation, 2 October 2026).
     allowedRedirectUris: list(env.OAUTH_ALLOWED_REDIRECT_URIS, 'https://claude.ai/api/mcp/auth_callback'),
     registrationsPerHour: parseInt(env.OAUTH_REGISTRATIONS_PER_HOUR || '10', 10),
+    cimdEnabled: env.OAUTH_CIMD_ENABLED === 'true',
     requestsPer15Minutes: env.OAUTH_REQUESTS_PER_15_MINUTES ? parseInt(env.OAUTH_REQUESTS_PER_15_MINUTES, 10) : undefined,
   };
 }
