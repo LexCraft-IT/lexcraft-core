@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { UPGRADES, runUpgrades, upgradeReport } from '../../src/work/upgrade';
@@ -79,6 +80,44 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     expect((await upgrade(other, UPGRADES)).ran).toEqual([]);
     expect(await census()).toEqual(after);
   });
+
+  it('takes a large firm\'s file: more practices, parties and log rows than one statement takes values', async () => {
+    const at = await ground();
+    // Past the 999 bound values Prisma gives SQLite a statement, in every list a step names (a nested relation's load
+    // fails there outright: this is what a step reading through a relation did at a thousand practices).
+    const N = 1100;
+    const people = Array.from({ length: 12 }, (_, i) => `Persona Numero ${i}`);
+    const inParts = async <T,>(rows: T[], write: (part: T[]) => Promise<unknown>) => { for (let i = 0; i < rows.length; i += 400) await write(rows.slice(i, i + 400)); };
+    const dossiers = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), name: `Pratica ${i}`, userId: at.userId }));
+    await inParts(dossiers, (part) => prisma.dossier.createMany({ data: part }));
+    const practices = dossiers.map((dossier, i) => ({
+      id: randomUUID(), registerId: at.registerId, dossierId: dossier.id, code: `P-${String(i + 1).padStart(4, '0')}`,
+      client: `Cliente Numero ${i}`, counterparty: `Controparte ${i % 300} S.r.l.`, counterpartyLawyer: `Avv. Legale ${i % 90}`, counterpartyLawyerPec: `legale${i % 90}@pec.example.invalid`,
+      responsible: people[i % 12], collaborator: people[(i + 5) % 12],
+    }));
+    await inParts(practices, (part) => prisma.workPractice.createMany({ data: part }));
+    const proceedings = practices.map((practice, i) => ({ id: randomUUID(), registerId: at.registerId, practiceId: practice.id, code: `${practice.code}-A`, judge: `Dott. Giudice ${i % 40}` }));
+    await inParts(proceedings, (part) => prisma.workProceeding.createMany({ data: part }));
+    const events = proceedings.map((proceeding, i) => ({ registerId: at.registerId, proceedingId: proceeding.id, code: `E-${String(i + 1).padStart(4, '0')}`, type: 'hearing', title: 'Udienza', date: '2027-01-12', responsible: people[(i * 7) % 12] }));
+    await inParts(events, (part) => prisma.workEvent.createMany({ data: part }));
+    const entries = practices.map((practice, i) => ({ registerId: at.registerId, practiceId: practice.id, date: '2026-12-01', text: 'Nota', author: people[(i * 5) % 12] }));
+    await inParts(entries, (part) => prisma.workDiaryEntry.createMany({ data: part }));
+
+    const { ran, reports } = await upgrade(at, UPGRADES);
+    expect(ran).toEqual(['members_from_names', 'subjects_from_names']);
+    expect(reports).toEqual([
+      `work upgrade members_from_names: organisations=1 members=13 practices=${N} events=${N} diary=${N} rules=0 listItems=0`,
+      `work upgrade subjects_from_names: subjects=${N + 300 + 90 + 40} parties=${N * 4} practices=${N} judges=${N}`,
+    ]);
+    // Every row got its people, none was left behind by a list cut short.
+    expect(await prisma.workPractice.count({ where: { OR: [{ responsibleMemberId: null }, { collaboratorMemberId: null }, { version: { not: 2 } }] } })).toBe(0);
+    expect(await prisma.workEvent.count({ where: { responsibleMemberId: null } })).toBe(0);
+    expect(await prisma.workDiaryEntry.count({ where: { authorMemberId: null } })).toBe(0);
+    expect(await prisma.workParty.count({ where: { role: 'judge', proceedingId: { not: null } } })).toBe(N);
+    expect(await prisma.workChange.count({ where: { source: 'import', entity: 'diary', code: { startsWith: 'P-' } } })).toBe(N);
+    expect(await prisma.workChange.count({ where: { source: 'import', entity: 'party', field: 'subjectId' } })).toBe(N * 4);
+    expect(await prisma.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
+  }, 120_000);
 
   /** A transaction client that fails at one model's `createMany`, as a full disk would half-way through a step. */
   const failingAt = (tx: Record<string, Record<string, unknown>>, model: string): unknown =>

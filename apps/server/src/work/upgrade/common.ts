@@ -8,7 +8,13 @@ export type UpgradeCounts = Record<string, number>;
 /** One row of the change log, as a step writes it. */
 export type ImportChange = { registerId: string; entity: string; code: string; field: string; before: string | null; after: string | null };
 
-/** How many rows one statement takes: well under SQLite's limit of bound values, whatever the row's width. */
+/**
+ * How many rows, or ids, one call names. Prisma gives SQLite 999 bound values a statement: it splits a `createMany`
+ * and a top-level `in` list by itself, but not the list of a nested relation's load, which fails outright past that
+ * (P2029). So a step never selects through a relation: it reads each table plainly and joins in memory, and it names
+ * ids in lists of this size. A firm with more than a thousand practices is the case, and `tests/work/upgrades.test.ts`
+ * holds it.
+ */
 export const CHUNK = 200;
 
 export function chunks<T>(list: readonly T[], size: number = CHUNK): T[][] {

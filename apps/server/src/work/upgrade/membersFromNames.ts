@@ -57,8 +57,11 @@ export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: U
   const entries = await tx.workDiaryEntry.findMany({
     where: { author: { not: null } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-    select: { id: true, registerId: true, author: true, authorMemberId: true, practice: { select: { code: true } } },
+    select: { id: true, registerId: true, practiceId: true, author: true, authorMemberId: true },
   });
+  // A diary entry is logged under its practice's code: read on its own and joined here, never through the relation
+  // (see CHUNK in ./common).
+  const practiceCode = new Map(entries.length === 0 ? [] : (await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
   const catalogueMark = nameKey(CATALOGUE_VALIDATED_BY);
   const rules = (await tx.workRule.findMany({
     where: { validatedBy: { not: null } },
@@ -149,7 +152,7 @@ export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: U
     const memberId = entry.authorMemberId ?? idOf(entry.author);
     if (memberId === null || memberId === entry.authorMemberId) continue;
     entryGroups.add(memberId, memberId, entry.id);
-    changes.push({ registerId: entry.registerId, entity: 'diary', code: entry.practice.code, field: 'authorMemberId', before: null, after: memberId });
+    changes.push({ registerId: entry.registerId, entity: 'diary', code: practiceCode.get(entry.practiceId) ?? '', field: 'authorMemberId', before: null, after: memberId });
   }
   let entryRows = 0;
   for (const { value, ids } of entryGroups.groups.values()) {

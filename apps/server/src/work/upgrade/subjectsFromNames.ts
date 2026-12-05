@@ -34,12 +34,16 @@ export async function subjectsFromNames(tx: WorkTx, { registerId, at }: UpgradeC
   const changes: ImportChange[] = [];
   const practices = await tx.workPractice.findMany({
     orderBy: [{ createdAt: 'asc' }, { code: 'asc' }, { id: 'asc' }],
-    select: {
-      id: true, registerId: true, code: true, deletedAt: true,
-      client: true, counterparty: true, counterpartyLawyer: true, counterpartyLawyerPec: true,
-      proceedings: { orderBy: [{ code: 'asc' }, { id: 'asc' }], select: { id: true, code: true, judge: true, deletedAt: true } },
-    },
+    select: { id: true, registerId: true, code: true, deletedAt: true, client: true, counterparty: true, counterpartyLawyer: true, counterpartyLawyerPec: true },
   });
+  // The proceedings that name a judge, read on their own and joined here: never through the relation (see CHUNK).
+  const judged = await tx.workProceeding.findMany({
+    where: { judge: { not: null } },
+    orderBy: [{ code: 'asc' }, { id: 'asc' }],
+    select: { id: true, practiceId: true, code: true, judge: true, deletedAt: true },
+  });
+  const proceedingsOf = new Map<string, typeof judged>();
+  for (const proceeding of judged) proceedingsOf.set(proceeding.practiceId, [...(proceedingsOf.get(proceeding.practiceId) ?? []), proceeding]);
 
   // 1. The subjects, by name.
   const subjects = new Map<string, Subject>();
@@ -83,7 +87,7 @@ export async function subjectsFromNames(tx: WorkTx, { registerId, at }: UpgradeC
     const pec = cleanName(practice.counterpartyLawyerPec);
     const lawyerName = lawyer ?? pec;
     if (lawyerName) add(subjectFor(lawyerName, pec), 'counterparty_lawyer', null);
-    for (const proceeding of practice.proceedings) {
+    for (const proceeding of proceedingsOf.get(practice.id) ?? []) {
       const judge = cleanName(proceeding.judge);
       if (!judge) continue;
       add(subjectFor(judge), 'judge', proceeding);
