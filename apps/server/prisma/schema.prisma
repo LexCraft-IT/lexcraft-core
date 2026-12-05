@@ -2395,6 +2395,13 @@ enum PraticaFileAutore {
   claude
 }
 
+// What a case file is for: `atto` is what the firm produces or the client shares; `fonte` is an outside document the
+// user brings as a source (sector guidelines, practice notes), kept apart from the acts.
+enum PraticaFileRuolo {
+  atto
+  fonte
+}
+
 model PraticaFile {
   id        String  @id @default(uuid())
   userId    String  @map("user_id")
@@ -2413,6 +2420,8 @@ model PraticaFile {
   // 1 for an original, then 2, 3... within its group.
   versione  Int     @default(1)
   autore    PraticaFileAutore @default(utente)
+  // `fonte` only by the user's own upload; a version has its original's role; a connected app always deposits `atto`.
+  ruolo     PraticaFileRuolo  @default(atto)
   // Which connected application deposited it (MCP); null = the user. Set by the server, never from a body.
   createdByClientId   String? @map("created_by_client_id")
   createdByClientName String? @map("created_by_client_name")

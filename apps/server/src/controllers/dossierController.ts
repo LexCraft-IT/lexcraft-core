@@ -128,7 +128,14 @@ async function serializeDossiersFor(req: Request, dossiers: Parameters<typeof se
   const view = await assistantViewFor(req, dossiers.flatMap((d) => d.items));
   const hideNotes = hidesNoteText(req);
   const hideNormText = hidesNormText(req);
-  return dossiers.map((d) => serializeDossier(d, view, hideNotes, hideNormText));
+  // The files carry no foreign key to the dossier (schema.prisma, PraticaFile), so the count is one grouped read.
+  const sources = dossiers.length === 0 ? [] : await prisma.praticaFile.groupBy({
+    by: ['dossierId'],
+    where: { userId: dossiers[0].userId, dossierId: { in: dossiers.map((d) => d.id) }, ruolo: 'fonte', versioneDi: null, deletedAt: null },
+    _count: { _all: true },
+  });
+  const sourceCount = new Map(sources.map((row) => [row.dossierId, row._count._all]));
+  return dossiers.map((d) => ({ ...serializeDossier(d, view, hideNotes, hideNormText), external_source_count: sourceCount.get(d.id) ?? 0 }));
 }
 
 /**
