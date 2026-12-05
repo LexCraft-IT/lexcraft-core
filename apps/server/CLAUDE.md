@@ -121,8 +121,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
   log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
   and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a
-  subject, a member or the organisation, is `personal; never`, which `tests/local/workClasses.test.ts` holds. A name is
-  never blank and holds no NUL (CHECKs), a tax code is 16 capital letters and digits or 11 digits. The text columns the
+  subject, a member or the organisation, is `personal; never`, which `tests/local/workClasses.test.ts` holds by name
+  and by relation (the scalar of every relation to a subject, an alias, a party, a member or the organisation). A name
+  names somebody: `cleanName` keeps only one with a letter or a digit («-», a zero-width space, a lone accent are no
+  name: the pseudonymiser replaces the exact names, and such a one would match everywhere), and the CHECKs are what is
+  left without the code (no NUL, not blank, not ASCII punctuation alone). A tax code is 16 capital letters and digits or
+  11 digits. The text columns the
   routes still write (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a proceeding's
   judge; an event's responsible) are what the steps read. `src/work/names.ts` is how names are compared, pure:
   `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
@@ -130,7 +134,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
   transaction (whole or not at all), and answers each with its counts, never a name; the caller reports them
   (`reportUpgrades`) once its transaction has committed. `members_from_names` makes the organisation and the members
-  and writes their ids, `subjects_from_names` makes the subjects and the parties. The local profile's username is a
+  and writes their ids, `subjects_from_names` makes the subjects and the parties (names equal ignoring case are one
+  subject; a lawyer of the same name with another PEC is another, since two can be merged and one cannot be split, and
+  a PEC is in the pseudonymiser's list only as a subject's `pec`). The local profile's username is a
   constant that names nobody (`LOCAL_ACCOUNT_NAME`, held equal to `LOCAL_PROFILE.username`): it is never given as a
   name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
   throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:

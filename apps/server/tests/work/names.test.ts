@@ -13,6 +13,13 @@ describe('cleanName: a written name as it is kept', () => {
     for (const blank of [null, undefined, '', '   ', '\t\r\n', ' ', '\u0000', ' \u0000 ']) expect(cleanName(blank)).toBeNull();
   });
 
+  it('keeps only a name with a letter or a digit: a dash, a mark or what cannot be seen names nobody', () => {
+    const nobody = ['-', ' - ', '/', '?', '...', '—', '–', '«»', '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~', '\u200b', '\u0085', '\u2028', '\u2029', '\u3000', '\ufeff', '\u0301', '\u000b\u000c', '\u200b-\u200b'];
+    for (const text of nobody) expect({ text, name: cleanName(text) }).toEqual({ text, name: null });
+    // With one, it is a name, and it is kept as written.
+    for (const text of ['-a-', '12', 'n.d.', 'A', 'Иванов', '王小明', 'D\'Àngelo', '3M S.p.A.']) expect(cleanName(text)).toBe(text);
+  });
+
   it('takes a NUL out, which the tables refuse, and changes nothing else', () => {
     expect(cleanName('Mario\u0000 Rossi')).toBe('Mario Rossi');
     expect(cleanName('Avv. Niccolò D\'Àngelo')).toBe('Avv. Niccolò D\'Àngelo');

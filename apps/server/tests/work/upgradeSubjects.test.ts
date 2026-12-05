@@ -61,22 +61,57 @@ describe.skipIf(!onLocalFile)('subjects_from_names: the subjects', () => {
     expect(await prisma.workSubjectAlias.count()).toBe(0);
   });
 
-  it('puts the lawyer\'s PEC on the lawyer\'s subject, keeps a second one in the notes, and loses none', async () => {
+  it('puts the lawyer\'s PEC on the lawyer\'s subject, and makes a lawyer of the same name with another PEC another subject', async () => {
     const at = await ground();
-    await practiceRow(at, 'P-001', { client: 'Mario Rossi', counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: ' carlo.ferri@pec.example.invalid ' });
-    await practiceRow(at, 'P-002', { counterpartyLawyer: 'avv. carlo ferri', counterpartyLawyerPec: 'CARLO.FERRI@pec.example.invalid' });
-    await practiceRow(at, 'P-003', { counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: 'studio.ferri@pec.example.invalid' });
-    await practiceRow(at, 'P-004', { counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: 'studio.ferri@pec.example.invalid' });
-    await practiceRow(at, 'P-005', { counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: 'terza@pec.example.invalid' });
-    await practiceRow(at, 'P-006', { counterpartyLawyer: 'Avv. Lucia Gallo' });
-    await practiceRow(at, 'P-007', { client: 'Avv. Lucia Gallo', counterpartyLawyer: 'Avv. Lucia Gallo', counterpartyLawyerPec: 'lucia.gallo@pec.example.invalid' });
+    const practices = [
+      await practiceRow(at, 'P-001', { client: 'Mario Rossi', counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: ' carlo.ferri@pec.milano.example.invalid ' }),
+      // The same address in another hand is the same lawyer.
+      await practiceRow(at, 'P-002', { counterpartyLawyer: 'avv. carlo ferri', counterpartyLawyerPec: 'CARLO.FERRI@pec.milano.example.invalid' }),
+      // Another address under the same name: the one sign the file gives that these are two people.
+      await practiceRow(at, 'P-003', { counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: 'carlo.ferri@pec.roma.example.invalid' }),
+      await practiceRow(at, 'P-004', { counterpartyLawyer: 'AVV. CARLO FERRI', counterpartyLawyerPec: 'carlo.ferri@pec.roma.example.invalid' }),
+      await practiceRow(at, 'P-005', { counterpartyLawyer: 'Avv. Carlo Ferri', counterpartyLawyerPec: 'terzo@pec.example.invalid' }),
+      // The name without an address is the first of that name: the step cannot know better, and says nothing more.
+      await practiceRow(at, 'P-006', { counterpartyLawyer: 'Avv. Carlo Ferri' }),
+    ];
     await upgrade(at, STEP);
-    const byName = new Map((await subjects()).map((subject) => [subject.name, subject]));
-    expect(byName.get('Avv. Carlo Ferri')).toMatchObject({ pec: 'carlo.ferri@pec.example.invalid', notes: 'Altra PEC indicata nelle pratiche: studio.ferri@pec.example.invalid; terza@pec.example.invalid' });
-    // A PEC written in a later practice reaches the subject the earlier practice made, whatever role named it first.
-    expect(byName.get('Avv. Lucia Gallo')).toMatchObject({ pec: 'lucia.gallo@pec.example.invalid', notes: null });
-    expect(byName.get('Mario Rossi')).toMatchObject({ pec: null, notes: null });
-    expect((await parties()).filter((party) => party.includes('counterparty_lawyer'))).toHaveLength(7);
+    const ferri = await prisma.workSubject.findMany({ where: { searchName: 'carlo ferri' }, orderBy: { pec: 'asc' }, select: { id: true, name: true, pec: true, notes: true } });
+    expect(ferri.map(({ name, pec, notes }) => ({ name, pec, notes }))).toEqual([
+      { name: 'Avv. Carlo Ferri', pec: 'carlo.ferri@pec.milano.example.invalid', notes: null },
+      { name: 'Avv. Carlo Ferri', pec: 'carlo.ferri@pec.roma.example.invalid', notes: null },
+      { name: 'Avv. Carlo Ferri', pec: 'terzo@pec.example.invalid', notes: null },
+    ]);
+    const lawyerOf = new Map((await prisma.workParty.findMany({ where: { role: 'counterparty_lawyer' }, select: { practiceId: true, subjectId: true } })).map((party) => [party.practiceId, party.subjectId]));
+    expect(practices.map((practice) => lawyerOf.get(practice.id))).toEqual([ferri[0].id, ferri[0].id, ferri[1].id, ferri[1].id, ferri[2].id, ferri[0].id]);
+    // Every address is in a subject's `pec`, where the pseudonymiser's list of names is built from: none in the notes.
+    expect(await prisma.workSubject.count({ where: { notes: { not: null } } })).toBe(0);
+    // They share a search name, so the duplicates will offer them to the lawyer, who alone can say they are one.
+    expect(new Set(ferri.map((subject) => subject.id)).size).toBe(3);
+  });
+
+  it('gives a name first written without an address the address a later practice has for it', async () => {
+    const at = await ground();
+    await practiceRow(at, 'P-001', { counterpartyLawyer: 'Avv. Lucia Gallo' });
+    await practiceRow(at, 'P-002', { client: 'Avv. Lucia Gallo', counterpartyLawyer: 'avv. lucia gallo', counterpartyLawyerPec: 'lucia.gallo@pec.example.invalid' });
+    await practiceRow(at, 'P-003', { client: 'Mario Rossi' });
+    await upgrade(at, STEP);
+    expect((await subjects()).map(({ name, pec, notes }) => ({ name, pec, notes }))).toEqual([
+      { name: 'Avv. Lucia Gallo', pec: 'lucia.gallo@pec.example.invalid', notes: null },
+      { name: 'Mario Rossi', pec: null, notes: null },
+    ]);
+    expect(await parties()).toEqual(['P-001 counterparty_lawyer theirs 0 Avv. Lucia Gallo', 'P-002 client ours 0 Avv. Lucia Gallo', 'P-002 counterparty_lawyer theirs 1 Avv. Lucia Gallo', 'P-003 client ours 0 Mario Rossi']);
+  });
+
+  it('leaves out what names nobody: a dash where a firm had no name is not a subject on both sides of its practices', async () => {
+    const at = await ground();
+    await practiceRow(at, 'P-001', { client: 'Mario Rossi', counterparty: '-', counterpartyLawyer: '/', counterpartyLawyerPec: '-' });
+    await practiceRow(at, 'P-002', { client: '-', counterparty: 'Verdi S.r.l.', counterpartyLawyer: '?' });
+    const empty = await practiceRow(at, 'P-003', { client: '\u200b', counterparty: '—', counterpartyLawyer: '\u0085', counterpartyLawyerPec: '\u2028' });
+    await proceedingRow(at, empty.id, 'P-003-A', { judge: '...' });
+    const { reports } = await upgrade(at, STEP);
+    expect((await subjects()).map((subject) => subject.name)).toEqual(['Mario Rossi', 'Verdi S.r.l.']);
+    expect(await parties()).toEqual(['P-001 client ours 0 Mario Rossi', 'P-002 counterparty theirs 0 Verdi S.r.l.']);
+    expect(reports).toEqual(['work upgrade subjects_from_names: subjects=2 parties=2 practices=2 judges=0']);
   });
 
   it('keeps a PEC written without the lawyer\'s name: a subject named after the address, for the lawyer to rename', async () => {

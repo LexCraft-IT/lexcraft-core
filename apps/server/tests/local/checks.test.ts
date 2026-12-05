@@ -229,6 +229,27 @@ describe('the local file refuses a row that breaks a CHECK', () => {
     ['a name with a NUL in it', 'work_subjects', { name: 'Mario\u0000Rossi' }, 'work_subjects_name_check'],
     ['a name that starts with a NUL', 'work_members', { name: '\u0000Rossi' }, 'work_members_name_check'],
     ['an alias of a no-break space', 'work_subject_aliases', { name: ' \u00a0 ' }, 'work_subject_aliases_name_check'],
+    // What cannot be seen is blank: each of these alone is no name.
+    ['a name of a vertical tab and a form feed', 'work_subjects', { name: '\u000b\u000c' }, 'work_subjects_name_check'],
+    ['a name of a next-line character', 'work_subjects', { name: '\u0085' }, 'work_subjects_name_check'],
+    ['a name of a zero-width space', 'work_members', { name: '\u200b' }, 'work_members_name_check'],
+    ['a name of a line separator and a paragraph separator', 'work_subjects', { name: '\u2028\u2029' }, 'work_subjects_name_check'],
+    ['a name of an ideographic space', 'work_organisations', { name: '\u3000' }, 'work_organisations_name_check'],
+    ['a name of a byte order mark', 'work_groups', { name: '\ufeff' }, 'work_groups_name_check'],
+    // What a firm writes where it has no name: ASCII punctuation alone is no name either.
+    ['a name that is a dash', 'work_subjects', { name: '-' }, 'work_subjects_name_check'],
+    ['a name that is a dash between spaces', 'work_subjects', { name: ' - ' }, 'work_subjects_name_check'],
+    ['a name that is a slash', 'work_members', { name: '/' }, 'work_members_name_check'],
+    ['a name of dots, a question mark, brackets, a backtick and a tilde', 'work_subject_aliases', { name: '...?[]`~' }, 'work_subject_aliases_name_check'],
+    ['a name of every ASCII punctuation mark', 'work_subjects', { name: '!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~' }, 'work_subjects_name_check'],
+    ['a name with a letter among dashes', 'work_subjects', { name: '-a-' }, null],
+    ['a name of digits', 'work_subjects', { name: '12' }, null],
+    ['a name with an apostrophe and an accent', 'work_subjects', { name: 'Niccolò D\'Àngelo' }, null],
+    ['a name in another alphabet', 'work_subjects', { name: 'Иванов' }, null],
+    ['a name in ideographs', 'work_members', { name: '王小明' }, null],
+    // The limit of a CHECK, said aloud: it cannot tell a letter of every alphabet, so punctuation that is not ASCII
+    // gets by here. The code refuses it (cleanName keeps only a name with a letter or a digit).
+    ['a name that is a long dash, which only the code refuses', 'work_subjects', { name: '—' }, null],
     ['a company', 'work_subjects', { kind: 'organisation' }, null],
     ['a domiciliary on our side', 'work_parties', { role: 'domiciliary', side: 'ours' }, null],
     ['an expert marked as ours', 'work_parties', { role: 'expert', side: 'ours' }, null],

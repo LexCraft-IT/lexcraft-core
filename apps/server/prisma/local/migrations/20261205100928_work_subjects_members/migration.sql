@@ -18,7 +18,7 @@ CREATE TABLE "work_subjects" (
     "deleted_at" DATETIME,
     CONSTRAINT "work_subjects_merged_into_id_fkey" FOREIGN KEY ("merged_into_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_subjects_kind_check" CHECK ("kind" IN ('person', 'organisation')),
-    CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0),
+    CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*'),
     CONSTRAINT "work_subjects_tax_code_check" CHECK ("tax_code" IS NULL OR (instr("tax_code", char(0)) = 0 AND ("tax_code" GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]' OR "tax_code" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))),
     CONSTRAINT "work_subjects_vat_number_check" CHECK ("vat_number" IS NULL OR (instr("vat_number", char(0)) = 0 AND "vat_number" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]')),
     CONSTRAINT "work_subjects_not_merged_into_self_check" CHECK ("merged_into_id" IS NULL OR "merged_into_id" <> "id")
@@ -35,7 +35,7 @@ CREATE TABLE "work_subject_aliases" (
     "updated_at" DATETIME NOT NULL,
     "deleted_at" DATETIME,
     CONSTRAINT "work_subject_aliases_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "work_subjects" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+    CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 );
 
 -- CreateTable
@@ -68,7 +68,7 @@ CREATE TABLE "work_organisations" (
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+    CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 );
 
 -- CreateTable
@@ -91,7 +91,7 @@ CREATE TABLE "work_members" (
     CONSTRAINT "work_members_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff')),
     CONSTRAINT "work_members_state_check" CHECK ("state" IN ('active', 'invited', 'left')),
-    CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+    CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 );
 
 -- CreateTable
@@ -104,7 +104,7 @@ CREATE TABLE "work_groups" (
     "updated_at" DATETIME NOT NULL,
     "deleted_at" DATETIME,
     CONSTRAINT "work_groups_organisation_id_fkey" FOREIGN KEY ("organisation_id") REFERENCES "work_organisations" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+    CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 );
 
 -- CreateTable

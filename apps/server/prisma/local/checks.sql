@@ -95,32 +95,36 @@ CONSTRAINT "work_task_templates_event_type_check" CHECK ("event_type" IS NULL OR
 CONSTRAINT "work_task_templates_days_before_check" CHECK ("days_before" >= 0)
 
 -- local-only (work_): subjects and the firm's members (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md
--- §2-3). The fixed lists are text. A name is never blank (spaces, tabs, line ends and no-break spaces set aside, since
--- SQLite's trim() takes off only spaces by itself) and holds no NUL: the pseudonymiser replaces the exact names, and an
--- empty one would match everywhere. A tax code is 16 capital letters and digits or 11 digits, a VAT number 11 digits:
--- the shape only, never whether it exists. GLOB reads a text up to a NUL, so each shape refuses a NUL outright.
+-- §2-3). The fixed lists are text. A name names somebody: the pseudonymiser replaces the exact names, and one that is
+-- empty, or a dash, would match everywhere. The code keeps only a name with a letter or a digit (src/work/names.ts);
+-- no CHECK can say that of every alphabet, so these are what is left when the code is not there: no NUL; not blank,
+-- the blanks being the tab, the line ends (LF, VT, FF, CR, NEL, U+2028, U+2029), the space, the no-break, zero-width
+-- and ideographic spaces and the byte order mark (SQLite's trim() takes off only spaces by itself); and not ASCII
+-- punctuation alone (the GLOB asks for one character outside ' '-'/', ':'-'@', '['-'`', '{'-'~'). A tax code is 16
+-- capital letters and digits or 11 digits, a VAT number 11 digits: the shape only, never whether it exists. GLOB reads
+-- a text up to a NUL, so each shape refuses a NUL outright.
 
 -- table: work_subjects
 CONSTRAINT "work_subjects_kind_check" CHECK ("kind" IN ('person', 'organisation'))
-CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 CONSTRAINT "work_subjects_tax_code_check" CHECK ("tax_code" IS NULL OR (instr("tax_code", char(0)) = 0 AND ("tax_code" GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]' OR "tax_code" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]')))
 CONSTRAINT "work_subjects_vat_number_check" CHECK ("vat_number" IS NULL OR (instr("vat_number", char(0)) = 0 AND "vat_number" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))
 CONSTRAINT "work_subjects_not_merged_into_self_check" CHECK ("merged_into_id" IS NULL OR "merged_into_id" <> "id")
 
 -- table: work_subject_aliases
-CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 
 -- table: work_parties
 CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'))
 CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutral'))
 
 -- table: work_organisations
-CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 
 -- table: work_members
 CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff'))
 CONSTRAINT "work_members_state_check" CHECK ("state" IN ('active', 'invited', 'left'))
-CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 
 -- table: work_groups
-CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 13, 32, 160))) > 0)
+CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')

@@ -11,11 +11,17 @@
  *   change it.
  */
 
-/** A written name as it is kept: without NULs (the tables refuse one) and trimmed; null when nothing is left. */
+/**
+ * A written name as it is kept: without NULs (the tables refuse one) and trimmed; null when it names nobody.
+ *
+ * A name has a letter or a digit. What a firm writes where it has no name («-», «/», «?») and what cannot be seen (a
+ * zero-width space, a lone accent, a line separator `trim()` leaves) is no name: as a subject it would stand on both
+ * sides of half the practices, and as a name the pseudonymiser replaces it would match every dash of every text.
+ */
 export function cleanName(raw: string | null | undefined): string | null {
   if (raw === null || raw === undefined) return null;
   const name = raw.replace(/\u0000/g, '').trim();
-  return name.length > 0 ? name : null;
+  return /[\p{L}\p{N}]/u.test(name) ? name : null;
 }
 
 /** The identity of a written name: two names with the same key are one. Trimmed, case ignored, nothing else. */

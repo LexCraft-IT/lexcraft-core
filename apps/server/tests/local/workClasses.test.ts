@@ -208,6 +208,38 @@ describe('subjects, members and every reference to them stay at home', () => {
     for (const f of references) expect({ field: `${f.model}.${f.name}`, rule: rule(f) }).toEqual({ field: `${f.model}.${f.name}`, rule: 'personal/never' });
   });
 
+  /**
+   * The same, whatever a field is called: the list above is found by name, and a reference named otherwise (`ownerId`,
+   * `partyId`) would not be in it. Here every scalar a relation is made of, when the relation points at a subject, an
+   * alias, a party, a member or the organisation, in the fragment's models and in its `local-field` directives.
+   */
+  it('holds the scalar of every relation to a subject, an alias, a party, a member or the organisation to personal, never', () => {
+    const AT_HOME = ['WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkMember', 'WorkOrganisation'];
+    const relation = /^\s*(\w+)\s+(\w+)(?:\[\])?\??\s.*@relation\((?:[^)]*?)fields:\s*\[([^\]]+)\]/;
+    const found: string[] = [];
+    let model: string | null = null;
+    for (const line of fragment.split('\n')) {
+      const open = /^model (\w+) \{/.exec(line);
+      if (open) { model = open[1]; continue; }
+      if (/^\}/.test(line)) { model = null; continue; }
+      const directive = /^\/\/\/ local-field (\w+)\.(.*)$/.exec(line);
+      const owner = directive ? directive[1] : model;
+      const made = relation.exec(directive ? `  ${directive[2]}` : line);
+      if (!owner || !made || !AT_HOME.includes(made[2])) continue;
+      for (const scalar of made[3].split(',').map((name) => name.trim())) found.push(`${owner}.${scalar}`);
+    }
+    // Every reference of the list above is found this way too, and the task's, which is a directive.
+    expect(found.sort()).toEqual([
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
+      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
+    ]);
+    const classOf = new Map(fields(local, null).map((f) => [`${f.model}.${f.name}`, rule(f)]));
+    for (const reference of found) expect({ reference, rule: classOf.get(reference) }).toEqual({ reference, rule: 'personal/never' });
+    // And the ids those relations point at.
+    for (const name of AT_HOME) expect({ id: `${name}.id`, rule: classOf.get(`${name}.id`) }).toEqual({ id: `${name}.id`, rule: 'personal/never' });
+  });
+
   it('holds the ids and the names of the organisation, of a member and of a party to personal, never', () => {
     const never = (model: string, names: string[]) => {
       for (const name of names) expect(byModel(model).find((f) => f.name === name)).toMatchObject({ cls: 'personal', mirror: 'never' });

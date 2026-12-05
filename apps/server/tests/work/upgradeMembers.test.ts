@@ -231,6 +231,24 @@ describe.skipIf(!onLocalFile)('members_from_names: which names it takes', () => 
     expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: nul.id } })).toMatchObject({ responsibleMemberId: id.get('Mario Rossi'), collaboratorMemberId: null });
   });
 
+  it('leaves out what names nobody: a dash, a mark, what cannot be seen', async () => {
+    const at = await ground('avvocato');
+    await person('-', 0);
+    await person('\u200b', 1);
+    const practice = await practiceRow(at, 'P-001', { responsible: '/', collaborator: '—' });
+    const proceeding = await proceedingRow(at, practice.id, 'P-001-A');
+    const event = await eventRow(at, proceeding.id, 'E-0001', { responsible: '\u0085' });
+    const entry = await diaryRow(at, practice.id, { author: '...' });
+    const { reports } = await upgrade(at, STEP);
+    // No name among them, so the self member alone, named after the account, with nothing to claim.
+    expect((await members()).map(({ name, claimPending }) => ({ name, claimPending }))).toEqual([{ name: 'avvocato', claimPending: false }]);
+    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id } })).toMatchObject({ responsibleMemberId: null, collaboratorMemberId: null, version: 1 });
+    expect(await prisma.workEvent.findUniqueOrThrow({ where: { id: event.id } })).toMatchObject({ responsibleMemberId: null, version: 1 });
+    expect(await prisma.workDiaryEntry.findUniqueOrThrow({ where: { id: entry.id } })).toMatchObject({ authorMemberId: null, version: 1 });
+    // The list goes to the trash all the same: the members are the list now.
+    expect(reports).toEqual(['work upgrade members_from_names: organisations=1 members=1 practices=0 events=0 diary=0 rules=0 listItems=2']);
+  });
+
   it('takes the names of every register of the file: a branch\'s practice is the firm\'s too', async () => {
     const at = await ground('avvocato');
     const branch = await prisma.workRegister.create({ data: { userId: at.userId, kind: 'branch', name: 'Ramo', parentId: at.registerId } });
