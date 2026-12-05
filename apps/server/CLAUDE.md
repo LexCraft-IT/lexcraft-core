@@ -325,6 +325,34 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   deadlocked the test suite's TRUNCATE (the suite now empties tables with DELETEs, which
   take no table lock but still wait on the rows a write in flight holds, and can deadlock
   with it; a write that commits after its table's DELETE leaves a row for the next test).
+- **CIMD clients** (MCP 2026-07-28; spec `docs/superpowers/specs/2026-12-05-mcp-2026-07-28-design.md` §5;
+  `src/oauth/cimd/`). A client may identify itself by the HTTPS address of its metadata document instead of
+  registering; the server fetches that address on a stranger's word, so **this is a server-side request forgery
+  surface, and every rule below is a limit on it: loosening one is a security decision.** Behind
+  `OAUTH_CIMD_ENABLED` (off unless `true`: off, such a client does not exist on `/oauth/authorize` and the metadata
+  says `client_id_metadata_document_supported: false`; clients already stored keep their grants). **Only
+  `/oauth/authorize` fetches**, in `cimdClients` (`resolver.ts`), mounted after the route's limit and before
+  anything looks the client up; the token and revocation endpoints read the stored row, so a refresh never depends
+  on the client's host. The identifier (`url.ts`): `https`, no credentials, port, query or fragment, a path, a
+  public DNS name (never an address in any notation, a single label, a special-use name, or one of this server's
+  own hosts), at most 512 characters, and written exactly as the parser writes it back. The fetch (`fetch.ts`,
+  `address.ts`): the name is resolved once and refused unless **every** address is public (IPv4: every special-use
+  block out; IPv6: only 2000::/3 less the blocks set apart inside it); the connection goes to the address just
+  checked (the socket's `lookup` is pinned), with the name kept for TLS; no redirect is followed; `GET`,
+  `Accept: application/json`, nothing of the user; only a 200 with a JSON media type, not encoded; 5 kB read, 5
+  seconds for everything; not at all when `NODE_TLS_REJECT_UNAUTHORIZED=0`. Nothing else is ever fetched (no
+  `logo_uri`, no `jwks_uri`). The document (`document.ts`): `client_id` exactly the address; one to five redirect
+  URIs under `isRegistrableRedirectUri` (CIMD does not widen where a code may be sent); a name, cleaned; a public
+  client (`none`), no secret; nothing else is kept, in particular not `software_id`, so a CIMD client is never the
+  desktop app. What is accepted becomes an `oauth_clients` row whose id is the address (no migration; swept like a
+  registered client that never obtained a grant), kept fresh for the document's `Cache-Control` `max-age` between
+  5 minutes and 24 hours; a failure is never kept. One fetch for requests arriving together; at most 6 a minute
+  towards one host and 30 in all, counted in this process. A document that cannot be read or is refused ends the
+  request, 503 or 400, never a redirect to the client; the log has the host and the reason's code, and the answer
+  never says why a fetch was refused (it would answer questions about our network). The consent request carries
+  `client.idHost` (the document's host, null for a registered client) and `client.loopbackOnly`; `GET
+  /api/oauth/grants` carries `idHost`. Tests script the resolver and the connection (`tests/oauth/cimd/`): none
+  reaches the network.
 - **The desktop app's sources token** (G-659; spec
   `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
   (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
