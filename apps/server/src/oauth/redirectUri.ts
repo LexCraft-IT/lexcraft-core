@@ -22,6 +22,9 @@ function parse(uri: string): URL | null {
 const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
 
 export function matchesRedirectUri(registered: string[], requested: string): boolean {
+  // What reaches this rule comes from a request, where a parameter given twice is an array: an array of one
+  // registered URI would parse, and match, as that URI. Only a string is ever compared.
+  if (typeof requested !== 'string') return false;
   const req = parse(requested);
   // `includes('#')`, not `req.hash`: a bare `#` at the end parses to an empty fragment.
   if (!req || requested.includes('#') || req.username || req.password) return false;

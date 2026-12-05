@@ -156,6 +156,45 @@ describe('GET /oauth/authorize', () => {
     expect(await prisma.oAuthAuthorizationRequest.count()).toBe(0);
   });
 
+  // A parameter given twice reaches Express as an array, not as a string (and in a query, where Express reads
+  // brackets, `name[]=…` is an array and `name[key]=…` an object): it is refused before the rule compares anything
+  // or reads the client.
+  it('refuses a client_id or a redirect_uri that is not one string, before any comparison', async () => {
+    const clientId = await registeredClientId();
+    const base = authorizeQuery(clientId);
+    const without = (key: string) => Object.entries(base).filter(([name]) => name !== key);
+    const encode = (pairs: string[][]) => new URLSearchParams(pairs as [string, string][]).toString();
+    const repeated = [
+      [...without('redirect_uri'), ['redirect_uri', LOOPBACK_REDIRECT], ['redirect_uri', LOOPBACK_REDIRECT]],
+      [...without('redirect_uri'), ['redirect_uri', LOOPBACK_REDIRECT], ['redirect_uri', 'https://evil.test/callback']],
+      [...without('client_id'), ['client_id', clientId], ['client_id', clientId]],
+    ].map(encode);
+    const bracketed = [
+      [...without('redirect_uri'), ['redirect_uri[]', LOOPBACK_REDIRECT]],
+      [...without('redirect_uri'), ['redirect_uri[href]', LOOPBACK_REDIRECT]],
+      [...without('client_id'), ['client_id[]', clientId]],
+    ].map(encode);
+    const lookups = vi.spyOn(serverPrisma.oAuthClient, 'findUnique');
+    try {
+      const responses = [
+        ...(await Promise.all([...repeated, ...bracketed].map((query) => request(app).get(`/oauth/authorize?${query}`)))),
+        // A form body is read without brackets: there `name[]` is another parameter's name, and only a repeat is an array.
+        ...(await Promise.all(repeated.map((query) => request(app).post('/oauth/authorize').type('form').send(query)))),
+      ];
+      expect(responses).toHaveLength(9);
+      for (const response of responses) {
+        expect(response.status).toBe(400);
+        expect(response.headers.location).toBeUndefined();
+        expect(response.headers['cache-control']).toBe('no-store');
+        expect(response.body).toEqual({ error: 'invalid_request', error_description: 'client_id and redirect_uri must each be given once' });
+      }
+      expect(lookups).not.toHaveBeenCalled();
+    } finally {
+      lookups.mockRestore();
+    }
+    expect(await prisma.oAuthAuthorizationRequest.count()).toBe(0);
+  });
+
   it('never frees the port of an allow-listed HTTPS callback, on a loopback host either', async () => {
     // The SDK frees the port on a loopback host over any scheme; this server only over plain HTTP.
     const local = express();

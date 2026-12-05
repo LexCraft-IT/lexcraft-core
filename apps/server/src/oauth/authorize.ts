@@ -45,10 +45,11 @@ export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
   return DESKTOP_SCOPES.filter((scope) => scope === SOURCES_SCOPE || asked.includes(scope));
 }
 
-const refuseRedirectUri = (res: Response): void => {
+const refuse = (res: Response, why: string): void => {
   res.setHeader('Cache-Control', 'no-store');
-  res.status(400).json(new InvalidRequestError('Unregistered redirect_uri').toResponseObject());
+  res.status(400).json(new InvalidRequestError(why).toResponseObject());
 };
+const refuseRedirectUri = (res: Response): void => refuse(res, 'Unregistered redirect_uri');
 
 /**
  * This server's redirect URI rule (`oauth/redirectUri.ts`), applied before the SDK's authorize handler sees the
@@ -57,16 +58,19 @@ const refuseRedirectUri = (res: Response): void => {
  * redirects there by itself, before `beginAuthorization` is ever called. A URI the rule refuses must never be
  * followed: it is answered here, 400 and no `Location`, as the SDK answers one it refuses itself.
  *
- * What is not a single string (a missing or repeated parameter) and an unknown client are left to the SDK, which
- * answers them without a redirect; with no `redirect_uri` it falls back to the client's one registered URI, which
- * the rule accepts by definition.
+ * A `client_id` or a `redirect_uri` that is not one string (given twice it is an array, as `name[key]=…` an object)
+ * is refused here, before anything is compared or read. A missing one and an unknown client are left to the SDK,
+ * which answers them without a redirect; with no `redirect_uri` it falls back to the client's one registered URI,
+ * which the rule accepts by definition.
  */
 export function refuseUnregisteredRedirect(clients: OAuthRegisteredClientsStore): RequestHandler {
   return (req, res, next) => {
     if (req.method !== 'GET' && req.method !== 'POST') return next();
     const params = ((req.method === 'POST' ? req.body : req.query) ?? {}) as Record<string, unknown>;
     const { client_id: clientId, redirect_uri: redirectUri } = params;
-    if (typeof clientId !== 'string' || typeof redirectUri !== 'string') return next();
+    const once = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
+    if (!once(clientId) || !once(redirectUri)) return refuse(res, 'client_id and redirect_uri must each be given once');
+    if (clientId === undefined || redirectUri === undefined) return next();
     // The second argument, not a `.catch`: the 500 is for a failed look-up only, never for what runs after `next()`.
     void Promise.resolve()
       .then(() => clients.getClient(clientId))
