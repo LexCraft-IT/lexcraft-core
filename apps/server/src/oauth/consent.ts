@@ -4,6 +4,7 @@ import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
 import { isClientIdUrl } from './cimd/url';
+import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
@@ -62,9 +63,9 @@ export async function readAuthorizationRequest(requestId: string, userId: string
       // Every client registered itself (RFC 7591) or published its own document (CIMD): nobody vouched for its name.
       registeredAutomatically: true,
       idHost: clientIdHost(request.clientId),
-      // Every redirect on this computer: the code goes to whatever answers there, which a document's host does not
-      // vouch for. The page says so for a CIMD client (MCP 2026-07-28, «Localhost Redirect URI Risks»).
-      loopbackOnly: request.client.redirectUris.every((uri) => LOOPBACK_HOSTS.has(hostOf(uri))),
+      // This request goes back to this computer: the code goes to whatever answers there, which a document's host
+      // does not vouch for. The page says so for a CIMD client (MCP 2026-07-28, «Localhost Redirect URI Risks»).
+      loopbackRedirect: LOOPBACK_HOSTS.has(hostOf(request.redirectUri)),
       // The desktop app (G-659), by its own word: the page names it as LexCraft on a computer, with the device's name.
       kind: isDesktopClient(request.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
     },
@@ -96,6 +97,11 @@ async function claimable(requestId: string, userId: string) {
   if (request.decidedAt) throw new AppError(409, 'Questa richiesta di collegamento è già stata decisa.');
   if (request.expiresAt.getTime() <= Date.now()) {
     throw new AppError(410, 'La richiesta di collegamento è scaduta: riavvia il collegamento dall’applicazione.');
+  }
+  // Where the request goes back to must still be the client's. A registered client's list never changes; a CIMD
+  // client's follows its document, which may have been read again since this request was stored.
+  if (!matchesRedirectUri(request.client.redirectUris, request.redirectUri)) {
+    throw new AppError(410, 'Questa richiesta di collegamento non è più valida: riavvia il collegamento dall’applicazione.');
   }
   return request;
 }

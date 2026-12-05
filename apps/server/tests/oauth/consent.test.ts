@@ -16,7 +16,7 @@ describe('the consent decision', () => {
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({
       id: requestId,
-      client: { name: 'Claude Code', redirectHost: '127.0.0.1', registeredAutomatically: true },
+      client: { name: 'Claude Code', redirectHost: '127.0.0.1', registeredAutomatically: true, idHost: null, loopbackRedirect: true },
     });
     expect(response.body.scopes.map((s: { scope: string }) => s.scope)).toEqual(['dossier:read', 'dossier:write']);
     for (const s of response.body.scopes) expect(s.label).toMatch(/pratiche/i);

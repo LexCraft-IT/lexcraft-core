@@ -40,6 +40,10 @@ describe('parseClientIdUrl', () => {
   it('refuses what is not a string, or is too long', () => {
     for (const value of [undefined, null, 7, {}, ['https://client.example/x']]) refused(value);
     expect(refused(`https://client.example/${'a'.repeat(512)}`)).toMatch(/long/);
+    // 512 characters exactly are an identifier; one more is not.
+    const prefix = 'https://client.example/';
+    expect(ok(prefix + 'a'.repeat(512 - prefix.length)).ok).toBe(true);
+    expect(refused(prefix + 'a'.repeat(513 - prefix.length))).toMatch(/long/);
   });
 
   it('refuses every scheme but https', () => {
