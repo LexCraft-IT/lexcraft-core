@@ -8,7 +8,9 @@ import { chunks, logImport, type ImportChange, type UpgradeContext, type Upgrade
  * The step `members_from_names` (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §4, G-666):
  * the names a firm wrote as text become members of the firm, at once.
  *
- * 1. The organisation, named after the account until the lawyer renames it.
+ * 1. The organisation, named after the account until the lawyer renames it. In the desktop app the account's name is
+ *    not a person's but the constant every local profile is made with: it names nobody and is never shown, and the
+ *    organisation and a self member made without a name to go by get plain words instead («Studio», «Titolare»).
  * 2. The distinct names of the «persons» list, the practices' responsible and collaborator, the events' responsible,
  *    the diary's authors and the rules' validators, the catalogue's own mark left out («LexCraft (G-633)» is not a
  *    person). Rows in the trash count: a practice that comes back must come back with who answers for it. Names are
@@ -16,7 +18,7 @@ import { chunks, logImport, type ImportChange, type UpgradeContext, type Upgrade
  * 3. The self member, who holds the account: the only name when there is exactly one (a lawyer alone is that name);
  *    among several, the one equal to the account's; else a member named after the account, marked `claimPending` when
  *    there were names to choose from, so the page can ask once which of them the user is. Every other name is a
- *    collaborator.
+ *    collaborator. A member that is there already under a name is that name's member: none is made twice.
  * 4. The member ids on practices, events, diary entries and the firm's rules; the «persons» list goes to the trash.
  * 5. One change-log row per field written, source `import`.
  *
@@ -24,22 +26,30 @@ import { chunks, logImport, type ImportChange, type UpgradeContext, type Upgrade
  * reads them again (spec §1).
  */
 
-/** The account's name when it has none worth keeping: it has one, and a step never throws on what a row holds. */
-const NAMELESS = 'Studio';
+/**
+ * The name of the account in the desktop app (`LOCAL_PROFILE.username` of `src/local/profile.ts`, which
+ * `tests/work/upgradeMembers.test.ts` holds equal to this): a constant, the same on every computer, that names nobody.
+ */
+export const LOCAL_ACCOUNT_NAME = 'profilo-locale';
+/** What the organisation and the self member are called when the account has no name of a person to give them. */
+export const UNNAMED_ORGANISATION = 'Studio';
+export const UNNAMED_SELF = 'Titolare';
 
 export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: UpgradeContext & { at: Date }): Promise<UpgradeCounts> {
   const changes: ImportChange[] = [];
   const firm = (entity: string, field: string, after: string | null): void => void changes.push({ registerId, entity, code: '', field, before: null, after });
 
   const account = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { username: true } });
-  const accountName = cleanName(account.username) ?? NAMELESS;
+  const written = cleanName(account.username);
+  /** The account's name when it is one a person chose; null for the local profile's constant. */
+  const accountName = written !== null && nameKey(written) !== nameKey(LOCAL_ACCOUNT_NAME) ? written : null;
 
   // 1. The organisation: one per file, so one that is already there is the one.
   let organisation = await tx.workOrganisation.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true } });
   const organisations = organisation ? 0 : 1;
   if (!organisation) {
-    organisation = await tx.workOrganisation.create({ data: { name: accountName }, select: { id: true } });
-    firm('organisation', 'name', accountName);
+    organisation = await tx.workOrganisation.create({ data: { name: accountName ?? UNNAMED_ORGANISATION }, select: { id: true } });
+    firm('organisation', 'name', accountName ?? UNNAMED_ORGANISATION);
   }
 
   // 2. The written names, in a fixed order: the list first, whose spelling the firm chose, then the rows by age.
@@ -81,8 +91,15 @@ export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: U
   for (const entry of entries) collect(entry.author);
   for (const rule of rules) collect(rule.validatedBy);
 
-  // 3. The members: the self member first, then every other name.
+  // 3. The members: the self member first, then every other name. The step runs before any route can make a member,
+  // but a member that is there already is the member of its name: no name gets two.
   const memberOf = new Map<string, string>();
+  const present = await tx.workMember.findMany({
+    where: { organisationId: organisation.id, deletedAt: null },
+    orderBy: [{ position: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: { id: true, name: true, userId: true },
+  });
+  for (const member of present) if (!memberOf.has(nameKey(member.name))) memberOf.set(nameKey(member.name), member.id);
   let members = 0;
   let position = await tx.workMember.count({ where: { organisationId: organisation.id } });
   const make = async (name: string, self: { claimPending: boolean } | null): Promise<void> => {
@@ -99,13 +116,20 @@ export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: U
     if (self) firm('member', 'userId', userId);
   };
   const keys = [...names.keys()];
-  const accountKey = nameKey(accountName);
-  const selfKey = keys.length === 1 ? keys[0] : names.has(accountKey) ? accountKey : null;
+  const selfKey = keys.length === 1 ? keys[0] : accountName !== null && names.has(nameKey(accountName)) ? nameKey(accountName) : null;
   // An account has one member (a unique index): if it has one already, that is the self member and none is made.
   const holder = await tx.workMember.findUnique({ where: { userId }, select: { id: true } });
   if (!holder) {
-    if (selfKey === null) await make(accountName, { claimPending: keys.length > 1 });
-    else await make(names.get(selfKey) as string, { claimPending: false });
+    const selfName = selfKey === null ? accountName ?? UNNAMED_SELF : (names.get(selfKey) as string);
+    const claimPending = selfKey === null && keys.length > 1;
+    const known = present.find((member) => member.id === memberOf.get(nameKey(selfName)) && member.userId === null);
+    if (!known) await make(selfName, { claimPending });
+    else {
+      // A member of that name is there, without an account: it is given this one.
+      await tx.workMember.update({ where: { id: known.id }, data: { userId, role: 'owner', claimPending, version: { increment: 1 } } });
+      firm('member', 'role', 'owner');
+      firm('member', 'userId', userId);
+    }
   }
   for (const [key, name] of names) if (!memberOf.has(key)) await make(name, null);
 

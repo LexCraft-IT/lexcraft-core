@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { LOCAL_PROFILE } from '../../src/local/profile';
 import { CATALOGUE } from '../../src/work/terms/catalogue';
+import { LOCAL_ACCOUNT_NAME } from '../../src/work/upgrade/membersFromNames';
 import { onLocalFile, prisma } from './support';
 import { census, diaryRow, eventRow, expectNoNameInLogKeys, ground, imported, person, practiceRow, proceedingRow, ruleRow, upgrade } from './upgradeSupport';
 
@@ -66,20 +68,92 @@ describe.skipIf(!onLocalFile)('members_from_names: who the self member is', () =
     expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id } })).toMatchObject({ responsibleMemberId: byName.get('Elena Marchetti'), collaboratorMemberId: byName.get('Paolo Conti'), version: 2 });
   });
 
-  it('never gives the account a second member, if it has one already', async () => {
+  it('never gives the account a second member, if it has one already, and no name a second member', async () => {
     const at = await ground('avvocato');
     const organisation = await prisma.workOrganisation.create({ data: { name: 'Studio Marchetti' } });
-    await prisma.workMember.create({ data: { organisationId: organisation.id, name: 'Elena Marchetti', role: 'owner', userId: at.userId } });
+    const holder = await prisma.workMember.create({ data: { organisationId: organisation.id, name: 'Elena Marchetti', role: 'owner', userId: at.userId } });
+    const known = await prisma.workMember.create({ data: { organisationId: organisation.id, name: 'Giulia Sala', role: 'trainee', position: 1 } });
     await person('Paolo Conti');
-    await person('Giulia Sala', 1);
+    await person('GIULIA SALA', 1);
+    // The member the account has is the member of its name, and so is one that is there without an account.
+    const practice = await practiceRow(at, 'P-001', { responsible: 'elena marchetti', collaborator: 'Giulia Sala' });
     const { reports } = await upgrade(at, STEP);
     expect(await prisma.workOrganisation.count()).toBe(1);
     expect((await members()).map(({ name, role, userId }) => ({ name, role, userId }))).toEqual([
       { name: 'Elena Marchetti', role: 'owner', userId: at.userId },
+      { name: 'Giulia Sala', role: 'trainee', userId: null },
       { name: 'Paolo Conti', role: 'collaborator', userId: null },
-      { name: 'Giulia Sala', role: 'collaborator', userId: null },
     ]);
-    expect(reports[0]).toMatch(/organisations=0 members=2 /);
+    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id } })).toMatchObject({ responsibleMemberId: holder.id, collaboratorMemberId: known.id });
+    expect(reports[0]).toMatch(/organisations=0 members=1 practices=1 /);
+  });
+
+  it('gives the account to a member that is there under the self member\'s name, without making another', async () => {
+    const at = await ground('avvocato');
+    const organisation = await prisma.workOrganisation.create({ data: { name: 'Studio Marchetti' } });
+    const known = await prisma.workMember.create({ data: { organisationId: organisation.id, name: 'Elena Marchetti', role: 'associate' } });
+    await practiceRow(at, 'P-001', { responsible: 'Elena Marchetti' });
+    await upgrade(at, STEP);
+    // One name, so the self member: the one that is there, now the owner with the account.
+    expect(await prisma.workMember.findMany({ select: { id: true, name: true, role: true, userId: true, claimPending: true, version: true } })).toEqual([
+      { id: known.id, name: 'Elena Marchetti', role: 'owner', userId: at.userId, claimPending: false, version: 2 },
+    ]);
+    expect(await imported({ entity: 'member' })).toEqual(['member  role ∅ owner', `member  userId ∅ ${at.userId}`]);
+  });
+});
+
+describe('the local profile\'s name, as the members step knows it', () => {
+  it('is the constant the profile is made with (src/local/profile.ts)', () => {
+    expect(LOCAL_ACCOUNT_NAME).toBe(LOCAL_PROFILE.username);
+  });
+});
+
+/**
+ * In the desktop app the account is the local profile, whose name is a constant that names nobody (`src/local/profile.ts`).
+ * These are the cases the app really meets.
+ */
+describe.skipIf(!onLocalFile)('members_from_names: in the desktop app, where the account\'s name is not a person\'s', () => {
+  const summary = async () => (await members()).map(({ name, role, userId, claimPending }) => `${name} ${role}${userId ? ' account' : ''}${claimPending ? ' claim' : ''}`);
+
+  it('no name written: the organisation is «Studio» and the self member «Titolare», never the profile\'s constant', async () => {
+    const at = await ground(LOCAL_PROFILE.username);
+    await upgrade(at, STEP);
+    expect((await prisma.workOrganisation.findFirstOrThrow()).name).toBe('Studio');
+    expect(await summary()).toEqual(['Titolare owner account']);
+  });
+
+  it('one name written: the lawyer alone is that name, in the organisation «Studio»', async () => {
+    const at = await ground(LOCAL_PROFILE.username);
+    await practiceRow(at, 'P-001', { responsible: 'Elena Marchetti' });
+    await upgrade(at, STEP);
+    expect((await prisma.workOrganisation.findFirstOrThrow()).name).toBe('Studio');
+    expect(await summary()).toEqual(['Elena Marchetti owner account']);
+  });
+
+  it('several names written: «Titolare» holds the account until the lawyer says which name is his', async () => {
+    const at = await ground(LOCAL_PROFILE.username);
+    await practiceRow(at, 'P-001', { responsible: 'Elena Marchetti', collaborator: 'Paolo Conti' });
+    await upgrade(at, STEP);
+    expect(await summary()).toEqual(['Titolare owner account claim', 'Elena Marchetti collaborator', 'Paolo Conti collaborator']);
+  });
+
+  it('a firm that wrote the profile\'s constant or «titolare» as a name: the constant is a name like another, «titolare» is the self member', async () => {
+    const at = await ground(LOCAL_PROFILE.username);
+    const practice = await practiceRow(at, 'P-001', { responsible: 'titolare', collaborator: 'profilo-locale' });
+    await upgrade(at, STEP);
+    // The account's constant is never matched against the names: it names nobody, so it gives the account to nobody.
+    expect(await summary()).toEqual(['Titolare owner account claim', 'profilo-locale collaborator']);
+    const id = new Map((await prisma.workMember.findMany()).map((member) => [member.name, member.id]));
+    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id } })).toMatchObject({ responsibleMemberId: id.get('Titolare'), collaboratorMemberId: id.get('profilo-locale') });
+  });
+
+  it('never shows the constant: not in a name the step gives, not in its report', async () => {
+    const at = await ground(LOCAL_PROFILE.username);
+    await person('Elena Marchetti');
+    await person('Paolo Conti', 1);
+    const { reports } = await upgrade(at, STEP);
+    const given = [(await prisma.workOrganisation.findFirstOrThrow()).name, ...(await members()).map((member) => member.name), ...reports].join('|');
+    expect(given).not.toContain(LOCAL_PROFILE.username);
   });
 });
 
@@ -216,8 +290,11 @@ describe.skipIf(!onLocalFile)('members_from_names: the log and the report', () =
     const at = await firm();
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
-    const { runUpgrades } = await import('../../src/work/upgrade');
-    await prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, STEP));
+    const { reportUpgrades, runUpgrades } = await import('../../src/work/upgrade');
+    const runs = await prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, STEP));
+    // The step itself says nothing: its caller reports, once the transaction has committed.
+    expect(stderr.mock.calls).toEqual([]);
+    reportUpgrades(runs);
     const written = stderr.mock.calls.map((call) => String(call[0]));
     expect(written).toEqual(['[lexcraft] work upgrade members_from_names: organisations=1 members=4 practices=1 events=1 diary=1 rules=1 listItems=2\n']);
     const said = [...written, ...consoles.flatMap((spy) => spy.mock.calls.map((call) => call.map(String).join(' ')))].join('\n').toLowerCase();

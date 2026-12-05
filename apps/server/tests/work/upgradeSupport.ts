@@ -1,5 +1,5 @@
 import { expect } from 'vitest';
-import { runUpgrades, type UpgradeName } from '../../src/work/upgrade';
+import { runUpgrades, upgradeReport, type UpgradeName } from '../../src/work/upgrade';
 import { lawyer, prisma } from './support';
 
 /**
@@ -46,11 +46,10 @@ export function person(value: string, position = 0, data: Record<string, unknown
   return prisma.workListItem.create({ data: { list: 'persons', value, position, ...data } });
 }
 
-/** Runs the enabled steps in one transaction, as `inWork` will; answers the names that ran and what was reported. */
+/** Runs the enabled steps in one transaction, as their caller will; answers the names that ran and what each reports. */
 export async function upgrade(at: Ground, enabled: readonly UpgradeName[]) {
-  const reports: string[] = [];
-  const ran = await prisma.$transaction((tx: Tx) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, enabled, (message) => void reports.push(message)));
-  return { ran, reports };
+  const runs = await prisma.$transaction((tx: Tx) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, enabled));
+  return { ran: runs.map((run) => run.name), reports: runs.map((run) => upgradeReport(run.name, run.counts)) };
 }
 
 /** The change-log rows the steps wrote, as `entity code field before after`, sorted. */

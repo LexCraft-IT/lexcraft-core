@@ -128,9 +128,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
   aside), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
   { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
-  transaction (whole or not at all), and reports counts, never a name; `members_from_names` makes the organisation and
-  the members and writes their ids, `subjects_from_names` makes the subjects and the parties. A step never throws on
-  what a row holds, since its failure would fail every Work route. **Nothing calls `runUpgrades` yet**
+  transaction (whole or not at all), and answers each with its counts, never a name; the caller reports them
+  (`reportUpgrades`) once its transaction has committed. `members_from_names` makes the organisation and the members
+  and writes their ids, `subjects_from_names` makes the subjects and the parties. The local profile's username is a
+  constant that names nobody (`LOCAL_ACCOUNT_NAME`, held equal to `LOCAL_PROFILE.username`): it is never given as a
+  name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
+  throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:
+  Prisma gives SQLite 999 bound values a statement and does not split the list of a nested relation's load, which fails
+  at a thousand practices (P2029). **Nothing calls `runUpgrades` yet**
   (`tests/work/upgrades.test.ts`): a step is switched on only in the pull request that stops the routes from writing
   the text it reads, or what is written after it runs is never migrated.
 - A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the

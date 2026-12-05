@@ -1,8 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { randomUUID } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { UPGRADES, runUpgrades, upgradeReport } from '../../src/work/upgrade';
+import { UPGRADES, reportUpgrades, runUpgrades, upgradeReport } from '../../src/work/upgrade';
 import { made, onLocalFile, prisma } from './support';
 import { census, eventRow, ground, person, practiceRow, proceedingRow, upgrade, type Ground } from './upgradeSupport';
 
@@ -33,7 +33,16 @@ describe('the steps and their report', () => {
     // A count is a number whatever it was handed: never a text.
     expect(upgradeReport('subjects_from_names', { subjects: 2.9, parties: Number.NaN, judges: 'Mario Rossi' as unknown as number })).toBe('work upgrade subjects_from_names: subjects=2 parties=0 judges=0');
   });
+
+  it('write one line per step that ran, where they are told, and nothing for none', () => {
+    const lines: string[] = [];
+    reportUpgrades([{ name: 'members_from_names', counts: { members: 2 } }, { name: 'subjects_from_names', counts: { subjects: 5 } }], (line) => void lines.push(line));
+    expect(lines).toEqual(['work upgrade members_from_names: members=2', 'work upgrade subjects_from_names: subjects=5']);
+    reportUpgrades([], () => { throw new Error('nothing to say'); });
+  });
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 describe.skipIf(!onLocalFile)('runUpgrades', () => {
   it('runs nothing when nothing is enabled, and leaves no trace', async () => {
@@ -132,7 +141,7 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     const before = await census();
     const practice = await prisma.workPractice.findFirstOrThrow();
     // The members step has made the organisation and the members and written the ids when it comes to its log.
-    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workChange') as never, { userId: at.userId, registerId: at.registerId }, ['members_from_names'], () => undefined)))
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workChange') as never, { userId: at.userId, registerId: at.registerId }, ['members_from_names'])))
       .rejects.toThrow('disk full');
     expect(await census()).toEqual(before);
     expect(await prisma.workPractice.findFirstOrThrow()).toEqual(practice);
@@ -142,14 +151,16 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     expect(await census()).toMatchObject({ organisations: 1, members: 3, upgrades: 1, livePersons: 0 });
   });
 
-  it('a second step that fails takes the first one back with it: one transaction, both or neither', async () => {
+  it('a second step that fails takes the first one back with it, and nothing is reported of either', async () => {
     const at = await firm();
     const before = await census();
-    const reports: string[] = [];
-    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workParty') as never, { userId: at.userId, registerId: at.registerId }, UPGRADES, (line) => void reports.push(line))))
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workParty') as never, { userId: at.userId, registerId: at.registerId }, UPGRADES)))
       .rejects.toThrow('disk full');
-    // The first step had run and reported; nothing of it is left, its record included.
-    expect(reports).toHaveLength(1);
+    // The first step had run whole; nothing of it is left, its record included, and no line says it ran: a step
+    // reports nothing itself, and its caller has nothing to report of a transaction that did not commit.
+    expect(stderr.mock.calls).toEqual([]);
+    stderr.mockRestore();
     expect(await census()).toEqual(before);
     expect((await upgrade(at, UPGRADES)).ran).toEqual(['members_from_names', 'subjects_from_names']);
   });
@@ -157,7 +168,7 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
   it('a step that fails makes its caller fail: the error is not swallowed', async () => {
     const at = await ground();
     // No such account: the members step cannot name the organisation.
-    await expect(prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: 'no-such-account', registerId: at.registerId }, ['members_from_names'], () => undefined))).rejects.toThrow();
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: 'no-such-account', registerId: at.registerId }, ['members_from_names']))).rejects.toThrow();
     expect(await census()).toMatchObject({ organisations: 0, members: 0, upgrades: 0 });
   });
 });
@@ -176,7 +187,7 @@ describe('the steps are not switched on yet', () => {
 
   it('no source file outside src/work/upgrade/ names the steps or their runner', () => {
     const upgradeDir = path.join(SRC, 'work/upgrade') + path.sep;
-    const naming = files(SRC).filter((file) => !file.startsWith(upgradeDir) && /runUpgrades|work\/upgrade|\.\/upgrade|membersFromNames|subjectsFromNames/.test(readFileSync(file, 'utf8')));
+    const naming = files(SRC).filter((file) => !file.startsWith(upgradeDir) && /runUpgrades|reportUpgrades|work\/upgrade|\.\/upgrade|membersFromNames|subjectsFromNames/.test(readFileSync(file, 'utf8')));
     expect(naming.map((file) => path.relative(SRC, file))).toEqual([]);
     expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'subjectsFromNames.ts']);
   });

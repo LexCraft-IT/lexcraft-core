@@ -13,7 +13,8 @@ import type { UpgradeContext, UpgradeCounts } from './common';
  *   the alert job, not a page.
  * - A step that fails makes the caller fail. So a step never refuses a row for what it holds: a name it cannot keep
  *   as it is (blank, a NUL) is cleaned or left out, never thrown.
- * - A step reports counts, never a name.
+ * - A step hands back counts, never a name, and reports nothing itself: its caller reports once the transaction has
+ *   committed (`reportUpgrades`), since a line about a step that was then rolled back would be untrue.
  * - **A step is switched on in the pull request that stops the routes from writing the text it reads** (spec §9):
  *   anything written after a step has run would never be migrated. `enabled` is that switch, and until then nothing
  *   calls `runUpgrades`.
@@ -22,6 +23,8 @@ import type { UpgradeContext, UpgradeCounts } from './common';
 export const UPGRADES = ['members_from_names', 'subjects_from_names'] as const;
 export type UpgradeName = (typeof UPGRADES)[number];
 export type { UpgradeContext, UpgradeCounts } from './common';
+/** A step that ran, with what it counted. */
+export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };
 
 type Step = (tx: WorkTx, context: UpgradeContext & { at: Date }) => Promise<UpgradeCounts>;
 
@@ -42,26 +45,25 @@ export function upgradeReport(name: UpgradeName, counts: UpgradeCounts): string 
 
 const toStderr = (message: string): void => void process.stderr.write(`[lexcraft] ${message}\n`);
 
+/** One line per step that ran, on stderr unless told otherwise. For the caller, after its transaction has committed. */
+export function reportUpgrades(runs: readonly UpgradeRun[], write: (message: string) => void = toStderr): void {
+  for (const run of runs) write(upgradeReport(run.name, run.counts));
+}
+
 /**
- * Runs the enabled steps that have not run on this file, in order, and records each. Returns the names it ran: none
- * when nothing is enabled or everything has run, which costs one small read.
+ * Runs the enabled steps that have not run on this file, in order, and records each. Returns the steps it ran with
+ * their counts: none when nothing is enabled or everything has run, which costs one small read.
  */
-export async function runUpgrades(
-  tx: WorkTx,
-  context: UpgradeContext,
-  enabled: readonly UpgradeName[],
-  report: (message: string) => void = toStderr,
-): Promise<UpgradeName[]> {
+export async function runUpgrades(tx: WorkTx, context: UpgradeContext, enabled: readonly UpgradeName[]): Promise<UpgradeRun[]> {
   if (enabled.length === 0) return [];
   const done = new Set((await tx.workUpgrade.findMany({ select: { name: true } })).map((row) => row.name));
-  const ran: UpgradeName[] = [];
+  const ran: UpgradeRun[] = [];
   for (const name of UPGRADES) {
     if (!enabled.includes(name) || done.has(name)) continue;
     const at = new Date();
     const counts = await STEPS[name](tx, { ...context, at });
     await tx.workUpgrade.create({ data: { name, doneAt: at } });
-    report(upgradeReport(name, counts));
-    ran.push(name);
+    ran.push({ name, counts });
   }
   return ran;
 }

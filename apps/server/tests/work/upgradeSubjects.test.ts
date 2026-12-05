@@ -217,8 +217,10 @@ describe.skipIf(!onLocalFile)('subjects_from_names: the log and the report', () 
     const at = await firm();
     const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const consoles = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => undefined));
-    const { runUpgrades } = await import('../../src/work/upgrade');
-    await prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, STEP));
+    const { reportUpgrades, runUpgrades } = await import('../../src/work/upgrade');
+    const runs = await prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: at.userId, registerId: at.registerId }, STEP));
+    expect(stderr.mock.calls).toEqual([]);
+    reportUpgrades(runs);
     const written = stderr.mock.calls.map((call) => String(call[0]));
     expect(written).toEqual(['[lexcraft] work upgrade subjects_from_names: subjects=4 parties=4 practices=1 judges=1\n']);
     const said = [...written, ...consoles.flatMap((spy) => spy.mock.calls.map((call) => call.map(String).join(' ')))].join('\n').toLowerCase();
