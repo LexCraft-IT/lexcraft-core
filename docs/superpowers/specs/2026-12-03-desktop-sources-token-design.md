@@ -81,23 +81,33 @@ a source request.
 - **«App collegate».** `GET /api/oauth/grants` gives each connection its `kind`. The web shows the two kinds apart in
   its own pull request.
 
-### The glosse, read-only (glosse (b))
+### The glosse and the Community feed, read-only (glosse (b), G-677)
 
-Guglielmo: «no io voglio le glosse anche nell'app». The desktop app may also ask for `community:read`, and only for
-reading the community's glosse on an article:
-- **Where it is accepted.** `GET /api/article-discussions`, `GET /api/article-discussions/passages` and
-  `GET /api/article-discussions/:threadId` (not `/feed`), by `desktopCommunityRead` (`middleware/desktopToken.ts`),
-  mounted in `app.ts` before the general limiter so that it counts per user. A write with the token, or any other
-  route, gets what a made-up token gets: the route walk now runs with both scopes and allows only these and
-  `/api/auth/verify`.
-- **Why it is safe.** The glosse are what the community publishes for every signed-in member, not practice data,
-  and nothing can be written with the token.
+Guglielmo: «no io voglio le glosse anche nell'app», then, for the Forum's Community, «b» (G-677). The desktop app may
+also ask for `community:read`, and only for reading what the community publishes:
+- **Where it is accepted.** Four GET routes, `DESKTOP_COMMUNITY_READ` in `middleware/desktopToken.ts`:
+  - `GET /api/article-discussions`, an article's discussions;
+  - `GET /api/article-discussions/passages`, its passages';
+  - `GET /api/article-discussions/feed`, the Forum's Community feed (G-677);
+  - `GET /api/article-discussions/:threadId`, one discussion.
+
+  They are checked by `desktopCommunityRead`, mounted in `app.ts` before the general limiter so that it counts per
+  user. Express routes without regard to case, so `/FEED` is the same reading under the same scope.
+
+  A write with the token, on the feed's path too, or any other route, gets what a made-up token gets. The route walk
+  runs with both scopes and allows only these and `/api/auth/verify`.
+- **Why it is safe.**
+  - The glosse and the feed are what the community publishes for every signed-in member, not practice data.
+  - Nothing can be written with the token.
+  - The feed's own filters (`mine`, `participated`) read the account's own activity, as on the web.
 - **Who gets it.** Only the desktop app, with the sources' resource and only beside `sources:read`; an MCP client
   asking for it gets `invalid_scope`.
-- **The consent page** names it: «Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall'app non
-  si pubblica nulla)».
-- **The local server** forwards the three readings to the online origin (a pull request of its own, on the forwarder).
-- **The gate** in front of the online server (Funnel) lets these three GET routes through, besides the sign-in's.
+- **The consent page** names it: «Leggere le glosse e le discussioni della comunità (solo lettura: dall'app non si
+  pubblica nulla)». The scope is the same, so a connection made with it needs no new sign-in for the feed.
+- **The local server** forwards the four readings to the online origin, GET only, the query rebuilt from its parsed
+  pairs; every write stays the app's 503 «sezione online».
+- **The gate** in front of the online server (Funnel) lets these four GET routes through, besides the sign-in's: the
+  feed's, `GET /api/article-discussions/feed`, from the core release that carries G-677.
 
 ## Security points the review attacks
 

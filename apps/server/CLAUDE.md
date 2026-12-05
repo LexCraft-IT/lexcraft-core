@@ -333,8 +333,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
   in two places, both read by `desktopToken` (`middleware/desktopToken.ts`) for one scope: `GET /api/auth/verify`
   with `sources:read` (`desktopSourcesToken` in `middleware/scrapeGate.ts`), then the quota applies; and, with
-  `community:read` (G-659, glosse (b), asked by the app besides the sources), the three glosse readings
-  `GET /api/article-discussions`, `/passages` and `/:threadId` (never the feed, never a write; mounted in `app.ts`
+  `community:read` (G-659, glosse (b), asked by the app besides the sources), the community's readings
+  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (never a write; mounted in `app.ts`
   before the general limiter, so it counts per user);
   introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
   route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
@@ -849,7 +849,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the total) for moderators. Daily per-user limits (`forum/limits.ts`, 24 hours from the first write:
   `FORUM_DAILY_GLOSSE` 10, `FORUM_DAILY_REPLIES` 60, `FORUM_DAILY_REPORTS` 20, `FORUM_DAILY_EDITS` 60,
   `FORUM_DAILY_VOTES` 300; an Italian 429; a refused write gives its point back; fail-open). None of these
-  routes is in `oauth/delegatedRoutes.ts`: a connected application can neither read nor write the Community.
+  routes is in `oauth/delegatedRoutes.ts`: no MCP client can read or write the Community. The desktop app reads
+  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and writes nothing.
   **Votes up and down** (spec `docs/superpowers/specs/2026-11-14-forum-community-server-design.md` §A, D-248;
   migration `20261116100000_forum_votes_up_down`; `forum/votes.ts`): `PUT /article-discussions/:threadId/vote`
   and `PUT /article-discussion-comments/:commentId/vote` `{ value: 1 | -1 | 0 }` → `{ value, score, upvotes,

@@ -446,7 +446,7 @@ describe('the glosse, read-only, through the same channel (G-659, glosse (b))', 
   });
   afterEach(() => stopLocal());
 
-  it('forwards the three readings with the Bearer header, query rebuilt', async () => {
+  it('forwards the glosse readings with the Bearer header, query rebuilt', async () => {
     for (const path of ['/api/article-discussions?normaKey=k&articleId=1&sort=recent', '/api/article-discussions/passages?normaKey=k&articleId=1', '/api/article-discussions/thread-1']) {
       const answer = await call(port, { path });
       expect(answer.status, path).toBe(200);
@@ -462,9 +462,14 @@ describe('the glosse, read-only, through the same channel (G-659, glosse (b))', 
     }
   });
 
-  it('never forwards the feed, a write, or a deeper path: they stay the app\'s', async () => {
-    expect((await call(port, { path: '/api/article-discussions/feed' })).text).toBe('the app');
-    expect((await call(port, { path: '/api/article-discussions/FEED' })).text).toBe('the app');
+  it('forwards the Forum\'s Community feed, GET only, query rebuilt (G-677)', async () => {
+    expect((await call(port, { path: '/api/article-discussions/feed?page=2&materia=civile' })).status).toBe(200);
+    expect(seen.map((request) => [request.method, request.url])).toEqual([['GET', '/api/article-discussions/feed?page=2&materia=civile']]);
+    expect(seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  it('never forwards a write, or a deeper path: they stay the app\'s', async () => {
+    expect((await call(port, { method: 'POST', path: '/api/article-discussions/feed', body: { title: 't' } })).text).toBe('the app');
     expect((await call(port, { method: 'POST', path: '/api/article-discussions', body: { title: 't' } })).text).toBe('the app');
     expect((await call(port, { path: '/api/article-discussions/thread-1/comments' })).text).toBe('the app');
     expect((await call(port, { path: '/api/article-discussion-comments/c1/vote' })).text).toBe('the app');
