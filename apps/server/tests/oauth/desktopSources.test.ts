@@ -223,6 +223,33 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
     }
   });
 
+  it('reads as any member from the app, an admin too: no withheld quotation, no hidden glossa reaches the device (G-677, G-678)', async () => {
+    await prisma.user.update({ where: { id: alice.id }, data: { isAdmin: true } });
+    const bob = await createTestUser('desktop-glosse-bob');
+    const opened = await request(app).post('/api/article-discussions').set(authHeader(bob)).send({
+      normaKey: 'cassazione:civile:99999:2024', articleId: '', title: 'Sul principio di diritto', body: 'Una domanda.',
+      passage: { quote: 'principio di diritto', start: 120, prefix: 'enuncia il ', suffix: ' secondo cui' }, textHash: 'b'.repeat(64),
+    });
+    expect(opened.status).toBe(201);
+    const id = opened.body.id as string;
+    const app_ = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
+    const inFeed = (body: { data: Array<{ id: string; passage: unknown }> }) => body.data.find((item) => item.id === id)?.passage;
+
+    // On the web the admin reads the quotation; from the app, as any member, it is withheld.
+    const web = await request(app).get('/api/article-discussions/feed').set(authHeader(alice));
+    expect(inFeed(web.body)).toEqual({ quote: 'principio di diritto', withheld: false });
+    const device = await glosse(app_.access, '/api/article-discussions/feed');
+    expect(inFeed(device.body)).toEqual({ quote: null, withheld: true });
+    expect((await glosse(app_.access, `/api/article-discussions/${id}`)).body.passageWithheld).toBe(true);
+    expect((await request(app).get(`/api/article-discussions/${id}`).set(authHeader(alice))).body.passageWithheld).toBe(false);
+
+    // A hidden glossa: the admin reads it on the web, the app gets the member's 404.
+    const hidden = await request(app).patch(`/api/moderation/threads/${id}`).set(authHeader(alice)).send({ hidden: true, category: 'spam', reason: 'Pubblicità ripetuta' });
+    expect(hidden.status).toBe(200);
+    expect((await request(app).get(`/api/article-discussions/${id}`).set(authHeader(alice))).status).toBe(200);
+    expect((await glosse(app_.access, `/api/article-discussions/${id}`)).status).toBe(404);
+  });
+
   it('never writes with it, on the feed\'s path either', async () => {
     const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
     const bearer = { Authorization: `Bearer ${both.access}` };

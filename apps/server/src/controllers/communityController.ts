@@ -142,7 +142,8 @@ const SETTLED: Prisma.ArticleThreadWhereInput = { acceptedComment: VISIBLE };
 export const listFeed = async (req: Request, res: Response) => {
   const query = parseItalian(feedSchema, req.query);
   const { page, limit } = parsePaging(req.query);
-  const viewer = { id: req.user!.id, isAdmin: Boolean(req.user!.isAdmin) };
+  // From the desktop app an admin reads as any member (G-677, G-678): a withheld quotation never reaches a device.
+  const viewer = { id: req.user!.id, isAdmin: req.authClient !== 'desktop' && Boolean(req.user!.isAdmin) };
 
   const and: Prisma.ArticleThreadWhereInput[] = [LISTED_THREAD];
   if (query.kind) and.push({ targetKind: query.kind });
@@ -248,8 +249,14 @@ export const getThread = async (req: Request, res: Response) => {
       validations: VALIDATIONS_SELECT,
     },
   });
-  // A subject's moderators read hidden items in their subject alone (§C).
-  const viewer = { id: viewerId, isAdmin: roles.isAdmin, isModerator: thread ? moderatesSubject(roles, thread.materia) : false };
+  // A subject's moderators read hidden items in their subject alone (§C). From the desktop app an admin or a moderator
+  // reads as any member (G-677, G-678): neither a withheld quotation nor another's hidden item reaches a device.
+  const fromDevice = req.authClient === 'desktop';
+  const viewer = {
+    id: viewerId,
+    isAdmin: !fromDevice && roles.isAdmin,
+    isModerator: !fromDevice && thread !== null && moderatesSubject(roles, thread.materia),
+  };
   const own = thread ? isOwn(thread.userId, viewerId) : false;
   if (!thread || (thread.isHidden && !own && !viewer.isModerator)) throw new AppError(404, 'Glossa non trovata');
 
