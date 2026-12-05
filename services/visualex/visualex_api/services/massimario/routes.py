@@ -27,6 +27,7 @@ from typing import Any, Mapping, Optional
 import structlog
 
 from ...tools.sources import normalize_norm_urn
+from ...tools.failure_log import failure
 from . import store
 
 log = structlog.get_logger()
@@ -116,7 +117,7 @@ async def fetch_rassegne(args: Mapping[str, str], *, allow_q: bool = False) -> t
     try:
         answer = await asyncio.to_thread(store.by_norma, store.default_path(), urn, **query)
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
     return answer, 200
 
@@ -149,7 +150,7 @@ async def search_rassegne(args: Mapping[str, str]) -> tuple[dict[str, Any], int]
             store.search, store.default_path(), words, archivio=archivio,
             offset=int(cursor) if cursor else 0, limit=int(limit) if limit else SEARCH_DEFAULT_LIMIT)
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
     return answer, 200
 
@@ -160,7 +161,7 @@ async def volume_records(volume_id: str) -> tuple[dict[str, Any], int]:
     try:
         answer = await asyncio.to_thread(store.volume_records, store.default_path(), int(volume_id))
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
     if answer is None:
         return {"detail": "volume_non_presente"}, 404

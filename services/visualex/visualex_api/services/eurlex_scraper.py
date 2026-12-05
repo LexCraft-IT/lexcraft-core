@@ -9,6 +9,7 @@ from . import eurlex_fetch
 from ..tools.map import EURLEX
 from ..tools.sys_op import BaseScraper
 from ..tools.exceptions import DocumentNotFoundError, NetworkError, ValidationError
+from ..tools.failure_log import failure
 from ..tools.cache_manager import get_cache_manager
 from ..tools.page_memo import PAGE_MEMO
 from ..tools.selectors import EURLexSelectors
@@ -366,7 +367,7 @@ class EurlexScraper(BaseScraper):
         except (DocumentNotFoundError, NetworkError):
             raise
         except Exception as e:
-            log.error(f"Error during EUR-Lex consultation: {e}")
+            log.error("Error during EUR-Lex consultation", **failure(e))
             raise NetworkError(f"Failed to fetch EUR-Lex document: {e}")
 
     def get_uri(self, act_type, year, num, celex_consolidated=None):
@@ -442,14 +443,18 @@ class EurlexScraper(BaseScraper):
         no preamble, so a consolidated URL yields an empty list).
         """
         url = norma.url
-        log.info("Fetching EUR-Lex recitals", url=url)
+        log.info("Fetching EUR-Lex recitals")
+        log.debug("Fetching EUR-Lex recitals", url=url)
         soup = await self._load_soup(url)
         recitals = extract_recitals(soup)
-        log.info("EUR-Lex recitals extracted", url=url, count=len(recitals))
+        log.info("EUR-Lex recitals extracted", count=len(recitals))
         return recitals, url
 
     async def get_document(self, normavisitata=None, act_type=None, article=None, year=None, num=None, urn=None):
-        log.info(f"Fetching EUR-Lex document with parameters {normavisitata.to_dict() if normavisitata else {}}: act_type={act_type}, article={article}, year={year}, num={num}, urn={urn}")
+        # What is read is named at debug only: the log keeps the route, the outcome and counts.
+        log.info("Fetching EUR-Lex document")
+        log.debug("Fetching EUR-Lex document", norma=str(normavisitata) if normavisitata else None,
+                  act_type=act_type, article=article, year=year, num=num, urn=urn)
 
         if normavisitata:
             urn = normavisitata.urn
@@ -461,7 +466,8 @@ class EurlexScraper(BaseScraper):
 
         if not urn:
             if act_type not in EURLEX:
-                log.error(f"Invalid act_type '{act_type}' not found in EURLEX map")
+                log.error("Act type not found in the EUR-Lex map")
+                log.debug("Act type not found in the EUR-Lex map", act_type=act_type)
                 raise DocumentNotFoundError(
                     f"Act type '{act_type}' not found in EUR-Lex mapping",
                     urn=f"eurlex:{act_type}"
@@ -471,7 +477,7 @@ class EurlexScraper(BaseScraper):
             url = urn
 
         if article:
-            log.info(f"Extracting text for article {article}")
+            log.info("Extracting an article's text")
             return await self._article_text(url, article), url
 
         soup = await self._load_soup(url)
@@ -484,17 +490,18 @@ class EurlexScraper(BaseScraper):
     def article_text_of(self, soup, article):
         """The text of `article` in the act's parsed page, or DocumentNotFoundError. Synchronous
         (it only reads the tree), so it can run in a thread with the parse."""
-        log.info(f"Searching for article {article} in the document")
+        log.info("Searching for an article in the document")
 
         if is_consolidated_markup(soup):
             text = extract_article_consolidated(soup, article)
             if text is None:
-                log.warning(f"Article {article} not found in the consolidated document")
+                log.warning("Article not found in the consolidated document")
+                log.debug("Article not found in the consolidated document", article=article)
                 raise DocumentNotFoundError(
                     f"Article {article} not found in EUR-Lex consolidated document",
                     urn=soup.find('link', rel='canonical')['href'] if soup.find('link', rel='canonical') else None
                 )
-            log.info(f"Article {article} text extracted from consolidated markup")
+            log.info("Article text extracted from consolidated markup")
             return text
 
         # Multiple patterns to find article header (EUR-Lex structure may vary)
@@ -566,7 +573,8 @@ class EurlexScraper(BaseScraper):
             log.debug("Found article glued to the end of a paragraph")
 
         if not article_section:
-            log.warning(f"Article {article} not found in the document after all strategies")
+            log.warning("Article not found in the document after all strategies")
+            log.debug("Article not found in the document after all strategies", article=article)
             raise DocumentNotFoundError(
                 f"Article {article} not found in EUR-Lex document",
                 urn=soup.find('link', rel='canonical')['href'] if soup.find('link', rel='canonical') else None
@@ -608,7 +616,7 @@ class EurlexScraper(BaseScraper):
                 full_text.append(elem_text)  # bare text after a glued heading
             element = element.find_next_sibling() if heading is None else next(following, None)
 
-        log.info(f"Article {article} text extracted successfully")
+        log.info("Article text extracted successfully")
         return "\n".join(full_text)
 
     def extract_table_text(self, table):

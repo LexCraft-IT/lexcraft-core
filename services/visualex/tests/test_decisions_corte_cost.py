@@ -206,8 +206,11 @@ async def test_a_failed_refresh_serves_a_past_year_from_the_copy_on_disk(monkeyp
     d = await _reader(tmp_path).lookup(1, 2014)
     assert d.ecli == "ECLI:IT:COST:2014:1"
     assert len(calls) == 1  # the refresh was tried first
-    assert warnings == [("Corte costituzionale bundle refresh failed; serving the copy on disk",
-                         {"bundle": "P_json2001_oggi.zip", "error": "Exceeded retry budget"})]
+    # the bundle, the failure's class and where it was raised: never its message
+    [(event, fields)] = warnings
+    assert event == "Corte costituzionale bundle refresh failed; serving the copy on disk"
+    assert fields["bundle"] == "P_json2001_oggi.zip" and fields["error_type"] == "NetworkError"
+    assert set(fields) <= {"bundle", "error_type", "where"}
 
 
 async def test_a_failed_refresh_never_serves_the_current_year_from_an_old_copy(monkeypatch,

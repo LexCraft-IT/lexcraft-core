@@ -42,6 +42,7 @@ import aiohttp
 import structlog
 
 from .http import decisions_http_client, http_headers
+from ...tools.failure_log import failure
 from .model import Decision, Identity
 
 log = structlog.get_logger()
@@ -255,7 +256,7 @@ class CorteCostReader:
                 if not (allow_stale and path.exists()):
                     raise
                 log.warning("Corte costituzionale bundle refresh failed; serving the copy on disk",
-                            bundle=name, error=str(exc))
+                            bundle=name, **failure(exc))
                 return path, True
             return path, False
 
