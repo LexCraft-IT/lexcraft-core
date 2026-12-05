@@ -3,6 +3,7 @@ import { AppError } from '../middleware/errorHandler';
 import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
+import { isClientIdUrl } from './cimd/url';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
@@ -30,6 +31,15 @@ export const SCOPE_LABELS: Record<string, string> = {
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * For a client known by the address of its metadata document (CIMD): the host that publishes the document. It is
+ * the one thing about such a client that it did not simply say of itself; the page shows it beside the name.
+ * Null for a registered client.
+ */
+export const clientIdHost = (clientId: string): string | null => (isClientIdUrl(clientId) ? hostOf(clientId) : null);
+
 /**
  * The pending request, as the consent page reads it. The first signed-in user
  * who opens it claims it; for anyone else it does not exist (404, not 403: a
@@ -49,8 +59,12 @@ export async function readAuthorizationRequest(requestId: string, userId: string
     client: {
       name: request.client.clientName,
       redirectHost: hostOf(request.redirectUri),
-      // Every client today registered itself (RFC 7591): nobody vouched for its name.
+      // Every client registered itself (RFC 7591) or published its own document (CIMD): nobody vouched for its name.
       registeredAutomatically: true,
+      idHost: clientIdHost(request.clientId),
+      // Every redirect on this computer: the code goes to whatever answers there, which a document's host does not
+      // vouch for. The page says so for a CIMD client (MCP 2026-07-28, «Localhost Redirect URI Risks»).
+      loopbackOnly: request.client.redirectUris.every((uri) => LOOPBACK_HOSTS.has(hostOf(uri))),
       // The desktop app (G-659), by its own word: the page names it as LexCraft on a computer, with the device's name.
       kind: isDesktopClient(request.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
     },
