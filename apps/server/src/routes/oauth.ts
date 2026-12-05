@@ -5,8 +5,11 @@ import { clientRegistrationHandler } from '@modelcontextprotocol/sdk/server/auth
 import { authorizationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/authorize.js';
 import { tokenHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/token.js';
 import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/revoke.js';
+import { TooManyRequestsError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthConfig } from '../oauth/config';
+import { refuseUnregisteredRedirect } from '../oauth/authorize';
 import { authorizationServerMetadata } from '../oauth/metadata';
+import { issOnAuthorizationResponses } from '../oauth/issRedirect';
 import { createOAuthProvider } from '../oauth/provider';
 import { createIntrospectionHandler } from '../oauth/introspect';
 import { createExchangeHandler } from '../oauth/exchange';
@@ -36,7 +39,24 @@ export function createOAuthRouter(config: OAuthConfig): Router {
       rateLimit: { windowMs: HOUR, max: config.registrationsPerHour },
     }),
   );
-  router.use('/oauth/authorize', authorizationHandler({ provider, ...limit }));
+  router.use(
+    '/oauth/authorize',
+    // The SDK's own limit (100 per address per 15 minutes unless configured), taken out of its handler and put
+    // first: the redirect rule below reads the client, and nothing reads the database before the limit.
+    rateLimit({
+      windowMs: 15 * MINUTE,
+      max: perWindow ?? 100,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: new TooManyRequestsError('You have exceeded the rate limit for authorization requests').toResponseObject(),
+    }),
+    express.urlencoded({ extended: false }),
+    // This server's redirect URI rule, before the SDK's handler can redirect anywhere by its own.
+    refuseUnregisteredRedirect(provider.clientsStore),
+    // `iss` on every authorization response, the SDK's own error redirects included (RFC 9207).
+    issOnAuthorizationResponses(config),
+    authorizationHandler({ provider, rateLimit: false }),
+  );
   // The token exchange is ours (RFC 8693); every other grant goes to the SDK.
   const exchange = createExchangeHandler(config);
   router.post(

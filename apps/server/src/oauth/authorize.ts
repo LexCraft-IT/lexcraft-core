@@ -1,4 +1,5 @@
-import type { Response } from 'express';
+import type { RequestHandler, Response } from 'express';
+import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import type { AuthorizationParams } from '@modelcontextprotocol/sdk/server/auth/provider.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import {
@@ -6,9 +7,11 @@ import {
   InvalidScopeError,
   InvalidTargetError,
   OAuthError,
+  ServerError,
 } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
 import { DELETE_SCOPE, DESKTOP_SCOPES, IGNORED_SCOPES, SCOPES, SOURCES_SCOPE, isDesktopClient, type OAuthConfig } from './config';
+import { redirectToOwnPage } from './issRedirect';
 import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_REQUEST_LIFETIME_MS = 10 * 60 * 1000;
@@ -42,6 +45,48 @@ export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
   return DESKTOP_SCOPES.filter((scope) => scope === SOURCES_SCOPE || asked.includes(scope));
 }
 
+const refuse = (res: Response, why: string): void => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(400).json(new InvalidRequestError(why).toResponseObject());
+};
+const refuseRedirectUri = (res: Response): void => refuse(res, 'Unregistered redirect_uri');
+
+/**
+ * This server's redirect URI rule (`oauth/redirectUri.ts`), applied before the SDK's authorize handler sees the
+ * request. The SDK checks the redirect URI by a looser comparison of its own (the port free on a loopback host over
+ * any scheme; a fragment and credentials not looked at), and when the rest of the request is of the wrong shape it
+ * redirects there by itself, before `beginAuthorization` is ever called. A URI the rule refuses must never be
+ * followed: it is answered here, 400 and no `Location`, as the SDK answers one it refuses itself.
+ *
+ * A `client_id` or a `redirect_uri` that is not one string (given twice it is an array, as `name[key]=…` an object)
+ * is refused here, before anything is compared or read. A missing one and an unknown client are left to the SDK,
+ * which answers them without a redirect; with no `redirect_uri` it falls back to the client's one registered URI,
+ * which the rule accepts by definition.
+ */
+export function refuseUnregisteredRedirect(clients: OAuthRegisteredClientsStore): RequestHandler {
+  return (req, res, next) => {
+    if (req.method !== 'GET' && req.method !== 'POST') return next();
+    const params = ((req.method === 'POST' ? req.body : req.query) ?? {}) as Record<string, unknown>;
+    const { client_id: clientId, redirect_uri: redirectUri } = params;
+    const once = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
+    if (!once(clientId) || !once(redirectUri)) return refuse(res, 'client_id and redirect_uri must each be given once');
+    if (clientId === undefined || redirectUri === undefined) return next();
+    // The second argument, not a `.catch`: the 500 is for a failed look-up only, never for what runs after `next()`.
+    void Promise.resolve()
+      .then(() => clients.getClient(clientId))
+      .then(
+        (client) => {
+          if (!client || matchesRedirectUri(client.redirect_uris, redirectUri)) return next();
+          refuseRedirectUri(res);
+        },
+        () => {
+          res.setHeader('Cache-Control', 'no-store');
+          res.status(500).json(new ServerError('Internal Server Error').toResponseObject());
+        },
+      );
+  };
+}
+
 /**
  * `GET /oauth/authorize`, after the SDK's handler has checked the client, the
  * redirect URI and an S256 challenge. It never issues a code: it stores the
@@ -49,8 +94,11 @@ export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
  * library that requests the URL once before opening the browser (LibreLex's
  * does) therefore leaves only an unclaimed request behind, which expires.
  *
- * An unregistered redirect URI is thrown to the SDK's handler; every other
- * refusal is answered here as an error redirect that carries `iss`.
+ * A redirect URI this server's rule refuses never gets here
+ * (`refuseUnregisteredRedirect` runs first); it is checked again all the
+ * same, and answered with a 400 and no `Location`. Every other refusal is an
+ * error redirect that carries `iss` (set here, and for the SDK's own
+ * redirects by `oauth/issRedirect.ts`).
  */
 export async function beginAuthorization(
   config: OAuthConfig,
@@ -59,7 +107,10 @@ export async function beginAuthorization(
   res: Response,
 ): Promise<void> {
   if (!matchesRedirectUri(client.redirect_uris, params.redirectUri)) {
-    throw new InvalidRequestError('Unregistered redirect_uri');
+    // Answered, never thrown: the SDK's handler turns whatever is thrown from here into a redirect to this URI,
+    // which its own, looser comparison has already let through.
+    refuseRedirectUri(res);
+    return;
   }
   let scopes: string[];
   try {
@@ -79,9 +130,9 @@ export async function beginAuthorization(
     }
   } catch (error) {
     if (!(error instanceof OAuthError)) throw error;
-    // Answered here rather than thrown to the SDK, whose error redirect lacks
-    // `iss`: RFC 9207 wants it on error responses too, and the metadata says
-    // it is always there.
+    // Answered here, with `iss`: RFC 9207 wants it on error responses too, and
+    // the metadata says it is always there. (What the SDK redirects by itself
+    // gets it from `oauth/issRedirect.ts`.)
     const redirect = new URL(params.redirectUri);
     redirect.searchParams.set('error', error.errorCode);
     redirect.searchParams.set('error_description', error.message);
@@ -104,5 +155,5 @@ export async function beginAuthorization(
   });
   const consent = new URL(config.consentUrl);
   consent.searchParams.set('request', request.id);
-  res.redirect(302, consent.href);
+  redirectToOwnPage(res, consent.href);
 }
