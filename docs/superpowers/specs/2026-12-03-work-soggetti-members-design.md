@@ -267,13 +267,30 @@ it.
 - **The migration.** One local migration (`npm run local:migration`, then read by hand) adds the tables, the new columns
   and `work_upgrades`. `work_upgrades` records which one-time steps have run: `id`, `name` and `version` are
   `non-personal; yes`; `doneAt`, `createdAt` and `updatedAt` are `personal; confirm`.
-- **Where the steps run.** Two steps in code run at start-up, after the file's migrations and before the server answers
-  its first request, as the migrations do. So a step depends on the user id and the transaction, never on a request.
-  - **In a transaction of their own, with a limit of its own.** A request's transaction has 30 seconds, and a large
-    firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary entries measured 5 seconds
-    for the members step and 8.5 to 10.7 for the subjects step on an Apple Silicon Mac, and twice that file takes all
-    30. The file has one connection behind one lock: a step that ran out of time inside a request would hold the whole
-    app for that long, roll back, and do it again at every request after it, for good.
+- **Where the steps run.** Once per launch, behind a gate (`src/work/upgrade/startup.ts`) that opens when the shell's
+  session exchange has been answered. Every request that reaches the app waits for the steps before it reaches the
+  database; the page's own files, the online status and the sources' routes do not wait; the alert job starts after
+  them. A step depends on the user id and the transaction, never on a request's content.
+  - **In a transaction of their own, with a limit of its own** (half an hour). A request's transaction has 30 seconds,
+    and a large firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary entries measured
+    5 seconds for the members step and 8.5 to 10.7 for the subjects step on an Apple Silicon Mac, and twice that file
+    takes all 30. The file has one connection behind one lock: a step that ran out of time inside a request would hold
+    the whole app for that long, roll back, and do it again at every request after it, for good.
+  - **Not before the server says it is ready, and not before the shell has its session.** The app's shell waits 30
+    seconds for the READY line and then kills the process: a step killed half-way rolls back, and the app would never
+    start again. Once ready, the shell opens the window's session, which reads and writes the database, and gives that
+    answer 10 seconds: behind a step holding the lock it would not come. So the answer to that exchange starts the
+    steps.
+  - **Not left to the page.** Started at login the window is hidden: if the steps waited for the page's first request
+    and the page never asked, the alerts, which are why the app starts at login, would not start for the whole session.
+  - **A request waits 20 seconds at most**, then is answered 503 `work_upgrading` with `Retry-After: 5`, and is never
+    run afterwards. The page gives up after 30 seconds of its own, and a large file's steps may take longer: the page
+    shows that the firm's archive is being brought up to date, and asks again.
+  - **A request whose client went away while it waited is not run.** A write the lawyer saw fail must not happen
+    behind his back once the file is ready.
+  - **A step that fails** leaves the file as it was and the gate open. The rest of the app works; every Work route
+    answers 503 `work_upgrade_failed` until the next launch tries again; the alert job does not start; one line on
+    stderr says the kind of the error, never its message.
   - A step never selects through a relation: Prisma gives SQLite 999 bound values a statement and does not split the
     list of a nested relation's load, which fails outright at a thousand practices. It reads each table plainly.
   - Each runs once per local file, recorded in `work_upgrades`. An interrupted run rolls back whole.
@@ -548,7 +565,14 @@ interface TaskAssignee { task: string; assignee: MemberRef | null; assigneeUserI
 type Scope = 'firm' | 'mine';
 ```
 
-Errors follow stage 1: `{ error: string /* Italian */, code?: 'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' }`.
+Errors follow stage 1, as the server answers them (`src/middleware/errorHandler.ts`): `{ detail: string, error?: string }`.
+`detail` is the Italian sentence for the lawyer, `error` the stable name a page acts on:
+`'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' | 'work_upgrade_failed' | 'work_upgrading'`.
+(The first draft of this contract had the two the other way round, as `error` and `code`.) A body that does not
+validate is `{ detail, errors: [{ field, message }] }` with 400. Two are 503s of the one-time steps (§4):
+`work_upgrading`, of any `/api` route with `Retry-After: 5`, while the file is being brought up to date at this
+launch (the page waits and asks again); `work_upgrade_failed`, of every Work route after a step failed (the page says
+to close and reopen the app).
 
 ## 8. Tests
 

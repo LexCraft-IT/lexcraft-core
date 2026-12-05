@@ -4,7 +4,7 @@ import path from 'node:path';
 import express, { type Express } from 'express';
 import app from '../app';
 import { sessionCookieName } from '../auth/webSession';
-import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, windowGuard } from './guards';
+import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, whenReady, windowGuard } from './guards';
 import { openWindowSession } from './profile';
 import { localSources, type SourcesForward } from './sources';
 import { onlineStatus } from './onlineStatus';
@@ -36,13 +36,20 @@ export interface LocalServerOptions {
   version?: string;
   /** The online origin and the account's access (G-659): the sources are forwarded; without it they answer 503. */
   online?: SourcesForward | null;
+  /**
+   * What the app waits for before it answers: the gate of Work's one-time steps (`src/work/upgrade/startup.ts`). Its
+   * first call starts them; it never rejects. Called when the shell's exchange has been answered, and by every
+   * request that reaches the app. Without it nothing is waited for.
+   */
+  ready?: () => Promise<void>;
 }
 
 /**
  * The local server, in order: the port's checks, the shell's exchange, the window's cookie, the sources' routes, the
- * app for /api, the built web (spec §6). The window's cookie is a random value made here, once per launch.
+ * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
+ * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, ready = () => Promise.resolve() }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -52,6 +59,15 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   local.set('trust proxy', false);
 
   local.use(portGuard(port));
+  // The exchange is the shell's one use of the database, and the shell gives it 10 seconds: once it has been answered
+  // the file may be made ready (Work's one-time steps), whatever the page then does. Not before: the steps hold the
+  // one connection. And not left to the page alone: started at login the window is hidden, and the alerts wait for it.
+  local.post(SESSION_PATH, (_req, res, next) => {
+    res.once('finish', () => {
+      if (res.statusCode === 200) void ready();
+    });
+    next();
+  });
   local.post(SESSION_PATH, sessionExchange(launchSecret, async (userAgent) => ({
     cookies: [
       { name: WINDOW_COOKIE, value: windowToken },
@@ -63,8 +79,11 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
   local.use(onlineStatus(online?.access ?? null));
   local.use(localSources(version, online));
-  // The app answers /api, as online behind the ingress; its own 404 is the last word there.
-  local.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? app(req, res, next) : next()));
+  // The app answers /api, as online behind the ingress; its own 404 is the last word there. After the exchange above
+  // it is the one part that reads the database, so it waits for the file to be ready; the online status and the
+  // sources' routes before it, and the page's own files below, do not.
+  const api = whenReady(ready, app);
+  local.use((req, res, next) => (req.path === '/api' || req.path.startsWith('/api/') ? api(req, res, next) : next()));
 
   local.use(express.static(webDir, {
     index: false,

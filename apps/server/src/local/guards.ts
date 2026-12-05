@@ -87,3 +87,42 @@ export function windowGuard(windowToken: string): RequestHandler {
     next();
   };
 }
+
+/** How long a request waits for the file before it is told to come back: under the page's own 30 seconds. */
+export const READY_WAIT_MS = 20_000;
+export const UPGRADING = "L'archivio dello studio si sta aggiornando a questa versione: ancora qualche istante.";
+
+/**
+ * Step 4, for the app: the request waits for the file to be ready. `ready` is the gate of Work's one-time steps
+ * (`src/work/upgrade/startup.ts`): its first call starts them, and it never rejects. It stands after the shell's
+ * exchange and the window's cookie, so the exchange, which the shell gives 10 seconds, never waits on it, and before
+ * the app, so no request reaches the database while a step holds its one connection.
+ *
+ * - A request waits `waitMs` at most, then is answered 503 `work_upgrading` with `Retry-After`: the page gives up
+ *   after 30 seconds of its own, and a large file's steps may take longer. It is never run afterwards.
+ * - A request whose client has gone while it waited is not run either: a write the lawyer saw fail must not happen
+ *   behind his back once the file is ready.
+ */
+export function whenReady(ready: () => Promise<void>, handler: RequestHandler, waitMs: number = READY_WAIT_MS): RequestHandler {
+  return (req: Request, res: Response, next: NextFunction) => {
+    let toldToComeBack = false;
+    const timer = setTimeout(() => {
+      toldToComeBack = true;
+      if (req.destroyed || req.socket.destroyed || res.headersSent) return;
+      res.status(503).set('Retry-After', '5').set('Cache-Control', 'no-store').json({ detail: UPGRADING, error: 'work_upgrading' });
+    }, waitMs);
+    timer.unref();
+    void ready().then(
+      () => {
+        clearTimeout(timer);
+        if (toldToComeBack || req.destroyed || req.socket.destroyed) return;
+        handler(req, res, next);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        if (!toldToComeBack) next(error);
+      },
+    );
+  };
+}
+

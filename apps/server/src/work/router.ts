@@ -10,6 +10,7 @@ import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
 import { parseAlertId } from './alerts';
 import { workNow } from './clock';
+import { assertWorkUpgraded } from './upgrade/startup';
 import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, seenSchema, snoozeAlert, snoozeSchema } from './service/alerts';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
@@ -40,6 +41,12 @@ import { serializeRegister } from './service/serialize';
  */
 const router = Router();
 router.use(authenticate);
+// A one-time step that failed at this launch left the file as it was, for a build that expects it done: nothing of
+// Work answers until the next launch has tried again (`upgrade/startup.ts`).
+router.use((_req, _res, next) => {
+  assertWorkUpgraded();
+  next();
+});
 // After any write that was answered, the sidecar's alert job is told, so a new alert is noticed at once (spec §6.3).
 router.use((req, res, next) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') {

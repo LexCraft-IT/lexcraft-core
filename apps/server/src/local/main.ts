@@ -35,6 +35,13 @@
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
+ * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run
+ *   (`src/work/upgrade/startup.ts`). Every request that reaches the app waits for them, up to 20 seconds and then
+ *   503 `work_upgrading` with `Retry-After`; the page's files, the online status and the sources' routes do not wait;
+ *   the alert job starts after them, and not at all if one failed. Never before READY, which the shell waits 30
+ *   seconds for before it kills the process, and never before the exchange, which it gives 10 and which uses the
+ *   database. On stderr, one line per step (`work upgrade <step>: <counts>`), or `work upgrade failed: <kind of
+ *   error>`: counts and kinds, never a name;
  * - when stdin closes, however the shell ended, the server closes the database and exits.
  */
 import crypto from 'node:crypto';
@@ -192,17 +199,24 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null }));
+  const { localNoticeJob, localUpgradeGate } = await import('./work');
+  // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
+  const gate = localUpgradeGate()(profile.id);
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
-  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window.
-  const startNoticeJob = (await import('./work')).localNoticeJob();
-  const noticeJob = startNoticeJob({ userId: profile.id, write: (line) => process.stdout.write(line) });
-
+  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window,
+  // and after the steps (at once, when there is none to run). Not at all when a step failed: Work answers 503 until
+  // the next launch, and the job would read a file this build expects otherwise.
   let stopping = false;
+  let noticeJob: { stop: () => void } | null = null;
+  void gate.passed.then((ready) => {
+    if (ready && !stopping) noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+  });
+
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
-    noticeJob.stop();
+    noticeJob?.stop();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();
