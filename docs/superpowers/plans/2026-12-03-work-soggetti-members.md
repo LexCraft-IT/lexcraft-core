@@ -37,14 +37,17 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
        grow on purpose.
      - A new case holds the subject's fields and every `*MemberId` and `subjectId` to `personal; never`.
 2. **CHECKs** in `prisma/local/checks.sql`: kinds, roles, sides, member roles and states, visibility (`group` exactly
-   when `groupId` is set), the tax code's and VAT number's shapes. No uniqueness here: `checks.sql` takes CHECKs only,
-   and a party's uniqueness is the service's (spec §2.3).
+   when `groupId` is set), the tax code's and VAT number's shapes, a name never blank and without a NUL. No uniqueness
+   here: `checks.sql` takes CHECKs only, and a party's uniqueness is the service's (spec §2.3).
 3. **Derivation and migration.** Run `npm run local:schema`, then `npm run local:migration`, and read the SQL by hand.
    - `workOnline.test.ts`: no new table online, and no `tasks.work_assignee_member_id`; all of them locally. Its list of
      directives grows.
    - The derivation's drift check, and `checks.test.ts`.
+   - `workMigration.test.ts`: a file of the release before keeps every row of the rebuilt tables; a file of the first
+     release, through every migration shipped, has the schema of `init.sql` (spec §8).
 4. **The steps** go in `src/work/upgrade/`: `membersFromNames.ts` and `subjectsFromNames.ts`, with a `runUpgrades(tx,
-   userId, enabled)` that `ensureWorkReady` will call. They are not called yet.
+   { userId, registerId }, enabled)` that `ensureWorkReady` will call. They are not called yet, and a test holds that
+   nothing names them outside their folder. How names are compared is `src/work/names.ts`, pure.
    - Tests, one per case of spec §4 and §8 «Steps»:
      - the catalogue's mark left out;
      - one name; several names, with and without the username among them;
@@ -72,7 +75,11 @@ Draft into develop, for the web to start on `fakeWorkApi`. No code.
 5. Task proposals carry the member. `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`, and
    `POST /tasks/:id/assignee` is added.
    - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
-6. **Switch on `members_from_names`** in `ensureWorkReady`.
+6. **Switch on `members_from_names`**: before the first `inWork` of a session, in a transaction of its own with a limit
+   far above a request's 30 seconds (spec §4), never inside the request's. A cheap read outside any transaction says
+   whether a step is pending.
+   - Tests: the step runs once at first use; a request that fails afterwards does not undo it; the two tests «the steps
+     are not switched on yet» of `tests/work/upgrades.test.ts` are replaced.
 7. `src/work/contract.ts`: the B5 types of spec §7, and a test that the serializers satisfy them.
 
 ## PR 4: subjects and parties

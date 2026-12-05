@@ -92,7 +92,7 @@ One table for the firm, whatever the register, like rules and lists: a subject i
 | --- | --- | --- |
 | `id` | uuid | the route's key; never leaves the computer |
 | `kind` | `person` \| `organisation` | «Persona», «Società o ente» |
-| `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri» |
+| `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri». Never blank and without a NUL (a CHECK): the pseudonymiser replaces the exact names, and an empty one would match everywhere. Up to 300 characters, the width the written names had |
 | `searchName` | text | `name` in lower case, without accents and without the titles of §2.5. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII |
 | `taxCode` | text? | codice fiscale. Its shape is checked (16 letters and digits, or 11 digits) for either kind, because a sole trader's is the owner's 16 characters. Its existence is never checked |
 | `vatNumber` | text? | partita IVA, 11 digits |
@@ -190,7 +190,9 @@ proposal is never applied by itself.
 | `version` | | non-personal; yes |
 | `createdAt`, `updatedAt` | | personal; confirm |
 
-- The members step (§4) creates it, named after the local profile's `username` until the lawyer renames it.
+- The members step (§4) creates it, named «Studio» until the lawyer renames it. The local profile's `username` is a
+  constant, the same on every computer, that names nobody: it is never given as a name. An account whose username a
+  person chose gives it its name instead.
 - With the firm server (B6), the organisation will be the unit that synchronises. Today it is one row.
 
 ### 3.2 `WorkMember`
@@ -204,6 +206,7 @@ proposal is never applied by itself.
 | `email` | text? | personal; never | for B6's invitation; unused now |
 | `role` | `owner` \| `associate` \| `collaborator` \| `trainee` \| `staff` | non-personal; yes | «Titolare», «Associato», «Collaboratore», «Praticante», «Segreteria» |
 | `state` | `active` \| `invited` \| `left` | non-personal; yes | a member who left stays, so the history keeps its author |
+| `claimPending` | boolean | non-personal; yes | true on the self member the members step made up without a name to go by (§4). It is what `GET /org` answers as `selfUnclaimed`; a claim, or the lawyer saying that none of the names is his, sets it back |
 | `position`, `version` | int | non-personal; yes | |
 | `createdAt`, `updatedAt`, `deletedAt` | | personal; confirm | |
 
@@ -236,8 +239,9 @@ Every column below is `personal; never`.
 
 ### 3.4 Groups
 
-- **`WorkGroup`**: `id` and `organisationId` (non-personal; yes), `name`, `version`, and the dates with the trash mark.
-  The name is `pseudonymisable; pseudonymise`, because a firm may name a group after a client.
+- **`WorkGroup`**: `id` (non-personal; yes), `organisationId` (personal; never, as every reference to the
+  organisation), `name`, `version`, and the dates with the trash mark. The name is `pseudonymisable; pseudonymise`,
+  because a firm may name a group after a client.
 - **`WorkGroupMember`**: `id`, `groupId` (non-personal; yes), `memberId` (personal; never), `version`, and the dates.
 
 They are the prototype's «Gruppi» column and its «Gruppo Contenzioso» visibility.
@@ -263,18 +267,26 @@ it.
 - **The migration.** One local migration (`npm run local:migration`, then read by hand) adds the tables, the new columns
   and `work_upgrades`. `work_upgrades` records which one-time steps have run: `id`, `name` and `version` are
   `non-personal; yes`; `doneAt`, `createdAt` and `updatedAt` are `personal; confirm`.
-- **Where the steps run.** Two steps in code run inside `ensureWorkReady`, beside the catalogue seed. That is where the
-  first `inWork` of a session lands: at start-up that is usually the alert job (`noticeJob.ts`), not a request. So a step
-  depends on the user id and the transaction, never on a request.
-  - Each runs once, recorded in `work_upgrades`. An interrupted run rolls back whole.
-  - A step's failure makes every Work route fail, so the steps are tested on every case below.
-  - A step logs counts only, never a name.
+- **Where the steps run.** Two steps in code run at the first `inWork` of a session, beside the catalogue seed. At
+  start-up that is usually the alert job (`noticeJob.ts`), not a request. So a step depends on the user id and the
+  transaction, never on a request.
+  - **In a transaction of their own, with a limit of its own**, before the first request's. A request's transaction
+    has 30 seconds, and a large firm's file takes a good part of them: 5,000 practices, 20,000 events and 20,000 diary
+    entries measured 5 seconds for the members step and 8.5 for the subjects step on an Apple Silicon Mac. A step that
+    ran out of time inside a request would roll back and fail every request after it, for good.
+  - A step never selects through a relation: Prisma gives SQLite 999 bound values a statement and does not split the
+    list of a nested relation's load, which fails outright at a thousand practices. It reads each table plainly.
+  - Each runs once per local file, recorded in `work_upgrades`. An interrupted run rolls back whole.
+  - A step's failure makes every Work route fail, so the steps are tested on every case below, and a step never
+    refuses a row for what it holds: a name is trimmed and loses its NULs, and a name left blank is left out.
+  - A step logs counts only, never a name, and only once its transaction has committed.
+  - Rows in the trash count, in every register: a practice that comes back must come back with its people.
 - **When each step is switched on.** A step is switched on in the same pull request that stops the stage-1 routes from
   writing its text columns. Anything written after a step has run would otherwise never be migrated.
 
 **Step `members_from_names`** (switched on in PR 3, §9):
 
-1. **The organisation**, named after the profile's `username`.
+1. **The organisation**, named «Studio» (§3.1).
 2. **The names.** It collects the distinct names in:
    - the «persons» list;
    - the practices' responsible and collaborator;
@@ -285,28 +297,36 @@ it.
 
    Names are trimmed, and names equal ignoring case are one.
 3. **The self member.**
-   - **No name:** a member named after the `username` is created. It has role `owner`, `userId` set, and is `active`.
+   - **No name:** a member named «Titolare» is created. It has role `owner`, `userId` set, and is `active`. (As for the
+     organisation, an account whose username a person chose gives the member that name instead, here and below.)
    - **Exactly one name:** that name is the self member, with role `owner` and `userId` set (G-666). No other member is
      created.
-   - **Several names:** the one equal to the `username`, ignoring case, is the self member. If none is equal, a self
-     member named after the `username` is created, and `GET /org` answers `selfUnclaimed: true`, so the page can ask
-     once «Quale di questi nomi sei tu?».
+   - **Several names:** the one equal to the `username`, ignoring case, is the self member; the local profile's
+     constant is never matched, so in the desktop app none is. If none is equal, a self member named «Titolare» is
+     created with `claimPending` set, and `GET /org` answers `selfUnclaimed: true`, so the page can ask once «Quale di
+     questi nomi sei tu?».
      - `POST /members/:id/claim` gives that member the account and the role `owner`.
      - The placeholder self member is merged into it: every reference moves, and the placeholder goes to the trash.
    - **Every other name** becomes a member with role `collaborator`, `active`.
-4. **The member ids are written** on practices, events, diary entries and the firm's rules. The items of the persons list
-   are trashed.
-5. **The log.** One `WorkChange` per field moved, with source `import`.
+4. **The member ids are written** on practices, events, diary entries and the firm's rules, beside the written names,
+   which stay. Each row written gains one version. The items of the persons list are trashed.
+5. **The log.** One `WorkChange` per field written, with source `import` and no author: the organisation's and each
+   member's name, each member id written, each list item trashed.
 
 **Step `subjects_from_names`** (switched on in PR 4):
 
 1. The practices' client, counterparty and counterparty's lawyer become subjects, the PEC going on the lawyer's subject.
    So does the proceedings' judge.
+   - Nothing a practice says is lost: a second, different PEC for the same lawyer is kept in the subject's notes, and a
+     PEC written without the lawyer's name becomes a subject named after the address, for the lawyer to rename.
    - A subject's kind is `organisation` when the name ends in a company form: S.r.l., S.r.l.s., S.p.A., S.a.s., S.n.c.,
      S.s. or soc. coop. Otherwise it is `person`.
    - Names equal ignoring case, in different practices, become one subject. Nothing else is joined.
-2. Each becomes a party with the matching role and the role's default side.
-3. The log, with source `import`.
+2. Each becomes a party with the matching role and the role's default side, in the order client, counterparty,
+   lawyer, judges. A party is in the trash exactly when its practice or its proceeding is, with the same instant, so
+   that restoring the one brings back the other.
+3. The log, with source `import`: each subject's kind, name and PEC, without a code; each party's subject, role and
+   side, under its practice's code.
 
 ## 5. The codes, and how the web mirror would key them
 
@@ -414,7 +434,7 @@ interface Conflict {
 
 interface SubjectInput {          // POST /subjects; PATCH takes a partial and `version`
   kind: SubjectKind;
-  name: string;                   // 1–200 characters
+  name: string;                   // 1–300 characters: the width the written names had, so a migrated one saves back
   taxCode?: string | null;        // 16 letters and digits, or 11 digits
   vatNumber?: string | null;      // 11 digits
   address?: string | null;
@@ -470,7 +490,7 @@ interface Member extends Versioned {
   isSelf: boolean;                // the session's user
   groups: string[];               // group ids
 }
-interface MemberInput { name: string; shortName?: string | null; email?: string | null; role: MemberRole; state?: MemberState }
+interface MemberInput { name: string /* 1–300 characters */; shortName?: string | null; email?: string | null; role: MemberRole; state?: MemberState }
 
 interface Group { id: string; name: string; members: string[]; version: number }
 /** PUT /groups: the whole set. A group without an id is new; a group left out goes to the trash. */
@@ -534,6 +554,12 @@ Errors follow stage 1: `{ error: string /* Italian */, code?: 'version_conflict'
   - in the answers of events, proceedings, the views or the alerts;
   - in the log's `entity`, `field` or `code`;
   - in what the steps log.
+- **The migration.** It rebuilds six tables to give them their link to a member, and a rebuild copies only the columns
+  the schema it was written from knew.
+  - A file of the release before, with a firm's work in it, keeps every row of those tables, value by value.
+  - A file of the first release, taken through every migration shipped, has the schema of `init.sql`: tables, columns,
+    indexes, foreign keys and CHECKs by rule. Two migrations written on two branches for the same table fail here, and
+    the one that merges second is made again from develop.
 - **Steps.**
   - `members_from_names`: no name; one name; several names, one equal to the username; several with none equal, then a
     claim; the catalogue's «LexCraft (G-633)» left out.
@@ -569,3 +595,9 @@ The owner, verbatim: «ok ai tre, aggiungi domiciliatario».
 2. **The parties' roles:** nine, fixed: the eight first proposed plus `domiciliary` («Domiciliatario»), on our side by
    default (§2.2). `other` takes a free label. The firm's own list comes later.
 3. **The old text columns:** kept one release without being written or read, then dropped (§1).
+
+## Open on 5 December
+
+The words «Studio» and «Titolare» (§3.1, §4) are the owner's to confirm before PR 3 switches the members step on. They
+are two constants of the step, and they stand in for the local profile's username, which the first draft of this
+contract gave as the name and which names nobody.
