@@ -177,6 +177,33 @@ describe('fetchDocument', () => {
     expect(await fetchIt()).toEqual({ ok: false, kind: 'refused', reason: 'not_text' });
   });
 
+  it('tells the look-up of its deadline, so that one that can stop does', async () => {
+    handler = json({});
+    let seen: AbortSignal | undefined;
+    await fetchIt({ lookup: async (_host, signal) => ((seen = signal), PUBLIC) });
+    expect(seen).toBeInstanceOf(AbortSignal);
+    let aborted = false;
+    const result = await fetchIt({
+      deadlineMs: 150,
+      lookup: (_host, signal) => new Promise((_resolve, reject) => signal?.addEventListener('abort', () => ((aborted = true), reject(new Error('cancelled'))))),
+    });
+    expect(result).toEqual({ ok: false, kind: 'unavailable', reason: 'timeout' });
+    expect(aborted).toBe(true);
+  });
+
+  it('never throws: a look-up that answers nonsense, a request that cannot be made', async () => {
+    handler = json({});
+    for (const records of [null, 'client.example', [null], [{}], [{ address: 7, family: 4 }]]) {
+      const result = await fetchIt({ lookup: async () => records as never });
+      expect(result.ok).toBe(false);
+    }
+    const broken: RequestFn = () => {
+      throw new Error('cannot be made');
+    };
+    expect(await fetchIt({ request: broken })).toEqual({ ok: false, kind: 'unavailable', reason: 'network' });
+    expect(requests).toEqual([]);
+  });
+
   it('does not fetch at all in a process told not to verify certificates', async () => {
     handler = json({});
     // The environment is handed to the fetch, never set on this process: nothing here turns verification off.
@@ -192,9 +219,18 @@ describe('pinnedGet', () => {
     handler = json({ pinned: true });
     // `client.example` resolves to nothing; with the address pinned to this machine the request arrives.
     const overHttp: RequestFn = (options, callback) => http.request({ ...options, protocol: 'http:', port }, callback);
-    const result = await pinnedGet(URL_, { address: '127.0.0.1', family: 4 }, { request: overHttp, signal: AbortSignal.timeout(1500), maxBytes: MAX_DOCUMENT_BYTES });
+    const result = await pinnedGet(URL_, [{ address: '127.0.0.1', family: 4 }], { request: overHttp, signal: AbortSignal.timeout(1500), maxBytes: MAX_DOCUMENT_BYTES });
     expect(result).toMatchObject({ ok: true, body: '{"pinned":true}' });
     // The name is still what the server is asked for (here with the test server's port; 443 in use, unwritten).
     expect(requests[0].headers.host).toBe(`client.example:${port}`);
+  });
+
+  it('tries the next checked address when the first does not answer', async () => {
+    handler = json({ reached: true });
+    const overHttp: RequestFn = (options, callback) => http.request({ ...options, protocol: 'http:', port }, callback);
+    // Nothing listens on the IPv6 loopback at this port (the test server is on 127.0.0.1 only).
+    const addresses = [{ address: '::1', family: 6 as const }, { address: '127.0.0.1', family: 4 as const }];
+    const result = await pinnedGet(URL_, addresses, { request: overHttp, signal: AbortSignal.timeout(3000), maxBytes: MAX_DOCUMENT_BYTES });
+    expect(result).toMatchObject({ ok: true, body: '{"reached":true}' });
   });
 });

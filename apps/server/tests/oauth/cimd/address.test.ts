@@ -88,6 +88,20 @@ describe('resolvePublic', () => {
     expect(await resolvePublic('client.example', lookup([{ address: 'other.example', family: 4 }]))).toEqual({ ok: false, reason: 'not_public' });
   });
 
+  it('refuses records that are not records', async () => {
+    for (const records of [[null], [{}], [{ address: 7, family: 4 }], [{ address: '93.184.215.14' }]]) {
+      expect(await resolvePublic('client.example', async () => records as never)).toEqual({ ok: false, reason: 'not_public' });
+    }
+    expect(await resolvePublic('client.example', async () => 'nonsense' as never)).toEqual({ ok: false, reason: 'unresolved' });
+  });
+
+  it('passes the deadline on to the look-up', async () => {
+    const signal = AbortSignal.timeout(1000);
+    let seen: AbortSignal | undefined;
+    await resolvePublic('client.example', async (_host, given) => ((seen = given), [{ address: '93.184.215.14', family: 4 }]), signal);
+    expect(seen).toBe(signal);
+  });
+
   it('a name with no address, or that cannot be resolved, is unresolved (it may pass)', async () => {
     expect(await resolvePublic('client.example', lookup([]))).toEqual({ ok: false, reason: 'unresolved' });
     expect(await resolvePublic('client.example', lookup(new Error('ENOTFOUND')))).toEqual({ ok: false, reason: 'unresolved' });

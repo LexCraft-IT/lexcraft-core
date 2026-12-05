@@ -1,4 +1,3 @@
-import { lookup as dnsLookup } from 'node:dns/promises';
 import { isIPv6 } from 'node:net';
 
 /**
@@ -31,6 +30,7 @@ const IPV4_NOT_PUBLIC: [string, number][] = [
 
 /** A dotted IPv4 address as a number; nothing else is one (no octal, hex or short forms, no leading zero). */
 function ipv4ToNumber(address: string): number | undefined {
+  if (typeof address !== 'string') return undefined;
   const parts = address.split('.');
   if (parts.length !== 4) return undefined;
   let value = 0;
@@ -47,7 +47,7 @@ const IPV4_BLOCKS = IPV4_NOT_PUBLIC.map(([base, bits]) => ({ base: ipv4ToNumber(
 
 /** The eight 16-bit groups of an IPv6 address, or undefined when it is not one (a zone id is not accepted). */
 function ipv6Groups(address: string): number[] | undefined {
-  if (address.includes('%') || !isIPv6(address)) return undefined;
+  if (typeof address !== 'string' || address.includes('%') || !isIPv6(address)) return undefined;
   let text = address;
   // An IPv4 tail (`::ffff:1.2.3.4`) is the last two groups.
   const tail = text.lastIndexOf(':');
@@ -92,28 +92,28 @@ export interface ResolvedAddress {
   address: string;
   family: 4 | 6;
 }
-export type Lookup = (hostname: string) => Promise<{ address: string; family: number }[]>;
+/** Every address of a name, of both families. `signal` is the fetch's deadline: a look-up that can stop, stops. */
+export type Lookup = (hostname: string, signal?: AbortSignal) => Promise<{ address: string; family: number }[]>;
 export type Resolution = { ok: true; addresses: ResolvedAddress[] } | { ok: false; reason: 'not_public' | 'unresolved' };
-
-const systemLookup: Lookup = (hostname) => dnsLookup(hostname, { all: true, verbatim: true });
 
 /**
  * The addresses a name resolves to, if every one of them is public. One record that is not refuses the name: a
  * name that answers both a public and a private address is how a fetch is steered inside. `unresolved` may
  * pass (the name has no address now); `not_public` does not.
  */
-export async function resolvePublic(hostname: string, lookup: Lookup = systemLookup): Promise<Resolution> {
+export async function resolvePublic(hostname: string, lookup: Lookup, signal?: AbortSignal): Promise<Resolution> {
   let records: { address: string; family: number }[];
   try {
-    records = await lookup(hostname);
+    records = await lookup(hostname, signal);
   } catch {
     return { ok: false, reason: 'unresolved' };
   }
-  if (records.length === 0) return { ok: false, reason: 'unresolved' };
+  if (!Array.isArray(records) || records.length === 0) return { ok: false, reason: 'unresolved' };
   const addresses: ResolvedAddress[] = [];
-  for (const { address, family } of records) {
+  for (const record of records) {
+    const address = record?.address;
     const actual = ipv4ToNumber(address) !== undefined ? 4 : ipv6Groups(address) ? 6 : 0;
-    if (actual === 0 || actual !== family || !isPublicAddress(address)) return { ok: false, reason: 'not_public' };
+    if (actual === 0 || actual !== record.family || !isPublicAddress(address)) return { ok: false, reason: 'not_public' };
     addresses.push({ address, family: actual });
   }
   return { ok: true, addresses };
