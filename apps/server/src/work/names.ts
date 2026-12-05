@@ -65,3 +65,13 @@ export function kindOfName(name: string): 'person' | 'organisation' {
   if (words.length >= 3 && last === 'coop' && words[words.length - 2] === 'soc') return 'organisation';
   return 'person';
 }
+
+/**
+ * The name of the account in the desktop app (`LOCAL_PROFILE.username` of `src/local/profile.ts`, which
+ * `tests/work/upgradeMembers.test.ts` holds equal to this): a constant, the same on every computer, that names nobody.
+ * It is never given as a name, nor matched against the names a firm wrote.
+ */
+export const LOCAL_ACCOUNT_NAME = 'profilo-locale';
+/** What the organisation and the self member are called when the account has no name of a person to give them. */
+export const UNNAMED_ORGANISATION = 'Studio';
+export const UNNAMED_SELF = 'Titolare';

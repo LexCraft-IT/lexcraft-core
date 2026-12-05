@@ -81,13 +81,17 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     expect(await census()).toMatchObject({ members: 3, subjects: 3, parties: 3, upgrades: 2 });
   });
 
-  it('is once per file, whoever asks: another profile of the same file does not run it again', async () => {
+  it('is once per file, whoever asks: another profile of the same file does not run it again, and gets its own member', async () => {
     const at = await firm();
     await upgrade(at, UPGRADES);
     const after = await census();
+    // Its first request to Work gives the other account its self member (`src/work/self.ts`): nothing else is made.
     const other = await ground('altro-avvocato');
     expect((await upgrade(other, UPGRADES)).ran).toEqual([]);
-    expect(await census()).toEqual(after);
+    expect(await census()).toEqual({ ...after, members: after.members + 1 });
+    expect(await prisma.workMember.findUniqueOrThrow({ where: { userId: other.userId }, select: { name: true, role: true, state: true, claimPending: true } }))
+      .toEqual({ name: 'altro-avvocato', role: 'owner', state: 'active', claimPending: false });
+    expect(await prisma.workOrganisation.count()).toBe(1);
   });
 
   it('takes a large firm\'s file: more practices, parties and log rows than one statement takes values', async () => {

@@ -18,6 +18,8 @@ import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent,
 import { createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, taskProposals } from './service/eventTasks';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
+import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
+import * as v from './validation';
 import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, listPractices, practiceQuerySchema, restorePractice, trashPractice, updatePractice, updatePracticeSchema } from './service/practices';
 import { createProceeding, createProceedingSchema, getProceeding, listProceedings, proceedingQuerySchema, restoreProceeding, trashProceeding, updateProceeding, updateProceedingSchema } from './service/proceedings';
 import { createRule, createRuleSchema, versionQuerySchema, getRule, listRules, previewRule, previewSchema, restoreRule, trashRule, updateRule, updateRuleSchema, validateRule, validateRuleSchema } from './service/rules';
@@ -60,6 +62,8 @@ router.use((req, res, next) => {
 for (const name of ['code', 'person', 'list']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Non trovato.')));
 }
+// The id of a member is a uuid: anything else, a NUL byte included, names nothing (spec 2026-12-03 §6).
+router.param('memberId', (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 
 /** The session's user: `authenticate` has set it. */
 const who = (req: Request): string => (req.user as { id: string }).id;
@@ -254,6 +258,36 @@ router.post('/rules/:code/validate', async (req, res) => {
 });
 router.get('/rules/:code/preview', async (req, res) => {
   res.json(await previewRule(who(req), req.params.code, previewSchema.parse(req.query)));
+});
+
+// --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------
+
+router.get('/org', async (req, res) => {
+  res.json(await getOrganisation(who(req)));
+});
+router.patch('/org', async (req, res) => {
+  res.json(await updateOrganisation(who(req), updateOrganisationSchema.parse(req.body)));
+});
+router.get('/members', async (req, res) => {
+  res.json({ members: await listMembers(who(req), memberQuerySchema.parse(req.query)) });
+});
+router.post('/members', async (req, res) => {
+  created(res, await createMember(who(req), createMemberSchema.parse(req.body)));
+});
+router.patch('/members/:memberId', async (req, res) => {
+  res.json(await updateMember(who(req), req.params.memberId, updateMemberSchema.parse(req.body)));
+});
+router.delete('/members/:memberId', async (req, res) => {
+  res.json(await trashMember(who(req), req.params.memberId, versionOf(req)));
+});
+router.post('/members/:memberId/claim', async (req, res) => {
+  res.json(await claimMember(who(req), req.params.memberId, claimSchema.parse(req.body)));
+});
+router.get('/groups', async (req, res) => {
+  res.json({ groups: await listGroups(who(req)) });
+});
+router.put('/groups', async (req, res) => {
+  res.json({ groups: await putGroups(who(req), putGroupsSchema.parse(req.body)) });
 });
 
 // --- Holidays, lists, diary ------------------------------------------------------------------------------------

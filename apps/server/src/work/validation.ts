@@ -28,6 +28,19 @@ export const shortText = text(300);
 export const longText = text(10_000);
 /** A name of a person, a court, a list value. */
 export const name = z.string().trim().min(1, { message: 'Il valore è obbligatorio.' }).max(200, { message: 'Il testo è troppo lungo.' }).refine(hasNoNul, NO_NUL);
+/**
+ * The name of a person or a firm (a member, the organisation; later a subject): up to 300 characters, the width the
+ * written names had, and it names somebody: a letter or a digit (`cleanName` of `names.ts`).
+ */
+export const personName = z
+  .string()
+  .trim()
+  .min(1, { message: 'Il nome è obbligatorio.' })
+  .max(300, { message: 'Il nome è troppo lungo.' })
+  .refine(hasNoNul, NO_NUL)
+  .refine((value) => /[\p{L}\p{N}]/u.test(value), { message: 'Un nome contiene almeno una lettera o una cifra.' });
+/** The id of a member, a group, a task: a uuid. */
+export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'Identificativo non valido.' });
 export const cents = z.number().int({ message: 'Un importo è un numero intero di centesimi.' }).min(0, { message: "L'importo non può essere negativo." }).max(100_000_000_000_000, { message: "L'importo è troppo grande." });
 /** A closed list of values; the refusal never repeats the value. */
 export const closed = <T extends readonly [string, ...string[]]>(values: T, message: string) =>
@@ -57,6 +70,9 @@ export const HOLIDAY_POLICIES = ['extend', 'anticipate'] as const;
 export const LISTS = ['persons', 'courts', 'proceeding_types', 'rites', 'client_roles', 'hearing_modes'] as const;
 export const AREAS = ['judicial', 'out_of_court', 'enforcement', 'insolvency'] as const;
 export const DIARY_KINDS = ['note', 'outcome'] as const;
+export const MEMBER_ROLES = ['owner', 'associate', 'collaborator', 'trainee', 'staff'] as const;
+export const MEMBER_STATES = ['active', 'invited', 'left'] as const;
+export const VISIBILITIES = ['firm', 'group', 'own'] as const;
 
 export type Area = (typeof AREAS)[number];
 export type ListName = (typeof LISTS)[number];
