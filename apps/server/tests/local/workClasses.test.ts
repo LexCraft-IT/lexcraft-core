@@ -14,6 +14,8 @@ const RULES = ['never', 'confirm', 'pseudonymise', 'yes'];
 const ALLOWED: Record<string, string[]> = { personal: ['never', 'confirm'], pseudonymisable: ['pseudonymise'], 'non-personal': ['yes'] };
 /** The models of schema.prisma that carry one (spec §11.1 «Which models»), with the notes and highlights. */
 const SERVER_MODELS = ['Dossier', 'DossierItem', 'Task', 'Highlight', 'Annotation'];
+/** The columns `Task` has only locally (the fragment's `local-field` directives), with their class and rule. */
+const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never'];
 
 type Field = { model: string; name: string; type: string; cls: string | null; mirror: string | null };
 
@@ -101,9 +103,13 @@ model B {
 
 describe('the data classes of Work (spec §11.1)', () => {
   it('names the models it holds to a class: the fragment\'s, and the server\'s that a mirror could carry', () => {
+    // This list grows on purpose: a new model of the fragment is named here, and classified below.
     expect(fragmentModels).toEqual([
       'WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem',
       'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState',
+      // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §2-4).
+      'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember',
+      'WorkUpgrade',
     ]);
     for (const name of SERVER_MODELS) expect(server).toMatch(new RegExp(`^model ${name} \\{`, 'm'));
   });
@@ -121,20 +127,27 @@ describe('the data classes of Work (spec §11.1)', () => {
     expect(problems(list)).toEqual([]);
   });
 
-  it('puts every model\'s id, version and dates under a rule too, and the task\'s local link', () => {
+  it('puts every model\'s id, version and dates under a rule too, and the task\'s local links', () => {
     for (const model of fragmentModels) {
       const names = fields(fragment, [model], allModels).map((f) => f.name);
       expect(names).toEqual(expect.arrayContaining(['id', 'version', 'createdAt', 'updatedAt']));
     }
-    const link = parseFragment(fragment).directives.find((d) => d.field === 'workEventId');
+    // The local fields of `Task`, exactly (this list grows on purpose): the event that generated it, and the member
+    // it is assigned to, who is a person.
+    const scalars = parseFragment(fragment).directives.filter((d) => d.kind === 'local-field' && /\/\/\/ class:/.test(d.rest));
+    expect(scalars.map((d) => `${d.model}.${d.field}`)).toEqual(LOCAL_TASK_FIELDS.map((f) => f.split(' ')[0]));
+    const link = scalars.find((d) => d.field === 'workEventId');
     expect(link?.rest).toMatch(/\/\/\/ class: non-personal; mirror: yes$/);
     expect(fields(local, ['Task']).find((f) => f.name === 'workEventId')).toMatchObject({ cls: 'non-personal', mirror: 'yes' });
+    const assignee = scalars.find((d) => d.field === 'workAssigneeMemberId');
+    expect(assignee?.rest).toMatch(/\/\/\/ class: personal; mirror: never$/);
+    expect(fields(local, ['Task']).find((f) => f.name === 'workAssigneeMemberId')).toMatchObject({ cls: 'personal', mirror: 'never' });
   });
 
   it('keeps the same classes in the derived local schema, which the migrations are made from', () => {
     const key = (list: Field[]) => list.map((f) => `${f.model}.${f.name} ${f.cls}/${f.mirror}`).sort();
     const expected = [...fields(server, SERVER_MODELS), ...fields(fragment, null, allModels)].map((f) => `${f.model}.${f.name} ${f.cls}/${f.mirror}`);
-    expect(key(fields(local, [...SERVER_MODELS, ...fragmentModels]))).toEqual([...expected, 'Task.workEventId non-personal/yes'].sort());
+    expect(key(fields(local, [...SERVER_MODELS, ...fragmentModels]))).toEqual([...expected, ...LOCAL_TASK_FIELDS].sort());
   });
 
   it('keeps the docket number and the decision number at home: personal, never', () => {
@@ -158,5 +171,94 @@ describe('the data classes of Work (spec §11.1)', () => {
     never('WorkListItem', ['value']);
     never('WorkDiaryEntry', ['author']);
     never('WorkRule', ['validatedBy']);
+  });
+});
+
+/**
+ * Subjects and members (spec 2026-12-03-work-soggetti-members-design «Risks first», §2.1, §3.3): the address book is the
+ * most sensitive table of the app, and no id of a subject or a member, nor a reference to one, may enter the mirror,
+ * which shows a role and a side and never who.
+ */
+describe('subjects, members and every reference to them stay at home', () => {
+  const all = fields(fragment, null, allModels);
+  const byModel = (model: string) => all.filter((f) => f.model === model);
+  const rule = (f: Field) => `${f.cls}/${f.mirror}`;
+
+  it('holds every field of a subject and of its aliases to personal, never: the id, the kind and the dates included', () => {
+    for (const model of ['WorkSubject', 'WorkSubjectAlias']) {
+      const list = byModel(model);
+      expect(list.length).toBeGreaterThan(5);
+      for (const f of list) {
+        expect({ field: `${f.model}.${f.name}`, rule: rule(f) }).toEqual({ field: `${f.model}.${f.name}`, rule: f.name === 'version' ? 'non-personal/yes' : 'personal/never' });
+      }
+    }
+    expect(byModel('WorkSubject').map((f) => f.name)).toEqual([
+      'id', 'kind', 'name', 'searchName', 'taxCode', 'vatNumber', 'address', 'phone', 'email', 'pec', 'notes', 'mergedIntoId',
+      'version', 'createdAt', 'updatedAt', 'deletedAt',
+    ]);
+  });
+
+  it('holds every reference to a subject, a member or the organisation to personal, never, wherever it is', () => {
+    const references = all.filter((f) => /(?:^s|S)ubjectId$|(?:^m|M)emberId$|^organisationId$|^mergedIntoId$/.test(f.name));
+    expect(references.map((f) => `${f.model}.${f.name}`).sort()).toEqual([
+      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
+      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
+    ]);
+    for (const f of references) expect({ field: `${f.model}.${f.name}`, rule: rule(f) }).toEqual({ field: `${f.model}.${f.name}`, rule: 'personal/never' });
+  });
+
+  /**
+   * The same, whatever a field is called: the list above is found by name, and a reference named otherwise (`ownerId`,
+   * `partyId`) would not be in it. Here every scalar a relation is made of, when the relation points at a subject, an
+   * alias, a party, a member or the organisation, in the fragment's models and in its `local-field` directives.
+   */
+  it('holds the scalar of every relation to a subject, an alias, a party, a member or the organisation to personal, never', () => {
+    const AT_HOME = ['WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkMember', 'WorkOrganisation'];
+    const relation = /^\s*(\w+)\s+(\w+)(?:\[\])?\??\s.*@relation\((?:[^)]*?)fields:\s*\[([^\]]+)\]/;
+    const found: string[] = [];
+    let model: string | null = null;
+    for (const line of fragment.split('\n')) {
+      const open = /^model (\w+) \{/.exec(line);
+      if (open) { model = open[1]; continue; }
+      if (/^\}/.test(line)) { model = null; continue; }
+      const directive = /^\/\/\/ local-field (\w+)\.(.*)$/.exec(line);
+      const owner = directive ? directive[1] : model;
+      const made = relation.exec(directive ? `  ${directive[2]}` : line);
+      if (!owner || !made || !AT_HOME.includes(made[2])) continue;
+      for (const scalar of made[3].split(',').map((name) => name.trim())) found.push(`${owner}.${scalar}`);
+    }
+    // Every reference of the list above is found this way too, and the task's, which is a directive.
+    expect(found.sort()).toEqual([
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
+      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
+    ]);
+    const classOf = new Map(fields(local, null).map((f) => [`${f.model}.${f.name}`, rule(f)]));
+    for (const reference of found) expect({ reference, rule: classOf.get(reference) }).toEqual({ reference, rule: 'personal/never' });
+    // And the ids those relations point at.
+    for (const name of AT_HOME) expect({ id: `${name}.id`, rule: classOf.get(`${name}.id`) }).toEqual({ id: `${name}.id`, rule: 'personal/never' });
+  });
+
+  it('holds the ids and the names of the organisation, of a member and of a party to personal, never', () => {
+    const never = (model: string, names: string[]) => {
+      for (const name of names) expect(byModel(model).find((f) => f.name === name)).toMatchObject({ cls: 'personal', mirror: 'never' });
+    };
+    never('WorkOrganisation', ['id', 'name']);
+    never('WorkMember', ['id', 'userId', 'name', 'shortName', 'email']);
+    never('WorkParty', ['id']);
+  });
+
+  it('lets the mirror say a role, a side and a visibility, and pseudonymises a party\'s label and a group\'s name', () => {
+    const is = (model: string, name: string, expected: string) => expect({ field: `${model}.${name}`, rule: rule(byModel(model).find((f) => f.name === name) as Field) }).toEqual({ field: `${model}.${name}`, rule: expected });
+    is('WorkParty', 'role', 'non-personal/yes');
+    is('WorkParty', 'side', 'non-personal/yes');
+    is('WorkParty', 'label', 'pseudonymisable/pseudonymise');
+    is('WorkMember', 'role', 'non-personal/yes');
+    is('WorkMember', 'state', 'non-personal/yes');
+    is('WorkGroup', 'name', 'pseudonymisable/pseudonymise');
+    is('WorkPractice', 'visibility', 'non-personal/yes');
+    is('WorkPractice', 'groupId', 'non-personal/yes');
+    is('WorkPractice', 'mirrorId', 'non-personal/yes');
   });
 });

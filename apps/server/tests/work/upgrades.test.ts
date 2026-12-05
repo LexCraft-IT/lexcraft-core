@@ -1,0 +1,206 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { UPGRADES, reportUpgrades, runUpgrades, upgradeReport } from '../../src/work/upgrade';
+import { made, onLocalFile, prisma } from './support';
+import { census, eventRow, ground, person, practiceRow, proceedingRow, upgrade, type Ground } from './upgradeSupport';
+
+/**
+ * The one-time steps of Work, together (spec 2026-12-03-work-soggetti-members-design §4, §8 «Steps», §9): they run in
+ * a fixed order, once per file, whole or not at all, and nothing switches them on yet.
+ */
+const SRC = path.resolve(__dirname, '../../src');
+
+/** A firm with a name in every place a step reads. Invented names only. */
+async function firm(): Promise<Ground> {
+  const at = await ground();
+  await person('Elena Marchetti', 0);
+  const practice = await practiceRow(at, 'P-001', { client: 'Mario Rossi', counterparty: 'Verdi S.r.l.', responsible: 'Elena Marchetti', collaborator: 'Paolo Conti' });
+  const proceeding = await proceedingRow(at, practice.id, 'P-001-A', { judge: 'Dott.ssa Anna Neri' });
+  await eventRow(at, proceeding.id, 'E-0001', { responsible: 'Paolo Conti' });
+  return at;
+}
+
+describe('the steps and their report', () => {
+  it('are two, in the order they run: the members, then the subjects', () => {
+    expect([...UPGRADES]).toEqual(['members_from_names', 'subjects_from_names']);
+  });
+
+  it('report a step\'s name and whole numbers, and nothing else', () => {
+    expect(upgradeReport('members_from_names', { members: 3, practices: 0 })).toBe('work upgrade members_from_names: members=3 practices=0');
+    expect(upgradeReport('subjects_from_names', {})).toBe('work upgrade subjects_from_names: ');
+    // A count is a number whatever it was handed: never a text.
+    expect(upgradeReport('subjects_from_names', { subjects: 2.9, parties: Number.NaN, judges: 'Mario Rossi' as unknown as number })).toBe('work upgrade subjects_from_names: subjects=2 parties=0 judges=0');
+  });
+
+  it('write one line per step that ran, where they are told, and nothing for none', () => {
+    const lines: string[] = [];
+    reportUpgrades([{ name: 'members_from_names', counts: { members: 2 } }, { name: 'subjects_from_names', counts: { subjects: 5 } }], (line) => void lines.push(line));
+    expect(lines).toEqual(['work upgrade members_from_names: members=2', 'work upgrade subjects_from_names: subjects=5']);
+    reportUpgrades([], () => { throw new Error('nothing to say'); });
+  });
+});
+
+afterEach(() => vi.restoreAllMocks());
+
+describe.skipIf(!onLocalFile)('runUpgrades', () => {
+  it('runs nothing when nothing is enabled, and leaves no trace', async () => {
+    const at = await firm();
+    const before = await census();
+    expect(await upgrade(at, [])).toEqual({ ran: [], reports: [] });
+    expect(await census()).toEqual(before);
+    expect(before).toMatchObject({ organisations: 0, members: 0, subjects: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 1 });
+  });
+
+  it('runs the enabled steps in their own order, whatever order they are named in, and records each with its instant', async () => {
+    const at = await firm();
+    const { ran, reports } = await upgrade(at, ['subjects_from_names', 'members_from_names']);
+    expect(ran).toEqual(['members_from_names', 'subjects_from_names']);
+    expect(reports.map((line) => line.split(':')[0])).toEqual(['work upgrade members_from_names', 'work upgrade subjects_from_names']);
+    const rows = await prisma.workUpgrade.findMany({ orderBy: { doneAt: 'asc' } });
+    expect(rows.map((row) => row.name)).toEqual(['members_from_names', 'subjects_from_names']);
+    for (const row of rows) {
+      expect(row.version).toBe(1);
+      // Each step's log carries the instant of its record.
+      const logged = await prisma.workChange.findMany({ where: { source: 'import', at: row.doneAt }, select: { entity: true } });
+      const entities = new Set(logged.map((change) => change.entity));
+      expect([...entities].sort()).toEqual(row.name === 'members_from_names' ? ['event', 'list', 'member', 'organisation', 'practice'] : ['party', 'subject']);
+    }
+    expect(await census()).toMatchObject({ organisations: 1, members: 3, subjects: 3, parties: 3, upgrades: 2, livePersons: 0 });
+  });
+
+  it('runs a step enabled later on its own, and never again the one that has run', async () => {
+    const at = await firm();
+    expect((await upgrade(at, ['members_from_names'])).ran).toEqual(['members_from_names']);
+    expect(await census()).toMatchObject({ members: 3, subjects: 0, parties: 0, upgrades: 1 });
+    const members = await prisma.workMember.findMany({ orderBy: { position: 'asc' } });
+    expect((await upgrade(at, ['members_from_names', 'subjects_from_names'])).ran).toEqual(['subjects_from_names']);
+    expect(await prisma.workMember.findMany({ orderBy: { position: 'asc' } })).toEqual(members);
+    expect((await upgrade(at, ['members_from_names', 'subjects_from_names'])).ran).toEqual([]);
+    expect(await census()).toMatchObject({ members: 3, subjects: 3, parties: 3, upgrades: 2 });
+  });
+
+  it('is once per file, whoever asks: another profile of the same file does not run it again', async () => {
+    const at = await firm();
+    await upgrade(at, UPGRADES);
+    const after = await census();
+    const other = await ground('altro-avvocato');
+    expect((await upgrade(other, UPGRADES)).ran).toEqual([]);
+    expect(await census()).toEqual(after);
+  });
+
+  it('takes a large firm\'s file: more practices, parties and log rows than one statement takes values', async () => {
+    const at = await ground();
+    // Past the 999 bound values Prisma gives SQLite a statement, in every list a step names (a nested relation's load
+    // fails there outright: this is what a step reading through a relation did at a thousand practices).
+    const N = 1100;
+    const people = Array.from({ length: 12 }, (_, i) => `Persona Numero ${i}`);
+    const inParts = async <T,>(rows: T[], write: (part: T[]) => Promise<unknown>) => { for (let i = 0; i < rows.length; i += 400) await write(rows.slice(i, i + 400)); };
+    const dossiers = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), name: `Pratica ${i}`, userId: at.userId }));
+    await inParts(dossiers, (part) => prisma.dossier.createMany({ data: part }));
+    const practices = dossiers.map((dossier, i) => ({
+      id: randomUUID(), registerId: at.registerId, dossierId: dossier.id, code: `P-${String(i + 1).padStart(4, '0')}`,
+      client: `Cliente Numero ${i}`, counterparty: `Controparte ${i % 300} S.r.l.`, counterpartyLawyer: `Avv. Legale ${i % 90}`, counterpartyLawyerPec: `legale${i % 90}@pec.example.invalid`,
+      responsible: people[i % 12], collaborator: people[(i + 5) % 12],
+    }));
+    await inParts(practices, (part) => prisma.workPractice.createMany({ data: part }));
+    const proceedings = practices.map((practice, i) => ({ id: randomUUID(), registerId: at.registerId, practiceId: practice.id, code: `${practice.code}-A`, judge: `Dott. Giudice ${i % 40}` }));
+    await inParts(proceedings, (part) => prisma.workProceeding.createMany({ data: part }));
+    const events = proceedings.map((proceeding, i) => ({ registerId: at.registerId, proceedingId: proceeding.id, code: `E-${String(i + 1).padStart(4, '0')}`, type: 'hearing', title: 'Udienza', date: '2027-01-12', responsible: people[(i * 7) % 12] }));
+    await inParts(events, (part) => prisma.workEvent.createMany({ data: part }));
+    const entries = practices.map((practice, i) => ({ registerId: at.registerId, practiceId: practice.id, date: '2026-12-01', text: 'Nota', author: people[(i * 5) % 12] }));
+    await inParts(entries, (part) => prisma.workDiaryEntry.createMany({ data: part }));
+
+    const { ran, reports } = await upgrade(at, UPGRADES);
+    expect(ran).toEqual(['members_from_names', 'subjects_from_names']);
+    expect(reports).toEqual([
+      `work upgrade members_from_names: organisations=1 members=13 practices=${N} events=${N} diary=${N} rules=0 listItems=0`,
+      `work upgrade subjects_from_names: subjects=${N + 300 + 90 + 40} parties=${N * 4} practices=${N} judges=${N}`,
+    ]);
+    // Every row got its people, none was left behind by a list cut short.
+    expect(await prisma.workPractice.count({ where: { OR: [{ responsibleMemberId: null }, { collaboratorMemberId: null }, { version: { not: 2 } }] } })).toBe(0);
+    expect(await prisma.workEvent.count({ where: { responsibleMemberId: null } })).toBe(0);
+    expect(await prisma.workDiaryEntry.count({ where: { authorMemberId: null } })).toBe(0);
+    expect(await prisma.workParty.count({ where: { role: 'judge', proceedingId: { not: null } } })).toBe(N);
+    expect(await prisma.workChange.count({ where: { source: 'import', entity: 'diary', code: { startsWith: 'P-' } } })).toBe(N);
+    expect(await prisma.workChange.count({ where: { source: 'import', entity: 'party', field: 'subjectId' } })).toBe(N * 4);
+    expect(await prisma.$queryRawUnsafe('PRAGMA foreign_key_check')).toEqual([]);
+  }, 120_000);
+
+  /** A transaction client that fails at one model's `createMany`, as a full disk would half-way through a step. */
+  const failingAt = (tx: Record<string, Record<string, unknown>>, model: string): unknown =>
+    new Proxy(tx, {
+      get: (target, prop) => (prop === model
+        ? new Proxy(target[model], { get: (delegate, method) => (method === 'createMany' ? () => Promise.reject(new Error('disk full')) : delegate[method as string]) })
+        : target[prop as string]),
+    });
+
+  it('a step that fails half-way leaves nothing behind: no member, no id, no record, the list as it was', async () => {
+    const at = await firm();
+    const before = await census();
+    const practice = await prisma.workPractice.findFirstOrThrow();
+    // The members step has made the organisation and the members and written the ids when it comes to its log.
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workChange') as never, { userId: at.userId, registerId: at.registerId }, ['members_from_names'])))
+      .rejects.toThrow('disk full');
+    expect(await census()).toEqual(before);
+    expect(await prisma.workPractice.findFirstOrThrow()).toEqual(practice);
+    expect(await prisma.workEvent.count({ where: { responsibleMemberId: { not: null } } })).toBe(0);
+    // And it runs whole the next time.
+    expect((await upgrade(at, ['members_from_names'])).ran).toEqual(['members_from_names']);
+    expect(await census()).toMatchObject({ organisations: 1, members: 3, upgrades: 1, livePersons: 0 });
+  });
+
+  it('a second step that fails takes the first one back with it, and nothing is reported of either', async () => {
+    const at = await firm();
+    const before = await census();
+    const stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(failingAt(tx as never, 'workParty') as never, { userId: at.userId, registerId: at.registerId }, UPGRADES)))
+      .rejects.toThrow('disk full');
+    // The first step had run whole; nothing of it is left, its record included, and no line says it ran: a step
+    // reports nothing itself, and its caller has nothing to report of a transaction that did not commit.
+    expect(stderr.mock.calls).toEqual([]);
+    stderr.mockRestore();
+    expect(await census()).toEqual(before);
+    expect((await upgrade(at, UPGRADES)).ran).toEqual(['members_from_names', 'subjects_from_names']);
+  });
+
+  it('a step that fails makes its caller fail: the error is not swallowed', async () => {
+    const at = await ground();
+    // No such account: the members step cannot name the organisation.
+    await expect(prisma.$transaction((tx: unknown) => runUpgrades(tx as never, { userId: 'no-such-account', registerId: at.registerId }, ['members_from_names']))).rejects.toThrow();
+    expect(await census()).toMatchObject({ organisations: 0, members: 0, upgrades: 0 });
+  });
+});
+
+/**
+ * Until the pull request that stops the routes from writing the names a step reads (spec §9), nothing calls
+ * `runUpgrades`: a step that ran now would miss every name written after it. That pull request replaces these two tests
+ * with the ones of the step switched on.
+ */
+describe('the steps are not switched on yet', () => {
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) return entry.name === 'generated' ? [] : files(full);
+    return /\.[cm]?[jt]s$/.test(entry.name) ? [full] : [];
+  });
+
+  it('no source file outside src/work/upgrade/ names the steps or their runner', () => {
+    const upgradeDir = path.join(SRC, 'work/upgrade') + path.sep;
+    const naming = files(SRC).filter((file) => !file.startsWith(upgradeDir) && /runUpgrades|reportUpgrades|work\/upgrade|\.\/upgrade|membersFromNames|subjectsFromNames/.test(readFileSync(file, 'utf8')));
+    expect(naming.map((file) => path.relative(SRC, file))).toEqual([]);
+    expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'subjectsFromNames.ts']);
+  });
+
+  it.skipIf(!onLocalFile)('the routes still write the names as text, and no request makes a member, a subject or a record of a step', async () => {
+    const at = await ground();
+    const { practice, proceeding } = await made(at.api, { client: 'Mario Rossi', responsible: 'Elena Marchetti' }, { judge: 'Dott.ssa Anna Neri' });
+    expect((await at.api.post('/events', { proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-01-12', responsible: 'Paolo Conti' })).status).toBe(201);
+    expect((await at.api.put('/lists/persons', { items: [{ value: 'Elena Marchetti' }] })).status).toBe(200);
+    for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week?from=2027-01-11', '/alerts', '/rules']) await at.api.get(route);
+    expect(await census()).toEqual({ organisations: 0, members: 0, subjects: 0, aliases: 0, parties: 0, upgrades: 0, changes: 0, livePersons: 1 });
+    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: 'Elena Marchetti', responsibleMemberId: null, visibility: 'firm', groupId: null, mirrorId: null });
+    expect(await prisma.workEvent.findFirstOrThrow()).toMatchObject({ responsible: 'Paolo Conti', responsibleMemberId: null });
+    expect(await prisma.task.count({ where: { workAssigneeMemberId: { not: null } } })).toBe(0);
+  });
+});

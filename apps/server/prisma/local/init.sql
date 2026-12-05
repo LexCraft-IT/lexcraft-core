@@ -1216,12 +1216,14 @@ CREATE TABLE "tasks" (
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
     "work_event_id" TEXT,
+    "work_assignee_member_id" TEXT,
     CONSTRAINT "tasks_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tasks_dossier_id_fkey" FOREIGN KEY ("dossier_id") REFERENCES "dossiers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tasks_dossier_item_id_fkey" FOREIGN KEY ("dossier_item_id") REFERENCES "dossier_items" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "tasks_parent_id_fkey" FOREIGN KEY ("parent_id") REFERENCES "tasks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tasks_assignee_id_fkey" FOREIGN KEY ("assignee_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "tasks_work_event_id_fkey" FOREIGN KEY ("work_event_id") REFERENCES "work_events" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "tasks_work_assignee_member_id_fkey" FOREIGN KEY ("work_assignee_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "tasks_priority_check" CHECK ("priority" >= 1 AND "priority" <= 4),
     CONSTRAINT "tasks_planned_time_check" CHECK ("planned_time" IS NULL OR "planned_date" IS NOT NULL),
     CONSTRAINT "tasks_due_time_check" CHECK ("due_time" IS NULL OR "due_date" IS NOT NULL),
@@ -1328,6 +1330,11 @@ CREATE TABLE "work_practices" (
     "counterparty_lawyer_pec" TEXT,
     "responsible" TEXT,
     "collaborator" TEXT,
+    "responsible_member_id" TEXT,
+    "collaborator_member_id" TEXT,
+    "visibility" TEXT NOT NULL DEFAULT 'firm',
+    "group_id" TEXT,
+    "mirror_id" TEXT,
     "status" TEXT NOT NULL DEFAULT 'active',
     "outcome" TEXT,
     "quote_status" TEXT,
@@ -1340,9 +1347,14 @@ CREATE TABLE "work_practices" (
     "deleted_at" DATETIME,
     CONSTRAINT "work_practices_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_practices_dossier_id_fkey" FOREIGN KEY ("dossier_id") REFERENCES "dossiers" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT "work_practices_responsible_member_id_fkey" FOREIGN KEY ("responsible_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_practices_collaborator_member_id_fkey" FOREIGN KEY ("collaborator_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_practices_group_id_fkey" FOREIGN KEY ("group_id") REFERENCES "work_groups" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_practices_status_check" CHECK ("status" IN ('active', 'in_decision', 'waiting', 'suspended', 'closed')),
     CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed')),
-    CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0)
+    CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0),
+    CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own')),
+    CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL))
 );
 
 -- CreateTable
@@ -1398,6 +1410,7 @@ CREATE TABLE "work_events" (
     "mode" TEXT,
     "peremptory" BOOLEAN NOT NULL DEFAULT false,
     "responsible" TEXT,
+    "responsible_member_id" TEXT,
     "notice_days" INTEGER,
     "to_verify" BOOLEAN NOT NULL DEFAULT false,
     "notes" TEXT,
@@ -1419,6 +1432,7 @@ CREATE TABLE "work_events" (
     CONSTRAINT "work_events_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_events_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_events_origin_event_id_fkey" FOREIGN KEY ("origin_event_id") REFERENCES "work_events" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT "work_events_responsible_member_id_fkey" FOREIGN KEY ("responsible_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_events_type_check" CHECK ("type" IN ('hearing', 'deadline', 'check')),
     CONSTRAINT "work_events_status_check" CHECK ("status" IN ('to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due')),
     CONSTRAINT "work_events_mode_check" CHECK ("mode" IS NULL OR "mode" IN ('in_person', 'written', 'remote')),
@@ -1449,12 +1463,14 @@ CREATE TABLE "work_rules" (
     "follows_postponement" BOOLEAN NOT NULL DEFAULT false,
     "validated_at" DATETIME,
     "validated_by" TEXT,
+    "validated_by_member_id" TEXT,
     "notes" TEXT,
     "origin" TEXT NOT NULL DEFAULT 'firm',
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
     "deleted_at" DATETIME,
+    CONSTRAINT "work_rules_validated_by_member_id_fkey" FOREIGN KEY ("validated_by_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_rules_direction_check" CHECK ("direction" IN ('forward', 'backward')),
     CONSTRAINT "work_rules_unit_check" CHECK ("unit" IN ('days', 'months', 'years')),
     CONSTRAINT "work_rules_holiday_policy_check" CHECK ("holiday_policy" IN ('extend', 'anticipate')),
@@ -1496,6 +1512,7 @@ CREATE TABLE "work_diary_entries" (
     "practice_id" TEXT NOT NULL,
     "date" TEXT NOT NULL,
     "author" TEXT,
+    "author_member_id" TEXT,
     "text" TEXT NOT NULL,
     "kind" TEXT NOT NULL DEFAULT 'note',
     "version" INTEGER NOT NULL DEFAULT 1,
@@ -1504,6 +1521,7 @@ CREATE TABLE "work_diary_entries" (
     "deleted_at" DATETIME,
     CONSTRAINT "work_diary_entries_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_diary_entries_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_diary_entries_author_member_id_fkey" FOREIGN KEY ("author_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_diary_entries_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date"))),
     CONSTRAINT "work_diary_entries_kind_check" CHECK ("kind" IN ('note', 'outcome', 'rule_validation', 'reconciliation'))
 );
@@ -1514,6 +1532,7 @@ CREATE TABLE "work_changes" (
     "register_id" TEXT NOT NULL,
     "at" DATETIME NOT NULL,
     "author" TEXT,
+    "author_member_id" TEXT,
     "entity" TEXT NOT NULL,
     "code" TEXT NOT NULL,
     "field" TEXT NOT NULL,
@@ -1524,6 +1543,7 @@ CREATE TABLE "work_changes" (
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
     CONSTRAINT "work_changes_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_changes_author_member_id_fkey" FOREIGN KEY ("author_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_changes_source_check" CHECK ("source" IN ('app', 'workbook', 'import', 'merge', 'mcp', 'folder'))
 );
 
@@ -1557,6 +1577,138 @@ CREATE TABLE "work_alert_states" (
     "updated_at" DATETIME NOT NULL,
     CONSTRAINT "work_alert_states_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_alert_states_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "work_events" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "work_subjects" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "kind" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "search_name" TEXT NOT NULL,
+    "tax_code" TEXT,
+    "vat_number" TEXT,
+    "address" TEXT,
+    "phone" TEXT,
+    "email" TEXT,
+    "pec" TEXT,
+    "notes" TEXT,
+    "merged_into_id" TEXT,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_subjects_merged_into_id_fkey" FOREIGN KEY ("merged_into_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT "work_subjects_kind_check" CHECK ("kind" IN ('person', 'organisation')),
+    CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*'),
+    CONSTRAINT "work_subjects_tax_code_check" CHECK ("tax_code" IS NULL OR (instr("tax_code", char(0)) = 0 AND ("tax_code" GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]' OR "tax_code" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))),
+    CONSTRAINT "work_subjects_vat_number_check" CHECK ("vat_number" IS NULL OR (instr("vat_number", char(0)) = 0 AND "vat_number" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]')),
+    CONSTRAINT "work_subjects_not_merged_into_self_check" CHECK ("merged_into_id" IS NULL OR "merged_into_id" <> "id")
+);
+
+-- CreateTable
+CREATE TABLE "work_subject_aliases" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "subject_id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "search_name" TEXT NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_subject_aliases_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "work_subjects" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+);
+
+-- CreateTable
+CREATE TABLE "work_parties" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "register_id" TEXT NOT NULL,
+    "practice_id" TEXT NOT NULL,
+    "proceeding_id" TEXT,
+    "subject_id" TEXT NOT NULL,
+    "role" TEXT NOT NULL,
+    "side" TEXT NOT NULL,
+    "position" INTEGER NOT NULL DEFAULT 0,
+    "label" TEXT,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_parties_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_parties_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_parties_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_parties_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other')),
+    CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutral'))
+);
+
+-- CreateTable
+CREATE TABLE "work_organisations" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "name" TEXT NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+);
+
+-- CreateTable
+CREATE TABLE "work_members" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "organisation_id" TEXT NOT NULL,
+    "user_id" TEXT,
+    "name" TEXT NOT NULL,
+    "short_name" TEXT,
+    "email" TEXT,
+    "role" TEXT NOT NULL DEFAULT 'collaborator',
+    "state" TEXT NOT NULL DEFAULT 'active',
+    "claim_pending" BOOLEAN NOT NULL DEFAULT false,
+    "position" INTEGER NOT NULL DEFAULT 0,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_members_organisation_id_fkey" FOREIGN KEY ("organisation_id") REFERENCES "work_organisations" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_members_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff')),
+    CONSTRAINT "work_members_state_check" CHECK ("state" IN ('active', 'invited', 'left')),
+    CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+);
+
+-- CreateTable
+CREATE TABLE "work_groups" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "organisation_id" TEXT NOT NULL,
+    "name" TEXT NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_groups_organisation_id_fkey" FOREIGN KEY ("organisation_id") REFERENCES "work_organisations" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+);
+
+-- CreateTable
+CREATE TABLE "work_group_members" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "group_id" TEXT NOT NULL,
+    "member_id" TEXT NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_group_members_group_id_fkey" FOREIGN KEY ("group_id") REFERENCES "work_groups" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_group_members_member_id_fkey" FOREIGN KEY ("member_id") REFERENCES "work_members" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "work_upgrades" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "name" TEXT NOT NULL,
+    "done_at" DATETIME NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL
 );
 
 -- CreateIndex
@@ -2118,7 +2270,19 @@ CREATE INDEX "work_registers_user_id_idx" ON "work_registers"("user_id");
 CREATE INDEX "work_registers_parent_id_idx" ON "work_registers"("parent_id");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "work_practices_mirror_id_key" ON "work_practices"("mirror_id");
+
+-- CreateIndex
 CREATE INDEX "work_practices_dossier_id_idx" ON "work_practices"("dossier_id");
+
+-- CreateIndex
+CREATE INDEX "work_practices_responsible_member_id_idx" ON "work_practices"("responsible_member_id");
+
+-- CreateIndex
+CREATE INDEX "work_practices_collaborator_member_id_idx" ON "work_practices"("collaborator_member_id");
+
+-- CreateIndex
+CREATE INDEX "work_practices_group_id_idx" ON "work_practices"("group_id");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "work_practices_register_id_dossier_id_key" ON "work_practices"("register_id", "dossier_id");
@@ -2142,10 +2306,16 @@ CREATE INDEX "work_events_origin_event_id_idx" ON "work_events"("origin_event_id
 CREATE INDEX "work_events_register_id_date_idx" ON "work_events"("register_id", "date");
 
 -- CreateIndex
+CREATE INDEX "work_events_responsible_member_id_idx" ON "work_events"("responsible_member_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "work_events_register_id_code_key" ON "work_events"("register_id", "code");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "work_rules_code_key" ON "work_rules"("code");
+
+-- CreateIndex
+CREATE INDEX "work_rules_validated_by_member_id_idx" ON "work_rules"("validated_by_member_id");
 
 -- CreateIndex
 CREATE INDEX "work_holidays_date_idx" ON "work_holidays"("date");
@@ -2160,10 +2330,16 @@ CREATE INDEX "work_diary_entries_practice_id_date_idx" ON "work_diary_entries"("
 CREATE INDEX "work_diary_entries_register_id_idx" ON "work_diary_entries"("register_id");
 
 -- CreateIndex
+CREATE INDEX "work_diary_entries_author_member_id_idx" ON "work_diary_entries"("author_member_id");
+
+-- CreateIndex
 CREATE INDEX "work_changes_register_id_entity_code_idx" ON "work_changes"("register_id", "entity", "code");
 
 -- CreateIndex
 CREATE INDEX "work_changes_register_id_at_idx" ON "work_changes"("register_id", "at");
+
+-- CreateIndex
+CREATE INDEX "work_changes_author_member_id_idx" ON "work_changes"("author_member_id");
 
 -- CreateIndex
 CREATE INDEX "work_task_templates_event_type_idx" ON "work_task_templates"("event_type");
@@ -2176,4 +2352,49 @@ CREATE INDEX "work_alert_states_event_id_idx" ON "work_alert_states"("event_id")
 
 -- CreateIndex
 CREATE UNIQUE INDEX "work_alert_states_register_id_alert_key_key" ON "work_alert_states"("register_id", "alert_key");
+
+-- CreateIndex
+CREATE INDEX "work_subjects_search_name_idx" ON "work_subjects"("search_name");
+
+-- CreateIndex
+CREATE INDEX "work_subjects_tax_code_idx" ON "work_subjects"("tax_code");
+
+-- CreateIndex
+CREATE INDEX "work_subjects_merged_into_id_idx" ON "work_subjects"("merged_into_id");
+
+-- CreateIndex
+CREATE INDEX "work_subject_aliases_subject_id_idx" ON "work_subject_aliases"("subject_id");
+
+-- CreateIndex
+CREATE INDEX "work_subject_aliases_search_name_idx" ON "work_subject_aliases"("search_name");
+
+-- CreateIndex
+CREATE INDEX "work_parties_practice_id_position_idx" ON "work_parties"("practice_id", "position");
+
+-- CreateIndex
+CREATE INDEX "work_parties_proceeding_id_idx" ON "work_parties"("proceeding_id");
+
+-- CreateIndex
+CREATE INDEX "work_parties_subject_id_idx" ON "work_parties"("subject_id");
+
+-- CreateIndex
+CREATE INDEX "work_parties_register_id_idx" ON "work_parties"("register_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "work_members_user_id_key" ON "work_members"("user_id");
+
+-- CreateIndex
+CREATE INDEX "work_members_organisation_id_position_idx" ON "work_members"("organisation_id", "position");
+
+-- CreateIndex
+CREATE INDEX "work_groups_organisation_id_idx" ON "work_groups"("organisation_id");
+
+-- CreateIndex
+CREATE INDEX "work_group_members_group_id_idx" ON "work_group_members"("group_id");
+
+-- CreateIndex
+CREATE INDEX "work_group_members_member_id_idx" ON "work_group_members"("member_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "work_upgrades_name_key" ON "work_upgrades"("name");
 
