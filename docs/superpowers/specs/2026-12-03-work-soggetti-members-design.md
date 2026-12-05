@@ -244,11 +244,11 @@ Every column below is `personal; never`.
     null otherwise. Online nothing changes: the column already exists there and stays null.
   - The assignee is read back on an event's open tasks, and for the planner with `GET /api/work/tasks/assignees`: the
     planner's own list is the same online, where there are no members, so it does not carry one.
-  - **Two limits, said aloud.** `Task.assigneeId` is classed `non-personal; yes` in the server's schema, from before
-    this design; locally it now holds an account's id, which `WorkMember.userId` classes `personal; never`: it is to be
-    reclassed before any mirror reads it (a change of the server's schema file, for its owners). And a task that goes
-    through a dossier's trash comes back without its member, as without its event: the trash keeps the server's columns
-    only.
+  - **Its class.** `Task.assigneeId` was classed `non-personal; yes` in the server's schema, from before this design.
+    Locally it now holds an account's id, as `WorkMember.userId` does: it is `personal; never`, changed in the server's
+    schema with the pull request that first writes it. Online the column is as empty as before.
+  - **A limit, said aloud.** A task that goes through a dossier's trash comes back without its member, as without its
+    event: the trash keeps the server's columns only.
 - **Diary:** `authorMemberId`. A new entry is written by the session's member unless another member is named.
 - **Rule validation:** `validatedByMemberId`; the text is emptied. The diary's line is «Regola X validata.», and its
   author is the member: the name is not written in the text, where a later change of the member's name would leave the

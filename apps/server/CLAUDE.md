@@ -186,7 +186,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the member answers for it (its own responsible, or else the practice's), the rule of `/views/person/:memberId`. A
   task's assignee is a member (`Task.workAssigneeMemberId`, local only), the one who answers for the event unless he
   left, and the planner's own `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`;
-  read back on an event's `openTasks` and with `GET /tasks/assignees`). `src/work/contract.ts` is
+  read back on an event's `openTasks` and with `GET /tasks/assignees`); that column is classed `personal; never` in
+  `schema.prisma` for this reason, though online nothing writes it. `src/work/contract.ts` is
   the contract's types (B5), types only: its last lines hold the serializers to them at compile time, so a changed
   answer fails `npm run typecheck:work`. In the tests, `lawyer()` of `tests/work/support.ts` passes the gate of the
   members step at its first request, as the shell's exchange does in the app; `lawyer(name, { gate: false })` leaves
