@@ -7,6 +7,7 @@ import { tokenHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/tok
 import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handlers/revoke.js';
 import type { OAuthConfig } from '../oauth/config';
 import { authorizationServerMetadata } from '../oauth/metadata';
+import { issOnAuthorizationResponses } from '../oauth/issRedirect';
 import { createOAuthProvider } from '../oauth/provider';
 import { createIntrospectionHandler } from '../oauth/introspect';
 import { createExchangeHandler } from '../oauth/exchange';
@@ -36,7 +37,8 @@ export function createOAuthRouter(config: OAuthConfig): Router {
       rateLimit: { windowMs: HOUR, max: config.registrationsPerHour },
     }),
   );
-  router.use('/oauth/authorize', authorizationHandler({ provider, ...limit }));
+  // `iss` on every authorization response, the SDK's own error redirects included (RFC 9207).
+  router.use('/oauth/authorize', issOnAuthorizationResponses(config), authorizationHandler({ provider, ...limit }));
   // The token exchange is ours (RFC 8693); every other grant goes to the SDK.
   const exchange = createExchangeHandler(config);
   router.post(

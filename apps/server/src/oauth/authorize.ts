@@ -9,6 +9,7 @@ import {
 } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
 import { DELETE_SCOPE, DESKTOP_SCOPES, IGNORED_SCOPES, SCOPES, SOURCES_SCOPE, isDesktopClient, type OAuthConfig } from './config';
+import { redirectToOwnPage } from './issRedirect';
 import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_REQUEST_LIFETIME_MS = 10 * 60 * 1000;
@@ -49,8 +50,9 @@ export function requestedSourcesScopes(scopes: string[] | undefined): string[] {
  * library that requests the URL once before opening the browser (LibreLex's
  * does) therefore leaves only an unclaimed request behind, which expires.
  *
- * An unregistered redirect URI is thrown to the SDK's handler; every other
- * refusal is answered here as an error redirect that carries `iss`.
+ * A redirect URI this server's rule refuses is answered here with a 400 and no
+ * `Location`; every other refusal is an error redirect that carries `iss`
+ * (set here, and for the SDK's own redirects by `oauth/issRedirect.ts`).
  */
 export async function beginAuthorization(
   config: OAuthConfig,
@@ -59,7 +61,10 @@ export async function beginAuthorization(
   res: Response,
 ): Promise<void> {
   if (!matchesRedirectUri(client.redirect_uris, params.redirectUri)) {
-    throw new InvalidRequestError('Unregistered redirect_uri');
+    // Answered, never thrown. The SDK's handler has already let this URI through by its own comparison, which is
+    // looser than ours (it ignores a fragment), and it turns whatever is thrown from here into a redirect to it.
+    res.status(400).json(new InvalidRequestError('Unregistered redirect_uri').toResponseObject());
+    return;
   }
   let scopes: string[];
   try {
@@ -79,9 +84,9 @@ export async function beginAuthorization(
     }
   } catch (error) {
     if (!(error instanceof OAuthError)) throw error;
-    // Answered here rather than thrown to the SDK, whose error redirect lacks
-    // `iss`: RFC 9207 wants it on error responses too, and the metadata says
-    // it is always there.
+    // Answered here, with `iss`: RFC 9207 wants it on error responses too, and
+    // the metadata says it is always there. (What the SDK redirects by itself
+    // gets it from `oauth/issRedirect.ts`.)
     const redirect = new URL(params.redirectUri);
     redirect.searchParams.set('error', error.errorCode);
     redirect.searchParams.set('error_description', error.message);
@@ -104,5 +109,5 @@ export async function beginAuthorization(
   });
   const consent = new URL(config.consentUrl);
   consent.searchParams.set('request', request.id);
-  res.redirect(302, consent.href);
+  redirectToOwnPage(res, consent.href);
 }

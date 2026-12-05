@@ -242,10 +242,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `routes/oauth.ts`, mounted at the root **before** the general limiter and the
   body parsers: `/.well-known/oauth-authorization-server`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/introspect`.
-  Built on the MCP SDK's handlers one by one (pinned 1.31.0), not its
+  Built on the MCP SDK's handlers one by one (pinned 1.32.0), not its
   `mcpAuthRouter`, whose metadata puts the endpoints at the root and knows no
   token exchange; the metadata is ours (`oauth/metadata.ts`) and `iss` equals
-  its `issuer` character for character. Registration makes every client public
+  its `issuer` character for character. Every redirect `/oauth/authorize` sends to a client carries `iss`, errors
+  included (RFC 9207; a client of MCP 2026-07-28 rejects a response without it): the SDK's handler writes some
+  redirects by itself, without it, so `oauth/issRedirect.ts` sits in front of that handler and adds it to whatever is
+  redirected; the redirect to the consent page is not an authorization response and goes through `redirectToOwnPage`.
+  A redirect URI `oauth/redirectUri.ts` refuses is answered 400 by `beginAuthorization`, never thrown: the SDK's own
+  comparison ignores a fragment, and it turns a throw from the provider into a redirect to that URI. Registration makes every client public
   (no secret, whatever it asked) and accepts only loopback redirect URIs and
   the `OAUTH_ALLOWED_REDIRECT_URIS` allow-list, at most five; on a loopback
   address only the port may differ (`oauth/redirectUri.ts`). `/oauth/authorize`
