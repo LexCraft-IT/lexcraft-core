@@ -156,10 +156,13 @@ export function restoreCollection(userId: string, id: string, version: number): 
     const row = await tx.workCollection.findFirst({ where: { id, registerId, deletedAt: { not: null }, practice: { deletedAt: null } } });
     if (!row) throw new AppError(404, 'Incasso non trovato.');
     assertVersion(row.version, version);
-    const document = row.feeDocumentId === null ? null : await tx.workFeeDocument.findFirst({ where: { id: row.feeDocumentId, deletedAt: null, status: 'issued' }, select: { id: true } });
-    const back = { deletedAt: null, ...(row.feeDocumentId !== null && !document ? { feeDocumentId: null } : {}) };
+    const document = row.feeDocumentId === null ? null : await tx.workFeeDocument.findUnique({ where: { id: row.feeDocumentId }, select: { number: true, deletedAt: true, status: true } });
+    const advance = document !== null && (document.deletedAt !== null || document.status !== 'issued');
+    const back = { deletedAt: null, ...(advance ? { feeDocumentId: null } : {}) };
     assertUpdated((await tx.workCollection.updateMany({ where: { id: row.id, version: row.version }, data: { ...back, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'collection', (await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } })).code, row, { deletedAt: null });
+    // The log says that it left its document, by the document's number, as a change of the collection does.
+    const code = (await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } })).code;
+    await logChanges(tx, registerId, 'collection', code, { ...row, feeDocument: document?.number ?? null }, { deletedAt: null, ...(advance ? { feeDocument: null } : {}) });
     return answer(tx, await tx.workCollection.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }

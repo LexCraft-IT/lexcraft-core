@@ -16,7 +16,11 @@ export function timeValue(minutes: number, rateCents: number): number {
  * The rate that applies to a time entry (G-690): its own, else its practice's, else its member's; null with none. The
  * entry wins, since it is what the lawyer said of that piece of work; the practice comes before the member, since a
  * rate written on a practice is what was agreed for that matter, whoever works on it. A rate of zero is a rate.
+ *
+ * `billed`: the entry is on an issued document. It follows neither the practice's rate nor the member's then: the
+ * issue wrote on it the rate that applied, and one that had none is worth nothing while its document is issued,
+ * whatever rate comes later. Reopened, it follows the rates again.
  */
-export function appliedRate(entry: { rateCents: number | null }, practiceRate: number | null, memberRate: number | null): number | null {
-  return entry.rateCents ?? practiceRate ?? memberRate ?? null;
+export function appliedRate(entry: { rateCents: number | null }, practiceRate: number | null, memberRate: number | null, billed = false): number | null {
+  return billed ? entry.rateCents : (entry.rateCents ?? practiceRate ?? memberRate ?? null);
 }

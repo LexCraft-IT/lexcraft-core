@@ -71,22 +71,40 @@ export async function logChanges(
   after: Row,
   at: Date = new Date(),
 ): Promise<void> {
+  await logChangesOf(tx, registerId, entity, code, [[before, after]], at);
+}
+
+/**
+ * `logChanges` for several rows of one entity under one code, in one write: the entries a document takes, leaves or
+ * issues. One WorkChange row per field written of each, as if each had been logged by itself.
+ */
+export async function logChangesOf(
+  tx: WorkTx,
+  registerId: string,
+  entity: string,
+  code: string,
+  changes: ReadonlyArray<readonly [before: Row | null, after: Row]>,
+  at: Date = new Date(),
+): Promise<void> {
   const writer = currentWriter();
-  const data = Object.entries(after)
-    .filter(([field, value]) => (before === null ? value !== null && value !== undefined : changed(before[field], value)))
-    .map(([field, value]) => ({
-      registerId,
-      at,
-      author: null,
-      authorMemberId: writer.memberId,
-      entity,
-      code,
-      field,
-      before: before === null ? null : loggedValue(before[field]),
-      after: loggedValue(value),
-      source: writer.source,
-    }));
-  if (data.length > 0) await tx.workChange.createMany({ data });
+  const data = changes.flatMap(([before, after]) =>
+    Object.entries(after)
+      .filter(([field, value]) => (before === null ? value !== null && value !== undefined : changed(before[field], value)))
+      .map(([field, value]) => ({
+        registerId,
+        at,
+        author: null,
+        authorMemberId: writer.memberId,
+        entity,
+        code,
+        field,
+        before: before === null ? null : loggedValue(before[field]),
+        after: loggedValue(value),
+        source: writer.source,
+      })),
+  );
+  // Ten values a row: a write of many is cut well below what one statement takes.
+  for (let from = 0; from < data.length; from += 90) await tx.workChange.createMany({ data: data.slice(from, from + 90) });
 }
 
 /** An update that names the version it read: no row, or another version, is a conflict. */

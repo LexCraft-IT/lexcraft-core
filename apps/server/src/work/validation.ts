@@ -95,11 +95,14 @@ export const MEMBER_ROLES = ['owner', 'associate', 'collaborator', 'trainee', 's
 export const MEMBER_STATES = ['active', 'invited', 'left'] as const;
 export const VISIBILITIES = ['firm', 'group', 'own'] as const;
 /**
- * An amount of time and fees (spec 2026-12-07): whole cents, within the one bound every amount of Work has (`cents`).
- * Measured on the local file: a money column takes it through Prisma, and a sum of them (`tests/work/entries.test.ts`).
- * A total is a sum of rows: computed, never stored.
+ * An amount of time and fees (spec 2026-12-07): whole cents, at most one billion euro. Lower than the bound of Work's
+ * other amounts (`cents`) on purpose: these are summed by the database, and a sum past what a number holds exactly
+ * (2^53) is not a wrong figure but an error Prisma throws (P2023), which every page that totals them would answer as
+ * a 500. Ninety-one rows at `cents`' bound reach it (measured through the routes); at this one it takes ninety
+ * thousand. A total is a sum of rows: computed, never stored.
  */
-export const money = cents;
+export const MONEY_MAX = 100_000_000_000;
+export const money = cents.max(MONEY_MAX, { message: "L'importo è troppo grande." });
 /**
  * An hourly rate, in cents: at most ten million euro an hour, so that a day's minutes by the rate is still a whole
  * number a double holds exactly (`money.ts`, `timeValue`).

@@ -34,6 +34,9 @@ describe('what a time entry is worth', () => {
     // A rate of nothing is a rate: the work is not charged, and nothing behind it applies.
     expect(appliedRate({ rateCents: 0 }, 200, 300)).toBe(0);
     expect(appliedRate({ rateCents: null }, 0, 300)).toBe(0);
+    // On an issued document it follows no rate but its own: the one the issue wrote on it, or none.
+    expect(appliedRate({ rateCents: 100 }, 200, 300, true)).toBe(100);
+    expect(appliedRate({ rateCents: null }, 200, 300, true)).toBeNull();
   });
 });
 
@@ -114,8 +117,10 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
       expect(JSON.stringify(res.body)).not.toContain('Canarino');
     }
     expect(await prisma.workEntry.count()).toBe(2);
-    // The largest amount Work allows is kept as it is, past what 32 bits hold, and so is a sum of them.
-    const largest = 100_000_000_000_000;
+    // The largest amount of time and fees is kept as it is, past what 32 bits hold, and so is a sum of them; a cent
+    // more is refused (the database's sums of amounts must stay within what a number holds exactly).
+    const largest = 100_000_000_000;
+    expect((await api.post('/entries', { kind: 'expense', practice: practice.code, date: '2027-03-12', amountCents: largest + 1, description: 'Troppo' })).status).toBe(400);
     const large = await api.post('/entries', { kind: 'expense', practice: practice.code, date: '2027-03-12', amountCents: largest, description: 'Deposito cauzionale' });
     expect(large.body).toMatchObject({ amountCents: largest, valueCents: largest });
     expect((await prisma.workEntry.findUniqueOrThrow({ where: { id: large.body.id } })).amountCents).toBe(largest);

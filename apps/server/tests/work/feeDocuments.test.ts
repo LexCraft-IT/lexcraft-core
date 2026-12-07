@@ -127,6 +127,105 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     expect((await api.del(`/fee-documents/${second.id}?version=1`)).status).toBe(200);
     expect((await api.post(`/fee-documents/${draft.id}/take`, { version: 3 })).body.entriesCount).toBe(3);
     expect((await api.post(`/fee-documents/${second.id}/restore`, { version: 2 })).body.entriesCount).toBe(0);
+    // A draft that comes back before another took its entries has them again.
+    const d = await time(api, practice, 45);
+    const third = (await api.post('/fee-documents', { practice, kind: 'proforma', entryIds: [d.id] })).body as Doc;
+    expect((await api.del(`/fee-documents/${third.id}?version=1`)).status).toBe(200);
+    expect((await api.get(`/entries?billing=to_bill&practice=${practice}`)).body.entries.map((entry: { id: string }) => entry.id)).toEqual([d.id]);
+    expect((await api.post(`/fee-documents/${third.id}/restore`, { version: 2 })).body).toMatchObject({ entriesCount: 1, entriesMinutes: 45 });
+    // The set a draft already has is no write: the same version.
+    expect((await api.patch(`/fee-documents/${third.id}`, { version: 3, entryIds: [d.id] })).body.version).toBe(3);
+  });
+
+  it('a write on an entry of a draft is a write on the draft: the version a page read no longer issues it', async () => {
+    const { api, practice, client } = await firm();
+    const [a, b, c] = [await time(api, practice, 60), await time(api, practice, 30), await time(api, practice, 15)];
+    const draft = (await api.post('/fee-documents', { practice, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso' })).body as Doc;
+    expect(draft).toMatchObject({ version: 1, amountCents: 35000 });
+    // An entry goes to the trash: the draft covers less, and is another version of itself.
+    expect((await api.del(`/entries/${b.id}?version=2`)).status).toBe(200);
+    expect((await api.get(`/fee-documents/${draft.id}`)).body).toMatchObject({ version: 2, amountCents: 25000, entriesCount: 2 });
+    const stale = await api.post(`/fee-documents/${draft.id}/issue`, { version: 1, issuedOn: '2027-03-15' });
+    expect({ status: stale.status, error: stale.body.error }).toEqual({ status: 409, error: 'version_conflict' });
+    // One is no longer to be charged, another changes its minutes: each time, another version.
+    expect((await api.patch(`/entries/${c.id}`, { version: 2, billable: false })).body.billing).toBe('not_billable');
+    expect((await api.get(`/fee-documents/${draft.id}`)).body).toMatchObject({ version: 3, amountCents: 20000, entriesCount: 1 });
+    expect((await api.patch(`/entries/${a.id}`, { version: 2, minutes: 90 })).body.valueCents).toBe(30000);
+    expect((await api.get(`/fee-documents/${draft.id}`)).body).toMatchObject({ version: 4, amountCents: 30000 });
+    // A PATCH of an entry that changes nothing is no write.
+    expect((await api.patch(`/entries/${a.id}`, { version: 3, minutes: 90 })).status).toBe(200);
+    expect((await api.post(`/fee-documents/${draft.id}/issue`, { version: 3, issuedOn: '2027-03-15' })).body.error).toBe('version_conflict');
+    const doc = (await api.post(`/fee-documents/${draft.id}/issue`, { version: 4, issuedOn: '2027-03-15' })).body as Doc;
+    expect(doc).toMatchObject({ state: 'issued', amountCents: 30000, version: 5 });
+    // Every write names the version it read.
+    const other = (await api.post('/fee-documents', { practice, kind: 'proforma' })).body as Doc;
+    expect((await api.del(`/fee-documents/${other.id}?version=1`)).status).toBe(200);
+    for (const res of [
+      await api.post(`/fee-documents/${doc.id}/reopen`, { version: 4 }),
+      await api.post(`/fee-documents/${doc.id}/take`, { version: 4 }),
+      await api.del(`/fee-documents/${doc.id}?version=4`),
+      await api.post(`/fee-documents/${doc.id}/issue`, { version: 4, issuedOn: '2027-03-16' }),
+      await api.post(`/fee-documents/${other.id}/restore`, { version: 1 }),
+    ]) expect({ status: res.status, error: res.body.error }).toEqual({ status: 409, error: 'version_conflict' });
+    // Issued twice: the second is told that it is issued.
+    expect((await api.post(`/fee-documents/${doc.id}/issue`, { version: 5, issuedOn: '2027-03-16' })).body.error).toBe('fee_document_issued');
+  });
+
+  it('an entry with no rate stays without one at the issue: worth nothing while issued, following the rates again once reopened', async () => {
+    const { api, practice, client } = await firm();
+    const trainee = await addMember(api, 'Sara Greco', { role: 'trainee' });
+    const hers = await time(api, practice, 45, { memberId: trainee });
+    const mine = await time(api, practice, 60);
+    const draft = (await api.post('/fee-documents', { practice, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso', amountCents: 50000 })).body as Doc;
+    const doc = (await api.post(`/fee-documents/${draft.id}/issue`, { version: 1, issuedOn: '2027-03-15' })).body as Doc;
+    expect(doc).toMatchObject({ amountCents: 50000, entriesCents: 20000, entriesMinutes: 105 });
+    expect(Object.fromEntries(doc.entries.map((entry) => [entry.id, [entry.rateCents, entry.valueCents]]))).toEqual({ [hers.id]: [null, null], [mine.id]: [20000, 20000] });
+    // She is given a rate: nothing of the issued document moves, and nothing of the totals.
+    const member = (await api.get('/members')).body.members.find((row: { id: string }) => row.id === trainee);
+    expect((await api.patch(`/members/${trainee}`, { version: member.version, hourlyRateCents: 8000 })).status).toBe(200);
+    const still = (await api.get(`/fee-documents/${doc.id}`)).body as Doc;
+    expect(still.entriesCents).toBe(20000);
+    expect(still.entries.find((entry) => entry.id === hers.id)).toMatchObject({ rateCents: null, appliedRateCents: null, valueCents: null, billing: 'billed' });
+    expect((await api.get(`/entries?practice=${practice}&member=${trainee}`)).body.entries[0]).toMatchObject({ appliedRateCents: null, valueCents: null });
+    expect(await accounts(api, practice)).toMatchObject({ minutes: 105, timeCents: 20000, toBillCents: 0, toBillMinutes: 0, unratedMinutes: 0 });
+    // Reopened, her time follows her rate; the lawyer's keeps the rate the issue wrote, whatever his is now.
+    const self = (await api.get('/members')).body.members.find((row: { isSelf: boolean }) => row.isSelf);
+    expect((await api.patch(`/members/${self.id}`, { version: self.version, hourlyRateCents: 30000 })).status).toBe(200);
+    const reopened = (await api.post(`/fee-documents/${doc.id}/reopen`, { version: doc.version })).body as Doc;
+    expect(reopened.entriesCents).toBe(20000 + 6000);
+    expect(reopened.entries.find((entry) => entry.id === hers.id)).toMatchObject({ rateCents: null, appliedRateCents: 8000, valueCents: 6000, billing: 'drafted' });
+    expect(reopened.entries.find((entry) => entry.id === mine.id)).toMatchObject({ rateCents: 20000, valueCents: 20000 });
+    expect(await accounts(api, practice)).toMatchObject({ timeCents: 26000, toBillCents: 26000, toBillMinutes: 105, unratedMinutes: 0 });
+  });
+
+  it('the change log holds each entry that joins or leaves a document, and each rate the issue writes', async () => {
+    const { api, practice, client } = await firm();
+    const [a, b] = [await time(api, practice, 60), await time(api, practice, 30)];
+    await expense(api, practice, 5000);
+    const count = async (field: string, before: string | null, after: string | null) =>
+      (await changesOf('entry', practice)).filter(([name, was, is]) => name === field && was === before && is === after).length;
+    // A first draft takes the three, and goes to the trash with them: it holds nothing there.
+    const old = (await api.post('/fee-documents', { practice, kind: 'proforma', take: true })).body as Doc;
+    expect(await count('feeDocument', null, old.number)).toBe(3);
+    expect((await api.del(`/fee-documents/${old.id}?version=1`)).status).toBe(200);
+    // The draft that takes them next says where each came from.
+    const draft = (await api.post('/fee-documents', { practice, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso' })).body as Doc;
+    expect(await count('feeDocument', old.number, draft.number)).toBe(3);
+    // Two leave by the document's own PATCH, the third by its own trash.
+    expect((await api.patch(`/fee-documents/${draft.id}`, { version: 1, entryIds: [a.id] })).body).toMatchObject({ entriesCount: 1, version: 2 });
+    expect(await count('feeDocument', draft.number, null)).toBe(2);
+    expect((await api.del(`/entries/${a.id}?version=3`)).status).toBe(200);
+    expect(await count('feeDocument', draft.number, null)).toBe(3);
+    expect((await api.post(`/entries/${a.id}/restore`, { version: 4 })).body.billing).toBe('to_bill');
+    // The three join again, by `take`; issued, the two of time are written their rate, and the expense none.
+    expect((await api.post(`/fee-documents/${draft.id}/take`, { version: 3 })).body).toMatchObject({ entriesCount: 3, version: 4 });
+    expect(await count('feeDocument', null, draft.number)).toBe(3);
+    expect(await count('rateCents', null, '20000')).toBe(0);
+    expect((await api.post(`/fee-documents/${draft.id}/issue`, { version: 4, issuedOn: '2027-03-15' })).status).toBe(200);
+    expect(await count('rateCents', null, '20000')).toBe(2);
+    // No key of these rows is an id or a name: an entry is logged under its practice's code.
+    const rows = await prisma.workChange.findMany({ where: { entity: 'entry' }, select: { code: true } });
+    expect(new Set(rows.map((row) => row.code))).toEqual(new Set([practice]));
   });
 
   it('issued, it takes its notes and an invoice\'s number and date, and nothing else; only a draft goes to the trash', async () => {
@@ -261,6 +360,53 @@ describe.skipIf(!onLocalFile)('a proforma and its invoice: two records of one re
     // With no invoice left, the proforma is reopened.
     expect((await api.del(`/fee-documents/${invoice.id}?version=3`)).status).toBe(200);
     expect((await api.post(`/fee-documents/${proforma.id}/reopen`, { version: proforma.version })).body.state).toBe('draft');
+    // An invoice does not come back to a proforma that is a draft again, nor to one in the trash.
+    expect((await api.post(`/fee-documents/${invoice.id}/restore`, { version: 4 })).body.error).toBe('fee_document_draft');
+    expect((await api.del(`/fee-documents/${proforma.id}?version=${proforma.version + 1}`)).status).toBe(200);
+    expect((await api.post(`/fee-documents/${invoice.id}/restore`, { version: 4 })).status).toBe(400);
+  });
+
+  it('the drafts «Prepara il proforma» adds to are the ones that take entries: not an invoice that follows a proforma', async () => {
+    const { api, practice, client } = await firm();
+    await time(api, practice, 60);
+    const proforma = await issued(api, practice, client, { take: true });
+    const following = (await api.post('/fee-documents', { practice, kind: 'invoice', proformaId: proforma.id })).body as Doc;
+    await time(api, practice, 30);
+    expect((await api.get(`/practices/${practice}/accounts`)).body.drafts).toEqual([]);
+    expect((await api.get('/views/to-bill')).body.practices).toEqual([expect.objectContaining({ minutes: 30, drafts: [] })]);
+    expect((await api.post(`/fee-documents/${following.id}/take`, { version: 1 })).status).toBe(400);
+    // An invoice made by itself takes entries, and is offered.
+    const own = (await api.post('/fee-documents', { practice, kind: 'invoice' })).body as Doc;
+    const offered = [{ id: own.id, number: `${practice}/03`, kind: 'invoice', state: 'draft' }];
+    expect((await api.get(`/practices/${practice}/accounts`)).body.drafts).toEqual(offered);
+    expect((await api.get('/views/to-bill')).body.practices[0].drafts).toEqual(offered);
+    expect((await api.post(`/fee-documents/${own.id}/take`, { version: 1 })).body).toMatchObject({ entriesCount: 1, version: 2 });
+    // The one that follows the proforma is among the practice's documents, where it is read.
+    expect((await api.get(`/fee-documents?practice=${practice}&kind=invoice`)).body.documents.map((document: Doc) => document.id).sort()).toEqual([following.id, own.id].sort());
+  });
+
+  it('an invoice reopened: the proforma is what counts again, in the totals and in the months', async () => {
+    const { api, practice, client } = await firm();
+    const month = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date()).slice(0, 7);
+    const [year, index] = month.split('-').map(Number);
+    const before = index === 1 ? `${year - 1}-12` : `${year}-${String(index - 1).padStart(2, '0')}`;
+    const months = async () => (await api.get('/views/fees?months=2')).body.months;
+    await time(api, practice, 60);
+    const draft = (await api.post('/fee-documents', { practice, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso' })).body as Doc;
+    const proforma = (await api.post(`/fee-documents/${draft.id}/issue`, { version: 1, issuedOn: `${before}-15` })).body as Doc;
+    expect((await api.post('/collections', { feeDocumentId: proforma.id, date: `${month}-02`, amountCents: 5000 })).status).toBe(201);
+    expect(await months()).toEqual([{ month: before, issuedCents: 20000, collectedCents: 0 }, { month, issuedCents: 0, collectedCents: 5000 }]);
+    // The invoice, in another month and for another amount: the request is in the invoice's month, at the invoice's amount.
+    const made1 = (await api.post('/fee-documents', { practice, kind: 'invoice', proformaId: proforma.id, invoiceNumber: '3/2027', invoicedOn: `${month}-03`, amountCents: 25000 })).body as Doc;
+    const invoice = (await api.post(`/fee-documents/${made1.id}/issue`, { version: 1, issuedOn: `${month}-03` })).body as Doc;
+    expect(invoice).toMatchObject({ state: 'part_collected', amountCents: 25000, outstandingCents: 20000 });
+    expect(await months()).toEqual([{ month: before, issuedCents: 0, collectedCents: 0 }, { month, issuedCents: 25000, collectedCents: 5000 }]);
+    expect(await accounts(api, practice)).toMatchObject({ issuedCents: 25000, collectedCents: 5000, outstandingCents: 20000 });
+    // Reopened (what was collected is on the proforma, not on it): a draft again, and the proforma counts.
+    expect((await api.post(`/fee-documents/${invoice.id}/reopen`, { version: invoice.version })).body).toMatchObject({ state: 'draft', amountCents: 25000, collectedCents: 5000, outstandingCents: 0 });
+    expect((await api.get(`/fee-documents/${proforma.id}`)).body).toMatchObject({ state: 'part_collected', outstandingCents: 15000 });
+    expect(await months()).toEqual([{ month: before, issuedCents: 20000, collectedCents: 0 }, { month, issuedCents: 0, collectedCents: 5000 }]);
+    expect(await accounts(api, practice)).toMatchObject({ issuedCents: 20000, collectedCents: 5000, outstandingCents: 15000 });
   });
 });
 
@@ -304,6 +450,36 @@ describe.skipIf(!onLocalFile)('collections', () => {
     expect(moved.filter(([, before, after]) => before === null && after === doc.number)).toHaveLength(2);
     expect(moved.filter(([, before, after]) => before === doc.number && after === null)).toHaveLength(1);
     expect(moved).toHaveLength(3);
+  });
+});
+
+describe.skipIf(!onLocalFile)('a collection and a document that changed meanwhile', () => {
+  it('comes back as an advance when its document is no longer issued, and the log says so', async () => {
+    const { api, practice, client } = await firm();
+    await time(api, practice, 60);
+    const doc = await issued(api, practice, client, { take: true });
+    const paid = (await api.post('/collections', { feeDocumentId: doc.id, date: '2027-03-20', amountCents: 5000 })).body;
+    expect((await api.del(`/collections/${paid.id}?version=1`)).status).toBe(200);
+    // With no live collection on it the document is reopened; the collection then comes back on no document.
+    expect((await api.post(`/fee-documents/${doc.id}/reopen`, { version: doc.version })).body.state).toBe('draft');
+    expect((await api.post(`/collections/${paid.id}/restore`, { version: 2 })).body).toMatchObject({ feeDocument: null, amountCents: 5000, version: 3 });
+    expect(await changesOf('collection', practice)).toContainEqual(['feeDocument', doc.number, null]);
+    expect(await accounts(api, practice)).toMatchObject({ collectedCents: 5000, issuedCents: 0, outstandingCents: 0 });
+    // An advance is not given a draft, nor another practice's document.
+    expect((await api.patch(`/collections/${paid.id}`, { version: 3, feeDocumentId: doc.id })).body.error).toBe('fee_document_draft');
+    const other = (await api.post('/practices')).body.code as string;
+    await time(api, other, 60);
+    const theirs = await issued(api, other, client, { take: true });
+    expect((await api.patch(`/collections/${paid.id}`, { version: 3, feeDocumentId: theirs.id })).status).toBe(400);
+    // Every write names the version it read.
+    for (const res of [await api.patch(`/collections/${paid.id}`, { version: 1, amountCents: 1 }), await api.del(`/collections/${paid.id}?version=1`)]) expect(res.body.error).toBe('version_conflict');
+    expect((await api.del(`/collections/${paid.id}?version=3`)).status).toBe(200);
+    expect((await api.post(`/collections/${paid.id}/restore`, { version: 1 })).body.error).toBe('version_conflict');
+    // One that comes back to a document still issued stays on it, and the log says nothing of a move.
+    const kept = (await api.post('/collections', { feeDocumentId: theirs.id, date: '2027-03-21', amountCents: 700 })).body;
+    expect((await api.del(`/collections/${kept.id}?version=1`)).status).toBe(200);
+    expect((await api.post(`/collections/${kept.id}/restore`, { version: 2 })).body).toMatchObject({ feeDocument: { id: theirs.id, state: 'part_collected' } });
+    expect((await changesOf('collection', other)).filter(([field, , after]) => field === 'feeDocument' && after === null)).toEqual([]);
   });
 });
 
@@ -376,6 +552,43 @@ describe.skipIf(!onLocalFile)('the totals, each defined once (spec §6)', () => 
     expect((await api.get('/views/fees')).body.accounts).toMatchObject({ minutes: 60, issuedCents: 0, collectedCents: 0, outstandingCents: 0, toBillCents: 15000 });
     expect((await api.get('/fee-documents')).body.documents.map((document: Doc) => document.id)).toEqual([draft.id]);
     expect((await api.get('/collections')).body).toMatchObject({ collections: [], totalCents: 0 });
+  });
+
+  it('more collected than was asked: nothing outstanding on that document, and no credit against another', async () => {
+    const { api, practice, client } = await firm();
+    const first = await issued(api, practice, client, { amountCents: 20000 });
+    const second = await issued(api, practice, client, { amountCents: 10000 });
+    expect((await api.post('/collections', { feeDocumentId: first.id, date: '2027-03-20', amountCents: 30000 })).status).toBe(201);
+    expect((await api.get(`/fee-documents/${first.id}`)).body).toMatchObject({ state: 'collected', collectedCents: 30000, outstandingCents: 0 });
+    expect((await api.get(`/fee-documents/${second.id}`)).body).toMatchObject({ state: 'issued', outstandingCents: 10000 });
+    expect(await accounts(api, practice)).toMatchObject({ issuedCents: 30000, collectedCents: 30000, outstandingCents: 10000 });
+  });
+
+  it('who the entries to bill are of counts who paid an expense', async () => {
+    const { api, practice } = await firm();
+    const trainee = await addMember(api, 'Sara Greco', { role: 'trainee' });
+    await expense(api, practice, 5000, { memberId: trainee });
+    const hers = (await api.get(`/views/to-bill?member=${trainee}`)).body;
+    expect(hers.practices).toEqual([expect.objectContaining({ minutes: 0, timeCents: 0, expensesCents: 5000, totalCents: 5000, members: [expect.objectContaining({ id: trainee })] })]);
+    expect((await api.get('/views/to-bill')).body.practices[0].members.map((member: { id: string }) => member.id)).toEqual([trainee]);
+  });
+
+  it('an amount is at most one billion euro, and the totals of several at the bound are exact', async () => {
+    const { api, practice, client } = await firm();
+    const MAX = 100_000_000_000;
+    for (const res of [
+      await api.post('/entries', { kind: 'expense', practice, date: '2027-03-09', amountCents: MAX + 1, description: 'Spesa' }),
+      await api.post('/fee-documents', { practice, kind: 'proforma', amountCents: MAX + 1 }),
+      await api.post('/collections', { practice, date: '2027-03-09', amountCents: MAX + 1 }),
+    ]) expect(res.status).toBe(400);
+    const doc = await issued(api, practice, client, { amountCents: MAX });
+    for (let n = 0; n < 3; n += 1) expect((await api.post('/collections', { feeDocumentId: doc.id, date: '2027-03-20', amountCents: MAX })).status).toBe(201);
+    await expense(api, practice, MAX);
+    await expense(api, practice, MAX);
+    expect(await accounts(api, practice)).toMatchObject({ issuedCents: MAX, collectedCents: 3 * MAX, outstandingCents: 0, toBillCents: 2 * MAX, expensesCents: 2 * MAX });
+    expect((await api.get('/collections')).body.totalCents).toBe(3 * MAX);
+    expect((await api.get(`/fee-documents/${doc.id}`)).body).toMatchObject({ state: 'collected', collectedCents: 3 * MAX });
+    expect((await api.get('/views/fees')).body.accounts).toMatchObject({ collectedCents: 3 * MAX, toBillCents: 2 * MAX });
   });
 
   it('the months: what was issued and collected in each, this month in Rome last, a pair counted once', async () => {
@@ -463,6 +676,62 @@ describe.skipIf(!onLocalFile)('another account, and a large register', () => {
     expect((await other.get('/views/fees')).body.accounts).toMatchObject({ issuedCents: 0, collectedCents: 0, minutes: 0 });
     expect((await other.get(`/fee-documents?cursor=${doc.id}`)).status).toBe(400);
     expect((await other.get(`/collections?cursor=${paid.id}`)).status).toBe(400);
+    // The address book is the firm's: the recipient is in use for the other account too, which is not told by what.
+    const refused = await other.del(`/subjects/${client}?version=1`);
+    expect({ status: refused.status, error: refused.body.error }).toEqual({ status: 409, error: 'subject_in_use' });
+    expect(refused.body.detail).not.toMatch(/documento|compenso|pratic/i);
+    // Its own account is told.
+    expect((await api.del(`/subjects/${client}?version=1`)).body.detail).toMatch(/documento di compenso/);
+  });
+
+  it('the lists page by page: the drafts first then the newest, the newest collection first, each row once', async () => {
+    const { api, self, practice } = await firm();
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const row = await prisma.workPractice.findFirstOrThrow({ where: { code: practice } });
+    const { randomUUID } = await import('node:crypto');
+    // Seven instants only, so that many rows share one: the order must still be whole.
+    const at = (n: number) => new Date(Date.UTC(2027, 0, 1, 0, 0, n % 7));
+    const documents = Array.from({ length: 120 }, (_, i) => ({ id: randomUUID(), registerId: register.id, practiceId: row.id, kind: i % 3 ? 'proforma' : 'invoice', status: i % 2 ? 'issued' : 'draft', number: `${practice}/${String(i + 1).padStart(2, '0')}`, seq: i + 1, amountCents: 1000, issuedOn: i % 2 ? '2027-03-15' : null, createdAt: at(i) }));
+    const collections = Array.from({ length: 230 }, (_, i) => ({ id: randomUUID(), registerId: register.id, practiceId: row.id, date: `2027-03-0${(i % 5) + 1}`, amountCents: 100, createdAt: at(i) }));
+    for (let from = 0; from < documents.length; from += 80) await prisma.workFeeDocument.createMany({ data: documents.slice(from, from + 80) });
+    for (let from = 0; from < collections.length; from += 80) await prisma.workCollection.createMany({ data: collections.slice(from, from + 80) });
+    const walk = async (path: string, key: 'documents' | 'collections') => {
+      const rows: Array<{ id: string }> = [];
+      let [cursor, pages]: [string | null, number] = [null, 0];
+      do {
+        const page = (await api.get(`${path}${path.includes('?') ? '&' : '?'}${cursor ? `cursor=${cursor}` : ''}`)).body;
+        rows.push(...page[key]);
+        [cursor, pages] = [page.nextCursor, pages + 1];
+      } while (cursor !== null);
+      return { ids: rows.map((entry) => entry.id), pages };
+    };
+    const newest = (a: { createdAt: Date; id: string }, b: { createdAt: Date; id: string }) => b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : -1);
+    const listed = await walk('/fee-documents', 'documents');
+    expect(listed.pages).toBe(3);
+    expect(listed.ids).toEqual([...documents].sort((a, b) => (a.status === b.status ? newest(a, b) : a.status < b.status ? -1 : 1)).map((document) => document.id));
+    // `kind` is asked of the database; `state` is read, so a page may be short while more follow: the cursor is followed.
+    expect((await walk('/fee-documents?kind=invoice', 'documents')).ids).toHaveLength(40);
+    expect((await walk('/fee-documents?state=issued', 'documents')).ids).toHaveLength(60);
+    expect((await walk('/fee-documents?state=collected', 'documents')).ids).toEqual([]);
+    const paid = await walk('/collections', 'collections');
+    expect(paid.pages).toBe(3);
+    expect(paid.ids).toEqual([...collections].sort((a, b) => (a.date === b.date ? newest(a, b) : a.date < b.date ? 1 : -1)).map((collection) => collection.id));
+    expect((await api.get('/collections?cursor=' + paid.ids[99])).body.totalCents).toBe(23000);
+    // «I miei»: the practices the session's member answers for. None yet, then this one.
+    expect((await api.get('/fee-documents?scope=mine')).body.documents).toEqual([]);
+    expect((await api.get('/collections?scope=mine')).body).toMatchObject({ collections: [], totalCents: 0 });
+    const card = (await api.get(`/practices/${practice}`)).body;
+    expect((await api.patch(`/practices/${practice}`, { version: card.version, collaboratorMemberId: self })).status).toBe(200);
+    expect((await api.get('/fee-documents?scope=mine')).body.documents).toHaveLength(50);
+    expect((await api.get('/collections?scope=mine')).body.totalCents).toBe(23000);
+    // The trash is a list of its own.
+    const draft = documents.find((document) => document.status === 'draft') as { id: string };
+    expect((await api.del(`/fee-documents/${draft.id}?version=1`)).status).toBe(200);
+    expect((await api.get('/fee-documents?trashed=true')).body.documents.map((document: Doc) => document.id)).toEqual([draft.id]);
+    expect((await walk('/fee-documents', 'documents')).ids).toHaveLength(119);
+    expect((await api.del(`/collections/${collections[0].id}?version=1`)).status).toBe(200);
+    expect((await api.get('/collections?trashed=true')).body).toMatchObject({ collections: [{ id: collections[0].id }], totalCents: 100 });
+    expect((await api.get('/collections')).body.totalCents).toBe(22900);
   });
 
   it('more practices and entries than one statement takes values: the lists, the totals and a draft of 1,100 entries still answer', async () => {

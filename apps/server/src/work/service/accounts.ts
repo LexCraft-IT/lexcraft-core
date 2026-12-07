@@ -19,6 +19,8 @@ import { livePractice } from './read';
  *   issued and has nothing outstanding; what was collected on it counts for the invoice.
  * - A time entry is worth its minutes by the rate that applies, rounded on the entry (`../money`): the sums here are of
  *   entries already rounded. They are read in groups (a practice, a member, a rate, a duration), never row by row.
+ *   On an issued document an entry follows no rate but its own, so the time is read in two halves: what is on an
+ *   issued document, and the rest.
  * - No query takes a list of ids: each asks the database for the register's live practices itself, by a relation.
  */
 
@@ -41,14 +43,18 @@ function practicesAsked(asked: Asked): Prisma.WorkPracticeWhereInput {
   };
 }
 
-/** To bill: to be charged, and on no live issued document (on none, on one in the trash, or on a draft). */
-const TO_BILL: Prisma.WorkEntryWhereInput = { billable: true, OR: [{ feeDocumentId: null }, { feeDocument: { OR: [{ deletedAt: { not: null } }, { status: 'draft' }] } }] };
+/** On an issued document: billed. */
+const BILLED: Prisma.WorkEntryWhereInput = { feeDocument: { deletedAt: null, status: 'issued' } };
+/** The rest: on no document, on one in the trash, or on a draft. */
+const NOT_BILLED: Prisma.WorkEntryWhereInput = { OR: [{ feeDocumentId: null }, { feeDocument: { OR: [{ deletedAt: { not: null } }, { status: 'draft' }] } }] };
+/** To bill: to be charged, and not billed. */
+const TO_BILL: Prisma.WorkEntryWhereInput = { billable: true, ...NOT_BILLED };
 
 type Summed = {
   byPractice: Map<string, Accounts>;
   total: Accounts;
   practices: Map<string, { code: string; hourlyRateCents: number | null }>;
-  /** Whose time is to bill, by practice. */
+  /** Whose entries are to bill, time and expenses, by practice. */
   members: Map<string, Set<string>>;
   /** Of what is to bill, the expenses, by practice: the rest is time. */
   expensesToBill: Map<string, number>;
@@ -73,29 +79,40 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
   const rate = (group: { practiceId: string; memberId: string | null; rateCents: number | null }): number | null =>
     appliedRate(group, practices.get(group.practiceId)?.hourlyRateCents ?? null, group.memberId === null ? null : (rates.get(group.memberId) ?? null));
 
-  // Time: every entry of a group has the same minutes and the same rate, so the same value.
+  const whose = (practiceId: string, memberId: string | null): void => {
+    if (memberId !== null) (members.get(practiceId) ?? members.set(practiceId, new Set()).get(practiceId) as Set<string>).add(memberId);
+  };
+  // Time: every entry of a group has the same minutes and the same rate, so the same value. First the time that is
+  // not billed, which follows the rates: what of it is to be charged is to bill.
   const GROUP = ['practiceId', 'memberId', 'rateCents', 'minutes', 'billable'] as const;
-  for (const group of await tx.workEntry.groupBy({ by: [...GROUP], where: { ...entries, kind: 'time' }, _count: { _all: true } })) {
-    const accounts = of(group.practiceId);
-    const applied = rate(group);
-    accounts.minutes += (group.minutes ?? 0) * group._count._all;
-    if (group.billable && applied !== null) accounts.timeCents += timeValue(group.minutes ?? 0, applied) * group._count._all;
-  }
-  for (const group of await tx.workEntry.groupBy({ by: [...GROUP], where: { ...entries, kind: 'time', ...TO_BILL }, _count: { _all: true } })) {
+  for (const group of await tx.workEntry.groupBy({ by: [...GROUP], where: { ...entries, kind: 'time', ...NOT_BILLED }, _count: { _all: true } })) {
     const accounts = of(group.practiceId);
     const applied = rate(group);
     const minutes = (group.minutes ?? 0) * group._count._all;
+    accounts.minutes += minutes;
+    if (!group.billable) continue;
     accounts.toBillMinutes += minutes;
     if (applied === null) accounts.unratedMinutes += minutes;
-    else accounts.toBillCents += timeValue(group.minutes ?? 0, applied) * group._count._all;
-    if (group.memberId !== null) (members.get(group.practiceId) ?? members.set(group.practiceId, new Set()).get(group.practiceId) as Set<string>).add(group.memberId);
+    else {
+      const value = timeValue(group.minutes ?? 0, applied) * group._count._all;
+      accounts.timeCents += value;
+      accounts.toBillCents += value;
+    }
+    whose(group.practiceId, group.memberId);
   }
-  // Expenses: every one, and the ones to bill.
+  // Then the time on an issued document: worth what the issue wrote on it, whatever the rates say now.
+  for (const group of await tx.workEntry.groupBy({ by: [...GROUP], where: { ...entries, kind: 'time', ...BILLED }, _count: { _all: true } })) {
+    const accounts = of(group.practiceId);
+    accounts.minutes += (group.minutes ?? 0) * group._count._all;
+    if (group.billable && group.rateCents !== null) accounts.timeCents += timeValue(group.minutes ?? 0, group.rateCents) * group._count._all;
+  }
+  // Expenses: every one, and the ones to bill, with who paid them.
   for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'expense' }, _sum: { amountCents: true } })) of(group.practiceId).expensesCents += group._sum.amountCents ?? 0;
   const expensesToBill = new Map<string, number>();
-  for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'expense', ...TO_BILL }, _sum: { amountCents: true } })) {
+  for (const group of await tx.workEntry.groupBy({ by: ['practiceId', 'memberId'], where: { ...entries, kind: 'expense', ...TO_BILL }, _sum: { amountCents: true } })) {
     of(group.practiceId).toBillCents += group._sum.amountCents ?? 0;
-    expensesToBill.set(group.practiceId, group._sum.amountCents ?? 0);
+    expensesToBill.set(group.practiceId, (expensesToBill.get(group.practiceId) ?? 0) + (group._sum.amountCents ?? 0));
+    whose(group.practiceId, group.memberId);
   }
 
   // Documents and collections are a practice's, whoever worked: the member asked narrows the entries only.
@@ -122,9 +139,12 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
   return { byPractice, total, practices, members, expensesToBill };
 }
 
-/** The drafts of the practices asked, by practice, as a row names them. */
+/**
+ * The drafts of the practices asked that take entries, by practice, as a row names them: the ones «Prepara il
+ * proforma» adds to. An invoice that follows a proforma is left out: it has no entries of its own, and refuses `take`.
+ */
 async function draftsOf(tx: WorkTx, registerId: string, asked: Asked): Promise<Map<string, FeeDocumentRef[]>> {
-  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ number: 'asc' }, { id: 'asc' }] });
+  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', proformaId: null, practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] });
   const refs = await feeDocumentRefs(tx, rows.map((row) => row.id));
   const out = new Map<string, FeeDocumentRef[]>();
   for (const row of rows) {

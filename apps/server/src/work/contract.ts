@@ -14,7 +14,7 @@ import type { LinkedTask } from './service/linkedTasks';
 import type { feesView, practiceAccounts, toBillView } from './service/accounts';
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
-import type { createFeeDocument, getFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
+import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
 
@@ -545,7 +545,7 @@ export interface PracticeAccounts {
   rateCents: number | null;
   /** The hourly rate of the practice's responsible, which applies to his time when the practice has none. */
   responsibleRateCents: number | null;
-  /** The practice's drafts, for «Prepara il proforma»: with one, the page adds to it. */
+  /** The practice's drafts that take entries, for «Prepara il proforma»: with one, the page adds to it. An invoice that follows a proforma is not among them. */
   drafts: FeeDocumentRef[];
 }
 
@@ -558,7 +558,7 @@ export interface ToBill {
     expensesCents: number;
     totalCents: number;
     unratedMinutes: number;
-    /** Who the time to bill is of. */
+    /** Who the entries to bill are of: who worked, and who paid an expense. */
     members: MemberRef[];
     drafts: FeeDocumentRef[];
   }>;
@@ -598,6 +598,7 @@ export type ContractHolds = [
   Holds<Answer<typeof createFeeDocument>, FeeDocumentDetail>,
   Holds<Answer<typeof updateFeeDocument>, FeeDocumentDetail>,
   Holds<Answer<typeof takeEntries>, FeeDocumentDetail>,
+  Holds<Answer<typeof issueFeeDocument>, FeeDocumentDetail | { missing: FeeDocumentMissing[] }>,
   Holds<Answer<typeof reopenFeeDocument>, FeeDocumentDetail>,
   Holds<Answer<typeof restoreFeeDocument>, FeeDocumentDetail>,
   Holds<Answer<typeof listCollections>, CollectionsPage>,
@@ -633,4 +634,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

@@ -22,7 +22,7 @@ describe('the contract file', () => {
     const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>|(\w+),)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
     expect(held).toEqual([
       'listEntries', 'createEntry', 'updateEntry', 'restoreEntry', 'hoursView',
-      'listFeeDocuments', 'getFeeDocument', 'createFeeDocument', 'updateFeeDocument', 'takeEntries', 'reopenFeeDocument', 'restoreFeeDocument',
+      'listFeeDocuments', 'getFeeDocument', 'createFeeDocument', 'updateFeeDocument', 'takeEntries', 'issueFeeDocument', 'reopenFeeDocument', 'restoreFeeDocument',
       'listCollections', 'createCollection', 'updateCollection', 'restoreCollection', 'practiceAccounts', 'toBillView', 'feesView',
       'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',

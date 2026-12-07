@@ -18,7 +18,8 @@ import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type W
  * - Nothing is unique: two subjects may share a name or a tax code. `GET /subjects/duplicates` proposes the pairs, and
  *   only the lawyer merges them.
  * - A subject is **in use** while a live party of a live practice names it, or a live fee document of one names it as
- *   its recipient, in any register: it is not trashed then (409 `subject_in_use`).
+ *   its recipient, in any register: it is not trashed then (409 `subject_in_use`). The refusal says what names it only
+ *   when that is in the session's register.
  * - The roles and the conflicts an answer carries are the ones of the session's register.
  * - A subject renamed keeps no alias (an alias is a merged subject's name): the name it had is in the change log,
  *   `subject`, field `name`, as a member's is.
@@ -324,11 +325,17 @@ export function trashSubject(userId: string, id: string, version: number) {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveSubject(tx, id);
     assertVersion(row.version, version);
-    if ((await tx.workParty.count({ where: { subjectId: row.id, deletedAt: null, practice: { deletedAt: null } } })) > 0) {
+    // What names it in the session's register is said; what names it in another account's is not this one's to
+    // learn: the refusal says only that it is in use.
+    const live = { deletedAt: null, practice: { deletedAt: null } };
+    if ((await tx.workParty.count({ where: { subjectId: row.id, registerId, ...live } })) > 0) {
       throw new AppError(409, 'Il soggetto compare in una o più pratiche: toglierlo dalle pratiche prima di eliminarlo.', 'subject_in_use');
     }
-    if ((await tx.workFeeDocument.count({ where: { recipientSubjectId: row.id, deletedAt: null, practice: { deletedAt: null } } })) > 0) {
+    if ((await tx.workFeeDocument.count({ where: { recipientSubjectId: row.id, registerId, ...live } })) > 0) {
       throw new AppError(409, 'Il soggetto è il destinatario di un documento di compenso: cambiarlo nel documento prima di eliminarlo.', 'subject_in_use');
+    }
+    if ((await tx.workParty.count({ where: { subjectId: row.id, ...live } })) + (await tx.workFeeDocument.count({ where: { recipientSubjectId: row.id, ...live } })) > 0) {
+      throw new AppError(409, 'Il soggetto è in uso in un altro archivio dello studio: non si può eliminare.', 'subject_in_use');
     }
     const deletedAt = new Date();
     assertUpdated((await tx.workSubject.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);

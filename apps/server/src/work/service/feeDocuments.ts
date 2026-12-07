@@ -5,7 +5,7 @@ import { chunks } from '../chunks';
 import type { FeeDocument, FeeDocumentDetail, FeeDocumentKind, FeeDocumentMissing, FeeDocumentRef, FeeDocumentState, FeeDocumentsPage } from '../contract';
 import { appliedRate, timeValue } from '../money';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, logChangesOf, type WorkTx } from './common';
 import { serializeCollection } from './collections';
 import { entriesOf, serializeEntries } from './entries';
 import { livePractice } from './read';
@@ -25,7 +25,8 @@ import { livePractice } from './read';
  * - What was collected is never stored on a document: it is read from the collections (`collections.ts`).
  * - The number is the practice's code and a counter never given twice, the trash included: a label, not a fiscal number.
  * - A reason and a note are free text and may name anybody: no message here repeats one. The change log names a
- *   document by its practice's code.
+ *   document by its practice's code, and an entry that joins or leaves one, or that the issue writes a rate on, as
+ *   the entries' own routes do: `entry`, under the practice's code, the document by its number.
  * - No query takes a list of ids that grows with the register without going through `chunks`.
  */
 
@@ -73,22 +74,36 @@ export function stateOf(document: Pick<WorkFeeDocument, 'status' | 'kind' | 'amo
   return collected >= (document.amountCents ?? 0) ? 'collected' : 'part_collected';
 }
 
-/** What an entry is worth with the rates around it: time by the rate that applies, an expense by its amount. */
-function worth(entry: WorkEntry, practiceRate: number | null, memberRates: ReadonlyMap<string, number | null>): number {
+/**
+ * What an entry is worth with the rates around it: time by the rate that applies, an expense by its amount. `billed`:
+ * its document is issued, and it follows no rate but its own (`../money`).
+ */
+function worth(entry: WorkEntry, practiceRate: number | null, memberRates: ReadonlyMap<string, number | null>, billed: boolean): number {
   if (entry.kind !== 'time') return entry.amountCents ?? 0;
-  const rate = appliedRate(entry, practiceRate, entry.memberId === null ? null : (memberRates.get(entry.memberId) ?? null));
+  const rate = appliedRate(entry, practiceRate, entry.memberId === null ? null : (memberRates.get(entry.memberId) ?? null), billed);
   return rate === null ? 0 : timeValue(entry.minutes ?? 0, rate);
 }
 
 type Described = { document: FeeDocument; entries: WorkEntry[] };
 
+/** Where these documents stand, each with the other half of its pair. */
+type Standing = {
+  /** The documents asked, the proformas they follow and the live invoices that follow them, by id. */
+  all: Map<string, WorkFeeDocument>;
+  /** The live invoice that follows a proforma, by the proforma's id. */
+  invoiceOf: Map<string, WorkFeeDocument>;
+  /** What was collected on a document and, for an invoice, on its proforma. */
+  collectedOn: (row: WorkFeeDocument) => Collected;
+  state: (row: WorkFeeDocument) => FeeDocumentState;
+  refOf: (row: WorkFeeDocument | undefined) => FeeDocumentRef | null;
+};
+
 /**
- * These documents as they are answered, with the entries each covers. A proforma and its invoice are read together:
- * an invoice that follows a proforma covers the proforma's entries and counts what was collected on it.
+ * Where these documents stand: read from the documents and the collections alone, never from an entry. A proforma and
+ * its invoice are read together. It is all an entry or a collection needs to name its document (`feeDocumentRefs`),
+ * so a page of entries costs nothing of the entries their documents cover.
  */
-async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<Map<string, Described>> {
-  const out = new Map<string, Described>();
-  if (rows.length === 0) return out;
+async function standingOf(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<Standing> {
   // The other half of each pair: the proforma of an invoice, the live invoice of a proforma.
   const all = new Map(rows.map((row) => [row.id, row]));
   const proformaIds = [...new Set(rows.flatMap((row) => (row.proformaId === null || all.has(row.proformaId) ? [] : [row.proformaId])))];
@@ -116,6 +131,17 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
   };
   const state = (row: WorkFeeDocument): FeeDocumentState => stateOf(row, collectedOn(row).cents, invoiceOf.get(row.id)?.status === 'issued');
   const refOf = (row: WorkFeeDocument | undefined): FeeDocumentRef | null => (row ? { id: row.id, number: row.number, kind: row.kind as FeeDocumentKind, state: state(row) } : null);
+  return { all, invoiceOf, collectedOn, state, refOf };
+}
+
+/**
+ * These documents as they are answered, with the entries each covers. An invoice that follows a proforma covers the
+ * proforma's entries and counts what was collected on it.
+ */
+async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<Map<string, Described>> {
+  const out = new Map<string, Described>();
+  if (rows.length === 0) return out;
+  const { all, invoiceOf, collectedOn, state, refOf } = await standingOf(tx, rows);
 
   // The entries each covers: its own, or its proforma's.
   const sourceOf = (row: WorkFeeDocument): string => row.proformaId ?? row.id;
@@ -140,7 +166,9 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
   for (const row of rows) {
     const practice = practices.get(row.practiceId);
     const covered = entries.get(sourceOf(row)) ?? [];
-    const entriesCents = covered.reduce((sum, entry) => sum + worth(entry, practice?.hourlyRateCents ?? null, rates), 0);
+    // The entries are billed once the document they are on is issued: its own, or the proforma it follows.
+    const billed = (all.get(sourceOf(row)) ?? row).status === 'issued';
+    const entriesCents = covered.reduce((sum, entry) => sum + worth(entry, practice?.hourlyRateCents ?? null, rates, billed), 0);
     const issued = row.status === 'issued';
     const amount = issued ? (row.amountCents ?? 0) : (row.amountCents ?? entriesCents);
     const got = collectedOn(row);
@@ -192,11 +220,9 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
 export async function feeDocumentRefs(tx: WorkTx, ids: readonly string[]): Promise<Map<string, FeeDocumentRef>> {
   const rows = [];
   for (const part of chunks([...new Set(ids)])) rows.push(...(await tx.workFeeDocument.findMany({ where: { id: { in: part }, deletedAt: null } })));
-  const described = await describe(tx, rows);
-  return new Map(rows.map((row) => {
-    const { id, number, kind: documentKind, state } = (described.get(row.id) as Described).document;
-    return [row.id, { id, number, kind: documentKind, state }];
-  }));
+  if (rows.length === 0) return new Map();
+  const { refOf } = await standingOf(tx, rows);
+  return new Map(rows.map((row) => [row.id, refOf(row) as FeeDocumentRef]));
 }
 
 /** A document with its entries and its collections, an invoice's read through its proforma. */
@@ -269,11 +295,33 @@ function toBillWhere(practiceId: string): Prisma.WorkEntryWhereInput {
   return { practiceId, deletedAt: null, billable: true, OR: [{ feeDocumentId: null }, { feeDocument: { deletedAt: { not: null } } }] };
 }
 
+/** The numbers of these documents, the ones in the trash included: what the log calls a document. */
+async function numbersOf(tx: WorkTx, ids: readonly (string | null)[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const part of chunks([...new Set(ids.filter((id): id is string => id !== null))])) {
+    for (const row of await tx.workFeeDocument.findMany({ where: { id: { in: part } }, select: { id: true, number: true } })) out.set(row.id, row.number);
+  }
+  return out;
+}
+
+/**
+ * Every entry of the practice that is to bill joins the draft: how many did. Each is logged as the entries' own routes
+ * log it, the document it was on (one in the trash) by its number.
+ */
+async function takeAll(tx: WorkTx, registerId: string, document: WorkFeeDocument, practiceCode: string): Promise<number> {
+  const coming = await tx.workEntry.findMany({ where: toBillWhere(document.practiceId), select: { feeDocumentId: true } });
+  if (coming.length === 0) return 0;
+  await tx.workEntry.updateMany({ where: toBillWhere(document.practiceId), data: { feeDocumentId: document.id, version: { increment: 1 } } });
+  const numbers = await numbersOf(tx, coming.map((entry) => entry.feeDocumentId));
+  await logChangesOf(tx, registerId, 'entry', practiceCode, coming.map((entry) => [{ feeDocument: entry.feeDocumentId === null ? null : (numbers.get(entry.feeDocumentId) ?? null) }, { feeDocument: document.number }] as const));
+  return coming.length;
+}
+
 /**
  * Puts these entries on a draft, and no other: each is live, of the document's practice, to be charged, and on no other
- * live document. The ones the draft had and the set leaves out are to bill again.
+ * live document. The ones the draft had and the set leaves out are to bill again. Whether the set changed.
  */
-async function setEntries(tx: WorkTx, document: WorkFeeDocument, entryIds: readonly string[]): Promise<void> {
+async function setEntries(tx: WorkTx, registerId: string, document: WorkFeeDocument, practiceCode: string, entryIds: readonly string[]): Promise<boolean> {
   const wanted = [...new Set(entryIds)];
   const found = [];
   for (const part of chunks(wanted)) found.push(...(await tx.workEntry.findMany({ where: { id: { in: part }, practiceId: document.practiceId, deletedAt: null, billable: true }, select: { id: true, feeDocumentId: true } })));
@@ -284,9 +332,18 @@ async function setEntries(tx: WorkTx, document: WorkFeeDocument, entryIds: reado
   }
   const keep = new Set(wanted);
   const had = (await tx.workEntry.findMany({ where: { feeDocumentId: document.id }, select: { id: true } })).map((entry) => entry.id);
-  for (const part of chunks(had.filter((id) => !keep.has(id)))) await tx.workEntry.updateMany({ where: { id: { in: part } }, data: { feeDocumentId: null, version: { increment: 1 } } });
+  const leaving = had.filter((id) => !keep.has(id));
+  for (const part of chunks(leaving)) await tx.workEntry.updateMany({ where: { id: { in: part } }, data: { feeDocumentId: null, version: { increment: 1 } } });
   const hadSet = new Set(had);
-  for (const part of chunks(wanted.filter((id) => !hadSet.has(id)))) await tx.workEntry.updateMany({ where: { id: { in: part } }, data: { feeDocumentId: document.id, version: { increment: 1 } } });
+  const joining = found.filter((entry) => !hadSet.has(entry.id));
+  for (const part of chunks(joining.map((entry) => entry.id))) await tx.workEntry.updateMany({ where: { id: { in: part } }, data: { feeDocumentId: document.id, version: { increment: 1 } } });
+  // Each entry that moved is logged as the entries' own routes log it; one that joins may come from a document in the trash.
+  const numbers = await numbersOf(tx, joining.map((entry) => entry.feeDocumentId));
+  await logChangesOf(tx, registerId, 'entry', practiceCode, [
+    ...leaving.map(() => [{ feeDocument: document.number }, { feeDocument: null }] as const),
+    ...joining.map((entry) => [{ feeDocument: entry.feeDocumentId === null ? null : (numbers.get(entry.feeDocumentId) ?? null) }, { feeDocument: document.number }] as const),
+  ]);
+  return leaving.length + joining.length > 0;
 }
 
 /** A proforma an invoice is made from: live, of the practice, issued, and with no other live invoice following it. */
@@ -326,9 +383,9 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
     const seq = (last._max.seq ?? 0) + 1;
     const number = `${practice.code}/${String(seq).padStart(2, '0')}`;
     const row = await tx.workFeeDocument.create({ data: { ...data, registerId, practiceId: practice.id, seq, number } });
-    if (input.take) await tx.workEntry.updateMany({ where: toBillWhere(practice.id), data: { feeDocumentId: row.id, version: { increment: 1 } } });
-    else if (input.entryIds !== undefined) await setEntries(tx, row, input.entryIds);
     await logChanges(tx, registerId, 'feeDocument', practice.code, null, { ...data, number, proforma: proforma?.number ?? null, proformaId: undefined });
+    if (input.take) await takeAll(tx, registerId, row, practice.code);
+    else if (input.entryIds !== undefined) await setEntries(tx, registerId, row, practice.code, input.entryIds);
     return detail(tx, row);
   });
 }
@@ -352,11 +409,12 @@ export function updateFeeDocument(userId: string, id: string, input: z.infer<typ
     }
     if (entryIds !== undefined && row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
     await assertRecipient(tx, patch.recipientSubjectId, row.recipientSubjectId);
-    if (entryIds !== undefined) await setEntries(tx, row, entryIds);
-    if (Object.keys(diff).length > 0 || entryIds !== undefined) {
+    const code = await practiceCodeOf(tx, row.practiceId);
+    const moved = entryIds !== undefined && (await setEntries(tx, registerId, row, code, entryIds));
+    if (Object.keys(diff).length > 0 || moved) {
       // The set of its entries is another version of it too: a page that read the old one is told.
       assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
-      await logChanges(tx, registerId, 'feeDocument', await practiceCodeOf(tx, row.practiceId), row, diff);
+      await logChanges(tx, registerId, 'feeDocument', code, row, diff);
     }
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });
@@ -369,15 +427,17 @@ export function takeEntries(userId: string, id: string, input: z.infer<typeof fe
     assertVersion(row.version, input.version);
     if (row.status === 'issued') throw new AppError(409, ISSUED, 'fee_document_issued');
     if (row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
-    const { count } = await tx.workEntry.updateMany({ where: toBillWhere(row.practiceId), data: { feeDocumentId: row.id, version: { increment: 1 } } });
+    const count = await takeAll(tx, registerId, row, await practiceCodeOf(tx, row.practiceId));
     if (count > 0) assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { version: { increment: 1 } } })).count);
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }
 
 /**
- * Issues a draft: the amount is written on it, and on each of its time entries the rate that applied (zero when there
- * was none), so that neither moves again. With something missing nothing is written, and the answer says what.
+ * Issues a draft: the amount is written on it, and on each of its time entries the rate that applied, so that neither
+ * moves again. An entry with no rate stays without one: on an issued document it is worth nothing, whatever rate comes
+ * later (`../money`, `appliedRate`), and reopened it follows the rates again; a zero is written only by the lawyer.
+ * With something missing nothing is written, and the answer says what.
  */
 export function issueFeeDocument(userId: string, id: string, input: z.infer<typeof issueFeeDocumentSchema>): Promise<FeeDocumentDetail | { missing: FeeDocumentMissing[] }> {
   return inWork(userId, async (tx, registerId) => {
@@ -392,10 +452,14 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
       const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { hourlyRateCents: true } });
       const rates = new Map((await tx.workMember.findMany({ select: { id: true, hourlyRateCents: true } })).map((member) => [member.id, member.hourlyRateCents]));
       const members = new Set(entries.filter((entry) => entry.kind === 'time' && entry.rateCents === null).map((entry) => entry.memberId));
+      const written: Array<readonly [Record<string, unknown>, Record<string, unknown>]> = [];
       for (const memberId of members) {
-        const rate = appliedRate({ rateCents: null }, practice.hourlyRateCents, memberId === null ? null : (rates.get(memberId) ?? null)) ?? 0;
-        await tx.workEntry.updateMany({ where: { feeDocumentId: row.id, deletedAt: null, kind: 'time', rateCents: null, memberId }, data: { rateCents: rate, version: { increment: 1 } } });
+        const rate = appliedRate({ rateCents: null }, practice.hourlyRateCents, memberId === null ? null : (rates.get(memberId) ?? null));
+        if (rate === null) continue;
+        const { count } = await tx.workEntry.updateMany({ where: { feeDocumentId: row.id, deletedAt: null, kind: 'time', rateCents: null, memberId }, data: { rateCents: rate, version: { increment: 1 } } });
+        for (let n = 0; n < count; n += 1) written.push([{ rateCents: null }, { rateCents: rate }]);
       }
+      await logChangesOf(tx, registerId, 'entry', document.practice.code, written);
     }
     const data = { status: 'issued', issuedOn: input.issuedOn, amountCents: document.amountCents };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
