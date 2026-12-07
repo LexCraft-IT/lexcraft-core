@@ -14,10 +14,13 @@ import { assertWorkUpgraded } from './upgrade/startup';
 import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, seenSchema, snoozeAlert, snoozeSchema } from './service/alerts';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
+import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
+import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
+import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
@@ -68,7 +71,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -360,6 +363,64 @@ router.post('/entries/:entryId/restore', async (req, res) => {
 });
 router.get('/views/hours', async (req, res) => {
   res.json(await hoursView(who(req), hoursQuerySchema.parse(req.query)));
+});
+
+// --- Fee documents, collections and the totals (spec 2026-12-07 §4–§6, §8) ----------------------------------------
+// Records only (G-687): no tax, no page, no fiscal number, no payment deadline; no money moves through LexCraft.
+
+router.get('/fee-documents', async (req, res) => {
+  res.json(await listFeeDocuments(who(req), feeDocumentQuerySchema.parse(req.query)));
+});
+router.post('/fee-documents', async (req, res) => {
+  created(res, await createFeeDocument(who(req), createFeeDocumentSchema.parse(req.body)));
+});
+router.get('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await getFeeDocument(who(req), req.params.feeDocumentId));
+});
+router.patch('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await updateFeeDocument(who(req), req.params.feeDocumentId, updateFeeDocumentSchema.parse(req.body)));
+});
+router.post('/fee-documents/:feeDocumentId/take', async (req, res) => {
+  res.json(await takeEntries(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
+router.post('/fee-documents/:feeDocumentId/issue', async (req, res) => {
+  const issued = await issueFeeDocument(who(req), req.params.feeDocumentId, issueFeeDocumentSchema.parse(req.body));
+  // With something missing nothing was written: the refusal says what, by name (spec §4.2).
+  if ('missing' in issued && !('id' in issued)) return void res.status(409).json({ ...FEE_DOCUMENT_INCOMPLETE, missing: issued.missing });
+  res.json(issued);
+});
+router.post('/fee-documents/:feeDocumentId/reopen', async (req, res) => {
+  res.json(await reopenFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
+router.delete('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await trashFeeDocument(who(req), req.params.feeDocumentId, versionOf(req)));
+});
+router.post('/fee-documents/:feeDocumentId/restore', async (req, res) => {
+  res.json(await restoreFeeDocument(who(req), req.params.feeDocumentId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/collections', async (req, res) => {
+  res.json(await listCollections(who(req), collectionQuerySchema.parse(req.query)));
+});
+router.post('/collections', async (req, res) => {
+  created(res, await createCollection(who(req), createCollectionSchema.parse(req.body)));
+});
+router.patch('/collections/:collectionId', async (req, res) => {
+  res.json(await updateCollection(who(req), req.params.collectionId, updateCollectionSchema.parse(req.body)));
+});
+router.delete('/collections/:collectionId', async (req, res) => {
+  res.json(await trashCollection(who(req), req.params.collectionId, versionOf(req)));
+});
+router.post('/collections/:collectionId/restore', async (req, res) => {
+  res.json(await restoreCollection(who(req), req.params.collectionId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/practices/:code/accounts', async (req, res) => {
+  res.json(await practiceAccounts(who(req), req.params.code));
+});
+router.get('/views/to-bill', async (req, res) => {
+  res.json(await toBillView(who(req), toBillQuerySchema.parse(req.query)));
+});
+router.get('/views/fees', async (req, res) => {
+  res.json(await feesView(who(req), feesQuerySchema.parse(req.query)));
 });
 
 // --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------

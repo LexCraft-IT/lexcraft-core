@@ -276,6 +276,22 @@ describe('the local file refuses a row that breaks a CHECK', () => {
     ['a practice of the firm with a group', 'work_practices', { visibility: 'firm', group_id: 'g-1' }, 'work_practices_group_visibility_check'],
     ['a practice of its own people with a group', 'work_practices', { visibility: 'own', group_id: 'g-1' }, 'work_practices_group_visibility_check'],
     ['a practice of its own people', 'work_practices', { dossier_id: 'd-own', visibility: 'own' }, null],
+    // Time and fees (spec 2026-12-07 §2.1, §4.1, §5.1): each side of an entry's shape, and what an invoice follows.
+    ['time of one minute', 'work_entries', { minutes: 1 }, null],
+    ['time of a whole day', 'work_entries', { minutes: 1440 }, null],
+    ['time of a day and a minute', 'work_entries', { minutes: 1441 }, 'work_entries_time_check'],
+    ['time with an amount', 'work_entries', { amount_cents: 100 }, 'work_entries_time_check'],
+    ['time at a rate of zero', 'work_entries', { rate_cents: 0 }, null],
+    ['an expense of one cent', 'work_entries', { kind: 'expense', minutes: null, amount_cents: 1 }, null],
+    ['an expense with minutes', 'work_entries', { kind: 'expense', minutes: 30, amount_cents: 100 }, 'work_entries_expense_check'],
+    ['an expense with a rate', 'work_entries', { kind: 'expense', minutes: null, amount_cents: 100, rate_cents: 100 }, 'work_entries_expense_check'],
+    ['an expense without its amount', 'work_entries', { kind: 'expense', minutes: null }, 'work_entries_expense_check'],
+    // A practice numbers its documents once each: every row that must be accepted has a counter of its own.
+    ['an invoice that follows a proforma', 'work_fee_documents', { kind: 'invoice', proforma_id: 'p-1', seq: 91 }, null],
+    ['an invoice that follows itself', 'work_fee_documents', { id: 'd-self', kind: 'invoice', proforma_id: 'd-self' }, 'work_fee_documents_proforma_check'],
+    ['a document of no amount at all', 'work_fee_documents', { seq: 90, amount_cents: 0 }, null],
+    ['a collection of one cent', 'work_collections', { amount_cents: 1 }, null],
+    ['a collection of less than nothing', 'work_collections', { amount_cents: -1 }, 'work_collections_amount_check'],
   ];
   it.each(EDGES)('%s', (_label, table, change, refusedBy) => {
     const row = { ...baseRow(db, table), ...VALID[table], ...change };

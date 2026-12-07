@@ -78,9 +78,12 @@ records. The owner's words:
   rows. No query takes a list of ids that grows with the register (SQLite takes 999 values per statement, and Prisma
   does not split an ordered query, a count or a relation load: `src/work/chunks.ts`). The lists are paged and the
   totals are read by register and by practice.
-- **How large an amount may be.** Measured on the local file: a money column takes through Prisma every amount the
-  existing validator of Work allows (`v.cents`, up to 10^14 cents), and a sum of them. So B3 has no bound of its own:
-  an amount is whole cents, not negative, within that one. A total is a sum of rows, computed and never stored.
+- **How large an amount may be.** An amount of B3 is whole cents, not negative, at most one billion euro (10^11
+  cents, `v.money`): a bound of its own, lower than the one of Work's other amounts (`v.cents`, 10^14). Measured on the
+  local file: a money column takes either through Prisma, but the database's sum of amounts that passes what a number
+  holds exactly (2^53) is an error Prisma throws, not a wrong figure, and every page that totals them would answer 500
+  until a row is trashed. Ninety-one rows at 10^14 reach it; at 10^11 it takes ninety thousand. A total is a sum of
+  rows, computed and never stored.
 
 ## 1. What is added, in one table
 
@@ -131,8 +134,11 @@ line is read from them.
   in whole numbers, so that the web's fake data and the server agree to the cent. With no applied rate the entry has no
   value: it counts its minutes everywhere and nothing in money, and the totals say how many minutes are in that state
   (`unratedMinutes`), so that a low «Da fatturare» is never silent.
-- **When its document is issued**, the applied rate is written on the entry (zero when there was none). From then on
-  the entry follows neither the practice's rate nor the member's.
+- **When its document is issued**, the applied rate is written on the entry. From then on the entry follows neither
+  the practice's rate nor the member's: on an issued document it is worth what its own rate says. An entry that had no
+  applied rate stays without one, and is worth nothing while its document is issued, whatever rate comes later;
+  reopened, it follows the rates again. A zero is never written for it: a zero on an entry is the lawyer's own (the
+  work is not charged), and would outlive the reopening.
 - An expense is worth its `amountCents`.
 
 ### 2.3 Where an entry stands
@@ -197,9 +203,17 @@ exactly, and a rate of zero is a rate (the work is not charged).
    only `notes`, `invoiceNumber` and `invoicedOn` are written; anything else is 409 `fee_document_issued`.
 3. **Reopened** (`POST /fee-documents/:id/reopen`): a draft again, with the amount and the rates it was issued with,
    for the lawyer to correct. Refused with 409 `fee_document_collected` while a collection is on it, and with 409
-   `proforma_invoiced` while an invoice follows it.
+   `proforma_invoiced` while an invoice follows it (with both, the answer names the invoice: it goes first).
 4. **In the trash**: a draft only (409 `fee_document_issued` otherwise). Its entries are to bill again while it is
    there, and come back to it with a restore unless another document took them.
+
+**A write on an entry of a draft is a write on the draft.** An entry of a live draft that is changed, trashed or made
+not billable gives the draft a new `version`, as a change of its set by the document's own routes does: an issue that
+names the version a page read never writes an amount the lawyer did not see. A rate changed on a member or on a
+practice does not: a draft with no amount of its own follows the rates (§2.2), and the page reads it again.
+
+The change log holds each entry that joins or leaves a document, and each rate the issue writes, as the entries' own
+routes log them: `entry`, under the practice's code, the document by its number.
 
 What was collected is never a status: it is read from the collections (§5).
 
@@ -234,6 +248,20 @@ request for money.
 the practice's, it counts every document ever made for it, and a number is never given twice, whatever happened to the
 document. It is a label for the firm, not a fiscal number, and gaps are expected. The page writes «Proforma P-002/01»
 or «Parcella n. 14/2026 (P-002/01)».
+
+### 4.5 The recipient and the address book
+
+The recipient is a subject of the address book (the subjects spec), live when it is given to a document.
+
+- A subject that a live document of a live practice names as its recipient is **in use**, as one a party names: it is
+  not trashed (409 `subject_in_use`). The refusal says what names it only when that is in the session's register: for
+  a party or a document of another account's register it says that the subject is in use, and no more.
+- Two subjects merged: every document the one that goes was the recipient of names the one that stays, a draft and an
+  issued one alike. An issued document says who was asked, not how the address book spelled him that day.
+- A practice that comes back from the trash brings back the recipients of its documents, as it does its parties'
+  subjects.
+- A draft that comes back from the trash after its recipient went there still says who it was, and lists `recipient`
+  as missing.
 
 ## 5. Collections
 
@@ -294,7 +322,7 @@ fixed Italian messages, a `version` on every write, uuids checked by a `router.p
 | Area | Routes |
 | --- | --- |
 | Entries | `GET /entries`: filters `practice` (a code), `member`, `kind`, `billing`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /entries`; `PATCH /entries/:id`; `DELETE /entries/:id?version=`; `POST /entries/:id/restore` |
-| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page.<br>`POST /fee-documents`, by itself or with `proformaId`; `GET /fee-documents/:id` (with its entries and collections, an invoice's read through its proforma); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
+| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page. `state` is read, not stored: it filters a page's own rows, so a page may hold fewer than 50, or none, while `nextCursor` says that more follow.<br>`POST /fee-documents`, by itself or with `proformaId`; `GET /fee-documents/:id` (with its entries and collections, an invoice's read through its proforma); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
 | Collections | `GET /collections`: filters `practice`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /collections`; `PATCH /collections/:id`; `DELETE /collections/:id?version=`; `POST /collections/:id/restore` |
 | A practice | `GET /practices/:code/accounts`: `PracticeAccounts`, for the «Tempi e compensi» tab.<br>`GET /views/practice/:code` gains `accounts: Accounts`, for «Conti della pratica» |
 | Compensi | `GET /views/to-bill`: filters `scope`, `member`. One row per practice with something to bill |
@@ -490,7 +518,7 @@ interface PracticeAccounts {
   rateCents: number | null;
   /** The hourly rate of the practice's responsible, which applies to his time when the practice has none. */
   responsibleRateCents: number | null;
-  /** The practice's drafts, for «Prepara il proforma»: with one, the page adds to it. */
+  /** The practice's drafts that take entries, for «Prepara il proforma»: with one, the page adds to it. An invoice that follows a proforma is not among them. */
   drafts: FeeDocumentRef[];
 }
 
@@ -503,7 +531,7 @@ interface ToBill {
     expensesCents: number;
     totalCents: number;
     unratedMinutes: number;
-    /** Who the entries to bill are of. */
+    /** Who the entries to bill are of: who worked, and who paid an expense. */
     members: MemberRef[];
     drafts: FeeDocumentRef[];
   }>;
@@ -532,17 +560,19 @@ Work. New `error` values, all 409:
 | `error` | When |
 | --- | --- |
 | `entry_billed` | a change to, or the trashing of, an entry on an issued document |
-| `fee_document_incomplete` | issuing a draft with something missing, or leaving an issued invoice without its number or date. The body also carries `missing` |
+| `fee_document_incomplete` | issuing a draft with something missing: the body also carries `missing`, and nothing was written. Also leaving an issued invoice without its number or date |
 | `fee_document_issued` | a change an issued document does not take, or its trashing |
-| `fee_document_draft` | a collection on a draft; an invoice from a proforma that is not issued |
+| `fee_document_draft` | a collection on a draft; an invoice from a proforma that is not issued, or restored to one that is a draft again |
 | `fee_document_collected` | reopening a document a collection is on |
 | `proforma_invoiced` | a second invoice from a proforma that a live one follows; reopening a proforma an invoice follows |
 
 400 for what cannot be: time without minutes, without a member or with an amount; an expense without an amount, or
 with minutes or a rate; a proceeding or an event of another practice, or a proceeding that is not the event's; in a
 document's set, an entry of another practice, not billable, or on another live document; `take` together with
-`entryIds`; a `proformaId` on a proforma, with `take` or `entryIds`, or that names no proforma of the practice; a
-collection with neither a document nor a practice, or with both.
+`entryIds`; a `proformaId` on a proforma, with `take` or `entryIds`, or that names no proforma of the practice; `take`
+or `entryIds` on an invoice that follows a proforma; an invoice restored while its proforma is in the trash; a
+collection with neither a document nor a practice, or with both, or given a document of another practice; an amount
+past the bound.
 
 404 for an id or a code that is not there, in the trash, or of another register.
 
