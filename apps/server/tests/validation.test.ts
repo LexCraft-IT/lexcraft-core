@@ -1,4 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { z, ZodError } from 'zod';
+import { issueMessage, validationDetail } from '../src/middleware/errorHandler';
 import { request, app, createTestUser, authHeader } from './helpers';
 
 /**
@@ -73,6 +75,51 @@ describe('malformed request bodies', () => {
     expect(res.status).toBe(400);
     expect(typeof res.body.detail).toBe('string');
     expect(Array.isArray(res.body.errors)).toBe(true);
+  });
+});
+
+describe('a key the schema does not know', () => {
+  const CANARY = 'Canarino Rossi deve 5000 euro';
+  const strict = z.object({ name: z.string() }).strict();
+  const refusalOf = (body: unknown): ZodError => {
+    const parsed = strict.safeParse(body);
+    if (parsed.success) throw new Error('the body was accepted');
+    return parsed.error;
+  };
+
+  it('is refused without its name: a key is text the caller chose', () => {
+    const one = refusalOf({ name: 'x', [CANARY]: 1 });
+    // Zod itself names it: the reason the handler does not answer zod's message as it is.
+    expect(one.issues[0].message).toContain(CANARY);
+    expect(one.issues.map(issueMessage)).toEqual(['Unrecognized key']);
+    expect(validationDetail(one)).toBe('Invalid request: (body) (Unrecognized key)');
+    const two = refusalOf({ name: 'x', [CANARY]: 1, 'Canarina Verdi': 2 });
+    expect(two.issues.map(issueMessage)).toEqual(['Unrecognized keys']);
+    expect(validationDetail(two)).not.toMatch(/Canarin/);
+  });
+
+  it('keeps every other message as zod wrote it, and a schema\'s own message for an unknown key', () => {
+    const wrong = refusalOf({ name: 7 });
+    expect(wrong.issues.map(issueMessage)).toEqual(wrong.issues.map((issue) => issue.message));
+    const own = z.strictObject({ name: z.string() }, { error: 'Campo non previsto.' }).safeParse({ name: 'x', [CANARY]: 1 });
+    expect(own.success ? [] : own.error.issues.map(issueMessage)).toEqual(['Campo non previsto.']);
+  });
+
+  it('is not in the answer of a route, nor in the line the server logs', async () => {
+    const user = await createTestUser('unknown-key');
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const res = await request(app).post('/api/lingo/cards/a-card/proponi').set(authHeader(user)).send({ [CANARY]: 1 });
+      expect(res.status).toBe(400);
+      expect(JSON.stringify(res.body)).not.toContain('Canarino');
+      expect(res.body.detail).toContain('Unrecognized key');
+      expect(res.body.errors).toContainEqual({ field: '(body)', message: 'Unrecognized key' });
+      const logged = warn.mock.calls.map((call) => call.join(' ')).join('\n');
+      expect(logged).toContain('Validation rejected');
+      expect(logged).not.toContain('Canarino');
+    } finally {
+      warn.mockRestore();
+    }
   });
 });
 

@@ -3,6 +3,19 @@ import { ZodError } from 'zod';
 import { Prisma } from '../lib/db';
 
 /**
+ * What an answer and a log line say of one violation: zod's message, except for a key the schema does not know.
+ * Zod names such a key in its message (`Unrecognized key: "…"`), and a key's name is text the caller chose: it may
+ * be anything, a client's name included, and it would be answered back and written on stderr. The message keeps what
+ * went wrong and drops the name; a schema that gives its own message for it keeps that message.
+ */
+export function issueMessage(issue: ZodError['issues'][number]): string {
+  if (issue.code === 'unrecognized_keys' && /^Unrecognized keys?: /.test(issue.message)) {
+    return issue.keys.length === 1 ? 'Unrecognized key' : 'Unrecognized keys';
+  }
+  return issue.message;
+}
+
+/**
  * The sentence a validation refusal answers with, as `detail`: «Invalid request: field (message; message), …».
  * Grouped by field before it becomes prose. One value can break several rules at once — a short password fails
  * both the length check and the complexity regex — and naming the field once per violation reads as
@@ -12,7 +25,7 @@ export function validationDetail(err: ZodError): string {
   const byField = new Map<string, string[]>();
   for (const issue of err.issues) {
     const field = issue.path.join('.') || '(body)';
-    byField.set(field, [...(byField.get(field) ?? []), issue.message]);
+    byField.set(field, [...(byField.get(field) ?? []), issueMessage(issue)]);
   }
   return `Invalid request: ${[...byField].map(([field, messages]) => `${field} (${messages.join('; ')})`).join(', ')}`;
 }
@@ -93,7 +106,7 @@ export const errorHandler = (
   if (err instanceof ZodError) {
     const fields = err.issues.map((issue) => ({
       field: issue.path.join('.') || '(body)',
-      message: issue.message,
+      message: issueMessage(issue),
     }));
 
     // Logged, not silently converted: a burst of these usually means a client
