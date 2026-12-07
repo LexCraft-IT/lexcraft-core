@@ -95,8 +95,8 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
    `POST /tasks/:taskId/assignee` is added.
    - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
 6. **Switch on `members_from_names`**: its name goes into `ENABLED_UPGRADES` (PR 3a wired the rest), as the last commit
-   of the pull request. **Not before the owner has settled the two points open in the spec** («Open on 5 December»):
-   the two words, and the one-name rule of G-666.
+   of the pull request. The owner settled the two points on 7 December (G-680, G-681; the spec's last section): the
+   two words stay, and the one-name rule of G-666 stays as it is, without a question.
    - Tests: the tests «the steps are not switched on yet» of `tests/work/upgrades.test.ts` are replaced; the suite,
      which has no local server in front of the app, passes the gate itself before a Work request.
 7. `src/work/contract.ts`: the B5 types of spec §7. The serializers are held to them at compile time (checks in the

@@ -9,24 +9,22 @@ import { setWorkClock } from '../../src/work/clock';
  */
 export const onLocalFile = isLocalRun();
 
-/**
- * The one-time step every test of Work starts behind (spec 2026-12-03 §4): the firm's members. In the app the page's
- * first request passes the gate (`src/work/upgrade/startup.ts`) before it reaches Work; here there is no local server
- * in front of `app`, so a lawyer's first request passes it itself. Named by hand until the step is switched on.
- */
-export const MEMBERS_STEP = ['members_from_names'] as const;
+// The one-time steps every test of Work starts behind (spec 2026-12-03 §4): the ones that are switched on
+// (`ENABLED_UPGRADES`). In the app the answer to the shell's exchange passes the gate (`src/work/upgrade/startup.ts`)
+// before any request reaches Work; here there is no local server in front of `app`, so a lawyer's first request
+// passes it itself.
 
 export { app, prisma, request, createTestUser, authHeader, type TestUser };
 
 /**
  * A signed-in lawyer and the verbs of `/api/work`, each answering supertest's response. The first request passes the
- * gate of the members step, as the page's first request does in the app; `gate: false` leaves the file as it is.
+ * gate of the switched-on steps, as the shell's exchange does in the app; `gate: false` leaves the file as it is.
  */
 export async function lawyer(name = 'avvocato', { gate = true }: { gate?: boolean } = {}) {
   const user = await createTestUser(name);
   const headers = authHeader(user);
   const at = (path: string) => `/api/work${path}`;
-  const opened = gate && onLocalFile ? (await import('../../src/work/upgrade/startup')).upgradeGate(user.id, MEMBERS_STEP, () => undefined) : null;
+  const opened = gate && onLocalFile ? (await import('../../src/work/upgrade/startup')).upgradeGate(user.id, undefined, () => undefined) : null;
   const through = async <T>(send: () => PromiseLike<T>): Promise<T> => {
     await opened?.pass();
     return send();

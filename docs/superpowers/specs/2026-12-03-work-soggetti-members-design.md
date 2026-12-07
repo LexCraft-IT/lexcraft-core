@@ -678,18 +678,19 @@ The owner, verbatim: «ok ai tre, aggiungi domiciliatario».
    default (§2.2). `other` takes a free label. The firm's own list comes later.
 3. **The old text columns:** kept one release without being written or read, then dropped (§1).
 
-## Open on 5 December
+## Decided on 7 December (G-680, G-681)
 
-Both are the owner's to settle before PR 3 switches the members step on. Neither changes the schema.
+The two points left open on 5 December, in the owner's words.
 
-1. **The words «Studio» and «Titolare»** (§3.1, §4). They are two constants of the step, and they stand in for the
-   local profile's username, which the first draft of this contract gave as the name and which names nobody.
-2. **«Exactly one name: that name is the self member» (G-666), when the one name is not the lawyer's.** A lawyer alone
-   who wrote only his trainee as a practice's collaborator, and never himself, has one name in the file: the trainee
-   becomes the owner with the account, nothing asks, and from then on every change the lawyer makes is logged as the
-   trainee's. In the desktop app nothing can tell the two cases apart, since the account's name names nobody.
-   - (a) As decided: the one name is the user. Nothing to click, wrong in that case.
-   - (b) The one name is the user, and the page asks once «Sei tu …?». A «no» gives the account to a member the
-     lawyer names, and the other keeps its practices. One click, never wrong for long. It needs the claim route to
-     tell a self member made up by the step from one guessed from a name.
-   - (c) Never guess: «Titolare» holds the account until the lawyer says which name is his, also when there is one.
+1. **The words** (§3.1, §4). «Sì, «Studio» e «Titolare»». The organisation made without a name to go by is «Studio»,
+   and a self member made without one is «Titolare»: both for the lawyer to rename.
+2. **«Exactly one name: that name is the self member» (G-666), when the one name is not the lawyer's.** «Quel nome sei
+   tu, senza chiedere (la regola della G-666 così com'è)». The rule stays as it is, and no page asks «Sei tu …?».
+   - What it means, known and accepted: a lawyer alone who wrote only another person's name, his trainee's as a
+     practice's collaborator, and never his own, finds that name holding the account.
+   - The way out is the lawyer's, by hand: he gives the self member his own name (`PATCH /members/:id`), adds the other
+     person as a member (`POST /members`) and gives that member the practices that were his.
+   - «Quale di questi nomi sei tu?», for a file with several names (§4), is untouched.
+
+With these the members step is switched on (`ENABLED_UPGRADES`), in the pull request that stops the routes from writing
+the names it reads.

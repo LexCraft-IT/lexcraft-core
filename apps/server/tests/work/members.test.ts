@@ -304,8 +304,7 @@ describe.skipIf(!onLocalFile)('«Quale di questi nomi sei tu?»: the claim', () 
     const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: api.user.id, kind: 'lavoro' } });
     const practice = await prisma.workPractice.create({ data: { registerId: register.id, dossierId: dossier.id, code: 'P-001', responsible: 'Elena Marchetti', collaborator: 'Paolo Conti' } });
     const { upgradeWork } = await import('../../src/work/upgrade/startup');
-    const { MEMBERS_STEP } = await import('./support');
-    await upgradeWork(api.user.id, MEMBERS_STEP, () => undefined);
+    await upgradeWork(api.user.id, undefined, () => undefined);
     const rows = await members(api);
     const id = (name: string) => rows.find((row) => row.name === name)!.id;
     return { api, practice, titolare: id('Titolare'), elena: id('Elena Marchetti'), paolo: id('Paolo Conti') };

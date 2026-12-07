@@ -159,6 +159,18 @@ async function flow() {
   // Work in three levels, in the bundle: the router is mounted, the classes travel inside it, the engine computes a term.
   const workStatus = await call(port, { path: '/api/work/status', headers: { cookie: window1.cookie } });
   check('Work answers in the app: /api/work/status', workStatus.status === 200 && workStatus.json?.register?.kind === 'main', `status ${workStatus.status}`);
+  // The one-time step of the members (spec 2026-12-03 §4) ran behind the gate, started by the answer to the shell's
+  // exchange: the firm and the user's own member are there before the first request reaches Work.
+  const stepLines = (text) => [...text.matchAll(/^\[lexcraft\] (work upgrade [^\r\n]*)\r?$/gm)].map((m) => m[1]);
+  const org = await call(port, { path: '/api/work/org', headers: { cookie: window1.cookie } });
+  const members = await call(port, { path: '/api/work/members', headers: { cookie: window1.cookie } });
+  const member = members.json?.members?.[0];
+  check(
+    'a new file has its firm «Studio» and the user as its one member, «Titolare»',
+    org.status === 200 && org.json?.name === 'Studio' && org.json?.selfUnclaimed === false
+      && members.status === 200 && members.json?.members?.length === 1 && member?.name === 'Titolare' && member?.role === 'owner' && member?.isSelf === true && org.json?.self === member?.id,
+    `org ${org.status} ${org.json?.name}, members ${members.status} ${members.json?.members?.length} ${member?.name}`,
+  );
   const workClasses = await call(port, { path: '/api/work/classes', headers: { cookie: window1.cookie } });
   check(
     'the classes of the Work fields are in the bundle',
@@ -201,6 +213,12 @@ async function flow() {
   // 17. The shell closes: the server stops by itself.
   const stopped = await stop(first);
   check('closing stdin stops the server within 3 s', stopped.code === 0 && stopped.ms < 3000, `exit ${stopped.code} after ${stopped.ms} ms`);
+  const said = stepLines(first.stderr());
+  check(
+    'the members step said what it did once, in numbers',
+    said.length === 1 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]),
+    JSON.stringify(said),
+  );
 
   // 18-19. A new launch finds everything; the old window's cookies open nothing.
   const launch2 = randomBytes(32).toString('base64url');
@@ -224,7 +242,13 @@ async function flow() {
     kept.status === 200 && marks.status === 200 && found.entry && found.note && found.highlight,
     `status ${kept.status}, highlights ${marks.status}, ${JSON.stringify(found)}`,
   );
+  const membersAgain = await call(again.port, { path: '/api/work/members', headers: { cookie: window2.cookie } });
   await stop(again);
+  check(
+    'a second launch runs no step: the same member, and not a line',
+    membersAgain.status === 200 && membersAgain.json?.members?.length === 1 && membersAgain.json.members[0].id === member?.id && stepLines(again.stderr()).length === 0,
+    `members ${membersAgain.status} ${membersAgain.json?.members?.length}, ${JSON.stringify(stepLines(again.stderr()))}`,
+  );
 }
 
 try {

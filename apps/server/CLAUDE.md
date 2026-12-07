@@ -141,9 +141,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
   throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:
   Prisma gives SQLite 999 bound values a statement and does not split the list of a nested relation's load, which fails
-  at a thousand practices (P2029). **No step is switched on yet**: `ENABLED_UPGRADES` of `upgrade/index.ts` is
-  empty (`tests/work/upgrades.test.ts`), and a step goes in it only in the pull request that stops the routes from
-  writing the text it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
+  at a thousand practices (P2029). **Which steps run** is `ENABLED_UPGRADES` of `upgrade/index.ts`
+  (`tests/work/upgrades.test.ts`): `members_from_names` is switched on (G-680, G-681), `subjects_from_names` is not,
+  since the client, the counterparty, its lawyer and the judge are still written as text. A step goes in the list only
+  in the pull request that stops the routes from writing the text it reads, or what is written after it runs is never
+  migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
   the shell's session exchange starts them (`src/local/server.ts`), in a transaction of their own with half an hour
@@ -247,7 +249,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (24 checks). The CI job «local» runs both after the tests.
+  app's shell would (27 checks). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
