@@ -27,9 +27,15 @@ export type UpgradeName = (typeof UPGRADES)[number];
 /**
  * The steps that are switched on: the ones `startup.ts` runs behind its gate. **A step goes in this list only in the
  * pull request that stops the routes from writing the text it reads** (spec §9): what is written after a step has run
- * is never migrated. None is, yet.
+ * is never migrated.
+ *
+ * - `members_from_names` is on: no route writes a responsible, a collaborator, a diary's author or a validator as text
+ *   any more, and the «persons» list is gone. Its words («Studio», «Titolare») and its one-name rule are the owner's
+ *   (G-680, G-681).
+ * - `subjects_from_names` is not: the client, the counterparty, its lawyer and the judge are still written as text,
+ *   until the subjects' and parties' routes.
  */
-export const ENABLED_UPGRADES: readonly UpgradeName[] = [];
+export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names'];
 export type { UpgradeContext, UpgradeCounts } from './common';
 /** A step that ran, with what it counted. */
 export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };

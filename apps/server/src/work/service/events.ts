@@ -8,6 +8,7 @@ import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayR
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
 import { moveOpenTasks, syncLinkedDueDates } from './linkedTasks';
 import { areasByType } from './lists';
+import { assertAssignable } from './people';
 import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
 
 /**
@@ -22,7 +23,8 @@ const fields = {
   time: v.time.nullable(),
   mode: v.closed(v.EVENT_MODES, 'Modalità non prevista.').nullable(),
   peremptory: z.boolean(),
-  responsible: v.shortText.nullable(),
+  // The member who answers for the event; without one, the practice's responsible does (spec 2026-12-03 §3.3).
+  responsibleMemberId: v.uuid.nullable(),
   noticeDays: z.number().int({ message: 'I giorni di preavviso sono un numero intero.' }).min(0, { message: 'I giorni di preavviso non possono essere negativi.' }).max(365, { message: 'Troppi giorni di preavviso.' }).nullable(),
   toVerify: z.boolean(),
   notes: v.longText.nullable(),
@@ -122,6 +124,7 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
 export function createEvent(userId: string, input: CreateEventInput) {
   return inWork(userId, async (tx, registerId) => {
     const proceeding = await liveProceeding(tx, registerId, input.proceeding);
+    await assertAssignable(tx, input.responsibleMemberId, null);
     return viewEvent(tx, await insertEvent(tx, registerId, proceeding, input), todayRome());
   });
 }
@@ -162,6 +165,7 @@ export function updateEvent(userId: string, code: string, input: z.infer<typeof 
     const row = await liveEvent(tx, registerId, code);
     assertVersion(row.version, input.version);
     const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
+    await assertAssignable(tx, patch.responsibleMemberId, row.responsibleMemberId);
     const finalDate = patch.date !== undefined ? patch.date : row.date;
     const finalRule = ruleInput !== undefined ? ruleInput : row.ruleCode;
     const originCode = originInput !== undefined ? originInput : (row.originEvent?.code ?? null);
@@ -282,7 +286,8 @@ export function markHeld(userId: string, code: string, input: z.infer<typeof hel
         date,
         ...(time === undefined ? {} : { time }),
         mode: mode === undefined ? (row.mode as CreateEventInput['mode']) : mode,
-        responsible: row.responsible,
+        // The next hearing is the same member's, whatever became of him since: a hearing does not lose who had it.
+        responsibleMemberId: row.responsibleMemberId,
         noticeDays: row.noticeDays,
       });
       next = await viewEvent(tx, created, today);
@@ -317,7 +322,7 @@ export function postponeHearing(userId: string, code: string, input: z.infer<typ
       date: input.date,
       ...(input.time === undefined ? {} : { time: input.time }),
       mode: row.mode as CreateEventInput['mode'],
-      responsible: row.responsible,
+      responsibleMemberId: row.responsibleMemberId,
       noticeDays: row.noticeDays,
       peremptory: row.peremptory,
       toVerify: row.toVerify,

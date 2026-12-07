@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+import { addMember, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref } from './support';
 
 noLostDates();
 
@@ -69,10 +69,11 @@ describe.skipIf(!onLocalFile)('a hearing held', () => {
     const { proceeding } = await made(api);
     const d = await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline' });
     expect((await api.post(`/events/${d.code}/held`, { version: 1, outcome: 'x' })).status).toBe(400);
-    const h = await handEvent(api, proceeding.code, '2027-03-11', { title: 'Udienza istruttoria', mode: 'remote', responsible: 'Verdi', noticeDays: 5 });
+    const verdi = await addMember(api, 'Verdi');
+    const h = await handEvent(api, proceeding.code, '2027-03-11', { title: 'Udienza istruttoria', mode: 'remote', responsibleMemberId: verdi, noticeDays: 5 });
     const res = await api.post(`/events/${h.code}/held`, { version: 1, outcome: 'Ammessa la prova', nextHearing: { date: '2027-05-20', time: '10:00' } });
     expect(res.status).toBe(200);
-    expect(res.body.nextHearing).toMatchObject({ code: 'E-0003', type: 'hearing', title: 'Udienza istruttoria', date: '2027-05-20', time: '10:00', mode: 'remote', responsible: 'Verdi', noticeDays: 5, status: 'to_do', origin: null });
+    expect(res.body.nextHearing).toMatchObject({ code: 'E-0003', type: 'hearing', title: 'Udienza istruttoria', date: '2027-05-20', time: '10:00', mode: 'remote', responsible: ref(verdi, 'Verdi'), noticeDays: 5, status: 'to_do', origin: null });
   });
 });
 
@@ -80,7 +81,8 @@ describe.skipIf(!onLocalFile)('a hearing postponed (spec §4.6)', () => {
   async function scene() {
     const api = await lawyer();
     const { proceeding } = await made(api);
-    const h = await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima udienza', mode: 'in_person', responsible: 'Verdi' });
+    const verdi = await addMember(api, 'Verdi');
+    const h = await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima udienza', mode: 'in_person', responsibleMemberId: verdi });
     // Follows the hearing when it moves: MEM-171TER-1 (true); does not: COST-CONV-70 (false, counted from the writ).
     const follows = await computedEvent(api, proceeding.code, h.code, 'MEM-171TER-1');
     const stays = await computedEvent(api, proceeding.code, h.code, 'COST-CONV-70');
@@ -93,7 +95,7 @@ describe.skipIf(!onLocalFile)('a hearing postponed (spec §4.6)', () => {
     const res = await api.post(`/events/${h.code}/postpone`, { version: 1, date: '2027-06-16', time: '09:00' });
     expect(res.status).toBe(200);
     expect(res.body.event).toMatchObject({ code: h.code, status: 'postponed', open: false, version: 2 });
-    expect(res.body.nextHearing).toMatchObject({ code: 'E-0004', type: 'hearing', date: '2027-06-16', time: '09:00', title: 'Prima udienza', mode: 'in_person', responsible: 'Verdi', status: 'to_do' });
+    expect(res.body.nextHearing).toMatchObject({ code: 'E-0004', type: 'hearing', date: '2027-06-16', time: '09:00', title: 'Prima udienza', mode: 'in_person', responsible: { name: 'Verdi' }, status: 'to_do' });
     expect(res.body.relinked).toEqual([follows.code]);
     expect(res.body.notRelinked).toEqual([stays.code]);
     const moved = (await api.get(`/events/${follows.code}`)).body;

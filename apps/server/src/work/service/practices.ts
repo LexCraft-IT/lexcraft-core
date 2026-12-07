@@ -6,6 +6,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { areasByType } from './lists';
+import { assertAssignable, loadPeople } from './people';
 import { assertOriginsRestorable, livePractice } from './read';
 import { serializePractice } from './serialize';
 
@@ -13,6 +14,10 @@ import { serializePractice } from './serialize';
  * Practices (spec §2.2): one per work dossier per register, with the firm's data. A practice hangs on a dossier of kind
  * `lavoro` of the same user, which it creates when it is not given one. The dossier keeps its sources, notes and
  * highlights; the practice adds what only the desktop app holds.
+ *
+ * Who answers for it is a member of the firm (spec 2026-12-03 §3.3): `responsibleMemberId`, `collaboratorMemberId`.
+ * The names once written there as text are no longer written nor read: the members step turned them into members.
+ * Its visibility is data (§3.5, G-667): stored, served and filterable, never enforced.
  */
 
 const fields = {
@@ -20,8 +25,10 @@ const fields = {
   counterparty: v.shortText.nullable(),
   counterpartyLawyer: v.shortText.nullable(),
   counterpartyLawyerPec: v.shortText.nullable(),
-  responsible: v.shortText.nullable(),
-  collaborator: v.shortText.nullable(),
+  responsibleMemberId: v.uuid.nullable(),
+  collaboratorMemberId: v.uuid.nullable(),
+  visibility: v.closed(v.VISIBILITIES, 'Visibilità non prevista.'),
+  groupId: v.uuid.nullable(),
   status: v.closed(v.PRACTICE_STATUSES, 'Stato non previsto.'),
   outcome: v.longText.nullable(),
   quoteStatus: v.closed(v.QUOTE_STATUSES, 'Stato del preventivo non previsto.').nullable(),
@@ -39,18 +46,41 @@ export const createPracticeSchema = z
 export const updatePracticeSchema = z.object({ ...fields, version: v.version }).partial().required({ version: true }).strict();
 export const practiceQuerySchema = z.object({
   status: v.closed(v.PRACTICE_STATUSES, 'Stato non previsto.').optional(),
-  person: v.name.optional(),
+  member: v.uuid.optional(),
+  scope: v.closed(v.SCOPES, 'Ambito non previsto.').default('firm'),
+  visibility: v.closed(v.VISIBILITIES, 'Visibilità non prevista.').optional(),
   area: v.closed(v.AREAS, 'Area non prevista.').optional(),
   text: v.name.optional(),
   trashed: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).default('false'),
 });
 
+/**
+ * The visibility a write leaves a practice with: `group` names a live group, anything else names none (the group is
+ * emptied when the visibility leaves `group`). The table's CHECK holds the same.
+ */
+async function visibilityOf(tx: WorkTx, current: { visibility: string; groupId: string | null }, patch: { visibility?: string; groupId?: string | null }) {
+  const visibility = patch.visibility ?? current.visibility;
+  if (visibility !== 'group') {
+    if (patch.groupId !== undefined && patch.groupId !== null) throw new AppError(400, 'Il gruppo si indica solo con la visibilità «Il mio gruppo».');
+    return { visibility, groupId: null };
+  }
+  const groupId = patch.groupId !== undefined ? patch.groupId : current.groupId;
+  if (groupId === null) throw new AppError(400, 'Con la visibilità «Il mio gruppo» va indicato il gruppo.');
+  if (groupId !== current.groupId && !(await tx.workGroup.findFirst({ where: { id: groupId, deletedAt: null }, select: { id: true } }))) {
+    throw new AppError(400, 'Il gruppo indicato non esiste.');
+  }
+  return { visibility, groupId };
+}
+
 export async function listPractices(userId: string, query: z.infer<typeof practiceQuerySchema>) {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
     const where: Prisma.WorkPracticeWhereInput = { registerId, deletedAt: query.trashed === 'true' ? { not: null } : null };
     const and: Prisma.WorkPracticeWhereInput[] = [];
     if (query.status) where.status = query.status;
-    if (query.person) and.push({ OR: [{ responsible: query.person }, { collaborator: query.person }] });
+    if (query.visibility) where.visibility = query.visibility;
+    if (query.member) and.push({ OR: [{ responsibleMemberId: query.member }, { collaboratorMemberId: query.member }] });
+    // «I miei»: the practices the session's member answers for, as responsible or collaborator.
+    if (query.scope === 'mine') and.push(selfMemberId === null ? { id: { in: [] } } : { OR: [{ responsibleMemberId: selfMemberId }, { collaboratorMemberId: selfMemberId }] });
     if (query.text) {
       and.push({ OR: [{ code: { contains: query.text } }, { client: { contains: query.text } }, { counterparty: { contains: query.text } }, { dossier: { name: { contains: query.text } } }] });
     }
@@ -59,12 +89,13 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
       and.push({ proceedings: { some: { deletedAt: null, type: { in: types } } } });
     }
     if (and.length) where.AND = and;
-    return (await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } })).map(serializePractice);
+    const people = await loadPeople(tx);
+    return (await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } })).map((row) => serializePractice(row, people));
   });
 }
 
 export function getPractice(userId: string, code: string) {
-  return inWork(userId, async (tx, registerId) => serializePractice(await livePractice(tx, registerId, code)));
+  return inWork(userId, async (tx, registerId) => serializePractice(await livePractice(tx, registerId, code), await loadPeople(tx)));
 }
 
 export function createPractice(userId: string, input: z.infer<typeof createPracticeSchema>) {
@@ -90,10 +121,13 @@ export function createPractice(userId: string, input: z.infer<typeof createPract
       // The dossier a practice creates is named as the lawyer says, or after the practice's code (never a client's name unasked).
       dossierIdOfPractice = (await tx.dossier.create({ data: { name: name ?? code, userId, kind: 'lavoro' }, select: { id: true } })).id;
     }
-    const data = { ...rest, registerId, dossierId: dossierIdOfPractice, code };
+    await assertAssignable(tx, rest.responsibleMemberId, null);
+    await assertAssignable(tx, rest.collaboratorMemberId, null);
+    const written = { ...rest, ...(await visibilityOf(tx, { visibility: 'firm', groupId: null }, rest)) };
+    const data = { ...written, registerId, dossierId: dossierIdOfPractice, code };
     const row = await tx.workPractice.create({ data });
-    await logChanges(tx, registerId, 'practice', code, null, { ...rest, dossierId: dossierIdOfPractice, code });
-    return serializePractice(row);
+    await logChanges(tx, registerId, 'practice', code, null, { ...written, dossierId: dossierIdOfPractice, code });
+    return serializePractice(row, await loadPeople(tx));
   });
 }
 
@@ -101,12 +135,15 @@ export function updatePractice(userId: string, code: string, input: z.infer<type
   return inWork(userId, async (tx, registerId) => {
     const row = await livePractice(tx, registerId, code);
     assertVersion(row.version, input.version);
-    const { version: _version, ...patch } = input;
+    const { version: _version, ...sent } = input;
+    await assertAssignable(tx, sent.responsibleMemberId, row.responsibleMemberId);
+    await assertAssignable(tx, sent.collaboratorMemberId, row.collaboratorMemberId);
+    const patch = sent.visibility === undefined && sent.groupId === undefined ? sent : { ...sent, ...(await visibilityOf(tx, row, sent)) };
     const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return serializePractice(row);
+    if (Object.keys(diff).length === 0) return serializePractice(row, await loadPeople(tx));
     assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'practice', code, row, diff);
-    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
+    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
   });
 }
 
@@ -145,8 +182,12 @@ export function restorePractice(userId: string, code: string, version: number) {
     // Events that come back are computed from origins that come back with them, or from live ones: else refused.
     const coming = await tx.workEvent.findMany({ where: { deletedAt: at, proceeding: { practiceId: row.id } }, select: { id: true, originEventId: true } });
     await assertOriginsRestorable(tx, coming, new Set(coming.map((event) => event.id)));
-    assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'practice', code, row, { deletedAt: null });
+    // Its group may have gone to the trash while it was away. It comes back to its own people, the narrowest
+    // visibility: never to a group that is no longer one, and never wider than it was.
+    const groupGone = row.groupId !== null && !(await tx.workGroup.findFirst({ where: { id: row.groupId, deletedAt: null }, select: { id: true } }));
+    const back = groupGone ? { deletedAt: null, visibility: 'own', groupId: null } : { deletedAt: null };
+    assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...back, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'practice', code, row, back);
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: row.id, deletedAt: at }, select: { id: true, code: true } });
     await tx.workProceeding.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (const proceeding of proceedings) {
@@ -160,7 +201,7 @@ export function restorePractice(userId: string, code: string, version: number) {
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceeding: { practiceId: row.id } }));
-    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
+    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
   });
 }
 

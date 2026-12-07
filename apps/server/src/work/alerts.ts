@@ -1,3 +1,4 @@
+import type { MemberRef } from './service/people';
 import { addDays } from './terms/calendar';
 import { daysLeft, effectiveDay, eventAlarm, isClosingState } from './alarms';
 import { endOfRomeDay, romeDay, romeInstant } from './clock';
@@ -145,7 +146,7 @@ export type RaisedAlert = {
   daysLeft: number | null;
   term: AlertTerm | null;
   /** The event as the first register that holds it reads it. */
-  event: { code: string; title: string; type: string; practice: string; proceeding: string; time: string | null; peremptory: boolean; responsible: string | null; marks: Array<{ code: string; text: string }> };
+  event: { code: string; title: string; type: string; practice: string; proceeding: string; time: string | null; peremptory: boolean; responsible: MemberRef | null; marks: Array<{ code: string; text: string }> };
   /** Every register the same event, with the same date and state, is alerting in. */
   sources: AlertSource[];
 };

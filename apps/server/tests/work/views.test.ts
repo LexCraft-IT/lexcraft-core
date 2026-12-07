@@ -1,12 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { computedEvent, handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
+import { addMember, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, ref, selfMember, type Lawyer } from './support';
 
 /** The views (spec §7.2), on the 1st of March 2027 (a Monday): 14 days is the 15th, 30 days the 31st. */
 const TODAY = '2027-03-01';
 const codes = (body: { events: Array<{ code: string }> }) => body.events.map((event) => event.code);
 
 async function scene(api: Lawyer) {
-  const { practice, proceeding } = await made(api, { responsible: 'Bianchi' });
+  const { practice, proceeding } = await made(api, { responsibleMemberId: await addMember(api, 'Bianchi') });
   const code = proceeding.code as string;
   const e = {
     hearing14: await handEvent(api, code, '2027-03-15', { title: 'Udienza a 14 giorni' }),
@@ -167,20 +167,141 @@ describe.skipIf(!onLocalFile)('month, acts, the card, by person, by area', () =>
     expect((await api.get('/views/practice/P-099')).status).toBe(404);
   });
 
-  it('groups the open events by person (the event\'s, or else the practice\'s) and by area', async () => {
+  it('groups the open events by member (the event\'s, or else the practice\'s) and by area', async () => {
     const api = await lawyer();
     await api.put('/lists/proceeding_types', { items: [{ value: 'Giudizio ordinario', extra: { area: 'judicial' } }] });
-    const { proceeding } = await made(api, { responsible: 'Bianchi' });
-    const mine = await handEvent(api, proceeding.code, '2027-03-05', { type: 'deadline', responsible: 'Verdi' });
+    const [bianchi, verdi, nobody] = [await addMember(api, 'Bianchi'), await addMember(api, 'Verdi'), await addMember(api, 'Nessuno')];
+    const { proceeding } = await made(api, { responsibleMemberId: bianchi });
+    const mine = await handEvent(api, proceeding.code, '2027-03-05', { type: 'deadline', responsibleMemberId: verdi });
     const inherits = await handEvent(api, proceeding.code, '2027-03-06', { type: 'deadline' });
-    const closed = await handEvent(api, proceeding.code, '2027-03-07', { type: 'deadline', responsible: 'Verdi' });
+    const closed = await handEvent(api, proceeding.code, '2027-03-07', { type: 'deadline', responsibleMemberId: verdi });
     await api.post(`/events/${closed.code}/done`, { version: 1, status: 'done', date: '2027-03-01' });
-    expect(codes((await api.get(`/views/person/Verdi?today=${TODAY}`)).body)).toEqual([mine.code]);
-    expect(codes((await api.get(`/views/person/Bianchi?today=${TODAY}`)).body)).toEqual([inherits.code]);
-    expect(codes((await api.get(`/views/person/Nessuno?today=${TODAY}`)).body)).toEqual([]);
-    expect((await api.get(`/views/person/Verdi?today=${TODAY}`)).body.person).toBe('Verdi');
+    expect(codes((await api.get(`/views/person/${verdi}?today=${TODAY}`)).body)).toEqual([mine.code]);
+    expect(codes((await api.get(`/views/person/${bianchi}?today=${TODAY}`)).body)).toEqual([inherits.code]);
+    expect(codes((await api.get(`/views/person/${nobody}?today=${TODAY}`)).body)).toEqual([]);
+    expect((await api.get(`/views/person/${verdi}?today=${TODAY}`)).body.member).toEqual(ref(verdi, 'Verdi'));
+    // An event says who answers for it: its own member, or else the practice's.
+    const byCode = new Map(((await api.get('/events')).body.events as Array<{ code: string; responsible: unknown; answeringMember: unknown }>).map((event) => [event.code, event]));
+    expect(byCode.get(mine.code)).toMatchObject({ responsible: ref(verdi, 'Verdi'), answeringMember: ref(verdi, 'Verdi') });
+    expect(byCode.get(inherits.code)).toMatchObject({ responsible: null, answeringMember: ref(bianchi, 'Bianchi') });
+    // A member who left still has his open events to hand over; a name, or an id that is nobody's, is no address.
+    const leaving = (await api.get('/members')).body.members.find((member: { id: string }) => member.id === verdi);
+    await api.patch(`/members/${verdi}`, { version: leaving.version, state: 'left' });
+    expect((await api.get(`/views/person/${verdi}?today=${TODAY}`)).body).toMatchObject({ member: ref(verdi, 'Verdi', 'left'), events: [{ code: mine.code }] });
+    expect((await api.get('/views/person/Verdi')).status).toBe(404);
+    expect((await api.get('/views/person/00000000-0000-4000-8000-000000000000')).status).toBe(404);
+    // A member in the trash is nobody.
+    const unused = (await api.get('/members')).body.members.find((member: { id: string }) => member.id === nobody);
+    expect((await api.del(`/members/${nobody}?version=${unused.version}`)).status).toBe(200);
+    expect((await api.get(`/views/person/${nobody}`)).status).toBe(404);
     expect(codes((await api.get(`/views/area/judicial?today=${TODAY}`)).body)).toEqual([mine.code, inherits.code]);
     expect(codes((await api.get(`/views/area/enforcement?today=${TODAY}`)).body)).toEqual([]);
     expect((await api.get('/views/area/nowhere')).status).toBe(400);
   });
 });
+
+/** «Tutto lo studio / I miei» (spec 2026-12-03-work-soggetti-members-design §3.5): a way of looking, not a permission. */
+describe.skipIf(!onLocalFile)('the scope of the views: the firm\'s, or the session\'s member\'s', () => {
+  async function firm() {
+    const api = await lawyer();
+    const self = await selfMember(api);
+    const other = await addMember(api, 'Paolo Conti');
+    // A practice I answer for; one I only collaborate on; another's, with one event that is mine; nobody's.
+    const asResponsible = await made(api, { responsibleMemberId: self });
+    const asCollaborator = await made(api, { responsibleMemberId: other, collaboratorMemberId: self });
+    const others = await made(api, { responsibleMemberId: other });
+    const nobodys = await made(api);
+    const e = {
+      responsible: await handEvent(api, asResponsible.proceeding.code, '2027-03-05', { type: 'deadline', title: 'Mia, da responsabile' }),
+      // In my practice, and given to another member: he answers for it, not I.
+      delegated: await handEvent(api, asResponsible.proceeding.code, '2027-03-06', { type: 'deadline', title: 'Mia pratica, evento di un altro', responsibleMemberId: other }),
+      collaborator: await handEvent(api, asCollaborator.proceeding.code, '2027-03-07', { type: 'deadline', title: 'Mia, da collaboratore' }),
+      own: await handEvent(api, others.proceeding.code, '2027-03-08', { type: 'deadline', title: 'Evento mio in pratica altrui', responsibleMemberId: self }),
+      theirs: await handEvent(api, others.proceeding.code, '2027-03-09', { type: 'deadline', title: 'Altrui' }),
+      unassigned: await handEvent(api, nobodys.proceeding.code, '2027-02-20', { type: 'deadline', title: 'Di nessuno, scaduta' }),
+    };
+    return { api, self, other, e, practices: { asResponsible, asCollaborator, others, nobodys } };
+  }
+
+  it('shows everything to the firm, by default, and to «mine» the events the member answers for: its own, or its practices\' that nobody else has', async () => {
+    const { api, self, e } = await firm();
+    const all = [e.unassigned.code, e.responsible.code, e.delegated.code, e.collaborator.code, e.own.code, e.theirs.code];
+    const mine = [e.responsible.code, e.own.code];
+    // One rule, the view by member's: «I miei» is that view of oneself.
+    expect(codes((await api.get(`/views/person/${self}?today=${TODAY}`)).body)).toEqual(mine);
+    for (const view of ['week', 'acts']) {
+      expect({ view, codes: codes((await api.get(`/views/${view}?today=${TODAY}`)).body) }).toEqual({ view, codes: all });
+      const firmWide = (await api.get(`/views/${view}?today=${TODAY}&scope=firm`)).body;
+      expect({ view, scope: firmWide.scope, codes: codes(firmWide) }).toEqual({ view, scope: 'firm', codes: all });
+      const own = (await api.get(`/views/${view}?today=${TODAY}&scope=mine`)).body;
+      expect({ view, scope: own.scope, codes: codes(own) }).toEqual({ view, scope: 'mine', codes: mine });
+    }
+    // The alarms: the overdue one is nobody's, so «mine» has none.
+    expect(codes((await api.get(`/views/alarms?today=${TODAY}`)).body)).toEqual([e.unassigned.code]);
+    expect(codes((await api.get(`/views/alarms?today=${TODAY}&scope=mine`)).body)).toEqual([]);
+    const month = (await api.get(`/views/month?today=${TODAY}&month=2027-03&scope=mine`)).body;
+    expect(month.scope).toBe('mine');
+    expect(month.days.flatMap((day: { events: Array<{ code: string }> }) => day.events.map((event) => event.code))).toEqual(mine);
+    expect((await api.get('/views/week?scope=theirs')).status).toBe(400);
+  });
+
+  it('lists the practices the member answers for, as responsible or collaborator, and filters by member and by visibility', async () => {
+    const { api, other, practices } = await firm();
+    const list = async (query: string) => ((await api.get(`/practices${query}`)).body.practices as Array<{ code: string }>).map((practice) => practice.code);
+    expect(await list('')).toHaveLength(4);
+    expect(await list('?scope=mine')).toEqual([practices.asResponsible.practice.code, practices.asCollaborator.practice.code]);
+    expect(await list(`?member=${other}`)).toEqual([practices.asCollaborator.practice.code, practices.others.practice.code]);
+    expect(await list(`?member=${other}&scope=mine`)).toEqual([practices.asCollaborator.practice.code]);
+    expect(await list('?visibility=own')).toEqual([]);
+    expect(await list('?visibility=firm')).toHaveLength(4);
+    for (const bad of ['?scope=theirs', '?member=Paolo', '?visibility=public']) expect({ bad, status: (await api.get(`/practices${bad}`)).status }).toEqual({ bad, status: 400 });
+  });
+
+  it('is a way of looking, not a permission: «mine» hides nothing that the firm\'s view does not show', async () => {
+    const { api, e, practices } = await firm();
+    // What is not «mine» is read, written and listed as before (G-667: data only, no enforced permission).
+    expect((await api.get(`/events/${e.theirs.code}`)).status).toBe(200);
+    expect((await api.patch(`/events/${e.theirs.code}`, { version: 1, notes: 'letta e scritta' })).status).toBe(200);
+    expect((await api.get(`/views/practice/${practices.others.practice.code}`)).status).toBe(200);
+  });
+});
+
+/**
+ * A register passes a thousand live events within a year or two of a firm's work, and the views read all of them. Past
+ * 999 values Prisma does not split an ordered query with a long `in` (`src/work/chunks.ts`): every view, the events'
+ * list, the alerts and the status answered 500.
+ */
+describe.skipIf(!onLocalFile)('a large register: more live events than one statement takes values', () => {
+  it('still answers the views, the events, the alerts and the status, with each event\'s open tasks in their order', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const row = await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } });
+    const N = 1100;
+    const { randomUUID } = await import('node:crypto');
+    const events = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: row.id, code: `E-${String(i + 1).padStart(4, '0')}`, type: i % 2 ? 'hearing' : 'deadline', title: 'Evento', date: `2027-03-${String((i % 28) + 1).padStart(2, '0')}` }));
+    for (let i = 0; i < events.length; i += 400) await prisma.workEvent.createMany({ data: events.slice(i, i + 400) });
+    // Three open tasks on the last event, out of order: planned late, planned early, not planned.
+    const last = events[N - 1];
+    const task = (title: string, plannedDate: string | null, position: number) => prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title, position, origin: 'lavoro', workEventId: last.id, plannedDate: plannedDate === null ? null : new Date(`${plannedDate}T00:00:00.000Z`) } });
+    await task('Dopo', '2027-03-20', 0);
+    await task('Prima', '2027-03-10', 1);
+    await task('Senza data', null, 2);
+
+    for (const route of [`/views/week?today=${TODAY}`, `/views/month?today=${TODAY}`, `/views/acts?today=${TODAY}`, `/views/alarms?today=2027-04-01`, '/events', '/alerts', '/alerts/missed', '/status', `/views/practice/${practice.code}?today=${TODAY}`]) {
+      const res = await api.get(route);
+      expect({ route, status: res.status }).toEqual({ route, status: 200 });
+    }
+    const all = (await api.get('/events')).body.events as Array<{ code: string; openTasks: Array<{ title: string }> }>;
+    expect(all).toHaveLength(N);
+    expect(all.find((event) => event.code === last.code)?.openTasks.map((entry) => entry.title)).toEqual(['Prima', 'Dopo', 'Senza data']);
+    expect(all.filter((event) => event.openTasks.length > 0)).toHaveLength(1);
+    // The practice goes to the trash and comes back with all of them.
+    const card = (await api.get(`/practices/${practice.code}`)).body;
+    const trashed = await api.del(`/practices/${practice.code}?version=${card.version}`);
+    expect(trashed.status).toBe(200);
+    expect((await api.post(`/practices/${practice.code}/restore`, { version: trashed.body.version })).status).toBe(200);
+    expect(await prisma.workEvent.count({ where: { deletedAt: null } })).toBe(N);
+  }, 120_000);
+});
+

@@ -2323,7 +2323,9 @@ model Task {
   // the date was set), so a month without it shortens that occurrence only.
   recurrenceDay   Int?               @map("recurrence_day") @db.SmallInt /// class: non-personal; mirror: yes
   durationMinutes Int?               @map("duration_minutes") /// class: non-personal; mirror: yes
-  assigneeId      String?            @map("assignee_id") /// class: non-personal; mirror: yes
+  // An account's id. In the desktop app it is the account of the member of the firm the task is given to, a person:
+  // it stays home, as every reference to a member does.
+  assigneeId      String?            @map("assignee_id") /// class: personal; mirror: never
   origin          TaskOrigin         @default(lavoro) /// class: non-personal; mirror: yes
 
   completedAt DateTime? @map("completed_at") /// class: personal; mirror: confirm
