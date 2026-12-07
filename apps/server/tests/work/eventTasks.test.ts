@@ -102,7 +102,7 @@ describe.skipIf(!onLocalFile)('what an event proposes', () => {
     const closed = await handEvent(api, proceeding.code, '2027-03-11');
     await putTemplates(api, [HEARING_TEMPLATE]);
     expect((await api.get(`/events/${open.code}/task-proposals`)).body.proposals).toHaveLength(1);
-    expect(await prisma.task.count({ where: { userId: api.user.id } })).toBe(0);
+    expect(await prisma.task.count({ where: { userId: api.user.id, isEventTask: false } })).toBe(0);
     await api.post(`/events/${closed.code}/held`, { version: 1, outcome: 'Rinvio' });
     expect((await api.get(`/events/${closed.code}/task-proposals`)).body.proposals).toEqual([]);
     const origin = await handEvent(api, proceeding.code, '2027-06-10');
@@ -111,7 +111,7 @@ describe.skipIf(!onLocalFile)('what an event proposes', () => {
     await prisma.workEvent.updateMany({ where: { code: noDate.code }, data: { computedDate: null } });
     const proposals = (await api.get(`/events/${noDate.code}/task-proposals`)).body;
     expect(proposals).toMatchObject({ effectiveDate: null, proposals: [{ plannedDate: null, dueDate: null }] });
-    expect(await prisma.task.count({ where: { userId: api.user.id } })).toBe(0);
+    expect(await prisma.task.count({ where: { userId: api.user.id, isEventTask: false } })).toBe(0);
     expect((await api.get('/events/E-9999/task-proposals')).status).toBe(404);
   });
 });
@@ -148,7 +148,7 @@ describe.skipIf(!onLocalFile)('creating the confirmed tasks', () => {
     expect(res.status).toBe(201);
     expect(res.body.tasks).toHaveLength(1);
     expect(res.body.tasks[0]).toMatchObject({ title: 'Telefonare al cliente', planned_date: '2027-03-08', due_date: '2027-03-10' });
-    expect(await prisma.task.count({ where: { userId: api.user.id } })).toBe(1);
+    expect(await prisma.task.count({ where: { userId: api.user.id, isEventTask: false } })).toBe(1);
     const none = await api.post(`/events/${event.code}/tasks`, { proposals: [{ template: a.id, plannedDate: null }] });
     expect(none.body.tasks[0]).toMatchObject({ planned_date: null, due_date: '2027-03-10' });
   });
@@ -168,7 +168,7 @@ describe.skipIf(!onLocalFile)('creating the confirmed tasks', () => {
     expect((await post(event.code, [])).status).toBe(400);
     expect((await post(event.code, [{ template: hearingTemplate.id, title: ' ' }])).status).toBe(400);
     expect((await post(event.code, [{ template: hearingTemplate.id, extra: 1 }])).status).toBe(400);
-    expect(await prisma.task.count({ where: { userId: api.user.id } })).toBe(0);
+    expect(await prisma.task.count({ where: { userId: api.user.id, isEventTask: false } })).toBe(0);
     await api.post(`/events/${event.code}/held`, { version: 1, outcome: 'Rinvio' });
     const closed = await post(event.code, [{ template: hearingTemplate.id }]);
     expect(closed.status).toBe(409);

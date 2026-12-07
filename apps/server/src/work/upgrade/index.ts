@@ -1,4 +1,5 @@
 import type { WorkTx } from '../service/common';
+import { eventTasksFromEvents } from './eventTasksFromEvents';
 import { membersFromNames } from './membersFromNames';
 import { subjectsFromNames } from './subjectsFromNames';
 import type { UpgradeContext, UpgradeCounts } from './common';
@@ -21,7 +22,7 @@ import type { UpgradeContext, UpgradeCounts } from './common';
  *   it; `startup.ts`, which opens the transaction, loads only in the desktop app.
  */
 
-export const UPGRADES = ['members_from_names', 'subjects_from_names'] as const;
+export const UPGRADES = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events'] as const;
 export type UpgradeName = (typeof UPGRADES)[number];
 
 /**
@@ -35,8 +36,10 @@ export type UpgradeName = (typeof UPGRADES)[number];
  * - `subjects_from_names` is on: no route writes a practice's client, counterparty or counterparty's lawyer, nor a
  *   proceeding's judge, as text any more. They are parties (`service/parties.ts`), of subjects of the address book
  *   (`service/subjects.ts`).
+ * - `event_tasks_from_events` is on: every door an event comes through gives it the task that is it (`events.ts`,
+ *   `impegni.ts`), so only the events made before need the step, once.
  */
-export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names', 'subjects_from_names'];
+export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events'];
 export type { UpgradeContext, UpgradeCounts } from './common';
 /** A step that ran, with what it counted. */
 export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };
@@ -47,6 +50,7 @@ type Step = (tx: WorkTx, context: UpgradeContext & { at: Date }) => Promise<Upgr
 const STEPS: Record<UpgradeName, Step> = {
   members_from_names: membersFromNames,
   subjects_from_names: subjectsFromNames,
+  event_tasks_from_events: eventTasksFromEvents,
 };
 
 /**

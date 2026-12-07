@@ -1217,6 +1217,7 @@ CREATE TABLE "tasks" (
     "updated_at" DATETIME NOT NULL,
     "work_event_id" TEXT,
     "work_assignee_member_id" TEXT,
+    "is_event_task" BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT "tasks_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tasks_dossier_id_fkey" FOREIGN KEY ("dossier_id") REFERENCES "dossiers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "tasks_dossier_item_id_fkey" FOREIGN KEY ("dossier_item_id") REFERENCES "dossier_items" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
