@@ -139,8 +139,11 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     expect(moved.status).toBe(200);
     // The event brings its proceeding with it.
     expect(moved.body).toMatchObject({ proceeding: { code: second.code }, event: { code: hearing.code }, minutes: 75, member: ref(colleague, 'Paolo Conti'), billable: false, billing: 'not_billable', date: '2027-03-11', version: 2 });
-    // A proceeding that is not the event's is refused; the event taken away leaves the proceeding.
+    // A proceeding that is not the event's is refused, with the event named or kept; the event taken away leaves the proceeding.
     expect((await api.patch(`/entries/${made1.id}`, { version: 2, proceeding: proceeding.code, event: hearing.code })).status).toBe(400);
+    expect((await api.patch(`/entries/${made1.id}`, { version: 2, proceeding: proceeding.code })).status).toBe(400);
+    expect((await api.patch(`/entries/${made1.id}`, { version: 2, proceeding: null })).status).toBe(400);
+    expect((await api.patch(`/entries/${made1.id}`, { version: 2, proceeding: second.code })).body.version).toBe(2);
     expect((await api.patch(`/entries/${made1.id}`, { version: 2, event: null })).body).toMatchObject({ proceeding: { code: second.code }, event: null, version: 3 });
     expect((await api.patch(`/entries/${made1.id}`, { version: 3, proceeding: null })).body).toMatchObject({ proceeding: null, event: null, version: 4 });
     // The same again keeps the version; an old one is a conflict; a kind and a practice are not fields to change.
@@ -263,6 +266,9 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     await prisma.workFeeDocument.update({ where: { id: issued.id }, data: { deletedAt: new Date() } });
     expect((await entries(api, '?billing=to_bill')).map((entry) => entry.description)).toEqual(['Fatturata']);
     expect((await api.patch(`/entries/${b.id}`, { version: 1, minutes: 45 })).status).toBe(200);
+    // Made not billable while its document is in the trash, it leaves it: the document would not come back with it.
+    expect((await api.patch(`/entries/${b.id}`, { version: 2, billable: false })).body.billing).toBe('not_billable');
+    expect((await prisma.workEntry.findUniqueOrThrow({ where: { id: b.id } })).feeDocumentId).toBeNull();
   });
 
   it('the hours: the minutes of each day of an interval, the empty days included, of the firm or mine', async () => {
@@ -285,6 +291,23 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     for (const bad of ['from=2027-03-14&to=2027-03-08', 'from=2027-03-01&to=2027-05-02', 'from=2027-03-01', 'from=ieri&to=oggi']) expect({ bad, status: (await api.get(`/views/hours?${bad}`)).status }).toEqual({ bad, status: 400 });
   });
 
+  it('a member an entry names is not trashed: it leaves the firm, and its time stays its own', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const colleague = await addMember(api, 'Paolo Conti');
+    await api.post('/entries', { kind: 'time', practice: practice.code, date: '2027-03-10', minutes: 60, description: 'Ricerca', memberId: colleague });
+    const refused = await api.del(`/members/${colleague}?version=1`);
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('member_in_use');
+    expect((await api.patch(`/members/${colleague}`, { version: 1, state: 'left' })).status).toBe(200);
+    expect((await entries(api))[0]).toMatchObject({ description: 'Ricerca' });
+    expect((await api.get('/entries')).body.entries[0].member).toEqual(ref(colleague, 'Paolo Conti', 'left'));
+    // An entry in the trash names it still.
+    const row = (await entries(api))[0];
+    expect((await api.del(`/entries/${row.id}?version=${row.version}`)).status).toBe(200);
+    expect((await api.del(`/members/${colleague}?version=2`)).status).toBe(409);
+  });
+
   it('another account\'s entries are not reachable, and the list is the session\'s register\'s', async () => {
     const api = await lawyer();
     const other = await lawyer('un-altro');
@@ -296,6 +319,8 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     expect((await entries(other)).map((entry) => entry.id)).toEqual([hers.id]);
     expect((await api.patch(`/entries/${hers.id}`, { version: 1, minutes: 5 })).status).toBe(404);
     expect((await api.del(`/entries/${hers.id}?version=1`)).status).toBe(404);
+    // Nor is one of hers a page of mine.
+    expect((await api.get(`/entries?cursor=${hers.id}`)).status).toBe(400);
     expect((await api.get('/views/hours?from=2027-03-10&to=2027-03-10')).body.totalMinutes).toBe(60);
   });
 });

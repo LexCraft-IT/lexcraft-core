@@ -223,7 +223,8 @@ export function listEntries(userId: string, query: z.infer<typeof entryQuerySche
     if (query.from || query.to) where.date = { ...(query.from ? { gte: query.from } : {}), ...(query.to ? { lte: query.to } : {}) };
     if (query.billing) and.push(billingWhere(query.billing));
     if (query.cursor) {
-      const last = await tx.workEntry.findUnique({ where: { id: query.cursor }, select: { id: true, date: true, createdAt: true } });
+      // An entry of the session's register: another account's names no page here.
+      const last = await tx.workEntry.findFirst({ where: { id: query.cursor, registerId }, select: { id: true, date: true, createdAt: true } });
       if (!last) throw new AppError(400, "Pagina non trovata: ricaricare l'elenco.");
       and.push({ OR: [{ date: { lt: last.date } }, { date: last.date, createdAt: { lt: last.createdAt } }, { date: last.date, createdAt: last.createdAt, id: { lt: last.id } }] });
     }
@@ -257,9 +258,14 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
   return inWork(userId, async (tx, registerId) => {
     const row = await liveEntry(tx, registerId, id);
     assertVersion(row.version, input.version);
-    const draft = await assertNotBilled(tx, row);
+    await assertNotBilled(tx, row);
     const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } });
     const place = await placeOf(tx, row.practiceId, input.proceeding, input.event);
+    // A proceeding given by itself, while the entry keeps its event: it is the event's, or the two would disagree.
+    if (input.proceeding !== undefined && input.event === undefined && row.eventId !== null) {
+      const event = await tx.workEvent.findUniqueOrThrow({ where: { id: row.eventId }, select: { proceedingId: true } });
+      if (place.proceedingId !== event.proceedingId) throw new AppError(400, "Il procedimento indicato non è quello dell'evento: togliere anche l'evento.");
+    }
     await assertAssignable(tx, input.memberId, row.memberId);
     const patch = {
       date: input.date,
@@ -275,8 +281,9 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
     const diff = changedFields(row, patch);
     if (Object.keys(diff).length === 0) return answer(tx, row);
     assertShape(row.kind, { minutes: row.minutes, amountCents: row.amountCents, rateCents: row.rateCents, memberId: row.memberId, ...(diff as Partial<Pick<WorkEntry, 'minutes' | 'amountCents' | 'rateCents' | 'memberId'>>) });
-    // Only what is to be charged is on a document: no longer billable, it leaves the draft it was on.
-    const left = diff.billable === false && draft ? { feeDocumentId: null } : {};
+    // Only what is to be charged is on a document: no longer billable, it leaves the one it was on, a draft or one in
+    // the trash (which would come back with it).
+    const left = diff.billable === false && row.feeDocumentId !== null ? { feeDocumentId: null } : {};
     assertUpdated((await tx.workEntry.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, ...left, version: { increment: 1 } } })).count);
     // The log says the proceeding and the event by their codes, as it does when the entry is made.
     const { proceedingId: _proceedingId, eventId: _eventId, ...logged } = diff;

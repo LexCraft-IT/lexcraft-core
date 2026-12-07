@@ -315,6 +315,20 @@ describe.skipIf(!onLocalFile)('«Quale di questi nomi sei tu?»: the claim', () 
     expect(await org(api)).toMatchObject({ name: 'Studio', self: titolare, selfUnclaimed: true });
   });
 
+  it('moves the time written under the made-up member to the one that is claimed, each entry logged in its register', async () => {
+    const { api, titolare, elena } = await unclaimed();
+    // Before the lawyer says who he is, what he writes is the made-up member's.
+    const before = (await api.post('/entries', { kind: 'time', practice: 'P-001', date: '2027-03-10', minutes: 60, description: 'Colloquio' })).body;
+    expect(before.member).toMatchObject({ id: titolare });
+    expect((await api.post(`/members/${elena}/claim`, { version: 1 })).status).toBe(200);
+    const after = (await api.get('/entries?scope=mine')).body.entries;
+    expect(after).toHaveLength(1);
+    expect(after[0]).toMatchObject({ id: before.id, member: { id: elena, name: 'Elena Marchetti' }, version: 2 });
+    expect((await api.get('/views/hours?from=2027-03-10&to=2027-03-10&scope=mine')).body.totalMinutes).toBe(60);
+    expect(await prisma.workEntry.count({ where: { memberId: titolare } })).toBe(0);
+    expect(await prisma.workChange.findFirstOrThrow({ where: { entity: 'entry', field: 'memberId', after: elena }, select: { code: true, before: true } })).toEqual({ code: 'P-001', before: titolare });
+  });
+
   it('gives the member the account and makes it the owner; the made-up member goes to the trash', async () => {
     const { api, titolare, elena } = await unclaimed();
     const [group] = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [titolare] }] })).body.groups as Array<{ id: string }>;

@@ -156,7 +156,7 @@ export function updateMember(userId: string, id: string, input: z.infer<typeof u
   });
 }
 
-/** Whether a row names the member: a practice, an event, a task, a diary entry, a rule or a change, in the trash or not. */
+/** Whether a row names the member: a practice, an event, a task, a diary entry, a rule, a change or a time entry, in the trash or not. */
 async function memberIsNamed(tx: WorkTx, id: string): Promise<boolean> {
   const counts = await Promise.all([
     tx.workPractice.count({ where: { OR: [{ responsibleMemberId: id }, { collaboratorMemberId: id }] } }),
@@ -165,6 +165,7 @@ async function memberIsNamed(tx: WorkTx, id: string): Promise<boolean> {
     tx.workDiaryEntry.count({ where: { authorMemberId: id } }),
     tx.workRule.count({ where: { validatedByMemberId: id } }),
     tx.workChange.count({ where: { authorMemberId: id } }),
+    tx.workEntry.count({ where: { memberId: id } }),
   ]);
   return counts.some((count) => count > 0);
 }
@@ -222,6 +223,13 @@ async function moveReferences(tx: WorkTx, mainRegisterId: string, from: string, 
     await logChanges(tx, mainRegisterId, 'rule', rule.code, rule, { validatedByMemberId: to });
   }
   await tx.task.updateMany({ where: { workAssigneeMemberId: from }, data: { workAssigneeMemberId: to } });
+  // The time and the expenses written under the made-up member are this person's: each in its own register's log.
+  const worked = await tx.workEntry.findMany({ where: { memberId: from }, select: { id: true, registerId: true, practiceId: true, memberId: true } });
+  if (worked.length > 0) {
+    const codes = new Map((await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
+    await tx.workEntry.updateMany({ where: { memberId: from }, data: { memberId: to, version: { increment: 1 } } });
+    for (const entry of worked) await logChanges(tx, entry.registerId, 'entry', codes.get(entry.practiceId) ?? '', entry, { memberId: to });
+  }
 }
 
 /**
