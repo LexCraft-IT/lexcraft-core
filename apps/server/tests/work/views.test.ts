@@ -283,10 +283,15 @@ describe.skipIf(!onLocalFile)('a large register: more live events than one state
     for (let i = 0; i < events.length; i += 400) await prisma.workEvent.createMany({ data: events.slice(i, i + 400) });
     // Three open tasks on the last event, out of order: planned late, planned early, not planned.
     const last = events[N - 1];
-    const task = (title: string, plannedDate: string | null, position: number) => prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title, position, origin: 'lavoro', workEventId: last.id, plannedDate: plannedDate === null ? null : new Date(`${plannedDate}T00:00:00.000Z`) } });
+    const task = (title: string, plannedDate: string | null, position: number, id?: string) => prisma.task.create({ data: { ...(id ? { id } : {}), userId: api.user.id, dossierId: practice.dossierId, title, position, origin: 'lavoro', workEventId: last.id, plannedDate: plannedDate === null ? null : new Date(`${plannedDate}T00:00:00.000Z`) } });
     await task('Dopo', '2027-03-20', 0);
     await task('Prima', '2027-03-10', 1);
     await task('Senza data', null, 2);
+    // The same day: by place. The same day and place: by id, whatever the order they were written in.
+    await task('Stesso giorno, posto 4', '2027-03-15', 4);
+    await task('Stesso giorno, posto 3', '2027-03-15', 3);
+    await task('Stesso posto, id b', '2027-03-15', 7, '00000000-0000-4000-8000-00000000000b');
+    await task('Stesso posto, id a', '2027-03-15', 7, '00000000-0000-4000-8000-00000000000a');
 
     for (const route of [`/views/week?today=${TODAY}`, `/views/month?today=${TODAY}`, `/views/acts?today=${TODAY}`, `/views/alarms?today=2027-04-01`, '/events', '/alerts', '/alerts/missed', '/status', `/views/practice/${practice.code}?today=${TODAY}`]) {
       const res = await api.get(route);
@@ -294,7 +299,9 @@ describe.skipIf(!onLocalFile)('a large register: more live events than one state
     }
     const all = (await api.get('/events')).body.events as Array<{ code: string; openTasks: Array<{ title: string }> }>;
     expect(all).toHaveLength(N);
-    expect(all.find((event) => event.code === last.code)?.openTasks.map((entry) => entry.title)).toEqual(['Prima', 'Dopo', 'Senza data']);
+    expect(all.find((event) => event.code === last.code)?.openTasks.map((entry) => entry.title)).toEqual([
+      'Prima', 'Stesso giorno, posto 3', 'Stesso giorno, posto 4', 'Stesso posto, id a', 'Stesso posto, id b', 'Dopo', 'Senza data',
+    ]);
     expect(all.filter((event) => event.openTasks.length > 0)).toHaveLength(1);
     // The practice goes to the trash and comes back with all of them.
     const card = (await api.get(`/practices/${practice.code}`)).body;
@@ -303,5 +310,93 @@ describe.skipIf(!onLocalFile)('a large register: more live events than one state
     expect((await api.post(`/practices/${practice.code}/restore`, { version: trashed.body.version })).status).toBe(200);
     expect(await prisma.workEvent.count({ where: { deletedAt: null } })).toBe(N);
   }, 120_000);
+
+  /** Rows written straight into the tables, 400 at a time: a thousand requests would take minutes. */
+  const many = async <T,>(rows: T[], write: (part: T[]) => Promise<unknown>) => {
+    for (let i = 0; i < rows.length; i += 400) await write(rows.slice(i, i + 400));
+  };
+  const pad = (n: number, width: number) => String(n).padStart(width, '0');
+
+  // An event is read with its proceeding, its practice and its origin: three loads by id, each of them past the 999
+  // values a statement takes once a firm has that many proceedings. Prisma splits them today; this holds it to that.
+  it('more proceedings than one statement takes values: each event still comes with its proceeding, its practice and its origin', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const N = 1100;
+    const { randomUUID } = await import('node:crypto');
+    const dossiers = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), name: `Pratica ${i + 1}`, userId: api.user.id, kind: 'lavoro' }));
+    const practices = dossiers.map((dossier, i) => ({ id: randomUUID(), registerId: register.id, dossierId: dossier.id, code: `P-${pad(i + 1, 4)}` }));
+    const proceedings = practices.map((practice) => ({ id: randomUUID(), registerId: register.id, practiceId: practice.id, code: `${practice.code}-A` }));
+    const hearings = proceedings.map((proceeding, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: proceeding.id, code: `E-${pad(i + 1, 5)}`, type: 'hearing', title: 'Udienza', date: `2027-03-${pad((i % 28) + 1, 2)}` }));
+    const terms = proceedings.map((proceeding, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: proceeding.id, code: `E-${pad(N + i + 1, 5)}`, type: 'deadline', title: 'Termine', computedDate: `2027-02-${pad((i % 28) + 1, 2)}`, originEventId: hearings[i].id, ruleCode: 'COST-CONV-70' }));
+    await many(dossiers, (data) => prisma.dossier.createMany({ data }));
+    await many(practices, (data) => prisma.workPractice.createMany({ data }));
+    await many(proceedings, (data) => prisma.workProceeding.createMany({ data }));
+    await many(hearings, (data) => prisma.workEvent.createMany({ data }));
+    await many(terms, (data) => prisma.workEvent.createMany({ data }));
+
+    const self = await selfMember(api);
+    const routes = [
+      `/views/week?today=${TODAY}`, `/views/month?today=${TODAY}`, `/views/acts?today=${TODAY}`, '/views/alarms?today=2027-04-01', `/views/person/${self}?today=${TODAY}`,
+      `/views/area/judicial?today=${TODAY}`, `/views/practice/P-1100?today=${TODAY}`, '/events', '/alerts', '/alerts/missed', '/status', '/practices', '/practices?scope=mine', '/proceedings',
+      '/tasks/assignees', '/rules',
+    ];
+    for (const route of routes) {
+      const res = await api.get(route);
+      expect({ route, status: res.status }).toEqual({ route, status: 200 });
+    }
+    const events = (await api.get('/events')).body.events as Array<{ code: string; proceeding: string; practice: string; origin: string | null }>;
+    expect(events).toHaveLength(2 * N);
+    const byCode = new Map(events.map((event) => [event.code, event]));
+    // The last practice written, and one past the 999th: each term names its own proceeding, practice and origin.
+    for (const i of [0, 998, 999, 1000, N - 1]) {
+      expect(byCode.get(terms[i].code)).toMatchObject({ proceeding: proceedings[i].code, practice: practices[i].code, origin: hearings[i].code });
+    }
+    const listed = (await api.get('/proceedings')).body.proceedings as Array<{ code: string; practice: string }>;
+    expect(listed).toHaveLength(N);
+    expect(listed[N - 1]).toMatchObject({ code: 'P-1100-A', practice: 'P-1100' });
+    // Validating the rule those 1,100 terms are computed with reads each one's practice.
+    const rule = (await api.get('/rules/COST-CONV-70')).body;
+    const validated = await api.post('/rules/COST-CONV-70/validate', { version: rule.version });
+    expect(validated.status).toBe(200);
+    // One diary line in each of the 1,100 practices.
+    expect(validated.body).toMatchObject({ rule: { code: 'COST-CONV-70', validated: true }, practices: N });
+  }, 180_000);
+
+  // The two counts read in parts (`src/work/chunks.ts`): what is computed from a proceeding's events elsewhere, and
+  // the origins that are still in the trash when events come back. Each fails on a count that takes every id at once.
+  it('a proceeding with more events than one statement takes values: its trash and its restore still count', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const other = (await api.post('/proceedings', { practice: practice.code })).body as { code: string };
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const [a, b] = await Promise.all([proceeding.code as string, other.code].map((code) => prisma.workProceeding.findFirstOrThrow({ where: { code } })));
+    const N = 1100;
+    const { randomUUID } = await import('node:crypto');
+    const hearings = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: a.id, code: `E-${pad(i + 1, 5)}`, type: 'hearing', title: 'Udienza', date: `2027-03-${pad((i % 28) + 1, 2)}` }));
+    const terms = hearings.map((hearing, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: b.id, code: `E-${pad(N + i + 1, 5)}`, type: 'deadline', title: 'Termine', computedDate: `2027-02-${pad((i % 28) + 1, 2)}`, originEventId: hearing.id, ruleCode: 'COST-CONV-70' }));
+    await many(hearings, (data) => prisma.workEvent.createMany({ data }));
+    await many(terms, (data) => prisma.workEvent.createMany({ data }));
+    const card = async (code: string) => (await api.get(`/proceedings/${code}`)).body as { version: number };
+
+    // The first proceeding holds the hearings the second one's terms are computed from: it does not go.
+    const refused = await api.del(`/proceedings/${a.code}?version=${(await card(a.code)).version}`);
+    expect(refused.status).toBe(409);
+    // The second one goes, and comes back: every origin of its terms is live.
+    const trashed = await api.del(`/proceedings/${b.code}?version=${(await card(b.code)).version}`);
+    expect(trashed.status).toBe(200);
+    expect(await prisma.workEvent.count({ where: { proceedingId: b.id, deletedAt: null } })).toBe(0);
+    expect((await api.post(`/proceedings/${b.code}/restore`, { version: trashed.body.version })).status).toBe(200);
+    expect(await prisma.workEvent.count({ where: { proceedingId: b.id, deletedAt: null } })).toBe(N);
+    // With one origin in the trash, the last one written, it no longer comes back: the count reaches every part.
+    const again = await api.del(`/proceedings/${b.code}?version=${(await card(b.code)).version}`);
+    expect(again.status).toBe(200);
+    const lastHearing = (await api.get(`/events/${hearings[N - 1].code}`)).body as { version: number };
+    expect((await api.del(`/events/${hearings[N - 1].code}?version=${lastHearing.version}`)).status).toBe(200);
+    const blocked = await api.post(`/proceedings/${b.code}/restore`, { version: again.body.version });
+    expect(blocked.status).toBe(409);
+    expect(await prisma.workEvent.count({ where: { proceedingId: b.id, deletedAt: null } })).toBe(0);
+  }, 180_000);
 });
 
