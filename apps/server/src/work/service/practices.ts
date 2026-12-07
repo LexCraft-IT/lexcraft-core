@@ -7,6 +7,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { searchNameOf } from '../names';
+import { ensureOwnTasks } from '../ownTasks';
 import { syncEventTasksOf } from './linkedTasks';
 import { areasByType } from './lists';
 import { NO_PARTY_NAMES, partyNames, restorePartiesWith, trashPartiesWith } from './parties';
@@ -264,6 +265,7 @@ export function restorePractice(userId: string, code: string, version: number) {
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
     await restorePartiesWith(tx, registerId, { practiceId: row.id }, code, at);
     await syncEventTasksOf(tx, coming.map((event) => event.id), null);
+    await ensureOwnTasks(tx, coming.map((event) => event.id));
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceeding: { practiceId: row.id } }));
     return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));

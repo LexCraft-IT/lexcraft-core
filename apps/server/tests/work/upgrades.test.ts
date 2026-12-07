@@ -289,6 +289,8 @@ describe('which steps are switched on', () => {
     await eventRow(at, proceeding.id, 'E-0002', { type: 'deadline', title: 'Memoria', date: '2027-02-20', peremptory: true });
     await eventRow(at, proceeding.id, 'E-0003', { type: 'deadline', title: 'Note', date: '2027-02-25', status: 'done', doneDate: '2027-02-24' });
     await eventRow(at, proceeding.id, 'E-0004', { type: 'check', title: 'Verifica', date: '2027-04-01', deletedAt: new Date('2026-12-01T10:00:00.000Z') });
+    // A postponed hearing gets none, as in the app: its task goes on with the hearing that took its place.
+    await eventRow(at, proceeding.id, 'E-0005', { title: 'Udienza rinviata', date: '2027-01-15', status: 'postponed' });
     // A task the hearing had generated from a template: it is not the hearing's own, and stays what it was.
     await prisma.task.create({ data: { userId: at.userId, dossierId: practice.dossierId, title: 'Preparare il fascicolo', position: 0, origin: 'lavoro', workEventId: hearing.id } });
     const { upgradeGate } = await import('../../src/work/upgrade/startup');

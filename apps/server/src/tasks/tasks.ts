@@ -196,6 +196,8 @@ export async function createTask(userId: string, input: TaskInput & { title: str
 /** `createTask` inside a transaction the caller opened: the impegno gives a new task its member in the same one (`work/service/impegni.ts`). */
 export async function createTaskIn(tx: Prisma.TransactionClient, userId: string, input: TaskInput & { title: string }): Promise<Task> {
   {
+    // In the desktop app the task that is a Work event has no tasks under it (a no-op online).
+    if (input.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
     const parent = input.parentId ? await lockedParent(tx, userId, input.parentId) : null;
     if (parent && input.dossierId !== undefined && input.dossierId !== parent.dossierId) {
       throw new AppError(400, 'Un sottocompito sta nella pratica del compito principale.');
@@ -272,6 +274,19 @@ export async function updateTaskIn(tx: Prisma.TransactionClient, userId: string,
         ...(input.recurrence ? { recurrence: input.recurrence } : {}),
       });
     }
+
+    // In the desktop app the task that is a Work event keeps what is its event's: its title, its place and the day it
+    // is planned for; and it is nobody's parent (a no-op online).
+    const eventOwned =
+      (input.title !== undefined && input.title !== existing.title) ||
+      (input.parentId !== undefined && input.parentId !== existing.parentId) ||
+      (input.dossierId !== undefined && input.dossierId !== existing.dossierId) ||
+      (input.dossierItemId !== undefined && input.dossierItemId !== existing.dossierItemId) ||
+      (input.plannedDate !== undefined && input.plannedDate !== dayOrNull(existing.plannedDate)) ||
+      (input.plannedTime !== undefined && input.plannedTime !== timeOrNull(existing.plannedTime)) ||
+      (input.origin !== undefined && input.origin !== existing.origin);
+    if (eventOwned) await runLinkedTaskGuard(tx, userId, id, { state: 'edit' });
+    if (input.parentId && input.parentId !== existing.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
 
     let parentId = existing.parentId;
     let dossierId = existing.dossierId;

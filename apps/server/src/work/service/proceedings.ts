@@ -6,6 +6,7 @@ import { nextProceedingCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
+import { ensureOwnTasks } from '../ownTasks';
 import { syncEventTasksOf } from './linkedTasks';
 import { areasByType } from './lists';
 import { restorePartiesWith, trashPartiesWith } from './parties';
@@ -131,6 +132,7 @@ export function restoreProceeding(userId: string, code: string, version: number)
     for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: at }, { deletedAt: null });
     await restorePartiesWith(tx, registerId, { proceedingId: row.id }, row.practice.code, at);
     await syncEventTasksOf(tx, coming.map((event) => event.id), null);
+    await ensureOwnTasks(tx, coming.map((event) => event.id));
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
     return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
   });

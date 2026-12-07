@@ -205,17 +205,20 @@ export async function updateImpegno(userId: string, id: string, input: z.infer<t
     if (rule && !found.plannedDate) throw new AppError(400, 'Una verifica che si ripete ha bisogno di una data.');
 
     // The event: its own fields and the ones the impegno names for it (title, who answers), one write at the version read.
-    const patch: Record<string, unknown> = { ...(own.title === undefined ? {} : { title: own.title }), ...(who === undefined ? {} : { responsibleMemberId: who }), ...eventInput };
+    // (What the impegno itself names wins over the same field under `event`: one title, the event's, which its task follows.)
+    const patch: Record<string, unknown> = { ...eventInput, ...(own.title === undefined ? {} : { title: own.title }), ...(who === undefined ? {} : { responsibleMemberId: who }) };
     let view = null;
     if (Object.keys(patch).some((key) => key !== 'version')) {
       view = await updateEventIn(tx, userId, registerId, event.code, updateEventSchema.parse({ version: event.version, ...patch }));
     }
     // The task: what it keeps of its own. The date and the dossier are never written here (the event's `syncLinkedDueDates`).
     const data: Record<string, unknown> = {};
-    for (const key of ['title', 'description', 'priority', 'labels', 'recurrenceFrom'] as const) if (own[key] !== undefined) data[key] = own[key];
+    for (const key of ['description', 'priority', 'labels', 'recurrenceFrom'] as const) if (own[key] !== undefined) data[key] = own[key];
     if (rule !== undefined) {
+      // The day the repetition keeps is the event's as it is now: the edit above may have moved it.
+      const planned = (await tx.task.findUniqueOrThrow({ where: { id }, select: { plannedDate: true } })).plannedDate;
       data.recurrence = rule;
-      data.recurrenceDay = rule && found.plannedDate ? dayOfMonth(dateToDay(found.plannedDate)) : null;
+      data.recurrenceDay = rule && planned ? dayOfMonth(dateToDay(planned)) : null;
     }
     const task = Object.keys(data).length > 0 ? await tx.task.update({ where: { id }, data: data as never }) : await tx.task.findUniqueOrThrow({ where: { id } });
     return answer(tx, task as never, view ?? (await viewEvent(tx, await reloadEvent(tx, event.id), todayRome())));

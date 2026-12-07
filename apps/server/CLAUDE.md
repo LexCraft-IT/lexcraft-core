@@ -189,15 +189,20 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   generated from the firm's templates. Every event has its own task, made in the transaction that makes the event
   whichever door it comes through (`POST /events` too), and for the events made before by the one-time step
   `event_tasks_from_events` (`upgrade/eventTasksFromEvents.ts`: read plainly, each task for the account whose register
-  holds the event). The task follows its event in the event's transaction (`linkedTasks.ts`: `syncEventTask`,
-  `syncEventTasksOf`): its date, closed and reopened with it, in the trash and back with it, with its practice and its
-  proceeding too. The planner's own routes do not close, reopen, trash or restore it (409, through
-  `tasks/linkedTaskGuard.ts`'s `state`): the event does. **Who answers** is a member: a write takes
+  holds the event). The task follows its event in the event's transaction (`linkedTasks.ts`: `syncLinkedDueDates`,
+  `syncEventTask`, `syncEventTasksOf`): its due and planned day and the day its repetition keeps, its title, closed
+  and reopened with it, in the trash and back with it, with its practice and its proceeding too. An event that comes
+  back without its task gets one again (`src/work/ownTasks.ts`, `ensureOwnTasks`: the planner empties its trash after
+  thirty days, an event stays restorable; a postponed hearing hands its task on and has none). The planner's own
+  routes leave to the event what is the event's (409, through `tasks/linkedTaskGuard.ts`'s `state`): no close, reopen,
+  trash or restore, no move, rename or new planned day, and it is nobody's parent; `POST /tasks/:taskId/assignee`
+  refuses it too. **Who answers** is a member: a write takes
   `responsibleMemberId`, an answer carries `responsible` as a `MemberRef`; for an event impegno it is the event's own
   responsible, for a plain task `Task.workAssigneeMemberId` (with `assigneeId` when the member has an account). No
   name is text. **Each write is one `inWork`** for a hearing, a term or a check (`updateEventIn`, `markDoneIn`,
   `markHeldIn`, `trashEventIn`); a plain task's completion and trash are the planner's own transaction. The starting
-  priorities are one table (`src/work/priorities.ts`). Only a check repeats (`repeatCheck`). An event's answer carries
+  priorities are one table (`src/work/priorities.ts`). Only a check repeats, and it goes on however it is closed
+  (`repeatCheck`, called by `writeEvent`). An event's answer carries
   `impegno` (its own task's id, priority, labels, repetition), and `openTasks` lists only what it generated.
 - The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
   `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The

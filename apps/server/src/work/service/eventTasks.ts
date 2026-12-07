@@ -212,8 +212,10 @@ export const assigneeSchema = z.object({ memberId: v.uuid.nullable() }).strict()
  */
 export function setTaskAssignee(userId: string, taskId: string, input: z.infer<typeof assigneeSchema>) {
   return inWork(userId, async (tx) => {
-    const task = await tx.task.findFirst({ where: { id: taskId, userId, deletedAt: null }, select: { id: true, workAssigneeMemberId: true } });
+    const task = await tx.task.findFirst({ where: { id: taskId, userId, deletedAt: null }, select: { id: true, workAssigneeMemberId: true, isEventTask: true } });
     if (!task) throw new AppError(404, 'Compito non trovato.');
+    // Who answers for a hearing, a term or a check is the event's responsible, one place: its own task names nobody.
+    if (task.isEventTask) throw new AppError(409, 'Chi risponde di un’udienza, di un termine o di una verifica si indica nell’evento.');
     await assertAssignable(tx, input.memberId, task.workAssigneeMemberId);
     const member = input.memberId === null ? null : await tx.workMember.findUnique({ where: { id: input.memberId }, select: { id: true, name: true, shortName: true, state: true, userId: true } });
     await tx.task.update({ where: { id: task.id }, data: { workAssigneeMemberId: member?.id ?? null, assigneeId: member?.userId ?? null } });

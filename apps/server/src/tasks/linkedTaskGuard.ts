@@ -9,12 +9,16 @@ import type { Prisma } from '../lib/db';
  * the way `src/trash/dossierGuard.ts` works for dossiers.
  */
 /**
- * What a write asks to change: a due date (`dueDate`, null clears it), a repetition being set (`recurrence`), or the
- * task's own state (`state`: done, open again, to the trash, back from it). The last is refused for the task that IS an
- * event (`Task.isEventTask`, the impegno): a hearing, a term or a check is closed and trashed as an event, which takes
- * its task with it; a task an event only generated is the lawyer's to tick.
+ * What a write asks to change: a due date (`dueDate`, null clears it), a repetition being set (`recurrence`), or
+ * something that, for the task that IS an event (`Task.isEventTask`, the impegno), is the event's to say (`state`):
+ * - `complete`, `reopen`, `trash`, `restore`: a hearing, a term or a check is closed and trashed as an event, which
+ *   takes its task with it;
+ * - `edit`: its title, its place (parent, dossier, entry, origin) and the day it is planned for are the event's;
+ * - `parent`: it is nobody's parent, or closing or trashing the tasks under it would be a way round the two above.
+ *
+ * A task an event only generated is the lawyer's to tick, to move and to plan.
  */
-export type LinkedTaskChange = { dueDate?: string | null; recurrence?: string; state?: 'complete' | 'reopen' | 'trash' | 'restore' };
+export type LinkedTaskChange = { dueDate?: string | null; recurrence?: string; state?: 'complete' | 'reopen' | 'trash' | 'restore' | 'edit' | 'parent' };
 
 export type LinkedTaskGuard = (tx: Prisma.TransactionClient, userId: string, taskId: string, change: LinkedTaskChange) => Promise<void>;
 

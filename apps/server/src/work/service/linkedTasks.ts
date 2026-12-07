@@ -1,4 +1,5 @@
 import { dateToDay, dayToDate } from '../../lingo/studyDays';
+import { dayOfMonth } from '../../tasks/recurrence';
 import { effectiveDay } from '../alarms';
 import { chunks } from '../chunks';
 import type { WorkTx } from './common';
@@ -20,17 +21,26 @@ const day = (date: Date | null): string | null => (date ? dateToDay(date) : null
  * Sets the due date of every task linked to these events (open, closed or in the trash: the date is the event's, and a
  * task that comes back must not carry an old one) to the event's effective date. A task is written only when its date is
  * not already that one. With no date left, a time of day goes too (a due time needs a due date).
+ *
+ * The task that IS the event is planned on the event's day too, and a check that repeats counts from it: its planned
+ * date and the day its repetition keeps follow, or the planner would list a moved hearing on its old day and the next
+ * check would be counted from where this one no longer is. A task the event only generated keeps the day the lawyer
+ * planned it for.
  */
 export async function syncLinkedDueDates(tx: WorkTx, eventIds: readonly string[]): Promise<void> {
   if (eventIds.length === 0) return;
-  const tasks = await tx.task.findMany({ where: { workEventId: { in: [...eventIds] } }, select: { id: true, workEventId: true, dueDate: true } });
+  const tasks = await tx.task.findMany({ where: { workEventId: { in: [...eventIds] } }, select: { id: true, workEventId: true, dueDate: true, plannedDate: true, isEventTask: true, recurrence: true } });
   if (tasks.length === 0) return;
   const events = await tx.workEvent.findMany({ where: { id: { in: [...new Set(tasks.map((task) => task.workEventId as string))] } } });
   const due = new Map(events.map((event) => [event.id, effectiveDay(event)]));
   for (const task of tasks) {
     const wanted = due.get(task.workEventId as string) ?? null;
-    if (day(task.dueDate) === wanted) continue;
-    await tx.task.update({ where: { id: task.id }, data: wanted === null ? { dueDate: null, dueTime: null } : { dueDate: dayToDate(wanted) } });
+    const data: Record<string, unknown> = {};
+    if (day(task.dueDate) !== wanted) Object.assign(data, wanted === null ? { dueDate: null, dueTime: null } : { dueDate: dayToDate(wanted) });
+    if (task.isEventTask && day(task.plannedDate) !== wanted) {
+      Object.assign(data, wanted === null ? { plannedDate: null, plannedTime: null, recurrenceDay: null } : { plannedDate: dayToDate(wanted), ...(task.recurrence ? { recurrenceDay: dayOfMonth(wanted) } : {}) });
+    }
+    if (Object.keys(data).length > 0) await tx.task.update({ where: { id: task.id }, data: data as never });
   }
 }
 

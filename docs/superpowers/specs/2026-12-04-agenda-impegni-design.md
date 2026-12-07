@@ -29,8 +29,17 @@ Also built here, which the proposal did not have:
 
 - The task that IS an event follows its event **wherever the event goes**: into the trash and back with its practice
   and its proceeding too, not only with the event alone.
-- The planner's own routes (`/api/tasks`) do not close, reopen, trash or restore the task that is an event (409): the
-  event does, through the impegno or the register. A task an event only generated stays the lawyer's to tick.
+- **It is planned on the event's day and named as the event**, wherever either is changed: the planned date, the day a
+  repetition keeps and the title follow, with the due date. A check that repeats counts from the day it is on now.
+- **An event that comes back without its task gets one again** (`src/work/ownTasks.ts`): the planner empties its trash
+  after thirty days while an event stays restorable; a hearing that had been postponed handed its task on, and has
+  one again when it is opened again. A postponed hearing has none, in the app and in the one-time step alike.
+- **A check that repeats goes on however it is closed**: by «done», by a recheck, by an edit of its state.
+- The planner's own routes (`/api/tasks`) leave to the event what is the event's (409): they do not close, reopen,
+  trash or restore the task that is an event, nor move it (parent, dossier, entry, origin), rename it or plan it for
+  another day, and it is nobody's parent. Its priority, labels and description stay the lawyer's to change there. A
+  task an event only generated stays his to tick, to move and to plan.
+- `POST /work/tasks/:taskId/assignee` refuses the task that is an event (409): who answers is the event's responsible.
 - `POST /work/impegni/:id/complete` takes `{ plannedDate?, forever?, event? }` and nothing else: what closes a hearing
   or a term (its outcome, its date) goes under `event`, as the event's own route asks it.
 - The id in the path is a task's uuid: anything else answers 404.

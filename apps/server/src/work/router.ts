@@ -400,9 +400,11 @@ setLinkedTaskGuard(async (tx, userId, taskId, change) => {
   const task = await (tx as unknown as WorkTx).task.findFirst({ where: { id: taskId, userId }, select: { isEventTask: true, workEvent: { select: { code: true } } } });
   if (!task?.workEvent) return;
   if (change.state !== undefined) {
-    // The task that IS the event follows it (`linkedTasks.ts`): done, reopened, trashed and restored through the event, never by itself.
-    if (task.isEventTask) throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: si chiude, si riapre e si elimina dall'evento.`);
-    return;
+    // The task that IS the event follows it (`linkedTasks.ts`): what is the event's is changed through the event, never by itself.
+    if (!task.isEventTask) return;
+    if (change.state === 'edit') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: titolo, date e pratica si cambiano dall'evento.`);
+    if (change.state === 'parent') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: non ha sottocompiti. I compiti dell'evento si generano dall'evento.`);
+    throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: si chiude, si riapre e si elimina dall'evento.`);
   }
   if (change.dueDate !== undefined) throw new AppError(409, `La scadenza segue l'evento ${task.workEvent.code}.`);
   throw new AppError(409, `Un compito generato dall'evento ${task.workEvent.code} non si ripete: la scadenza segue l'evento.`);

@@ -9,6 +9,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
 import { createEventTask, eventTasksByEvent, moveOpenTasks, syncEventTask, syncLinkedDueDates } from './linkedTasks';
+import { ensureOwnTasks } from '../ownTasks';
 import { startingPriority } from '../priorities';
 import { areasByType } from './lists';
 import { assertAssignable } from './people';
@@ -155,15 +156,27 @@ export function getEvent(userId: string, code: string) {
  * its effective date may have changed, the tasks it generated take the new due date, in the same transaction.
  * `origin` is the origin's code when `originEventId` is among the fields: the log names the code, not the id.
  */
-export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null): Promise<LoadedEvent> {
+export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null, out?: { nextCheck?: string | null }): Promise<LoadedEvent> {
   const diff = changedFields(row, data);
   if (Object.keys(diff).length === 0) return row;
   assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } as Prisma.WorkEventUpdateManyMutationInput })).count);
   const { originEventId, ...loggedDiff } = diff;
   await logChanges(tx, registerId, 'event', row.code, { ...row, origin: row.originEvent?.code ?? null }, originEventId === undefined ? loggedDiff : { ...loggedDiff, origin: origin ?? null });
   if (DATE_FIELDS.some((field) => field in diff)) await syncLinkedDueDates(tx, [row.id]);
+  // The title is the event's: its own task says the same.
+  if ('title' in diff) await tx.task.updateMany({ where: { workEventId: row.id, isEventTask: true }, data: { title: String(diff.title) } });
   // The event's own task closes with it and opens with it; a postponed hearing hands it on to the new one (`postponeHearing`).
-  if ('status' in diff && diff.status !== 'postponed') await syncEventTask(tx, row.id, { closed: isClosingState(String(diff.status)) });
+  if ('status' in diff && diff.status !== 'postponed') {
+    const closing = isClosingState(String(diff.status));
+    await syncEventTask(tx, row.id, { closed: closing });
+    // Open again: a hearing that had been postponed handed its task on, so it gets one of its own.
+    if (!closing) await ensureOwnTasks(tx, [row.id]);
+    // A check that repeats gives the next one however it is closed (the route «done», a recheck, an edit of its state).
+    if (closing && diff.status !== 'not_due' && !isClosingState(row.status)) {
+      const next = await repeatCheck(tx, userId, registerId, row, typeof diff.doneDate === 'string' ? diff.doneDate : (row.doneDate ?? todayRome()));
+      if (out) out.nextCheck = next;
+    }
+  }
   if (ORIGIN_FIELDS.some((field) => field in diff)) await recomputeEvents(tx, await dependentsOf(tx, userId, [row.id]));
   return reloadEvent(tx, row.id);
 }
@@ -238,6 +251,8 @@ export function restoreEvent(userId: string, code: string, version: number) {
     assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'event', code, row, { deletedAt: null });
     await syncEventTask(tx, row.id, { trashed: false });
+    // Long in the trash, the planner may have emptied its task away: it gets one again.
+    await ensureOwnTasks(tx, [row.id]);
     await recomputeEvents(tx, [await tx.workEvent.findUniqueOrThrow({ where: { id: row.id } })]);
     return viewEvent(tx, await reloadEvent(tx, row.id), todayRome());
   });
@@ -278,9 +293,9 @@ export async function markDoneIn(tx: WorkTx, userId: string, registerId: string,
   assertVersion(row.version, input.version);
   if (row.type === 'hearing' && input.status !== 'not_due') throw new AppError(400, 'Un’udienza si chiude come «tenuta» o «rinviata».');
   if (row.status === 'postponed' || row.status === 'held') throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
-  const closed = await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) });
-  const next = input.status === 'not_due' ? null : await repeatCheck(tx, userId, registerId, row, input.date ?? todayRome());
-  return { ...(await viewEvent(tx, closed, todayRome())), nextCheck: next };
+  const out: { nextCheck?: string | null } = {};
+  const closed = await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) }, undefined, out);
+  return { ...(await viewEvent(tx, closed, todayRome())), nextCheck: out.nextCheck ?? null };
 }
 
 /**
@@ -308,7 +323,8 @@ async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: 
     description: own.description,
     priority: own.priority,
     labels: (own.labels ?? []) as string[],
-    assigneeId: own.assigneeId,
+    // Who answers is the event's responsible, one place: the task names nobody of its own.
+    assigneeId: null,
     recurrence: own.recurrence,
     recurrenceFrom: own.recurrenceFrom,
     recurrenceDay: own.recurrenceDay,
@@ -352,12 +368,16 @@ export async function markHeldIn(tx: WorkTx, userId: string, registerId: string,
       responsibleMemberId: row.responsibleMemberId,
       noticeDays: row.noticeDays,
     });
-    // A hearing made as an impegno has a task of its own: the next one gets one too, with what the lawyer set on this.
+    // The next hearing has a task of its own, as every event: with what the lawyer set on this one's, when it has one.
     const own = (await eventTasksByEvent(tx, [row.id])).get(row.id);
-    if (own) {
-      const task = await tx.task.findUniqueOrThrow({ where: { id: own.id } });
-      await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, { title: created.title, description: task.description, priority: task.priority, labels: (task.labels ?? []) as string[], assigneeId: task.assigneeId });
-    }
+    const task = own ? await tx.task.findUniqueOrThrow({ where: { id: own.id } }) : null;
+    await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, {
+      title: created.title,
+      description: task?.description ?? null,
+      priority: task?.priority ?? startingPriority(created.type, created.peremptory),
+      labels: (task?.labels ?? []) as string[],
+      assigneeId: null,
+    });
     next = await viewEvent(tx, created, today);
   }
   return { event: await viewEvent(tx, held, today), nextHearing: next };
@@ -397,6 +417,8 @@ export function postponeHearing(userId: string, code: string, input: z.infer<typ
     // The tasks still to do follow the hearing to its new date; the done ones stay with the one they were for.
     await moveOpenTasks(tx, old.id, created.id);
     await syncLinkedDueDates(tx, [created.id]);
+    // The hearing's own task went on to the new one; if it had none left, the new one gets its own.
+    await ensureOwnTasks(tx, [created.id]);
     const moved: WorkEvent[] = [];
     for (const dependent of dependents.filter((event) => follow.has(event.code))) {
       const current = await tx.workEvent.findUniqueOrThrow({ where: { id: dependent.id } });

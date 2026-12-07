@@ -251,4 +251,112 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     expect((await api.post(`/impegni/${plain.task.id}/complete`)).status).toBe(404);
     expect((await api.post(`/impegni/${plain.task.id}/complete`, { event: { date: '2027-03-10' } })).status).toBe(400);
   });
+
+  it('the planner leaves to the event what is the event\'s: the task that is one is not moved, renamed, planned again or made a parent', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const hearing = (await api.post('/impegni', { kind: 'hearing', title: 'Udienza', proceeding: proceeding.code, event: { date: '2027-03-10' } })).body;
+    const other = (await api.post('/impegni', { kind: 'task', title: 'Contenitore' })).body;
+    const elsewhere = await prisma.dossier.create({ data: { name: 'Altro dossier', userId: api.user.id } });
+    const put = (id: string, body: Record<string, unknown>) => request(app).put(`/api/tasks/${id}`).set(authHeader(api.user)).send(body);
+    // Under another task, closing or trashing that one would close or trash the hearing behind its event.
+    for (const body of [{ parentId: other.task.id }, { dossierId: elsewhere.id }, { dossierId: null }, { plannedDate: '2027-03-09' }, { plannedTime: '09:00' }, { title: 'Altro titolo' }]) {
+      const res = await put(hearing.task.id, body);
+      expect({ body, status: res.status }).toEqual({ body, status: 409 });
+      expect(JSON.stringify(res.body)).toContain(hearing.event.code);
+    }
+    // Nor is it anyone's parent, new or moved.
+    expect((await put(other.task.id, { parentId: hearing.task.id })).status).toBe(409);
+    expect((await request(app).post('/api/tasks').set(authHeader(api.user)).send({ title: 'Sotto l\'udienza', parentId: hearing.task.id })).status).toBe(409);
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: hearing.task.id }, select: { parentId: true, dossierId: true, title: true } })).toEqual({ parentId: null, dossierId: practice.dossierId, title: 'Udienza' });
+    expect(await prisma.task.count({ where: { parentId: hearing.task.id } })).toBe(0);
+    // What is the task's own stays the lawyer's to change there too; the same values sent back change nothing.
+    expect((await put(hearing.task.id, { priority: 2, labels: ['udienze'], description: 'Portare il fascicolo', title: 'Udienza', plannedDate: '2027-03-10' })).status).toBe(200);
+    // Nobody else is named on it: who answers for a hearing is the event's responsible.
+    const colleague = await addMember(api, 'Paolo Conti');
+    expect((await api.post(`/tasks/${hearing.task.id}/assignee`, { memberId: colleague })).status).toBe(409);
+    expect((await api.post(`/tasks/${other.task.id}/assignee`, { memberId: colleague })).status).toBe(200);
+  });
+
+  it('the task that is an event is planned on the event\'s day and named as the event, wherever either is changed', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const term = (await api.post('/impegni', { kind: 'deadline', title: 'Memoria', proceeding: proceeding.code, event: { date: '2027-03-10' } })).body;
+    const own = async (id: string) => {
+      const task = await prisma.task.findUniqueOrThrow({ where: { id } });
+      return `${task.title} planned ${day(task.plannedDate)} due ${day(task.dueDate)}`;
+    };
+    // Moved from the event, as the register does.
+    const moved = await api.patch(`/events/${term.event.code}`, { version: term.event.version, date: '2027-03-12', title: 'Memoria istruttoria' });
+    expect(moved.status).toBe(200);
+    expect(await own(term.task.id)).toBe('Memoria istruttoria planned 2027-03-12 due 2027-03-12');
+    // Moved from the impegno: the title the impegno names wins over one under `event`.
+    const again = await api.patch(`/impegni/${term.task.id}`, { title: 'Memoria di replica', event: { date: '2027-03-15', title: 'Altro' } });
+    expect(again.status).toBe(200);
+    expect(again.body).toMatchObject({ task: { title: 'Memoria di replica', planned_date: '2027-03-15', due_date: '2027-03-15' }, event: { title: 'Memoria di replica' } });
+    // A hearing postponed: its task goes on to the new one, on the new day.
+    const hearing = (await api.post('/impegni', { kind: 'hearing', title: 'Udienza', proceeding: proceeding.code, event: { date: '2027-04-10' } })).body;
+    const postponed = await api.post(`/events/${hearing.event.code}/postpone`, { version: hearing.event.version, date: '2027-05-20' });
+    expect(postponed.status).toBe(200);
+    expect(await own(hearing.task.id)).toBe('Udienza planned 2027-05-20 due 2027-05-20');
+    expect(postponed.body.nextHearing.impegno.id).toBe(hearing.task.id);
+    // The postponed one, opened again, has a task of its own again.
+    const old = (await api.get(`/events/${hearing.event.code}`)).body;
+    expect(old.impegno).toBeNull();
+    const reopened = await api.patch(`/events/${hearing.event.code}`, { version: old.version, status: 'to_do' });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.impegno).toMatchObject({ priority: 1 });
+    expect(reopened.body.impegno.id).not.toBe(hearing.task.id);
+    expect(await prisma.task.count({ where: { isEventTask: true } })).toBe(3);
+  });
+
+  it('a check that repeats counts from the day it is on now, and goes on however it is closed', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const check = (await api.post('/impegni', { kind: 'check', title: 'Controllo PEC', proceeding: proceeding.code, recurrence: 'FREQ=WEEKLY', event: { date: '2027-03-10' } })).body;
+    // Moved two days on, then done: the next one is a week after where it was moved to.
+    const moved = await api.patch(`/events/${check.event.code}`, { version: check.event.version, date: '2027-03-12' });
+    const done = await api.post(`/impegni/${check.task.id}/complete`, { event: { date: '2027-03-12' } });
+    expect(done.status).toBe(200);
+    expect(moved.status).toBe(200);
+    const second = await prisma.workEvent.findFirstOrThrow({ where: { type: 'check', status: 'to_do' } });
+    expect(second.date).toBe('2027-03-19');
+    // Closed by an edit of its state, not by «done»: the series goes on all the same, and the rule moves with it.
+    const closed = await api.patch(`/events/${second.code}`, { version: second.version, status: 'done', doneDate: '2027-03-19' });
+    expect(closed.status).toBe(200);
+    const open = await prisma.workEvent.findMany({ where: { type: 'check', status: 'to_do' } });
+    expect(open.map((event) => event.date)).toEqual(['2027-03-26']);
+    const rules = await prisma.task.findMany({ where: { isEventTask: true }, select: { recurrence: true, completedAt: true }, orderBy: { plannedDate: 'asc' } });
+    expect(rules.map((task) => `${task.recurrence ?? '-'} ${task.completedAt ? 'closed' : 'open'}`)).toEqual(['- closed', '- closed', 'FREQ=WEEKLY open']);
+    // «Non dovuta» ends it.
+    const last = await api.post(`/events/${open[0].code}/done`, { version: open[0].version, status: 'not_due' });
+    expect(last.status).toBe(200);
+    expect(await prisma.workEvent.count({ where: { type: 'check', status: 'to_do' } })).toBe(0);
+  });
+
+  it('an event that comes back without its task gets one again: the planner empties its trash, the register does not', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const hearing = (await api.post('/impegni', { kind: 'hearing', title: 'Udienza', proceeding: proceeding.code, event: { date: '2027-03-10' } })).body;
+    const term = (await api.post('/impegni', { kind: 'deadline', title: 'Memoria', proceeding: proceeding.code, event: { date: '2027-03-01' } })).body;
+    const own = (code: string) => prisma.task.findMany({ where: { isEventTask: true, workEvent: { code } }, select: { id: true, deletedAt: true, priority: true } });
+    // The hearing goes to the trash and the planner's sweep, a month later, takes its task away for good.
+    expect((await api.del(`/impegni/${hearing.task.id}`)).status).toBe(200);
+    await prisma.task.delete({ where: { id: hearing.task.id } });
+    const event = await prisma.workEvent.findFirstOrThrow({ where: { code: hearing.event.code } });
+    expect((await api.post(`/events/${hearing.event.code}/restore`, { version: event.version })).status).toBe(200);
+    expect(await own(hearing.event.code)).toEqual([{ id: expect.not.stringMatching(hearing.task.id), deletedAt: null, priority: 1 }]);
+    // The same with its practice: both events come back, each with one task of its own.
+    const trashed = await api.del(`/practices/${practice.code}?version=${practice.version}`);
+    await prisma.task.deleteMany({ where: { isEventTask: true, workEvent: { code: term.event.code } } });
+    expect((await api.post(`/practices/${practice.code}/restore`, { version: trashed.body.version })).status).toBe(200);
+    expect(await own(term.event.code)).toHaveLength(1);
+    expect(await own(hearing.event.code)).toHaveLength(1);
+    // Held with a next hearing after its own task is gone: the next one has its own all the same, and nobody's account on it.
+    await prisma.task.deleteMany({ where: { isEventTask: true, workEvent: { code: hearing.event.code } } });
+    const now = (await api.get(`/events/${hearing.event.code}`)).body;
+    const held = await api.post(`/events/${hearing.event.code}/held`, { version: now.version, outcome: 'Rinvio', nextHearing: { date: '2027-06-10' } });
+    expect(held.status).toBe(200);
+    expect(await prisma.task.findFirstOrThrow({ where: { isEventTask: true, workEvent: { code: held.body.nextHearing.code } }, select: { priority: true, assigneeId: true, workAssigneeMemberId: true } })).toEqual({ priority: 1, assigneeId: null, workAssigneeMemberId: null });
+  });
 });
