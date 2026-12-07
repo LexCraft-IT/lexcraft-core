@@ -179,13 +179,14 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
 
 /**
  * The switch (spec §9): a step runs only from the pull request that stops the routes from writing the names it reads,
- * or a name written after it ran would never be migrated. The members step is on: the routes take members, and its
- * words and its one-name rule are the owner's (G-680, G-681). The subjects step is not: the client, the counterparty,
- * its lawyer and the judge are still written as text, until the subjects' pull request.
+ * or a name written after it ran would never be migrated. Both are on. The members step: the routes take members, and
+ * its words and its one-name rule are the owner's (G-680, G-681). The subjects step: the routes take parties, and the
+ * client, the counterparty, its lawyer and the judge are no longer written as text.
  */
 describe('which steps are switched on', () => {
-  it('the members step, and not yet the subjects step', () => {
-    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names']);
+  it('both: the members step and the subjects step', () => {
+    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names', 'subjects_from_names']);
+    expect([...ENABLED_UPGRADES]).toEqual([...UPGRADES]);
   });
 
   const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
@@ -209,37 +210,70 @@ describe('which steps are switched on', () => {
     expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
   });
 
-  it.skipIf(!onLocalFile)('a new file: the first request finds the firm «Studio» and its self member «Titolare», and no subject', async () => {
-    const { lawyer } = await import('./support');
+  it('no route names any more the columns the subjects step reads: a practice\'s client, counterparty and lawyer, a proceeding\'s judge', () => {
+    // The step is switched on because of this (spec §9): a name written after it ran would never be migrated.
+    for (const file of ['work/service/practices.ts', 'work/service/proceedings.ts', 'work/service/serialize.ts', 'work/views.ts', 'work/router.ts']) {
+      expect({ file, names: readFileSync(path.join(SRC, file), 'utf8').match(/\b(?:client|counterparty|counterpartyLawyer|counterpartyLawyerPec|judge)\s*:/g) }).toEqual({ file, names: null });
+    }
+  });
+
+  it.skipIf(!onLocalFile)('a new file: the first request finds the firm «Studio», its member «Titolare» and an empty address book', async () => {
+    const { lawyer, addSubject, addParty } = await import('./support');
     const api = await lawyer('profilo-locale');
     expect((await api.get('/org')).body).toMatchObject({ name: 'Studio', selfUnclaimed: false });
     expect((await api.get('/members')).body.members.map((member: { name: string; role: string; isSelf: boolean }) => `${member.name} ${member.role} ${member.isSelf}`)).toEqual(['Titolare owner true']);
-    // The client and the judge are written as text until the subjects' pull request: its step is off and reads them later.
-    const { practice, proceeding } = await made(api, { client: 'Mario Rossi' }, { judge: 'Dott.ssa Anna Neri' });
-    for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week', '/alerts', '/rules']) expect((await api.get(route)).status).toBe(200);
-    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 0, aliases: 0, parties: 0, upgrades: 1 });
-    expect((await prisma.workUpgrade.findMany({ select: { name: true } })).map((row) => row.name)).toEqual(['members_from_names']);
-    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: 'Mario Rossi', responsible: null });
-    expect(await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } })).toMatchObject({ judge: 'Dott.ssa Anna Neri' });
+    expect((await api.get('/subjects')).body).toEqual({ items: [], nextCursor: null });
+    expect((await prisma.workUpgrade.findMany({ select: { name: true }, orderBy: { name: 'asc' } })).map((row) => row.name)).toEqual(['members_from_names', 'subjects_from_names']);
+    // What the lawyer then writes is a subject and a party from the start: the practice's text columns stay empty.
+    const { practice, proceeding } = await made(api);
+    await addParty(api, practice.code, await addSubject(api, 'Mario Rossi'), 'client');
+    await addParty(api, practice.code, await addSubject(api, 'Dott.ssa Anna Neri'), 'judge', { proceeding: proceeding.code });
+    for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week', '/alerts', '/rules', '/subjects', `/practices/${practice.code}/parties`]) expect((await api.get(route)).status).toBe(200);
+    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 2, aliases: 0, parties: 2, upgrades: 2 });
+    expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: null, counterparty: null, counterpartyLawyer: null, counterpartyLawyerPec: null, responsible: null });
+    expect(await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } })).toMatchObject({ judge: null });
   });
 
-  it.skipIf(!onLocalFile)('a file of the release before, with one written name: that name is the user, without asking (G-681)', async () => {
-    // As the release before left it: a practice with its responsible written as text, and no member anywhere.
+  it.skipIf(!onLocalFile)('a file of the release before: its one written name is the user, without asking (G-681), and its client is a subject', async () => {
+    // As the release before left it: a practice with its client and its responsible written as text, and nothing else.
     const at = await ground('profilo-locale');
     const practice = await practiceRow(at, 'P-001', { client: 'Mario Rossi', responsible: 'Elena Marchetti' });
     // The launch after the update: the gate, with the steps this build has switched on.
     const { upgradeGate } = await import('../../src/work/upgrade/startup');
     const said: string[] = [];
     await upgradeGate(at.userId, undefined, (line) => void said.push(line)).pass();
-    expect(said).toEqual(['work upgrade members_from_names: organisations=1 members=1 practices=1 events=0 diary=0 rules=0 listItems=0']);
+    expect(said).toEqual([
+      'work upgrade members_from_names: organisations=1 members=1 practices=1 events=0 diary=0 rules=0 listItems=0',
+      'work upgrade subjects_from_names: subjects=1 parties=1 practices=1 judges=0',
+    ]);
     // One name: it holds the account, and nothing is left to claim. No question is asked.
     const org = (await at.api.get('/org')).body;
     expect(org).toMatchObject({ name: 'Studio', selfUnclaimed: false });
     expect((await at.api.get('/members')).body.members).toEqual([expect.objectContaining({ id: org.self, name: 'Elena Marchetti', role: 'owner', state: 'active', isSelf: true })]);
-    expect((await at.api.get('/practices/P-001')).body).toMatchObject({ responsible: { id: org.self, name: 'Elena Marchetti' }, client: 'Mario Rossi' });
+    const card = (await at.api.get('/practices/P-001')).body;
+    expect(card).toMatchObject({ responsible: { id: org.self, name: 'Elena Marchetti' }, parties: { client: 'Mario Rossi', counterparty: null } });
+    expect(card).not.toHaveProperty('client');
+    expect((await at.api.get('/practices/P-001/parties')).body.items).toEqual([expect.objectContaining({ role: 'client', side: 'ours', proceeding: null, subject: expect.objectContaining({ kind: 'person', name: 'Mario Rossi' }) })]);
     // What the lawyer writes from now on is that member's.
-    await at.api.patch('/practices/P-001', { version: (await at.api.get('/practices/P-001')).body.version, status: 'waiting' });
+    await at.api.patch('/practices/P-001', { version: card.version, status: 'waiting' });
     expect(await prisma.workChange.findFirstOrThrow({ where: { field: 'status', after: 'waiting' }, select: { authorMemberId: true } })).toEqual({ authorMemberId: org.self });
-    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id }, select: { responsible: true } })).toEqual({ responsible: 'Elena Marchetti' });
+    // The written names stay where they were, for one release: nothing reads them again.
+    expect(await prisma.workPractice.findUniqueOrThrow({ where: { id: practice.id }, select: { responsible: true, client: true } })).toEqual({ responsible: 'Elena Marchetti', client: 'Mario Rossi' });
+  });
+
+  it.skipIf(!onLocalFile)('a file that ran the members step alone, and was written to since: the subjects step runs alone, and takes what was written', async () => {
+    // A build between the two: the members were there, and a practice's client was still written as text.
+    const at = await ground('profilo-locale');
+    expect((await upgrade(at, ['members_from_names'])).ran).toEqual(['members_from_names']);
+    const self = await prisma.workMember.findFirstOrThrow({ where: { userId: at.userId } });
+    const practice = await practiceRow(at, 'P-001', { client: 'Verdi S.r.l.', counterparty: 'Mario Rossi', responsibleMemberId: self.id });
+    await proceedingRow(at, practice.id, 'P-001-A', { judge: 'Dott.ssa Anna Neri' });
+    const { upgradeGate } = await import('../../src/work/upgrade/startup');
+    const said: string[] = [];
+    await upgradeGate(at.userId, undefined, (line) => void said.push(line)).pass();
+    expect(said).toEqual(['work upgrade subjects_from_names: subjects=3 parties=3 practices=1 judges=1']);
+    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 3, parties: 3, upgrades: 2 });
+    expect((await at.api.get('/practices/P-001')).body.parties).toEqual({ client: 'Verdi S.r.l.', counterparty: 'Mario Rossi' });
+    expect((await at.api.get('/practices/P-001/parties')).body.items.map((party: { role: string; proceeding: string | null; subject: { kind: string } }) => `${party.role} ${party.proceeding ?? '-'} ${party.subject.kind}`)).toEqual(['client - organisation', 'counterparty - person', 'judge P-001-A person']);
   });
 });

@@ -124,7 +124,8 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
 3. Duplicates, with `/subjects/duplicates` registered before `/subjects/:id`, and merge with aliases (spec §2.5).
 4. The serializers drop the practice's client fields and the proceeding's judge, and write bodies refuse them. Practice
    rows carry `parties.client` and `parties.counterparty`.
-5. **Switch on `subjects_from_names`.**
+5. **Switch on `subjects_from_names`**: its name joins `ENABLED_UPGRADES`. A file that ran the members step alone and
+   was written to since is taken through the subjects step by itself, with what was written.
 6. Tests:
    - the online 404s;
    - the canary of spec §8;

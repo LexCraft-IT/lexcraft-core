@@ -32,10 +32,11 @@ export type UpgradeName = (typeof UPGRADES)[number];
  * - `members_from_names` is on: no route writes a responsible, a collaborator, a diary's author or a validator as text
  *   any more, and the «persons» list is gone. Its words («Studio», «Titolare») and its one-name rule are the owner's
  *   (G-680, G-681).
- * - `subjects_from_names` is not: the client, the counterparty, its lawyer and the judge are still written as text,
- *   until the subjects' and parties' routes.
+ * - `subjects_from_names` is on: no route writes a practice's client, counterparty or counterparty's lawyer, nor a
+ *   proceeding's judge, as text any more. They are parties (`service/parties.ts`), of subjects of the address book
+ *   (`service/subjects.ts`).
  */
-export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names'];
+export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names', 'subjects_from_names'];
 export type { UpgradeContext, UpgradeCounts } from './common';
 /** A step that ran, with what it counted. */
 export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };

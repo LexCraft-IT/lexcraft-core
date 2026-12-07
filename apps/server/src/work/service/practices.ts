@@ -2,10 +2,13 @@ import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { codeWasGiven, nextPracticeCode } from '../codes';
+import { chunks } from '../chunks';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
+import { searchNameOf } from '../names';
 import { areasByType } from './lists';
+import { NO_PARTY_NAMES, partyNames, restorePartiesWith, trashPartiesWith } from './parties';
 import { assertAssignable, loadPeople } from './people';
 import { assertOriginsRestorable, livePractice } from './read';
 import { serializePractice } from './serialize';
@@ -18,13 +21,13 @@ import { serializePractice } from './serialize';
  * Who answers for it is a member of the firm (spec 2026-12-03 §3.3): `responsibleMemberId`, `collaboratorMemberId`.
  * The names once written there as text are no longer written nor read: the members step turned them into members.
  * Its visibility is data (§3.5, G-667): stored, served and filterable, never enforced.
+ *
+ * Its client, its counterparty and the counterparty's lawyer are parties (`parties.ts`, spec 2026-12-03 §2.3): the
+ * text once written on the practice is no longer written nor read (a body that carries it is 400), and an answer names
+ * the first client and the first counterparty, for the lists.
  */
 
 const fields = {
-  client: v.shortText.nullable(),
-  counterparty: v.shortText.nullable(),
-  counterpartyLawyer: v.shortText.nullable(),
-  counterpartyLawyerPec: v.shortText.nullable(),
   responsibleMemberId: v.uuid.nullable(),
   collaboratorMemberId: v.uuid.nullable(),
   visibility: v.closed(v.VISIBILITIES, 'Visibilità non prevista.'),
@@ -82,7 +85,22 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
     // «I miei»: the practices the session's member answers for, as responsible or collaborator.
     if (query.scope === 'mine') and.push(selfMemberId === null ? { id: { in: [] } } : { OR: [{ responsibleMemberId: selfMemberId }, { collaboratorMemberId: selfMemberId }] });
     if (query.text) {
-      and.push({ OR: [{ code: { contains: query.text } }, { client: { contains: query.text } }, { counterparty: { contains: query.text } }, { dossier: { name: { contains: query.text } } }] });
+      // The code, the dossier's name, or one of its parties by name, as the address book's search reads a name.
+      const name = searchNameOf(query.text);
+      const named = { OR: [{ searchName: { contains: name } }, { aliases: { some: { deletedAt: null, searchName: { contains: name } } } }] };
+      // A practice in the trash has its parties there with it.
+      const parties = { some: { deletedAt: query.trashed === 'true' ? { not: null } : null, subject: named } };
+      // What the database can say, which may be too much, and `withText` below reads again:
+      // - SQLite takes `%` and `_` in a `contains` as wildcards, and Prisma does not escape them: «_» would find every
+      //   practice. The search's names have neither on either side (`searchNameOf`). A code has neither, so a text
+      //   with one is no code. A dossier's name may have one: it is asked for the pieces of the text between them.
+      // - A practice in the trash is asked for any party in the trash, the ones that left it before it went included.
+      const pieces = query.text.split(/[%_]+/).filter((piece) => piece !== '');
+      const or: Prisma.WorkPracticeWhereInput[] = [];
+      if (!WILDCARD.test(query.text)) or.push({ code: { contains: query.text } });
+      if (pieces.length > 0) or.push({ dossier: { AND: pieces.map((piece) => ({ name: { contains: piece } })) } });
+      if (name !== '') or.push({ parties });
+      and.push(or.length > 0 ? { OR: or } : { id: { in: [] } });
     }
     if (query.area) {
       const types = [...(await areasByType(tx))].filter(([, area]) => area === query.area).map(([type]) => type);
@@ -90,12 +108,51 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
     }
     if (and.length) where.AND = and;
     const people = await loadPeople(tx);
-    return (await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } })).map((row) => serializePractice(row, people));
+    const found = await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } });
+    const names = await partyNames(tx, found);
+    const rows = query.text ? await withText(tx, found, query.text) : found;
+    return rows.map((row) => serializePractice(row, people, names.get(row.id) ?? NO_PARTY_NAMES));
   });
 }
 
+/** What SQLite's LIKE reads as «anything»: Prisma's `contains` does not escape them. */
+const WILDCARD = /[%_]/;
+
+/**
+ * Of the practices the text filter found, the ones that have the text: in their code, in their dossier's name as it is
+ * written, or in the name of a party that is theirs now (of a live practice a live party, of one in the trash a party
+ * that went there with it, as `partyNames` reads them). The query finds a little too much (see `listPractices`); what
+ * is found is few rows, read again here.
+ */
+async function withText<T extends { id: string; code: string; dossierId: string; deletedAt: Date | null }>(tx: WorkTx, rows: T[], text: string): Promise<T[]> {
+  if (rows.length === 0) return rows;
+  const name = searchNameOf(text);
+  const instant = new Map(rows.map((row) => [row.id, row.deletedAt?.getTime() ?? null]));
+  const byParty = new Set<string>();
+  if (name !== '') {
+    const named = { OR: [{ searchName: { contains: name } }, { aliases: { some: { deletedAt: null, searchName: { contains: name } } } }] };
+    for (const part of chunks(rows.map((row) => row.id))) {
+      for (const party of await tx.workParty.findMany({ where: { practiceId: { in: part }, subject: named }, select: { practiceId: true, deletedAt: true } })) {
+        if ((party.deletedAt?.getTime() ?? null) === instant.get(party.practiceId)) byParty.add(party.practiceId);
+      }
+    }
+  }
+  const dossiers = new Map<string, string>();
+  for (const part of chunks(rows.map((row) => row.dossierId))) {
+    for (const dossier of await tx.dossier.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) dossiers.set(dossier.id, dossier.name);
+  }
+  const wanted = text.toLowerCase();
+  const has = (value: string): boolean => value.toLowerCase().includes(wanted);
+  return rows.filter((row) => byParty.has(row.id) || has(row.code) || has(dossiers.get(row.dossierId) ?? ''));
+}
+
+/** A practice as its card answers it: with who answers for it, and its first client and counterparty by name. */
+async function answer(tx: WorkTx, row: Parameters<typeof serializePractice>[0]) {
+  return serializePractice(row, await loadPeople(tx), (await partyNames(tx, [row])).get(row.id) ?? NO_PARTY_NAMES);
+}
+
 export function getPractice(userId: string, code: string) {
-  return inWork(userId, async (tx, registerId) => serializePractice(await livePractice(tx, registerId, code), await loadPeople(tx)));
+  return inWork(userId, async (tx, registerId) => answer(tx, await livePractice(tx, registerId, code)));
 }
 
 export function createPractice(userId: string, input: z.infer<typeof createPracticeSchema>) {
@@ -127,7 +184,7 @@ export function createPractice(userId: string, input: z.infer<typeof createPract
     const data = { ...written, registerId, dossierId: dossierIdOfPractice, code };
     const row = await tx.workPractice.create({ data });
     await logChanges(tx, registerId, 'practice', code, null, { ...written, dossierId: dossierIdOfPractice, code });
-    return serializePractice(row, await loadPeople(tx));
+    return answer(tx, row);
   });
 }
 
@@ -140,16 +197,17 @@ export function updatePractice(userId: string, code: string, input: z.infer<type
     await assertAssignable(tx, sent.collaboratorMemberId, row.collaboratorMemberId);
     const patch = sent.visibility === undefined && sent.groupId === undefined ? sent : { ...sent, ...(await visibilityOf(tx, row, sent)) };
     const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return serializePractice(row, await loadPeople(tx));
+    if (Object.keys(diff).length === 0) return answer(tx, row);
     assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'practice', code, row, diff);
-    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
+    return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }
 
 /**
- * A practice goes to the trash with what hangs on it: its proceedings, their events and its diary, all marked with the
- * same instant, so that restoring the practice brings back exactly those (and not what was trashed before).
+ * A practice goes to the trash with what hangs on it: its proceedings, their events, its diary and its parties, all
+ * marked with the same instant, so that restoring the practice brings back exactly those (and not what was trashed
+ * before).
  */
 export function trashPractice(userId: string, code: string, version: number) {
   return inWork(userId, async (tx, registerId) => {
@@ -169,6 +227,8 @@ export function trashPractice(userId: string, code: string, version: number) {
     const entries = await tx.workDiaryEntry.findMany({ where: { practiceId: row.id, deletedAt: null }, select: { id: true } });
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: null }, { deletedAt }, deletedAt);
+    // Its parties, the proceedings' ones included: the subjects they named are free from now on.
+    await trashPartiesWith(tx, registerId, { practiceId: row.id }, code, deletedAt);
     return { code, version: row.version + 1 };
   });
 }
@@ -199,9 +259,10 @@ export function restorePractice(userId: string, code: string, version: number) {
     const entries = await tx.workDiaryEntry.findMany({ where: { practiceId: row.id, deletedAt: at }, select: { id: true } });
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
+    await restorePartiesWith(tx, registerId, { practiceId: row.id }, code, at);
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceeding: { practiceId: row.id } }));
-    return serializePractice(await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
+    return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }
 

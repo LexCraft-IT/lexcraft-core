@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addMember, app, authHeader, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref, request, selfMember } from './support';
+import { addMember, addParty, addSubject, app, authHeader, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref, request, selfMember } from './support';
 
 noLostDates();
 
@@ -7,15 +7,67 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
   it('creates a practice with its dossier of kind lavoro, named after the code unless the lawyer says', async () => {
     const api = await lawyer();
     const self = await selfMember(api);
-    const res = await api.post('/practices', { client: 'Rossi S.r.l.', responsibleMemberId: self });
+    const res = await api.post('/practices', { responsibleMemberId: self });
     expect(res.status).toBe(201);
-    expect(res.body).toMatchObject({ code: 'P-001', client: 'Rossi S.r.l.', status: 'active', version: 1, insolvencyProcedure: false, deletedAt: null });
+    expect(res.body).toMatchObject({ code: 'P-001', parties: { client: null, counterparty: null }, status: 'active', version: 1, insolvencyProcedure: false, deletedAt: null });
     // Who answers for it is a member; its visibility is the firm's unless said otherwise.
     expect(res.body).toMatchObject({ responsible: ref(self, 'avvocato'), collaborator: null, visibility: 'firm', group: null });
     const dossier = await prisma.dossier.findUniqueOrThrow({ where: { id: res.body.dossierId } });
     expect(dossier).toMatchObject({ userId: api.user.id, kind: 'lavoro', name: 'P-001' });
     const named = await api.post('/practices', { name: 'Pratica Verdi' });
     expect((await prisma.dossier.findUniqueOrThrow({ where: { id: named.body.dossierId } })).name).toBe('Pratica Verdi');
+  });
+
+  it('names its first client and its first counterparty from its parties, and takes none of the names once written as text', async () => {
+    const api = await lawyer();
+    const made = await api.post('/practices');
+    // The four texts the first stage wrote on a practice are parties now: a body that carries one is refused whole.
+    for (const field of ['client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec']) {
+      expect((await api.post('/practices', { [field]: 'Mario Rossi' })).status).toBe(400);
+      expect((await api.patch('/practices/P-001', { version: made.body.version, [field]: 'Mario Rossi' })).status).toBe(400);
+    }
+    expect(await prisma.workPractice.count()).toBe(1);
+    for (const field of ['client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec']) expect(made.body).not.toHaveProperty(field);
+    // Two clients and a counterparty: the answer names the first of each, by the parties' order, in every answer of a practice.
+    const [rossi, bianchi, verdi] = [await addSubject(api, 'Mario Rossi'), await addSubject(api, 'Luisa Bianchi'), await addSubject(api, 'Verdi S.r.l.', { kind: 'organisation' })];
+    const first = await addParty(api, 'P-001', rossi, 'client');
+    const second = await addParty(api, 'P-001', bianchi, 'client');
+    await addParty(api, 'P-001', verdi, 'counterparty');
+    const names = { client: 'Mario Rossi', counterparty: 'Verdi S.r.l.' };
+    expect((await api.get('/practices/P-001')).body.parties).toEqual(names);
+    expect((await api.get('/practices')).body.practices[0].parties).toEqual(names);
+    expect((await api.get('/views/practice/P-001')).body.practice.parties).toEqual(names);
+    expect((await api.patch('/practices/P-001', { version: made.body.version, status: 'waiting' })).body.parties).toEqual(names);
+    // The order changes: so does the first client.
+    const order = (await api.get('/practices/P-001/parties')).body.items.map((party: { id: string }) => party.id);
+    expect((await api.put('/practices/P-001/parties/order', { ids: [second.id, ...order.filter((id: string) => id !== second.id)] })).status).toBe(200);
+    expect((await api.get('/practices/P-001')).body.parties).toEqual({ client: 'Luisa Bianchi', counterparty: 'Verdi S.r.l.' });
+    expect(first.position).toBe(0);
+    // The search reads the parties' names as the address book does: no accents, no case, the titles set aside.
+    expect((await api.get('/practices?text=bianchi')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001']);
+    expect((await api.get('/practices?text=VERDI')).body.practices).toHaveLength(1);
+    expect((await api.get('/practices?text=Neri')).body.practices).toEqual([]);
+    // `%` and `_` are not wildcards: alone they find no practice; the code and the dossier's name are still found.
+    for (const wild of ['_', '%25', 'P_001', 'P%25001', 'v_rdi']) expect({ wild, found: (await api.get(`/practices?text=${wild}`)).body.practices.length }).toEqual({ wild, found: 0 });
+    // In a party's name one is read as a space, as the address book's search does: «ver%» is «ver».
+    expect((await api.get('/practices?text=ver%25')).body.practices).toHaveLength(1);
+    expect((await api.get('/practices?text=P-001')).body.practices).toHaveLength(1);
+    // A dossier named with one is found by its name as it is written, and a name with one by the search's reading.
+    const named = (await api.post('/practices', { name: 'Fascicolo_100% Bio' })).body;
+    await addParty(api, named.code, await addSubject(api, '100% Bio_Sud S.r.l.', { kind: 'organisation' }), 'client');
+    for (const text of ['Fascicolo_100', 'fascicolo_100%25 bio', '100%25', 'bio_sud']) expect({ text, found: (await api.get(`/practices?text=${text}`)).body.practices.map((p: { code: string }) => p.code) }).toEqual({ text, found: [named.code] });
+    for (const text of ['Fascicolo%25100', 'Fascicolo 100', 'F_scicolo']) expect({ text, found: (await api.get(`/practices?text=${text}`)).body.practices.length }).toEqual({ text, found: 0 });
+    // In the trash a practice still says whose it was: its parties went there with it. One that left it before does not.
+    const left = await addParty(api, 'P-001', await addSubject(api, 'Carla Neri'), 'co_counsel');
+    expect((await api.get('/practices?text=neri')).body.practices).toHaveLength(1);
+    expect((await api.del(`/parties/${left.id}?version=${left.version}`)).status).toBe(200);
+    expect((await api.get('/practices?text=neri')).body.practices).toEqual([]);
+    const card = (await api.get('/practices/P-001')).body;
+    expect((await api.del(`/practices/P-001?version=${card.version}`)).status).toBe(200);
+    expect((await api.get('/practices?trashed=true')).body.practices[0].parties).toEqual({ client: 'Luisa Bianchi', counterparty: 'Verdi S.r.l.' });
+    expect((await api.get('/practices?trashed=true&text=rossi')).body.practices).toHaveLength(1);
+    expect((await api.get('/practices?trashed=true&text=neri')).body.practices).toEqual([]);
+    expect((await api.get('/practices?trashed=true&text=P-001')).body.practices).toHaveLength(1);
   });
 
   it('ties a practice to a dossier of the same user, of kind lavoro, with no other practice', async () => {
@@ -38,10 +90,12 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
   it('reads, lists with filters, and updates under the version', async () => {
     const api = await lawyer();
     const [bianchi, verdi] = [await addMember(api, 'Bianchi'), await addMember(api, 'Verdi')];
-    const a = await api.post('/practices', { client: 'Alfa', responsibleMemberId: bianchi });
-    const b = await api.post('/practices', { client: 'Beta', responsibleMemberId: verdi, collaboratorMemberId: bianchi, status: 'waiting' });
+    const a = await api.post('/practices', { responsibleMemberId: bianchi });
+    const b = await api.post('/practices', { responsibleMemberId: verdi, collaboratorMemberId: bianchi, status: 'waiting' });
+    await addParty(api, 'P-001', await addSubject(api, 'Alfa S.r.l.', { kind: 'organisation' }), 'client');
+    await addParty(api, 'P-002', await addSubject(api, 'Beta S.p.A.', { kind: 'organisation' }), 'client');
     expect(b.body).toMatchObject({ responsible: ref(verdi, 'Verdi'), collaborator: ref(bianchi, 'Bianchi') });
-    expect((await api.get('/practices/P-001')).body.client).toBe('Alfa');
+    expect((await api.get('/practices/P-001')).body.parties).toEqual({ client: 'Alfa S.r.l.', counterparty: null });
     expect((await api.get('/practices/P-009')).status).toBe(404);
     expect((await api.get('/practices')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001', 'P-002']);
     expect((await api.get('/practices?status=waiting')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-002']);
@@ -67,12 +121,11 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
 
   it('logs a change row per field written, in the same transaction as the write', async () => {
     const api = await lawyer();
-    const res = await api.post('/practices', { client: 'Alfa', notes: 'prima' });
+    const res = await api.post('/practices', { notes: 'prima' });
     await api.patch('/practices/P-001', { version: res.body.version, notes: 'dopo', status: 'suspended' });
     const rows = await prisma.workChange.findMany({ where: { entity: 'practice', code: 'P-001' }, orderBy: { id: 'asc' } });
     const byField = Object.fromEntries(rows.map((row) => [`${row.field}:${row.before}`, row.after]));
     expect(byField['code:null']).toBe('P-001');
-    expect(byField['client:null']).toBe('Alfa');
     expect(byField['notes:prima']).toBe('dopo');
     expect(byField['status:active']).toBe('suspended');
     // Each is the session's member's, by its id: no name is written as the author.

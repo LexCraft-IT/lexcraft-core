@@ -50,7 +50,15 @@ export const shortPersonName = z
   .max(100, { message: 'Il nome breve è troppo lungo.' })
   .refine(hasNoNul, NO_NUL)
   .refine((value) => /[\p{L}\p{N}]/u.test(value), { message: 'Un nome contiene almeno una lettera o una cifra.' });
-/** The id of a member, a group, a task: a uuid. */
+/**
+ * A field of a card that may be left empty: trimmed, and nothing but spaces is no value. So a page that sends back the
+ * empty box it showed clears the field, and no row keeps a blank.
+ */
+export const optionalText = (max: number) =>
+  text(max)
+    .nullable()
+    .transform((value) => (value === null || value.trim() === '' ? null : value.trim()));
+/** The id of a member, a group, a task, a subject, a party: a uuid. */
 export const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i, { message: 'Identificativo non valido.' });
 export const cents = z.number().int({ message: 'Un importo è un numero intero di centesimi.' }).min(0, { message: "L'importo non può essere negativo." }).max(100_000_000_000_000, { message: "L'importo è troppo grande." });
 /** A closed list of values; the refusal never repeats the value. */
@@ -86,6 +94,21 @@ export const DIARY_KINDS = ['note', 'outcome'] as const;
 export const MEMBER_ROLES = ['owner', 'associate', 'collaborator', 'trainee', 'staff'] as const;
 export const MEMBER_STATES = ['active', 'invited', 'left'] as const;
 export const VISIBILITIES = ['firm', 'group', 'own'] as const;
+export const SUBJECT_KINDS = ['person', 'organisation'] as const;
+/** The parties' roles, each with its default side (spec 2026-12-03 §2.2). The tables' CHECKs hold the same sets. */
+export const PARTY_ROLES = ['client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'] as const;
+export const PARTY_SIDES = ['ours', 'theirs', 'neutral'] as const;
+export const DEFAULT_SIDE: Record<(typeof PARTY_ROLES)[number], (typeof PARTY_SIDES)[number]> = {
+  client: 'ours',
+  counterparty: 'theirs',
+  counterparty_lawyer: 'theirs',
+  co_counsel: 'ours',
+  domiciliary: 'ours',
+  judge: 'neutral',
+  expert: 'neutral',
+  third_party: 'neutral',
+  other: 'neutral',
+};
 
 export type Area = (typeof AREAS)[number];
 export type ListName = (typeof LISTS)[number];

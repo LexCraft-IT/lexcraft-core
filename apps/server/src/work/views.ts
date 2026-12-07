@@ -6,6 +6,7 @@ import { AppError } from '../middleware/errorHandler';
 import { areasByType } from './service/lists';
 import { loadPeople, memberRef } from './service/people';
 import { EVENT_INCLUDE, livePractice, viewEvents, type LoadedEvent } from './service/read';
+import { NO_PARTY_NAMES, partyNames } from './service/parties';
 import { serializePractice, serializeProceeding } from './service/serialize';
 
 /**
@@ -136,7 +137,7 @@ export function practiceCard(userId: string, code: string, query: z.infer<typeof
     const next = events.find((event) => event.open && event.effectiveDate !== null && (event.daysLeft as number) >= 0) ?? null;
     return {
       today: day,
-      practice: serializePractice(practice, people),
+      practice: serializePractice(practice, people, (await partyNames(tx, [practice])).get(practice.id) ?? NO_PARTY_NAMES),
       proceedings: proceedings.map((proceeding) => serializeProceeding(proceeding, practice.code)),
       events,
       nextEvent: next && { code: next.code, title: next.title, effectiveDate: next.effectiveDate, daysLeft: next.daysLeft },

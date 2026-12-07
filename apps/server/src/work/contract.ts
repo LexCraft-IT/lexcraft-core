@@ -1,19 +1,154 @@
 /**
- * The contract of the firm's members with the web (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md
- * §7, the B5 half): the shapes the routes answer and take, as TypeScript types. The web copies them into its fake API;
- * here the serializers are held to them at compile time (the checks at the end, run by `npm run typecheck:work`, which
- * `tests/local/workTypes.test.ts` runs) and `tests/work/contract.test.ts` holds the answers' keys at run time.
+ * The contract of the firm's subjects and members with the web (spec
+ * docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §7): the shapes the routes answer and take, as
+ * TypeScript types. The web copies them into its fake API; here the serializers are held to them at compile time (the
+ * checks at the end, run by `npm run typecheck:work`, which `tests/local/workTypes.test.ts` runs) and
+ * `tests/work/contract.test.ts` holds the answers' keys at run time.
  *
- * Types only: nothing here runs, and nothing here reads the database. The B1 half (subjects and parties) comes with
- * their pull request.
+ * Types only: nothing here runs, and nothing here reads the database.
  */
 import type { serializeDiaryEntry, serializeEvent, serializePractice, serializeRule } from './service/serialize';
 import type { claimMember, getOrganisation, listGroups, listMembers } from './service/members';
 import type { createEventTasks, listTaskAssignees, setTaskAssignee, taskProposals } from './service/eventTasks';
 import type { LinkedTask } from './service/linkedTasks';
+import type { createParty, listParties, orderParties, updateParty } from './service/parties';
+import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
 
 /** An instant, ISO 8601. */
 export type Iso = string;
+/** What every row of a card carries. */
+export interface Versioned {
+  version: number;
+  createdAt: Iso;
+  updatedAt: Iso;
+  deletedAt: Iso | null;
+}
+
+// --- B1: subjects and parties (spec §2) -----------------------------------------------------------------------------
+
+export type SubjectKind = 'person' | 'organisation';
+export type PartyRole = 'client' | 'counterparty' | 'counterparty_lawyer' | 'co_counsel' | 'domiciliary' | 'judge' | 'expert' | 'third_party' | 'other';
+export type PartySide = 'ours' | 'theirs' | 'neutral';
+
+/** A subject of the address book. Every field is personal: no answer that carries one is ever mirrored. */
+export interface Subject extends Versioned {
+  id: string;
+  kind: SubjectKind;
+  name: string;
+  /** The names of the subjects merged into this one. */
+  aliases: string[];
+  taxCode: string | null;
+  vatNumber: string | null;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  pec: string | null;
+  notes: string | null;
+  mergedIntoId: string | null;
+}
+
+/** A subject's place in a practice of the session's register: the codes, never the names. */
+export interface SubjectRole {
+  practice: string;
+  proceeding: string | null;
+  role: PartyRole;
+  side: PartySide;
+}
+
+/** `GET /subjects`: a row of the address book. */
+export interface SubjectRow {
+  id: string;
+  kind: SubjectKind;
+  name: string;
+  taxCode: string | null;
+  roles: SubjectRole[];
+  version: number;
+}
+/** `GET /subjects`: 50 a page, by name; `nextCursor` is the last row's id, or null on the last page. */
+export interface SubjectList {
+  items: SubjectRow[];
+  nextCursor: string | null;
+}
+
+/**
+ * «Da controllare, compare anche dall'altra parte» (spec §2.4): in `practice` the subject stands on one side, and in
+ * `against.practice` the same subject, or one with the same tax code, stands on the other. A warning, never a refusal.
+ */
+export interface Conflict {
+  practice: string;
+  role: PartyRole;
+  side: PartySide;
+  against: { practice: string; role: PartyRole; side: PartySide };
+  by: 'same_subject' | 'same_tax_code';
+}
+
+/** `GET /subjects/:id`, and the answer of `POST /subjects`, `PATCH /subjects/:id` and `POST /subjects/:id/restore`. */
+export interface SubjectCard extends Subject {
+  roles: SubjectRole[];
+  conflicts: Conflict[];
+}
+
+/** `POST /subjects`. `PATCH /subjects/:id` takes any of these and the `version` read. An empty text clears its field. */
+export interface SubjectInput {
+  kind: SubjectKind;
+  /** 1 to 300 characters, with a letter or a digit. */
+  name: string;
+  /** 16 letters and digits, or 11 digits; kept in upper case. */
+  taxCode?: string | null;
+  /** 11 digits. */
+  vatNumber?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  email?: string | null;
+  pec?: string | null;
+  /** Up to 4000 characters. */
+  notes?: string | null;
+}
+
+/** `GET /subjects/duplicates`: `{ pairs }`. A proposal, never applied by itself. */
+export interface DuplicatePair {
+  a: SubjectRow;
+  b: SubjectRow;
+  by: 'same_name' | 'same_tax_code';
+}
+
+/** `POST /subjects/:id/merge`, body `{ into, version, intoVersion }`. `leftAside` is what `:id` had and `into` kept its own of. */
+export interface MergeResult {
+  into: Subject;
+  movedParties: number;
+  trashedParties: number;
+  leftAside: Partial<SubjectInput>;
+}
+
+/** A subject in a practice, or in one of its proceedings. */
+export interface Party extends Versioned {
+  id: string;
+  practice: string;
+  /** Null: of the whole practice. */
+  proceeding: string | null;
+  subject: { id: string; kind: SubjectKind; name: string };
+  role: PartyRole;
+  side: PartySide;
+  label: string | null;
+  position: number;
+}
+/** `GET /practices/:code/parties`, and the answer of `PUT /practices/:code/parties/order` (body `{ ids }`, the whole set). */
+export interface PartyList {
+  items: Party[];
+  conflicts: Conflict[];
+}
+/** `POST /practices/:code/parties`. `PATCH /parties/:id` takes `role`, `side`, `label`, `proceeding` and the `version` read. */
+export interface PartyInput {
+  subjectId: string;
+  /** A proceeding's code, of the same practice. */
+  proceeding?: string | null;
+  role: PartyRole;
+  /** The role's default when absent. */
+  side?: PartySide;
+  label?: string | null;
+}
+
+// --- B5: the firm's members (spec §3) -------------------------------------------------------------------------------
 
 export type MemberRole = 'owner' | 'associate' | 'collaborator' | 'trainee' | 'staff';
 export type MemberState = 'active' | 'invited' | 'left';
@@ -93,6 +228,12 @@ export interface PracticeMembersAndVisibility {
   /** Stored and served, not enforced: on this computer everyone sees everything. */
   visibility: Visibility;
   group: { id: string; name: string } | null;
+  /**
+   * The names of the practice's first client and first counterparty, for the app's own lists. Personal: the mirror
+   * never takes them. The client, the counterparty, its lawyer and the PEC once written on the practice are parties
+   * now, and answer 400 in a body; so does a proceeding's `judge`.
+   */
+  parties: { client: string | null; counterparty: string | null };
 }
 
 /** In an event's answer. A write takes `responsibleMemberId`. */
@@ -150,6 +291,10 @@ export interface MemberView {
 /** The stable names of the refusals a page acts on (`error`), beside the Italian sentence (`detail`). */
 export type WorkErrorName =
   | 'version_conflict'
+  /** A subject a live party of a live practice names is not trashed. */
+  | 'subject_in_use'
+  /** A live party with the same practice, proceeding, subject and role is already there. */
+  | 'party_exists'
   /** A member that holds an account stays the owner, in the firm, and is never trashed; a claim asked twice. */
   | 'self_member'
   /** A member a row names is not trashed: it leaves. */
@@ -173,6 +318,17 @@ type Answer<F extends (...args: never[]) => unknown> = Awaited<ReturnType<F>>;
 
 /** Each line fails to compile when a route's answer no longer satisfies its type. */
 export type ContractHolds = [
+  Holds<Answer<typeof listSubjects>, SubjectList>,
+  Holds<Answer<typeof getSubject>, SubjectCard>,
+  Holds<Answer<typeof createSubject>, SubjectCard>,
+  Holds<Answer<typeof updateSubject>, SubjectCard>,
+  Holds<Answer<typeof restoreSubject>, SubjectCard>,
+  Holds<Answer<typeof listDuplicates>, DuplicatePair[]>,
+  Holds<Answer<typeof mergeSubject>, MergeResult>,
+  Holds<Answer<typeof listParties>, PartyList>,
+  Holds<Answer<typeof orderParties>, PartyList>,
+  Holds<Answer<typeof createParty>, Party>,
+  Holds<Answer<typeof updateParty>, Party>,
   Holds<Answer<typeof getOrganisation>, Organisation>,
   Holds<Answer<typeof listMembers>, Member[]>,
   Holds<Answer<typeof claimMember>, Member>,
@@ -188,4 +344,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
