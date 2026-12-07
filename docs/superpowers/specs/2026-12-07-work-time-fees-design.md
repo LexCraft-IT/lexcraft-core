@@ -157,7 +157,9 @@ line is read from them.
 - `WorkPractice.hourlyRateCents`: int?, `personal; confirm`, as the practice's quote amount. `POST /practices` and
   `PATCH /practices/:code` take it, and a practice's answer carries it.
 
-Empty means no rate. With neither, and none on the entry, the time has no value until one is written (§2.2).
+Empty means no rate. With neither, and none on the entry, the time has no value until one is written (§2.2). A rate is
+whole cents, at most 1,000,000,000 (ten million euro an hour): a day's minutes by the rate is then a whole number held
+exactly, and a rate of zero is a rate (the work is not charged).
 
 ## 4. Fee documents
 
