@@ -183,6 +183,23 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   answer carries `parties: { client, counterparty }`, the names of its first client and counterparty (`partyNames`),
   for the app's own lists; its client, counterparty, lawyer and PEC, and a proceeding's judge, are no longer written
   nor answered, and a body that carries one is 400. The practices' `text` filter reads the parties' names.
+- Time and expenses (`docs/superpowers/specs/2026-12-07-work-time-fees-design.md`, G-687…G-690; plan
+  `docs/superpowers/plans/2026-12-07-work-time-fees.md`). So far the schema of the whole block (`WorkEntry`,
+  `WorkFeeDocument`, `WorkCollection`, `hourlyRateCents` on a member and on a practice: two columns added, three
+  tables made, no table rebuilt), the entries, the rates and the hours; the fee documents, the collections and the
+  totals come with their pull request. `service/entries.ts`: `/entries` (100 a page, the newest day first, the cursor
+  an id), `/views/hours`. Records only (G-687): no tax, no page, no fiscal number, no payment deadline. What a time
+  entry is worth is `src/work/money.ts`, pure: `timeValue` rounds half up to the cent, once, on the entry, in whole
+  numbers, so a total is a sum of entries already rounded; `appliedRate` is the entry's own rate, else the
+  practice's, else the member's (G-690), and a rate of zero is a rate. With no rate the entry counts its minutes and
+  is worth nothing yet. `billing` (not billable, to bill, drafted, billed) is read from the entry's document, never
+  stored; an entry on an issued document is neither changed nor trashed (409 `entry_billed`); a document in the trash
+  holds nothing. An entry of a practice in the trash is neither listed nor counted (the queries ask for a live
+  practice; nothing is written on the entries). Amounts, durations and dates are `personal; confirm`, the member
+  `personal; never`, a description `pseudonymisable`: no message repeats one. An amount is `v.money`, which is Work's
+  one bound for money (`v.cents`: measured, a column takes it and a sum of them); an hourly rate is `v.hourlyRate`.
+  A zod refinement runs on fields that failed their own rule too: one that computes on a day checks `v.isDay` first,
+  or a date that is not one becomes a 500 (`hoursQuerySchema`, `rangeQuerySchema`).
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event

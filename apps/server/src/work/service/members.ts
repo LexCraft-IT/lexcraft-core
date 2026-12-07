@@ -75,8 +75,10 @@ const memberFields = {
   email: v.text(320).nullable(),
   role: v.closed(v.MEMBER_ROLES, 'Ruolo non previsto.'),
   state: v.closed(v.MEMBER_STATES, 'Stato non previsto.'),
+  // What an hour of this member is charged where nothing else was agreed (spec 2026-12-07 §3); null: no rate.
+  hourlyRateCents: v.hourlyRate.nullable(),
 };
-export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true }).strict();
+export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true, hourlyRateCents: true }).strict();
 export const updateMemberSchema = z.object({ ...memberFields, version: v.version }).partial().required({ version: true }).strict();
 export const memberQuerySchema = z.object({ state: v.closed(v.MEMBER_STATES, 'Stato non previsto.').optional() });
 export const claimSchema = z.object({ version: v.version }).strict();
@@ -101,6 +103,7 @@ const serializeMember = (row: WorkMember, selfMemberId: string, groups: Readonly
   // One of the values the table's CHECKs allow.
   role: row.role as MemberRole,
   state: row.state as MemberState,
+  hourlyRateCents: row.hourlyRateCents,
   position: row.position,
   isSelf: row.id === selfMemberId,
   groups: groups.get(row.id) ?? [],
@@ -125,7 +128,7 @@ export function createMember(userId: string, input: z.infer<typeof createMemberS
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const organisation = await organisationOf(tx);
     const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active' };
+    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null };
     const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
     await logChanges(tx, registerId, 'member', '', null, data);
     return serializeMember(row, selfOf(selfMemberId), new Map());
@@ -153,7 +156,7 @@ export function updateMember(userId: string, id: string, input: z.infer<typeof u
   });
 }
 
-/** Whether a row names the member: a practice, an event, a task, a diary entry, a rule or a change, in the trash or not. */
+/** Whether a row names the member: a practice, an event, a task, a diary entry, a rule, a change or a time entry, in the trash or not. */
 async function memberIsNamed(tx: WorkTx, id: string): Promise<boolean> {
   const counts = await Promise.all([
     tx.workPractice.count({ where: { OR: [{ responsibleMemberId: id }, { collaboratorMemberId: id }] } }),
@@ -162,6 +165,7 @@ async function memberIsNamed(tx: WorkTx, id: string): Promise<boolean> {
     tx.workDiaryEntry.count({ where: { authorMemberId: id } }),
     tx.workRule.count({ where: { validatedByMemberId: id } }),
     tx.workChange.count({ where: { authorMemberId: id } }),
+    tx.workEntry.count({ where: { memberId: id } }),
   ]);
   return counts.some((count) => count > 0);
 }
@@ -219,6 +223,13 @@ async function moveReferences(tx: WorkTx, mainRegisterId: string, from: string, 
     await logChanges(tx, mainRegisterId, 'rule', rule.code, rule, { validatedByMemberId: to });
   }
   await tx.task.updateMany({ where: { workAssigneeMemberId: from }, data: { workAssigneeMemberId: to } });
+  // The time and the expenses written under the made-up member are this person's: each in its own register's log.
+  const worked = await tx.workEntry.findMany({ where: { memberId: from }, select: { id: true, registerId: true, practiceId: true, memberId: true } });
+  if (worked.length > 0) {
+    const codes = new Map((await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
+    await tx.workEntry.updateMany({ where: { memberId: from }, data: { memberId: to, version: { increment: 1 } } });
+    for (const entry of worked) await logChanges(tx, entry.registerId, 'entry', codes.get(entry.practiceId) ?? '', entry, { memberId: to });
+  }
 }
 
 /**

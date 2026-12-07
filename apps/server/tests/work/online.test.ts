@@ -13,6 +13,7 @@ describe('where /api/work answers (spec §7.1)', () => {
       '/api/work/status', '/api/work/classes', '/api/work/practices', '/api/work/views/week',
       // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §8): the address book holds the
       // names, tax codes and addresses of clients, counterparties and judges, and never has a route online.
+      '/api/work/entries', '/api/work/views/hours',
       '/api/work/subjects', '/api/work/subjects/duplicates', '/api/work/practices/P-001/parties', '/api/work/members', '/api/work/org', '/api/work/groups',
     ];
     for (const route of routes) {

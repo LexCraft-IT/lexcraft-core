@@ -110,6 +110,8 @@ describe('the data classes of Work (spec §11.1)', () => {
       // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §2-4).
       'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember',
       'WorkUpgrade',
+      // Time, expenses and fee documents (spec 2026-12-07-work-time-fees-design §2, §4, §5).
+      'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
     ]);
     for (const name of SERVER_MODELS) expect(server).toMatch(new RegExp(`^model ${name} \\{`, 'm'));
   });
@@ -201,8 +203,8 @@ describe('subjects, members and every reference to them stay at home', () => {
   it('holds every reference to a subject, a member or the organisation to personal, never, wherever it is', () => {
     const references = all.filter((f) => /(?:^s|S)ubjectId$|(?:^m|M)emberId$|^organisationId$|^mergedIntoId$/.test(f.name));
     expect(references.map((f) => `${f.model}.${f.name}`).sort()).toEqual([
-      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
-      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId',
+      'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
     for (const f of references) expect({ field: `${f.model}.${f.name}`, rule: rule(f) }).toEqual({ field: `${f.model}.${f.name}`, rule: 'personal/never' });
@@ -230,8 +232,8 @@ describe('subjects, members and every reference to them stay at home', () => {
     }
     // Every reference of the list above is found this way too, and the task's, which is a directive.
     expect(found.sort()).toEqual([
-      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
-      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
+      'WorkFeeDocument.recipientSubjectId', 'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
     const classOf = new Map(fields(local, null).map((f) => [`${f.model}.${f.name}`, rule(f)]));

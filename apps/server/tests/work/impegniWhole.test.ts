@@ -39,6 +39,14 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     expect(await prisma.task.count()).toBe(1);
   });
 
+  it('refuses an interval that is not one, without failing', async () => {
+    const api = await lawyer();
+    for (const bad of ['from=ieri&to=oggi', 'from=2027-03-01', 'from=2027-03-10&to=2027-03-01', 'from=2027-01-01&to=2028-06-01']) {
+      expect({ bad, status: (await api.get(`/impegni?${bad}`)).status }).toEqual({ bad, status: 400 });
+    }
+    expect((await api.get('/impegni?from=2027-03-01&to=2027-03-31')).status).toBe(200);
+  });
+
   it('keeps a task with no date without a date', async () => {
     const api = await lawyer();
     const res = await api.post('/impegni', { kind: 'task', title: 'Senza data' });

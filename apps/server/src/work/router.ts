@@ -14,6 +14,7 @@ import { assertWorkUpgraded } from './upgrade/startup';
 import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, seenSchema, snoozeAlert, snoozeSchema } from './service/alerts';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
+import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
@@ -67,7 +68,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -337,6 +338,28 @@ router.patch('/parties/:partyId', async (req, res) => {
 });
 router.delete('/parties/:partyId', async (req, res) => {
   res.json(await trashParty(who(req), req.params.partyId, versionOf(req)));
+});
+
+// --- Time and expenses (spec 2026-12-07 §2, §8) ------------------------------------------------------------------
+// What a firm did for a client, and for how much: local only, never mirrored, not among the local MCP server's routes.
+
+router.get('/entries', async (req, res) => {
+  res.json(await listEntries(who(req), entryQuerySchema.parse(req.query)));
+});
+router.post('/entries', async (req, res) => {
+  created(res, await createEntry(who(req), createEntrySchema.parse(req.body)));
+});
+router.patch('/entries/:entryId', async (req, res) => {
+  res.json(await updateEntry(who(req), req.params.entryId, updateEntrySchema.parse(req.body)));
+});
+router.delete('/entries/:entryId', async (req, res) => {
+  res.json(await trashEntry(who(req), req.params.entryId, versionOf(req)));
+});
+router.post('/entries/:entryId/restore', async (req, res) => {
+  res.json(await restoreEntry(who(req), req.params.entryId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/views/hours', async (req, res) => {
+  res.json(await hoursView(who(req), hoursQuerySchema.parse(req.query)));
 });
 
 // --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------

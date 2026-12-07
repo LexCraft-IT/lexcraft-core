@@ -35,6 +35,7 @@ export function serializePractice(row: WorkPractice, people: People, parties: Pa
     outcome: row.outcome,
     quoteStatus: row.quoteStatus,
     quoteAmountCents: row.quoteAmountCents,
+    hourlyRateCents: row.hourlyRateCents,
     notes: row.notes,
     insolvencyProcedure: row.insolvencyProcedure,
     version: row.version,

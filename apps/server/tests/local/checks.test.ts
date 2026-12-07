@@ -51,6 +51,10 @@ const VALID: Record<string, Record<string, unknown>> = {
   work_organisations: {},
   work_members: {},
   work_groups: {},
+  // Time, expenses and fee documents (spec 2026-12-07-work-time-fees-design §2, §4, §5).
+  work_entries: { kind: 'time', minutes: 60 },
+  work_fee_documents: { kind: 'proforma', status: 'draft' },
+  work_collections: { amount_cents: 100 },
 };
 // One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
 const BREAKS: Record<string, Record<string, unknown>> = {
@@ -119,6 +123,15 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_members_role_check: { role: 'partner' },
   work_members_state_check: { state: 'retired' },
   work_members_name_check: { name: '' },
+  work_entries_kind_check: { kind: 'travel' },
+  work_entries_time_check: { minutes: 0 },
+  work_entries_expense_check: { kind: 'expense', minutes: null, amount_cents: 0 },
+  work_entries_rate_check: { rate_cents: -1 },
+  work_fee_documents_kind_check: { kind: 'quote' },
+  work_fee_documents_status_check: { status: 'paid' },
+  work_fee_documents_amount_check: { amount_cents: -1 },
+  work_fee_documents_proforma_check: { proforma_id: 'a-proforma-of-a-proforma' },
+  work_collections_amount_check: { amount_cents: 0 },
   work_groups_name_check: { name: '\t' },
 };
 

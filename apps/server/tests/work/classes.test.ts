@@ -21,6 +21,8 @@ describe('the classes of the Work fields (spec §11.1)', () => {
     expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set([
       'WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState',
       'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember', 'WorkUpgrade',
+      // Time, expenses and fee documents (spec 2026-12-07).
+      'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
     ]));
   });
 
