@@ -11,7 +11,10 @@ import type { serializeDiaryEntry, serializeEvent, serializePractice, serializeR
 import type { claimMember, getOrganisation, listGroups, listMembers } from './service/members';
 import type { createEventTasks, listTaskAssignees, setTaskAssignee, taskProposals } from './service/eventTasks';
 import type { LinkedTask } from './service/linkedTasks';
+import type { feesView, practiceAccounts, toBillView } from './service/accounts';
+import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
+import type { createFeeDocument, getFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
 
@@ -302,6 +305,16 @@ export type WorkErrorName =
   | 'party_exists'
   /** An entry on an issued fee document is neither changed nor trashed: the document is reopened first. */
   | 'entry_billed'
+  /** Issuing a draft with something missing (the body also carries `missing`); an issued invoice left without its number or date. */
+  | 'fee_document_incomplete'
+  /** A change an issued document does not take, or its trashing. */
+  | 'fee_document_issued'
+  /** A collection on a draft; an invoice from a proforma that is not issued. */
+  | 'fee_document_draft'
+  /** Reopening a document a collection is on. */
+  | 'fee_document_collected'
+  /** A second invoice from a proforma a live one follows; reopening a proforma an invoice follows. */
+  | 'proforma_invoiced'
   /** A member that holds an account stays the owner, in the firm, and is never trashed; a claim asked twice. */
   | 'self_member'
   /** A member a row names is not trashed: it leaves. */
@@ -318,8 +331,7 @@ export interface WorkError {
 }
 
 // --- B3: time, expenses and fee documents (spec 2026-12-07) ---------------------------------------------------------
-// Every amount is whole cents, every duration whole minutes. The entries and the hours are built; the fee documents,
-// the collections and the totals come with their pull request, and their types with them.
+// Every amount is whole cents, every duration whole minutes.
 
 /** A civil day, YYYY-MM-DD. */
 export type Day = string;
@@ -392,6 +404,174 @@ export interface EntriesPage {
   nextCursor: string | null;
 }
 
+export type FeeDocumentMissing = 'recipient' | 'reason' | 'amount' | 'invoiceNumber';
+
+/** A subject of the address book, as a document names its recipient: its id, and its name as it is now. */
+export interface SubjectRef {
+  id: string;
+  name: string;
+}
+
+/** A request for money, as a record: a proforma or an invoice, with one amount. */
+export interface FeeDocument {
+  id: string;
+  version: number;
+  kind: FeeDocumentKind;
+  status: 'draft' | 'issued';
+  /** Read, never stored: what was collected, and whether an invoice follows a proforma. */
+  state: FeeDocumentState;
+  /** The firm's label: the practice's code and a counter never given twice. Not a fiscal number. */
+  number: string;
+  practice: CodeRef;
+  /** On an invoice: the proforma it follows. */
+  proforma: FeeDocumentRef | null;
+  /** On a proforma: the live invoice that follows it, a draft included. */
+  invoice: FeeDocumentRef | null;
+  /** Typed by the lawyer, as his invoicing program gave it. */
+  invoiceNumber: string | null;
+  invoicedOn: Day | null;
+  recipient: SubjectRef | null;
+  reason: string | null;
+  /** What the document amounts to: the lawyer's own amount, or on a draft without one the sum of its entries. */
+  amountCents: number;
+  /** True when the lawyer wrote the amount; false when it follows the entries. Always true once issued. */
+  amountSet: boolean;
+  /** The sum of its entries, whatever the amount says. An invoice that follows a proforma reads its proforma's. */
+  entriesCents: number;
+  entriesMinutes: number;
+  entriesCount: number;
+  issuedOn: Day | null;
+  /** What was collected on it; on an invoice, on its proforma too. */
+  collectedCents: number;
+  /** The day of its latest collection. */
+  collectedOn: Day | null;
+  /** Its amount less what was collected, never below zero; zero on a draft and on an invoiced proforma. */
+  outstandingCents: number;
+  /** What keeps a draft from being issued; empty once issued. */
+  missing: FeeDocumentMissing[];
+  notes: string | null;
+  createdAt: Iso;
+  updatedAt: Iso;
+}
+/** `GET /fee-documents/:id`, and the answer of every write of a document. */
+export interface FeeDocumentDetail extends FeeDocument {
+  entries: Entry[];
+  collections: Collection[];
+}
+
+/** `POST /fee-documents`. `PATCH /fee-documents/:id` takes the rest but `practice`, `kind`, `proformaId` and `take`, with the `version` read. */
+export interface FeeDocumentInput {
+  /** On creation only: a practice's code. */
+  practice: string;
+  /** On creation only. */
+  kind: FeeDocumentKind;
+  /** On creation only, an invoice's: the issued proforma it follows. Never with `take` or `entryIds`. */
+  proformaId?: string;
+  /** On creation only: true takes every entry of the practice that is to bill. Never together with `entryIds`. */
+  take?: boolean;
+  /** The whole set of its entries, a draft's only: billable entries of its practice, on no other live document. */
+  entryIds?: string[];
+  recipientSubjectId?: string | null;
+  reason?: string | null;
+  /** Null gives the amount back to the entries, a draft's only. */
+  amountCents?: number | null;
+  invoiceNumber?: string | null;
+  invoicedOn?: Day | null;
+  notes?: string | null;
+}
+
+/** `GET /fee-documents`: 50 a page, the drafts first, then the newest. */
+export interface FeeDocumentsPage {
+  documents: FeeDocument[];
+  nextCursor: string | null;
+}
+
+/** Money that came in, as a record: on a document, or an advance on the practice. */
+export interface Collection {
+  id: string;
+  version: number;
+  practice: CodeRef;
+  feeDocument: FeeDocumentRef | null;
+  date: Day;
+  amountCents: number;
+  note: string | null;
+  createdAt: Iso;
+  updatedAt: Iso;
+}
+/** `POST /collections`: a document's id, or for an advance a practice's code; one of the two. */
+export interface CollectionInput {
+  feeDocumentId?: string | null;
+  practice?: string;
+  date: Day;
+  amountCents: number;
+  note?: string | null;
+}
+/** `GET /collections`: 100 a page, the newest day first; `totalCents` is the sum of all the filter finds. */
+export interface CollectionsPage {
+  collections: Collection[];
+  totalCents: number;
+  nextCursor: string | null;
+}
+
+/** The totals (spec §6), of one practice or of all the practices of a scope. A proforma and its invoice count once. */
+export interface Accounts {
+  /** The minutes of every time entry. */
+  minutes: number;
+  /** The value of every billable time entry. */
+  timeCents: number;
+  /** Every expense, billable or not. */
+  expensesCents: number;
+  /** The minutes of the time entries that are to bill or on a draft. */
+  toBillMinutes: number;
+  /** The value of the entries that are to bill or on a draft: time and expenses. */
+  toBillCents: number;
+  /** Of `toBillMinutes`, the ones with no rate that applies: they are worth nothing yet. */
+  unratedMinutes: number;
+  /** The amounts of the issued documents, a proforma an issued invoice follows left out. */
+  issuedCents: number;
+  /** Every collection, on a document or not. */
+  collectedCents: number;
+  /** For each document counted in `issuedCents`, its amount less what was collected; never below zero. */
+  outstandingCents: number;
+}
+
+/** `GET /practices/:code/accounts`. */
+export interface PracticeAccounts {
+  practice: CodeRef;
+  accounts: Accounts;
+  /** The practice's quote, from the two fields it already has. */
+  quote: { status: string | null; amountCents: number | null };
+  /** The practice's own hourly rate; null when it has none. */
+  rateCents: number | null;
+  /** The hourly rate of the practice's responsible, which applies to his time when the practice has none. */
+  responsibleRateCents: number | null;
+  /** The practice's drafts, for «Prepara il proforma»: with one, the page adds to it. */
+  drafts: FeeDocumentRef[];
+}
+
+/** `GET /views/to-bill`: one row per practice with something to bill. */
+export interface ToBill {
+  practices: Array<{
+    practice: CodeRef;
+    minutes: number;
+    timeCents: number;
+    expensesCents: number;
+    totalCents: number;
+    unratedMinutes: number;
+    /** Who the time to bill is of. */
+    members: MemberRef[];
+    drafts: FeeDocumentRef[];
+  }>;
+  totalCents: number;
+}
+
+/** `GET /views/fees`. The months are whole calendar months, the current one in Rome last. */
+export interface Fees {
+  accounts: Accounts;
+  /** `month` is `YYYY-MM`: what was issued, by `issuedOn`, and collected, by a collection's date, in it. */
+  months: Array<{ month: string; issuedCents: number; collectedCents: number }>;
+}
+
 /** `GET /views/hours`: one row per day of the range, the empty days included. */
 export interface Hours {
   from: Day;
@@ -413,6 +593,20 @@ export type ContractHolds = [
   Holds<Answer<typeof updateEntry>, Entry>,
   Holds<Answer<typeof restoreEntry>, Entry>,
   Holds<Answer<typeof hoursView>, Hours>,
+  Holds<Answer<typeof listFeeDocuments>, FeeDocumentsPage>,
+  Holds<Answer<typeof getFeeDocument>, FeeDocumentDetail>,
+  Holds<Answer<typeof createFeeDocument>, FeeDocumentDetail>,
+  Holds<Answer<typeof updateFeeDocument>, FeeDocumentDetail>,
+  Holds<Answer<typeof takeEntries>, FeeDocumentDetail>,
+  Holds<Answer<typeof reopenFeeDocument>, FeeDocumentDetail>,
+  Holds<Answer<typeof restoreFeeDocument>, FeeDocumentDetail>,
+  Holds<Answer<typeof listCollections>, CollectionsPage>,
+  Holds<Answer<typeof createCollection>, Collection>,
+  Holds<Answer<typeof updateCollection>, Collection>,
+  Holds<Answer<typeof restoreCollection>, Collection>,
+  Holds<Answer<typeof practiceAccounts>, PracticeAccounts>,
+  Holds<Answer<typeof toBillView>, ToBill>,
+  Holds<Answer<typeof feesView>, Fees>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -439,4 +633,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

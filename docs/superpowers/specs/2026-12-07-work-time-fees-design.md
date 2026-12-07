@@ -197,7 +197,7 @@ exactly, and a rate of zero is a rate (the work is not charged).
    only `notes`, `invoiceNumber` and `invoicedOn` are written; anything else is 409 `fee_document_issued`.
 3. **Reopened** (`POST /fee-documents/:id/reopen`): a draft again, with the amount and the rates it was issued with,
    for the lawyer to correct. Refused with 409 `fee_document_collected` while a collection is on it, and with 409
-   `proforma_invoiced` while an invoice follows it.
+   `proforma_invoiced` while an invoice follows it (with both, the answer names the invoice: it goes first).
 4. **In the trash**: a draft only (409 `fee_document_issued` otherwise). Its entries are to bill again while it is
    there, and come back to it with a restore unless another document took them.
 
@@ -234,6 +234,19 @@ request for money.
 the practice's, it counts every document ever made for it, and a number is never given twice, whatever happened to the
 document. It is a label for the firm, not a fiscal number, and gaps are expected. The page writes «Proforma P-002/01»
 or «Parcella n. 14/2026 (P-002/01)».
+
+### 4.5 The recipient and the address book
+
+The recipient is a subject of the address book (the subjects spec), live when it is given to a document.
+
+- A subject that a live document of a live practice names as its recipient is **in use**, as one a party names: it is
+  not trashed (409 `subject_in_use`).
+- Two subjects merged: every document the one that goes was the recipient of names the one that stays, a draft and an
+  issued one alike. An issued document says who was asked, not how the address book spelled him that day.
+- A practice that comes back from the trash brings back the recipients of its documents, as it does its parties'
+  subjects.
+- A draft that comes back from the trash after its recipient went there still says who it was, and lists `recipient`
+  as missing.
 
 ## 5. Collections
 
@@ -294,7 +307,7 @@ fixed Italian messages, a `version` on every write, uuids checked by a `router.p
 | Area | Routes |
 | --- | --- |
 | Entries | `GET /entries`: filters `practice` (a code), `member`, `kind`, `billing`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /entries`; `PATCH /entries/:id`; `DELETE /entries/:id?version=`; `POST /entries/:id/restore` |
-| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page.<br>`POST /fee-documents`, by itself or with `proformaId`; `GET /fee-documents/:id` (with its entries and collections, an invoice's read through its proforma); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
+| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page. `state` is read, not stored: it filters a page's own rows, so a page may hold fewer than 50, or none, while `nextCursor` says that more follow.<br>`POST /fee-documents`, by itself or with `proformaId`; `GET /fee-documents/:id` (with its entries and collections, an invoice's read through its proforma); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
 | Collections | `GET /collections`: filters `practice`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /collections`; `PATCH /collections/:id`; `DELETE /collections/:id?version=`; `POST /collections/:id/restore` |
 | A practice | `GET /practices/:code/accounts`: `PracticeAccounts`, for the «Tempi e compensi» tab.<br>`GET /views/practice/:code` gains `accounts: Accounts`, for «Conti della pratica» |
 | Compensi | `GET /views/to-bill`: filters `scope`, `member`. One row per practice with something to bill |
@@ -532,7 +545,7 @@ Work. New `error` values, all 409:
 | `error` | When |
 | --- | --- |
 | `entry_billed` | a change to, or the trashing of, an entry on an issued document |
-| `fee_document_incomplete` | issuing a draft with something missing, or leaving an issued invoice without its number or date. The body also carries `missing` |
+| `fee_document_incomplete` | issuing a draft with something missing: the body also carries `missing`, and nothing was written. Also leaving an issued invoice without its number or date |
 | `fee_document_issued` | a change an issued document does not take, or its trashing |
 | `fee_document_draft` | a collection on a draft; an invoice from a proforma that is not issued |
 | `fee_document_collected` | reopening a document a collection is on |

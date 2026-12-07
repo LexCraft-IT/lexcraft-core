@@ -17,8 +17,8 @@ import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type W
  *   are logged as `subject`, with an empty code: the log's keys name nobody.
  * - Nothing is unique: two subjects may share a name or a tax code. `GET /subjects/duplicates` proposes the pairs, and
  *   only the lawyer merges them.
- * - A subject is **in use** while a live party of a live practice names it, in any register: it is not trashed then
- *   (409 `subject_in_use`).
+ * - A subject is **in use** while a live party of a live practice names it, or a live fee document of one names it as
+ *   its recipient, in any register: it is not trashed then (409 `subject_in_use`).
  * - The roles and the conflicts an answer carries are the ones of the session's register.
  * - A subject renamed keeps no alias (an alias is a merged subject's name): the name it had is in the change log,
  *   `subject`, field `name`, as a member's is.
@@ -327,6 +327,9 @@ export function trashSubject(userId: string, id: string, version: number) {
     if ((await tx.workParty.count({ where: { subjectId: row.id, deletedAt: null, practice: { deletedAt: null } } })) > 0) {
       throw new AppError(409, 'Il soggetto compare in una o più pratiche: toglierlo dalle pratiche prima di eliminarlo.', 'subject_in_use');
     }
+    if ((await tx.workFeeDocument.count({ where: { recipientSubjectId: row.id, deletedAt: null, practice: { deletedAt: null } } })) > 0) {
+      throw new AppError(409, 'Il soggetto è il destinatario di un documento di compenso: cambiarlo nel documento prima di eliminarlo.', 'subject_in_use');
+    }
     const deletedAt = new Date();
     assertUpdated((await tx.workSubject.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'subject', '', row, { deletedAt });
@@ -408,6 +411,7 @@ const FILLED = ['taxCode', 'vatNumber', 'address', 'phone', 'email', 'pec', 'not
  * - every party of `:id` names `into` instead, in whatever register and whether live or in the trash with its
  *   practice. One that `into` already has (the same practice, proceeding and role) does not move: live, it goes to the
  *   trash; in the trash, it is kept from coming back with its practice;
+ * - every fee document `:id` is the recipient of names `into` instead, a draft and an issued one alike;
  * - the fields `into` has empty take `:id`'s; where both have a value `into` keeps its own, and the answer says what was
  *   left aside;
  * - `:id`'s name and its aliases become aliases of `into`, or a text that still says the old name would pass in clear;
@@ -446,6 +450,15 @@ export function mergeSubject(userId: string, id: string, input: z.infer<typeof m
       await tx.workParty.update({ where: { id: party.id }, data: { subjectId: into.id, version: { increment: 1 } } });
       await logChanges(tx, party.registerId, 'party', code, party, { subjectId: into.id }, now);
       if (party.deletedAt === null && party.registerId === registerId) movedParties += 1;
+    }
+
+    // 1b. The fee documents `:id` is the recipient of name `into` instead, whatever their register and their state: an
+    // issued one too, which says who was asked and not how the address book spelled him that day.
+    const documents = await tx.workFeeDocument.findMany({ where: { recipientSubjectId: from.id }, orderBy: [{ practiceId: 'asc' }, { seq: 'asc' }] });
+    const documentCodes = await practiceCodes(tx, documents.map((document) => document.practiceId));
+    for (const document of documents) {
+      await tx.workFeeDocument.update({ where: { id: document.id }, data: { recipientSubjectId: into.id, version: { increment: 1 } } });
+      await logChanges(tx, document.registerId, 'feeDocument', documentCodes.get(document.practiceId) ?? '', document, { recipientSubjectId: into.id }, now);
     }
 
     // 2. The fields.

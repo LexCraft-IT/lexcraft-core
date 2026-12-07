@@ -107,6 +107,8 @@ export const money = cents;
 export const hourlyRate = z.number().int({ message: 'Una tariffa è un numero intero di centesimi.' }).min(0, { message: 'La tariffa non può essere negativa.' }).max(1_000_000_000, { message: 'La tariffa è troppo grande.' });
 export const ENTRY_KINDS = ['time', 'expense'] as const;
 export const ENTRY_BILLINGS = ['not_billable', 'to_bill', 'drafted', 'billed'] as const;
+export const FEE_DOCUMENT_KINDS = ['proforma', 'invoice'] as const;
+export const FEE_DOCUMENT_STATES = ['draft', 'issued', 'part_collected', 'collected', 'invoiced'] as const;
 export const SUBJECT_KINDS = ['person', 'organisation'] as const;
 /** The parties' roles, each with its default side (spec 2026-12-03 §2.2). The tables' CHECKs hold the same sets. */
 export const PARTY_ROLES = ['client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'] as const;

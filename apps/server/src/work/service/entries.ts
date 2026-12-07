@@ -3,10 +3,11 @@ import type { Prisma, WorkEntry } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { addDays } from '../../lingo/studyDay';
 import { chunks } from '../chunks';
-import type { Entry, EntryBilling, EntryKind, EntriesPage, FeeDocumentKind, FeeDocumentRef, Hours } from '../contract';
+import type { Entry, EntryBilling, EntryKind, EntriesPage, FeeDocumentRef, Hours } from '../contract';
 import { appliedRate, timeValue } from '../money';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
+import { feeDocumentRefs } from './feeDocuments';
 import { assertAssignable, loadPeople, memberRef, selfOf, type People } from './people';
 import { livePractice } from './read';
 
@@ -78,14 +79,15 @@ type Around = {
   proceedings: ReadonlyMap<string, string>;
   events: ReadonlyMap<string, string>;
   rates: ReadonlyMap<string, number | null>;
-  documents: ReadonlyMap<string, FeeDocumentRef & { live: boolean }>;
+  /** The live documents these entries are on, as an entry names them; one in the trash is not among them. */
+  documents: ReadonlyMap<string, FeeDocumentRef>;
   people: People;
 };
 
 /** Where an entry stands: not to be charged, to bill, on a draft, on an issued document. One in the trash holds nothing. */
-function billingOf(row: WorkEntry, document: (FeeDocumentRef & { live: boolean }) | undefined): EntryBilling {
+function billingOf(row: WorkEntry, document: FeeDocumentRef | undefined): EntryBilling {
   if (!row.billable) return 'not_billable';
-  if (!document || !document.live) return 'to_bill';
+  if (!document) return 'to_bill';
   return document.state === 'draft' ? 'drafted' : 'billed';
 }
 
@@ -112,14 +114,14 @@ function serializeEntry(row: WorkEntry, around: Around): Entry {
     description: row.description,
     billable: row.billable,
     billing: billingOf(row, document),
-    feeDocument: document && document.live ? { id: document.id, number: document.number, kind: document.kind, state: document.state } : null,
+    feeDocument: document ?? null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
 }
 
 /** What these entries need of the rows around them, read in pieces (a page is 100 entries; a document's set may be more). */
-async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
+async function around(tx: WorkTx, rows: readonly WorkEntry[], known?: ReadonlyMap<string, FeeDocumentRef>): Promise<Around> {
   const ids = (pick: (row: WorkEntry) => string | null): string[] => [...new Set(rows.flatMap((row) => (pick(row) === null ? [] : [pick(row) as string])))];
   const practices = new Map<string, { code: string; hourlyRateCents: number | null }>();
   for (const part of chunks(ids((row) => row.practiceId))) {
@@ -133,13 +135,9 @@ async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
   for (const part of chunks(ids((row) => row.eventId))) {
     for (const event of await tx.workEvent.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) events.set(event.id, event.code);
   }
-  const documents = new Map<string, FeeDocumentRef & { live: boolean }>();
-  for (const part of chunks(ids((row) => row.feeDocumentId))) {
-    for (const document of await tx.workFeeDocument.findMany({ where: { id: { in: part } }, select: { id: true, number: true, kind: true, status: true, deletedAt: true } })) {
-      // What was collected on it is said by the documents' own routes: for an entry, a document is a draft or issued.
-      documents.set(document.id, { id: document.id, number: document.number, kind: document.kind as FeeDocumentKind, state: document.status === 'issued' ? 'issued' : 'draft', live: document.deletedAt === null });
-    }
-  }
+  // Each live document as its own routes say it: a draft, issued, collected in part or in whole, invoiced. A document's
+  // card already knows its own, and gives them: its entries are not read a second time to say where it stands.
+  const documents = known ?? (await feeDocumentRefs(tx, ids((row) => row.feeDocumentId)));
   // A firm has tens of members, not thousands.
   const rates = new Map((await tx.workMember.findMany({ select: { id: true, hourlyRateCents: true } })).map((member) => [member.id, member.hourlyRateCents]));
   return { practices, proceedings, events, rates, documents, people: await loadPeople(tx) };
@@ -148,6 +146,20 @@ async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
 /** An entry as it is answered. */
 async function answer(tx: WorkTx, row: WorkEntry): Promise<Entry> {
   return serializeEntry(row, await around(tx, [row]));
+}
+
+/**
+ * These entries as they are answered, in the order given: a document's card lists the ones it covers. `documents` are
+ * the live documents the entries are on, when the caller has read them already.
+ */
+export async function serializeEntries(tx: WorkTx, rows: readonly WorkEntry[], documents?: ReadonlyMap<string, FeeDocumentRef>): Promise<Entry[]> {
+  const context = await around(tx, rows, documents);
+  return rows.map((row) => serializeEntry(row, context));
+}
+
+/** The live entries on these documents (at most a chunk of them), the oldest day first, as a document lists them. */
+export function entriesOf(tx: WorkTx, documentIds: readonly string[]): Promise<WorkEntry[]> {
+  return tx.workEntry.findMany({ where: { feeDocumentId: { in: [...documentIds] }, deletedAt: null }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] });
 }
 
 /** The live entry of an id, in a live practice of the register (404 otherwise). */

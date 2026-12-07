@@ -8,6 +8,7 @@ import { AppError } from '../middleware/errorHandler';
 import { areasByType } from './service/lists';
 import { loadPeople, memberRef } from './service/people';
 import { EVENT_INCLUDE, livePractice, viewEvents, type LoadedEvent } from './service/read';
+import { accountsOfPractice } from './service/accounts';
 import { NO_PARTY_NAMES, partyNames } from './service/parties';
 import { serializePractice, serializeProceeding } from './service/serialize';
 
@@ -196,6 +197,8 @@ export function practiceCard(userId: string, code: string, query: z.infer<typeof
     return {
       today: day,
       practice: serializePractice(practice, people, (await partyNames(tx, [practice])).get(practice.id) ?? NO_PARTY_NAMES),
+      // «Conti della pratica»: its totals of time and fees (spec 2026-12-07 §6).
+      accounts: await accountsOfPractice(tx, registerId, practice.id),
       proceedings: proceedings.map((proceeding) => serializeProceeding(proceeding, practice.code)),
       events,
       nextEvent: next && { code: next.code, title: next.title, effectiveDate: next.effectiveDate, daysLeft: next.daysLeft },

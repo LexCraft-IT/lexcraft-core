@@ -184,10 +184,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   for the app's own lists; its client, counterparty, lawyer and PEC, and a proceeding's judge, are no longer written
   nor answered, and a body that carries one is 400. The practices' `text` filter reads the parties' names.
 - Time and expenses (`docs/superpowers/specs/2026-12-07-work-time-fees-design.md`, G-687…G-690; plan
-  `docs/superpowers/plans/2026-12-07-work-time-fees.md`). So far the schema of the whole block (`WorkEntry`,
+  `docs/superpowers/plans/2026-12-07-work-time-fees.md`). The schema of the whole block (`WorkEntry`,
   `WorkFeeDocument`, `WorkCollection`, `hourlyRateCents` on a member and on a practice: two columns added, three
-  tables made, no table rebuilt), the entries, the rates and the hours; the fee documents, the collections and the
-  totals come with their pull request. `service/entries.ts`: `/entries` (100 a page, the newest day first, the cursor
+  tables made, no table rebuilt), the entries, the rates and the hours; then the fee documents, the collections and
+  the totals. `service/entries.ts`: `/entries` (100 a page, the newest day first, the cursor
   an id), `/views/hours`. Records only (G-687): no tax, no page, no fiscal number, no payment deadline. What a time
   entry is worth is `src/work/money.ts`, pure: `timeValue` rounds half up to the cent, once, on the entry, in whole
   numbers, so a total is a sum of entries already rounded; `appliedRate` is the entry's own rate, else the
@@ -200,6 +200,29 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   one bound for money (`v.cents`: measured, a column takes it and a sum of them); an hourly rate is `v.hourlyRate`.
   A zod refinement runs on fields that failed their own rule too: one that computes on a day checks `v.isDay` first,
   or a date that is not one becomes a 500 (`hoursQuerySchema`, `rangeQuerySchema`).
+- Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
+  `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
+  a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;
+  `/collections` (100 a page, with `totalCents` of all the filter finds); `/practices/:code/accounts`,
+  `/views/to-bill`, `/views/fees`, and `accounts` in `/views/practice/:code`. A draft's amount follows its entries
+  until the lawyer writes his own; **issuing writes** the amount on the document and the applied rate on each of its
+  time entries (zero where there was none), so neither moves again; reopened, it is a draft with what it was issued
+  with. With something missing the issue writes nothing and answers 409 `fee_document_incomplete` with `missing`
+  (the one refusal with a third key: the route builds it, `AppError` carries no payload). What was collected and
+  where a document stands (`state`) are read, never stored: `describe` in `feeDocuments.ts` is the one place that
+  says them, for a card, a list row and a `FeeDocumentRef` alike. **A proforma and its invoice are two records of
+  one request (G-689)**: the invoice starts as the proforma's copy, has no entries of its own (it reads the
+  proforma's), counts what the proforma collected, and once it is issued the proforma is `invoiced` and is left out
+  of `issuedCents` and of what is outstanding, in `accounts.ts` as in the months of `/views/fees`: a total that sums
+  documents skips a proforma an issued invoice follows, or it counts the request twice. «Da fatturare» is what the
+  entries are worth (to bill or on a draft); «Emesso» is what the issued documents say: two numbers, never
+  reconciled. The totals are read in groups by the database (`groupBy` on practice, member, rate, minutes) with a
+  relation filter for the live practices, never with a list of ids. The number is the practice's code and the
+  highest `seq` of its documents plus one, the trash included: nothing deletes a document's row, so a number is never
+  given twice. A recipient is a subject of the address book: one a live document of a live practice names is in
+  use (409 `subject_in_use`), a merge moves the documents to the surviving subject, and a practice back from the
+  trash brings its documents' recipients back, as a party's. No message repeats a reason, a note or a recipient;
+  the log names a document and a collection by their practice's code.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
