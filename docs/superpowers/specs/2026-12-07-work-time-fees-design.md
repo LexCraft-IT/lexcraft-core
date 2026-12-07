@@ -78,9 +78,9 @@ records. The owner's words:
   rows. No query takes a list of ids that grows with the register (SQLite takes 999 values per statement, and Prisma
   does not split an ordered query, a count or a relation load: `src/work/chunks.ts`). The lists are paged and the
   totals are read by register and by practice.
-- **How large an amount may be.** The money columns of Work are `Int`, and `v.cents` today allows up to 10^14. The
-  first pull request measures what a column takes through Prisma on the local file and holds every amount, old and
-  new, to it. Until then the contract's bound is 2,000,000,000 cents a row.
+- **How large an amount may be.** Measured on the local file: a money column takes through Prisma every amount the
+  existing validator of Work allows (`v.cents`, up to 10^14 cents), and a sum of them. So B3 has no bound of its own:
+  an amount is whole cents, not negative, within that one. A total is a sum of rows, computed and never stored.
 
 ## 1. What is added, in one table
 
