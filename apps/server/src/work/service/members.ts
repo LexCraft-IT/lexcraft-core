@@ -75,8 +75,10 @@ const memberFields = {
   email: v.text(320).nullable(),
   role: v.closed(v.MEMBER_ROLES, 'Ruolo non previsto.'),
   state: v.closed(v.MEMBER_STATES, 'Stato non previsto.'),
+  // What an hour of this member is charged where nothing else was agreed (spec 2026-12-07 §3); null: no rate.
+  hourlyRateCents: v.hourlyRate.nullable(),
 };
-export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true }).strict();
+export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true, hourlyRateCents: true }).strict();
 export const updateMemberSchema = z.object({ ...memberFields, version: v.version }).partial().required({ version: true }).strict();
 export const memberQuerySchema = z.object({ state: v.closed(v.MEMBER_STATES, 'Stato non previsto.').optional() });
 export const claimSchema = z.object({ version: v.version }).strict();
@@ -101,6 +103,7 @@ const serializeMember = (row: WorkMember, selfMemberId: string, groups: Readonly
   // One of the values the table's CHECKs allow.
   role: row.role as MemberRole,
   state: row.state as MemberState,
+  hourlyRateCents: row.hourlyRateCents,
   position: row.position,
   isSelf: row.id === selfMemberId,
   groups: groups.get(row.id) ?? [],
@@ -125,7 +128,7 @@ export function createMember(userId: string, input: z.infer<typeof createMemberS
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const organisation = await organisationOf(tx);
     const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active' };
+    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null };
     const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
     await logChanges(tx, registerId, 'member', '', null, data);
     return serializeMember(row, selfOf(selfMemberId), new Map());

@@ -94,6 +94,19 @@ export const DIARY_KINDS = ['note', 'outcome'] as const;
 export const MEMBER_ROLES = ['owner', 'associate', 'collaborator', 'trainee', 'staff'] as const;
 export const MEMBER_STATES = ['active', 'invited', 'left'] as const;
 export const VISIBILITIES = ['firm', 'group', 'own'] as const;
+/**
+ * An amount of time and fees (spec 2026-12-07): whole cents, within the one bound every amount of Work has (`cents`).
+ * Measured on the local file: a money column takes it through Prisma, and a sum of them (`tests/work/entries.test.ts`).
+ * A total is a sum of rows: computed, never stored.
+ */
+export const money = cents;
+/**
+ * An hourly rate, in cents: at most ten million euro an hour, so that a day's minutes by the rate is still a whole
+ * number a double holds exactly (`money.ts`, `timeValue`).
+ */
+export const hourlyRate = z.number().int({ message: 'Una tariffa è un numero intero di centesimi.' }).min(0, { message: 'La tariffa non può essere negativa.' }).max(1_000_000_000, { message: 'La tariffa è troppo grande.' });
+export const ENTRY_KINDS = ['time', 'expense'] as const;
+export const ENTRY_BILLINGS = ['not_billable', 'to_bill', 'drafted', 'billed'] as const;
 export const SUBJECT_KINDS = ['person', 'organisation'] as const;
 /** The parties' roles, each with its default side (spec 2026-12-03 §2.2). The tables' CHECKs hold the same sets. */
 export const PARTY_ROLES = ['client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'] as const;

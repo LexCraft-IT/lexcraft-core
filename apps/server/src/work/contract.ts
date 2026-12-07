@@ -11,6 +11,7 @@ import type { serializeDiaryEntry, serializeEvent, serializePractice, serializeR
 import type { claimMember, getOrganisation, listGroups, listMembers } from './service/members';
 import type { createEventTasks, listTaskAssignees, setTaskAssignee, taskProposals } from './service/eventTasks';
 import type { LinkedTask } from './service/linkedTasks';
+import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
 
@@ -174,6 +175,8 @@ export interface Member {
   email: string | null;
   role: MemberRole;
   state: MemberState;
+  /** What an hour of this member is charged, in cents, where neither the entry nor the practice says (spec 2026-12-07 §3). */
+  hourlyRateCents: number | null;
   position: number;
   /** The member that holds the session's account. */
   isSelf: boolean;
@@ -195,6 +198,8 @@ export interface MemberInput {
   email?: string | null;
   role: MemberRole;
   state?: MemberState;
+  /** In cents; null: no rate. */
+  hourlyRateCents?: number | null;
 }
 
 /** `GET /groups`, `PUT /groups` (`{ groups }`). */
@@ -295,6 +300,8 @@ export type WorkErrorName =
   | 'subject_in_use'
   /** A live party with the same practice, proceeding, subject and role is already there. */
   | 'party_exists'
+  /** An entry on an issued fee document is neither changed nor trashed: the document is reopened first. */
+  | 'entry_billed'
   /** A member that holds an account stays the owner, in the firm, and is never trashed; a claim asked twice. */
   | 'self_member'
   /** A member a row names is not trashed: it leaves. */
@@ -310,6 +317,89 @@ export interface WorkError {
   error?: WorkErrorName;
 }
 
+// --- B3: time, expenses and fee documents (spec 2026-12-07) ---------------------------------------------------------
+// Every amount is whole cents, every duration whole minutes. The entries and the hours are built; the fee documents,
+// the collections and the totals come with their pull request, and their types with them.
+
+/** A civil day, YYYY-MM-DD. */
+export type Day = string;
+export type EntryKind = 'time' | 'expense';
+export type EntryBilling = 'not_billable' | 'to_bill' | 'drafted' | 'billed';
+export type FeeDocumentKind = 'proforma' | 'invoice';
+export type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected' | 'invoiced';
+
+/** A practice, a proceeding or an event, as a row names it: the code, never a name. */
+export interface CodeRef {
+  code: string;
+}
+/** A fee document, as a row names it. */
+export interface FeeDocumentRef {
+  id: string;
+  number: string;
+  kind: FeeDocumentKind;
+  state: FeeDocumentState;
+}
+
+/** A piece of work or a cost on a practice: «voce». */
+export interface Entry {
+  id: string;
+  version: number;
+  kind: EntryKind;
+  practice: CodeRef;
+  proceeding: CodeRef | null;
+  event: CodeRef | null;
+  date: Day;
+  /** Time only; null on an expense. */
+  minutes: number | null;
+  /** Expense only; null on time. */
+  amountCents: number | null;
+  /** Time only: the entry's own rate, null when it follows its practice's or its member's. */
+  rateCents: number | null;
+  /** Time only: the rate the value was computed with, null when there is none. */
+  appliedRateCents: number | null;
+  /** What the entry is worth: time by its applied rate, an expense by its amount. Null for time with no rate. */
+  valueCents: number | null;
+  member: MemberRef | null;
+  description: string;
+  billable: boolean;
+  billing: EntryBilling;
+  feeDocument: FeeDocumentRef | null;
+  createdAt: Iso;
+  updatedAt: Iso;
+}
+
+/** `POST /entries`. `PATCH /entries/:id` takes any of these but `kind` and `practice`, with the `version` read. */
+export interface EntryInput {
+  /** On creation only. */
+  kind: EntryKind;
+  /** On creation only: a practice's code. */
+  practice: string;
+  proceeding?: string | null;
+  event?: string | null;
+  date: Day;
+  minutes?: number;
+  amountCents?: number;
+  rateCents?: number | null;
+  /** Omitted on creation: the session's member. */
+  memberId?: string | null;
+  description: string;
+  billable?: boolean;
+}
+
+/** `GET /entries`: 100 a page, the newest day first; `nextCursor` is the last row's id, or null on the last page. */
+export interface EntriesPage {
+  entries: Entry[];
+  nextCursor: string | null;
+}
+
+/** `GET /views/hours`: one row per day of the range, the empty days included. */
+export interface Hours {
+  from: Day;
+  to: Day;
+  days: Array<{ date: Day; minutes: number }>;
+  totalMinutes: number;
+}
+
 // --- The serializers are held to the contract, at compile time -----------------------------------------------------
 
 // In brackets, so that an answer that is a union is held whole: every variant must satisfy the shape, not one.
@@ -318,6 +408,11 @@ type Answer<F extends (...args: never[]) => unknown> = Awaited<ReturnType<F>>;
 
 /** Each line fails to compile when a route's answer no longer satisfies its type. */
 export type ContractHolds = [
+  Holds<Answer<typeof listEntries>, EntriesPage>,
+  Holds<Answer<typeof createEntry>, Entry>,
+  Holds<Answer<typeof updateEntry>, Entry>,
+  Holds<Answer<typeof restoreEntry>, Entry>,
+  Holds<Answer<typeof hoursView>, Hours>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -344,4 +439,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

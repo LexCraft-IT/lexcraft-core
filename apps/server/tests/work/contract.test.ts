@@ -21,6 +21,7 @@ describe('the contract file', () => {
     expect(source).not.toMatch(/^import (?!type )/m);
     const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>|(\w+),)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
     expect(held).toEqual([
+      'listEntries', 'createEntry', 'updateEntry', 'restoreEntry', 'hoursView',
       'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',
       'taskProposals', 'createEventTasks', 'LinkedTask', 'setTaskAssignee', 'listTaskAssignees',
@@ -83,7 +84,7 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     expect(keys((await api.get('/org')).body)).toEqual(['id', 'name', 'self', 'selfUnclaimed', 'version']);
     const members = (await api.get('/members')).body;
     expect(keys(members)).toEqual(['members']);
-    for (const member of members.members) expect(keys(member)).toEqual(['createdAt', 'deletedAt', 'email', 'groups', 'id', 'isSelf', 'name', 'position', 'role', 'shortName', 'state', 'updatedAt', 'version']);
+    for (const member of members.members) expect(keys(member)).toEqual(['createdAt', 'deletedAt', 'email', 'groups', 'hourlyRateCents', 'id', 'isSelf', 'name', 'position', 'role', 'shortName', 'state', 'updatedAt', 'version']);
     const groups = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [other] }] })).body;
     expect(keys(groups)).toEqual(['groups']);
     expect(keys(groups.groups[0])).toEqual(['id', 'members', 'name', 'version']);

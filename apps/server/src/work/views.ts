@@ -145,8 +145,9 @@ export function monthView(userId: string, query: z.infer<typeof monthQuerySchema
 export const rangeQuerySchema = z
   .object({ from: v.day, to: v.day })
   .strict()
-  .refine((query) => query.from <= query.to, { message: 'La prima data non può seguire la seconda.' })
-  .refine((query) => query.to <= addDays(query.from, 366), { message: 'Un intervallo è al più di un anno.' });
+  // (A refinement runs on days that are not days too: it says nothing of them, their own rule already did.)
+  .refine((query) => !v.isDay(query.from) || !v.isDay(query.to) || query.from <= query.to, { message: 'La prima data non può seguire la seconda.' })
+  .refine((query) => !v.isDay(query.from) || !v.isDay(query.to) || query.to <= addDays(query.from, 366), { message: 'Un intervallo è al più di un anno.' });
 
 /** The impegni of an interval: the open tasks and the events (open or closed) that fall in it, for the client and the MCP to list. */
 export function impegniInRange(userId: string, query: z.infer<typeof rangeQuerySchema>) {

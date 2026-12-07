@@ -128,3 +128,18 @@ CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND lengt
 
 -- table: work_groups
 CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_entries
+CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense'))
+CONSTRAINT "work_entries_time_check" CHECK ("kind" <> 'time' OR ("minutes" IS NOT NULL AND "minutes" >= 1 AND "minutes" <= 1440 AND "amount_cents" IS NULL))
+CONSTRAINT "work_entries_expense_check" CHECK ("kind" <> 'expense' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
+CONSTRAINT "work_entries_rate_check" CHECK ("rate_cents" IS NULL OR "rate_cents" >= 0)
+
+-- table: work_fee_documents
+CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice'))
+CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued'))
+CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0)
+CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))
+
+-- table: work_collections
+CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)

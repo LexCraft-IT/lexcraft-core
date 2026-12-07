@@ -38,6 +38,8 @@ const fields = {
   outcome: v.longText.nullable(),
   quoteStatus: v.closed(v.QUOTE_STATUSES, 'Stato del preventivo non previsto.').nullable(),
   quoteAmountCents: v.cents.nullable(),
+  // What was agreed for this matter, an hour (spec 2026-12-07 §3): it comes before a member's own rate.
+  hourlyRateCents: v.hourlyRate.nullable(),
   notes: v.longText.nullable(),
   insolvencyProcedure: z.boolean(),
 };
