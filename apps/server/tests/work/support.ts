@@ -48,6 +48,20 @@ export async function addMember(api: Lawyer, name: string, extra: Record<string,
   return res.body.id as string;
 }
 
+/** A subject of the address book, added through the route: its id. Invented names only. */
+export async function addSubject(api: Lawyer, name: string, extra: Record<string, unknown> = {}): Promise<string> {
+  const res = await api.post('/subjects', { kind: 'person', name, ...extra });
+  expect(res.status).toBe(201);
+  return res.body.id as string;
+}
+
+/** A party of a practice, added through the route: the party as answered. */
+export async function addParty(api: Lawyer, practice: string, subjectId: string, role: string, extra: Record<string, unknown> = {}) {
+  const res = await api.post(`/practices/${practice}/parties`, { subjectId, role, ...extra });
+  expect(res.status).toBe(201);
+  return res.body as { id: string; version: number; position: number; role: string; side: string; proceeding: string | null; subject: { id: string; name: string } };
+}
+
 /** The session's member: the one that holds the lawyer's account. */
 export async function selfMember(api: Lawyer): Promise<string> {
   const res = await api.get('/org');

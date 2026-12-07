@@ -65,17 +65,16 @@ describe.skipIf(!onLocalFile)('with no step to run', () => {
 });
 
 describe.skipIf(!onLocalFile)('by default: the steps that are switched on', () => {
-  it('the gate runs the members step, and not the subjects step', async () => {
-    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names']);
+  it('the gate runs both steps, the members first', async () => {
+    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names', 'subjects_from_names']);
     const at = await firm();
     const said: string[] = [];
     const gate = upgradeGate(at.userId, undefined, (line) => void said.push(line));
     await gate.pass();
     expect(await gate.passed).toBe(true);
-    expect(said.map((line) => line.split(':')[0])).toEqual(['work upgrade members_from_names']);
-    expect((await prisma.workUpgrade.findMany({ select: { name: true } })).map((row) => row.name)).toEqual(['members_from_names']);
-    // The client, the counterparty and the judge are still what they were: text, for the subjects' step to read.
-    expect(await census()).toMatchObject({ organisations: 1, members: 3, subjects: 0, parties: 0, upgrades: 1, livePersons: 0 });
+    expect(said.map((line) => line.split(':')[0])).toEqual(['work upgrade members_from_names', 'work upgrade subjects_from_names']);
+    expect((await prisma.workUpgrade.findMany({ select: { name: true }, orderBy: { name: 'asc' } })).map((row) => row.name)).toEqual(['members_from_names', 'subjects_from_names']);
+    expect(await census()).toMatchObject({ organisations: 1, members: 3, subjects: 3, parties: 3, upgrades: 2, livePersons: 0 });
   });
 });
 

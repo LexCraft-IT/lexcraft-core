@@ -7,6 +7,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { areasByType } from './lists';
+import { restorePartiesWith, trashPartiesWith } from './parties';
 import { assertOriginsRestorable, liveProceeding, livePractice } from './read';
 import { serializeProceeding } from './serialize';
 
@@ -14,6 +15,9 @@ import { serializeProceeding } from './serialize';
  * Proceedings (spec §2.3): the practice's code, a dash and a letter. `type`, `rite`, `degree`, `clientRole` and `court`
  * are values of the firm's lists, kept as written. A change of the court or of the summer suspension recomputes the
  * proceeding's computed events (spec §4.6).
+ *
+ * Its judge is a party of the proceeding (`parties.ts`, spec 2026-12-03 §2.3): the name once written here is no longer
+ * written nor read, and a body that carries it is 400. The parties of a proceeding follow it into the trash and back.
  */
 
 const fields = {
@@ -24,7 +28,6 @@ const fields = {
   clientRole: v.shortText.nullable(),
   court: v.shortText.nullable(),
   section: v.shortText.nullable(),
-  judge: v.shortText.nullable(),
   docketNumber: v.shortText.nullable(),
   decisionNumber: v.shortText.nullable(),
   valueCents: v.cents.nullable(),
@@ -104,6 +107,7 @@ export function trashProceeding(userId: string, code: string, version: number) {
     await logChanges(tx, registerId, 'proceeding', code, row, { deletedAt });
     await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
     for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: null }, { deletedAt }, deletedAt);
+    await trashPartiesWith(tx, registerId, { proceedingId: row.id }, row.practice.code, deletedAt);
     return { code, version: row.version + 1 };
   });
 }
@@ -123,6 +127,7 @@ export function restoreProceeding(userId: string, code: string, version: number)
     const events = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: at }, select: { code: true } });
     await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: at }, { deletedAt: null });
+    await restorePartiesWith(tx, registerId, { proceedingId: row.id }, row.practice.code, at);
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
     return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
   });

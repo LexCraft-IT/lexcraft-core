@@ -159,8 +159,8 @@ async function flow() {
   // Work in three levels, in the bundle: the router is mounted, the classes travel inside it, the engine computes a term.
   const workStatus = await call(port, { path: '/api/work/status', headers: { cookie: window1.cookie } });
   check('Work answers in the app: /api/work/status', workStatus.status === 200 && workStatus.json?.register?.kind === 'main', `status ${workStatus.status}`);
-  // The one-time step of the members (spec 2026-12-03 §4) ran behind the gate, started by the answer to the shell's
-  // exchange: the firm and the user's own member are there before the first request reaches Work.
+  // The one-time steps (spec 2026-12-03 §4) ran behind the gate, started by the answer to the shell's exchange: the
+  // firm and the user's own member are there before the first request reaches Work, and the address book is empty.
   const stepLines = (text) => [...text.matchAll(/^\[lexcraft\] (work upgrade [^\r\n]*)\r?$/gm)].map((m) => m[1]);
   const org = await call(port, { path: '/api/work/org', headers: { cookie: window1.cookie } });
   const members = await call(port, { path: '/api/work/members', headers: { cookie: window1.cookie } });
@@ -177,7 +177,16 @@ async function flow() {
     workClasses.status === 200 && (workClasses.json?.classes ?? []).some((c) => c.model === 'WorkEvent' && c.field === 'date' && c.mirror === 'confirm'),
     `status ${workClasses.status}`,
   );
-  const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: { client: 'Rossi' } });
+  const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: {} });
+  // The practice's client is a subject of the address book, and a party of the practice (spec 2026-12-03 §2).
+  const subject = await call(port, { method: 'POST', path: '/api/work/subjects', headers: web, body: { kind: 'person', name: 'Mario Rossi' } });
+  const party = await call(port, { method: 'POST', path: `/api/work/practices/${workPractice.json?.code}/parties`, headers: web, body: { subjectId: subject.json?.id, role: 'client' } });
+  const withClient = await call(port, { path: `/api/work/practices/${workPractice.json?.code}`, headers: { cookie: window1.cookie } });
+  check(
+    'a subject is written in the address book and is the practice\'s client',
+    subject.status === 201 && party.status === 201 && party.json?.side === 'ours' && withClient.json?.parties?.client === 'Mario Rossi',
+    `subject ${subject.status}, party ${party.status}, practice ${withClient.status} ${JSON.stringify(withClient.json?.parties)}`,
+  );
   const workProceeding = await call(port, { method: 'POST', path: '/api/work/proceedings', headers: web, body: { practice: workPractice.json?.code, summerSuspension: 'yes' } });
   const hearing = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'hearing', title: 'Prima udienza', date: '2027-03-10' } });
   const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
@@ -215,8 +224,8 @@ async function flow() {
   check('closing stdin stops the server within 3 s', stopped.code === 0 && stopped.ms < 3000, `exit ${stopped.code} after ${stopped.ms} ms`);
   const said = stepLines(first.stderr());
   check(
-    'the members step said what it did once, in numbers',
-    said.length === 1 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]),
+    'the two one-time steps said what they did once, in numbers',
+    said.length === 2 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]) && /^work upgrade subjects_from_names: subjects=0( [A-Za-z]+=\d+)*$/.test(said[1]),
     JSON.stringify(said),
   );
 

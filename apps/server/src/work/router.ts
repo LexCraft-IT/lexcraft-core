@@ -19,6 +19,8 @@ import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSche
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
+import { createParty, createPartySchema, listParties, orderParties, orderPartiesSchema, trashParty, updateParty, updatePartySchema } from './service/parties';
+import { createSubject, createSubjectSchema, getSubject, listDuplicates, listSubjects, mergeSubject, mergeSubjectSchema, restoreSubject, subjectQuerySchema, trashSubject, updateSubject, updateSubjectSchema } from './service/subjects';
 import * as v from './validation';
 import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, listPractices, practiceQuerySchema, restorePractice, trashPractice, updatePractice, updatePracticeSchema } from './service/practices';
 import { createProceeding, createProceedingSchema, getProceeding, listProceedings, proceedingQuerySchema, restoreProceeding, trashProceeding, updateProceeding, updateProceedingSchema } from './service/proceedings';
@@ -62,8 +64,9 @@ router.use((req, res, next) => {
 for (const name of ['code', 'list']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Non trovato.')));
 }
-// The id of a member or of a task is a uuid: anything else, a NUL byte included, names nothing (spec 2026-12-03 §6).
-for (const name of ['memberId', 'taskId']) {
+// The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
+// 2026-12-03 §6).
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -266,6 +269,51 @@ router.post('/rules/:code/validate', async (req, res) => {
 });
 router.get('/rules/:code/preview', async (req, res) => {
   res.json(await previewRule(who(req), req.params.code, previewSchema.parse(req.query)));
+});
+
+// --- The address book and the parties (spec 2026-12-03 §2, §6) ---------------------------------------------------
+// Everything here is personal: a subject is addressed by its id, in the path, and no answer of these routes is ever
+// mirrored or handed to the local MCP server.
+
+router.get('/subjects', async (req, res) => {
+  res.json(await listSubjects(who(req), subjectQuerySchema.parse(req.query)));
+});
+// Before `/subjects/:subjectId`: «duplicates» is not an id.
+router.get('/subjects/duplicates', async (req, res) => {
+  res.json({ pairs: await listDuplicates(who(req)) });
+});
+router.post('/subjects', async (req, res) => {
+  created(res, await createSubject(who(req), createSubjectSchema.parse(req.body)));
+});
+router.get('/subjects/:subjectId', async (req, res) => {
+  res.json(await getSubject(who(req), req.params.subjectId));
+});
+router.patch('/subjects/:subjectId', async (req, res) => {
+  res.json(await updateSubject(who(req), req.params.subjectId, updateSubjectSchema.parse(req.body)));
+});
+router.delete('/subjects/:subjectId', async (req, res) => {
+  res.json(await trashSubject(who(req), req.params.subjectId, versionOf(req)));
+});
+router.post('/subjects/:subjectId/restore', async (req, res) => {
+  res.json(await restoreSubject(who(req), req.params.subjectId, versionQuerySchema.parse(req.body).version));
+});
+router.post('/subjects/:subjectId/merge', async (req, res) => {
+  res.json(await mergeSubject(who(req), req.params.subjectId, mergeSubjectSchema.parse(req.body)));
+});
+router.get('/practices/:code/parties', async (req, res) => {
+  res.json(await listParties(who(req), req.params.code));
+});
+router.post('/practices/:code/parties', async (req, res) => {
+  created(res, await createParty(who(req), req.params.code, createPartySchema.parse(req.body)));
+});
+router.put('/practices/:code/parties/order', async (req, res) => {
+  res.json(await orderParties(who(req), req.params.code, orderPartiesSchema.parse(req.body)));
+});
+router.patch('/parties/:partyId', async (req, res) => {
+  res.json(await updateParty(who(req), req.params.partyId, updatePartySchema.parse(req.body)));
+});
+router.delete('/parties/:partyId', async (req, res) => {
+  res.json(await trashParty(who(req), req.params.partyId, versionOf(req)));
 });
 
 // --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------

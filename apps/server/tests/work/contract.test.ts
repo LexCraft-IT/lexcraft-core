@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
-import { addMember, handEvent, lawyer, made, onLocalFile, selfMember } from './support';
+import { addMember, addParty, addSubject, handEvent, lawyer, made, onLocalFile, selfMember } from './support';
 
 /**
- * The contract of the firm's members with the web (spec 2026-12-03-work-soggetti-members-design §7; `src/work/contract.ts`),
+ * The contract of the firm's subjects and members with the web (spec 2026-12-03-work-soggetti-members-design §7; `src/work/contract.ts`),
  * held at run time: each answer has exactly the keys its type names. The types themselves are held to the serializers
  * at compile time, by `npm run typecheck:work` (tests/local/workTypes.test.ts).
  */
@@ -21,6 +21,7 @@ describe('the contract file', () => {
     expect(source).not.toMatch(/^import (?!type )/m);
     const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>|(\w+),)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
     expect(held).toEqual([
+      'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',
       'taskProposals', 'createEventTasks', 'LinkedTask', 'setTaskAssignee', 'listTaskAssignees',
     ]);
@@ -32,6 +33,50 @@ describe('the contract file', () => {
 });
 
 describe.skipIf(!onLocalFile)('the answers have the keys the contract names', () => {
+  it('Subject, SubjectRow, SubjectCard, Conflict, Party, PartyList, DuplicatePair, MergeResult', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const other = (await api.post('/practices')).body;
+    const SUBJECT = ['address', 'aliases', 'createdAt', 'deletedAt', 'email', 'id', 'kind', 'mergedIntoId', 'name', 'notes', 'pec', 'phone', 'taxCode', 'updatedAt', 'vatNumber', 'version'];
+    const CARD = [...SUBJECT, 'conflicts', 'roles'].sort();
+    const ROW = ['id', 'kind', 'name', 'roles', 'taxCode', 'version'];
+    const made1 = await api.post('/subjects', { kind: 'person', name: 'Mario Rossi' });
+    expect(keys(made1.body)).toEqual(CARD);
+    const rossi = made1.body.id as string;
+    const party = await addParty(api, practice.code, rossi, 'client');
+    await addParty(api, other.code, rossi, 'counterparty');
+    expect(keys(party)).toEqual(['createdAt', 'deletedAt', 'id', 'label', 'position', 'practice', 'proceeding', 'role', 'side', 'subject', 'updatedAt', 'version']);
+    expect(keys(party.subject)).toEqual(['id', 'kind', 'name']);
+    const card = (await api.get(`/subjects/${rossi}`)).body;
+    expect(keys(card)).toEqual(CARD);
+    expect(keys(card.roles[0])).toEqual(['practice', 'proceeding', 'role', 'side']);
+    expect(keys(card.conflicts[0])).toEqual(['against', 'by', 'practice', 'role', 'side']);
+    expect(keys(card.conflicts[0].against)).toEqual(['practice', 'role', 'side']);
+    expect(keys((await api.patch(`/subjects/${rossi}`, { version: card.version, phone: '06 555 0101' })).body)).toEqual(CARD);
+    const list = (await api.get('/subjects')).body;
+    expect(keys(list)).toEqual(['items', 'nextCursor']);
+    expect(keys(list.items[0])).toEqual(ROW);
+    const parties = (await api.get(`/practices/${practice.code}/parties`)).body;
+    expect(keys(parties)).toEqual(['conflicts', 'items']);
+    expect(keys((await api.put(`/practices/${practice.code}/parties/order`, { ids: [party.id] })).body)).toEqual(['conflicts', 'items']);
+    expect(keys((await api.patch(`/parties/${party.id}`, { version: party.version, label: 'x' })).body)).toEqual(keys(party));
+    const twin = await addSubject(api, 'MARIO ROSSI');
+    const duplicates = (await api.get('/subjects/duplicates')).body;
+    expect(keys(duplicates)).toEqual(['pairs']);
+    expect(keys(duplicates.pairs[0])).toEqual(['a', 'b', 'by']);
+    expect(keys(duplicates.pairs[0].a)).toEqual(ROW);
+    const merged = (await api.post(`/subjects/${twin}/merge`, { into: rossi, version: 1, intoVersion: (await api.get(`/subjects/${rossi}`)).body.version })).body;
+    expect(keys(merged)).toEqual(['into', 'leftAside', 'movedParties', 'trashedParties']);
+    expect(keys(merged.into)).toEqual(SUBJECT);
+    expect(keys((await api.post(`/subjects/${twin}/restore`, { version: 2 })).body)).toEqual(CARD);
+    // What a subject is found by is not answered: the search's own name stays in the table.
+    for (const hidden of ['searchName']) expect(card).not.toHaveProperty(hidden);
+    // A practice carries its first client and counterparty by name, and none of the names once written on it.
+    const answer = (await api.get(`/practices/${practice.code}`)).body;
+    expect(keys(answer.parties)).toEqual(['client', 'counterparty']);
+    for (const gone of ['client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec']) expect(answer).not.toHaveProperty(gone);
+  });
+
   it('Organisation, Member, Group', async () => {
     const api = await lawyer();
     const other = await addMember(api, 'Paolo Conti');

@@ -3,14 +3,15 @@ import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
 import { MARK_TEXT, readComputedBy } from './computation';
 import { plannedAfterDue, type LinkedTask } from './linkedTasks';
 import type { Visibility } from '../contract';
+import type { PartyNames } from './parties';
 import { groupRef, memberRef, type People } from './people';
 
 /**
  * The answers of the routes: a row as the page reads it. Ids of other rows are replaced by their codes (the identity a
  * workbook and a lawyer use), the register is left out, dates of rows travel as ISO instants and civil days as written.
  * A member is answered as a `MemberRef` (`people.ts`): who answers for a practice or an event, who wrote a diary entry,
- * who validated a rule. These answers carry names for the app's own pages: the mirror never reuses them (spec
- * 2026-12-03 §5).
+ * who validated a rule. A practice carries the names of its first client and counterparty, which are parties now
+ * (`parties.ts`). These answers carry names for the app's own pages: the mirror never reuses them (spec 2026-12-03 §5).
  */
 
 const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
@@ -19,14 +20,12 @@ export function serializeRegister(row: WorkRegister) {
   return { id: row.id, name: row.name, kind: row.kind, state: row.state, parentId: row.parentId, forkedAt: iso(row.forkedAt), version: row.version, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) };
 }
 
-export function serializePractice(row: WorkPractice, people: People) {
+export function serializePractice(row: WorkPractice, people: People, parties: PartyNames) {
   return {
     code: row.code,
     dossierId: row.dossierId,
-    client: row.client,
-    counterparty: row.counterparty,
-    counterpartyLawyer: row.counterpartyLawyer,
-    counterpartyLawyerPec: row.counterpartyLawyerPec,
+    // The first client and the first counterparty, by name: the rest is in the practice's parties.
+    parties,
     responsible: memberRef(people, row.responsibleMemberId),
     collaborator: memberRef(people, row.collaboratorMemberId),
     // Stored and served, not enforced (G-667): on this computer everyone sees everything.
@@ -56,7 +55,6 @@ export function serializeProceeding(row: WorkProceeding, practiceCode: string) {
     clientRole: row.clientRole,
     court: row.court,
     section: row.section,
-    judge: row.judge,
     docketNumber: row.docketNumber,
     decisionNumber: row.decisionNumber,
     valueCents: row.valueCents,

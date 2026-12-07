@@ -45,7 +45,9 @@ The decisions it rests on:
   - the aliases those subjects kept from merges (§2.5);
   - every member's name and short name, **and the names a member had before**, which the change log keeps (`member`,
     fields `name` and `shortName`, `before`). A member renamed is still named by his old name in what was written
-    before.
+    before;
+  - the names a subject had before it was renamed, which the change log keeps the same way (`subject`, field `name`,
+    `before`). A rename makes no alias: an alias is a merged subject's name.
 
   The app itself writes no member's name in a text: the diary's line of a rule's validation says «Regola X validata.»
   and its author is the member (§3.3). A lawyer may still type one, and the lines the first stage wrote («Regola X
@@ -157,7 +159,11 @@ Parties are per register, like practices.
   register: Prisma has no partial unique index, and SQLite treats NULLs as distinct.
 - **Parties follow their practice and proceeding** into the trash and back, in `trashPractice`, `restorePractice` and
   their proceeding twins, as events and the diary do today.
-- A subject is **in use** while a live party of a live practice names it.
+- A subject is **in use** while a live party of a live practice names it, in any register. A practice in the trash
+  frees its subjects, and one of them may go to the trash meanwhile: it comes back with the practice, so that no party
+  ever returns to a subject that is not there.
+- A party trashed by itself has no way back: the lawyer adds it again. The order of a practice's parties is written
+  whole, `{ ids }`: a set that is no longer the practice's is refused, which is what a version would say there.
 
 ### 2.4 The conflict check
 
@@ -168,21 +174,29 @@ subject, or a subject with the same tax code, stands on the other side: `ours` a
 The check warns and never blocks. Whether it is a conflict of interest is the lawyer's judgement (art. 24 of the Codice
 deontologico forense).
 
+- It reads the session's register, as the roles a subject's row carries do.
+- The same practice counts: a subject on both of its sides is said.
+- One conflict per place of the subject and per practice on the other side, the same subject before a namesake by tax
+  code; an answer lists 500 at most.
+
 ### 2.5 Merging duplicates
 
 `POST /subjects/:id/merge` takes `{ into, version, intoVersion }`, in one transaction:
 
-- every live party of `:id` moves to `into`. A party that would duplicate one of `into` is trashed instead;
+- every party of `:id` moves to `into`, in whatever register, live or in the trash with its practice. A live party
+  that would duplicate one of `into` is trashed instead; one in the trash is kept from coming back with its practice.
+  The answer counts the live ones;
 - the empty fields of `into` take the values of `:id`. A field both have keeps `into`'s value, and the answer lists the
   values left aside so the page can show them;
 - `:id`'s name, and its aliases, become aliases of `into`;
 - `:id` gets `mergedIntoId = into` and goes to the trash. Restoring it undoes nothing of the parties: the change log
-  holds what moved;
+  holds what moved. It is then a subject of its own again, with no party, and its name stays an alias of `into`;
 - both versions are checked, and either one stale answers 409.
 
-`GET /subjects/duplicates` proposes pairs. A pair is two subjects with the same tax code, or the same `searchName`
-(lower case, no accents, with the titles «Avv.», «Dott.», «Dott.ssa», «Ing.», «Sig.», «Sig.ra» and «Prof.» set aside). A
-proposal is never applied by itself.
+`GET /subjects/duplicates` proposes pairs, as `{ pairs }`. A pair is two subjects with the same tax code, or the same
+`searchName` (lower case, no accents, with the titles «Avv.», «Dott.», «Dott.ssa», «Ing.», «Sig.», «Sig.ra» and «Prof.»
+set aside). A pair that has both is said once, by the tax code. In a group of several each is paired with the group's
+first, so the list grows with the subjects and not with their square. A proposal is never applied by itself.
 
 ## 3. B5: organisation, members, groups, visibility
 
@@ -434,6 +448,9 @@ The routes follow stage 1's rules:
 The new path parameters `:id` and `:memberId` are uuids, checked by a `router.param` guard as `code` is today. Anything
 else, a NUL byte included, answers 404.
 
+The subjects' routes answer a subject as its card (`SubjectCard`), on a read and on a write alike. `GET /subjects` also
+takes `trashed=true`, for the subjects to restore. A text field sent back empty is cleared.
+
 | Area | Routes |
 | --- | --- |
 | Subjects | `GET /subjects`: filters `q` (on `searchName` and the aliases), `kind`, `role` and `practice`; paged by `cursor`, 50 a page.<br>`GET /subjects/duplicates`, registered before `/subjects/:id`.<br>`POST /subjects`; `GET /subjects/:id`; `PATCH /subjects/:id`.<br>`DELETE /subjects/:id?version=`: to the trash, or 409 `subject_in_use`.<br>`POST /subjects/:id/restore`; `POST /subjects/:id/merge` |
@@ -633,7 +650,9 @@ to close and reopen the app).
 - **The canary.** Subjects and members carry canary strings, in a practice.
   - No canary, of a subject or of a member, may appear in the log's `entity`, `field`, `code` or `source`; in a
     refusal (a 400, a 404, a 409); in what the steps log; in the alerts' line to the shell.
-  - A subject's canary may not appear in the answers of events, proceedings, the views or the alerts either.
+  - A subject's canary may not appear in the answers of events, proceedings, the views of events (the week, the
+    month, the acts, the alarms, by member, by area) or the alerts either. A practice's own answers carry the names of
+    its first client and counterparty on purpose (§7), and so does its card.
   - A member's name is in those answers on purpose, as `MemberRef`: the app's own pages say who answers for a row. The
     mirror never reuses them (§5).
 - **The migration.** It rebuilds six tables to give them their link to a member, and a rebuild copies only the columns
