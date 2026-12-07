@@ -1,19 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { Prisma } from '../lib/db';
+import { issueMessage } from '../utils/validationMessage';
 
-/**
- * What an answer and a log line say of one violation: zod's message, except for a key the schema does not know.
- * Zod names such a key in its message (`Unrecognized key: "…"`), and a key's name is text the caller chose: it may
- * be anything, a client's name included, and it would be answered back and written on stderr. The message keeps what
- * went wrong and drops the name; a schema that gives its own message for it keeps that message.
- */
-export function issueMessage(issue: ZodError['issues'][number]): string {
-  if (issue.code === 'unrecognized_keys' && /^Unrecognized keys?: /.test(issue.message)) {
-    return issue.keys.length === 1 ? 'Unrecognized key' : 'Unrecognized keys';
-  }
-  return issue.message;
-}
+export { issueMessage };
 
 /**
  * The sentence a validation refusal answers with, as `detail`: «Invalid request: field (message; message), …».

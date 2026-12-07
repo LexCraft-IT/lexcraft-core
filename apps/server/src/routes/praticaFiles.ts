@@ -5,7 +5,7 @@ import multer from 'multer';
 import { z, ZodError } from 'zod';
 import type { Prisma, PraticaFileAzione } from '../lib/db';
 import { authenticate } from '../middleware/auth';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, issueMessage } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
 import { prisma } from '../lib/prisma';
 import { provenanceFromRequest } from '../controllers/dossierController';
@@ -138,7 +138,8 @@ function uploadSingle(req: Request, res: Response, next: NextFunction): void {
 
 const wrap = (handler: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) =>
   handler(req, res).catch((error: unknown) => {
-    if (error instanceof ZodError) return next(new AppError(400, error.issues[0]?.message ?? 'Richiesta non valida.'));
+    // The first violation's message, never a key's name (`issueMessage`): a key is text the caller chose.
+    if (error instanceof ZodError) return next(new AppError(400, error.issues[0] ? issueMessage(error.issues[0]) : 'Richiesta non valida.'));
     if (error instanceof AppError) return next(error);
     console.error('[pratica-files] unexpected error:', error instanceof Error ? error.name : typeof error);
     next(new AppError(500, 'Errore interno.'));

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { z, ZodError } from 'zod';
 import { issueMessage, validationDetail } from '../src/middleware/errorHandler';
-import { request, app, createTestUser, authHeader } from './helpers';
+import { request, app, prisma, createTestUser, authHeader } from './helpers';
 
 /**
  * Every write endpoint validates its body with `schema.parse()` — 41 call sites
@@ -120,6 +120,36 @@ describe('a key the schema does not know', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('the routes that answer a refusal themselves', () => {
+  const CANARY = 'Canarino Rossi deve 5000 euro';
+  const SENTENZA = {
+    corte: 'cassazione', archivio: 'penale', numero: 10787, anno: 2024, sezione: '7', tipo: 'sentenza',
+    data_deposito: '2024-03-12', etichetta: 'Cass. pen., sez. VII, sent. dep. 12 marzo 2024, n. 10787',
+  };
+
+  it('do not repeat an unknown key\'s name either: acts, a case\'s instructions, a decision kept in a dossier', async () => {
+    const user = await createTestUser('unknown-key-routes');
+    const auth = authHeader(user);
+    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: user.id } });
+    const refusals = {
+      act: await request(app).post('/api/atti').set(auth).send({ titolo: 'Atto', [CANARY]: 1 }),
+      instructions: await request(app).put(`/api/dossiers/${dossier.id}/istruzioni`).set(auth).send({ testo: 'x', [CANARY]: 1 }),
+      decision: await request(app).post(`/api/dossiers/${dossier.id}/items`).set(auth).send({ itemType: 'sentenza', title: 'x', content: { ...SENTENZA, [CANARY]: 1 } }),
+      // Several at once, and one inside an object of the body.
+      several: await request(app).post('/api/atti').set(auth).send({ titolo: 'Atto', [CANARY]: 1, 'Canarina Verdi': 2 }),
+      nested: await request(app).post(`/api/dossiers/${dossier.id}/items`).set(auth).send({ itemType: 'sentenza', title: 'x', content: { ...SENTENZA, _dossierMeta: { important: true, [CANARY]: 1 } } }),
+    };
+    for (const [route, res] of Object.entries(refusals)) {
+      expect({ route, status: res.status }).toEqual({ route, status: 400 });
+      expect({ route, named: /canarin/i.test(JSON.stringify(res.body)) }).toEqual({ route, named: false });
+    }
+    expect(refusals.act.body.detail).toBe('Unrecognized key');
+    expect(refusals.several.body.detail).toBe('Unrecognized keys');
+    expect(refusals.decision.body.detail).toBe('Contenuto della sentenza non valido: voce: Unrecognized key');
+    expect(refusals.nested.body.detail).toBe('Contenuto della sentenza non valido: _dossierMeta: Unrecognized key');
   });
 });
 
