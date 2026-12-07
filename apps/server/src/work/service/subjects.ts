@@ -97,6 +97,16 @@ export async function proceedingCodes(tx: WorkTx, ids: readonly string[]): Promi
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The list a map keeps under a key, made when it is not there: rows are appended to it, never copied. */
+function listOf<K, V>(map: Map<K, V[]>, key: K): V[] {
+  let list = map.get(key);
+  if (list === undefined) {
+    list = [];
+    map.set(key, list);
+  }
+  return list;
+}
+
 /** What these subjects do in the live practices of the register, by subject: by practice, then by place. */
 export async function rolesOf(tx: WorkTx, registerId: string, subjectIds: readonly string[]): Promise<Map<string, SubjectRole[]>> {
   const parties = [];
@@ -121,7 +131,7 @@ export async function rolesOf(tx: WorkTx, registerId: string, subjectIds: readon
   }));
   rows.sort((a, b) => byText(a.role.practice, b.role.practice) || a.position - b.position || byText(a.role.role, b.role.role));
   const out = new Map<string, SubjectRole[]>();
-  for (const row of rows) out.set(row.subjectId, [...(out.get(row.subjectId) ?? []), row.role]);
+  for (const row of rows) listOf(out, row.subjectId).push(row.role);
   return out;
 }
 
@@ -137,14 +147,17 @@ export async function rolesOf(tx: WorkTx, registerId: string, subjectIds: readon
 export async function conflictsOf(tx: WorkTx, registerId: string, subjectIds: readonly string[], inPracticeId?: string): Promise<Conflict[]> {
   const ids = [...new Set(subjectIds)];
   if (ids.length === 0) return [];
-  const own = [];
-  for (const part of chunks(ids)) own.push(...(await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, taxCode: true } })));
+  const found = [];
+  for (const part of chunks(ids)) found.push(...(await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, taxCode: true } })));
+  // In the order they were asked for (a practice's parties, in theirs), so that the answer's order is always the same.
+  const taxCodeOf = new Map(found.map((subject) => [subject.id, subject.taxCode]));
+  const own = ids.filter((id) => taxCodeOf.has(id)).map((id) => ({ id, taxCode: taxCodeOf.get(id) ?? null }));
   // The live subjects that share a tax code with one of them.
   const codes = [...new Set(own.flatMap((subject) => (subject.taxCode === null ? [] : [subject.taxCode])))];
   const sharing = [];
   for (const part of chunks(codes)) sharing.push(...(await tx.workSubject.findMany({ where: { taxCode: { in: part }, deletedAt: null }, select: { id: true, taxCode: true } })));
   const byTaxCode = new Map<string, string[]>();
-  for (const subject of sharing) byTaxCode.set(subject.taxCode as string, [...(byTaxCode.get(subject.taxCode as string) ?? []), subject.id]);
+  for (const subject of sharing) listOf(byTaxCode, subject.taxCode as string).push(subject.id);
 
   const everyone = [...new Set([...ids, ...sharing.map((subject) => subject.id)])];
   const parties = [];
@@ -159,22 +172,27 @@ export async function conflictsOf(tx: WorkTx, registerId: string, subjectIds: re
   const standings: Standing[] = parties.map((party) => ({ ...party, practice: practices.get(party.practiceId) ?? '', role: party.role as PartyRole, side: party.side as PartySide }));
   standings.sort((a, b) => byText(a.practice, b.practice) || a.position - b.position || byText(a.role, b.role));
   const of = new Map<string, Standing[]>();
-  for (const standing of standings) of.set(standing.subjectId, [...(of.get(standing.subjectId) ?? []), standing]);
+  for (const standing of standings) listOf(of, standing.subjectId).push(standing);
 
   const out: Conflict[] = [];
   for (const subject of own) {
     const namesakes = subject.taxCode === null ? [] : (byTaxCode.get(subject.taxCode) ?? []).filter((id) => id !== subject.id);
     // The same subject first, so that a practice both name is said once, by the stronger reason.
+    const shared = namesakes.flatMap((id) => of.get(id) ?? []).sort((a, b) => byText(a.practice, b.practice) || a.position - b.position || byText(a.subjectId, b.subjectId));
     const others: Array<{ standing: Standing; by: Conflict['by'] }> = [
       ...(of.get(subject.id) ?? []).map((standing) => ({ standing, by: 'same_subject' as const })),
-      ...namesakes.flatMap((id) => (of.get(id) ?? []).map((standing) => ({ standing, by: 'same_tax_code' as const }))),
+      ...shared.map((standing) => ({ standing, by: 'same_tax_code' as const })),
     ];
+    // Who stands on each side, once per practice: a place is set against the other side only, so a subject that is
+    // always on the same side (a bank, the counterparty of a thousand practices) costs one pass and says nothing.
+    const onSide = (side: PartySide) => {
+      const said = new Set<string>();
+      return others.filter(({ standing }) => standing.side === side && !said.has(standing.practiceId) && Boolean(said.add(standing.practiceId)));
+    };
+    const across: Record<string, ReturnType<typeof onSide>> = { ours: onSide('theirs'), theirs: onSide('ours') };
     for (const here of of.get(subject.id) ?? []) {
       if (inPracticeId !== undefined && here.practiceId !== inPracticeId) continue;
-      const said = new Set<string>();
-      for (const { standing: there, by } of others) {
-        if (there.side === here.side || said.has(there.practiceId)) continue;
-        said.add(there.practiceId);
+      for (const { standing: there, by } of across[here.side] ?? []) {
         out.push({ practice: here.practice, role: here.role, side: here.side, against: { practice: there.practice, role: there.role, side: there.side }, by });
         if (out.length >= MAX_CONFLICTS) return out;
       }
@@ -244,6 +262,8 @@ export function listSubjects(userId: string, query: z.infer<typeof subjectQueryS
     if (query.kind) where.kind = query.kind;
     if (query.q) {
       const q = searchNameOf(query.q);
+      // Nothing left to look for (a lone «%», an accent): no name contains it.
+      if (q === '') return { items: [], nextCursor: null };
       and.push({ OR: [{ searchName: { contains: q } }, { aliases: { some: { deletedAt: null, searchName: { contains: q } } } }] });
     }
     if (query.role || query.practice) {
@@ -359,7 +379,7 @@ export function listDuplicates(userId: string): Promise<DuplicatePair[]> {
       const groups = new Map<string, Row[]>();
       for (const row of rows) {
         const value = key(row);
-        if (value !== null) groups.set(value, [...(groups.get(value) ?? []), row]);
+        if (value !== null) listOf(groups, value).push(row);
       }
       return [...groups.values()].filter((members) => members.length > 1);
     };
@@ -393,7 +413,9 @@ const FILLED = ['taxCode', 'vatNumber', 'address', 'phone', 'email', 'pec', 'not
  * - `:id`'s name and its aliases become aliases of `into`, or a text that still says the old name would pass in clear;
  * - `:id` goes to the trash, pointing at `into`.
  *
- * Both versions are checked. Every row written is logged where its owner reads it: a party in its own register.
+ * Both versions are checked. Every row written is logged where its owner reads it: a party in its own register. The
+ * answer counts the live parties of the session's register, the ones the lawyer sees move: how many practices of
+ * another account's register named the subject is not his to learn.
  */
 export function mergeSubject(userId: string, id: string, input: z.infer<typeof mergeSubjectSchema>): Promise<MergeResult> {
   return inWork(userId, async (tx, registerId) => {
@@ -417,13 +439,13 @@ export function mergeSubject(userId: string, id: string, input: z.infer<typeof m
       if (held.has(place(party))) {
         await tx.workParty.update({ where: { id: party.id }, data: { deletedAt: now, version: { increment: 1 } } });
         await logChanges(tx, party.registerId, 'party', code, party, { deletedAt: now }, now);
-        if (party.deletedAt === null) trashedParties += 1;
+        if (party.deletedAt === null && party.registerId === registerId) trashedParties += 1;
         continue;
       }
       held.add(place(party));
       await tx.workParty.update({ where: { id: party.id }, data: { subjectId: into.id, version: { increment: 1 } } });
       await logChanges(tx, party.registerId, 'party', code, party, { subjectId: into.id }, now);
-      if (party.deletedAt === null) movedParties += 1;
+      if (party.deletedAt === null && party.registerId === registerId) movedParties += 1;
     }
 
     // 2. The fields.
@@ -442,7 +464,9 @@ export function mergeSubject(userId: string, id: string, input: z.infer<typeof m
     const known = new Set([nameKey(into.name), ...aliases.filter((alias) => alias.subjectId === into.id).map((alias) => nameKey(alias.name))]);
     for (const alias of aliases.filter((entry) => entry.subjectId === from.id)) {
       if (known.has(nameKey(alias.name))) {
+        // A name the other already has: this copy of it goes, and the log says so as it says the ones that stay.
         await tx.workSubjectAlias.update({ where: { id: alias.id }, data: { deletedAt: now, version: { increment: 1 } } });
+        await logChanges(tx, registerId, 'subject', '', { alias: alias.name }, { alias: null }, now);
       } else {
         known.add(nameKey(alias.name));
         await tx.workSubjectAlias.update({ where: { id: alias.id }, data: { subjectId: into.id, version: { increment: 1 } } });

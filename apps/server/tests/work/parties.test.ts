@@ -184,6 +184,15 @@ describe.skipIf(!onLocalFile)('the parties of a practice', () => {
     expect(back.status).toBe(200);
     expect((await parties(api, practice.code)).map((party) => party.role)).toEqual(['client', 'judge', 'expert']);
 
+    // A subject that went to the trash while its proceeding was there comes back with the proceeding.
+    const again = await api.del(`/proceedings/${proceeding.code}?version=${back.body.version}`);
+    expect(again.status).toBe(200);
+    expect((await api.del(`/subjects/${neri}?version=1`)).status).toBe(200);
+    expect((await api.get(`/subjects/${neri}`)).status).toBe(404);
+    expect((await api.post(`/proceedings/${proceeding.code}/restore`, { version: again.body.version })).status).toBe(200);
+    expect((await api.get(`/subjects/${neri}`)).body).toMatchObject({ deletedAt: null, roles: [{ practice: practice.code, proceeding: proceeding.code, role: 'judge', side: 'neutral' }] });
+    expect((await parties(api, practice.code)).map((party) => party.role)).toEqual(['client', 'judge', 'expert']);
+
     // The practice goes: every live party goes with it, at its instant.
     const trashed = await api.del(`/practices/${practice.code}?version=${practice.version}`);
     expect(trashed.status).toBe(200);
@@ -198,7 +207,7 @@ describe.skipIf(!onLocalFile)('the parties of a practice', () => {
     expect((await prisma.workParty.findUniqueOrThrow({ where: { id: before.id } })).deletedAt).not.toBeNull();
     // Each party is logged going and coming, with its practice or its proceeding.
     const log = (await changesOf('party', practice.code)).filter(([field]) => field === 'deletedAt');
-    expect(log).toHaveLength(1 + 2 + 2 + 3 + 3);
+    expect(log).toHaveLength(1 + 2 + 2 + 2 + 2 + 3 + 3);
   });
 
   it('are of a register: another account\'s practice and its parties are not reachable, and a subject\'s roles are the session\'s', async () => {

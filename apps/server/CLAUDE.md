@@ -130,7 +130,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   route writes any more (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a
   proceeding's judge; an event's responsible) are what the steps read; they stay in the tables for one release. `src/work/names.ts` is how names are compared, pure:
   `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
-  aside), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
+  aside, `%` and `_` read as spaces), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
   { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
   transaction (whole or not at all), and answers each with its counts, never a name; the caller reports them
   (`reportUpgrades`) once its transaction has committed. `members_from_names` makes the organisation and the members
@@ -167,10 +167,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   registered before it); its changes are logged as `subject` with an empty code, a party's as `party` with its
   practice's code, so the log's keys name nobody. Every answer of these routes is personal: none is mirrored, none is
   among the local MCP server's routes. The list is 50 a page by `searchName`, its cursor the last row's id (a name
-  never travels in a URL but in `q`, which the lawyer types); `q` reads names and aliases as `searchNameOf` does. A
+  never travels in a URL but in `q`, which the lawyer types); `q` reads names and aliases as `searchNameOf` does,
+  which reads `%` and `_` as spaces on both sides (SQLite takes them as wildcards in a `contains`, and Prisma does not
+  escape them), and the practices' `text` filter reads what it found again (`withText`). A
   subject is in use while a live party of a live practice names it, in any register (409 `subject_in_use`); a merge
-  moves every party of the merged subject, live or in the trash with its practice, fills the other's empty fields, says
-  what it left aside, keeps the names as aliases and trashes the merged one (`mergedIntoId`); a rename makes no alias
+  moves every party of the merged subject, live or in the trash with its practice (its answer counts the session's
+  register's), fills the other's empty fields, says what it left aside, keeps the names as aliases and trashes the merged one (`mergedIntoId`); a rename makes no alias
   (the old name is in the change log). `conflictsOf` is the warning «compare anche dall'altra parte»: the same subject,
   or a live one with the same tax code, on the other side (`ours` against `theirs`) in a live practice of the session's
   register; it never refuses. `service/parties.ts`: a subject with a role and a side in a practice or in one of its

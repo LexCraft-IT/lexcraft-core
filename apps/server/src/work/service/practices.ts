@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { codeWasGiven, nextPracticeCode } from '../codes';
+import { chunks } from '../chunks';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
@@ -89,7 +90,17 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
       const named = { OR: [{ searchName: { contains: name } }, { aliases: { some: { deletedAt: null, searchName: { contains: name } } } }] };
       // A practice in the trash has its parties there with it.
       const parties = { some: { deletedAt: query.trashed === 'true' ? { not: null } : null, subject: named } };
-      and.push({ OR: [{ code: { contains: query.text } }, { dossier: { name: { contains: query.text } } }, { parties }] });
+      // What the database can say, which may be too much, and `withText` below reads again:
+      // - SQLite takes `%` and `_` in a `contains` as wildcards, and Prisma does not escape them: «_» would find every
+      //   practice. The search's names have neither on either side (`searchNameOf`). A code has neither, so a text
+      //   with one is no code. A dossier's name may have one: it is asked for the pieces of the text between them.
+      // - A practice in the trash is asked for any party in the trash, the ones that left it before it went included.
+      const pieces = query.text.split(/[%_]+/).filter((piece) => piece !== '');
+      const or: Prisma.WorkPracticeWhereInput[] = [];
+      if (!WILDCARD.test(query.text)) or.push({ code: { contains: query.text } });
+      if (pieces.length > 0) or.push({ dossier: { AND: pieces.map((piece) => ({ name: { contains: piece } })) } });
+      if (name !== '') or.push({ parties });
+      and.push(or.length > 0 ? { OR: or } : { id: { in: [] } });
     }
     if (query.area) {
       const types = [...(await areasByType(tx))].filter(([, area]) => area === query.area).map(([type]) => type);
@@ -97,10 +108,42 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
     }
     if (and.length) where.AND = and;
     const people = await loadPeople(tx);
-    const rows = await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } });
-    const names = await partyNames(tx, rows);
+    const found = await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } });
+    const names = await partyNames(tx, found);
+    const rows = query.text ? await withText(tx, found, query.text) : found;
     return rows.map((row) => serializePractice(row, people, names.get(row.id) ?? NO_PARTY_NAMES));
   });
+}
+
+/** What SQLite's LIKE reads as «anything»: Prisma's `contains` does not escape them. */
+const WILDCARD = /[%_]/;
+
+/**
+ * Of the practices the text filter found, the ones that have the text: in their code, in their dossier's name as it is
+ * written, or in the name of a party that is theirs now (of a live practice a live party, of one in the trash a party
+ * that went there with it, as `partyNames` reads them). The query finds a little too much (see `listPractices`); what
+ * is found is few rows, read again here.
+ */
+async function withText<T extends { id: string; code: string; dossierId: string; deletedAt: Date | null }>(tx: WorkTx, rows: T[], text: string): Promise<T[]> {
+  if (rows.length === 0) return rows;
+  const name = searchNameOf(text);
+  const instant = new Map(rows.map((row) => [row.id, row.deletedAt?.getTime() ?? null]));
+  const byParty = new Set<string>();
+  if (name !== '') {
+    const named = { OR: [{ searchName: { contains: name } }, { aliases: { some: { deletedAt: null, searchName: { contains: name } } } }] };
+    for (const part of chunks(rows.map((row) => row.id))) {
+      for (const party of await tx.workParty.findMany({ where: { practiceId: { in: part }, subject: named }, select: { practiceId: true, deletedAt: true } })) {
+        if ((party.deletedAt?.getTime() ?? null) === instant.get(party.practiceId)) byParty.add(party.practiceId);
+      }
+    }
+  }
+  const dossiers = new Map<string, string>();
+  for (const part of chunks(rows.map((row) => row.dossierId))) {
+    for (const dossier of await tx.dossier.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) dossiers.set(dossier.id, dossier.name);
+  }
+  const wanted = text.toLowerCase();
+  const has = (value: string): boolean => value.toLowerCase().includes(wanted);
+  return rows.filter((row) => byParty.has(row.id) || has(row.code) || has(dossiers.get(row.dossierId) ?? ''));
 }
 
 /** A practice as its card answers it: with who answers for it, and its first client and counterparty by name. */

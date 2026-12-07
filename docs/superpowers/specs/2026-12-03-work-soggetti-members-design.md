@@ -100,7 +100,7 @@ One table for the firm, whatever the register, like rules and lists: a subject i
 | `id` | uuid | the route's key; never leaves the computer |
 | `kind` | `person` \| `organisation` | «Persona», «Società o ente» |
 | `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri». It names somebody: it has a letter or a digit, and no NUL. The pseudonymiser replaces the exact names, and one that is empty, a dash or a zero-width space would match everywhere. The service refuses such a name, the steps leave it out, and a CHECK holds what it can without the code (no NUL, not blank, not ASCII punctuation alone). Up to 300 characters, the width the written names had |
-| `searchName` | text | `name` in lower case, without accents and without the titles of §2.5. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII |
+| `searchName` | text | `name` in lower case, without accents and without the titles of §2.5, with `%` and `_` read as spaces. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII and takes those two as wildcards: what is typed is read the same way, so a search finds what contains it and nothing else, and one that is left with nothing to look for finds nothing |
 | `taxCode` | text? | codice fiscale. Its shape is checked (16 letters and digits, or 11 digits) for either kind, because a sole trader's is the owner's 16 characters. Its existence is never checked |
 | `vatNumber` | text? | partita IVA, 11 digits |
 | `address` | text? | one line |
@@ -185,7 +185,8 @@ deontologico forense).
 
 - every party of `:id` moves to `into`, in whatever register, live or in the trash with its practice. A live party
   that would duplicate one of `into` is trashed instead; one in the trash is kept from coming back with its practice.
-  The answer counts the live ones;
+  The answer counts the live ones of the session's register, which the lawyer sees move: how many practices of another
+  account's register named the subject is not his to learn;
 - the empty fields of `into` take the values of `:id`. A field both have keeps `into`'s value, and the answer lists the
   values left aside so the page can show them;
 - `:id`'s name, and its aliases, become aliases of `into`;

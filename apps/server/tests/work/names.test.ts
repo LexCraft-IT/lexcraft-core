@@ -45,6 +45,10 @@ describe('searchNameOf: what the address book searches', () => {
   it('is lower case, without accents, with single spaces', () => {
     expect(searchNameOf('  Niccolò   D\'Àngelo ')).toBe('niccolo d\'angelo');
     expect(searchNameOf('VERDI S.r.l.')).toBe('verdi s.r.l.');
+    // `%` and `_` are wildcards to SQLite's LIKE: in a name and in what is searched they are read as spaces.
+    expect(searchNameOf('100% Bio_Sud S.r.l.')).toBe('100 bio sud s.r.l.');
+    expect(searchNameOf('Rossi_Mario')).toBe('rossi mario');
+    for (const nothing of ['%', '_', ' %_% ', '\u0301']) expect(searchNameOf(nothing)).toBe('');
   });
 
   it.each([

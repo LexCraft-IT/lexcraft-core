@@ -47,11 +47,27 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
     expect((await api.get('/practices?text=bianchi')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-001']);
     expect((await api.get('/practices?text=VERDI')).body.practices).toHaveLength(1);
     expect((await api.get('/practices?text=Neri')).body.practices).toEqual([]);
-    // In the trash a practice still says whose it was: its parties went there with it.
+    // `%` and `_` are not wildcards: alone they find no practice; the code and the dossier's name are still found.
+    for (const wild of ['_', '%25', 'P_001', 'P%25001', 'v_rdi']) expect({ wild, found: (await api.get(`/practices?text=${wild}`)).body.practices.length }).toEqual({ wild, found: 0 });
+    // In a party's name one is read as a space, as the address book's search does: «ver%» is «ver».
+    expect((await api.get('/practices?text=ver%25')).body.practices).toHaveLength(1);
+    expect((await api.get('/practices?text=P-001')).body.practices).toHaveLength(1);
+    // A dossier named with one is found by its name as it is written, and a name with one by the search's reading.
+    const named = (await api.post('/practices', { name: 'Fascicolo_100% Bio' })).body;
+    await addParty(api, named.code, await addSubject(api, '100% Bio_Sud S.r.l.', { kind: 'organisation' }), 'client');
+    for (const text of ['Fascicolo_100', 'fascicolo_100%25 bio', '100%25', 'bio_sud']) expect({ text, found: (await api.get(`/practices?text=${text}`)).body.practices.map((p: { code: string }) => p.code) }).toEqual({ text, found: [named.code] });
+    for (const text of ['Fascicolo%25100', 'Fascicolo 100', 'F_scicolo']) expect({ text, found: (await api.get(`/practices?text=${text}`)).body.practices.length }).toEqual({ text, found: 0 });
+    // In the trash a practice still says whose it was: its parties went there with it. One that left it before does not.
+    const left = await addParty(api, 'P-001', await addSubject(api, 'Carla Neri'), 'co_counsel');
+    expect((await api.get('/practices?text=neri')).body.practices).toHaveLength(1);
+    expect((await api.del(`/parties/${left.id}?version=${left.version}`)).status).toBe(200);
+    expect((await api.get('/practices?text=neri')).body.practices).toEqual([]);
     const card = (await api.get('/practices/P-001')).body;
     expect((await api.del(`/practices/P-001?version=${card.version}`)).status).toBe(200);
     expect((await api.get('/practices?trashed=true')).body.practices[0].parties).toEqual({ client: 'Luisa Bianchi', counterparty: 'Verdi S.r.l.' });
     expect((await api.get('/practices?trashed=true&text=rossi')).body.practices).toHaveLength(1);
+    expect((await api.get('/practices?trashed=true&text=neri')).body.practices).toEqual([]);
+    expect((await api.get('/practices?trashed=true&text=P-001')).body.practices).toHaveLength(1);
   });
 
   it('ties a practice to a dossier of the same user, of kind lavoro, with no other practice', async () => {

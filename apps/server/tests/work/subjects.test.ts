@@ -93,6 +93,11 @@ describe.skipIf(!onLocalFile)('a subject of the address book', () => {
     // A title typed in the search is set aside, as it is in the names.
     expect(codes((await api.get(`/subjects?q=${encodeURIComponent('Avv. Ubeda')}`)).body)).toEqual(['Avv. Niccolò Úbeda']);
     expect(codes((await api.get('/subjects?q=Ferri')).body)).toEqual([]);
+    // `%` and `_` are not wildcards: alone they find nothing, in a name they are read as spaces on both sides.
+    for (const wild of ['_', '%', '_%_', 'n_ri', 'a%a']) expect({ wild, found: codes((await api.get(`/subjects?q=${encodeURIComponent(wild)}`)).body) }).toEqual({ wild, found: [] });
+    await addSubject(api, '100% Bio_Sud S.r.l.', { kind: 'organisation' });
+    for (const q of ['100%', '100% bio', 'bio_sud', 'BIO SUD']) expect({ q, found: codes((await api.get(`/subjects?q=${encodeURIComponent(q)}`)).body) }).toEqual({ q, found: ['100% Bio_Sud S.r.l.'] });
+    expect((await api.del(`/subjects/${(await api.get('/subjects?q=bio')).body.items[0].id}?version=1`)).status).toBe(200);
     expect(codes((await api.get('/subjects?q=an')).body)).toEqual(['Dott.ssa Anna Neri', 'Luisa Bianchi']);
     expect(codes((await api.get('/subjects?kind=organisation')).body)).toEqual(['Verdi S.r.l.']);
     expect(codes((await api.get('/subjects?role=judge')).body)).toEqual(['Dott.ssa Anna Neri']);
@@ -271,6 +276,48 @@ describe.skipIf(!onLocalFile)('merging a subject into another', () => {
     expect((await card(api, into)).aliases).toEqual(['M. Rossi', 'Rossi Mario']);
   });
 
+  it('counts what moves in the session\'s register, and logs what moves in another account\'s where its owner reads it', async () => {
+    const api = await lawyer();
+    const other = await lawyer('un-altro');
+    const { practice } = await made(api);
+    const theirs = [(await made(other)).practice, (await other.post('/practices')).body];
+    const into = await addSubject(api, 'Verdi S.r.l.', { kind: 'organisation' });
+    const from = await addSubject(api, 'Verdi srl', { kind: 'organisation' });
+    await addParty(api, practice.code, from, 'counterparty');
+    await addParty(other, theirs[0].code, from, 'client');
+    await addParty(other, theirs[1].code, from, 'client');
+    await addParty(other, theirs[1].code, into, 'client');
+    // The address book is the firm's, so the merge moves every party; the answer says what the lawyer sees move.
+    const merged = await api.post(`/subjects/${from}/merge`, { into, version: 1, intoVersion: 1 });
+    expect(merged.status).toBe(200);
+    expect(merged.body).toMatchObject({ movedParties: 1, trashedParties: 0 });
+    expect(await prisma.workParty.count({ where: { subjectId: from, deletedAt: null } })).toBe(0);
+    expect(await prisma.workParty.count({ where: { subjectId: into, deletedAt: null } })).toBe(3);
+    // The other account finds its parties on the subject that stays, and the change in its own register's log.
+    expect((await other.get(`/practices/${theirs[0].code}/parties`)).body.items.map((party: { subject: { id: string } }) => party.subject.id)).toEqual([into]);
+    expect((await other.get(`/practices/${theirs[1].code}/parties`)).body.items).toHaveLength(1);
+    const registers = await prisma.workRegister.findMany({ select: { id: true, userId: true } });
+    const registerOf = (userId: string) => registers.find((register) => register.userId === userId)?.id;
+    const log = await prisma.workChange.findMany({ where: { entity: 'party', OR: [{ field: 'subjectId', before: from, after: into }, { field: 'deletedAt', before: null }] }, select: { registerId: true, field: true } });
+    expect(log.filter((row) => row.registerId === registerOf(api.user.id)).map((row) => row.field)).toEqual(['subjectId']);
+    expect(log.filter((row) => row.registerId === registerOf(other.user.id)).map((row) => row.field).sort()).toEqual(['deletedAt', 'subjectId']);
+  });
+
+  it('a name the other already has is not kept twice, and the log says what became of each', async () => {
+    const api = await lawyer();
+    const [alfa, beta, gamma, beta2] = [await addSubject(api, 'Alfa S.r.l.'), await addSubject(api, 'Beta S.r.l.'), await addSubject(api, 'Gamma S.r.l.'), await addSubject(api, 'BETA s.r.l.')];
+    expect((await api.post(`/subjects/${beta}/merge`, { into: alfa, version: 1, intoVersion: 1 })).status).toBe(200);
+    expect((await api.post(`/subjects/${beta2}/merge`, { into: gamma, version: 1, intoVersion: 1 })).status).toBe(200);
+    // Gamma goes into Alfa with its alias «BETA s.r.l.», a name Alfa already has as «Beta S.r.l.».
+    const merged = await api.post(`/subjects/${gamma}/merge`, { into: alfa, version: 2, intoVersion: 2 });
+    expect(merged.status).toBe(200);
+    expect(merged.body.into.aliases).toEqual(['Beta S.r.l.', 'Gamma S.r.l.']);
+    expect(await prisma.workSubjectAlias.count({ where: { deletedAt: null } })).toBe(2);
+    // (The rows of one merge share its instant: they are compared as a set.)
+    const log = (await prisma.workChange.findMany({ where: { entity: 'subject', field: 'alias' } })).map((row) => `${row.before} -> ${row.after}`);
+    expect(log.sort()).toEqual(['null -> Beta S.r.l.', 'null -> BETA s.r.l.', 'BETA s.r.l. -> null', 'null -> Gamma S.r.l.'].sort());
+  });
+
   it('moves the parties of a practice in the trash too, so that it comes back to the subject that stays, and never to both', async () => {
     const api = await lawyer();
     const { practice } = await made(api);
@@ -339,6 +386,79 @@ describe.skipIf(!onLocalFile)('«Da controllare, compare anche dall\'altra parte
       `${p3.code} counterparty ${p1.code} co_counsel`,
     ]);
   });
+});
+
+describe.skipIf(!onLocalFile)('a large address book and a large register', () => {
+  /** Rows written straight into the tables, 400 at a time. */
+  const many = async <T,>(rows: T[], write: (part: T[]) => Promise<unknown>) => {
+    for (let i = 0; i < rows.length; i += 400) await write(rows.slice(i, i + 400));
+  };
+  const pad = (n: number) => String(n).padStart(4, '0');
+
+  it('more practices, parties and subjects than one statement takes values: the lists, the cards, the duplicates and a merge still answer', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const N = 1100;
+    const { randomUUID } = await import('node:crypto');
+    const dossiers = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), name: `Pratica ${i + 1}`, userId: api.user.id, kind: 'lavoro' }));
+    const practices = dossiers.map((dossier, i) => ({ id: randomUUID(), registerId: register.id, dossierId: dossier.id, code: `P-${pad(i + 1)}` }));
+    // A client of its own for each practice, each with a namesake to propose; one bank against all of them, in two cards.
+    const clients = practices.map((_, i) => ({ id: randomUUID(), kind: 'person', name: `Cliente ${pad(i + 1)}`, searchName: `cliente ${pad(i + 1)}` }));
+    const namesakes = clients.filter((_, i) => i % 2 === 0).map((client) => ({ id: randomUUID(), kind: 'person', name: client.name.toUpperCase(), searchName: client.searchName }));
+    const [bank, bank2] = [{ id: randomUUID(), kind: 'organisation', name: 'Banca Esempio S.p.A.', searchName: 'banca esempio s.p.a.' }, { id: randomUUID(), kind: 'organisation', name: 'Banca Esempio spa', searchName: 'banca esempio spa' }];
+    const parties = practices.flatMap((practice, i) => [
+      { id: randomUUID(), registerId: register.id, practiceId: practice.id, subjectId: clients[i].id, role: 'client', side: 'ours', position: 0 },
+      { id: randomUUID(), registerId: register.id, practiceId: practice.id, subjectId: (i % 2 ? bank : bank2).id, role: 'counterparty', side: 'theirs', position: 1 },
+    ]);
+    await many(dossiers, (data) => prisma.dossier.createMany({ data }));
+    await many(practices, (data) => prisma.workPractice.createMany({ data }));
+    await many([...clients, ...namesakes, bank, bank2], (data) => prisma.workSubject.createMany({ data }));
+    await many(parties, (data) => prisma.workParty.createMany({ data }));
+
+    const list = (await api.get('/practices')).body.practices as Array<{ code: string; parties: { client: string; counterparty: string } }>;
+    expect(list).toHaveLength(N);
+    expect(list[N - 1]).toMatchObject({ code: 'P-1100', parties: { client: 'Cliente 1100', counterparty: 'Banca Esempio S.p.A.' } });
+    expect((await api.get('/practices?text=banca')).body.practices).toHaveLength(N);
+    expect((await api.get('/practices?text=cliente%201000')).body.practices.map((p: { code: string }) => p.code)).toEqual(['P-1000']);
+    expect((await api.get('/subjects?role=counterparty')).body.items).toHaveLength(2);
+    const page = (await api.get('/subjects?role=client')).body;
+    expect(page.items).toHaveLength(50);
+    expect(page.nextCursor).toBe(page.items[49].id);
+    // The bank's card: 550 roles, and no conflict, since it is always on the same side.
+    const card = (await api.get(`/subjects/${bank.id}`)).body;
+    expect(card.roles).toHaveLength(N / 2);
+    expect(card.conflicts).toEqual([]);
+    const pairs = (await api.get('/subjects/duplicates')).body.pairs as Array<{ by: string }>;
+    expect(pairs).toHaveLength(N / 2);
+    expect(pairs.every((pair) => pair.by === 'same_name')).toBe(true);
+    // The two cards of the bank become one: 550 parties move in one transaction.
+    const merged = await api.post(`/subjects/${bank2.id}/merge`, { into: bank.id, version: 1, intoVersion: 1 });
+    expect(merged.status).toBe(200);
+    expect(merged.body).toMatchObject({ movedParties: N / 2, trashedParties: 0 });
+    expect((await api.get(`/subjects/${bank.id}`)).body.roles).toHaveLength(N);
+    expect((await api.get(`/practices/P-0001/parties`)).body.items.map((party: { subject: { name: string } }) => party.subject.name)).toEqual(['Cliente 0001', 'Banca Esempio S.p.A.']);
+  }, 180_000);
+
+  it('a subject on both sides of many practices: an answer lists 500 conflicts at most', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const { randomUUID } = await import('node:crypto');
+    const dossiers = Array.from({ length: 60 }, (_, i) => ({ id: randomUUID(), name: `Pratica ${i + 1}`, userId: api.user.id, kind: 'lavoro' }));
+    const practices = dossiers.map((dossier, i) => ({ id: randomUUID(), registerId: register.id, dossierId: dossier.id, code: `P-${pad(i + 1)}` }));
+    const subject = await addSubject(api, 'Verdi S.r.l.', { kind: 'organisation' });
+    // Ours in thirty practices, theirs in thirty others: thirty times thirty, each way.
+    const parties = practices.map((practice, i) => ({ id: randomUUID(), registerId: register.id, practiceId: practice.id, subjectId: subject, role: i < 30 ? 'client' : 'counterparty', side: i < 30 ? 'ours' : 'theirs', position: 0 }));
+    await prisma.dossier.createMany({ data: dossiers });
+    await prisma.workPractice.createMany({ data: practices });
+    await prisma.workParty.createMany({ data: parties });
+    const conflicts = (await api.get(`/subjects/${subject}`)).body.conflicts as Array<{ practice: string; against: { practice: string } }>;
+    expect(conflicts).toHaveLength(500);
+    expect(conflicts[0]).toMatchObject({ practice: 'P-0001', side: 'ours', against: { practice: 'P-0031', side: 'theirs' }, by: 'same_subject' });
+    // A practice's parties say its own thirty, whole.
+    expect((await api.get('/practices/P-0001/parties')).body.conflicts).toHaveLength(30);
+  }, 60_000);
 });
 
 describe.skipIf(!onLocalFile)('the canary: a subject\'s name stays where a subject is read (spec §8)', () => {
