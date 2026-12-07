@@ -3,8 +3,7 @@
 Status: contract, 7 December 2026. Tables, routes and response shapes come first, so that the web can build its
 screens on fake data with the same shapes (`fakeWorkApi`) while the core builds them. Local mode only. It extends
 `2026-11-28-work-three-levels-design.md` (the «Work spec» below) and `2026-12-03-work-soggetti-members-design.md` (the
-«members spec»), and changes nothing online. **Nothing here is built before the owner has drawn the line of the next
-section.**
+«members spec»), and changes nothing online. The owner drew its line on 7 December (G-687…G-690, the next section).
 
 The decisions it rests on:
 
@@ -20,17 +19,24 @@ The decisions it rests on:
   «Compensi» page («Da fatturare», «Tempi e spese», «Documenti e incassi»), and the Quadro's «Ore della settimana»,
   «Ore per giorno», «Da fatturare» and «Emesso per mese». The fields below are the ones it shows.
 
-## Where B3 stops: for the owner
+## Where B3 stops: decided on 7 December (G-687…G-690)
 
-B3 could grow into an invoicing program. The line proposed here keeps it to **what the firm did, what it asked, and
-what came in**, as records.
+B3 could grow into an invoicing program. It stops at **what the firm did, what it asked, and what came in**, as
+records. The owner's words:
+
+- **G-687**: «Solo registrazioni: tempi e spese, una tariffa oraria per membro, documenti di compenso con un importo,
+  incassi e totali; fuori IVA, cassa, ritenuta, PDF e righe, numerazione fiscale, parametri forensi, scadenze di
+  pagamento». With a note: «riagganciamoci ai calcolatori di mcp-legal-it» (§12).
+- **G-688**: a collection is a record of its own.
+- **G-689**: «Due registrazioni separate, collegate»: a proforma and its invoice are two records, linked.
+- **G-690**: «Anche una tariffa per pratica»: a rate per member, a rate per practice, and one on the single entry.
 
 **Inside the line:**
 
 - time and expense entries on a practice, with who, when, how long or how much, and whether they are to be charged;
-- one hourly rate per member, to turn time into money;
-- fee documents as records: a proforma or an invoice, with its recipient, its reason, one amount, the dates it was
-  issued and falls due, and the entries it covers;
+- an hourly rate per member and per practice, to turn time into money;
+- fee documents as records: a proforma or an invoice, with its recipient, its reason, one amount, the date it was
+  issued, and the entries it covers; an invoice may follow a proforma;
 - collections: a date and an amount, on a document or as an advance on the practice;
 - the totals the screens show, computed by the server.
 
@@ -40,32 +46,12 @@ what came in**, as records.
   one the lawyer writes;
 - the document itself as a page: no layout, no PDF, no lines with prices, no XML file for an intermediary;
 - any fiscal numbering. An invoice's number is typed by the lawyer, as his invoicing program gave it;
+- **payment deadlines**: a document has no due date, nothing is «overdue», and no alert is raised on one;
 - the fee agreement beyond the two quote fields a practice already has (`quoteStatus`, `quoteAmountCents`);
-- fees computed from the forensic parameters, a table of rates with dates of validity, a rate per practice or per kind
-  of work;
+- fees computed from the forensic parameters as part of this block (§12 is the design of how a document may later be
+  prefilled from the calculators that already exist), a table of rates with dates of validity, a rate per kind of work;
 - a timer kept by the server (the page may keep one and write the entry when it stops);
-- alerts on an overdue document, and reports beyond the totals below.
-
-**Three choices inside the line.** Each changes a table, so each is asked before the tables are written.
-
-1. **A collection is a row of its own, or a date and an amount on the document?**
-   - (a) A row of its own. An advance asked before any document can be written down, and so can a document paid in
-     two instalments. The prototype shows both: an «Acconto» with no document, and a list of «Incassi».
-   - (b) One date and one amount on the document. One table less. An advance needs a document made for it, and a
-     second instalment overwrites the first one's date.
-   - **Recommended: (a).** The cost is one small table and four routes.
-2. **A proforma that is later invoiced: one record, or two?**
-   - (a) One record. The proforma becomes the invoice: the lawyer adds the invoice's number and date to it, and it
-     keeps its entries, its amount and what was collected on it.
-   - (b) Two records, the invoice pointing at its proforma. Every total must then skip a proforma that has an invoice,
-     or the same money counts twice.
-   - **Recommended: (a).** A firm that never writes a proforma makes the record an invoice from the start.
-3. **A rate per member only?**
-   - (a) One hourly rate per member, which a single entry may override.
-   - (b) Also a rate per practice, which wins over the member's.
-   - **Recommended: (a) now.** (b) is one column and one rule more, and can be added without changing what (a) stores.
-
-The rest of this document is written for (a), (a), (a). §12 says what each other answer would change.
+- reports beyond the totals below.
 
 ## Risks first
 
@@ -80,12 +66,14 @@ The rest of this document is written for (a), (a), (a). §12 says what each othe
 - **Rounding.** A duration is whole minutes and an amount is whole cents, always. The value of a time entry is rounded
   once, on the entry, half up; every total is a sum of entries already rounded. So a document's amount is the sum of
   the lines the lawyer sees, to the cent.
-- **Money that changes after the fact.** A member's rate may be set late, or changed. An entry not yet on an issued
-  document follows the member's rate as it is now; an entry on an issued document does not move again (§2.2). An
-  issued document's amount is written on it and never recomputed.
+- **Money that changes after the fact.** A rate may be set late, or changed, on a member or on a practice. An entry
+  not yet on an issued document follows the rate that applies to it as it is now; an entry on an issued document does
+  not move again (§2.2). An issued document's amount is written on it and never recomputed.
 - **Two numbers that must not be confused.** «Da fatturare» is what the entries are worth. «Emesso» is what the
   documents say. They differ whenever the lawyer writes his own amount on a document (a flat fee, a discount). §6
   gives each total one definition, and every screen uses it.
+- **One request for money, two records.** A proforma and the invoice that follows it ask the same money once. Every
+  total counts the pair once (§4.3, §6): a total that summed both would double what the firm is owed.
 - **A large register.** Entries will be the largest table of Work: ten a day for ten years is tens of thousands of
   rows. No query takes a list of ids that grows with the register (SQLite takes 999 values per statement, and Prisma
   does not split an ordered query, a count or a relation load: `src/work/chunks.ts`). The lists are paged and the
@@ -99,12 +87,12 @@ The rest of this document is written for (a), (a), (a). §12 says what each othe
 | Thing | Table | In Italian, on the screens |
 | --- | --- | --- |
 | A piece of work or a cost, on a practice | `WorkEntry` | «voce»: «tempo», «spesa» |
-| A member's hourly rate | `WorkMember.hourlyRateCents` | «tariffa oraria» |
+| A member's hourly rate, and a practice's | `WorkMember.hourlyRateCents`, `WorkPractice.hourlyRateCents` | «tariffa oraria» |
 | A request for money, as a record | `WorkFeeDocument` | «documento di compenso»: «proforma», «parcella» |
 | Money that came in | `WorkCollection` | «incasso» |
 
-Nothing of the Work spec changes. Of the members spec, a member gains one field (§3). A practice's two quote fields
-stay as they are, and its «Preventivo» line is read from them.
+A member and a practice gain one field each (§3). A practice's two quote fields stay as they are, and its «Preventivo»
+line is read from them.
 
 ## 2. Entries
 
@@ -121,7 +109,7 @@ stay as they are, and its «Preventivo» line is read from them.
 | `date` | day | personal; confirm | The day of the work or of the cost |
 | `minutes` | int? | personal; confirm | Time only: 1 to 1440 |
 | `amountCents` | int? | personal; confirm | Expense only: more than zero |
-| `rateCents` | int? | personal; confirm | Time only: this entry's own hourly rate. Empty, the member's (§2.2) |
+| `rateCents` | int? | personal; confirm | Time only: this entry's own hourly rate. Empty, the practice's or the member's (§2.2) |
 | `memberId` | uuid? | personal; never | Who worked, or who paid the cost. Time always has one |
 | `description` | text, ≤ 500 | pseudonymisable; pseudonymise | |
 | `billable` | boolean | non-personal; yes | To be charged to the client. Default true |
@@ -134,13 +122,17 @@ stay as they are, and its «Preventivo» line is read from them.
 
 ### 2.2 What a time entry is worth
 
-- The **applied rate** is the entry's `rateCents`, or else its member's `hourlyRateCents`, or else none.
+- The **applied rate** is the first of these that is written: the entry's own `rateCents`, the practice's
+  `hourlyRateCents`, the member's `hourlyRateCents`. Otherwise none.
+  - The entry wins: it is what the lawyer said of that piece of work.
+  - The practice comes before the member: a rate written on a practice is what was agreed with that client for that
+    matter, whoever works on it; a member's rate is the firm's own, for where nothing was agreed.
 - The **value** is `minutes × applied rate ÷ 60`, rounded half up to the cent: `floor((minutes × rate + 30) / 60)`,
   in whole numbers, so that the web's fake data and the server agree to the cent. With no applied rate the entry has no
   value: it counts its minutes everywhere and nothing in money, and the totals say how many minutes are in that state
   (`unratedMinutes`), so that a low «Da fatturare» is never silent.
 - **When its document is issued**, the applied rate is written on the entry (zero when there was none). From then on
-  the entry does not follow the member's rate.
+  the entry follows neither the practice's rate nor the member's.
 - An expense is worth its `amountCents`.
 
 ### 2.3 Where an entry stands
@@ -160,9 +152,12 @@ stay as they are, and its «Preventivo» line is read from them.
 
 ## 3. Rates
 
-`WorkMember.hourlyRateCents`: int?, `personal; never`, as the rest of a member. `POST /members` and
-`PATCH /members/:id` take it, and `Member` carries it. Empty means no rate: the member's time has no value until one is
-written.
+- `WorkMember.hourlyRateCents`: int?, `personal; never`, as the rest of a member. `POST /members` and
+  `PATCH /members/:id` take it, and `Member` carries it.
+- `WorkPractice.hourlyRateCents`: int?, `personal; confirm`, as the practice's quote amount. `POST /practices` and
+  `PATCH /practices/:code` take it, and a practice's answer carries it.
+
+Empty means no rate. With neither, and none on the entry, the time has no value until one is written (§2.2).
 
 ## 4. Fee documents
 
@@ -172,7 +167,8 @@ written.
 | --- | --- | --- | --- |
 | `id` | uuid | non-personal; yes | |
 | `registerId`, `practiceId` | uuid | non-personal; yes | Always of one practice |
-| `kind` | `proforma` \| `invoice` | non-personal; yes | What the record is now (§4.3) |
+| `kind` | `proforma` \| `invoice` | non-personal; yes | Never changes |
+| `proformaId` | uuid? | non-personal; yes | An invoice only: the proforma it follows (§4.3) |
 | `status` | `draft` \| `issued` | non-personal; yes | |
 | `number` | text | non-personal; yes | Given by the server: `P-002/01` (§4.4) |
 | `invoiceNumber` | text?, ≤ 50 | personal; never | Typed by the lawyer; LexCraft numbers no invoice |
@@ -181,7 +177,6 @@ written.
 | `reason` | text?, ≤ 300 | pseudonymisable; pseudonymise | «causale» |
 | `amountCents` | int? | personal; confirm | The lawyer's own amount. Empty on a draft: the sum of its entries |
 | `issuedOn` | day? | personal; confirm | |
-| `dueOn` | day? | personal; confirm | |
 | `notes` | text?, ≤ 2000 | pseudonymisable; pseudonymise | |
 | `version`, `createdAt`, `updatedAt`, `deletedAt` | | as every Work row | |
 
@@ -197,10 +192,10 @@ written.
    - `invoiceNumber`: an invoice without its number or its date.
 
    At that instant the amount is written on the document, and the applied rate on each of its time entries. After it
-   only `dueOn`, `notes`, `kind`, `invoiceNumber` and `invoicedOn` are written; anything else is 409
-   `fee_document_issued`.
+   only `notes`, `invoiceNumber` and `invoicedOn` are written; anything else is 409 `fee_document_issued`.
 3. **Reopened** (`POST /fee-documents/:id/reopen`): a draft again, with the amount and the rates it was issued with,
-   for the lawyer to correct. Refused with 409 `fee_document_collected` while a collection is on it.
+   for the lawyer to correct. Refused with 409 `fee_document_collected` while a collection is on it, and with 409
+   `proforma_invoiced` while an invoice follows it.
 4. **In the trash**: a draft only (409 `fee_document_issued` otherwise). Its entries are to bill again while it is
    there, and come back to it with a restore unless another document took them.
 
@@ -212,18 +207,24 @@ What was collected is never a status: it is read from the collections (§5).
 | `issued` | issued, nothing collected | «Emesso» |
 | `part_collected` | issued, less collected than its amount | «Incassato in parte» |
 | `collected` | issued, at least its amount collected | «Incassato» |
+| `invoiced` | a proforma an issued invoice follows | «Fatturato» |
 
-`overdueDays`: for an issued document with something outstanding and a `dueOn` before today in Rome, the days since;
-otherwise null. «Scaduto da 12 giorni».
+### 4.3 Proforma and invoice: two records, linked
 
-### 4.3 Proforma and invoice: one record
+A proforma asks; the invoice is what the lawyer's invoicing program then issued. They are two records (G-689), and one
+request for money.
 
-- A record is born a `proforma` or an `invoice`.
-- A proforma becomes the invoice with a `PATCH` that sets `kind: 'invoice'`, `invoiceNumber` and `invoicedOn`, draft
-  or issued. It keeps its number, its entries, its amount and its collections.
-- An invoice goes back to a proforma the same way, for a mistake.
-- An issued invoice always has its number and its date: a `PATCH` that would leave it without is 409
-  `fee_document_incomplete`.
+- An invoice is made by itself, with its own entries, or **from a proforma** (`proformaId`): of the same practice,
+  issued, and with no other live invoice following it (409 `proforma_invoiced`).
+- An invoice that follows a proforma starts as its copy: the recipient, the reason and the amount, each the lawyer's to
+  change while it is a draft. It has **no entries of its own**: what it covers is what its proforma covers, read
+  through it.
+- **The pair counts once.** Once the invoice is issued, the proforma is `invoiced`: its amount is no longer among what
+  was issued, and it has nothing outstanding. The invoice counts, with its own amount.
+- **What was collected on the proforma is collected on the invoice.** The usual order is the proforma, its payment,
+  then the invoice: the invoice of a paid proforma is born collected. A collection may also be written on the invoice.
+- An invoice in the trash, or still a draft, leaves its proforma as it was.
+- A proforma that an invoice follows is not reopened (409 `proforma_invoiced`): the invoice goes first.
 
 ### 4.4 The number
 
@@ -249,6 +250,7 @@ or «Parcella n. 14/2026 (P-002/01)».
 - A collection on a document is of the document's practice, and the document is issued: 409 `fee_document_draft`
   otherwise.
 - An advance can be given a document later, and taken off one, with a `PATCH`.
+- A collection is written on a proforma or on an invoice. What the two of a pair collected is one sum (§4.3).
 - More may be collected than was asked. Nothing is outstanding then, and nothing is refused: it is a record.
 
 ## 6. The totals, each defined once
@@ -263,10 +265,9 @@ or «Parcella n. 14/2026 (P-002/01)».
 | `toBillMinutes` | the minutes of the time entries that are `to_bill` or `drafted` |
 | `toBillCents` | the value of the entries that are `to_bill` or `drafted`: time and expenses |
 | `unratedMinutes` | of `toBillMinutes`, the ones with no applied rate |
-| `issuedCents` | the amounts of the issued documents |
+| `issuedCents` | the amounts of the issued documents, a pair counted once: a proforma an issued invoice follows is left out |
 | `collectedCents` | every collection, on a document or not |
-| `outstandingCents` | for each issued document, its amount less what was collected on it, never below zero |
-| `overdueCents`, `overdueCount` | of the outstanding, the documents past their `dueOn` |
+| `outstandingCents` | for each document counted in `issuedCents`, its amount less what was collected on it and, for an invoice, on its proforma; never below zero |
 
 On the screens: «Tempi» is `timeCents`, «Fatturato» is `issuedCents`, «Incassato» is `collectedCents`, «Da fatturare»
 is `toBillCents`.
@@ -291,12 +292,12 @@ fixed Italian messages, a `version` on every write, uuids checked by a `router.p
 | Area | Routes |
 | --- | --- |
 | Entries | `GET /entries`: filters `practice` (a code), `member`, `kind`, `billing`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /entries`; `PATCH /entries/:id`; `DELETE /entries/:id?version=`; `POST /entries/:id/restore` |
-| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page.<br>`POST /fee-documents`; `GET /fee-documents/:id` (with its entries and collections); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
+| Fee documents | `GET /fee-documents`: filters `practice`, `kind`, `state`, `scope`; drafts first, then newest issued; paged by `cursor`, 50 a page.<br>`POST /fee-documents`, by itself or with `proformaId`; `GET /fee-documents/:id` (with its entries and collections, an invoice's read through its proforma); `PATCH /fee-documents/:id`.<br>`POST /fee-documents/:id/take`: every entry of its practice that is to bill joins the draft.<br>`POST /fee-documents/:id/issue`; `POST /fee-documents/:id/reopen`.<br>`DELETE /fee-documents/:id?version=`; `POST /fee-documents/:id/restore` |
 | Collections | `GET /collections`: filters `practice`, `from`, `to`, `scope`; newest first; paged by `cursor`, 100 a page.<br>`POST /collections`; `PATCH /collections/:id`; `DELETE /collections/:id?version=`; `POST /collections/:id/restore` |
 | A practice | `GET /practices/:code/accounts`: `PracticeAccounts`, for the «Tempi e compensi» tab.<br>`GET /views/practice/:code` gains `accounts: Accounts`, for «Conti della pratica» |
 | Compensi | `GET /views/to-bill`: filters `scope`, `member`. One row per practice with something to bill |
 | Quadro | `GET /views/hours`: `from`, `to` (at most 62 days), `scope`. Minutes per day.<br>`GET /views/fees`: `scope`, `months` (1 to 12, default 4). The totals and what was issued and collected per month |
-| Members | `POST /members` and `PATCH /members/:id` take `hourlyRateCents`; `Member` carries it |
+| Rates | `POST /members` and `PATCH /members/:id` take `hourlyRateCents`, and `Member` carries it. `POST /practices` and `PATCH /practices/:code` take `hourlyRateCents`, and a practice's answer carries it |
 
 Which screen calls what:
 
@@ -306,6 +307,7 @@ Which screen calls what:
 | «Registra un tempo», «Aggiungi una spesa» | `POST /entries` |
 | «Prepara il proforma dai tempi» | no draft: `POST /fee-documents` with `take: true`; a draft exists: `POST /fee-documents/:id/take` |
 | «Registra l'incasso» | `POST /collections` with the document's id |
+| «Registra la parcella» of a proforma | `POST /fee-documents` with `kind: 'invoice'` and `proformaId` |
 | Compensi, «Da fatturare» | `GET /views/to-bill` |
 | Compensi, «Tempi e spese» | `GET /entries`, with `member` for «Persona» |
 | Compensi, «Documenti e incassi» | `GET /fee-documents`, `GET /collections` |
@@ -321,7 +323,7 @@ type Day = string;
 type EntryKind = 'time' | 'expense';
 type EntryBilling = 'not_billable' | 'to_bill' | 'drafted' | 'billed';
 type FeeDocumentKind = 'proforma' | 'invoice';
-type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected';
+type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected' | 'invoiced';
 type FeeDocumentMissing = 'recipient' | 'reason' | 'amount' | 'invoiceNumber';
 
 /** A practice, a proceeding or an event, as a row names it: the code, never a name. */
@@ -342,7 +344,7 @@ interface Entry {
   minutes: number | null;
   /** Expense only; null on time. */
   amountCents: number | null;
-  /** Time only: the entry's own rate, null when it follows its member's. */
+  /** Time only: the entry's own rate, null when it follows its practice's or its member's. */
   rateCents: number | null;
   /** Time only: the rate the value was computed with, null when there is none. */
   appliedRateCents: number | null;
@@ -386,6 +388,10 @@ interface FeeDocument {
   state: FeeDocumentState;
   number: string;
   practice: CodeRef;
+  /** On an invoice: the proforma it follows. */
+  proforma: FeeDocumentRef | null;
+  /** On a proforma: the live invoice that follows it, a draft included. */
+  invoice: FeeDocumentRef | null;
   invoiceNumber: string | null;
   invoicedOn: Day | null;
   recipient: SubjectRef | null;
@@ -394,17 +400,17 @@ interface FeeDocument {
   amountCents: number;
   /** True when the lawyer wrote the amount; false when it follows the entries. Always true once issued. */
   amountSet: boolean;
-  /** The sum of its entries, whatever the amount says. */
+  /** The sum of its entries, whatever the amount says. An invoice that follows a proforma reads its proforma's. */
   entriesCents: number;
   entriesMinutes: number;
   entriesCount: number;
   issuedOn: Day | null;
-  dueOn: Day | null;
+  /** What was collected on it; on an invoice, on its proforma too. */
   collectedCents: number;
   /** The day of its latest collection. */
   collectedOn: Day | null;
+  /** Its amount less what was collected, never below zero; zero on a draft and on an invoiced proforma. */
   outstandingCents: number;
-  overdueDays: number | null;
   /** What keeps a draft from being issued; empty once issued. */
   missing: FeeDocumentMissing[];
   notes: string | null;
@@ -417,7 +423,10 @@ interface FeeDocumentDetail extends FeeDocument { entries: Entry[]; collections:
 interface FeeDocumentInput {
   /** On creation only: a practice's code. */
   practice: string;
+  /** On creation only. */
   kind: FeeDocumentKind;
+  /** On creation only, an invoice's: the issued proforma it follows. Never with `take` or `entryIds`. */
+  proformaId?: string;
   /** On creation only: true takes every entry of the practice that is to bill. Never together with `entryIds`. */
   take?: boolean;
   /** The whole set of its entries, a draft's only: billable entries of its practice, on no other live document. */
@@ -428,11 +437,10 @@ interface FeeDocumentInput {
   amountCents?: number | null;
   invoiceNumber?: string | null;
   invoicedOn?: Day | null;
-  dueOn?: Day | null;
   notes?: string | null;
 }
-type FeeDocumentPatch = Partial<Omit<FeeDocumentInput, 'practice' | 'take'>> & { version: number };
-interface FeeDocumentIssue { version: number; issuedOn: Day; dueOn?: Day | null }
+type FeeDocumentPatch = Partial<Omit<FeeDocumentInput, 'practice' | 'kind' | 'proformaId' | 'take'>> & { version: number };
+interface FeeDocumentIssue { version: number; issuedOn: Day }
 interface FeeDocumentsPage { documents: FeeDocument[]; nextCursor: string | null }
 
 interface Collection {
@@ -468,8 +476,6 @@ interface Accounts {
   issuedCents: number;
   collectedCents: number;
   outstandingCents: number;
-  overdueCents: number;
-  overdueCount: number;
 }
 
 /** `GET /practices/:code/accounts`. */
@@ -478,7 +484,9 @@ interface PracticeAccounts {
   accounts: Accounts;
   /** The practice's quote, from the two fields it already has. */
   quote: { status: string | null; amountCents: number | null };
-  /** The hourly rate of the practice's responsible, for «Tariffa oraria»; null with no responsible or no rate. */
+  /** The practice's own hourly rate, for «Tariffa oraria»; null when it has none. */
+  rateCents: number | null;
+  /** The hourly rate of the practice's responsible, which applies to his time when the practice has none. */
   responsibleRateCents: number | null;
   /** The practice's drafts, for «Prepara il proforma»: with one, the page adds to it. */
   drafts: FeeDocumentRef[];
@@ -524,13 +532,15 @@ Work. New `error` values, all 409:
 | `entry_billed` | a change to, or the trashing of, an entry on an issued document |
 | `fee_document_incomplete` | issuing a draft with something missing, or leaving an issued invoice without its number or date. The body also carries `missing` |
 | `fee_document_issued` | a change an issued document does not take, or its trashing |
-| `fee_document_draft` | a collection on a draft |
+| `fee_document_draft` | a collection on a draft; an invoice from a proforma that is not issued |
 | `fee_document_collected` | reopening a document a collection is on |
+| `proforma_invoiced` | a second invoice from a proforma that a live one follows; reopening a proforma an invoice follows |
 
 400 for what cannot be: time without minutes, without a member or with an amount; an expense without an amount, or
 with minutes or a rate; a proceeding or an event of another practice, or a proceeding that is not the event's; in a
 document's set, an entry of another practice, not billable, or on another live document; `take` together with
-`entryIds`; a collection with neither a document nor a practice, or with both.
+`entryIds`; a `proformaId` on a proforma, with `take` or `entryIds`, or that names no proforma of the practice; a
+collection with neither a document nor a practice, or with both.
 
 404 for an id or a code that is not there, in the trash, or of another register.
 
@@ -542,32 +552,89 @@ document's set, an entry of another practice, not billable, or on another live d
   fragment says.
 - **Value and rounding**: a table of minutes and rates against the cents expected, the half cent included; a total is
   the sum of its entries' values, never the value of the summed minutes.
-- **The rate**: an entry follows its member's rate until its document is issued, then no more; reopening keeps what
-  was written.
-- **A document's life**: each transition of §4.2, each refusal, the number never given twice, a proforma that becomes
-  an invoice and back.
+- **The rate**: the entry's own before the practice's before the member's; an entry follows the rate that applies
+  until its document is issued, then no more; reopening keeps what was written.
+- **A document's life**: each transition of §4.2, each refusal, the number never given twice.
+- **A proforma and its invoice**: the invoice starts as the proforma's copy and has no entries of its own; the pair
+  is counted once in every total, before and after the invoice is issued; what was collected on the proforma is
+  collected on the invoice; a second invoice and a reopened proforma are refused; an invoice in the trash leaves the
+  proforma as it was.
 - **The totals**: each field of `Accounts` on a fixture built by hand, with an advance, a document paid in two, a
-  document paid too much, an entry with no rate, a trashed draft, a trashed practice.
+  document paid too much, an entry with no rate, a trashed draft, a trashed practice, a proforma with its invoice.
 - **Scopes**: `mine` on each route, with two members.
 - **A large register**: 1,100 practices with entries and documents, every list and every total answering.
 - **The canary**: no amount, no description and no name in a refusal or on stderr.
 - **The contract**: the serializers are held to these types at compile time, and a test holds the answers' keys at
   run time, as for B5.
 
-## 12. What another answer of the owner would change
+## 12. A fee from the forensic parameters: the calculators that exist (design only)
 
-- **1 (b), a collection on the document**: no `WorkCollection`; `collectedOn` and `collectedCents` become fields the
-  lawyer writes on an issued document; the collections' routes and `fee_document_draft` go; an advance is a document.
-- **2 (b), two records**: `WorkFeeDocument` gains `proformaId`; `issuedCents` and `outstandingCents` skip a proforma an
-  invoice points at; a collection on the proforma counts for the invoice.
-- **3 (b), a rate per practice**: `WorkPractice.hourlyRateCents`; the applied rate is the entry's, else the
-  practice's, else the member's; `PracticeAccounts.responsibleRateCents` becomes the practice's rate.
+The owner's note to G-687: «riagganciamoci ai calcolatori di mcp-legal-it». B3 computes no fee from the parameters, and
+stores no tax. But the calculators exist, in `vendor/mcp-legal-it` (pinned at 2.15), and a fee document can be
+**prefilled** from them. This section is the design; nothing of it is built in B3.
+
+### 12.1 What exists
+
+Tools of the MCP server `mcp-legal-it`, each a pure calculation over numbers, with its source and its date of validity
+in the answer:
+
+| Tool | Takes | Gives |
+| --- | --- | --- |
+| `parcella_avvocato_civile` | the value of the claim, the phases (`studio`, `introduttiva`, `istruttoria`, `decisionale`), the level (`min`, `medio`, `max`) | the fee by phase and in total, DM 55/2014 as updated by DM 147/2022 |
+| `parcella_avvocato_penale` | the authority, the phases, the level | the same, for criminal proceedings |
+| `parcella_stragiudiziale` | the value of the matter, the level | the fee for out-of-court work |
+| `compenso_orario` | an hourly rate, hours and minutes, a rounding | a fee by time |
+| `fattura_professionista`, `ritenuta_acconto` | an amount, the regime | the lawyers' fund contribution, VAT, withholding |
+
+None takes a name. The tabular fees are marked as indicative by the tool itself (a court may vary them).
+
+### 12.2 What a prefill is
+
+- On a draft, «Suggerisci dai parametri»: the lawyer chooses the calculator, checks what it is given (the value of the
+  claim, which the proceeding already has as `valueCents`; the phases; the level) and gets an amount.
+- **The amount is a suggestion.** It fills the draft's `amountCents` only when the lawyer confirms it, and he may
+  change it. The document then holds one amount, as every document of B3.
+- **Nothing of the calculation is stored as a tax.** No VAT, no fund contribution, no withholding is kept (G-687). Two
+  things may be kept beside the amount, so that a year later the firm knows where a figure came from: a line in the
+  document's `notes`, written by the page from the tool's answer («DM 55/2014, scaglione …, fasi …, livello medio,
+  calcolato il …»), and nothing else.
+- The tax tools (`fattura_professionista`, `ritenuta_acconto`) are not part of a prefill: what they compute is what
+  G-687 leaves out. They stay available to the lawyer's own AI application, outside the document.
+
+### 12.3 Where the call runs: three places, and what each costs
+
+The calculators are Python, behind an MCP server. The desktop app's own server is Node, and has no Python.
+
+1. **In the lawyer's own AI application.** It has `mcp-legal-it` among its tools, as any MCP server, and the app's
+   local MCP server for Work. The AI computes and proposes the amount on a draft; the lawyer confirms it in the app.
+   - Nothing reaches LexCraft's servers, and nothing new runs in the app.
+   - It serves only who has connected an AI application, and it needs Work's tools on the app's local MCP server,
+     which are not built yet.
+2. **On LexCraft's online server**, which already runs `mcp-legal-it` beside MERL-T. A route of the core, forwarded from
+   the app as the sources' routes are, takes the numbers and answers the amount.
+   - It works for every lawyer, with a button, without an AI application.
+   - The value of a claim leaves the computer. It is a number without a name, but it is `personal; confirm`: it may
+     leave only when the lawyer confirms it, each time, seeing what is sent. And LexCraft's server then knows that
+     this account asked for a fee on a claim of that value, at that time.
+   - The app needs the network for it.
+3. **Inside the app**, if the app comes to ship a Python runtime for another reason (the pseudonymiser's is being
+   decided). The calculators then run on the computer.
+   - Nothing leaves, and it works for everyone, offline.
+   - It ties the feature to that decision, and adds the calculators' package to what the app ships and updates.
+
+**Recommended: 1 now, 3 when the runtime is there, 2 not at all.** 1 costs nothing of ours beyond the tools of the
+local MCP server, which are due anyway, and keeps the line of G-621 and G-644 without an exception. 2 is the only one
+that sends case data to LexCraft, for a calculation that can run where the data are. The owner decides.
+
+### 12.4 What B3 leaves ready for it
+
+Nothing but what it has: `amountCents` set by the lawyer, `notes`, and a proceeding's `valueCents`. No field, no route
+and no table is added for the prefill in B3.
 
 ## 13. Pull requests
 
-1. This contract. Docs only.
-2. After the owner's answers, and after the subjects' pull request of the members spec (a recipient is a subject):
-   the schema and its migration, entries and the member's rate, the hours.
-3. Fee documents and collections, the totals, the practice's accounts and the two views.
+1. This contract, with the owner's four answers. Docs only.
+2. The plan; the schema and its migration (three tables, the two rates); entries, the rates, the hours.
+3. Fee documents and collections, a proforma and its invoice, the totals, the practice's accounts and the two views.
 
 Each with its tests, the classes, and a review; an attack review on the second, which is the first to store amounts.
