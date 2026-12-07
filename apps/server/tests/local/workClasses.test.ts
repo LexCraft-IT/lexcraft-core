@@ -15,7 +15,7 @@ const ALLOWED: Record<string, string[]> = { personal: ['never', 'confirm'], pseu
 /** The models of schema.prisma that carry one (spec §11.1 «Which models»), with the notes and highlights. */
 const SERVER_MODELS = ['Dossier', 'DossierItem', 'Task', 'Highlight', 'Annotation'];
 /** The columns `Task` has only locally (the fragment's `local-field` directives), with their class and rule. */
-const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never'];
+const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never', 'Task.isEventTask non-personal/yes'];
 
 type Field = { model: string; name: string; type: string; cls: string | null; mirror: string | null };
 

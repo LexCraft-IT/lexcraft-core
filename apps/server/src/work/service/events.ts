@@ -1,4 +1,6 @@
 import { z } from 'zod';
+import { nextOccurrence, type RecurrenceRule } from '../../tasks/recurrence';
+import { dateToDay } from '../../lingo/studyDays';
 import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { isClosingState } from '../alarms';
@@ -6,7 +8,8 @@ import { nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
-import { moveOpenTasks, syncLinkedDueDates } from './linkedTasks';
+import { createEventTask, eventTasksByEvent, moveOpenTasks, syncEventTask, syncLinkedDueDates } from './linkedTasks';
+import { startingPriority } from '../priorities';
 import { areasByType } from './lists';
 import { assertAssignable } from './people';
 import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, reloadEvent, viewEvent, viewEvents, type LoadedEvent } from './read';
@@ -124,8 +127,11 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
 export function createEvent(userId: string, input: CreateEventInput) {
   return inWork(userId, async (tx, registerId) => {
     const proceeding = await liveProceeding(tx, registerId, input.proceeding);
-    await assertAssignable(tx, input.responsibleMemberId, null);
-    return viewEvent(tx, await insertEvent(tx, registerId, proceeding, input), todayRome());
+      await assertAssignable(tx, input.responsibleMemberId, null);
+      const row = await insertEvent(tx, registerId, proceeding, input);
+      // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
+      await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null });
+      return viewEvent(tx, row, todayRome());
   });
 }
 
@@ -156,12 +162,19 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
   const { originEventId, ...loggedDiff } = diff;
   await logChanges(tx, registerId, 'event', row.code, { ...row, origin: row.originEvent?.code ?? null }, originEventId === undefined ? loggedDiff : { ...loggedDiff, origin: origin ?? null });
   if (DATE_FIELDS.some((field) => field in diff)) await syncLinkedDueDates(tx, [row.id]);
+  // The event's own task closes with it and opens with it; a postponed hearing hands it on to the new one (`postponeHearing`).
+  if ('status' in diff && diff.status !== 'postponed') await syncEventTask(tx, row.id, { closed: isClosingState(String(diff.status)) });
   if (ORIGIN_FIELDS.some((field) => field in diff)) await recomputeEvents(tx, await dependentsOf(tx, userId, [row.id]));
   return reloadEvent(tx, row.id);
 }
 
 export function updateEvent(userId: string, code: string, input: z.infer<typeof updateEventSchema>) {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, (tx, registerId) => updateEventIn(tx, userId, registerId, code, input));
+}
+
+/** `updateEvent` inside a transaction the caller opened: the impegno's edit writes the event and its task in one. */
+export async function updateEventIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof updateEventSchema>) {
+  {
     const row = await liveEvent(tx, registerId, code);
     assertVersion(row.version, input.version);
     const { version: _version, origin: originInput, rule: ruleInput, ...patch } = input;
@@ -191,22 +204,26 @@ export function updateEvent(userId: string, code: string, input: z.infer<typeof 
     }
     const written = await writeEvent(tx, userId, registerId, row, data, loggedOrigin);
     return viewEvent(tx, written, todayRome());
-  });
+  }
 }
 
 /** An event goes to the trash unless another live event is computed from it. */
 export function trashEvent(userId: string, code: string, version: number) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveEvent(tx, registerId, code);
-    assertVersion(row.version, version);
-    if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) {
-      throw new AppError(409, 'Altri eventi si calcolano da questo: eliminarli o cambiarli prima.');
-    }
-    const deletedAt = new Date();
-    assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'event', code, row, { deletedAt });
-    return { code, version: row.version + 1 };
-  });
+  return inWork(userId, (tx, registerId) => trashEventIn(tx, registerId, code, version));
+}
+
+/** `trashEvent` in a transaction that is already open: the impegno's trash is one write with it. */
+export async function trashEventIn(tx: WorkTx, registerId: string, code: string, version: number) {
+  const row = await liveEvent(tx, registerId, code);
+  assertVersion(row.version, version);
+  if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) {
+    throw new AppError(409, 'Altri eventi si calcolano da questo: eliminarli o cambiarli prima.');
+  }
+  const deletedAt = new Date();
+  assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
+  await logChanges(tx, registerId, 'event', code, row, { deletedAt });
+  await syncEventTask(tx, row.id, { trashed: true });
+  return { code, version: row.version + 1 };
 }
 
 export function restoreEvent(userId: string, code: string, version: number) {
@@ -220,6 +237,7 @@ export function restoreEvent(userId: string, code: string, version: number) {
     assertVersion(row.version, version);
     assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'event', code, row, { deletedAt: null });
+    await syncEventTask(tx, row.id, { trashed: false });
     await recomputeEvents(tx, [await tx.workEvent.findUniqueOrThrow({ where: { id: row.id } })]);
     return viewEvent(tx, await reloadEvent(tx, row.id), todayRome());
   });
@@ -251,13 +269,53 @@ function assertOpen(row: LoadedEvent): void {
 }
 
 export function markDone(userId: string, code: string, input: z.infer<typeof doneSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveEvent(tx, registerId, code);
-    assertVersion(row.version, input.version);
-    if (row.type === 'hearing' && input.status !== 'not_due') throw new AppError(400, 'Un’udienza si chiude come «tenuta» o «rinviata».');
-    if (row.status === 'postponed' || row.status === 'held') throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
-    return viewEvent(tx, await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) }), todayRome());
+  return inWork(userId, (tx, registerId) => markDoneIn(tx, userId, registerId, code, input));
+}
+
+/** `markDone` in a transaction that is already open: the impegno's completion is one write with it. */
+export async function markDoneIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof doneSchema>) {
+  const row = await liveEvent(tx, registerId, code);
+  assertVersion(row.version, input.version);
+  if (row.type === 'hearing' && input.status !== 'not_due') throw new AppError(400, 'Un’udienza si chiude come «tenuta» o «rinviata».');
+  if (row.status === 'postponed' || row.status === 'held') throw new AppError(409, "L'evento è già chiuso: riaprirlo prima.");
+  const closed = await writeEvent(tx, userId, registerId, row, { status: input.status, ...(input.date === undefined ? {} : { doneDate: input.date }) });
+  const next = input.status === 'not_due' ? null : await repeatCheck(tx, userId, registerId, row, input.date ?? todayRome());
+  return { ...(await viewEvent(tx, closed, todayRome())), nextCheck: next };
+}
+
+/**
+ * A check that repeats (the one kind of impegno that may: a hearing is the court's, a term runs once from the act that starts
+ * it, a check is the lawyer's own periodic look): closed, it gives the next one. The rule sits on the check's own task
+ * (`Task.recurrence`), the next date is the planner's (`nextOccurrence`), and the rule moves to the new check's task, so the
+ * series has one open check at a time. Returns the new check's code.
+ */
+async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string): Promise<string | null> {
+  if (row.type !== 'check') return null;
+  const own = await tx.task.findFirst({ where: { workEventId: row.id, isEventTask: true, deletedAt: null } });
+  if (!own?.recurrence || !own.plannedDate) return null;
+  const next = nextOccurrence(own.recurrence as RecurrenceRule, own.recurrenceFrom, dateToDay(own.plannedDate), doneOn, own.recurrenceDay ?? undefined);
+  const created = await insertEvent(tx, registerId, row.proceeding, {
+    proceeding: row.proceeding.code,
+    type: 'check',
+    title: row.title,
+    date: next,
+    ...(row.time === null ? {} : { time: row.time }),
+    responsibleMemberId: row.responsibleMemberId,
+    noticeDays: row.noticeDays,
   });
+  await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, {
+    title: created.title,
+    description: own.description,
+    priority: own.priority,
+    labels: (own.labels ?? []) as string[],
+    assigneeId: own.assigneeId,
+    recurrence: own.recurrence,
+    recurrenceFrom: own.recurrenceFrom,
+    recurrenceDay: own.recurrenceDay,
+  });
+  // The series goes on in the new check: this one, closed, no longer repeats (reopened, it would double the series).
+  await tx.task.update({ where: { id: own.id }, data: { recurrence: null } });
+  return created.code;
 }
 
 /**
@@ -266,34 +324,43 @@ export function markDone(userId: string, code: string, input: z.infer<typeof don
  * the firm placed in another area is spared it. A next hearing may be created with it.
  */
 export function markHeld(userId: string, code: string, input: z.infer<typeof heldSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveEvent(tx, registerId, code);
-    assertVersion(row.version, input.version);
-    if (row.type !== 'hearing') throw new AppError(400, 'Solo un’udienza può essere tenuta.');
-    assertOpen(row);
-    const area = row.proceeding.type === null ? undefined : (await areasByType(tx)).get(row.proceeding.type);
-    const outcome = input.outcome?.trim() ? input.outcome : null;
-    if (outcome === null && (area === undefined || area === 'judicial')) throw new AppError(400, "Per un'udienza giudiziale serve l'esito.");
-    const held = await writeEvent(tx, userId, registerId, row, { status: 'held', hearingOutcome: outcome ?? row.hearingOutcome });
-    const today = todayRome();
-    let next = null;
-    if (input.nextHearing) {
-      const { date, time, title, mode } = input.nextHearing;
-      const created = await insertEvent(tx, registerId, row.proceeding, {
-        proceeding: row.proceeding.code,
-        type: 'hearing',
-        title: title ?? row.title,
-        date,
-        ...(time === undefined ? {} : { time }),
-        mode: mode === undefined ? (row.mode as CreateEventInput['mode']) : mode,
-        // The next hearing is the same member's, whatever became of him since: a hearing does not lose who had it.
-        responsibleMemberId: row.responsibleMemberId,
-        noticeDays: row.noticeDays,
-      });
-      next = await viewEvent(tx, created, today);
+  return inWork(userId, (tx, registerId) => markHeldIn(tx, userId, registerId, code, input));
+}
+
+/** `markHeld` in a transaction that is already open: the impegno's completion is one write with it. */
+export async function markHeldIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof heldSchema>) {
+  const row = await liveEvent(tx, registerId, code);
+  assertVersion(row.version, input.version);
+  if (row.type !== 'hearing') throw new AppError(400, 'Solo un’udienza può essere tenuta.');
+  assertOpen(row);
+  const area = row.proceeding.type === null ? undefined : (await areasByType(tx)).get(row.proceeding.type);
+  const outcome = input.outcome?.trim() ? input.outcome : null;
+  if (outcome === null && (area === undefined || area === 'judicial')) throw new AppError(400, "Per un'udienza giudiziale serve l'esito.");
+  const held = await writeEvent(tx, userId, registerId, row, { status: 'held', hearingOutcome: outcome ?? row.hearingOutcome });
+  const today = todayRome();
+  let next = null;
+  if (input.nextHearing) {
+    const { date, time, title, mode } = input.nextHearing;
+    const created = await insertEvent(tx, registerId, row.proceeding, {
+      proceeding: row.proceeding.code,
+      type: 'hearing',
+      title: title ?? row.title,
+      date,
+      ...(time === undefined ? {} : { time }),
+      mode: mode === undefined ? (row.mode as CreateEventInput['mode']) : mode,
+      // The next hearing is the same member's, whatever became of him since: a hearing does not lose who had it.
+      responsibleMemberId: row.responsibleMemberId,
+      noticeDays: row.noticeDays,
+    });
+    // A hearing made as an impegno has a task of its own: the next one gets one too, with what the lawyer set on this.
+    const own = (await eventTasksByEvent(tx, [row.id])).get(row.id);
+    if (own) {
+      const task = await tx.task.findUniqueOrThrow({ where: { id: own.id } });
+      await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, { title: created.title, description: task.description, priority: task.priority, labels: (task.labels ?? []) as string[], assigneeId: task.assigneeId });
     }
-    return { event: await viewEvent(tx, held, today), nextHearing: next };
-  });
+    next = await viewEvent(tx, created, today);
+  }
+  return { event: await viewEvent(tx, held, today), nextHearing: next };
 }
 
 /**

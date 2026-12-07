@@ -8,8 +8,13 @@ import type { Prisma } from '../lib/db';
  * here (`src/work/router.ts`), which runs in the updating transaction and throws an `AppError` (409) when the task is linked. Online nothing registers one and nothing changes,
  * the way `src/trash/dossierGuard.ts` works for dossiers.
  */
-/** What a write asks to change: a due date (`dueDate`, null clears it), or a repetition being set (`recurrence`). */
-export type LinkedTaskChange = { dueDate?: string | null; recurrence?: string };
+/**
+ * What a write asks to change: a due date (`dueDate`, null clears it), a repetition being set (`recurrence`), or the
+ * task's own state (`state`: done, open again, to the trash, back from it). The last is refused for the task that IS an
+ * event (`Task.isEventTask`, the impegno): a hearing, a term or a check is closed and trashed as an event, which takes
+ * its task with it; a task an event only generated is the lawyer's to tick.
+ */
+export type LinkedTaskChange = { dueDate?: string | null; recurrence?: string; state?: 'complete' | 'reopen' | 'trash' | 'restore' };
 
 export type LinkedTaskGuard = (tx: Prisma.TransactionClient, userId: string, taskId: string, change: LinkedTaskChange) => Promise<void>;
 
@@ -19,7 +24,7 @@ export function setLinkedTaskGuard(next: LinkedTaskGuard | null): void {
   guard = next;
 }
 
-/** Called by `updateTask` when a write changes a task's due date or sets a repetition; a no-op unless the local mode filled the seam. */
+/** Called by the task writes that change a due date, set a repetition or change the task's state; a no-op unless the local mode filled the seam. */
 export async function runLinkedTaskGuard(tx: Prisma.TransactionClient, userId: string, taskId: string, change: LinkedTaskChange): Promise<void> {
   if (guard) await guard(tx, userId, taskId, change);
 }

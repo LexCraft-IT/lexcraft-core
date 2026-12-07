@@ -7,6 +7,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { searchNameOf } from '../names';
+import { syncEventTasksOf } from './linkedTasks';
 import { areasByType } from './lists';
 import { NO_PARTY_NAMES, partyNames, restorePartiesWith, trashPartiesWith } from './parties';
 import { assertAssignable, loadPeople } from './people';
@@ -218,8 +219,10 @@ export function trashPractice(userId: string, code: string, version: number) {
     await logChanges(tx, registerId, 'practice', code, row, { deletedAt });
     const proceedings = await tx.workProceeding.findMany({ where: { practiceId: row.id, deletedAt: null }, select: { id: true, code: true } });
     for (const proceeding of proceedings) {
-      const events = await tx.workEvent.findMany({ where: { proceedingId: proceeding.id, deletedAt: null }, select: { code: true } });
+      const events = await tx.workEvent.findMany({ where: { proceedingId: proceeding.id, deletedAt: null }, select: { id: true, code: true } });
       await tx.workEvent.updateMany({ where: { proceedingId: proceeding.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
+      // Each event's own task goes with it (the impegno).
+      await syncEventTasksOf(tx, events.map((event) => event.id), deletedAt);
       for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: null }, { deletedAt }, deletedAt);
       await logChanges(tx, registerId, 'proceeding', proceeding.code, { deletedAt: null }, { deletedAt }, deletedAt);
     }
@@ -260,6 +263,7 @@ export function restorePractice(userId: string, code: string, version: number) {
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
     await restorePartiesWith(tx, registerId, { practiceId: row.id }, code, at);
+    await syncEventTasksOf(tx, coming.map((event) => event.id), null);
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceeding: { practiceId: row.id } }));
     return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));

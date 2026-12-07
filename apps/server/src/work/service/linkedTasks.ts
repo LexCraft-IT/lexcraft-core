@@ -43,7 +43,7 @@ export async function moveOpenTasks(tx: WorkTx, fromEventId: string, toEventId: 
   return count;
 }
 
-/** The open tasks (not done, not in the trash) linked to each of these events, in planned order. */
+/** The open tasks (not done, not in the trash) an event generated, in planned order: its own task, the impegno's, is not among them (`eventTasksByEvent`). */
 export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[], people: People): Promise<Map<string, LinkedTask[]>> {
   const out = new Map<string, LinkedTask[]>();
   if (eventIds.length === 0) return out;
@@ -52,7 +52,7 @@ export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[], 
   const rows = [];
   for (const part of chunks(eventIds)) {
     rows.push(...(await tx.task.findMany({
-      where: { workEventId: { in: part }, completedAt: null, deletedAt: null },
+      where: { workEventId: { in: part }, isEventTask: false, completedAt: null, deletedAt: null },
       select: { id: true, title: true, plannedDate: true, dueDate: true, position: true, workEventId: true, workAssigneeMemberId: true },
     })));
   }
@@ -74,3 +74,82 @@ export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[], 
 /** The open tasks whose planned date falls after their due date (the event moved earlier): the warning of §2.8. */
 export const plannedAfterDue = (tasks: readonly LinkedTask[]): Array<{ task: string; plannedDate: string; dueDate: string }> =>
   tasks.flatMap((task) => (task.plannedDate !== null && task.dueDate !== null && task.plannedDate > task.dueDate ? [{ task: task.id, plannedDate: task.plannedDate, dueDate: task.dueDate }] : []));
+
+/** The task that IS the event (the impegno's, `Task.isEventTask`), with what the task keeps of its own. */
+export type EventTaskLink = { id: string; priority: number; labels: string[]; recurrence: string | null; recurrenceFrom: string };
+
+/** The event task of each of these events (the one in the trash is not read: an event in the trash is not shown either). */
+export async function eventTasksByEvent(tx: WorkTx, eventIds: readonly string[]): Promise<Map<string, EventTaskLink>> {
+  const out = new Map<string, EventTaskLink>();
+  if (eventIds.length === 0) return out;
+  const rows = await tx.task.findMany({ where: { workEventId: { in: [...eventIds] }, isEventTask: true, deletedAt: null }, select: { id: true, priority: true, labels: true, workEventId: true, recurrence: true, recurrenceFrom: true } });
+  for (const row of rows) out.set(row.workEventId as string, { id: row.id, priority: row.priority, labels: (row.labels ?? []) as string[], recurrence: row.recurrence, recurrenceFrom: row.recurrenceFrom });
+  return out;
+}
+
+/**
+ * The event task follows its event, in the event's own transaction: closed with it (and open again when the event is), in the
+ * trash with it (and out again when it is restored). A postponed hearing does not close it: the task goes on to the new one.
+ */
+export async function syncEventTask(tx: WorkTx, eventId: string, change: { closed: boolean } | { trashed: boolean }): Promise<void> {
+  const now = new Date();
+  if ('closed' in change) {
+    await tx.task.updateMany({
+      where: { workEventId: eventId, isEventTask: true, deletedAt: null, completedAt: change.closed ? null : { not: null } },
+      data: { completedAt: change.closed ? now : null },
+    });
+  } else {
+    await tx.task.updateMany({
+      where: { workEventId: eventId, isEventTask: true, deletedAt: change.trashed ? null : { not: null } },
+      data: { deletedAt: change.trashed ? now : null },
+    });
+  }
+}
+
+/**
+ * The same for the events that go to the trash with their practice or their proceeding, or come back with it: their
+ * own tasks follow, at the same instant (`trashedAt`), or come back (null). In pieces: a practice may hold thousands.
+ */
+export async function syncEventTasksOf(tx: WorkTx, eventIds: readonly string[], trashedAt: Date | null): Promise<void> {
+  for (const part of chunks(eventIds)) {
+    await tx.task.updateMany({ where: { workEventId: { in: part }, isEventTask: true, deletedAt: trashedAt === null ? { not: null } : null }, data: { deletedAt: trashedAt } });
+  }
+}
+
+/**
+ * Makes the task that IS this event (`Task.isEventTask`): in the practice's dossier, dated by the event's effective day, at
+ * the end of that dossier's tasks. A hearing is born at P1 and a peremptory term too (`priority` says otherwise).
+ */
+export async function createEventTask(
+  tx: WorkTx,
+  userId: string,
+  event: Parameters<typeof effectiveDay>[0] & { id: string },
+  dossierId: string | null,
+  own: {
+    title: string;
+    description: string | null;
+    priority: number;
+    labels: string[];
+    assigneeId: string | null;
+    /** Only a check repeats (`events.ts`, `repeatCheck`). */
+    recurrence?: string | null;
+    recurrenceFrom?: 'pianificata' | 'completamento';
+    recurrenceDay?: number | null;
+  },
+) {
+  const due = effectiveDay(event);
+  const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });
+  return tx.task.create({
+    data: {
+      userId,
+      dossierId,
+      position: (last._max.position ?? -1) + 1,
+      ...own,
+      plannedDate: due === null ? null : dayToDate(due),
+      dueDate: due === null ? null : dayToDate(due),
+      origin: 'lavoro',
+      workEventId: event.id,
+      isEventTask: true,
+    },
+  });
+}

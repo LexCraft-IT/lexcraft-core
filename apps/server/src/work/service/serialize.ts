@@ -1,7 +1,7 @@
 import type { WorkDiaryEntry, WorkEvent, WorkHoliday, WorkListItem, WorkPractice, WorkProceeding, WorkRegister, WorkRule } from '../../generated/prisma-local/client';
 import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
 import { MARK_TEXT, readComputedBy } from './computation';
-import { plannedAfterDue, type LinkedTask } from './linkedTasks';
+import { plannedAfterDue, type EventTaskLink, type LinkedTask } from './linkedTasks';
 import type { Visibility } from '../contract';
 import type { PartyNames } from './parties';
 import { groupRef, memberRef, type People } from './people';
@@ -83,6 +83,8 @@ export type EventContext = {
   today: string;
   /** The tasks this event generated that are still to do (spec §2.8). */
   openTasks: readonly LinkedTask[];
+  /** The task that is this event (the impegno's), when it has one. */
+  impegno?: EventTaskLink | null;
 };
 
 export function serializeEvent(row: WorkEvent, context: EventContext) {
@@ -121,6 +123,8 @@ export function serializeEvent(row: WorkEvent, context: EventContext) {
     // warning of spec §2.8: a task planned after the date it is now due.
     openTasks: context.openTasks,
     taskWarnings: plannedAfterDue(context.openTasks),
+    // The task that IS the event (a hearing, a term or a check made as an impegno): its id, to edit and close it through the event; its priority and labels.
+    impegno: context.impegno ?? null,
     doneDate: row.doneDate,
     recheckOn: row.recheckOn,
     hearingOutcome: row.hearingOutcome,

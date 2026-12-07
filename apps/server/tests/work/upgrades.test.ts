@@ -6,6 +6,9 @@ import { ENABLED_UPGRADES, UPGRADES, reportUpgrades, runUpgrades, upgradeReport 
 import { made, onLocalFile, prisma } from './support';
 import { census, eventRow, ground, person, practiceRow, proceedingRow, upgrade, type Ground } from './upgradeSupport';
 
+/** The two steps that turn written names into members and subjects, which most of this file is about. */
+const NAME_STEPS = ['members_from_names', 'subjects_from_names'] as const;
+
 /**
  * The one-time steps of Work, together (spec 2026-12-03-work-soggetti-members-design §4, §8 «Steps», §9): they run in
  * a fixed order, once per file, whole or not at all, and nothing switches them on yet.
@@ -24,7 +27,7 @@ async function firm(): Promise<Ground> {
 
 describe('the steps and their report', () => {
   it('are two, in the order they run: the members, then the subjects', () => {
-    expect([...UPGRADES]).toEqual(['members_from_names', 'subjects_from_names']);
+    expect([...UPGRADES]).toEqual(['members_from_names', 'subjects_from_names', 'event_tasks_from_events']);
   });
 
   it('report a step\'s name and whole numbers, and nothing else', () => {
@@ -83,11 +86,11 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
 
   it('is once per file, whoever asks: another profile of the same file does not run it again, and gets its own member', async () => {
     const at = await firm();
-    await upgrade(at, UPGRADES);
+    await upgrade(at, NAME_STEPS);
     const after = await census();
     // Its first request to Work gives the other account its self member (`src/work/self.ts`): nothing else is made.
     const other = await ground('altro-avvocato');
-    expect((await upgrade(other, UPGRADES)).ran).toEqual([]);
+    expect((await upgrade(other, NAME_STEPS)).ran).toEqual([]);
     expect(await census()).toEqual({ ...after, members: after.members + 1 });
     expect(await prisma.workMember.findUniqueOrThrow({ where: { userId: other.userId }, select: { name: true, role: true, state: true, claimPending: true } }))
       .toEqual({ name: 'altro-avvocato', role: 'owner', state: 'active', claimPending: false });
@@ -116,7 +119,7 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     const entries = practices.map((practice, i) => ({ registerId: at.registerId, practiceId: practice.id, date: '2026-12-01', text: 'Nota', author: people[(i * 5) % 12] }));
     await inParts(entries, (part) => prisma.workDiaryEntry.createMany({ data: part }));
 
-    const { ran, reports } = await upgrade(at, UPGRADES);
+    const { ran, reports } = await upgrade(at, NAME_STEPS);
     expect(ran).toEqual(['members_from_names', 'subjects_from_names']);
     expect(reports).toEqual([
       `work upgrade members_from_names: organisations=1 members=13 practices=${N} events=${N} diary=${N} rules=0 listItems=0`,
@@ -166,7 +169,7 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
     expect(stderr.mock.calls).toEqual([]);
     stderr.mockRestore();
     expect(await census()).toEqual(before);
-    expect((await upgrade(at, UPGRADES)).ran).toEqual(['members_from_names', 'subjects_from_names']);
+    expect((await upgrade(at, NAME_STEPS)).ran).toEqual(['members_from_names', 'subjects_from_names']);
   });
 
   it('a step that fails makes its caller fail: the error is not swallowed', async () => {
@@ -184,8 +187,8 @@ describe.skipIf(!onLocalFile)('runUpgrades', () => {
  * client, the counterparty, its lawyer and the judge are no longer written as text.
  */
 describe('which steps are switched on', () => {
-  it('both: the members step and the subjects step', () => {
-    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names', 'subjects_from_names']);
+  it('all three: the members step, the subjects step and the events\' tasks', () => {
+    expect([...ENABLED_UPGRADES]).toEqual(['members_from_names', 'subjects_from_names', 'event_tasks_from_events']);
     expect([...ENABLED_UPGRADES]).toEqual([...UPGRADES]);
   });
 
@@ -198,7 +201,7 @@ describe('which steps are switched on', () => {
   it('nothing outside src/work/upgrade/ runs a step: the rest of the server knows the gate and the refusal, nothing else', () => {
     const upgradeDir = path.join(SRC, 'work/upgrade') + path.sep;
     const outside = files(SRC).filter((file) => !file.startsWith(upgradeDir));
-    const running = outside.filter((file) => /runUpgrades|reportUpgrades|upgradeWork|membersFromNames|subjectsFromNames|ENABLED_UPGRADES/.test(readFileSync(file, 'utf8')));
+    const running = outside.filter((file) => /runUpgrades|reportUpgrades|upgradeWork|membersFromNames|subjectsFromNames|eventTasksFromEvents|ENABLED_UPGRADES/.test(readFileSync(file, 'utf8')));
     // (The list of the switched-on steps is in the folder's `index.ts`, and only `startup.ts` reads it.)
     expect(running.map((file) => path.relative(SRC, file))).toEqual([]);
     // The seam of the local entry point (the gate) and the Work router (the 503 after a failed step) are the two
@@ -207,7 +210,7 @@ describe('which steps are switched on', () => {
     const reaching = outside.filter((file) => imported(file).length > 0);
     expect(reaching.map((file) => path.relative(SRC, file).split(path.sep).join('/')).sort()).toEqual(['local/work.ts', 'work/router.ts']);
     for (const file of reaching) expect(imported(file)).toEqual([expect.stringMatching(/upgrade\/startup$/)]);
-    expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
+    expect(files(path.join(SRC, 'work/upgrade')).map((file) => path.basename(file)).sort()).toEqual(['common.ts', 'eventTasksFromEvents.ts', 'index.ts', 'membersFromNames.ts', 'startup.ts', 'subjectsFromNames.ts']);
   });
 
   it('no route names any more the columns the subjects step reads: a practice\'s client, counterparty and lawyer, a proceeding\'s judge', () => {
@@ -223,13 +226,13 @@ describe('which steps are switched on', () => {
     expect((await api.get('/org')).body).toMatchObject({ name: 'Studio', selfUnclaimed: false });
     expect((await api.get('/members')).body.members.map((member: { name: string; role: string; isSelf: boolean }) => `${member.name} ${member.role} ${member.isSelf}`)).toEqual(['Titolare owner true']);
     expect((await api.get('/subjects')).body).toEqual({ items: [], nextCursor: null });
-    expect((await prisma.workUpgrade.findMany({ select: { name: true }, orderBy: { name: 'asc' } })).map((row) => row.name)).toEqual(['members_from_names', 'subjects_from_names']);
+    expect((await prisma.workUpgrade.findMany({ select: { name: true }, orderBy: { name: 'asc' } })).map((row) => row.name)).toEqual(['event_tasks_from_events', 'members_from_names', 'subjects_from_names']);
     // What the lawyer then writes is a subject and a party from the start: the practice's text columns stay empty.
     const { practice, proceeding } = await made(api);
     await addParty(api, practice.code, await addSubject(api, 'Mario Rossi'), 'client');
     await addParty(api, practice.code, await addSubject(api, 'Dott.ssa Anna Neri'), 'judge', { proceeding: proceeding.code });
     for (const route of ['/status', '/practices', `/practices/${practice.code}`, '/views/week', '/alerts', '/rules', '/subjects', `/practices/${practice.code}/parties`]) expect((await api.get(route)).status).toBe(200);
-    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 2, aliases: 0, parties: 2, upgrades: 2 });
+    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 2, aliases: 0, parties: 2, upgrades: 3 });
     expect(await prisma.workPractice.findFirstOrThrow()).toMatchObject({ client: null, counterparty: null, counterpartyLawyer: null, counterpartyLawyerPec: null, responsible: null });
     expect(await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } })).toMatchObject({ judge: null });
   });
@@ -245,6 +248,7 @@ describe('which steps are switched on', () => {
     expect(said).toEqual([
       'work upgrade members_from_names: organisations=1 members=1 practices=1 events=0 diary=0 rules=0 listItems=0',
       'work upgrade subjects_from_names: subjects=1 parties=1 practices=1 judges=0',
+      'work upgrade event_tasks_from_events: events=0 closed=0 trashed=0',
     ]);
     // One name: it holds the account, and nothing is left to claim. No question is asked.
     const org = (await at.api.get('/org')).body;
@@ -271,9 +275,62 @@ describe('which steps are switched on', () => {
     const { upgradeGate } = await import('../../src/work/upgrade/startup');
     const said: string[] = [];
     await upgradeGate(at.userId, undefined, (line) => void said.push(line)).pass();
-    expect(said).toEqual(['work upgrade subjects_from_names: subjects=3 parties=3 practices=1 judges=1']);
-    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 3, parties: 3, upgrades: 2 });
+    expect(said).toEqual(['work upgrade subjects_from_names: subjects=3 parties=3 practices=1 judges=1', 'work upgrade event_tasks_from_events: events=0 closed=0 trashed=0']);
+    expect(await census()).toMatchObject({ organisations: 1, members: 1, subjects: 3, parties: 3, upgrades: 3 });
     expect((await at.api.get('/practices/P-001')).body.parties).toEqual({ client: 'Verdi S.r.l.', counterparty: 'Mario Rossi' });
     expect((await at.api.get('/practices/P-001/parties')).body.items.map((party: { role: string; proceeding: string | null; subject: { kind: string } }) => `${party.role} ${party.proceeding ?? '-'} ${party.subject.kind}`)).toEqual(['client - organisation', 'counterparty - person', 'judge P-001-A person']);
   });
+
+  it.skipIf(!onLocalFile)('a file with events made before the impegno: each gets the task that is it, once, with its state, and the pages find them', async () => {
+    const at = await ground('profilo-locale');
+    const practice = await practiceRow(at, 'P-001');
+    const proceeding = await proceedingRow(at, practice.id, 'P-001-A');
+    const hearing = await eventRow(at, proceeding.id, 'E-0001', { title: 'Prima udienza', date: '2027-03-10' });
+    await eventRow(at, proceeding.id, 'E-0002', { type: 'deadline', title: 'Memoria', date: '2027-02-20', peremptory: true });
+    await eventRow(at, proceeding.id, 'E-0003', { type: 'deadline', title: 'Note', date: '2027-02-25', status: 'done', doneDate: '2027-02-24' });
+    await eventRow(at, proceeding.id, 'E-0004', { type: 'check', title: 'Verifica', date: '2027-04-01', deletedAt: new Date('2026-12-01T10:00:00.000Z') });
+    // A task the hearing had generated from a template: it is not the hearing's own, and stays what it was.
+    await prisma.task.create({ data: { userId: at.userId, dossierId: practice.dossierId, title: 'Preparare il fascicolo', position: 0, origin: 'lavoro', workEventId: hearing.id } });
+    const { upgradeGate } = await import('../../src/work/upgrade/startup');
+    const said: string[] = [];
+    await upgradeGate(at.userId, undefined, (line) => void said.push(line)).pass();
+    expect(said[said.length - 1]).toBe('work upgrade event_tasks_from_events: events=4 closed=1 trashed=1');
+    const own = await prisma.task.findMany({ where: { isEventTask: true }, include: { workEvent: { select: { code: true } } }, orderBy: { position: 'asc' } });
+    expect(own.map((task) => `${task.workEvent?.code} P${task.priority} ${task.position} ${task.completedAt ? 'closed' : 'open'} ${task.deletedAt ? 'trash' : 'live'}`)).toEqual([
+      'E-0001 P1 1 open live', 'E-0002 P1 2 open live', 'E-0003 P3 3 closed live', 'E-0004 P4 4 open trash',
+    ]);
+    expect(own.every((task) => task.userId === at.userId && task.dossierId === practice.dossierId && task.title.length > 0)).toBe(true);
+    expect(own[2].completedAt?.toISOString()).toBe('2027-02-24T12:00:00.000Z');
+    expect(own[3].deletedAt?.toISOString()).toBe('2026-12-01T10:00:00.000Z');
+    expect(await prisma.task.count({ where: { isEventTask: false } })).toBe(1);
+    // The event answers its own task and counts only what it generated; the impegno reads the pair.
+    const event = (await at.api.get('/events/E-0001')).body;
+    expect(event.impegno).toMatchObject({ id: own[0].id, priority: 1 });
+    expect(event.openTasks.map((task: { title: string }) => task.title)).toEqual(['Preparare il fascicolo']);
+    expect((await at.api.get(`/impegni/${own[0].id}`)).body).toMatchObject({ task: { is_event_task: true, due_date: '2027-03-10' }, event: { code: 'E-0001' } });
+    // A second launch runs nothing.
+    const again: string[] = [];
+    await upgradeGate(at.userId, undefined, (line) => void again.push(line)).pass();
+    expect(again).toEqual([]);
+    expect(await prisma.task.count({ where: { isEventTask: true } })).toBe(4);
+  });
+
+  it.skipIf(!onLocalFile)('more events than one statement takes values, in two accounts\' registers: each event\'s task is its own account\'s', async () => {
+    const at = await ground('profilo-locale');
+    const other = await ground('un-altro');
+    const N = 1100;
+    const rows = [];
+    for (const [who, share] of [[at, N], [other, 3]] as const) {
+      const practice = await practiceRow(who, 'P-001');
+      const proceeding = await proceedingRow(who, practice.id, 'P-001-A');
+      for (let i = 0; i < share; i += 1) rows.push({ id: randomUUID(), registerId: who.registerId, proceedingId: proceeding.id, code: `E-${String(i + 1).padStart(5, '0')}`, type: i % 2 ? 'hearing' : 'deadline', title: 'Evento', date: '2027-03-10' });
+    }
+    for (let i = 0; i < rows.length; i += 400) await prisma.workEvent.createMany({ data: rows.slice(i, i + 400) });
+    expect((await upgrade(at, ['event_tasks_from_events'])).reports).toEqual([`work upgrade event_tasks_from_events: events=${N + 3} closed=0 trashed=0`]);
+    expect(await prisma.task.count({ where: { isEventTask: true, userId: at.userId } })).toBe(N);
+    expect(await prisma.task.count({ where: { isEventTask: true, userId: other.userId } })).toBe(3);
+    // One task per event, and a place of its own in its list.
+    expect((await prisma.task.groupBy({ by: ['workEventId'], where: { isEventTask: true } })).length).toBe(N + 3);
+    expect((await prisma.task.groupBy({ by: ['userId', 'position'], where: { isEventTask: true } })).length).toBe(N + 3);
+  }, 120_000);
 });

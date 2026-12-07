@@ -6,6 +6,7 @@ import { nextProceedingCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
+import { syncEventTasksOf } from './linkedTasks';
 import { areasByType } from './lists';
 import { restorePartiesWith, trashPartiesWith } from './parties';
 import { assertOriginsRestorable, liveProceeding, livePractice } from './read';
@@ -108,6 +109,7 @@ export function trashProceeding(userId: string, code: string, version: number) {
     await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: null }, data: { deletedAt, version: { increment: 1 } } });
     for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: null }, { deletedAt }, deletedAt);
     await trashPartiesWith(tx, registerId, { proceedingId: row.id }, row.practice.code, deletedAt);
+    await syncEventTasksOf(tx, events.map((event) => event.id), deletedAt);
     return { code, version: row.version + 1 };
   });
 }
@@ -128,6 +130,7 @@ export function restoreProceeding(userId: string, code: string, version: number)
     await tx.workEvent.updateMany({ where: { proceedingId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (const event of events) await logChanges(tx, registerId, 'event', event.code, { deletedAt: at }, { deletedAt: null });
     await restorePartiesWith(tx, registerId, { proceedingId: row.id }, row.practice.code, at);
+    await syncEventTasksOf(tx, coming.map((event) => event.id), null);
     await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
     return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
   });

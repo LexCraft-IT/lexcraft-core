@@ -144,8 +144,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
   `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
   `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
-  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): both, `members_from_names` (G-680, G-681) and
-  `subjects_from_names`. A step goes in the list only in the pull request that stops the routes from writing the text
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all three, `members_from_names` (G-680, G-681),
+  `subjects_from_names` and `event_tasks_from_events` (below, the impegno). A step goes in the list only in the pull request that stops the routes from writing the text
   it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
@@ -183,6 +183,22 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   answer carries `parties: { client, counterparty }`, the names of its first client and counterparty (`partyNames`),
   for the app's own lists; its client, counterparty, lawyer and PEC, and a proceeding's judge, are no longer written
   nor answered, and a body that carries one is 400. The practices' `text` filter reads the parties' names.
+- The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
+  `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
+  is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
+  generated from the firm's templates. Every event has its own task, made in the transaction that makes the event
+  whichever door it comes through (`POST /events` too), and for the events made before by the one-time step
+  `event_tasks_from_events` (`upgrade/eventTasksFromEvents.ts`: read plainly, each task for the account whose register
+  holds the event). The task follows its event in the event's transaction (`linkedTasks.ts`: `syncEventTask`,
+  `syncEventTasksOf`): its date, closed and reopened with it, in the trash and back with it, with its practice and its
+  proceeding too. The planner's own routes do not close, reopen, trash or restore it (409, through
+  `tasks/linkedTaskGuard.ts`'s `state`): the event does. **Who answers** is a member: a write takes
+  `responsibleMemberId`, an answer carries `responsible` as a `MemberRef`; for an event impegno it is the event's own
+  responsible, for a plain task `Task.workAssigneeMemberId` (with `assigneeId` when the member has an account). No
+  name is text. **Each write is one `inWork`** for a hearing, a term or a check (`updateEventIn`, `markDoneIn`,
+  `markHeldIn`, `trashEventIn`); a plain task's completion and trash are the planner's own transaction. The starting
+  priorities are one table (`src/work/priorities.ts`). Only a check repeats (`repeatCheck`). An event's answer carries
+  `impegno` (its own task's id, priority, labels, repetition), and `openTasks` lists only what it generated.
 - The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
   `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The
   self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`), and
