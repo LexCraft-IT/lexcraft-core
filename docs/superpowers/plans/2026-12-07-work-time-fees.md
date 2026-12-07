@@ -49,5 +49,6 @@ which is the first to store amounts.
 
 ## Not in B3
 
-The prefill of a draft from the forensic-parameter calculators (spec §12): a design, waiting for the owner's choice of
-where the call runs. No field, route or table is added for it.
+The prefill of a draft from the forensic-parameter calculators (spec §12): a design. The owner chose where the call
+runs (G-691): inside the app, when it ships a Python runtime, with `mcp-legal-it` in it as it is; nothing before, and
+nothing ever sent online for a fee. No field, route or table is added for it.

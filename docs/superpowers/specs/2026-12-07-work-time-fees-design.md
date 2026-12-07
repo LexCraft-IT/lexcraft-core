@@ -48,8 +48,9 @@ records. The owner's words:
 - any fiscal numbering. An invoice's number is typed by the lawyer, as his invoicing program gave it;
 - **payment deadlines**: a document has no due date, nothing is «overdue», and no alert is raised on one;
 - the fee agreement beyond the two quote fields a practice already has (`quoteStatus`, `quoteAmountCents`);
-- fees computed from the forensic parameters as part of this block (§12 is the design of how a document may later be
-  prefilled from the calculators that already exist), a table of rates with dates of validity, a rate per kind of work;
+- fees computed from the forensic parameters as part of this block (§12: a document may later be prefilled from the
+  calculators that already exist, inside the app only, G-691), a table of rates with dates of validity, a rate per
+  kind of work;
 - a timer kept by the server (the page may keep one and write the entry when it stops);
 - reports beyond the totals below.
 
@@ -569,11 +570,24 @@ collection with neither a document nor a practice, or with both.
 - **The contract**: the serializers are held to these types at compile time, and a test holds the answers' keys at
   run time, as for B5.
 
-## 12. A fee from the forensic parameters: the calculators that exist (design only)
+## 12. A fee from the forensic parameters: inside the app, when it has Python (G-691)
 
 The owner's note to G-687: «riagganciamoci ai calcolatori di mcp-legal-it». B3 computes no fee from the parameters, and
 stores no tax. But the calculators exist, in `vendor/mcp-legal-it` (pinned at 2.15), and a fee document can be
-**prefilled** from them. This section is the design; nothing of it is built in B3.
+**prefilled** from them. Where that calculation runs was the owner's to decide, and he did on 7 December:
+
+- **G-691**: «Solo dentro l'app, quando avrà Python: niente prima».
+
+So:
+
+- **The calculators run inside the desktop app, on the lawyer's computer.** With G-692 the app comes to ship a Python
+  runtime beside its server; `mcp-legal-it` goes inside the app with it, as it is. It stays the single source of the
+  calculators: no copy of them in the app's own code, and no port to another language.
+- **Until then there is nothing.** No button, no route, no field, no tool of the local MCP server for it.
+- **Nothing is ever sent online for a fee.** Not the value of a claim, not a phase, not a level: LexCraft's servers
+  never compute a fee for a practice, before or after. The line of G-621 and G-644 has no exception here.
+
+Nothing of this section is built in B3. It is the design the later work starts from.
 
 ### 12.1 What exists
 
@@ -596,37 +610,35 @@ None takes a name. The tabular fees are marked as indicative by the tool itself 
   claim, which the proceeding already has as `valueCents`; the phases; the level) and gets an amount.
 - **The amount is a suggestion.** It fills the draft's `amountCents` only when the lawyer confirms it, and he may
   change it. The document then holds one amount, as every document of B3.
-- **Nothing of the calculation is stored as a tax.** No VAT, no fund contribution, no withholding is kept (G-687). Two
-  things may be kept beside the amount, so that a year later the firm knows where a figure came from: a line in the
+- **Nothing of the calculation is stored as a tax.** No VAT, no fund contribution, no withholding is kept (G-687). One
+  thing may be kept beside the amount, so that a year later the firm knows where a figure came from: a line in the
   document's `notes`, written by the page from the tool's answer («DM 55/2014, scaglione …, fasi …, livello medio,
   calcolato il …»), and nothing else.
 - The tax tools (`fattura_professionista`, `ritenuta_acconto`) are not part of a prefill: what they compute is what
-  G-687 leaves out. They stay available to the lawyer's own AI application, outside the document.
+  G-687 leaves out.
 
-### 12.3 Where the call runs: three places, and what each costs
+### 12.3 Where the call runs: decided, and what was set aside
 
-The calculators are Python, behind an MCP server. The desktop app's own server is Node, and has no Python.
+The calculators are Python, behind an MCP server. The desktop app's own server is Node, and has no Python today.
 
-1. **In the lawyer's own AI application.** It has `mcp-legal-it` among its tools, as any MCP server, and the app's
-   local MCP server for Work. The AI computes and proposes the amount on a draft; the lawyer confirms it in the app.
-   - Nothing reaches LexCraft's servers, and nothing new runs in the app.
-   - It serves only who has connected an AI application, and it needs Work's tools on the app's local MCP server,
-     which are not built yet.
-2. **On LexCraft's online server**, which already runs `mcp-legal-it` beside MERL-T. A route of the core, forwarded from
-   the app as the sources' routes are, takes the numbers and answers the amount.
-   - It works for every lawyer, with a button, without an AI application.
-   - The value of a claim leaves the computer. It is a number without a name, but it is `personal; confirm`: it may
-     leave only when the lawyer confirms it, each time, seeing what is sent. And LexCraft's server then knows that
-     this account asked for a fee on a claim of that value, at that time.
-   - The app needs the network for it.
-3. **Inside the app**, if the app comes to ship a Python runtime for another reason (the pseudonymiser's is being
-   decided). The calculators then run on the computer.
-   - Nothing leaves, and it works for everyone, offline.
-   - It ties the feature to that decision, and adds the calculators' package to what the app ships and updates.
+**Inside the app, when it ships a Python runtime** (G-691, with G-692). The calculators then run on the computer.
 
-**Recommended: 1 now, 3 when the runtime is there, 2 not at all.** 1 costs nothing of ours beyond the tools of the
-local MCP server, which are due anyway, and keeps the line of G-621 and G-644 without an exception. 2 is the only one
-that sends case data to LexCraft, for a calculation that can run where the data are. The owner decides.
+- Nothing leaves it, and the prefill works for every lawyer, offline, with a button.
+- It waits for that runtime, and adds the calculators' package to what the app ships and updates. Each result says
+  the source and the date of validity the tool gives, so that a table that was updated in a later release is seen as
+  such.
+- How the app's server reaches the Python (the process, and what it may open) is decided with the runtime itself, in
+  its own design: the same seam for every Python the app runs, not one made for the fees.
+
+Two other places were weighed, and neither is built:
+
+1. **The lawyer's own AI application**, with `mcp-legal-it` among its tools and the app's local MCP server for Work:
+   the AI would compute and propose the amount on a draft. Set aside: «niente prima». The app builds nothing for a
+   prefill before its own runtime is there. What a lawyer computes with his own tools, outside the app, is his own.
+2. **LexCraft's online server**, which runs `mcp-legal-it` beside MERL-T: a route forwarded from the app would take the
+   numbers and answer the amount. Refused, and not for later either: the value of a claim would leave the computer,
+   for a calculation that can run where the data are, and LexCraft's server would know that an account asked for a
+   fee on a claim of that value, at that time.
 
 ### 12.4 What B3 leaves ready for it
 
