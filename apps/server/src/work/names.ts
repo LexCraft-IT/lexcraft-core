@@ -6,7 +6,7 @@
  * - `nameKey`: are two written names the same name? Equal after trimming and ignoring case, and nothing more. The
  *   one-time steps join only on this, so «Rossi» and «Avv. Mario Rossi» stay two (the lawyer merges them by hand).
  * - `searchNameOf`: what the address book searches and what proposes duplicates: lower case, no accents, the titles
- *   set aside. A proposal is never applied by itself.
+ *   set aside, `%` and `_` read as spaces. A proposal is never applied by itself.
  * - `kindOfName`: a first guess of person or organisation, from the company form a name ends in. The lawyer may
  *   change it.
  */
@@ -35,9 +35,16 @@ export function nameKey(name: string): string {
  */
 const TITLE = /^(?:(?:dott\.ssa|sig\.ra)(?:\s+|$)|(?:avv|dott|ing|sig|prof)\.\s*)/;
 
-/** The name as the search reads it: lower case, without accents, single spaces, leading titles set aside. */
+/**
+ * The name as the search reads it: lower case, without accents, single spaces, leading titles set aside.
+ *
+ * `%` and `_` are read as spaces, in a name as in what is typed in the search: SQLite takes them as wildcards in a
+ * `contains` and Prisma does not escape them, so a search for «_» would find the whole address book. With neither on
+ * either side, a search finds what contains what was typed and nothing else. What is typed may come out empty (a lone
+ * «%»): the caller then finds nothing.
+ */
 export function searchNameOf(name: string): string {
-  let text = name.replace(/\u0000/g, '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/\s+/g, ' ').trim();
+  let text = name.replace(/\u0000/g, '').normalize('NFD').replace(/\p{M}+/gu, '').toLowerCase().replace(/[%_]+/g, ' ').replace(/\s+/g, ' ').trim();
   for (;;) {
     const title = TITLE.exec(text);
     if (!title) break;
@@ -65,3 +72,13 @@ export function kindOfName(name: string): 'person' | 'organisation' {
   if (words.length >= 3 && last === 'coop' && words[words.length - 2] === 'soc') return 'organisation';
   return 'person';
 }
+
+/**
+ * The name of the account in the desktop app (`LOCAL_PROFILE.username` of `src/local/profile.ts`, which
+ * `tests/work/upgradeMembers.test.ts` holds equal to this): a constant, the same on every computer, that names nobody.
+ * It is never given as a name, nor matched against the names a firm wrote.
+ */
+export const LOCAL_ACCOUNT_NAME = 'profilo-locale';
+/** What the organisation and the self member are called when the account has no name of a person to give them. */
+export const UNNAMED_ORGANISATION = 'Studio';
+export const UNNAMED_SELF = 'Titolare';

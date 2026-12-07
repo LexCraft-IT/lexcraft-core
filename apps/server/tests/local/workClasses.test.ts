@@ -15,7 +15,7 @@ const ALLOWED: Record<string, string[]> = { personal: ['never', 'confirm'], pseu
 /** The models of schema.prisma that carry one (spec §11.1 «Which models»), with the notes and highlights. */
 const SERVER_MODELS = ['Dossier', 'DossierItem', 'Task', 'Highlight', 'Annotation'];
 /** The columns `Task` has only locally (the fragment's `local-field` directives), with their class and rule. */
-const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never'];
+const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never', 'Task.isEventTask non-personal/yes'];
 
 type Field = { model: string; name: string; type: string; cls: string | null; mirror: string | null };
 
@@ -238,6 +238,15 @@ describe('subjects, members and every reference to them stay at home', () => {
     for (const reference of found) expect({ reference, rule: classOf.get(reference) }).toEqual({ reference, rule: 'personal/never' });
     // And the ids those relations point at.
     for (const name of AT_HOME) expect({ id: `${name}.id`, rule: classOf.get(`${name}.id`) }).toEqual({ id: `${name}.id`, rule: 'personal/never' });
+  });
+
+  it('holds the account a task is assigned to at home too: locally it is the account of the task\'s member', () => {
+    // `Task.assigneeId` is the server's column: the desktop app writes the member's account in it (spec §3.3), and an
+    // account's id names a person of the firm as `WorkMember.userId` does. Both stay home.
+    const task = fields(server, ['Task']);
+    expect(task.find((f) => f.name === 'assigneeId')).toMatchObject({ cls: 'personal', mirror: 'never' });
+    expect(fields(local, ['Task']).find((f) => f.name === 'assigneeId')).toMatchObject({ cls: 'personal', mirror: 'never' });
+    expect(byModel('WorkMember').find((f) => f.name === 'userId')).toMatchObject({ cls: 'personal', mirror: 'never' });
   });
 
   it('holds the ids and the names of the organisation, of a member and of a party to personal, never', () => {

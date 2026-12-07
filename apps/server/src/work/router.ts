@@ -4,7 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
 import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
-import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, weekView } from './views';
+import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
@@ -15,9 +15,14 @@ import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, 
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
-import { createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, taskProposals } from './service/eventTasks';
+import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
+import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
+import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
+import { createParty, createPartySchema, listParties, orderParties, orderPartiesSchema, trashParty, updateParty, updatePartySchema } from './service/parties';
+import { createSubject, createSubjectSchema, getSubject, listDuplicates, listSubjects, mergeSubject, mergeSubjectSchema, restoreSubject, subjectQuerySchema, trashSubject, updateSubject, updateSubjectSchema } from './service/subjects';
+import * as v from './validation';
 import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, listPractices, practiceQuerySchema, restorePractice, trashPractice, updatePractice, updatePracticeSchema } from './service/practices';
 import { createProceeding, createProceedingSchema, getProceeding, listProceedings, proceedingQuerySchema, restoreProceeding, trashProceeding, updateProceeding, updateProceedingSchema } from './service/proceedings';
 import { createRule, createRuleSchema, versionQuerySchema, getRule, listRules, previewRule, previewSchema, restoreRule, trashRule, updateRule, updateRuleSchema, validateRule, validateRuleSchema } from './service/rules';
@@ -57,8 +62,13 @@ router.use((req, res, next) => {
   next();
 });
 // A code with a NUL byte names nothing (and would be a 500 in the database).
-for (const name of ['code', 'person', 'list']) {
+for (const name of ['code', 'list']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Non trovato.')));
+}
+// The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
+// 2026-12-03 §6).
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId']) {
+  router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
 /** The session's user: `authenticate` has set it. */
@@ -172,11 +182,39 @@ router.post('/events/:code/payment', async (req, res) => {
   res.json(await recordPayment(who(req), req.params.code, paymentSchema.parse(req.body)));
 });
 
+// The impegno (docs/superpowers/specs/2026-12-04-agenda-impegni-design.md): a task, a hearing, a term or a check, one way in.
+router.post('/impegni', async (req, res) => {
+  created(res, await createImpegno(who(req), createImpegnoSchema.parse(req.body)));
+});
+router.get('/impegni', async (req, res) => {
+  // `?undated=true`: the tasks with no date (Oggi's «Senza data»); else an interval, `?from=&to=`.
+  if (req.query.undated === 'true') return void res.json(await undatedImpegni(who(req)));
+  res.json(await impegniInRange(who(req), rangeQuerySchema.parse(req.query)));
+});
+router.get('/impegni/:taskId', async (req, res) => {
+  res.json(await readImpegno(who(req), req.params.taskId));
+});
+router.patch('/impegni/:taskId', async (req, res) => {
+  res.json(await updateImpegno(who(req), req.params.taskId, updateImpegnoSchema.parse(req.body)));
+});
+router.post('/impegni/:taskId/complete', async (req, res) => {
+  res.json(await completeImpegno(who(req), req.params.taskId, completeImpegnoSchema.parse(req.body ?? {})));
+});
+router.delete('/impegni/:taskId', async (req, res) => {
+  res.json(await trashImpegno(who(req), req.params.taskId));
+});
+
 router.get('/events/:code/task-proposals', async (req, res) => {
   res.json(await taskProposals(who(req), req.params.code));
 });
 router.post('/events/:code/tasks', async (req, res) => {
   created(res, await createEventTasks(who(req), req.params.code, createTasksSchema.parse(req.body)));
+});
+router.get('/tasks/assignees', async (req, res) => {
+  res.json(await listTaskAssignees(who(req), assigneesQuerySchema.parse(req.query)));
+});
+router.post('/tasks/:taskId/assignee', async (req, res) => {
+  res.json(await setTaskAssignee(who(req), req.params.taskId, assigneeSchema.parse(req.body)));
 });
 router.get('/task-templates', async (req, res) => {
   res.json({ templates: await listTemplates(who(req)) });
@@ -208,22 +246,22 @@ router.post('/alerts/:id/snooze', async (req, res) => {
 // --- Views -------------------------------------------------------------------------------------------------
 
 router.get('/views/week', async (req, res) => {
-  res.json(await weekView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await weekView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/month', async (req, res) => {
   res.json(await monthView(who(req), monthQuerySchema.parse(req.query)));
 });
 router.get('/views/acts', async (req, res) => {
-  res.json(await actsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await actsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/alarms', async (req, res) => {
-  res.json(await alarmsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await alarmsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/practice/:code', async (req, res) => {
   res.json(await practiceCard(who(req), req.params.code, dayQuerySchema.parse(req.query)));
 });
-router.get('/views/person/:person', async (req, res) => {
-  res.json(await personView(who(req), personParamSchema.parse(req.params.person), dayQuerySchema.parse(req.query)));
+router.get('/views/person/:memberId', async (req, res) => {
+  res.json(await memberView(who(req), req.params.memberId, dayQuerySchema.parse(req.query)));
 });
 router.get('/views/area/:area', async (req, res) => {
   res.json(await areaView(who(req), areaParamSchema.parse(req.params.area), dayQuerySchema.parse(req.query)));
@@ -256,6 +294,81 @@ router.get('/rules/:code/preview', async (req, res) => {
   res.json(await previewRule(who(req), req.params.code, previewSchema.parse(req.query)));
 });
 
+// --- The address book and the parties (spec 2026-12-03 §2, §6) ---------------------------------------------------
+// Everything here is personal: a subject is addressed by its id, in the path, and no answer of these routes is ever
+// mirrored or handed to the local MCP server.
+
+router.get('/subjects', async (req, res) => {
+  res.json(await listSubjects(who(req), subjectQuerySchema.parse(req.query)));
+});
+// Before `/subjects/:subjectId`: «duplicates» is not an id.
+router.get('/subjects/duplicates', async (req, res) => {
+  res.json({ pairs: await listDuplicates(who(req)) });
+});
+router.post('/subjects', async (req, res) => {
+  created(res, await createSubject(who(req), createSubjectSchema.parse(req.body)));
+});
+router.get('/subjects/:subjectId', async (req, res) => {
+  res.json(await getSubject(who(req), req.params.subjectId));
+});
+router.patch('/subjects/:subjectId', async (req, res) => {
+  res.json(await updateSubject(who(req), req.params.subjectId, updateSubjectSchema.parse(req.body)));
+});
+router.delete('/subjects/:subjectId', async (req, res) => {
+  res.json(await trashSubject(who(req), req.params.subjectId, versionOf(req)));
+});
+router.post('/subjects/:subjectId/restore', async (req, res) => {
+  res.json(await restoreSubject(who(req), req.params.subjectId, versionQuerySchema.parse(req.body).version));
+});
+router.post('/subjects/:subjectId/merge', async (req, res) => {
+  res.json(await mergeSubject(who(req), req.params.subjectId, mergeSubjectSchema.parse(req.body)));
+});
+router.get('/practices/:code/parties', async (req, res) => {
+  res.json(await listParties(who(req), req.params.code));
+});
+router.post('/practices/:code/parties', async (req, res) => {
+  created(res, await createParty(who(req), req.params.code, createPartySchema.parse(req.body)));
+});
+router.put('/practices/:code/parties/order', async (req, res) => {
+  res.json(await orderParties(who(req), req.params.code, orderPartiesSchema.parse(req.body)));
+});
+router.patch('/parties/:partyId', async (req, res) => {
+  res.json(await updateParty(who(req), req.params.partyId, updatePartySchema.parse(req.body)));
+});
+router.delete('/parties/:partyId', async (req, res) => {
+  res.json(await trashParty(who(req), req.params.partyId, versionOf(req)));
+});
+
+// --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------
+
+router.get('/org', async (req, res) => {
+  res.json(await getOrganisation(who(req)));
+});
+router.patch('/org', async (req, res) => {
+  res.json(await updateOrganisation(who(req), updateOrganisationSchema.parse(req.body)));
+});
+router.get('/members', async (req, res) => {
+  res.json({ members: await listMembers(who(req), memberQuerySchema.parse(req.query)) });
+});
+router.post('/members', async (req, res) => {
+  created(res, await createMember(who(req), createMemberSchema.parse(req.body)));
+});
+router.patch('/members/:memberId', async (req, res) => {
+  res.json(await updateMember(who(req), req.params.memberId, updateMemberSchema.parse(req.body)));
+});
+router.delete('/members/:memberId', async (req, res) => {
+  res.json(await trashMember(who(req), req.params.memberId, versionOf(req)));
+});
+router.post('/members/:memberId/claim', async (req, res) => {
+  res.json(await claimMember(who(req), req.params.memberId, claimSchema.parse(req.body)));
+});
+router.get('/groups', async (req, res) => {
+  res.json({ groups: await listGroups(who(req)) });
+});
+router.put('/groups', async (req, res) => {
+  res.json({ groups: await putGroups(who(req), putGroupsSchema.parse(req.body)) });
+});
+
 // --- Holidays, lists, diary ------------------------------------------------------------------------------------
 
 router.get('/holidays', async (req, res) => {
@@ -264,6 +377,8 @@ router.get('/holidays', async (req, res) => {
 router.put('/holidays', async (req, res) => {
   res.json({ holidays: await putHolidays(who(req), putHolidaysSchema.parse(req.body)) });
 });
+// The «persons» list is gone: the members are the list (spec 2026-12-03 §1). Its name names nothing now.
+router.param('list', (_req, _res, next, value: string) => next(value === 'persons' ? new AppError(404, 'Non trovato.') : undefined));
 router.get('/lists/:list', async (req, res) => {
   res.json({ items: await readList(who(req), listNameSchema.parse(req.params.list)) });
 });
@@ -282,8 +397,15 @@ setDossierDeleteGuard((tx, userId, dossierId) => guardDossierDelete(tx as never,
 
 // A task generated by an event is due on the event's date: the task routes refuse a change of it (src/tasks/linkedTaskGuard.ts).
 setLinkedTaskGuard(async (tx, userId, taskId, change) => {
-  const task = await (tx as unknown as WorkTx).task.findFirst({ where: { id: taskId, userId }, select: { workEvent: { select: { code: true } } } });
+  const task = await (tx as unknown as WorkTx).task.findFirst({ where: { id: taskId, userId }, select: { isEventTask: true, workEvent: { select: { code: true } } } });
   if (!task?.workEvent) return;
+  if (change.state !== undefined) {
+    // The task that IS the event follows it (`linkedTasks.ts`): what is the event's is changed through the event, never by itself.
+    if (!task.isEventTask) return;
+    if (change.state === 'edit') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: titolo, date e pratica si cambiano dall'evento.`);
+    if (change.state === 'parent') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: non ha sottocompiti. I compiti dell'evento si generano dall'evento.`);
+    throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: si chiude, si riapre e si elimina dall'evento.`);
+  }
   if (change.dueDate !== undefined) throw new AppError(409, `La scadenza segue l'evento ${task.workEvent.code}.`);
   throw new AppError(409, `Un compito generato dall'evento ${task.workEvent.code} non si ripete: la scadenza segue l'evento.`);
 });

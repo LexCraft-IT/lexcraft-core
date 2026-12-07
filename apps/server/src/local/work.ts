@@ -21,3 +21,4 @@ export function localNoticeJob(): (options: { userId: string; write: (line: stri
   return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })
     .startNoticeJob;
 }
+

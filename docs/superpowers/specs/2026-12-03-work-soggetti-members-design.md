@@ -43,8 +43,15 @@ The decisions it rests on:
   `never` fields. After this design that list is built from:
   - the subjects of its parties: name, PEC, tax code and address;
   - the aliases those subjects kept from merges (§2.5);
-  - every member's name and short name. A member's name reaches free text, for example «Regola X validata da …» in the
-    diary.
+  - every member's name and short name, **and the names a member had before**, which the change log keeps (`member`,
+    fields `name` and `shortName`, `before`). A member renamed is still named by his old name in what was written
+    before;
+  - the names a subject had before it was renamed, which the change log keeps the same way (`subject`, field `name`,
+    `before`). A rename makes no alias: an alias is a merged subject's name.
+
+  The app itself writes no member's name in a text: the diary's line of a rule's validation says «Regola X validata.»
+  and its author is the member (§3.3). A lawyer may still type one, and the lines the first stage wrote («Regola X
+  validata da …») are still there: hence the list.
 
   A subject merged away keeps its name as an alias. Without that, a text that still says «Rossi» would pass in clear.
 - **The migration of written names is a guess, not a certainty.** It joins only names that are equal after trimming and
@@ -93,7 +100,7 @@ One table for the firm, whatever the register, like rules and lists: a subject i
 | `id` | uuid | the route's key; never leaves the computer |
 | `kind` | `person` \| `organisation` | «Persona», «Società o ente» |
 | `name` | text, required | as shown: «Mario Rossi», «Verdi S.r.l.», «Avv. Carlo Ferri». It names somebody: it has a letter or a digit, and no NUL. The pseudonymiser replaces the exact names, and one that is empty, a dash or a zero-width space would match everywhere. The service refuses such a name, the steps leave it out, and a CHECK holds what it can without the code (no NUL, not blank, not ASCII punctuation alone). Up to 300 characters, the width the written names had |
-| `searchName` | text | `name` in lower case, without accents and without the titles of §2.5. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII |
+| `searchName` | text | `name` in lower case, without accents and without the titles of §2.5, with `%` and `_` read as spaces. Written by the service and used by the `q` filter, since SQLite's `LIKE` ignores case only for ASCII and takes those two as wildcards: what is typed is read the same way, so a search finds what contains it and nothing else, and one that is left with nothing to look for finds nothing |
 | `taxCode` | text? | codice fiscale. Its shape is checked (16 letters and digits, or 11 digits) for either kind, because a sole trader's is the owner's 16 characters. Its existence is never checked |
 | `vatNumber` | text? | partita IVA, 11 digits |
 | `address` | text? | one line |
@@ -152,7 +159,11 @@ Parties are per register, like practices.
   register: Prisma has no partial unique index, and SQLite treats NULLs as distinct.
 - **Parties follow their practice and proceeding** into the trash and back, in `trashPractice`, `restorePractice` and
   their proceeding twins, as events and the diary do today.
-- A subject is **in use** while a live party of a live practice names it.
+- A subject is **in use** while a live party of a live practice names it, in any register. A practice in the trash
+  frees its subjects, and one of them may go to the trash meanwhile: it comes back with the practice, so that no party
+  ever returns to a subject that is not there.
+- A party trashed by itself has no way back: the lawyer adds it again. The order of a practice's parties is written
+  whole, `{ ids }`: a set that is no longer the practice's is refused, which is what a version would say there.
 
 ### 2.4 The conflict check
 
@@ -163,21 +174,30 @@ subject, or a subject with the same tax code, stands on the other side: `ours` a
 The check warns and never blocks. Whether it is a conflict of interest is the lawyer's judgement (art. 24 of the Codice
 deontologico forense).
 
+- It reads the session's register, as the roles a subject's row carries do.
+- The same practice counts: a subject on both of its sides is said.
+- One conflict per place of the subject and per practice on the other side, the same subject before a namesake by tax
+  code; an answer lists 500 at most.
+
 ### 2.5 Merging duplicates
 
 `POST /subjects/:id/merge` takes `{ into, version, intoVersion }`, in one transaction:
 
-- every live party of `:id` moves to `into`. A party that would duplicate one of `into` is trashed instead;
+- every party of `:id` moves to `into`, in whatever register, live or in the trash with its practice. A live party
+  that would duplicate one of `into` is trashed instead; one in the trash is kept from coming back with its practice.
+  The answer counts the live ones of the session's register, which the lawyer sees move: how many practices of another
+  account's register named the subject is not his to learn;
 - the empty fields of `into` take the values of `:id`. A field both have keeps `into`'s value, and the answer lists the
   values left aside so the page can show them;
 - `:id`'s name, and its aliases, become aliases of `into`;
 - `:id` gets `mergedIntoId = into` and goes to the trash. Restoring it undoes nothing of the parties: the change log
-  holds what moved;
+  holds what moved. It is then a subject of its own again, with no party, and its name stays an alias of `into`;
 - both versions are checked, and either one stale answers 409.
 
-`GET /subjects/duplicates` proposes pairs. A pair is two subjects with the same tax code, or the same `searchName`
-(lower case, no accents, with the titles «Avv.», «Dott.», «Dott.ssa», «Ing.», «Sig.», «Sig.ra» and «Prof.» set aside). A
-proposal is never applied by itself.
+`GET /subjects/duplicates` proposes pairs, as `{ pairs }`. A pair is two subjects with the same tax code, or the same
+`searchName` (lower case, no accents, with the titles «Avv.», «Dott.», «Dott.ssa», «Ing.», «Sig.», «Sig.ra» and «Prof.»
+set aside). A pair that has both is said once, by the tax code. In a group of several each is paired with the group's
+first, so the list grows with the subjects and not with their square. A proposal is never applied by itself.
 
 ## 3. B5: organisation, members, groups, visibility
 
@@ -212,6 +232,13 @@ proposal is never applied by itself.
 
 - **The self member.** The member whose `userId` is the session's user always exists once the step has run. It has role
   `owner`, and it cannot be trashed or set to `left` (409 `self_member`).
+  - The same holds for a member that holds **any** account of the file: no account trashes another's member, makes it
+    leave or changes its role, or that account would be left without one.
+  - An account that opens Work after the step, on a file that already has the organisation, gets its own self member.
+  - If anything else ever left an account's member in the trash or out of the firm, the account's next request puts it
+    back.
+- **A short name names somebody,** as a name does: a letter or a digit, up to 100 characters. The pseudonymiser replaces
+  it.
 - **Never deleted while named.** A member is never deleted for good while a row names it. Trashing one that is named
   answers 409 `member_in_use`; the way out is the state `left`, which hides it from the pickers.
 - **The foreign keys to a member** use `onDelete: SetNull`. Each relation is named, because a practice has two links to
@@ -224,15 +251,25 @@ Every column below is `personal; never`.
 - **Practice:** `responsibleMemberId` and `collaboratorMemberId`, both nullable.
 - **Event:** `responsibleMemberId`. When it is empty, the practice's responsible answers for the event, as with names
   today.
-- **Task generated by an event.** The event's responsible is the proposal's assignee (Work spec §2.8). When the task is
-  created, and later through `POST /api/work/tasks/:id/assignee`:
+- **Task generated by an event.** The member who answers for the event is the proposal's assignee (Work spec §2.8),
+  unless he left the firm: no new work is given to one who left. When the task is created, and later through
+  `POST /api/work/tasks/:taskId/assignee`:
   - `Task.workAssigneeMemberId`, a `local-field` like `workEventId`, holds the member;
   - `Task.assigneeId`, the online column that is never written today, holds the member's `userId` when it has one, and
     null otherwise. Online nothing changes: the column already exists there and stays null.
+  - The assignee is read back on an event's open tasks, and for the planner with `GET /api/work/tasks/assignees`: the
+    planner's own list is the same online, where there are no members, so it does not carry one.
+  - **Its class.** `Task.assigneeId` was classed `non-personal; yes` in the server's schema, from before this design.
+    Locally it now holds an account's id, as `WorkMember.userId` does: it is `personal; never`, changed in the server's
+    schema with the pull request that first writes it. Online the column is as empty as before.
+  - **A limit, said aloud.** A task that goes through a dossier's trash comes back without its member, as without its
+    event: the trash keeps the server's columns only.
 - **Diary:** `authorMemberId`. A new entry is written by the session's member unless another member is named.
-- **Rule validation:** `validatedByMemberId`, and the diary's line «Regola X validata da …» uses the member's name.
-- **Change log:** `authorMemberId` is the session's member on every write the app makes. `logChanges` takes the author
-  and the source as parameters, instead of the fixed `null` and `app` of today.
+- **Rule validation:** `validatedByMemberId`; the text is emptied. The diary's line is «Regola X validata.», and its
+  author is the member: the name is not written in the text, where a later change of the member's name would leave the
+  old one.
+- **Change log:** `authorMemberId` is the session's member on every write the app makes: `inWork` sets who writes for
+  the length of its transaction, and `logChanges` reads it. No request chooses its author.
   - The members step and later imports log with source `import`.
   - A row without a code (a subject, a member, a group, the organisation) logs an empty `code`, never its id or its
     name. A party logs its practice's code.
@@ -258,9 +295,19 @@ They are the prototype's «Gruppi» column and its «Gruppo Contenzioso» visibi
 The visibility is stored, served and filterable. It is **not enforced**. The page shows the label and, until enforcement
 exists, a note that on this computer everyone sees everything.
 
-The views take `scope=firm|mine` («Tutto lo studio / I miei»). `mine` covers what the session's member answers for: a
-practice where it is the responsible or the collaborator, an event where it is the responsible, and a task assigned to
-it.
+A practice that comes back from the trash after its group went there comes back as `own`, the narrowest: never to a
+group that is no longer one, and never wider than it was. So no live practice names a group in the trash.
+
+The views take `scope=firm|mine` («Tutto lo studio / I miei»). `mine` covers what the session's member answers for:
+
+- **a practice** where it is the responsible or the collaborator (`GET /practices?scope=mine`);
+- **an event** it answers for: the event's own responsible is the member or, when the event has none, the practice's
+  responsible is. The same rule as `GET /views/person/:memberId`, so «I miei» is that view of oneself. An event of the
+  member's practice that was given to another member is the other's; a practice's collaborator has, of its events, the
+  ones given to him;
+- **a task** assigned to it (`GET /tasks/assignees?scope=mine`).
+
+A way of looking, never a permission.
 
 ## 4. The migration of written names: two one-time steps
 
@@ -324,8 +371,14 @@ it.
      constant is never matched, so in the desktop app none is. If none is equal, a self member named «Titolare» is
      created with `claimPending` set, and `GET /org` answers `selfUnclaimed: true`, so the page can ask once «Quale di
      questi nomi sei tu?».
-     - `POST /members/:id/claim` gives that member the account and the role `owner`.
+     - `POST /members/:id/claim` gives that member the account and the role `owner`, and it is `active`: a member
+       written as left or invited who is at the keyboard is neither.
      - The placeholder self member is merged into it: every reference moves, and the placeholder goes to the trash.
+       - Each practice, event, diary entry and rule moved gains a version and a row of the change log, in its own
+         register: a member is the firm's, and a row of another account's register is told there.
+       - The rows of the change log the account wrote before it had a name change author, and the log says how many
+         (`member`, field `changesTakenOver`).
+       - Every task of the claimed member takes the account in `assigneeId`, the ones it had before too.
    - **Every other name** becomes a member with role `collaborator`, `active`.
 4. **The member ids are written** on practices, events, diary entries and the firm's rules, beside the written names,
    which stay. Each row written gains one version. The items of the persons list are trashed.
@@ -396,16 +449,19 @@ The routes follow stage 1's rules:
 The new path parameters `:id` and `:memberId` are uuids, checked by a `router.param` guard as `code` is today. Anything
 else, a NUL byte included, answers 404.
 
+The subjects' routes answer a subject as its card (`SubjectCard`), on a read and on a write alike. `GET /subjects` also
+takes `trashed=true`, for the subjects to restore. A text field sent back empty is cleared.
+
 | Area | Routes |
 | --- | --- |
 | Subjects | `GET /subjects`: filters `q` (on `searchName` and the aliases), `kind`, `role` and `practice`; paged by `cursor`, 50 a page.<br>`GET /subjects/duplicates`, registered before `/subjects/:id`.<br>`POST /subjects`; `GET /subjects/:id`; `PATCH /subjects/:id`.<br>`DELETE /subjects/:id?version=`: to the trash, or 409 `subject_in_use`.<br>`POST /subjects/:id/restore`; `POST /subjects/:id/merge` |
 | Parties | `GET /practices/:code/parties`; `POST /practices/:code/parties`; `PATCH /parties/:id`; `DELETE /parties/:id?version=`; `PUT /practices/:code/parties/order` |
 | Organisation | `GET /org`; `PATCH /org` |
-| Members | `GET /members` (filter: `state`); `POST /members`; `PATCH /members/:id`.<br>`DELETE /members/:id?version=`: 409 `member_in_use` or `self_member`.<br>`POST /members/:id/claim` |
-| Groups | `GET /groups`; `PUT /groups`: the whole set with its members, written as the lists are |
-| Tasks | `POST /tasks/:id/assignee` with `{ memberId: string \| null }`. A task of another user answers 404 |
-| Changed | **Practices and events:** the `*MemberId` fields, `visibility` and `groupId`, in bodies and answers.<br>**Views:** `scope`, and `GET /views/person/:memberId` (a member id, no longer a name).<br>**Diary:** `authorMemberId`.<br>**Rule validation:** `validatedByMemberId` |
-| Gone | `GET` and `PUT /lists/persons` answer 404 |
+| Members | `GET /members` (filter: `state`); `POST /members`; `PATCH /members/:id`.<br>`DELETE /members/:id?version=`: 409 `member_in_use` or `self_member`.<br>`POST /members/:id/claim`.<br>Every route of the organisation, the members and the groups answers 409 `members_pending` on a file the members step has not been through |
+| Groups | `GET /groups`; `PUT /groups`: the whole set with its members, written as the lists are. A group or a name twice in the set is 400; a group a live practice is visible to is not left out (409 `group_in_use`) |
+| Tasks | `POST /tasks/:taskId/assignee` with `{ memberId: string \| null }`: any live task of the session's user, whether an event generated it or not. A task of another user, or one in the trash, answers 404.<br>`GET /tasks/assignees?scope=firm\|mine`: whose the session's user's tasks are |
+| Changed | **Practices and events:** a write takes the `*MemberId` fields, `visibility` and `groupId`; an answer carries members as `MemberRef` and the group as `{ id, name }`, never the ids alone. A member a write gives a row exists and has not left the firm (400 otherwise); one the row already names is kept, whatever became of it.<br>**Practices' list:** `member=<id>`, `scope=firm\|mine`, `visibility=`.<br>**Views:** `scope` on the week, the month, the acts and the alarms, and `GET /views/person/:memberId` (a member id, no longer a name; a member who left still has his open events).<br>**Diary:** `authorMemberId`, the session's member when absent.<br>**Rule validation:** `validatedByMemberId`, the session's member when absent; the text is emptied |
+| Gone | `GET` and `PUT /lists/persons` answer 404. The names once written as text (`responsible`, `collaborator`, a diary entry's `author`, a validation's `validatedBy`) answer 400 in a body |
 
 ## 7. The types (TypeScript), as the routes answer them
 
@@ -556,7 +612,12 @@ interface DiaryAuthor {
   authorText: string | null;          // a written name, from the workbook or an import
 }
 
-interface TaskProposalAssignee { assignee: MemberRef | null }   // in GET /events/:code/task-proposals
+// In each proposal of GET /events/:code/task-proposals, each task of POST /events/:code/tasks, each of an event's openTasks.
+interface TaskProposalAssignee { assignee: MemberRef | null }
+/** GET /tasks/assignees?scope=firm|mine */
+interface TaskAssignees { scope: Scope; assignees: Array<{ task: string; assignee: MemberRef }> }
+/** In a rule's answer. */
+interface RuleValidator { validatedBy: MemberRef | null; validatedByText: string | null }
 
 /** POST /tasks/:id/assignee */
 interface TaskAssignee { task: string; assignee: MemberRef | null; assigneeUserId: string | null }
@@ -567,7 +628,7 @@ type Scope = 'firm' | 'mine';
 
 Errors follow stage 1, as the server answers them (`src/middleware/errorHandler.ts`): `{ detail: string, error?: string }`.
 `detail` is the Italian sentence for the lawyer, `error` the stable name a page acts on:
-`'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'party_exists' | 'work_upgrade_failed' | 'work_upgrading'`.
+`'version_conflict' | 'subject_in_use' | 'member_in_use' | 'self_member' | 'group_in_use' | 'members_pending' | 'party_exists' | 'work_upgrade_failed' | 'work_upgrading'`.
 (The first draft of this contract had the two the other way round, as `error` and `code`.) A body that does not
 validate is `{ detail, errors: [{ field, message }] }` with 400. Two are 503s of the one-time steps (§4):
 `work_upgrading`, of any `/api` route with `Retry-After: 5`, while the file is being brought up to date at this
@@ -587,10 +648,14 @@ to close and reopen the app).
     models, and the local fields of `Task`) and `workOnline.test.ts` (the directives).
   - A new test holds every field of `WorkSubject` and `WorkSubjectAlias`, and every `*MemberId` and `subjectId`, to
     `personal; never`.
-- **The canary.** Subjects and members carry canary strings, in a practice. No canary may appear:
-  - in the answers of events, proceedings, the views or the alerts;
-  - in the log's `entity`, `field` or `code`;
-  - in what the steps log.
+- **The canary.** Subjects and members carry canary strings, in a practice.
+  - No canary, of a subject or of a member, may appear in the log's `entity`, `field`, `code` or `source`; in a
+    refusal (a 400, a 404, a 409); in what the steps log; in the alerts' line to the shell.
+  - A subject's canary may not appear in the answers of events, proceedings, the views of events (the week, the
+    month, the acts, the alarms, by member, by area) or the alerts either. A practice's own answers carry the names of
+    its first client and counterparty on purpose (§7), and so does its card.
+  - A member's name is in those answers on purpose, as `MemberRef`: the app's own pages say who answers for a row. The
+    mirror never reuses them (§5).
 - **The migration.** It rebuilds six tables to give them their link to a member, and a rebuild copies only the columns
   the schema it was written from knew.
   - A file of the release before, with a firm's work in it, keeps every row of those tables, value by value.
@@ -633,18 +698,19 @@ The owner, verbatim: «ok ai tre, aggiungi domiciliatario».
    default (§2.2). `other` takes a free label. The firm's own list comes later.
 3. **The old text columns:** kept one release without being written or read, then dropped (§1).
 
-## Open on 5 December
+## Decided on 7 December (G-680, G-681)
 
-Both are the owner's to settle before PR 3 switches the members step on. Neither changes the schema.
+The two points left open on 5 December, in the owner's words.
 
-1. **The words «Studio» and «Titolare»** (§3.1, §4). They are two constants of the step, and they stand in for the
-   local profile's username, which the first draft of this contract gave as the name and which names nobody.
-2. **«Exactly one name: that name is the self member» (G-666), when the one name is not the lawyer's.** A lawyer alone
-   who wrote only his trainee as a practice's collaborator, and never himself, has one name in the file: the trainee
-   becomes the owner with the account, nothing asks, and from then on every change the lawyer makes is logged as the
-   trainee's. In the desktop app nothing can tell the two cases apart, since the account's name names nobody.
-   - (a) As decided: the one name is the user. Nothing to click, wrong in that case.
-   - (b) The one name is the user, and the page asks once «Sei tu …?». A «no» gives the account to a member the
-     lawyer names, and the other keeps its practices. One click, never wrong for long. It needs the claim route to
-     tell a self member made up by the step from one guessed from a name.
-   - (c) Never guess: «Titolare» holds the account until the lawyer says which name is his, also when there is one.
+1. **The words** (§3.1, §4). «Sì, «Studio» e «Titolare»». The organisation made without a name to go by is «Studio»,
+   and a self member made without one is «Titolare»: both for the lawyer to rename.
+2. **«Exactly one name: that name is the self member» (G-666), when the one name is not the lawyer's.** «Quel nome sei
+   tu, senza chiedere (la regola della G-666 così com'è)». The rule stays as it is, and no page asks «Sei tu …?».
+   - What it means, known and accepted: a lawyer alone who wrote only another person's name, his trainee's as a
+     practice's collaborator, and never his own, finds that name holding the account.
+   - The way out is the lawyer's, by hand: he gives the self member his own name (`PATCH /members/:id`), adds the other
+     person as a member (`POST /members`) and gives that member the practices that were his.
+   - «Quale di questi nomi sei tu?», for a file with several names (§4), is untouched.
+
+With these the members step is switched on (`ENABLED_UPGRADES`), in the pull request that stops the routes from writing
+the names it reads.

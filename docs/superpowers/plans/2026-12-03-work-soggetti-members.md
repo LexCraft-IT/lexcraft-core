@@ -75,7 +75,9 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
 
 ## PR 3b: members, groups, organisation, assignee and author
 
-1. `logChanges` takes the author member and the source. The change log's `code` is empty for rows without a code.
+1. The change log carries the session's member and the source: `inWork` sets who writes (`src/work/author.ts`) and
+   `logChanges` reads it, so the services keep their calls. The change log's `code` is empty for rows without a code.
+   An account that opens Work after the members step gets its own self member (`src/work/self.ts`).
 2. `src/work/service/members.ts`, and the routes `/org`, `/members`, `/members/:id/claim` and `/groups`, with a uuid
    guard on `:id` and `:memberId`.
    - Tests:
@@ -90,14 +92,20 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
    - `/lists/persons` answers 404.
 4. Diary and rule validation by member. The text column is kept for imports.
 5. Task proposals carry the member. `createEventTasks` writes `workAssigneeMemberId` and `assigneeId`, and
-   `POST /tasks/:id/assignee` is added.
+   `POST /tasks/:taskId/assignee` is added.
    - Tests: `assigneeId` is the user's id for the self member and null for another; a task of another user is 404.
 6. **Switch on `members_from_names`**: its name goes into `ENABLED_UPGRADES` (PR 3a wired the rest), as the last commit
-   of the pull request. **Not before the owner has settled the two points open in the spec** («Open on 5 December»):
-   the two words, and the one-name rule of G-666.
+   of the pull request. The owner settled the two points on 7 December (G-680, G-681; the spec's last section): the
+   two words stay, and the one-name rule of G-666 stays as it is, without a question.
    - Tests: the tests «the steps are not switched on yet» of `tests/work/upgrades.test.ts` are replaced; the suite,
      which has no local server in front of the app, passes the gate itself before a Work request.
-7. `src/work/contract.ts`: the B5 types of spec §7, and a test that the serializers satisfy them.
+7. `src/work/contract.ts`: the B5 types of spec §7. The serializers are held to them at compile time (checks in the
+   file itself, run by `typecheck:work`), and `tests/work/contract.test.ts` holds the answers' keys at run time.
+8. The canary for members (spec §8): no name in the log's keys, nor in a refusal.
+9. After the two reviews of the draft: the claim (a member written as left becomes active; every reference moved is
+   logged in its own register; the tasks' account), a member that holds any account is protected, a group or a name
+   once in the set, a practice restored after its group went, «mine» as the view by member, the tasks' assignee read
+   back, a short name that names somebody, no member's name in a text the app writes.
 
 ## PR 4: subjects and parties
 
@@ -116,7 +124,8 @@ Mergeable before the owner's answers: nothing changes for the lawyer.
 3. Duplicates, with `/subjects/duplicates` registered before `/subjects/:id`, and merge with aliases (spec §2.5).
 4. The serializers drop the practice's client fields and the proceeding's judge, and write bodies refuse them. Practice
    rows carry `parties.client` and `parties.counterparty`.
-5. **Switch on `subjects_from_names`.**
+5. **Switch on `subjects_from_names`**: its name joins `ENABLED_UPGRADES`. A file that ran the members step alone and
+   was written to since is taken through the subjects step by itself, with what was written.
 6. Tests:
    - the online 404s;
    - the canary of spec §8;

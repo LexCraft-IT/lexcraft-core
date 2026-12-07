@@ -59,7 +59,15 @@ export function serializeTask(task: Task) {
     deleted_at: task.deletedAt,
     created_at: task.createdAt,
     updated_at: task.updatedAt,
+    // Desktop app only: the online `Task` has no such columns, so the fields are absent there.
+    ...localLink(task),
   };
+}
+
+/** The event a task is linked to (`Task.workEventId`) and whether the task is that event (`Task.isEventTask`); local schema only. */
+function localLink(task: Task): { work_event_id?: string | null; is_event_task?: boolean } {
+  const local = task as Task & { workEventId?: string | null; isEventTask?: boolean };
+  return 'workEventId' in local ? { work_event_id: local.workEventId ?? null, is_event_task: local.isEventTask === true } : {};
 }
 
 /** What a client may write on a task. `undefined` leaves a field as it is; `null` clears it. */
@@ -182,7 +190,14 @@ const timeInput = (time: string | null | undefined) => (time === undefined ? und
 
 /** A new task, after the last one of its list (its dossier or the inbox, under its parent). */
 export async function createTask(userId: string, input: TaskInput & { title: string }): Promise<Task> {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction((tx) => createTaskIn(tx, userId, input));
+}
+
+/** `createTask` inside a transaction the caller opened: the impegno gives a new task its member in the same one (`work/service/impegni.ts`). */
+export async function createTaskIn(tx: Prisma.TransactionClient, userId: string, input: TaskInput & { title: string }): Promise<Task> {
+  {
+    // In the desktop app the task that is a Work event has no tasks under it (a no-op online).
+    if (input.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
     const parent = input.parentId ? await lockedParent(tx, userId, input.parentId) : null;
     if (parent && input.dossierId !== undefined && input.dossierId !== parent.dossierId) {
       throw new AppError(400, 'Un sottocompito sta nella pratica del compito principale.');
@@ -221,7 +236,7 @@ export async function createTask(userId: string, input: TaskInput & { title: str
         origin: input.origin ?? 'lavoro',
       },
     });
-  });
+  }
 }
 
 /**
@@ -230,7 +245,12 @@ export async function createTask(userId: string, input: TaskInput & { title: str
  * changes only with its parent. A task moved to another dossier loses its entry, as do its subtasks.
  */
 export async function updateTask(userId: string, id: string, input: TaskInput): Promise<Task> {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction((tx) => updateTaskIn(tx, userId, id, input));
+}
+
+/** `updateTask` inside a transaction the caller opened: the impegno's edit writes an event and its task in one (`work/service/impegni.ts`). */
+export async function updateTaskIn(tx: Prisma.TransactionClient, userId: string, id: string, input: TaskInput): Promise<Task> {
+  {
     if (typeof input.parentId === 'string') await lockParentChanges(tx, userId);
     // The dossiers a move may touch are locked before the task, in the order the dossier's trash takes
     // them (dossier, then its tasks); the task is then re-read, and a dossier changed meanwhile is a 409.
@@ -254,6 +274,19 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
         ...(input.recurrence ? { recurrence: input.recurrence } : {}),
       });
     }
+
+    // In the desktop app the task that is a Work event keeps what is its event's: its title, its place and the day it
+    // is planned for; and it is nobody's parent (a no-op online).
+    const eventOwned =
+      (input.title !== undefined && input.title !== existing.title) ||
+      (input.parentId !== undefined && input.parentId !== existing.parentId) ||
+      (input.dossierId !== undefined && input.dossierId !== existing.dossierId) ||
+      (input.dossierItemId !== undefined && input.dossierItemId !== existing.dossierItemId) ||
+      (input.plannedDate !== undefined && input.plannedDate !== dayOrNull(existing.plannedDate)) ||
+      (input.plannedTime !== undefined && input.plannedTime !== timeOrNull(existing.plannedTime)) ||
+      (input.origin !== undefined && input.origin !== existing.origin);
+    if (eventOwned) await runLinkedTaskGuard(tx, userId, id, { state: 'edit' });
+    if (input.parentId && input.parentId !== existing.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
 
     let parentId = existing.parentId;
     let dossierId = existing.dossierId;
@@ -337,7 +370,7 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
         origin: input.origin,
       },
     });
-  });
+  }
 }
 
 export interface CompleteResult {
@@ -366,6 +399,8 @@ export async function completeTask(
     await lockTask(tx, userId, id);
     const task = await liveTask(tx, userId, id);
     if (task.completedAt) return { task, recurred: null };
+    // In the desktop app the task that is a Work event is closed by its event (a no-op online).
+    await runLinkedTaskGuard(tx, userId, id, { state: 'complete' });
 
     const plannedDay = dayOrNull(task.plannedDate);
     if (task.recurrence && plannedDay) {
@@ -404,6 +439,7 @@ export async function reopenTask(userId: string, id: string, recurrence?: Recurr
     await lockTask(tx, userId, id);
     const task = await liveTask(tx, userId, id);
     if (!task.completedAt) return task;
+    await runLinkedTaskGuard(tx, userId, id, { state: 'reopen' });
     if (recurrence) {
       // A task generated by a Work event does not repeat: the desktop app's guard refuses it here too (a no-op online).
       await runLinkedTaskGuard(tx, userId, id, { recurrence });
@@ -457,6 +493,7 @@ export async function trashTask(userId: string, id: string, now: Date = new Date
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     await liveTask(tx, userId, id);
+    await runLinkedTaskGuard(tx, userId, id, { state: 'trash' });
     const ids = await subtreeIds(tx, userId, id);
     const { count } = await tx.task.updateMany({ where: { id: { in: ids }, userId, deletedAt: null }, data: { deletedAt: now } });
     return { deletedAt: now, taskCount: count };
@@ -475,6 +512,7 @@ export async function restoreTask(userId: string, id: string, now: Date = new Da
       include: { parent: { select: { deletedAt: true } } },
     });
     if (!task || !task.deletedAt) throw new AppError(404, 'Compito non trovato nel cestino.');
+    await runLinkedTaskGuard(tx, userId, id, { state: 'restore' });
     // It comes back after the last one of its list: its old place may have been taken meanwhile.
     const parentId = task.parent?.deletedAt ? null : task.parentId;
     const position = await nextPosition(tx, userId, task.dossierId, parentId);

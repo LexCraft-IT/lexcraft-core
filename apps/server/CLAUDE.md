@@ -113,8 +113,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
   `taskWarnings`.
 - Subjects and the firm's members (G-663…G-668,
-  `docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): so far the schema and the one-time steps, with
-  no route. The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
+  `docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): the schema, the one-time steps and the routes
+  (the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
   code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
   side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
   self member; `claimPending` marks the one a step made up), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
@@ -126,11 +126,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   names somebody: `cleanName` keeps only one with a letter or a digit («-», a zero-width space, a lone accent are no
   name: the pseudonymiser replaces the exact names, and such a one would match everywhere), and the CHECKs are what is
   left without the code (no NUL, not blank, not ASCII punctuation alone). A tax code is 16 capital letters and digits or
-  11 digits. The text columns the
-  routes still write (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a proceeding's
-  judge; an event's responsible) are what the steps read. `src/work/names.ts` is how names are compared, pure:
+  11 digits. The text columns no
+  route writes any more (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a
+  proceeding's judge; an event's responsible) are what the steps read; they stay in the tables for one release. `src/work/names.ts` is how names are compared, pure:
   `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
-  aside), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
+  aside, `%` and `_` read as spaces), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
   { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
   transaction (whole or not at all), and answers each with its counts, never a name; the caller reports them
   (`reportUpgrades`) once its transaction has committed. `members_from_names` makes the organisation and the members
@@ -140,10 +140,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   constant that names nobody (`LOCAL_ACCOUNT_NAME`, held equal to `LOCAL_PROFILE.username`): it is never given as a
   name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
   throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:
-  Prisma gives SQLite 999 bound values a statement and does not split the list of a nested relation's load, which fails
-  at a thousand practices (P2029). **No step is switched on yet**: `ENABLED_UPGRADES` of `upgrade/index.ts` is
-  empty (`tests/work/upgrades.test.ts`), and a step goes in it only in the pull request that stops the routes from
-  writing the text it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
+  Prisma gives SQLite 999 bound values a statement and does not split the list of a relation's nested rows, which
+  failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
+  `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
+  `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all three, `members_from_names` (G-680, G-681),
+  `subjects_from_names` and `event_tasks_from_events` (below, the impegno). A step goes in the list only in the pull request that stops the routes from writing the text
+  it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
   the shell's session exchange starts them (`src/local/server.ts`), in a transaction of their own with half an hour
@@ -159,6 +162,81 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the kind of the error (`describeUnexpectedError`), never its message. Any change there runs
   `tests/local/guards.test.ts`, `tests/local/serverGate.test.ts` (the real `buildLocalServer` with the gate held) and
   `tests/work/upgradeStartup.test.ts`.
+- Subjects and parties in use (spec §2, §6, §7). `service/subjects.ts`: the address book, one table for the firm.
+  A subject has no code and is addressed by its id (`/subjects/:subjectId`, a uuid guard; `/subjects/duplicates` is
+  registered before it); its changes are logged as `subject` with an empty code, a party's as `party` with its
+  practice's code, so the log's keys name nobody. Every answer of these routes is personal: none is mirrored, none is
+  among the local MCP server's routes. The list is 50 a page by `searchName`, its cursor the last row's id (a name
+  never travels in a URL but in `q`, which the lawyer types); `q` reads names and aliases as `searchNameOf` does,
+  which reads `%` and `_` as spaces on both sides (SQLite takes them as wildcards in a `contains`, and Prisma does not
+  escape them), and the practices' `text` filter reads what it found again (`withText`). A
+  subject is in use while a live party of a live practice names it, in any register (409 `subject_in_use`); a merge
+  moves every party of the merged subject, live or in the trash with its practice (its answer counts the session's
+  register's), fills the other's empty fields, says what it left aside, keeps the names as aliases and trashes the merged one (`mergedIntoId`); a rename makes no alias
+  (the old name is in the change log). `conflictsOf` is the warning «compare anche dall'altra parte»: the same subject,
+  or a live one with the same tax code, on the other side (`ours` against `theirs`) in a live practice of the session's
+  register; it never refuses. `service/parties.ts`: a subject with a role and a side in a practice or in one of its
+  proceedings, per register; one subject, one role, once (409 `party_exists`, checked in the transaction: SQLite takes
+  two empty proceedings as distinct); the side is the role's default unless the lawyer says (`DEFAULT_SIDE`); the
+  parties follow their practice and their proceeding into the trash and back at the same instant
+  (`trashPartiesWith`, `restorePartiesWith`), and a subject trashed meanwhile comes back with them. A practice's
+  answer carries `parties: { client, counterparty }`, the names of its first client and counterparty (`partyNames`),
+  for the app's own lists; its client, counterparty, lawyer and PEC, and a proceeding's judge, are no longer written
+  nor answered, and a body that carries one is 400. The practices' `text` filter reads the parties' names.
+- The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
+  `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
+  is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
+  generated from the firm's templates. Every event has its own task, made in the transaction that makes the event
+  whichever door it comes through (`POST /events` too), and for the events made before by the one-time step
+  `event_tasks_from_events` (`upgrade/eventTasksFromEvents.ts`: read plainly, each task for the account whose register
+  holds the event). The task follows its event in the event's transaction (`linkedTasks.ts`: `syncLinkedDueDates`,
+  `syncEventTask`, `syncEventTasksOf`): its due and planned day and the day its repetition keeps, its title, closed
+  and reopened with it, in the trash and back with it, with its practice and its proceeding too. An event that comes
+  back without its task gets one again (`src/work/ownTasks.ts`, `ensureOwnTasks`: the planner empties its trash after
+  thirty days, an event stays restorable; a postponed hearing hands its task on and has none). The planner's own
+  routes leave to the event what is the event's (409, through `tasks/linkedTaskGuard.ts`'s `state`): no close, reopen,
+  trash or restore, no move, rename or new planned day, and it is nobody's parent; `POST /tasks/:taskId/assignee`
+  refuses it too. **Who answers** is a member: a write takes
+  `responsibleMemberId`, an answer carries `responsible` as a `MemberRef`; for an event impegno it is the event's own
+  responsible, for a plain task `Task.workAssigneeMemberId` (with `assigneeId` when the member has an account). No
+  name is text. **Each write is one `inWork`** for a hearing, a term or a check (`updateEventIn`, `markDoneIn`,
+  `markHeldIn`, `trashEventIn`); a plain task's completion and trash are the planner's own transaction. The starting
+  priorities are one table (`src/work/priorities.ts`). Only a check repeats, and it goes on however it is closed
+  (`repeatCheck`, called by `writeEvent`). An event's answer carries
+  `impegno` (its own task's id, priority, labels, repetition), and `openTasks` lists only what it generated.
+- The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
+  `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The
+  self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`), and
+  the same holds for a member that holds any account of the file (`src/work/self.ts` puts an account's member back if
+  anything else ever trashed it); a member a row names is not trashed, it leaves (409 `member_in_use`); a file the
+  members step has not been through answers 409 `members_pending` there. The claim (`claimMember`) gives a member the
+  account, makes it the owner and active, and moves what named the made-up self member: each practice, event, diary
+  entry and rule with a change-log row in its own register, the log's own authors with a count (`changesTakenOver`),
+  the tasks with the account in `assigneeId`. **Who writes**: `inWork` sets the session's member for the length of its
+  transaction (`src/work/author.ts`, an `AsyncLocalStorage`) and `logChanges` reads it, so every change a request
+  makes is the self member's and the services keep their calls; `inWork`'s callback gets the self member's id as its
+  third argument; `src/work/self.ts` gives an account that opens Work after the step its own self member. A row
+  without a code (a member, a group, the organisation) logs an empty `code`, never an id or a name. **People in the
+  answers**: `service/people.ts` loads the firm's members and groups (`loadPeople`, two small reads) and the
+  serializers answer a member as a `MemberRef` (a practice's `responsible` and `collaborator`, an event's `responsible`
+  and `answeringMember`, a diary entry's `author` beside `authorText`, a rule's `validatedBy` beside
+  `validatedByText`); a write takes the `*MemberId`, checked by `assertAssignable` (the member exists and has not left;
+  one the row already names is kept). The text columns for people are no longer written by any route (a body that
+  carries one is 400); two are still read, for what came as a written name: a diary entry's (`authorText`) and the
+  catalogue's mark on a rule (`validatedByText`). No text the app writes names a member (a validation's diary line is
+  «Regola X validata.», its author the member): a name in a text would outlive a change of the member's name. The
+  `persons` list answers 404. A practice's `visibility` and `groupId` are stored, served and filterable, never
+  enforced; a practice restored after its group went to the trash comes back as `own`. `scope=firm|mine` on the week,
+  the month, the acts, the alarms and the practices is a way of looking, not a permission; an event is a member's when
+  the member answers for it (its own responsible, or else the practice's), the rule of `/views/person/:memberId`. A
+  task's assignee is a member (`Task.workAssigneeMemberId`, local only), the one who answers for the event unless he
+  left, and the planner's own `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`;
+  read back on an event's `openTasks` and with `GET /tasks/assignees`); that column is classed `personal; never` in
+  `schema.prisma` for this reason, though online nothing writes it. `src/work/contract.ts` is
+  the contract's types (B5), types only: its last lines hold the serializers to them at compile time, so a changed
+  answer fails `npm run typecheck:work`. In the tests, `lawyer()` of `tests/work/support.ts` passes the gate of the
+  members step at its first request, as the shell's exchange does in the app; `lawyer(name, { gate: false })` leaves
+  the file before the step.
 - A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the
   columns the schema it was written from knew. Two written on two branches for the same table lose each other's
   columns. `tests/local/workMigration.test.ts` takes a file of the first release (`m1-init.sql`) through every
@@ -214,7 +292,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (24 checks). The CI job «local» runs both after the tests.
+  app's shell would (28 checks). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
