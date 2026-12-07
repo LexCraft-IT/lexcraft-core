@@ -1,5 +1,6 @@
 import type { WorkEvent, WorkPractice, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
+import { chunks } from '../chunks';
 import type { WorkTx } from './common';
 import { openTasksByEvent } from './linkedTasks';
 import { loadPeople, type People } from './people';
@@ -73,5 +74,8 @@ export const ORIGIN_IN_TRASH_COPY = "L'evento di partenza è nel cestino: ripris
 export async function assertOriginsRestorable(tx: WorkTx, events: ReadonlyArray<{ originEventId: string | null }>, restoring: ReadonlySet<string>): Promise<void> {
   const ids = [...new Set(events.map((event) => event.originEventId).filter((id): id is string => id !== null && !restoring.has(id)))];
   if (ids.length === 0) return;
-  if ((await tx.workEvent.count({ where: { id: { in: ids }, deletedAt: { not: null } } })) > 0) throw new AppError(409, ORIGIN_IN_TRASH_COPY);
+  // Counted in pieces: a `count` with a long `in` is one Prisma does not split (`../chunks`).
+  for (const part of chunks(ids)) {
+    if ((await tx.workEvent.count({ where: { id: { in: part }, deletedAt: { not: null } } })) > 0) throw new AppError(409, ORIGIN_IN_TRASH_COPY);
+  }
 }

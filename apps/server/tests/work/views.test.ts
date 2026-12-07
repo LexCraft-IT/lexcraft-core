@@ -266,3 +266,42 @@ describe.skipIf(!onLocalFile)('the scope of the views: the firm\'s, or the sessi
   });
 });
 
+/**
+ * A register passes a thousand live events within a year or two of a firm's work, and the views read all of them. Past
+ * 999 values Prisma does not split an ordered query with a long `in` (`src/work/chunks.ts`): every view, the events'
+ * list, the alerts and the status answered 500.
+ */
+describe.skipIf(!onLocalFile)('a large register: more live events than one statement takes values', () => {
+  it('still answers the views, the events, the alerts and the status, with each event\'s open tasks in their order', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const register = await prisma.workRegister.findFirstOrThrow();
+    const row = await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } });
+    const N = 1100;
+    const { randomUUID } = await import('node:crypto');
+    const events = Array.from({ length: N }, (_, i) => ({ id: randomUUID(), registerId: register.id, proceedingId: row.id, code: `E-${String(i + 1).padStart(4, '0')}`, type: i % 2 ? 'hearing' : 'deadline', title: 'Evento', date: `2027-03-${String((i % 28) + 1).padStart(2, '0')}` }));
+    for (let i = 0; i < events.length; i += 400) await prisma.workEvent.createMany({ data: events.slice(i, i + 400) });
+    // Three open tasks on the last event, out of order: planned late, planned early, not planned.
+    const last = events[N - 1];
+    const task = (title: string, plannedDate: string | null, position: number) => prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title, position, origin: 'lavoro', workEventId: last.id, plannedDate: plannedDate === null ? null : new Date(`${plannedDate}T00:00:00.000Z`) } });
+    await task('Dopo', '2027-03-20', 0);
+    await task('Prima', '2027-03-10', 1);
+    await task('Senza data', null, 2);
+
+    for (const route of [`/views/week?today=${TODAY}`, `/views/month?today=${TODAY}`, `/views/acts?today=${TODAY}`, `/views/alarms?today=2027-04-01`, '/events', '/alerts', '/alerts/missed', '/status', `/views/practice/${practice.code}?today=${TODAY}`]) {
+      const res = await api.get(route);
+      expect({ route, status: res.status }).toEqual({ route, status: 200 });
+    }
+    const all = (await api.get('/events')).body.events as Array<{ code: string; openTasks: Array<{ title: string }> }>;
+    expect(all).toHaveLength(N);
+    expect(all.find((event) => event.code === last.code)?.openTasks.map((entry) => entry.title)).toEqual(['Prima', 'Dopo', 'Senza data']);
+    expect(all.filter((event) => event.openTasks.length > 0)).toHaveLength(1);
+    // The practice goes to the trash and comes back with all of them.
+    const card = (await api.get(`/practices/${practice.code}`)).body;
+    const trashed = await api.del(`/practices/${practice.code}?version=${card.version}`);
+    expect(trashed.status).toBe(200);
+    expect((await api.post(`/practices/${practice.code}/restore`, { version: trashed.body.version })).status).toBe(200);
+    expect(await prisma.workEvent.count({ where: { deletedAt: null } })).toBe(N);
+  }, 120_000);
+});
+

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
+import { chunks } from '../chunks';
 import { nextProceedingCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
@@ -94,7 +95,9 @@ export function trashProceeding(userId: string, code: string, version: number) {
     const row = await liveProceeding(tx, registerId, code);
     assertVersion(row.version, version);
     const events = await tx.workEvent.findMany({ where: { proceedingId: row.id, deletedAt: null }, select: { id: true, code: true } });
-    const outside = await tx.workEvent.count({ where: { originEventId: { in: events.map((event) => event.id) }, deletedAt: null, proceedingId: { not: row.id } } });
+    // Counted in pieces: a `count` with a long `in` is one Prisma does not split (`../chunks`).
+    let outside = 0;
+    for (const part of chunks(events.map((event) => event.id))) outside += await tx.workEvent.count({ where: { originEventId: { in: part }, deletedAt: null, proceedingId: { not: row.id } } });
     if (outside > 0) throw new AppError(409, "Eventi di un altro procedimento si calcolano da questo: cambiarli prima di eliminarlo.");
     const deletedAt = new Date();
     assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);

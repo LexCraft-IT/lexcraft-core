@@ -1,5 +1,6 @@
 import { dateToDay, dayToDate } from '../../lingo/studyDays';
 import { effectiveDay } from '../alarms';
+import { chunks } from '../chunks';
 import type { WorkTx } from './common';
 import { memberRef, type MemberRef, type People } from './people';
 
@@ -46,10 +47,21 @@ export async function moveOpenTasks(tx: WorkTx, fromEventId: string, toEventId: 
 export async function openTasksByEvent(tx: WorkTx, eventIds: readonly string[], people: People): Promise<Map<string, LinkedTask[]>> {
   const out = new Map<string, LinkedTask[]>();
   if (eventIds.length === 0) return out;
-  const rows = await tx.task.findMany({
-    where: { workEventId: { in: [...eventIds] }, completedAt: null, deletedAt: null },
-    select: { id: true, title: true, plannedDate: true, dueDate: true, workEventId: true, workAssigneeMemberId: true },
-    orderBy: [{ plannedDate: { sort: 'asc', nulls: 'last' } }, { position: 'asc' }, { id: 'asc' }],
+  // The views ask this of every live event of the register, well past a thousand: the ids go in pieces and the order
+  // is given here, since an ordered query with a long `in` is one Prisma does not split (`../chunks`).
+  const rows = [];
+  for (const part of chunks(eventIds)) {
+    rows.push(...(await tx.task.findMany({
+      where: { workEventId: { in: part }, completedAt: null, deletedAt: null },
+      select: { id: true, title: true, plannedDate: true, dueDate: true, position: true, workEventId: true, workAssigneeMemberId: true },
+    })));
+  }
+  // By planned date, the unplanned last; then by place; then by id.
+  rows.sort((a, b) => {
+    const [x, y] = [a.plannedDate?.getTime() ?? Infinity, b.plannedDate?.getTime() ?? Infinity];
+    if (x !== y) return x < y ? -1 : 1;
+    if (a.position !== b.position) return a.position - b.position;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });
   for (const row of rows) {
     const list = out.get(row.workEventId as string) ?? [];
