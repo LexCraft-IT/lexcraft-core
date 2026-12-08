@@ -29,9 +29,10 @@
  *   `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>` (none held, the held one is past its time, the online
  *   server answered 401), at most one line per 5 s. The shell renews only when asked (G-678): unless the lawyer signed
  *   out (`access=`), the request waits up to 8 s (`ACCESS_WAIT_MS`) for the shell's next access line, a token or
- *   `access=`, and goes on with it; otherwise the web is answered 503 `online_sign_in`, never 401. The glosse ask with
+ *   `access=`, and goes on with it; with no line in time it answers 503 `network_needed` (the renewal is stuck on the
+ *   network); otherwise the web is answered 503 `online_sign_in`, never 401. The glosse ask with
  *   `reason=quiet` (renew with the refresh token held, never open a sign-in; a shell that does not know it ignores it),
- *   and ask nothing once signed out. `src/local/sources.ts` has the whole answer table;
+ *   and ask nothing once signed out; their ask has its own 5 s window, so it never swallows a search's. `src/local/sources.ts` has the whole answer table;
  * - stdout, when the lawyer presses «Collega» in the page (`POST /api/local/online/sign-in`, src/local/onlineStatus.ts):
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),

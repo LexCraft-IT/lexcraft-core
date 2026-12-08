@@ -176,10 +176,16 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, acce
       const gaveUp = new AbortController();
       const onGone = () => { if (!res.writableFinished) gaveUp.abort(); };
       res.once('close', onGone);
-      held = await access.waitForChange(accessWaitMs, gaveUp.signal);
+      const waited = await access.waitForChange(accessWaitMs, gaveUp.signal);
       res.off('close', onGone);
       // The web gave up while waiting: nothing goes upstream (the timing line said `gone`).
       if (gaveUp.signal.aborted) return;
+      held = waited.access;
+      // No word from the shell in time: its renewal is stuck on the network, the lawyer is still signed in.
+      if (!held.ok && !waited.answered) {
+        outcome = kind.quiet ? '503:online_section(wait)' : '503:network_needed(wait)';
+        return kind.quiet ? onlineSection(res) : networkNeeded(res);
+      }
     }
     if (!held.ok) {
       if (kind.quiet) {

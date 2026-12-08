@@ -157,7 +157,8 @@ describe('the entry point with an online origin', () => {
   it('/version stays local, and a source with no token never reaches the network', async () => {
     const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}` });
     expect((await call(r.port, { path: '/version', headers: { cookie: r.cookie } })).status).toBe(200);
-    expect(JSON.parse((await source(r)).text).code).toBe('online_sign_in');
+    // No token and no shell to renew one (G-678): after its wait the request says the network is needed; nothing left.
+    expect(JSON.parse((await source(r)).text).code).toBe('network_needed');
   }, 120_000);
 });
 

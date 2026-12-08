@@ -374,7 +374,8 @@ describe('with an online origin', () => {
       clock += 1;
       const answer = await call(port, { path: '/fetch_tree' });
       expect(answer.status).toBe(503);
-      expect(JSON.parse(answer.text).code).toBe('online_sign_in');
+      // No word from the shell within the wait: the renewal is stuck on the network, not a sign-in to ask for.
+      expect(JSON.parse(answer.text).code).toBe('network_needed');
       expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=expired\n']);
       expect(seen).toHaveLength(2);
     });
@@ -468,6 +469,15 @@ describe('with an online origin', () => {
       expect(seen).toEqual([]);
       expect(await waitFor(() => timings.length === 1)).toBe(true);
       expect(timings[0]).toMatch(/ gone /);
+    });
+
+    it('a quiet ask of the glosse never keeps a search from asking within the 5 s', async () => {
+      await stopLocal();
+      await startLocal(upstreamOrigin, 400);
+      await call(port, { path: '/api/article-discussions?normaKey=k&articleId=1' });
+      await call(port, { path: '/fetch_tree' });
+      await call(port, { path: '/api/article-discussions?normaKey=k&articleId=1' });
+      expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=quiet\n', 'LEXCRAFT_ACCESS_NEEDED reason=missing\n']);
     });
 
     it('writes at most one NEEDED line per 5 s, whatever the reason', async () => {

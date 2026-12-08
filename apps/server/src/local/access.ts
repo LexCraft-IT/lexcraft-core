@@ -87,6 +87,8 @@ export class AccessHolder {
   private token: string | null = null;
   private expiresAtMs = 0;
   private lastNeededAt = Number.NEGATIVE_INFINITY;
+  /** The glosse's own window: a quiet ask never swallows a search's, which may open the sign-in. */
+  private lastQuietNeededAt = Number.NEGATIVE_INFINITY;
   private lastUserNeededAt = Number.NEGATIVE_INFINITY;
   private scopes: string[] = [];
   private readonly write: (line: string) => void;
@@ -147,20 +149,24 @@ export class AccessHolder {
    * What `current()` says after the shell's next line (a token, or signed out), or after `ms`, or as soon as `signal`
    * aborts (the web gave up): never longer. Several requests may wait at once; one line answers them all.
    */
-  waitForChange(ms: number, signal?: AbortSignal): Promise<Access> {
+  waitForChange(ms: number, signal?: AbortSignal): Promise<{ access: Access; answered: boolean }> {
     return new Promise((resolve) => {
       let timer: NodeJS.Timeout | undefined;
-      const done = () => {
+      const finish = (answered: boolean) => () => {
         clearTimeout(timer);
-        this.waiters.delete(done);
-        signal?.removeEventListener('abort', done);
-        resolve(this.current());
+        this.waiters.delete(onLine);
+        signal?.removeEventListener('abort', onGone);
+        resolve({ access: this.current(), answered });
       };
-      if (signal?.aborted) return done();
-      timer = setTimeout(done, ms);
+      // `answered`: the shell wrote a line meanwhile. Without one, the renewal did not come in time (no network, the
+      // online server slow): the caller says the network is needed, not that the lawyer must sign in.
+      const onLine = finish(true);
+      const onGone = finish(false);
+      if (signal?.aborted) return onGone();
+      timer = setTimeout(onGone, ms);
       timer.unref?.();
-      this.waiters.add(done);
-      signal?.addEventListener('abort', done, { once: true });
+      this.waiters.add(onLine);
+      signal?.addEventListener('abort', onGone, { once: true });
     });
   }
 
@@ -184,11 +190,19 @@ export class AccessHolder {
     return { ok: true, token: this.token };
   }
 
-  /** Tells the shell a token is needed, at most once per window whatever the reason. */
+  /**
+   * Tells the shell a token is needed, at most once per window whatever the reason; the glosse's `quiet` has a window
+   * of its own, so that it never keeps a search from asking (a search may open the sign-in, a quiet ask never does).
+   */
   needed(reason: NeededReason): void {
     const at = this.now();
-    if (at - this.lastNeededAt < NEEDED_WINDOW_MS) return;
-    this.lastNeededAt = at;
+    if (reason === 'quiet') {
+      if (at - this.lastQuietNeededAt < NEEDED_WINDOW_MS || at - this.lastNeededAt < NEEDED_WINDOW_MS) return;
+      this.lastQuietNeededAt = at;
+    } else {
+      if (at - this.lastNeededAt < NEEDED_WINDOW_MS) return;
+      this.lastNeededAt = at;
+    }
     this.write(`LEXCRAFT_ACCESS_NEEDED reason=${reason}\n`);
   }
 
