@@ -51,5 +51,6 @@ which is the first to store amounts.
 
 ## Not in B3
 
-The prefill of a draft from the forensic-parameter calculators (spec §12): a design, waiting for the owner's choice of
-where the call runs. No field, route or table is added for it.
+The prefill of a draft from the forensic parameters (spec §12): a design. The owner decided (G-695): the tables of
+`mcp-legal-it` become data files, which the app reads with a small engine of its own verified against `mcp-legal-it`'s
+published cases; nothing is sent online for a fee. No field, route or table is added for it.
