@@ -250,9 +250,13 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
       expect({ body, status: (await api.patch(`/documents/${document.id}`, body)).status }).toEqual({ body, status: 400 });
     }
     const log = await changesOf('document', practice.code);
-    expect(log).toContainEqual(['name', 'scansione.pdf', 'Verbale di udienza.pdf']);
+    expect(log).toContainEqual(['name', null, '(modificato)']);
+    expect(log).toContainEqual(['folder', null, '(modificato)']);
+    expect(log).toContainEqual(['folder', null, '']);
     expect(log).toContainEqual(['event', event.code, null]);
     expect(log.some(([field]) => /id$/i.test(field))).toBe(false);
+    // The log says that a name or a folder changed, never what it says: a document deleted for good leaves nothing of it.
+    expect(JSON.stringify(log)).not.toMatch(/scansione|Verbale|Atti di causa/);
   });
 
   it('goes to the trash and back; in the trash, or with its practice there, it is neither listed nor read', async () => {

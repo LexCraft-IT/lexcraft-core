@@ -22,8 +22,8 @@ import { livePractice } from './read';
  *   MB are encrypted); when the rows are not written, the file is removed.
  * - **A document is always answered as a download** (`router.ts`): the app's pages and this server share an origin.
  * - **A name and a folder are labels**, cleaned of separators and control characters; nothing on the disk is named
- *   after them. No message here repeats one, and the change log, which keeps them as it keeps every field, names a
- *   document by its practice's code.
+ *   after them. No message here repeats one, and the change log names a document by its practice's code and says
+ *   that its name or folder changed, never what they say (`logDocument`).
  * - A document of a practice in the trash is neither listed nor read, and is there again when the practice comes back.
  * - No query takes a list of ids that grows with the register: the list is paged, 100 at a time.
  */
@@ -185,6 +185,25 @@ async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise
   return row;
 }
 
+/** What the change log writes for a name or a folder that was set or changed: never its text. */
+const LABEL_CHANGED = '(modificato)';
+
+/**
+ * A document's change log row (entity `document`, under its practice's code). A name and a folder are logged as
+ * changed, never with their text: a document deleted for good (G-699) leaves nothing of them in the log, which has no
+ * key to find a document's earlier rows by.
+ */
+async function logDocument(tx: WorkTx, registerId: string, code: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Promise<void> {
+  const was = before === null ? null : { ...before };
+  const now = { ...after };
+  for (const key of ['name', 'folder']) {
+    if (!(key in now)) continue;
+    now[key] = now[key] === '' ? '' : LABEL_CHANGED;
+    if (was) was[key] = null;
+  }
+  await logChanges(tx, registerId, 'document', code, was, now);
+}
+
 const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
 
 // --- The list and the card -------------------------------------------------------------------------------------
@@ -283,7 +302,7 @@ export async function importDocument(userId: string, input: z.infer<typeof impor
         data: { id: versionId, registerId, documentId: row.id, number: 1, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, memberId: selfMemberId, preview: facts.preview, pixels: facts.pixels },
       });
       const { proceedingId: _p, eventId: _e, ...logged } = data;
-      await logChanges(tx, registerId, 'document', practice.code, null, { ...logged, proceeding: place.proceedingCode ?? null, event: place.eventCode ?? null, fileVersion: 1 });
+      await logDocument(tx, registerId, practice.code, null, { ...logged, proceeding: place.proceedingCode ?? null, event: place.eventCode ?? null, fileVersion: 1 });
       return detail(tx, row);
     });
   } catch (error) {
@@ -316,7 +335,7 @@ export function updateDocument(userId: string, id: string, input: z.infer<typeof
       before.proceeding = row.proceedingId === null ? null : (was.proceedings.get(row.proceedingId) ?? null);
       before.event = row.eventId === null ? null : (was.events.get(row.eventId) ?? null);
     }
-    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), before, {
+    await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), before, {
       ...logged,
       ...('proceedingId' in diff ? { proceeding: place.proceedingCode ?? null } : {}),
       ...('eventId' in diff ? { event: place.eventCode ?? null } : {}),
@@ -332,7 +351,7 @@ export function trashDocument(userId: string, id: string, version: number) {
     assertVersion(row.version, version);
     const deletedAt = new Date();
     assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), row, { deletedAt });
+    await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), row, { deletedAt });
     return { id: row.id, version: row.version + 1 };
   });
 }
@@ -343,7 +362,7 @@ export function restoreDocument(userId: string, id: string, version: number): Pr
     if (!row) throw new AppError(404, NOT_FOUND);
     assertVersion(row.version, version);
     assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), row, { deletedAt: null });
+    await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), row, { deletedAt: null });
     return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }
