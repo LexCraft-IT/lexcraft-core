@@ -118,6 +118,21 @@ async function assertRealInside(rootReal: string, folder: string): Promise<void>
 }
 
 /** Makes a folder, after checking where the deepest part of it that already exists really is: no link takes it outside. */
+/**
+ * A path's folder, when it is there, is the root or inside it once every link is resolved: `seen` looks at the last
+ * part only, so a folder of the path that is a link to elsewhere would let a file outside be read (or made read-only).
+ */
+async function assertParentInside(rootReal: string, target: string): Promise<void> {
+  let real: string;
+  try {
+    real = await fs.realpath(path.dirname(target));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return;
+    throw error;
+  }
+  if (!isInside(rootReal, real)) throw fail('EOUTSIDE');
+}
+
 async function mkdirInside(rootReal: string, folder: string): Promise<void> {
   let ancestor = folder;
   for (;;) {
@@ -139,16 +154,39 @@ async function mkdirInside(rootReal: string, folder: string): Promise<void> {
 /** A file's text, or null when it is not there. The caller has seen that it is a regular file. */
 const readFile = (file: string): Promise<string> => fs.readFile(file, 'utf8');
 
-/** Writes `content` to `target` through a temporary file beside it. The caller has seen that `target` is not a link. */
-async function writeAtomic(target: string, content: string, readOnly: boolean): Promise<void> {
+/** What tells a file that changed from the one read: its size and its last change. Null when it is not there. */
+type Stamp = { size: number; mtimeMs: number } | null;
+async function stampOf(file: string): Promise<Stamp> {
+  try {
+    const stat = await fs.lstat(file);
+    return { size: stat.size, mtimeMs: stat.mtimeMs };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Writes `content` to `target` through a temporary file beside it. The caller has seen that `target` is not a link.
+ * With `expected`, the file must still be the one read (same size and last change) right before the rename; otherwise
+ * nothing is written and the answer is false.
+ */
+async function writeAtomic(target: string, content: string, readOnly: boolean, expected: Stamp = null): Promise<boolean> {
   const folder = path.dirname(target);
   const temp = path.join(folder, `.${path.basename(target).slice(0, 40)}.${randomBytes(6).toString('hex')}.tmp`);
   try {
     await fs.writeFile(temp, content, { encoding: 'utf8', mode: readOnly ? 0o444 : 0o600, flag: 'wx' });
+    if (expected !== null) {
+      const now = await stampOf(target);
+      if (now === null || now.size !== expected.size || now.mtimeMs !== expected.mtimeMs) {
+        await fs.rm(temp, { force: true });
+        return false;
+      }
+    }
     // A read-only target cannot be replaced on Windows: make it writable first (a no-op elsewhere, and never a link).
     if ((await seen(target)).kind === 'file') await fs.chmod(target, 0o600).catch(() => undefined);
     await fs.rename(temp, target);
     if (readOnly) await fs.chmod(target, 0o444);
+    return true;
   } catch (error) {
     await fs.rm(temp, { force: true }).catch(() => undefined);
     throw error;
@@ -174,7 +212,7 @@ async function pruneEmpty(dir: string): Promise<void> {
  * new name. A file edited since, or one whose new name is taken, stays where it is (it is then `stale`). Returns the rows as
  * they are after the moves.
  */
-async function moveRecorded(db: WorkDb, registerId: string, root: string, rootReal: string, plan: FolderPlan, rows: Array<FolderRecord & { id: string }>): Promise<void> {
+async function moveRecorded(db: WorkDb, registerId: string, root: string, rootReal: string, plan: FolderPlan, rows: Array<FolderRecord & { id: string }>, removed: Set<string>): Promise<void> {
   const planned = new Map<string, FolderFile[]>();
   for (const file of plan.files) if (file.code) planned.set(`${file.entity}:${file.code}`, [...(planned.get(`${file.entity}:${file.code}`) ?? []), file]);
   const recorded = new Map<string, Array<FolderRecord & { id: string }>>();
@@ -191,13 +229,16 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
     try {
       const from = resolveInside(root, row.path);
       const to = resolveInside(root, file.path);
+      await assertRealInside(rootReal, path.dirname(from));
+      await assertParentInside(rootReal, to);
       const [now, there] = [await seen(from), await seen(to)];
       if (now.kind !== 'file' || there.kind !== 'missing' || fingerprintOf(await readFile(from)) !== row.fingerprint) continue;
       await mkdirInside(rootReal, path.dirname(to));
-      await assertRealInside(rootReal, path.dirname(from));
       await fs.rename(from, to);
       // A row left at the new path by an earlier life of it would make the new one a duplicate.
-      await db.workFolderFile.deleteMany({ where: { registerId, path: file.path, NOT: { id: row.id } } });
+      const twins = await db.workFolderFile.findMany({ where: { registerId, path: file.path, NOT: { id: row.id } }, select: { id: true } });
+      await db.workFolderFile.deleteMany({ where: { id: { in: twins.map((twin) => twin.id) } } });
+      for (const twin of twins) removed.add(twin.id);
       await db.workFolderFile.update({ where: { id: row.id }, data: { path: file.path } });
       row.path = file.path;
       left.add(practiceFolderOf(from.slice(root.length + 1).split(path.sep).join('/')) ?? '');
@@ -222,8 +263,10 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
   const fresh = !(await exists(path.join(root, '_lexcraft')));
   const known = fresh ? [] : rows;
   const plan = layout(pinsFrom(known, names));
-  if (!fresh) await moveRecorded(db, registerId, root, rootReal, plan, known);
-  const records = new Map(rows.map((row) => [row.path, row]));
+  // The rows a move deleted (an earlier life left at the new path) are no record any more.
+  const removed = new Set<string>();
+  if (!fresh) await moveRecorded(db, registerId, root, rootReal, plan, known, removed);
+  const records = new Map(rows.filter((row) => !removed.has(row.id)).map((row) => [row.path, row]));
   const report: WriteReport = { files: plan.files.length, written: 0, unchanged: 0, heldBack: 0, restored: 0, stale: 0, errors: [] };
 
   const record = async (file: FolderFile, fingerprint: string): Promise<void> => {
@@ -255,9 +298,12 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
       const fingerprint = fingerprintOf(file.content);
       const previous = fresh ? undefined : records.get(file.path);
       const readOnly = file.owner === 'source';
-      // Never through a link, never over a folder: only a regular file is read, changed or replaced.
+      // Never through a link, never over a folder: only a regular file is read, changed or replaced, in a folder that is
+      // the root's.
+      await assertParentInside(rootReal, target);
       const found = await seen(target);
       if (found.kind === 'other') throw fail('ELINK');
+      const before = found.kind === 'file' ? await stampOf(target) : null;
       const onDisk = found.kind === 'file' ? await readFile(target) : null;
       // What is there is the app's own last version: not a person's, not a stranger's.
       const ours = onDisk !== null && previous !== undefined && fingerprintOf(onDisk) === previous.fingerprint;
@@ -290,7 +336,11 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
           await keep(PREEXISTING_DIR, file, onDisk);
         }
       }
-      await writeAtomic(target, file.content, readOnly);
+      // An editable file the app is about to replace is still the one it read, or a person saved it meanwhile: left (§5.7).
+      if (!(await writeAtomic(target, file.content, readOnly, file.owner === 'editable' ? before : null))) {
+        report.heldBack += 1;
+        continue;
+      }
       await record(file, fingerprint);
       report.written += 1;
     } catch (error) {

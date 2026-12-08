@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { isFlat, parseDocument, renderDocument } from '../../src/work/folder/frontMatter';
 import { layoutFolder, practiceFolder, type FolderFile } from '../../src/work/folder/layout';
-import { AGENTS_MD } from '../../src/work/folder/guide';
+import { AGENTS_MD, README_MD } from '../../src/work/folder/guide';
 import { KEYS, KINDS, SCHEMA_FILES, schemaFor } from '../../src/work/folder/keys';
 import type { EventData, FolderModel, PracticeData } from '../../src/work/folder/model';
 import { pinsFrom } from '../../src/work/folder/writer';
@@ -81,6 +81,11 @@ describe('the layout (spec §8.1)', () => {
     expect(codes.every((p) => p.startsWith('Pratiche/P-001/'))).toBe(true);
     // No name of a client reaches a path with the codes setting, notes included.
     expect(codes.join('\n')).not.toMatch(/Rossi|Mondo|Appunto/);
+    // A source with no citation, named by the title the lawyer typed, does not reach a path with codes either.
+    const typed = practice({ sources: [{ id: 's-9', kind: 'norm', citation: 'Contratto Rossi', cited: false, text: 'Testo.' }], anchoredNotes: [], highlights: [], notesFree: [] });
+    const paths = layoutFolder(model([typed]), 'codes').files.map((file) => file.path);
+    expect(paths.join('\n')).not.toContain('Rossi');
+    expect(paths).toContain('Pratiche/P-001/Fonti/fonte-s9.md');
   });
 
   it('writes every md as flat YAML front matter that the yaml parser reads back to what was written', () => {
@@ -182,7 +187,11 @@ describe('AGENTS.md (spec §8.6, §8.5)', () => {
   });
 
   it('says what may be edited and what never, and to validate against the schemas', () => {
-    expect(AGENTS_MD).toMatch(/Cosa si può modificare[\s\S]*calcolato_[\s\S]*nuovo-[\s\S]*in fondo/);
+    expect(AGENTS_MD).toMatch(/Cosa si potrà modificare[\s\S]*calcolato_[\s\S]*nuovo-[\s\S]*in fondo/);
+    // Until the read-back, both guides say the folder is a view: an edit reaches nothing (the review of #795).
+    expect(AGENTS_MD).toContain('vista in sola lettura');
+    expect(README_MD).toContain('vista in sola lettura');
+    expect(`${AGENTS_MD}${README_MD}`).not.toMatch(/rilegge le modifiche e le applica|le rilegge, le controlla/);
     expect(AGENTS_MD).toMatch(/Cosa non si tocca mai[\s\S]*Fonti\/[\s\S]*passaggio[\s\S]*_lexcraft\//);
     expect(AGENTS_MD).toMatch(/_lexcraft\/schema\//);
     const files = byPath(layoutFolder(model()).files);

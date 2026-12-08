@@ -70,6 +70,12 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
   let timer: NodeJS.Timeout | null = null;
   const status = { lastWrittenAt: null as string | null, lastRunAt: null as string | null, lastReport: null as Omit<WriteReport, 'errors'> | null, errors: [] as Array<{ path: string; code: string }>, failure: null as string | null };
 
+  /**
+   * What went wrong in the last pass (the failure, the error codes and how many): a trouble that stays the same is told
+   * once, in the log and as an event, not once a minute for as long as it lasts.
+   */
+  let lastTrouble = '||0';
+
   async function once(recreateMissing: boolean): Promise<void> {
     const started = Date.now();
     let registerId: string | null = null;
@@ -78,9 +84,9 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
     let errorCodes: string[] = [];
     let errorCount = 0;
     try {
+      registerId = await inWork(userId, async (_tx, id) => id);
       const model = await loadFolderModel(userId);
       practices = model.practices.length;
-      registerId = await inWork(userId, async (_tx, id) => id);
       const { errors, ...written } = await writeFolder((pins) => layoutFolder(model, names, pins), { db: workDb, registerId, root, names, now, recreateMissing });
       counts = written;
       status.lastReport = written;
@@ -89,16 +95,20 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
       errorCount = errors.length;
       errorCodes = [...new Set(errors.map((e) => e.code))];
       if (written.written > 0) status.lastWrittenAt = now().toISOString();
-      if (errors.length > 0) report(`folder: ${errors.length} file(s) not written (${errorCodes.join(', ')})`);
     } catch (error) {
       status.failure = error instanceof Error ? error.name : typeof error;
-      report(`folder write failed: ${status.failure}`);
     } finally {
       status.lastRunAt = now().toISOString();
     }
+    const trouble = `${status.failure ?? ''}|${[...errorCodes].sort().join(',')}|${errorCount}`;
+    const newTrouble = trouble !== lastTrouble;
+    lastTrouble = trouble;
+    if (newTrouble && status.failure !== null) report(`folder write failed: ${status.failure}`);
+    if (newTrouble && errorCount > 0) report(`folder: ${errorCount} file(s) not written (${errorCodes.join(', ')})`);
     // What the pass did, as counts and codes (src/work/activity.ts): never a path or a name. A periodic pass that found
-    // nothing to write or put back is not an event (a file held back stays held back, pass after pass).
-    const quiet = !recreateMissing && status.failure === null && errorCount === 0 && counts !== null && counts.written === 0 && counts.restored === 0;
+    // nothing to write or put back, and no trouble other than the last one's, is not an event (a file held back stays held
+    // back, and a folder that cannot be written stays so, pass after pass).
+    const quiet = !recreateMissing && !newTrouble && (counts === null || (counts.written === 0 && counts.restored === 0));
     if (registerId !== null && !quiet) {
       await recordActivity(workDb, registerId, 'folder_written', {
         trigger: recreateMissing ? 'rewrite' : 'run',

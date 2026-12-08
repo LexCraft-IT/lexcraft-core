@@ -101,7 +101,14 @@ export type PartyData = { role: string; label: string | null; name: string };
 export type NoteData = { id: string; title: string; text: string; aboutSourceId: string | null };
 
 /** A norm or a decision of the dossier. `text` is the stored text, byte for byte, or null when none is stored. */
-export type SourceData = { id: string; kind: 'norm' | 'decision'; citation: string; text: string | null };
+export type SourceData = {
+  id: string;
+  kind: 'norm' | 'decision';
+  citation: string;
+  text: string | null;
+  /** False when `citation` is the entry's title, as the lawyer typed it, for want of a citation: then it never names a file with the codes setting. */
+  cited?: boolean;
+};
 
 /** A note anchored on a passage: the passage and the note, the anchor itself stays in the database. */
 export type AnchoredNoteData = { id: string; sourceId: string | null; passage: string; text: string };

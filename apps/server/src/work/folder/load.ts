@@ -170,7 +170,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
     const entries = items.filter((item) => item.dossierId === row.dossierId);
     const sources: SourceData[] = entries
       .filter((item) => item.itemType === 'norm' || item.itemType === 'sentenza')
-      .map((item) => ({ id: item.id, kind: item.itemType === 'norm' ? 'norm' : 'decision', citation: citeStoredItem(item.itemType, item.content) ?? item.title, text: storedText(item.itemType, item.content) }));
+      .map((item) => ({ id: item.id, kind: item.itemType === 'norm' ? 'norm' : 'decision', citation: citeStoredItem(item.itemType, item.content) ?? item.title, cited: citeStoredItem(item.itemType, item.content) !== null, text: storedText(item.itemType, item.content) }));
     const sourceByKey = new Map<string, string>();
     for (const item of entries) {
       const key = keyOfItem.get(item.id);

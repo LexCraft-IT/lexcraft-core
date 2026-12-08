@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { folderRootProblem } from '../../src/local/main';
 
@@ -21,6 +23,21 @@ describe('the practice folder the shell gives', () => {
     expect(folderRootProblem(path.join(DATA, 'pratiche'), DATA)).toMatch(/data folder/);
     expect(folderRootProblem(path.dirname(DATA), DATA)).toMatch(/data folder/);
     expect(folderRootProblem(path.join(DATA, '..', 'data', '.'), DATA)).toMatch(/data folder/);
+  });
+
+  it('sees through links and, where the filesystem ignores case, through other letters', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'lexcraft-root-'));
+    try {
+      const data = path.join(base, 'Dati');
+      fs.mkdirSync(data);
+      const link = path.join(base, 'ponte');
+      fs.symlinkSync(data, link, process.platform === 'win32' ? 'junction' : 'dir');
+      expect(folderRootProblem(path.join(link, 'pratiche'), data)).toMatch(/data folder/);
+      if (process.platform === 'win32' || process.platform === 'darwin') expect(folderRootProblem(path.join(base, 'DATI', 'pratiche'), data)).toMatch(/data folder/);
+      expect(folderRootProblem(path.join(base, 'Pratiche'), data)).toBeNull();
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
   });
 
   it('names no path in what it says', () => {

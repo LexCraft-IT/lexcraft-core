@@ -212,7 +212,13 @@ function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, files: Fol
 
   // Sources first: the anchored notes and the highlights link to their files.
   const withText = p.sources.filter((source) => source.text !== null);
-  const stems = uniqueNames(withText.map((source) => ({ key: source.id, base: safeName(source.citation, 'fonte') })), pinned('source', withText.map((source) => source.id)));
+  // A citation names a norm, not a client; a title the lawyer typed, standing in for one, is kept out of a path with the
+  // codes setting, a name kept from before included.
+  const uncited = (source: (typeof withText)[number]) => names === 'codes' && source.cited === false;
+  const stems = uniqueNames(
+    withText.map((source) => ({ key: source.id, base: uncited(source) ? `fonte-${shortId(source.id)}` : safeName(source.citation, 'fonte') })),
+    pinned('source', withText.filter((source) => !uncited(source)).map((source) => source.id)),
+  );
   const stemOf = (sourceId: string | null): string | null => (sourceId === null ? null : (stems.get(sourceId) ?? null));
   const citationOf = new Map(p.sources.map((source) => [source.id, source.citation]));
   const sourceRef = (sourceId: string | null): string | null => {

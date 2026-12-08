@@ -71,8 +71,26 @@ const PORT_TRIES = 5;
  */
 export function folderRootProblem(folderDir: string, dataDir: string): string | null {
   if (!path.isAbsolute(folderDir)) return 'LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off';
-  const root = path.resolve(folderDir);
-  const data = path.resolve(dataDir);
+  // Through links, and in one case where the filesystem ignores it (Windows, macOS's default volumes): a folder given in
+  // other letters, or through a link, is the same folder.
+  const real = (folder: string): string => {
+    const resolved = path.resolve(folder);
+    let probe = resolved;
+    const rest: string[] = [];
+    for (;;) {
+      try {
+        const found = path.join(fs.realpathSync.native(probe), ...rest.reverse());
+        return process.platform === 'win32' || process.platform === 'darwin' ? found.toLowerCase() : found;
+      } catch {
+        const up = path.dirname(probe);
+        if (up === probe) return resolved;
+        rest.push(path.basename(probe));
+        probe = up;
+      }
+    }
+  };
+  const root = real(folderDir);
+  const data = real(dataDir);
   const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
   if (root === path.parse(root).root) return 'LEXCRAFT_FOLDER_DIR is the filesystem root: the practice folder is off';
   if (within(root, data) || within(data, root)) return 'LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off';

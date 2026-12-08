@@ -269,12 +269,11 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     for (const file of tree(root)) expect(file.split('/').every((segment) => segment !== '..')).toBe(true);
     expect(tree(root).some((file) => file.startsWith('Pratiche/P-001 '))).toBe(true);
 
-    if (process.platform === 'win32') return;
-    // A link inside the folder to a folder outside: nothing is written through it.
+    // A link inside the folder to a folder outside (a junction on Windows, which needs no rights): nothing is written through it.
     const outside = temp();
     const note = path.join(root, 'Pratiche', fs.readdirSync(path.join(root, 'Pratiche'))[0], 'Note');
     fs.rmSync(note, { recursive: true, force: true });
-    fs.symlinkSync(outside, note, 'dir');
+    fs.symlinkSync(outside, note, process.platform === 'win32' ? 'junction' : 'dir');
     await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Nuova', content: 'dentro il link' } });
     const state = await running.rewrite();
     expect(fs.readdirSync(outside)).toEqual([]);
@@ -317,11 +316,19 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     const { job: running, reports } = start(api, root);
     await running.idle();
     expect(running.state()).toMatchObject({ enabled: true, failure: expect.any(String) });
+    const told = reports.length;
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const recorded = await prisma.workActivity.count({ where: { registerId: register.id } });
 
     const answer = await api.patch(`/events/${event.code}`, { version: event.version, title: `${CANARIES[2]} bis` });
     expect(answer.status).toBe(200);
     await running.idle();
-    expect(reports.length).toBeGreaterThan(0);
+    expect(told).toBeGreaterThan(0);
+    // The same trouble, pass after pass, is told once: not a line and an event a minute.
+    running.schedule();
+    await running.idle();
+    expect(reports.length).toBe(told);
+    expect(await prisma.workActivity.count({ where: { registerId: register.id } })).toBe(recorded);
     for (const line of reports) {
       for (const canary of CANARIES) expect(line).not.toContain(canary);
       expect(line).not.toContain(parent);
@@ -333,7 +340,6 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     await second.job.idle();
     for (const line of second.reports) for (const canary of CANARIES) expect(line).not.toContain(canary);
     // The events say what failed by its code, and name nothing: no client's datum, no path.
-    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
     const events = await prisma.workActivity.findMany({ where: { registerId: register.id } });
     expect(events.some((row) => (row.data as { failed?: boolean; errors?: number }).failed || ((row.data as { errors?: number }).errors ?? 0) > 0)).toBe(true);
     for (const row of events) {
@@ -416,12 +422,11 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
   });
 
   it('never makes a folder through a link in the path that leads outside', async () => {
-    if (process.platform === 'win32') return;
     const api = await lawyer();
     await made(api, { name: 'Ponte' });
     const root = temp();
     const outside = temp();
-    fs.symlinkSync(outside, path.join(root, 'Pratiche'), 'dir');
+    fs.symlinkSync(outside, path.join(root, 'Pratiche'), process.platform === 'win32' ? 'junction' : 'dir');
     const { job: running } = start(api, root);
     await running.idle();
     expect(fs.readdirSync(outside)).toEqual([]);
