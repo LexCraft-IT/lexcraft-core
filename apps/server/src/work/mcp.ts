@@ -30,6 +30,9 @@ export function mcpStore(): McpStore {
     async touch(id, at) {
       await workDb.workMcpConnection.updateMany({ where: { id, ...live }, data: { lastUsedAt: at } });
     },
+    async liveTokenHashes() {
+      return (await workDb.workMcpConnection.findMany({ where: live, select: { tokenHash: true } })).map((row) => row.tokenHash);
+    },
     async listLive() {
       return (await workDb.workMcpConnection.findMany({ where: live, orderBy: { createdAt: 'asc' } })).map(row);
     },

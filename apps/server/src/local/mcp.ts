@@ -120,12 +120,19 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
 ];
 
 /**
- * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`, and the rules', the
- * holidays' and the lists' writes, which move every term they compute.
+ * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`; the rules', the
+ * holidays' and the lists' writes, which move every term they compute; and the writes that trash rows or change who
+ * sees what without a `DELETE` (the attack review of 8 December): a subjects' merge (the clashing parties go to the
+ * trash), the whole set of groups or of task templates (those left out go to the trash), a member's change (role,
+ * state).
  */
+const CONFIRMED_WRITES = new Set([
+  'PUT /holidays', 'PUT /lists/:list',
+  'POST /subjects/:id/merge', 'PUT /groups', 'PUT /task-templates', 'PATCH /members/:id',
+]);
 export function isConfirmed(method: string, route: string): boolean {
   if (method === 'DELETE') return true;
-  if (method === 'PUT' && (route === '/holidays' || route === '/lists/:list')) return true;
+  if (CONFIRMED_WRITES.has(`${method} ${route}`)) return true;
   return route === '/rules' || route.startsWith('/rules/:code') ? method !== 'GET' : false;
 }
 
@@ -197,6 +204,8 @@ export interface McpStore {
   findLive(tokenHash: string): Promise<{ id: string; client: McpClient; access: McpAccess } | null>;
   touch(id: string, at: Date): Promise<void>;
   listLive(): Promise<McpConnectionRow[]>;
+  /** The token hashes of the live connections, for the server's proof (`HELLO_PATH`). */
+  liveTokenHashes(): Promise<string[]>;
   /** Revokes a live connection: its client, or null when there was none. */
   revoke(id: string, at: Date): Promise<McpClient | null>;
   countLive(): Promise<number>;
@@ -208,6 +217,19 @@ export interface McpStore {
 }
 
 export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
+
+/**
+ * The server's proof that it is this app, before the MCP process sends its token (the attack review of 8 December:
+ * on Windows another user of the computer could create the named pipe while the app is closed, and receive the token
+ * and what the AI writes). The MCP process names its connection by a hint that tells nothing of the token
+ * (`SHA-256("lexcraft-mcp-hint:" + SHA-256(token))`) and sends a nonce; only a server that holds the token's hash can
+ * answer `HMAC-SHA256(SHA-256(token), "lexcraft-mcp-server:" + nonce)`.
+ */
+export const tokenHint = (tokenHash: string): string => crypto.createHash('sha256').update(`lexcraft-mcp-hint:${tokenHash}`).digest('hex');
+export const serverProof = (tokenHash: string, nonce: string): string =>
+  crypto.createHmac('sha256', tokenHash).update(`lexcraft-mcp-server:${nonce}`).digest('hex');
+const NONCE = /^[A-Za-z0-9_-]{43}$/;
+const HINT = /^[0-9a-f]{64}$/;
 
 // --- The lines with the shell ----------------------------------------------------------------------------------------
 
@@ -311,9 +333,18 @@ export class McpChannel {
     } catch {
       return refused();
     }
-    const address = await this.options.address();
+    // The shell hears GRANTED or REFUSED, never nothing: a grant whose address cannot be said is taken back, so no
+    // connection stays live that no application holds (the attack review of 8 December).
+    let address: string;
+    try {
+      address = await this.options.address();
+    } catch {
+      await this.options.store.revoke(row.id, new Date(this.now())).catch(() => null);
+      return refused();
+    }
     this.options.write(`LEXCRAFT_MCP_GRANTED request=${line.request} connection=${row.id} address=${b64(address)}\n`);
-    this.options.onLiveCount?.(await this.options.store.countLive());
+    const live = await this.options.store.countLive().catch(() => 1);
+    this.options.onLiveCount?.(live);
     return true;
   }
 
@@ -392,6 +423,7 @@ const ERROR_NAME = /^[a-z][a-z_]{0,39}$/;
 const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
 export const EVENTS_PATH = '/__lexcraft/mcp/events';
 export const CONNECTION_PATH = '/__lexcraft/mcp/connection';
+export const HELLO_PATH = '/__lexcraft/mcp/hello';
 export const CONFIRMATION_HEADER = 'x-lexcraft-confirmation';
 const TICKET = /^[A-Za-z0-9_-]{32}$/;
 
@@ -430,6 +462,18 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     const browser = BROWSER_HEADERS.some((name) => req.headers[name] !== undefined) || Object.keys(req.headers).some((name) => name.startsWith('sec-fetch-'));
     if (browser) return refuse(res, 403, { detail: 'Richiesta non ammessa.' });
     next();
+  });
+
+  // The server's proof, asked before any token is sent (`serverProof`): no token here, and nothing said of a hint that
+  // names no live connection.
+  listener.get(HELLO_PATH, (req, res, next) => {
+    const { hint, nonce } = req.query;
+    if (typeof hint !== 'string' || typeof nonce !== 'string' || !HINT.test(hint) || !NONCE.test(nonce)) return refuse(res, 400, { detail: 'Richiesta non valida.' });
+    store.liveTokenHashes().then((hashes) => {
+      const hash = hashes.find((candidate) => tokenHint(candidate) === hint);
+      if (!hash) return refuse(res, 401, { detail: 'Collegamento non valido: ricollega l’app AI da LexCraft.' });
+      res.set('Cache-Control', 'no-store').json({ proof: serverProof(hash, nonce) });
+    }).catch(next);
   });
 
   // The connection's token, against the hashes of the live connections.

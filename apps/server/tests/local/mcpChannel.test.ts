@@ -7,6 +7,9 @@ import {
   DELETES_PER_DAY,
   CONFIRMATION_HEADER,
   CONNECTION_PATH,
+  HELLO_PATH,
+  serverProof,
+  tokenHint,
   EVENTS_PATH,
   isConfirmed,
   MCP_REQUEST,
@@ -54,6 +57,9 @@ function memoryStore() {
     },
     async listLive() {
       return connections.filter((c) => !c.revokedAt);
+    },
+    async liveTokenHashes() {
+      return connections.filter((c) => !c.revokedAt).map((c) => c.hash);
     },
     async revoke(id, at) {
       const c = connections.find((x) => x.id === id && !x.revokedAt);
@@ -225,6 +231,16 @@ describe('the connections, between the page and the shell', () => {
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${request}\n`);
   });
 
+  it('a grant whose address cannot be said is taken back, and refused', async () => {
+    const { store } = memoryStore();
+    const lines: string[] = [];
+    const channel = new McpChannel({ store, write: (l) => lines.push(l), address: async () => { throw new Error('no pipe'); } });
+    const request = channel.ask('other') as string;
+    expect(await channel.apply({ kind: 'grant', access: 'full', request, client: 'other', hash: 'f'.repeat(64) })).toBe(false);
+    expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${request}\n`);
+    expect(await store.countLive()).toBe(0);
+  });
+
   it('a denial frees the request and connects nothing', async () => {
     const { store } = memoryStore();
     const channel = new McpChannel({ store, write: () => undefined, address: async () => 'x' });
@@ -290,11 +306,13 @@ describe('the allow-list', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     const served: Array<[string, string, boolean]> = [
       ['POST', '/api/work/members', false],
-      ['PATCH', `/api/work/members/${id}`, false],
+      ['PATCH', `/api/work/members/${id}`, true],
       ['DELETE', `/api/work/members/${id}`, true],
       ['PATCH', '/api/work/org', false],
-      ['PUT', '/api/work/groups', false],
-      ['PUT', '/api/work/task-templates', false],
+      ['PUT', '/api/work/groups', true],
+      ['PUT', '/api/work/task-templates', true],
+      ['POST', `/api/work/subjects/${id}/merge`, true],
+      ['PATCH', '/api/work/org', false],
       ['PUT', '/api/work/holidays', true],
       ['PUT', '/api/work/lists/courts', true],
       ['POST', '/api/work/rules', true],
@@ -462,6 +480,21 @@ describe('the listener', () => {
     const answer = await request(listener).get('/api/work/status').set(auth);
     expect(answer.status).toBe(500);
     expect(answer.text).not.toContain('Rossi');
+  });
+
+  it('proves itself before any token is sent, to the connection that names itself only', async () => {
+    const { listener } = await setUp();
+    const nonce = 'N'.repeat(43);
+    const hint = tokenHint(hashToken(TOKEN));
+    const answer = await request(listener).get(HELLO_PATH).query({ hint, nonce });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual({ proof: serverProof(hashToken(TOKEN), nonce) });
+    // The proof is the token's hash's: another's hint, or a forged one, gets none; nor a malformed request.
+    expect((await request(listener).get(HELLO_PATH).query({ hint: tokenHint(hashToken(OTHER)), nonce })).status).toBe(401);
+    expect((await request(listener).get(HELLO_PATH).query({ hint: hashToken(TOKEN), nonce })).status).toBe(401);
+    expect((await request(listener).get(HELLO_PATH).query({ hint, nonce: 'short' })).status).toBe(400);
+    // Nothing of the token in the hint.
+    expect(hint).not.toContain(hashToken(TOKEN).slice(0, 16));
   });
 
   it('lets a read-only connection read, and nothing else', async () => {
