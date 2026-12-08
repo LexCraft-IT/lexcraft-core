@@ -27,8 +27,11 @@
  * - stdout, when a source route that a lawyer's action calls needs a token it does not have (not the web's
  *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking):
  *   `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>` (none held, the held one is past its time, the online
- *   server answered 401), at most one line per 5 s. The web is then answered 503 `online_sign_in`, never 401.
- *   `src/local/sources.ts` has the whole answer table;
+ *   server answered 401), at most one line per 5 s. The shell renews only when asked (G-678): unless the lawyer signed
+ *   out (`access=`), the request waits up to 8 s (`ACCESS_WAIT_MS`) for the shell's next access line, a token or
+ *   `access=`, and goes on with it; otherwise the web is answered 503 `online_sign_in`, never 401. The glosse ask with
+ *   `reason=quiet` (renew with the refresh token held, never open a sign-in; a shell that does not know it ignores it),
+ *   and ask nothing once signed out. `src/local/sources.ts` has the whole answer table;
  * - stdout, when the lawyer presses «Collega» in the page (`POST /api/local/online/sign-in`, src/local/onlineStatus.ts):
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),

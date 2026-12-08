@@ -328,7 +328,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
   `online_sign_in` (the web's background calls, `/health` and `/fetch_alias_catalog`, never ask the shell
   for a token without one) and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
-  stdout (at most one per 5 s); a network failure is 503 `network_needed`. Nothing logs a
+  stdout (at most one per 5 s); unless the lawyer signed out, the request first waits up to 8 s for the shell's next
+  access line, since the shell renews only when asked (G-678), and the glosse ask with `reason=quiet`; a network failure is 503 `network_needed`. Nothing logs a
   query, a body or the token. The whole contract is the header of `src/local/main.ts`. Any
   change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
   `tests/local/entryOnline.test.ts` and `tests/local/sourcesForward.test.ts`.

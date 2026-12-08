@@ -16,6 +16,8 @@ interface Seen { method: string; url: string; headers: http.IncomingHttpHeaders;
 }
 
 const TOKEN = 'tok_ABC-123_xyz';
+/** How long a request without a token waits for the shell here (`ACCESS_WAIT_MS` in the app). */
+const WAIT_MS = 300;
 let upstream: http.Server;
 let upstreamOrigin: string;
 let seen: Seen[] = [];
@@ -117,7 +119,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); }, warm: false } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, accessWaitMs: WAIT_MS, log: (line) => { timings.push(line); }, warm: false } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -409,6 +411,65 @@ describe('with an online origin', () => {
       expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=refused\n']);
     });
 
+    it('before the first token, a search asks and waits: a token written meanwhile is used (renewal on use, G-678)', async () => {
+      await stopLocal();
+      await startLocal(upstreamOrigin, 400);
+      const pending = call(port, { path: '/fetch_tree' });
+      expect(await waitFor(() => lines.length === 1)).toBe(true);
+      expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=missing\n']);
+      access.set('tok_renewed', clock / 1000 + 600);
+      const answer = await pending;
+      expect(answer.status).toBe(200);
+      expect(seen[0].headers.authorization).toBe('Bearer tok_renewed');
+    });
+
+    it('a search with an expired token waits for the renewal it asked for', async () => {
+      access.set(TOKEN, clock / 1000 + 10);
+      const pending = call(port, { path: '/fetch_tree' });
+      expect(await waitFor(() => lines.length === 1)).toBe(true);
+      expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=expired\n']);
+      access.set('tok_renewed', clock / 1000 + 600);
+      expect((await pending).status).toBe(200);
+      expect(seen[0].headers.authorization).toBe('Bearer tok_renewed');
+    });
+
+    it('waits no longer than the shell answers: signed out meanwhile is the sign-in 503 at once', async () => {
+      await stopLocal();
+      await startLocal(upstreamOrigin, 400);
+      const started = Date.now();
+      const pending = call(port, { path: '/fetch_tree' });
+      expect(await waitFor(() => lines.length === 1)).toBe(true);
+      access.clear();
+      const answer = await pending;
+      expect(JSON.parse(answer.text).code).toBe('online_sign_in');
+      expect(Date.now() - started).toBeLessThan(WAIT_MS);
+      expect(seen).toEqual([]);
+    });
+
+    it('after the lawyer signed out a search asks for the sign-in and answers at once, without waiting', async () => {
+      access.clear();
+      const started = Date.now();
+      const answer = await call(port, { path: '/fetch_tree' });
+      expect(JSON.parse(answer.text).code).toBe('online_sign_in');
+      expect(Date.now() - started).toBeLessThan(WAIT_MS);
+      expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=missing\n']);
+    });
+
+    it('a web that gives up while waiting sends nothing upstream, even when the token comes', async () => {
+      await stopLocal();
+      await startLocal(upstreamOrigin, 400);
+      const request = http.get({ host: '127.0.0.1', port, path: '/fetch_tree' });
+      request.on('error', () => undefined);
+      expect(await waitFor(() => lines.length === 1)).toBe(true);
+      request.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      access.set(TOKEN, clock / 1000 + 600);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      expect(seen).toEqual([]);
+      expect(await waitFor(() => timings.length === 1)).toBe(true);
+      expect(timings[0]).toMatch(/ gone /);
+    });
+
     it('writes at most one NEEDED line per 5 s, whatever the reason', async () => {
       access.clear();
       await call(port, { path: '/fetch_tree' });
@@ -476,7 +537,17 @@ describe('the glosse, read-only, through the same channel (G-659, glosse (b))', 
     expect(seen).toEqual([]);
   });
 
-  it('answers quietly without a token, and never asks the shell for a sign-in', async () => {
+  it('before the first token asks quietly (never a sign-in) and uses the token the shell renews meanwhile', async () => {
+    await stopLocal();
+    await startLocal(upstreamOrigin, 400);
+    const pending = call(port, { path: '/api/article-discussions?normaKey=k&articleId=1' });
+    expect(await waitFor(() => lines.length === 1)).toBe(true);
+    expect(lines).toEqual(['LEXCRAFT_ACCESS_NEEDED reason=quiet\n']);
+    access.set(TOKEN, clock / 1000 + 600);
+    expect((await pending).status).toBe(200);
+  });
+
+  it('answers quietly once signed out, and never asks the shell for anything', async () => {
     access.clear();
     const answer = await call(port, { path: '/api/article-discussions/passages?normaKey=k&articleId=1' });
     expect(answer.status).toBe(503);
