@@ -513,7 +513,7 @@ export async function documentPreview(userId: string, id: string, number?: numbe
     const version = number === undefined
       ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
       : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number } });
-    if (!version) throw new AppError(404, 'Versione non trovata.');
+    if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
     if (version.preview !== 'docx') throw new AppError(409, "Per questo file l'anteprima non viene dal server.", 'document_no_preview');
     return { versionId: version.id, wrappedKey: version.wrappedKey };
   });

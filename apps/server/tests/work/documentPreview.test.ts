@@ -170,7 +170,7 @@ describe.skipIf(!onLocalFile)('the preview route', () => {
     expect(broken.preview).toBe('docx');
     const failed = await api.get(`/documents/${broken.id}/preview`);
     expect({ status: failed.status, error: failed.body.error }).toEqual({ status: 422, error: 'document_preview_failed' });
-    expect((await api.get(`/documents/${docx.id}/preview?number=9`)).status).toBe(404);
+    expect((await api.get(`/documents/${docx.id}/preview?number=9`)).status).toBe(400);
     const other = await lawyer('un-altro');
     expect((await other.get(`/documents/${docx.id}/preview`)).status).toBe(404);
   });
