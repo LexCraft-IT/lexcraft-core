@@ -36,7 +36,7 @@ function stringify(values: Record<string, FrontValue>): string {
 export function renderDocument(front: FrontMatter, body = ''): string {
   const entries = Object.entries(front).filter(([, value]) => value !== undefined);
   const yaml = entries.length === 0 ? '' : stringify(Object.fromEntries(entries));
-  const text = body.replace(/\r\n?/g, '\n').replace(/^\n+/, '').replace(/\s+$/, '');
+  const text = body.replace(/\r\n?/g, '\n').replace(/^\n+/, '').trimEnd();
   return `${FENCE}\n${yaml}${FENCE}\n${text === '' ? '' : `\n${text}\n`}`;
 }
 

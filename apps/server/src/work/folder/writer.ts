@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { WorkDb } from '../db';
 import { noteCodeName, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
 import { resolveInside } from './names';
+import { MAX_FILE_BYTES, readRegular } from './safeRead';
 
 /**
  * Writes a plan to disk (spec §8.1, §8.2 «Writing back», §8.5): the files whose content changed, nothing else.
@@ -152,7 +153,7 @@ async function mkdirInside(rootReal: string, folder: string): Promise<void> {
 }
 
 /** A file's text, or null when it is not there. The caller has seen that it is a regular file. */
-const readFile = (file: string): Promise<string> => fs.readFile(file, 'utf8');
+const readFile = (file: string, maxBytes?: number): Promise<string> => readRegular(file, { maxBytes });
 
 /** What tells a file that changed from the one read: its size and its last change. Null when it is not there. */
 type Stamp = { size: number; mtimeMs: number } | null;
@@ -232,7 +233,7 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
       await assertRealInside(rootReal, path.dirname(from));
       await assertParentInside(rootReal, to);
       const [now, there] = [await seen(from), await seen(to)];
-      if (now.kind !== 'file' || there.kind !== 'missing' || fingerprintOf(await readFile(from)) !== row.fingerprint) continue;
+      if (now.kind !== 'file' || there.kind !== 'missing' || fingerprintOf(await readFile(from, 16 * MAX_FILE_BYTES)) !== row.fingerprint) continue;
       await mkdirInside(rootReal, path.dirname(to));
       await fs.rename(from, to);
       // A row left at the new path by an earlier life of it would make the new one a duplicate.
@@ -304,7 +305,8 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
       const found = await seen(target);
       if (found.kind === 'other') throw fail('ELINK');
       const before = found.kind === 'file' ? await stampOf(target) : null;
-      const onDisk = found.kind === 'file' ? await readFile(target) : null;
+      // A file far larger than what the app writes there is not the app's: left as it is, and said by its code.
+      const onDisk = found.kind === 'file' ? await readFile(target, Math.max(MAX_FILE_BYTES, Buffer.byteLength(file.content, 'utf8') * 2)) : null;
       // What is there is the app's own last version: not a person's, not a stranger's.
       const ours = onDisk !== null && previous !== undefined && fingerprintOf(onDisk) === previous.fingerprint;
 

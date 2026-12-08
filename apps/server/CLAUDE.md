@@ -327,7 +327,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   and the edited file is no longer updated. A trouble that stays the same (a failure, the same error codes) is told once
   in the log and as an event, not once a pass. Before a file is read or replaced its folder is checked to be the root's
   once links are resolved (`assertParentInside`), and an editable file is replaced only if its size and last change are
-  still those read (spec §5.7). `folderRootProblem` compares real paths, case-folded on Windows and macOS. With
+  still those read (spec §5.7). `folderRootProblem` compares real paths, case-folded on Windows and macOS. Every file of the folder is read through `safeRead.ts`'s
+  `readRegular`: no link, no hard link, no FIFO or device, at most a bound read from the open handle (`ETOOBIG`). With
   `codes`, a source that has no citation (its name would be the title the lawyer typed) is `fonte-<id>`.
   The job starts after the one-time steps' gate, as the alert job does. Each pass that writes, puts back or fails is a
   typed event `folder_written` of `src/work/activity.ts` (below). The pure tests are
