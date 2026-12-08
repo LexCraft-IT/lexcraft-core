@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { startFolderJob as StartFolderJob, FolderJob } from '../../src/work/folder/job';
-import { computedEvent, handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
+import { addMember, addParty, addSubject, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const job = onLocalFile ? await import('../../src/work/folder/job') : null;
@@ -87,7 +87,7 @@ async function readbackInput(api: Lawyer, root: string) {
   const model = await loadFolderModel(api.user.id);
   const registerId = (await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } })).id;
   const rows = await prisma.workFolderFile.findMany({ where: { registerId } });
-  return { userId: api.user.id, root, registerId, model, plan: layoutFolder(model, 'titles', pinsFrom(rows, 'titles')), rows, now: () => new Date() };
+  return { userId: api.user.id, root, registerId, model, plan: layoutFolder(model, 'titles', pinsFrom(rows, 'titles')), rows, members: await prisma.workMember.findMany({ where: { deletedAt: null }, select: { id: true, name: true, shortName: true, state: true } }), now: () => new Date() };
 }
 /** One scan and its apply, with the writer not run in between: what a second edit of a file finds. */
 async function scanAndApply(api: Lawyer, root: string, between: () => Promise<void> = async () => undefined) {
@@ -111,7 +111,7 @@ const caseInsensitive = (() => {
 /** A practice with one proceeding, started and written. */
 async function setup(extra: Record<string, unknown> = {}) {
   const api = await lawyer();
-  const made_ = await made(api, { name: 'Rossi', client: 'Rossi', ...extra });
+  const made_ = await made(api, { name: 'Rossi', outcome: 'Rossi', ...extra });
   const root = temp();
   const started = start(api, root);
   await started.job.idle();
@@ -121,18 +121,18 @@ async function setup(extra: Record<string, unknown> = {}) {
 describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied', () => {
   it('applies an edit through the services (version, change log with the source folder), rewrites the file, and a second run changes nothing', async () => {
     const { api, root, job: running } = await setup();
-    edit(root, `${P}/P-001.md`, (text) => `${setKey('cliente', 'Verdi')(text)}\nNote scritte in Obsidian.\n`);
+    edit(root, `${P}/P-001.md`, (text) => `${setKey('esito', 'Verdi')(text)}\nNote scritte in Obsidian.\n`);
     await sync(running);
 
     const row = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
-    expect(row).toMatchObject({ client: 'Verdi', notes: 'Note scritte in Obsidian.', version: 2 });
-    const logged = await prisma.workChange.findMany({ where: { entity: 'practice', code: 'P-001', field: { in: ['client', 'notes'] } } });
+    expect(row).toMatchObject({ outcome: 'Verdi', notes: 'Note scritte in Obsidian.', version: 2 });
+    const logged = await prisma.workChange.findMany({ where: { entity: 'practice', code: 'P-001', field: { in: ['outcome', 'notes'] } } });
     expect(logged.map((change) => change.source)).toEqual(expect.arrayContaining(['folder']));
-    expect(logged.find((change) => change.field === 'client' && change.source === 'folder')).toMatchObject({ before: 'Rossi', after: 'Verdi', source: 'folder' });
-    expect((await api.get('/practices/P-001')).body).toMatchObject({ client: 'Verdi', version: 2 });
+    expect(logged.find((change) => change.field === 'outcome' && change.source === 'folder')).toMatchObject({ before: 'Rossi', after: 'Verdi', source: 'folder' });
+    expect((await api.get('/practices/P-001')).body).toMatchObject({ outcome: 'Verdi', version: 2 });
     // The folder follows: the app's blocks are back, the text of the practice is the practice's notes.
     const text = read(root, `${P}/P-001.md`);
-    expect(text).toContain('cliente: Verdi');
+    expect(text).toContain('esito: Verdi');
     expect(text).toContain('Note scritte in Obsidian.');
     expect(text).toContain('<!-- lexcraft:begin procedimenti -->');
 
@@ -149,11 +149,11 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied',
     const computed = await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
     await sync(running);
 
-    edit(root, `${P}/P-001-A.md`, (text) => `${setKey('giudice', 'Dott. Neri')(text)}\nNota sul procedimento.\n`);
+    edit(root, `${P}/P-001-A.md`, (text) => `${setKey('sezione', 'Seconda civile')(text)}\nNota sul procedimento.\n`);
     edit(root, `${P}/Eventi/E-0001.md`, (text) => `${setKey('data', '2027-04-20')(setKey('titolo', 'Udienza rinviata a mano')(text))}\nAppunti dell'udienza.\n`);
     await sync(running);
 
-    expect(await prisma.workProceeding.findFirstOrThrow({ where: { code: 'P-001-A' } })).toMatchObject({ judge: 'Dott. Neri', notes: 'Nota sul procedimento.' });
+    expect(await prisma.workProceeding.findFirstOrThrow({ where: { code: 'P-001-A' } })).toMatchObject({ section: 'Seconda civile', notes: 'Nota sul procedimento.' });
     expect(await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).toMatchObject({ date: '2027-04-20', title: 'Udienza rinviata a mano', notes: 'Appunti dell\'udienza.' });
     const after = (await api.get(`/events/${computed.code}`)).body;
     expect(after.computedDate).not.toBe(computed.computedDate);
@@ -182,7 +182,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied',
     const { api, root, job: running } = await setup();
     const file = `${P}/P-001.md`;
     // Reformatted by an editor: quotes, another order, a tag. The same fields and body.
-    edit(root, file, (text) => text.replace('---\n', '---\ntags: [urgente]\n').replace(/^cliente: Rossi$/m, 'cliente: "Rossi"'));
+    edit(root, file, (text) => text.replace('---\n', '---\ntags: [urgente]\n').replace(/^esito: Rossi$/m, 'esito: "Rossi"'));
     const before = fs.statSync(abs(root, file));
     const text = read(root, file);
     await sync(running);
@@ -291,26 +291,26 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied',
 
 describe.skipIf(!onLocalFile)('the practice folder, read back: what is refused', () => {
   const bad: Array<[string, (text: string) => string, string]> = [
-    ['broken YAML', (text) => text.replace(/^cliente:.*$/m, 'cliente: [non chiuso'), 'YAML'],
+    ['broken YAML', (text) => text.replace(/^responsabile:.*$/m, 'responsabile: [non chiuso'), 'YAML'],
     ['an unknown key', (text) => text.replace('---\n', `---\nchiave_inventata_${CANARY.slice(0, 4)}: x\n`), 'Chiavi non previste'],
-    ['a nested field', (text) => text.replace(/^cliente:.*$/m, 'cliente:\n  dentro: x'), 'piatto'],
+    ['a nested field', (text) => text.replace(/^responsabile:.*$/m, 'responsabile:\n  dentro: x'), 'piatto'],
     ['a value outside a closed list', setKey('stato', `${CANARY}`), 'valore non previsto'],
-    ['a number where a text goes', setKey('cliente', '12345'), 'tra virgolette'],
+    ['a number where a text goes', setKey('responsabile', '12345'), 'tra virgolette'],
     ['a flag that is not one', setKey('procedura_concorsuale', 'forse'), 'true o false'],
     ['an empty required field', setKey('stato', ''), 'non può restare vuoto'],
     ['an amount with three decimals', setKey('importo_preventivo', '10.005'), 'due decimali'],
-    ['a custom YAML tag', (text) => text.replace(/^cliente:.*$/m, 'cliente: !!js/function "function(){}"'), 'YAML'],
-    ['an alias', (text) => text.replace(/^cliente:.*$/m, 'cliente: &a Verdi').replace(/^controparte:.*$/m, 'controparte: *a'), 'YAML'],
+    ['a custom YAML tag', (text) => text.replace(/^responsabile:.*$/m, 'responsabile: !!js/function "function(){}"'), 'YAML'],
+    ['an alias', (text) => text.replace(/^responsabile:.*$/m, 'responsabile: &a Verdi').replace(/^collaboratore:.*$/m, 'collaboratore: *a'), 'YAML'],
     ['no front matter', (text) => text.replace(/^---\n[\s\S]*?\n---\n/, ''), 'front matter'],
     ['a changed code', setKey('codice', 'P-099'), 'identità'],
-    ['an explicit timestamp (a Date)', setKey('cliente', '!!timestamp 2027-01-01'), 'piatto'],
-    ['an explicit set', setKey('cliente', '!!set {a: ~}'), 'piatto'],
-    ['an explicit binary', setKey('cliente', '!!binary aGVsbG8='), 'piatto'],
+    ['an explicit timestamp (a Date)', setKey('responsabile', '!!timestamp 2027-01-01'), 'piatto'],
+    ['an explicit set', setKey('responsabile', '!!set {a: ~}'), 'piatto'],
+    ['an explicit binary', setKey('responsabile', '!!binary aGVsbG8='), 'piatto'],
     ['a block of the app cut in half', (text) => `${text}\n<!-- lexcraft:begin vuoto -->\n`, 'blocco'],
   ];
 
   it.each(bad)('applies nothing of a file with %s, lists it with an Italian reason that repeats no value, and leaves it untouched', async (_name, mutate, reason) => {
-    const { api, root, job: running, reports } = await setup({ counterparty: CANARY });
+    const { api, root, job: running, reports } = await setup({ notes: CANARY });
     const file = `${P}/P-001.md`;
     edit(root, file, (text) => setKey('esito', 'transatta')(mutate(text)));
     const broken = read(root, file);
@@ -319,7 +319,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is refused',
 
     expect(read(root, file)).toBe(broken);
     expect(await changeCount()).toBe(changes);
-    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).outcome).toBeNull();
+    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).outcome).toBe('Rossi');
     const listed = await review(api);
     expect(listed.invalid).toHaveLength(1);
     expect(listed.invalid[0]).toMatchObject({ path: file, entity: 'practice', code: 'P-001' });
@@ -379,18 +379,18 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: conflicts', () =>
   it('lists a field changed on both sides, applies the other fields, keeps both versions where they are, and says no value in the file an agent reads', async () => {
     const { api, root, job: running, reports } = await setup();
     const file = `${P}/P-001.md`;
-    edit(root, file, (text) => setKey('esito', 'vinta')(setKey('cliente', `${CANARY}-file`)(text)));
-    expect((await api.patch('/practices/P-001', { version: 1, client: `${CANARY}-app` })).status).toBe(200);
+    edit(root, file, (text) => setKey('importo_preventivo', '1500')(setKey('esito', `${CANARY}-file`)(text)));
+    expect((await api.patch('/practices/P-001', { version: 1, outcome: `${CANARY}-app` })).status).toBe(200);
     await sync(running);
 
     // The other field is applied; the conflicting one is the app's, and the file keeps what was written in it.
-    expect(await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).toMatchObject({ client: `${CANARY}-app`, outcome: 'vinta' });
-    expect(read(root, file)).toContain(`cliente: ${CANARY}-file`);
+    expect(await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).toMatchObject({ outcome: `${CANARY}-app`, quoteAmountCents: 150000 });
+    expect(read(root, file)).toContain(`esito: ${CANARY}-file`);
     const listed = await review(api);
     expect(listed.conflicts).toHaveLength(1);
-    expect(listed.conflicts[0]).toMatchObject({ entity: 'practice', code: 'P-001', path: file, fields: [{ field: 'cliente', file: `${CANARY}-file`, database: `${CANARY}-app` }] });
+    expect(listed.conflicts[0]).toMatchObject({ entity: 'practice', code: 'P-001', path: file, fields: [{ field: 'esito', file: `${CANARY}-file`, database: `${CANARY}-app` }] });
     const conflicts = read(root, '_lexcraft/conflitti.md');
-    expect(conflicts).toContain(`${file}\` · campi: cliente`);
+    expect(conflicts).toContain(`${file}\` · campi: esito`);
     expect(conflicts).not.toContain(CANARY);
     expect(reports.join('\n')).not.toContain(CANARY);
     expect((await api.get('/folder')).body.pending).toEqual({ conflicts: 1, invalid: 0, deletions: 0 });
@@ -406,43 +406,43 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: conflicts', () =>
   it('keeps the app’s version on request: the file is rewritten from the database and the changed file is kept', async () => {
     const { api, root, job: running } = await setup();
     const file = `${P}/P-001.md`;
-    edit(root, file, setKey('cliente', 'Dal-file'));
-    await api.patch('/practices/P-001', { version: 1, client: 'Dall-app' });
+    edit(root, file, setKey('esito', 'Dal-file'));
+    await api.patch('/practices/P-001', { version: 1, outcome: 'Dall-app' });
     await sync(running);
     const [conflict] = (await review(api)).conflicts;
 
     const answered = await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'database' });
     expect(answered.status).toBe(200);
     expect(answered.body.conflicts).toEqual([]);
-    expect(read(root, file)).toContain('cliente: Dall-app');
-    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).client).toBe('Dall-app');
+    expect(read(root, file)).toContain('esito: Dall-app');
+    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).outcome).toBe('Dall-app');
     const kept = tree(root).filter((entry) => entry.startsWith('_lexcraft/versioni-sostituite/'));
     expect(kept).toHaveLength(1);
-    expect(read(root, kept[0])).toContain('cliente: Dal-file');
+    expect(read(root, kept[0])).toContain('esito: Dal-file');
     expect(read(root, '_lexcraft/conflitti.md')).toContain('Nessun conflitto in attesa.');
   });
 
   it('keeps the file’s version on request: its fields are applied through the services, over the app’s', async () => {
     const { api, root, job: running } = await setup();
     const file = `${P}/P-001.md`;
-    edit(root, file, (text) => `${setKey('cliente', 'Dal-file')(text)}\nTesto del file.\n`);
-    await api.patch('/practices/P-001', { version: 1, client: 'Dall-app', notes: 'Testo dell’app.' });
+    edit(root, file, (text) => `${setKey('esito', 'Dal-file')(text)}\nTesto del file.\n`);
+    await api.patch('/practices/P-001', { version: 1, outcome: 'Dall-app', notes: 'Testo dell’app.' });
     await sync(running);
     const [conflict] = (await review(api)).conflicts;
-    expect(conflict.fields.map((field: { field: string }) => field.field).sort()).toEqual(['cliente', 'testo']);
+    expect(conflict.fields.map((field: { field: string }) => field.field).sort()).toEqual(['esito', 'testo']);
 
     const answered = await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'file' });
     expect(answered.status).toBe(200);
     expect(answered.body.conflicts).toEqual([]);
-    expect(await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).toMatchObject({ client: 'Dal-file', notes: 'Testo del file.' });
-    expect((await prisma.workChange.findFirstOrThrow({ where: { entity: 'practice', code: 'P-001', field: 'client', source: 'folder' } })).after).toBe('Dal-file');
-    expect(read(root, file)).toContain('cliente: Dal-file');
+    expect(await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).toMatchObject({ outcome: 'Dal-file', notes: 'Testo del file.' });
+    expect((await prisma.workChange.findFirstOrThrow({ where: { entity: 'practice', code: 'P-001', field: 'outcome', source: 'folder' } })).after).toBe('Dal-file');
+    expect(read(root, file)).toContain('esito: Dal-file');
   });
 
   it('answers a list by id only: a stale id, a malformed one, a path and a body that names one are all refused', async () => {
     const { api, root, job: running } = await setup();
-    edit(root, `${P}/P-001.md`, setKey('cliente', 'Dal-file'));
-    await api.patch('/practices/P-001', { version: 1, client: 'Dall-app' });
+    edit(root, `${P}/P-001.md`, setKey('esito', 'Dal-file'));
+    await api.patch('/practices/P-001', { version: 1, outcome: 'Dall-app' });
     await sync(running);
     const [conflict] = (await review(api)).conflicts;
 
@@ -453,7 +453,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: conflicts', () =>
     expect((await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'entrambi' })).status).toBe(400);
     expect((await review(api)).conflicts).toHaveLength(1);
     // The file changed since the list: the id names nothing any more.
-    edit(root, `${P}/P-001.md`, setKey('cliente', 'Ancora-diverso'));
+    edit(root, `${P}/P-001.md`, setKey('esito', 'Ancora-diverso'));
     await sync(running);
     expect((await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'file' })).status).toBe(404);
   });
@@ -488,7 +488,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: conflicts', () =>
     const model = await loadFolderModel(api.user.id);
     const registerId = (await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } })).id;
     const rows = await prisma.workFolderFile.findMany({ where: { registerId } });
-    const input = { userId: api.user.id, root, registerId, model, plan: layoutFolder(model, 'titles', pinsFrom(rows, 'titles')), rows, now: () => new Date() };
+    const input = { userId: api.user.id, root, registerId, model, plan: layoutFolder(model, 'titles', pinsFrom(rows, 'titles')), rows, members: await prisma.workMember.findMany({ where: { deletedAt: null }, select: { id: true, name: true, shortName: true, state: true } }), now: () => new Date() };
     const scan = await readback.scanFolder(input);
     // Another write lands between the scan and the apply.
     expect((await api.patch(`/events/${event.code}`, { version: event.version, title: 'Dall’app' })).status).toBe(200);
@@ -761,7 +761,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: the diary is appe
 describe.skipIf(!onLocalFile)('the practice folder, read back: rule 23 and what is held', () => {
   async function withTexts(names: 'titles' | 'codes' = 'titles') {
     const api = await lawyer();
-    const { practice, proceeding } = await made(api, { name: 'Rossi', client: 'Rossi' });
+    const { practice, proceeding } = await made(api, { name: 'Rossi', outcome: 'Rossi' });
     const norma = { tipo_atto: 'codice civile', numero_articolo: '1453' };
     const source = await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'norm', title: 'art. 1453 c.c.', content: { ...norma, article_text: ARTICLE } } });
     await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Appunto', content: 'Una nota libera.' } });
@@ -1054,13 +1054,13 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: the routes and th
   });
 
   it('writes no client data to the log: not in an invalid file, a conflict, a refusal of a service', async () => {
-    const { api, root, job: running, reports, proceeding } = await setup({ client: CANARY });
+    const { api, root, job: running, reports, proceeding } = await setup({ outcome: CANARY });
     await handEvent(api, proceeding.code, '2027-03-10', { title: CANARY });
     await sync(running);
-    edit(root, `${P}/P-001.md`, setKey('cliente', `${CANARY}-file`));
+    edit(root, `${P}/P-001.md`, setKey('esito', `${CANARY}-file`));
     edit(root, `${P}/Eventi/E-0001.md`, setKey('stato', `${CANARY}`));
     edit(root, `${P}/P-001-A.md`, setKey('rg', `${CANARY}-rg`));
-    await api.patch('/practices/P-001', { version: 1, client: `${CANARY}-app` });
+    await api.patch('/practices/P-001', { version: 1, outcome: `${CANARY}-app` });
     await api.patch('/proceedings/P-001-A', { version: 1, docketNumber: `${CANARY}-app-rg` });
     await sync(running);
     const state = JSON.stringify(running.state());
@@ -1176,5 +1176,111 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: one code and path
     expect([listed.conflicts, listed.invalid, listed.deletions]).toEqual([[], [], []]);
     // On a file system that tells the two names apart this is an ordinary move: the file is back at its own name, and that is all.
     if (!caseInsensitive) expect(only()).toEqual([`${folder}/E-0001.md`]);
+  });
+});
+
+describe.skipIf(!onLocalFile)('the practice folder, read back: members and parties', () => {
+  it('gives a practice, an event and a task to the member a file names, by name or short name, ignoring case', async () => {
+    const { api, root, job: running, proceeding, practice } = await setup();
+    const bianchi = await addMember(api, 'Avv. Bianchi');
+    const neri = await addMember(api, 'Dott.ssa Neri', { shortName: 'Neri' });
+    await handEvent(api, proceeding.code, '2027-03-10');
+    const task = await prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title: 'Preparare', priority: 4, origin: 'lavoro' } });
+    await sync(running);
+
+    edit(root, `${P}/P-001.md`, (text) => setKey('collaboratore', 'neri')(setKey('responsabile', 'avv. bianchi')(text)));
+    edit(root, `${P}/Eventi/E-0001.md`, setKey('responsabile', 'Neri'));
+    edit(root, `${P}/Compiti/${task.id}.md`, setKey('responsabile', 'Avv. Bianchi'));
+    await sync(running);
+
+    expect((await review(api)).invalid).toEqual([]);
+    expect(await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).toMatchObject({ responsibleMemberId: bianchi, collaboratorMemberId: neri });
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).toMatchObject({ responsibleMemberId: neri });
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ workAssigneeMemberId: bianchi });
+    expect(await prisma.workChange.count({ where: { entity: 'practice', field: 'responsibleMemberId', source: 'folder' } })).toBe(1);
+    // The files are rewritten with the members' own names.
+    expect(read(root, `${P}/P-001.md`)).toContain('responsabile: Avv. Bianchi');
+    expect(read(root, `${P}/P-001.md`)).toContain('collaboratore: Dott.ssa Neri');
+  });
+
+  it('refuses a name that is no member, or is two, or one who left, makes no member, and repeats no name', async () => {
+    const { api, root, job: running } = await setup();
+    await addMember(api, 'Avv. Rossi');
+    await addMember(api, 'avv. rossi ');
+    const members = await prisma.workMember.count();
+    const file = `${P}/P-001.md`;
+    for (const [name, reason] of [[CANARY, 'non è il nome di un membro'], ['Avv. Rossi', 'più membri']] as const) {
+      edit(root, file, (text) => setKey('esito', 'vinta')(setKey('responsabile', name)(text)));
+      await sync(running);
+      const [invalid] = (await review(api)).invalid;
+      expect(invalid).toMatchObject({ path: file });
+      expect(invalid.reason).toContain(reason);
+      expect(invalid.reason).not.toContain(name);
+      expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } })).outcome).toBe('Rossi');
+    }
+    expect(await prisma.workMember.count()).toBe(members);
+    expect(read(root, '_lexcraft/conflitti.md')).not.toContain(CANARY);
+  });
+
+  it('takes the author of a new diary entry from its line, and refuses one that names no member', async () => {
+    const { api, root, job: running } = await setup();
+    const bianchi = await addMember(api, 'Avv. Bianchi');
+    await sync(running);
+    const diary = `${P}/Diario.md`;
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-01\n*Avv. Bianchi*\n\nTelefonata con la controparte.\n`);
+    await sync(running);
+    expect(await prisma.workDiaryEntry.findFirstOrThrow()).toMatchObject({ authorMemberId: bianchi, author: null, text: 'Telefonata con la controparte.' });
+
+    edit(root, diary, (text) => `${text.trimEnd()}\n\n## 2027-02-02\n*${CANARY}*\n\nAltra voce.\n`);
+    await sync(running);
+    expect(await prisma.workDiaryEntry.count()).toBe(1);
+    const [invalid] = (await review(api)).invalid;
+    expect(invalid.reason).toContain('non è il nome di un membro');
+    expect(invalid.reason).not.toContain(CANARY);
+  });
+
+  it('never reads the parties back: an edit of calcolato_parti is ignored and written over, and the old keys are unknown', async () => {
+    const { api, root, job: running, practice } = await setup();
+    await addParty(api, practice.code, await addSubject(api, 'Mario Bianchi'), 'client');
+    await sync(running);
+    const file = `${P}/P-001.md`;
+    const written = read(root, file);
+    expect(written).toContain('- "Cliente: Mario Bianchi"');
+
+    edit(root, file, (text) => text.replace('Cliente: Mario Bianchi', `Cliente: ${CANARY}`));
+    await sync(running);
+    expect(read(root, file)).toBe(written);
+    expect((await review(api)).ignored).toEqual([expect.objectContaining({ entity: 'practice', code: 'P-001', keys: ['calcolato_parti'] })]);
+    expect(await prisma.workSubject.count({ where: { name: CANARY } })).toBe(0);
+
+    edit(root, file, (text) => text.replace('---\n', `---\ncliente: ${CANARY}\n`));
+    await sync(running);
+    const [invalid] = (await review(api)).invalid;
+    expect(invalid.reason).toContain('Chiavi non previste');
+    expect(invalid.reason).not.toContain(CANARY);
+    expect(await prisma.workSubject.count({ where: { name: CANARY } })).toBe(0);
+  });
+
+  it('records what the read-back did and what the lawyer answered as typed events of counts, with no value and no path', async () => {
+    const { api, root, job: running } = await setup();
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const file = `${P}/P-001.md`;
+    edit(root, file, setKey('esito', `${CANARY}-file`));
+    await api.patch('/practices/P-001', { version: 1, outcome: `${CANARY}-app`, quoteAmountCents: 100 });
+    edit(root, `${P}/P-001-A.md`, setKey('sezione', `${CANARY}-sezione`));
+    await sync(running);
+    const reads = await prisma.workActivity.findMany({ where: { registerId: register.id, type: 'folder_read' } });
+    expect(reads.at(-1)).toMatchObject({ schemaVersion: 1, data: expect.objectContaining({ conflicts: 1, conflictFields: 1, applied: expect.objectContaining({ proceeding: 1 }) }) });
+    // The conflict waits: another run with nothing new is no new event.
+    await sync(running);
+    expect(await prisma.workActivity.count({ where: { registerId: register.id, type: 'folder_read' } })).toBe(reads.length);
+
+    const [conflict] = (await review(api)).conflicts;
+    expect((await api.post(`/folder/conflicts/${conflict.id}/resolve`, { keep: 'database' })).status).toBe(200);
+    expect(await prisma.workActivity.findFirstOrThrow({ where: { registerId: register.id, type: 'folder_settled' } })).toMatchObject({ data: { finding: 'conflict', choice: 'database', entity: 'practice' } });
+    for (const row of await prisma.workActivity.findMany({ where: { registerId: register.id } })) {
+      expect(JSON.stringify(row.data)).not.toContain(CANARY);
+      expect(JSON.stringify(row.data)).not.toContain('Pratiche');
+    }
   });
 });

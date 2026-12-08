@@ -7,6 +7,8 @@ import { RECURRENCE_RULE_VALUES, type RecurrenceRule } from '../../tasks/recurre
 import { completeTask, reopenTask, serializeTask, trashTask, updateTask, type TaskExpectation } from '../../tasks/tasks';
 import { hasNoNul } from '../../lingo/noNul';
 import { workDb } from '../db';
+import { nameKey } from '../names';
+import { updateImpegno } from '../service/impegni';
 import { createDiaryEntry, createDiarySchema } from '../service/diary';
 import { createEvent, createEventSchema, trashEvent, updateEvent, updateEventSchema } from '../service/events';
 import { anchoredTextSchema, updateAnchoredNoteText } from '../service/anchoredNotes';
@@ -60,18 +62,20 @@ const READ_ENTITIES: ReadonlySet<string> = new Set<Entity>(['practice', 'proceed
 /** Recorded files the read-back knows and leaves alone: it must not take them for strangers. */
 const HELD_ENTITIES: ReadonlySet<string> = new Set(['documents']);
 
-type FieldDef = { field: string; required?: boolean; euros?: boolean };
+/** `member`: the value is a member of the firm's name, given to the service as the member's id. */
+type FieldDef = { field: string; required?: boolean; euros?: boolean; member?: boolean };
 type Spec = { kind: Kind; identity: 'codice' | 'id' | null; fields: Record<string, FieldDef>; body: string | null };
 
 const text = (field: string, required = false): FieldDef => ({ field, required });
 const money = (field: string): FieldDef => ({ field, euros: true });
+const member = (field: string): FieldDef => ({ field, member: true });
 
 const SPECS: Record<Entity, Spec> = {
   practice: {
     kind: 'practice', identity: 'codice', body: 'notes',
     fields: {
-      titolo: text('name', true), cliente: text('client'), controparte: text('counterparty'), avvocato_controparte: text('counterpartyLawyer'),
-      pec_avvocato_controparte: text('counterpartyLawyerPec'), responsabile: text('responsible'), collaboratore: text('collaborator'), stato: text('status', true),
+      // The parties (`calcolato_parti`) are never read back: they change in the app only, where each is a subject of the address book.
+      titolo: text('name', true), responsabile: member('responsibleMemberId'), collaboratore: member('collaboratorMemberId'), stato: text('status', true),
       esito: text('outcome'), preventivo: text('quoteStatus'), importo_preventivo: money('quoteAmountCents'), procedura_concorsuale: text('insolvencyProcedure', true),
     },
   },
@@ -79,7 +83,7 @@ const SPECS: Record<Entity, Spec> = {
     kind: 'proceeding', identity: 'codice', body: 'notes',
     fields: {
       tipo: text('type'), rito: text('rite'), grado: text('degree'), oggetto: text('subject'), ruolo_cliente: text('clientRole'), ufficio: text('court'), sezione: text('section'),
-      giudice: text('judge'), rg: text('docketNumber'), numero_provvedimento: text('decisionNumber'), valore_causa: money('valueCents'), valore_indeterminabile: text('valueIndeterminable', true),
+      rg: text('docketNumber'), numero_provvedimento: text('decisionNumber'), valore_causa: money('valueCents'), valore_indeterminabile: text('valueIndeterminable', true),
       spese_liquidate: money('costsAwardedCents'), spese_incassate: money('costsCollectedCents'), stato: text('status', true), esito: text('outcome'), sospensione_feriale: text('summerSuspension'),
     },
   },
@@ -87,7 +91,7 @@ const SPECS: Record<Entity, Spec> = {
     kind: 'event', identity: 'codice', body: 'notes',
     fields: {
       tipo: text('type', true), titolo: text('title', true), data: text('date'), ora: text('time'), regola: text('rule'), data_manuale: text('manualOverride'), modalita: text('mode'),
-      perentorio: text('peremptory', true), responsabile: text('responsible'), preavviso_giorni: text('noticeDays'), da_verificare: text('toVerify', true), stato: text('status', true),
+      perentorio: text('peremptory', true), responsabile: member('responsibleMemberId'), preavviso_giorni: text('noticeDays'), da_verificare: text('toVerify', true), stato: text('status', true),
       data_adempimento: text('doneDate'), ricontrollo: text('recheckOn'), esito_udienza: text('hearingOutcome'), canale: text('channel'), ricevute_complete: text('receiptsComplete', true),
       ricevute_archiviate: text('receiptsArchived', true), ricevute_archiviate_il: text('receiptsArchivedOn'), ora_ricezione: text('receivedAtTime'),
       importo_atteso: money('expectedAmountCents'), importo_pagato: money('paidAmountCents'),
@@ -97,7 +101,7 @@ const SPECS: Record<Entity, Spec> = {
     kind: 'task', identity: 'id', body: 'description',
     fields: {
       titolo: text('title', true), priorita: text('priority', true), pianificata: text('plannedDate'), ora_pianificata: text('plannedTime'), scadenza: text('dueDate'),
-      ora_scadenza: text('dueTime'), ricorrenza: text('recurrence'), completata: text('completed'), padre: text('parentId'),
+      ora_scadenza: text('dueTime'), ricorrenza: text('recurrence'), completata: text('completed'), padre: text('parentId'), responsabile: member('responsibleMemberId'),
     },
   },
   note: { kind: 'note', identity: 'id', body: 'text', fields: {} },
@@ -118,8 +122,27 @@ export type ReadbackInput = {
   /** What the app would write now: the third side of every merge. */
   plan: FolderPlan;
   rows: readonly WorkFolderFile[];
+  /** The firm's members not in the trash: a name in a file is one of theirs, or the file is invalid. */
+  members: ReadonlyArray<FolderMember>;
   now: () => Date;
 };
+
+export type FolderMember = { id: string; name: string; shortName: string | null; state: string };
+
+/**
+ * A member's id from the name a file gives (spec 2026-12-03 §3.3): the same name ignoring case (`nameKey`), or the
+ * short name. No member is ever made from a file; a member who left the firm takes nothing new. The reasons name the
+ * key, never the value.
+ */
+export function memberOf(members: ReadonlyArray<FolderMember>, key: string, name: string): Converted {
+  const wanted = nameKey(name);
+  const found = members.filter((m) => nameKey(m.name) === wanted || (m.shortName !== null && nameKey(m.shortName) === wanted));
+  const ids = [...new Set(found.map((m) => m.id))];
+  if (ids.length === 0) return fail(`«${key}» non è il nome di un membro dello studio: i membri si aggiungono dall’app.`);
+  if (ids.length > 1) return fail(`«${key}» è il nome di più membri dello studio: va scritto il nome completo di uno solo.`);
+  if (found[0].state === 'left') return fail(`«${key}» è un membro che ha lasciato lo studio.`);
+  return { ok: true, value: ids[0] };
+}
 
 export type Outcome = {
   /** The file's path now (relative, `/`). */
@@ -235,14 +258,15 @@ function convert(kind: Kind, key: string, raw: unknown, def: FieldDef): Converte
 }
 
 /** The service input from the fields to apply, or the reasons. */
-function buildInput(entity: Entity, apply: ReadonlyArray<{ key: string; value: unknown }>): { input: Record<string, unknown>; errors: string[]; keyOf: Map<string, string> } {
+function buildInput(entity: Entity, apply: ReadonlyArray<{ key: string; value: unknown }>, members: ReadonlyArray<FolderMember>): { input: Record<string, unknown>; errors: string[]; keyOf: Map<string, string> } {
   const spec = SPECS[entity];
   const input: Record<string, unknown> = {};
   const errors: string[] = [];
   const keyOf = new Map<string, string>();
   for (const { key, value } of apply) {
     const def = spec.fields[key];
-    const converted = convert(spec.kind, key, value, def);
+    let converted = convert(spec.kind, key, value, def);
+    if (converted.ok && def.member && typeof converted.value === 'string') converted = memberOf(members, key, converted.value);
     if (!converted.ok) errors.push(converted.reason);
     else input[def.field] = converted.value;
     keyOf.set(def.field, key);
@@ -458,7 +482,7 @@ async function evaluate(ctx: Ctx, row: WorkFolderFile, relative: string, raw: st
   outcome.ignored = merged.ignored;
   outcome.conflicts = conflictsOf(merged);
 
-  const built = buildInput(entity, merged.apply);
+  const built = buildInput(entity, merged.apply, ctx.input.members);
   if (built.errors.length > 0) return invalid(built.errors.slice(0, 3).join(' '));
   if (merged.body && spec.body) built.input[spec.body] = bodyOrNull(merged.body.apply);
 
@@ -560,7 +584,7 @@ function taskNow(task: Parameters<TaskExpectation>[0]): Record<string, unknown> 
 
 function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, input: Record<string, unknown>, keyOf: Map<string, string>): Planned {
   const { userId } = ctx.input;
-  const { completed, ...rest } = input;
+  const { completed, responsibleMemberId, ...rest } = input;
   const patch: Record<string, unknown> = { ...rest };
   if ('parentId' in patch && patch.parentId !== null) {
     const stem = typeof patch.parentId === 'string' ? LINK.exec(patch.parentId.trim())?.[1] : undefined;
@@ -588,7 +612,8 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
   }
   const data = parsed.data;
   const hasPatch = Object.keys(data).length > 0;
-  if (!hasPatch && !complete && !reopen) return { run: null };
+  const assign = responsibleMemberId !== undefined;
+  if (!hasPatch && !complete && !reopen && !assign) return { run: null };
   // A task has no version: what is about to change is checked, inside the service's own transaction, against what the scan read.
   const read = taskOurs(ours);
   const expectFields = (fields: readonly string[]): TaskExpectation => (task) => {
@@ -602,6 +627,8 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
       // fields the later calls check are those they alone change.
       if (reopen) await reopenTask(userId, id, undefined, expectFields(['completed']));
       if (hasPatch) await updateTask(userId, id, { ...data, recurrence: data.recurrence as RecurrenceRule | null | undefined }, expectFields(changing.filter((field) => field !== 'completed' && field in data)));
+      // Who the task is given to: a member, through the impegno's service (the planner's own column follows the member's account).
+      if (assign) await updateImpegno(userId, id, { responsibleMemberId: responsibleMemberId as string | null });
       if (complete) await completeTask(userId, id, undefined, undefined, false, expectFields(['completed']));
     },
   };
@@ -643,7 +670,14 @@ function evaluateDiary(ctx: Ctx, outcome: Outcome, base: Doc, file: Doc, ours: D
   });
   const parsed: Array<z.infer<typeof createDiarySchema>> = [];
   for (const entry of fresh) {
-    const result = createDiarySchema.safeParse({ practice, text: entry.text, date: entry.date, kind: entry.kind, ...(entry.author === null ? {} : { author: entry.author }) });
+    // The author line names a member; without one the entry is the session's member's, as in the app.
+    let authorMemberId: string | undefined;
+    if (entry.author !== null) {
+      const found = memberOf(ctx.input.members, 'autore', entry.author);
+      if (!found.ok) return { ...outcome, invalid: `Una voce nuova del diario non è valida: ${found.reason}` };
+      authorMemberId = found.value as string;
+    }
+    const result = createDiarySchema.safeParse({ practice, text: entry.text, date: entry.date, kind: entry.kind, ...(authorMemberId === undefined ? {} : { authorMemberId }) });
     if (!result.success) return { ...outcome, invalid: `Una voce nuova del diario non è valida: ${reasonOf(result.error, new Map())}` };
     parsed.push(result.data);
   }
@@ -673,7 +707,7 @@ function newEvent(ctx: Ctx, relative: string, raw: string, practice: string, fil
     if (value === undefined || value === null || value === '') continue;
     apply.push({ key, value });
   }
-  const built = buildInput('event', apply);
+  const built = buildInput('event', apply, ctx.input.members);
   if (built.errors.length > 0) return invalid(built.errors.slice(0, 3).join(' '));
   const link = typeof file.front.procedimento === 'string' ? LINK.exec(file.front.procedimento.trim())?.[1] : undefined;
   const proceeding = ctx.input.model.practices.find((p) => p.code === practice)?.proceedings.find((p) => p.code === link);
@@ -883,7 +917,17 @@ function trashFor(ctx: Ctx, entity: Entity, code: string, practice: string | nul
 
 // --- Applying ------------------------------------------------------------------------------------------------------------
 
-export type Applied = { changed: boolean; retry: boolean; /** Files an unexpected error kept from being applied. */ failed: number };
+export type Applied = {
+  changed: boolean;
+  retry: boolean;
+  /** Files an unexpected error kept from being applied. */
+  failed: number;
+  /** Files whose edits were applied, by kind; `created` the new ones among them (an event, a note); `refused` the ones a service refused. */
+  applied: Record<Entity, number>;
+  created: number;
+  moved: number;
+  refused: number;
+};
 
 /**
  * Applies what the scan validated, one file at a time. A service that refuses (4xx) marks that file invalid with its fixed
@@ -893,14 +937,19 @@ export type Applied = { changed: boolean; retry: boolean; /** Files an unexpecte
  * database; one with a conflict stays as it is.
  */
 export async function applyScan(outcomes: Outcome[]): Promise<Applied> {
-  const result: Applied = { changed: false, retry: false, failed: 0 };
+  const result: Applied = { changed: false, retry: false, failed: 0, applied: { practice: 0, proceeding: 0, event: 0, task: 0, diary: 0, note: 0, 'anchored-note': 0 }, created: 0, moved: 0, refused: 0 };
   for (const outcome of outcomes) {
     if (outcome.invalid || outcome.deleted || outcome.text === null) continue;
     try {
-      if (outcome.movedFrom && outcome.rowId) await workDb.workFolderFile.update({ where: { id: outcome.rowId }, data: { path: outcome.path } });
+      if (outcome.movedFrom && outcome.rowId) {
+        await workDb.workFolderFile.update({ where: { id: outcome.rowId }, data: { path: outcome.path } });
+        result.moved += 1;
+      }
       if (outcome.run) {
         await withChangeSource('folder', outcome.run);
         result.changed = true;
+        if (outcome.entity in result.applied) result.applied[outcome.entity as Entity] += 1;
+        if (outcome.rowId === null) result.created += 1;
       }
       if (outcome.accept && outcome.conflicts.length === 0 && outcome.rowId) {
         await workDb.workFolderFile.update({ where: { id: outcome.rowId }, data: { content: outcome.text, fingerprint: fingerprintOf(outcome.text), version: { increment: 1 } } });
@@ -908,7 +957,10 @@ export async function applyScan(outcomes: Outcome[]): Promise<Applied> {
     } catch (error) {
       if (error instanceof AppError) {
         if (error.code === 'version_conflict') result.retry = true;
-        else outcome.invalid = error.message;
+        else {
+          outcome.invalid = error.message;
+          result.refused += 1;
+        }
       } else {
         // Not a refusal of a service: the file is left as it is (its text is not the base, so the writer keeps it) and the rest go on.
         outcome.invalid = 'Non è stato possibile applicare il file (errore interno): si riprova alla prossima lettura.';

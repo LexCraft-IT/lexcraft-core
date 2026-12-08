@@ -41,6 +41,37 @@ export const ACTIVITY = {
       ms: count,
     }).strict(),
   },
+  /**
+   * A read-back of the practice folder (spec §8.2): what a person or an agent changed outside the app, as counts by kind of
+   * file. Recorded when something was applied, moved, ignored or failed, or when the lists waiting for the lawyer changed.
+   */
+  folder_read: {
+    version: 1,
+    schema: z.object({
+      scanned: count,
+      applied: z.object({ practice: count, proceeding: count, event: count, task: count, diary: count, note: count, 'anchored-note': count }).strict(),
+      created: count,
+      moved: count,
+      refusedByService: count,
+      conflicts: count,
+      conflictFields: count,
+      invalid: count,
+      deletions: count,
+      ignoredKeys: count,
+      failed: count,
+      retry: z.boolean(),
+      ms: count,
+    }).strict(),
+  },
+  /** The lawyer's answer to one finding of the folder's lists: which kind, which choice. */
+  folder_settled: {
+    version: 1,
+    schema: z.object({
+      finding: z.enum(['conflict', 'invalid', 'deletion']),
+      choice: z.enum(['database', 'file', 'restore', 'trash', 'keep']),
+      entity: z.enum(['practice', 'proceeding', 'event', 'task', 'diary', 'note', 'anchored-note', 'documents', 'other']),
+    }).strict(),
+  },
 } as const;
 
 export type ActivityType = keyof typeof ACTIVITY;

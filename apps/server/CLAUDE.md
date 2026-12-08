@@ -370,7 +370,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `POST /folder/conflicts/:id/resolve {keep: database|file}`, `POST /folder/invalid/:id/restore`, `POST /folder/deletions/:id/resolve
   {action: trash|keep}`; an id is a hash of the finding's kind, path and text, so it names nothing once the file changes (404), and each
   answer takes a fresh scan under the lock. `_lexcraft/conflitti.md` lists the same (paths and field labels, never a value). Tests:
-  `tests/work/folderRead.test.ts` (local file only) and `tests/work/folderMerge.test.ts` (pure).
+  `tests/work/folderRead.test.ts` (local file only) and `tests/work/folderMerge.test.ts` (pure). **Members and parties**: a
+  `responsabile` or `collaboratore` (and an event's or a task's `responsabile`, a new diary entry's `*author*` line) is read
+  as the name of a member not in the trash (`memberOf`: the same name ignoring case, or the short name); none, two, or one
+  who left makes the file invalid with a reason that names the key, never the name, and no member is ever made from a
+  file. A task's member is given through `updateImpegno`. The parties (`calcolato_parti`) are never read back, and the
+  old keys (`cliente`, `controparte`, `avvocato_controparte`, `pec_avvocato_controparte`, `giudice`) are unknown keys.
+  **Typed events**: `folder_read` (counts by kind of file applied, created, moved, refused, the lists' sizes; recorded
+  when something was done or the lists changed, so a waiting conflict is one event) and `folder_settled` (the finding's
+  kind, the choice, the kind of file).
 - Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
   app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's

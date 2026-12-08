@@ -12,6 +12,9 @@ import { settleConflict, settleDeletion, settleInvalid, type Settled } from './r
 import { EMPTY_REVIEW, type FolderReview, type IgnoredEdit } from './review';
 import { pinsFrom, writeFolder, type WriteReport } from './writer';
 
+/** The kinds of file a finding of the lists may be about, as the typed events name them. */
+const FILE_KINDS = ['practice', 'proceeding', 'event', 'task', 'diary', 'note', 'anchored-note', 'documents'] as const;
+
 /**
  * The practice folder's writer as a job of the desktop app's server (spec §8, G-629), as the alert job is: started by the
  * local entry when the shell passes `LEXCRAFT_FOLDER_DIR`, it writes the whole folder at start-up and again, debounced,
@@ -105,7 +108,8 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
     const model = await loadFolderModel(userId);
     const registerId = await inWork(userId, async (_tx, id) => id);
     const rows = await workDb.workFolderFile.findMany({ where: { registerId } });
-    return { userId, root, registerId, model, plan: layoutFolder(model, names, pinsFrom(rows, names)), rows, now };
+    const members = await workDb.workMember.findMany({ where: { deletedAt: null }, select: { id: true, name: true, shortName: true, state: true } });
+    return { userId, root, registerId, model, plan: layoutFolder(model, names, pinsFrom(rows, names)), rows, members, now };
   }
 
   /** A fresh scan under the lock, for an answer by id. */
@@ -121,6 +125,17 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
     await run();
     await run();
   }
+
+  /** The lawyer's answer to a finding, as a typed event: its kind, the choice and the kind of file, nothing else. */
+  async function settled(finding: 'conflict' | 'invalid' | 'deletion', choice: 'database' | 'file' | 'restore' | 'trash' | 'keep', entity: string | null): Promise<void> {
+    const registerId = await inWork(userId, async (_tx, id) => id).catch(() => null);
+    if (registerId === null) return;
+    const kind = entity !== null && (FILE_KINDS as readonly string[]).includes(entity) ? (entity as (typeof FILE_KINDS)[number]) : 'other';
+    await recordActivity(workDb, registerId, 'folder_settled', { finding, choice, entity: kind }, now());
+  }
+
+  /** The last lists recorded, so that a finding waiting run after run is one event, not one a minute. */
+  let lastLists = '';
 
   /**
    * What went wrong in the last pass (the failure, the error codes and how many): a trouble that stays the same is told
@@ -149,9 +164,31 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
       let model = input !== null ? input.model : await loadFolderModel(userId);
       if (input !== null) {
         try {
+          const readStarted = Date.now();
           const scan = await scanFolder(input);
           const applied = await applyScan(scan.outcomes);
           const found = reviewOf(scan.outcomes, scan.at);
+          // What the read-back did, as counts (src/work/activity.ts): never a path, a key's value or a name.
+          const lists = [found.review.conflicts.length, found.review.invalid.length, found.review.deletions.length].join(' ');
+          const acted = Object.values(applied.applied).some((n) => n > 0) || applied.moved > 0 || applied.failed > 0 || applied.refused > 0 || found.ignored.length > 0;
+          if (acted || lists !== lastLists) {
+            lastLists = lists;
+            await recordActivity(workDb, registerId, 'folder_read', {
+              scanned: scan.outcomes.length,
+              applied: applied.applied,
+              created: applied.created,
+              moved: applied.moved,
+              refusedByService: applied.refused,
+              conflicts: found.review.conflicts.length,
+              conflictFields: found.review.conflicts.reduce((sum, item) => sum + item.fields.length, 0),
+              invalid: found.review.invalid.length,
+              deletions: found.review.deletions.length,
+              ignoredKeys: found.ignored.reduce((sum, item) => sum + item.keys.length, 0),
+              failed: applied.failed,
+              retry: applied.retry,
+              ms: Math.max(0, Date.now() - readStarted),
+            }, now());
+          }
           for (const edit of found.ignored) ignored.set(edit.id, edit);
           // The newest twenty: a list that only grows is noise.
           const recent = [...ignored.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 20);
@@ -266,9 +303,21 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
   });
   return {
     review: () => review,
-    resolveConflict: (id, keep) => answer((input, scan) => settleConflict(input, scan, id, keep)),
-    restoreInvalid: (id) => answer((input, scan) => settleInvalid(input, scan, id)),
-    resolveDeletion: (id, action) => answer((input, scan) => settleDeletion(input, scan, id, action)),
+    resolveConflict: async (id, keep) => {
+      const entity = review.conflicts.find((item) => item.id === id)?.entity ?? null;
+      await answer((input, scan) => settleConflict(input, scan, id, keep));
+      await settled('conflict', keep, entity);
+    },
+    restoreInvalid: async (id) => {
+      const entity = review.invalid.find((item) => item.id === id)?.entity ?? null;
+      await answer((input, scan) => settleInvalid(input, scan, id));
+      await settled('invalid', 'restore', entity);
+    },
+    resolveDeletion: async (id, action) => {
+      const entity = review.deletions.find((item) => item.id === id)?.entity ?? null;
+      await answer((input, scan) => settleDeletion(input, scan, id, action));
+      await settled('deletion', action, entity);
+    },
     rewrite: async () => {
       await run(true);
       return state();
