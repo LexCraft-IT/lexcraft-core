@@ -1,16 +1,18 @@
 import { byEffectiveDate } from '../alarms';
 import { areasByType } from '../service/lists';
 import type { WorkTx } from '../service/common';
+import { loadPeople, memberRef } from '../service/people';
 import { EVENT_INCLUDE, viewEvents } from '../service/read';
 import * as v from '../validation';
-import { LABELS, MODEL_OF, NOT_IN_WORKBOOK, labelOf, sheetOf, type Column, type SheetId } from './layout';
+import { LABELS, MODEL_OF, NOT_IN_WORKBOOK, labelOf, partiesCell, sheetOf, type Column, type SheetId } from './layout';
 import type { Row } from './xlsx';
 
 /**
  * The rows of the export (spec §5.10), read from one register: what the lawyer sees in the app, as the layout names it
  * (`layout.ts`), the computed columns filled by the same code the views use (`service/read.ts`, `alarms.ts`), so the file
  * says what the page says. Only live rows: a row in the trash, or under a practice, proceeding or event in the trash, is
- * not in the file. Tasks and task templates are not here (spec §2.8).
+ * not in the file. Tasks and task templates are not here (spec §2.8), the task that IS an event least of all: the event is
+ * its row. The firm's members are written by name, the parties of a practice and of a proceeding in one cell each (`Parti`).
  *
  * The order is stable: codes in natural order (P-999 before P-1000), the rest by the date and the position the app shows,
  * so the same data gives the same file.
@@ -43,7 +45,9 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
   const liveProceeding = { deletedAt: null, practice: livePractice };
 
   const eventRows = await tx.workEvent.findMany({ where: { registerId, deletedAt: null, proceeding: liveProceeding }, include: EVENT_INCLUDE });
-  const events = (await viewEvents(tx, eventRows, today)).sort((a, b) => collator.compare(a.code, b.code));
+  const people = await loadPeople(tx);
+  const nameOf = (id: string | null): string | null => memberRef(people, id)?.name ?? null;
+  const events = (await viewEvents(tx, eventRows, today, people)).sort((a, b) => collator.compare(a.code, b.code));
 
   const practices = byCode(await tx.workPractice.findMany({ where: { registerId, deletedAt: null } }));
   // The practice's computed columns are the card's (`practiceCard`): the events in the card's own order (by effective day,
@@ -61,6 +65,19 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
   const proceedings = byCode(await tx.workProceeding.findMany({ where: { registerId, deletedAt: null, practice: livePractice }, include: { practice: { select: { code: true } } } }));
   const areas = await areasByType(tx);
 
+  // The parties of the live practices, in the app's order; a proceeding's own under its id, the practice's under the practice's.
+  const partyRows = (
+    await tx.workParty.findMany({
+      where: { registerId, deletedAt: null, practice: livePractice, OR: [{ proceedingId: null }, { proceeding: { deletedAt: null } }] },
+      select: { practiceId: true, proceedingId: true, role: true, label: true, position: true, createdAt: true, id: true, subject: { select: { name: true } } },
+    })
+  ).sort((a, b) => a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1));
+  const partiesOf = new Map<string, { role: string; label: string | null; name: string }[]>();
+  for (const party of partyRows) {
+    const key = party.proceedingId ?? party.practiceId;
+    partiesOf.set(key, [...(partiesOf.get(key) ?? []), { role: party.role, label: party.label, name: party.subject.name }]);
+  }
+
   const diary = await tx.workDiaryEntry.findMany({
     where: { registerId, deletedAt: null, practice: livePractice },
     include: { practice: { select: { code: true } } },
@@ -76,12 +93,9 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
   const rows: Partial<Record<SheetId, Row[]>> = {
     practices: practices.map((row) => ({
       code: row.code,
-      client: row.client,
-      counterparty: row.counterparty,
-      counterpartyLawyer: row.counterpartyLawyer,
-      counterpartyLawyerPec: row.counterpartyLawyerPec,
-      responsible: row.responsible,
-      collaborator: row.collaborator,
+      parties: partiesCell(partiesOf.get(row.id) ?? []),
+      responsible: nameOf(row.responsibleMemberId),
+      collaborator: nameOf(row.collaboratorMemberId),
       status: row.status,
       outcome: row.outcome,
       quoteStatus: row.quoteStatus,
@@ -101,7 +115,7 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
       clientRole: row.clientRole,
       court: row.court,
       section: row.section,
-      judge: row.judge,
+      parties: partiesCell(partiesOf.get(row.id) ?? []),
       docketNumber: row.docketNumber,
       decisionNumber: row.decisionNumber,
       valueCents: row.valueCents,
@@ -130,7 +144,7 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
       alarm: event.alarm?.text ?? null,
       mode: event.mode,
       peremptory: event.peremptory,
-      responsible: event.responsible,
+      responsible: event.responsible?.name ?? null,
       noticeDays: event.noticeDays,
       toVerify: event.toVerify,
       notes: event.notes,
@@ -146,7 +160,14 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
       expectedAmountCents: event.expectedAmountCents,
       paidAmountCents: event.paidAmountCents,
     })),
-    diary: diary.map((row) => ({ practice: row.practice.code, date: row.date, author: row.author, text: row.text, kind: row.kind })),
+    diary: diary.map((row) => ({
+      practice: row.practice.code,
+      date: row.date,
+      // The member's name; an entry that came from a workbook or an import may hold a written name only.
+      author: nameOf(row.authorMemberId) ?? row.author,
+      text: row.text,
+      kind: row.kind,
+    })),
     rules: rules.map((row) => ({
       code: row.code,
       description: row.description,
@@ -162,7 +183,8 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
       origin: row.origin,
       validated: row.validatedAt !== null,
       validatedAt: row.validatedAt,
-      validatedBy: row.validatedBy,
+      // The member's name; the catalogue's own mark («LexCraft (G-633)») is no member and is written as it is.
+      validatedBy: nameOf(row.validatedByMemberId) ?? row.validatedBy,
     })),
     holidays: holidays.map((row) => ({ date: row.date, label: row.label, court: row.court === '' ? null : row.court })),
     lists: lists.map((row) => ({
@@ -176,13 +198,24 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
   if (includeLog) {
     const changes = await tx.workChange.findMany({ where: { registerId, entity: { in: Object.keys(ENTITY_SHEET) } }, orderBy: [{ at: 'asc' }, { id: 'asc' }] });
     rows.log = changes.flatMap((change): Row[] => {
+      // The «persons» list is gone (the members are the list): what the one-time step logged of it names nothing now.
+      if (change.entity === 'list' && change.code === 'persons') return [];
       const sheet = sheetOf(ENTITY_SHEET[change.entity]);
-      const base = { at: change.at, author: change.author, entity: sheet.name, code: logCode(change.entity, change.code), source: change.source };
+      // The session's member, by name; a write of the workbook, an import or the MCP server has a written name only.
+      const author = nameOf(change.authorMemberId) ?? change.author;
+      const base = { at: change.at, author, entity: sheet.name, code: logCode(change.entity, change.code), source: change.source };
       // The trash and the way back are shown as what they are, without the timestamp (the first column has it).
       if (change.field === 'deletedAt') return [{ ...base, field: change.after === null ? 'Ripristino' : 'Cestino', before: null, after: null }];
       // Only what the workbook has a column for: not the dossier's id, the engine's record, nor any id of a row.
-      const column = sheet.columns.find((candidate) => candidate.key === change.field || candidate.field === change.field);
+      const column = sheet.columns.find((candidate) => candidate.key === change.field || candidate.field === change.field || candidate.memberField === change.field);
       const model = MODEL_OF[sheet.id];
+      // A member's column logs the member's id: shown by name (an id that names nobody is no value to show). What was
+      // written before the members as a name (the column's own key) is shown as it was written.
+      if (column && (column.member ? change.field === column.field : change.field === column.memberField)) {
+        const name = (id: string | null): string | null => (id === null ? null : nameOf(id));
+        return [{ ...base, field: column.header, before: name(change.before), after: name(change.after) }];
+      }
+      if (column?.member && change.field === column.key) return [{ ...base, field: column.header, before: change.before, after: change.after }];
       const isLink = column !== undefined && column.field !== undefined && column.field !== column.key && change.field === column.field && change.field.endsWith('Id');
       if (!column || isLink || (model !== undefined && NOT_IN_WORKBOOK[model].includes(change.field))) return [];
       return [{ ...base, field: column.header, before: logged(column, change.before), after: logged(column, change.after) }];

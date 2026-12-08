@@ -8,7 +8,7 @@ import { cellOf, headers, parts, readWorkbook } from './support.excel';
 
 // Invented data: nothing here is a real client.
 const PRACTICE: Row = {
-  code: 'P-001', client: 'Cliente Alfa', counterparty: 'Controparte Beta & Figli <srl>', responsible: 'Avv. Gamma', status: 'in_decision', quoteStatus: 'sent',
+  code: 'P-001', parties: 'Cliente: Cliente Alfa; Controparte: Controparte Beta & Figli <srl>', responsible: 'Avv. Gamma', status: 'in_decision', quoteStatus: 'sent',
   quoteAmountCents: 123_456, insolvencyProcedure: true, notes: 'Prima riga\nseconda riga', nextDate: '2027-03-10', daysLeft: -5, alarm: 'Scaduto',
 };
 const PROCEEDING: Row = { code: 'P-001-A', practice: 'P-001', type: 'Giudizio ordinario', area: 'judicial', court: 'Tribunale di Prova', valueCents: 5_000_000, valueIndeterminable: false, status: 'open', summerSuspension: 'yes', docketNumber: '123/2026' };
@@ -64,8 +64,9 @@ describe('a new workbook', () => {
     const practices = workbook.getWorksheet('Pratiche')!;
     const cell = (header: string) => cellOf(practices, header, 2).value;
     expect(cell('Codice')).toBe('P-001');
-    expect(cell('Cliente')).toBe('Cliente Alfa');
-    expect(cell('Controparte')).toBe('Controparte Beta & Figli <srl>');
+    expect(cell('Parti (calcolato)')).toBe('Cliente: Cliente Alfa; Controparte: Controparte Beta & Figli <srl>');
+    expect(cell('Responsabile')).toBe('Avv. Gamma');
+    expect(cell('Collaboratore')).toBeNull();
     expect(cell('Note')).toBe('Prima riga\nseconda riga');
     expect(cell('Stato')).toBe('In decisione');
     expect(cell('Stato del preventivo')).toBe('Inviato');
@@ -73,7 +74,6 @@ describe('a new workbook', () => {
     expect(cell('Procedura concorsuale')).toBe(true);
     expect(cell('Giorni alla prossima data (calcolato)')).toBe(-5);
     expect(cell('Allarme (calcolato)')).toBe('Scaduto');
-    expect(cell('Avvocato controparte')).toBeNull();
     expect((cell('Prossima data (calcolato)') as Date).toISOString().slice(0, 10)).toBe('2027-03-10');
 
     const events = workbook.getWorksheet('Eventi')!;
@@ -119,7 +119,7 @@ describe('a new workbook', () => {
     expect(events).toMatch(/<c r="G2" s="\d+"><v>0\.3958333333333333<\/v><\/c>/);
     expect(events).not.toMatch(/<c r="F2"[^>]*t="inlineStr"/);
     const practices = files['xl/worksheets/sheet1.xml'];
-    expect(practices).toMatch(/<c r="K2" s="\d+"><v>1234\.56<\/v><\/c>/);
+    expect(practices).toMatch(/<c r="H2" s="\d+"><v>1234\.56<\/v><\/c>/);
     const styles = files['xl/styles.xml'];
     expect(styles).toContain('formatCode="dd/mm/yyyy"');
     expect(styles).toContain('formatCode="hh:mm"');
@@ -142,21 +142,21 @@ describe('a text a spreadsheet could read as a formula', () => {
   const TEXTS = ['=1+1', '+1+1', '-1+1', '@SUM(A1:A2)', '\t=1+1', '\r=1+1', '\n=1+1', '＝1+1', '＋1', '－1', '＠SUM(1)', "=HYPERLINK(\"http://example.invalid\",\"x\")", "=cmd|' /C calc'!A0", '  =1+1'];
 
   it('is stored as a string in every cell kind, and read back as that text', async () => {
-    const bytes = writeWorkbook({ practices: TEXTS.map((text, at) => ({ code: `P-${String(at + 1).padStart(3, '0')}`, client: text, counterparty: text, notes: text, alarm: text })) });
+    const bytes = writeWorkbook({ practices: TEXTS.map((text, at) => ({ code: `P-${String(at + 1).padStart(3, '0')}`, parties: text, responsible: text, notes: text, alarm: text })) });
     const files = parts(bytes);
     const xml = files['xl/worksheets/sheet1.xml'];
     expect(xml).not.toMatch(/<f[ >\/]/);
     const workbook = await readWorkbook(bytes);
     const sheet = workbook.getWorksheet('Pratiche')!;
     TEXTS.forEach((text, at) => {
-      for (const header of ['Cliente', 'Controparte', 'Note', 'Allarme (calcolato)']) {
+      for (const header of ['Parti (calcolato)', 'Responsabile', 'Note', 'Allarme (calcolato)']) {
         const cell = cellOf(sheet, header, at + 2);
         expect({ header, text, type: cell.type }).toEqual({ header, text, type: ExcelJS.ValueType.String });
         expect(cell.value).toBe(text.replace(/\r/g, '\r'));
       }
     });
     // Each of those cells is an inline string, and its style says «quote prefix», so retyping it in Excel does not make a formula.
-    const cells = [...xml.matchAll(/<c r="([BCLP])(\d+)" s="(\d+)" t="inlineStr">/g)].filter((match) => Number(match[2]) >= 2);
+    const cells = [...xml.matchAll(/<c r="([BCIM])(\d+)" s="(\d+)" t="inlineStr">/g)].filter((match) => Number(match[2]) >= 2);
     expect(cells.length).toBe(TEXTS.length * 4);
     const styles = parts(bytes)['xl/styles.xml'];
     const xfs = [...styles.matchAll(/<xf numFmtId="\d+"[^>]*\/>/g)].map((match) => match[0]).slice(1);
@@ -164,8 +164,8 @@ describe('a text a spreadsheet could read as a formula', () => {
   });
 
   it('does not flag an ordinary text with the quote prefix', () => {
-    const files = parts(writeWorkbook({ practices: [{ code: 'P-001', client: 'Rossi' }] }));
-    const style = Number(/<c r="B2" s="(\d+)"/.exec(files['xl/worksheets/sheet1.xml'])![1]);
+    const files = parts(writeWorkbook({ practices: [{ code: 'P-001', responsible: 'Rossi' }] }));
+    const style = Number(/<c r="C2" s="(\d+)"/.exec(files['xl/worksheets/sheet1.xml'])![1]);
     const xfs = [...files['xl/styles.xml'].matchAll(/<xf numFmtId="\d+"[^>]*\/>/g)].map((match) => match[0]).slice(1);
     expect(xfs[style]).not.toContain('quotePrefix');
   });

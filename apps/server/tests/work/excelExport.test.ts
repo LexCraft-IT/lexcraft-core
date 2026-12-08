@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { attachShellPicker, detachShellPicker, type ShellPicker } from '../../src/work/excel/pick';
-import { authHeader, computedEvent, createTestUser, handEvent, lawyer, made, onLocalFile, prisma, request, app, type Lawyer } from './support';
+import { addMember, addParty, addSubject, authHeader, computedEvent, createTestUser, handEvent, lawyer, made, onLocalFile, prisma, request, app, type Lawyer } from './support';
 import { SHEETS } from '../../src/work/excel/layout';
 import { cellOf, headers, readWorkbook } from './support.excel';
 
@@ -13,6 +13,7 @@ import { cellOf, headers, readWorkbook } from './support.excel';
  */
 
 const CANARIES = ['CANARIO-CLIENTE-Rossi', 'CANARIO-CONTROPARTE-Bianchi', 'CANARIO-TITOLO-Memoria', 'CANARIO-CARTELLA-Verdi'];
+const JUDGE = 'CANARIO-GIUDICE-Neri';
 const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64');
 const folders: string[] = [];
 const folder = (): string => {
@@ -44,8 +45,14 @@ afterEach(() => {
 });
 
 async function withData(api: Lawyer) {
-  const { practice, proceeding } = await made(api, { client: CANARIES[0], counterparty: CANARIES[1], responsible: 'Avv. Prova', status: 'in_decision' });
-  const hearing = await handEvent(api, proceeding.code, '2027-03-10', { title: CANARIES[2] });
+  const responsible = await addMember(api, 'Avv. Prova');
+  const { practice, proceeding } = await made(api, { responsibleMemberId: responsible, status: 'in_decision' });
+  // The parties are the address book's: two on the practice and a judge on the proceeding.
+  await addParty(api, practice.code, await addSubject(api, CANARIES[0]), 'client');
+  await addParty(api, practice.code, await addSubject(api, CANARIES[1]), 'counterparty');
+  await addParty(api, practice.code, await addSubject(api, JUDGE), 'judge', { proceeding: proceeding.code });
+  const hearing = await handEvent(api, proceeding.code, '2027-03-10', { title: CANARIES[2], responsibleMemberId: responsible });
+  await api.post('/diary', { practice: practice.code, date: '2027-03-01', text: 'Telefonata', authorMemberId: responsible });
   const term = await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
   return { practice, proceeding, hearing, term };
 }
@@ -84,14 +91,24 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual(['Pratiche', 'Procedimenti', 'Eventi', 'Diario', 'Regole', 'Festivi', 'Elenchi']);
     const practices = workbook.getWorksheet('Pratiche')!;
     expect(cellOf(practices, 'Codice', 2).value).toBe(practice.code);
-    expect(cellOf(practices, 'Cliente', 2).value).toBe(CANARIES[0]);
+    // The parties in one read only cell; the old columns are gone, and the member answers by name.
+    expect(cellOf(practices, 'Parti (calcolato)', 2).value).toBe(`Cliente: ${CANARIES[0]}; Controparte: ${CANARIES[1]}`);
+    for (const gone of ['Cliente', 'Controparte', 'Avvocato controparte', 'PEC avvocato controparte']) expect(headers(practices)).not.toContain(gone);
+    expect(cellOf(practices, 'Responsabile', 2).value).toBe('Avv. Prova');
     expect(cellOf(practices, 'Stato', 2).value).toBe('In decisione');
+    const proceedings = workbook.getWorksheet('Procedimenti')!;
+    expect(headers(proceedings)).not.toContain('Giudice');
+    expect(cellOf(proceedings, 'Parti (calcolato)', 2).value).toBe(`Giudice: ${JUDGE}`);
+    expect(cellOf(workbook.getWorksheet('Diario')!, 'Autore', 2).value).toBe('Avv. Prova');
     const events = workbook.getWorksheet('Eventi')!;
     expect(headers(events)).toContain('Data calcolata (calcolato)');
     const rows = [2, 3].map((row) => ({ code: cellOf(events, 'Codice', row).value, effective: cellOf(events, 'Data effettiva (calcolato)', row).value }));
     expect(rows.map((row) => row.code)).toEqual([hearing.code, term.code]);
     // The computed term is written as a value, the same date the page shows.
     expect((rows[1].effective as Date).toISOString().slice(0, 10)).toBe(term.effectiveDate);
+    expect(cellOf(events, 'Responsabile', 2).value).toBe('Avv. Prova');
+    // The event's own task (the impegno) is no row of the workbook: the event is its row, and there is no task sheet.
+    expect(events.rowCount).toBe(3);
     expect(cellOf(events, 'Evento di partenza', 3).value).toBe(hearing.code);
     expect(cellOf(events, 'Regola', 3).value).toBe('MEM-171TER-1');
     // The firm's rules and lists come with it: the catalogue is seeded at first use.
@@ -124,7 +141,7 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
   it('leaves out what is in the trash, and what hangs from it', async () => {
     const api = await lawyer();
     const { practice, proceeding, hearing, term } = await withData(api);
-    const other = await made(api, { client: 'Altro cliente' });
+    const other = await made(api);
     expect((await api.del(`/practices/${other.practice.code}?version=${other.practice.version}`)).status).toBe(200);
     expect((await api.del(`/events/${term.code}?version=${term.version}`)).status).toBe(200);
     const shell = fakeShell();
@@ -175,8 +192,12 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     expect((await api.del(`/events/${term.code}?version=${term.version}`)).status).toBe(200);
     const trashed = await prisma.workEvent.findFirstOrThrow({ where: { code: term.code } });
     expect((await api.post(`/events/${term.code}/restore`, { version: trashed.version })).status).toBe(200);
-    await api.patch(`/practices/${practice.code}`, { version: practice.version, notes: 'una nota' });
+    const prova = await addMember(api, 'Avv. Prova');
+    expect((await api.patch(`/practices/${practice.code}`, { version: practice.version, notes: 'una nota', responsibleMemberId: prova })).status).toBe(200);
     await api.put('/lists/courts', { items: [{ value: 'Tribunale di Prova' }] });
+    // A rule validated by a member: the log names the member, never its id.
+    expect((await api.post('/rules', { code: 'MIA-REGOLA-12', description: 'Un termine dello studio', reference: 'prassi', direction: 'forward', quantity: 12, unit: 'days', summerSuspension: true, holidayPolicy: 'extend', saturdayIsHoliday: true, followsPostponement: false })).status).toBe(201);
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedByMemberId: prova })).status).toBe(200);
     const shell = fakeShell();
     const target = path.join(folder(), 'registro-log.xlsx');
     const answered = api.post('/excel/export', { includeLog: true }).then((res) => res);
@@ -186,6 +207,12 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     const workbook = await readWorkbook(new Uint8Array(fs.readFileSync(target)));
     const log = workbook.getWorksheet('Registro')!;
     const rows = Array.from({ length: log.rowCount - 1 }, (_, at) => ['Foglio', 'Codice', 'Campo', 'Valore prima', 'Valore dopo'].map((header) => cellOf(log, header, at + 2).value));
+    // A member is a name in the log, as in the practice's cell, and the author of a write is the session's member by name.
+    expect(rows).toContainEqual(['Pratiche', practice.code, 'Responsabile', null, 'Avv. Prova']);
+    expect(rows).toContainEqual(['Regole', 'MIA-REGOLA-12', 'Validata da', null, 'Avv. Prova']);
+    const authors = new Set(Array.from({ length: log.rowCount - 1 }, (_, at) => cellOf(log, 'Autore', at + 2).value));
+    expect(authors.size).toBeGreaterThan(0);
+    for (const author of authors) expect(typeof author === 'string' && author.length > 0).toBe(true);
     // The trash and the restore of the event, as what they are, with no timestamp as a value.
     expect(rows).toContainEqual(['Eventi', term.code, 'Cestino', null, null]);
     expect(rows).toContainEqual(['Eventi', term.code, 'Ripristino', null, null]);

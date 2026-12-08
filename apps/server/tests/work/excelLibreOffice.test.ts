@@ -56,8 +56,8 @@ const TRICKY = '_x0041_ and _x005F_ and _x0041_x0042_ and _x0041__x0042_ stay as
 
 const DATA: Partial<Record<'practices' | 'events' | 'log', Row[]>> = {
   practices: [
-    { code: 'P-001', client: FORMULAS[4], counterparty: 'Rossi & Figli <srl>', status: 'in_decision', quoteAmountCents: 123_456, insolvencyProcedure: true, notes: `Prima riga\nseconda riga, con virgola e "virgolette"`, nextDate: '2027-03-10', daysLeft: 5 },
-    ...FORMULAS.map((text, at) => ({ code: `P-${String(at + 2).padStart(3, '0')}`, client: text, notes: TRICKY })),
+    { code: 'P-001', parties: FORMULAS[4], responsible: 'Rossi & Figli <srl>', status: 'in_decision', quoteAmountCents: 123_456, insolvencyProcedure: true, notes: `Prima riga\nseconda riga, con virgola e "virgolette"`, nextDate: '2027-03-10', daysLeft: 5 },
+    ...FORMULAS.map((text, at) => ({ code: `P-${String(at + 2).padStart(3, '0')}`, parties: text, notes: TRICKY })),
   ],
   events: [{ code: 'E-0001', proceeding: 'P-001-A', type: 'hearing', title: FORMULAS[0], date: '2026-12-31', time: '09:30', status: 'filed', peremptory: true, noticeDays: 7, effectiveDate: '2027-01-15' }],
   log: [{ at: new Date('2027-03-10T09:15:30Z'), author: 'Avv. Prova', entity: 'Pratiche', code: 'P-001', field: 'Stato', before: 'Attiva', after: 'Chiusa', source: 'app' }],
@@ -83,13 +83,13 @@ describe.skipIf(!hasSoffice)('an exported workbook in LibreOffice', () => {
       const practices = sheet('Pratiche');
       const head = practices[0];
       const at = (header: string) => head.indexOf(header);
-      expect(head.slice(0, 3)).toEqual(['Codice', 'Cliente', 'Controparte']);
+      expect(head.slice(0, 3)).toEqual(['Codice', 'Parti (calcolato)', 'Responsabile']);
       expect(head).toContain('Prossima data (calcolato)');
       const first = practices[1];
       expect(first[at('Codice')]).toBe('P-001');
       // A formula-like text is a text: LibreOffice shows it, it does not run it.
-      expect(first[at('Cliente')]).toBe(FORMULAS[4]);
-      expect(first[at('Controparte')]).toBe('Rossi & Figli <srl>');
+      expect(first[at('Parti (calcolato)')]).toBe(FORMULAS[4]);
+      expect(first[at('Responsabile')]).toBe('Rossi & Figli <srl>');
       expect(first[at('Stato')]).toBe('In decisione');
       // The locale of the machine decides the decimal comma and how a boolean is shown; the value is what counts.
       expect(first[at('Importo del preventivo')]).toMatch(/^1234[.,]56$/);
@@ -98,7 +98,7 @@ describe.skipIf(!hasSoffice)('an exported workbook in LibreOffice', () => {
       expect(first[at('Prossima data (calcolato)')]).toBe('10/03/2027');
       expect(first[at('Giorni alla prossima data (calcolato)')]).toBe('5');
       FORMULAS.forEach((text, index) => {
-        expect(practices[index + 2][at('Cliente')]).toBe(text);
+        expect(practices[index + 2][at('Parti (calcolato)')]).toBe(text);
         // Excel's own escape, written so that the text stays as it was typed.
         expect(practices[index + 2][at('Note')]).toBe(TRICKY);
       });

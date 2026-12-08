@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { FRAGMENT_SERVER_MODELS, schemaFields } from '../../src/work/classes';
 import {
-  COMPUTED_SUFFIX, LABELS, MODEL_OF, NOT_IN_WORKBOOK, SHEETS, centsToEuro, dayToSerial, euroToCents, findColumns, headerText, labelOf, normaliseHeader,
+  COMPUTED_SUFFIX, LABELS, MODEL_OF, NOT_IN_WORKBOOK, SHEETS, centsToEuro, dayToSerial, euroToCents, findColumns, headerText, labelOf, normaliseHeader, partiesCell, partyLine,
   serialToDay, serialToTime, sheetByName, sheetOf, timeToSerial, valueOfLabel,
 } from '../../src/work/excel/layout';
 import * as v from '../../src/work/validation';
@@ -136,9 +136,38 @@ describe('derived from the data model', () => {
     expect(keys(LABELS.holidayPolicy)).toEqual([...v.HOLIDAY_POLICIES].sort());
     expect(keys(LABELS.list)).toEqual([...v.LISTS].sort());
     for (const kind of v.DIARY_KINDS) expect(LABELS.diaryKind).toHaveProperty(kind);
+    expect(keys(LABELS.partyRole)).toEqual([...v.PARTY_ROLES].sort());
     // The spec's own words for the event's states (§2.4).
     expect(LABELS.eventStatus).toMatchObject({ to_do: 'Da fare', draft: 'In bozza', done: 'Fatto', filed: 'Depositato', accepted: 'Accettato', held: 'Tenuta', postponed: 'Rinviata', not_due: 'Non dovuto' });
     expect(LABELS.eventType).toMatchObject({ hearing: 'Udienza', deadline: 'Scadenza', check: 'Monitoraggio' });
+  });
+});
+
+describe('people and parties', () => {
+  it('writes the members by name and the parties in one read only column, with no old column left', () => {
+    const header = (id: Parameters<typeof sheetOf>[0]) => sheetOf(id).columns.map((column) => column.header);
+    for (const gone of ['Cliente', 'Controparte', 'Avvocato controparte', 'PEC avvocato controparte']) expect(header('practices')).not.toContain(gone);
+    expect(header('proceedings')).not.toContain('Giudice');
+    for (const id of ['practices', 'proceedings'] as const) {
+      const parties = sheetOf(id).columns.find((column) => column.key === 'parties')!;
+      expect({ id, header: parties.header, kind: parties.kind, field: parties.field }).toEqual({ id, header: 'Parti', kind: 'computed', field: undefined });
+      expect(headerText(sheetOf(id), parties)).toBe('Parti (calcolato)');
+    }
+    const members = [['practices', 'responsible', 'responsibleMemberId'], ['practices', 'collaborator', 'collaboratorMemberId'], ['events', 'responsible', 'responsibleMemberId'], ['diary', 'author', 'authorMemberId']] as const;
+    for (const [id, key, field] of members) {
+      const column = sheetOf(id).columns.find((candidate) => candidate.key === key)!;
+      expect({ id, key, field: column.field, member: column.member, kind: column.kind }).toEqual({ id, key, field, member: true, kind: 'input' });
+    }
+  });
+
+  it('says a party as «Cliente: name», a role «other» in its own words, a name on one line', () => {
+    expect(partyLine({ role: 'client', label: null, name: 'Maria Esempio' })).toBe('Cliente: Maria Esempio');
+    expect(partyLine({ role: 'counterparty_lawyer', label: null, name: 'Avv.  Luca\nProva' })).toBe('Avvocato di controparte: Avv. Luca Prova');
+    expect(partyLine({ role: 'other', label: 'custode', name: 'Ente Prova' })).toBe('custode: Ente Prova');
+    expect(partyLine({ role: 'other', label: null, name: 'Ente Prova' })).toBe('Altro: Ente Prova');
+    expect(partyLine({ role: 'other', label: '   ', name: 'Ente Prova' })).toBe('Altro: Ente Prova');
+    expect(partiesCell([])).toBeNull();
+    expect(partiesCell([{ role: 'client', label: null, name: 'Maria Esempio' }, { role: 'counterparty', label: null, name: 'Banca Prova S.p.A.' }])).toBe('Cliente: Maria Esempio; Controparte: Banca Prova S.p.A.');
   });
 });
 
@@ -199,8 +228,8 @@ describe('the Italian text of a fixed list', () => {
     expect(valueOfLabel(status, '  in DECISIONE ')).toBe('in_decision');
     expect(valueOfLabel(status, 'in_decision')).toBe('in_decision');
     expect(valueOfLabel(status, 'Boh')).toBeNull();
-    const client = sheetOf('practices').columns.find((column) => column.key === 'client')!;
-    expect(valueOfLabel(client, 'Qualunque cosa')).toBe('Qualunque cosa');
+    const notes = sheetOf('practices').columns.find((column) => column.key === 'notes')!;
+    expect(valueOfLabel(notes, 'Qualunque cosa')).toBe('Qualunque cosa');
   });
 });
 

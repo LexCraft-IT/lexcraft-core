@@ -28,12 +28,21 @@ loads in the runtime path: SpreadsheetML is written by our own code, so PR 9's i
    - Columns are found by header text (`findColumns`), never by letter; the Italian text of each fixed list goes both ways
      (`labelOf`, `valueOfLabel`); day, time and money serials are here (`dayToSerial`, `serialToDay`, …).
    - Derived from the model: a test fails on a field of a Work model that is neither a column nor on `NOT_IN_WORKBOOK`.
-     Tasks and task templates are not in the workbook (§2.8). The link to a dossier is not either: a practice is its code.
+     Tasks and task templates are not in the workbook (§2.8), the task that IS an event (the impegno's own task) least of
+     all: the event is its row. The link to a dossier is not either: a practice is its code.
+   - **People and parties** (spec `2026-12-03-work-soggetti-members-design.md`, decided 8 December). The firm's members (a
+     practice's responsible and collaborator, an event's responsible, a diary entry's author) are written by NAME in an
+     input column; the rule's validator likewise, read only. The parties are written read only: the practices sheet has one
+     computed column «Parti» («Cliente: name; Controparte: name»), the proceedings sheet the same for the proceeding's own
+     parties (the judge). The old columns Cliente, Controparte, Avvocato controparte, PEC avvocato controparte and Giudice
+     are gone; the old text fields and the member ids stay on `NOT_IN_WORKBOOK`. The change log sheet shows a member by
+     name, never by id, and the session's member as «Autore».
 2. **`xlsx.ts`**, **`csv.ts`**: the writer (values only, inline strings, serials, deterministic) and the CSV helper that
    prefixes OWASP's list (`=`, `+`, `-`, `@`, tab, CR, LF and the full-width forms).
 3. **`data.ts`**, **`export.ts`**: the live rows of the main register, the computed columns from the views' own code, the
-   log sheet from `WorkChange` (not the task templates') when asked.
-4. **The shell's pick channel** (`pick.ts`, `file.ts`, `src/local/shellLines.ts`; spec §5.8), the exact lines below.
+   members by name and the parties in their cell, the log sheet from `WorkChange` (not the task templates') when asked.
+4. **The shell's pick channel** (`pick.ts`, `file.ts`; spec §5.8), the exact lines below. `src/local/main.ts`'s one reader
+   of stdin hands the `pick` lines to it.
 5. **Routes:** `GET /api/work/excel` answers `{ linked: false, export: true }`; `POST /api/work/excel/export` takes
    `{ includeLog?: boolean }` and nothing else (any other key, a path above all, is a 400) and answers
    `{ written: true, name }`, the base name only. 409 «Esportazione annullata.» on a cancel, 409 «Nessun file scelto.»
@@ -57,8 +66,9 @@ stdin   pick id=<uuid> cancel
   absolute, without a `..` segment, ending in `.xlsx`, or the export fails with a 409.
 - `name` is `LexCraft-registro-AAAA-MM-GG.xlsx`: it never holds a client's name.
 - Only one request is pending at a time; a request unanswered for five minutes ends and a late answer is ignored.
-- The stdin contract is unchanged: its end is the end of the server. The lines after the launch line are read by a
-  listener that does not consume the stream's end.
+- The stdin contract is unchanged: its end is the end of the server. The lines after the launch line (the account's access
+  lines and these answers) are read by the one reader of stdin in `src/local/main.ts`, which does not consume the
+  stream's end.
 
 ## PR 8 — reading and import with a preview (spec §5.2, §5.10)
 

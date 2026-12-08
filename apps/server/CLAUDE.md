@@ -303,7 +303,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Italian text of each fixed list, `findColumns` (columns found by header text, never by letter), and the serials
   (a day is Excel's date serial, with its 1900 quirk). Every scalar field of the models is either a column or on
   `NOT_IN_WORKBOOK` (`tests/work/excelLayout.test.ts`): a new field of a Work model is placed in the same change.
-  Tasks are not in it. `xlsx.ts` writes a new workbook from rows: SpreadsheetML by hand, zipped with `fflate`, values
+  Tasks are not in it (the task that IS an event, `Task.isEventTask`, least of all: the event is its row). People are
+  written by name: a practice's responsible and collaborator, an event's responsible and a diary entry's author are
+  input columns marked `member` (the id on the model, `responsibleMemberId` and so on, the name in the cell; a diary
+  entry that came as a written name shows that name), a rule's validator is a read only name. The parties are one
+  computed column «Parti» on the practices sheet («Cliente: name; Controparte: name») and on the proceedings sheet (the
+  proceeding's own, the judge), read only: the old columns Cliente, Controparte, Avvocato controparte, PEC and Giudice are
+  gone, the old text fields are on `NOT_IN_WORKBOOK`, and the parties change in the app only. The log sheet shows
+  a member by name, never by id. `xlsx.ts` writes a new workbook from rows: SpreadsheetML by hand, zipped with `fflate`, values
   only (no `<f>` anywhere), text as inline strings (never a formula; a text that starts like one also gets the style
   flag `quotePrefix`; Excel's `_xHHHH_` escape is itself escaped), dates as serials under a date format, the same bytes
   for the same rows (fixed zip timestamp, no date in the properties). `csv.ts` prefixes OWASP's list (`=`, `+`, `-`,
@@ -370,7 +377,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (28 checks, the export's pick exchange among them). The CI job «local» runs both after the tests.
+  app's shell would (32 checks, the export's pick exchange among them). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a

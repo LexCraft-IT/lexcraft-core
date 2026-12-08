@@ -16,7 +16,13 @@
  * - **Derived from the data model.** `key` is the name the services' answers use (`serialize.ts`); `field` names the model
  *   field when it differs (a link to another row travels as that row's code). `tests/work/excelLayout.test.ts` checks
  *   that every field of the models is either a column or on the list of the fields the workbook leaves out.
- * - **Tasks are not in the workbook** (spec §2.8), and neither are the task templates.
+ * - **Tasks are not in the workbook** (spec §2.8), and neither are the task templates: the task that IS an event (an
+ *   impegno's own task) is the event's row, never a task row.
+ * - **People are written by name.** The firm's members (a practice's responsible and collaborator, an event's
+ *   responsible, a diary entry's author) are a column marked `member`: the file shows the member's name and an import
+ *   (the next stage) matches a name to a live member of the firm, never creating one. The parties of a practice and of a
+ *   proceeding (the client, the counterparty, a judge…) are a computed column «Parti»: one cell, «Cliente: name; Controparte:
+ *   name», read only. The parties change in the app and nowhere else.
  * - **Text** is shown in Italian where the model keeps a fixed list (`labels`): «In decisione», not `in_decision`.
  */
 
@@ -46,6 +52,10 @@ export type Column = {
   width: number;
   /** For a text column holding a fixed list of the model: the stored value and the Italian text shown for it. */
   labels?: Readonly<Record<string, string>>;
+  /** The column holds a member of the firm: `field` is the member's id, the cell shows the member's name. */
+  member?: true;
+  /** A column that shows a member's name without being written back (a rule's validator): the model field holding the member's id. */
+  memberField?: string;
 };
 
 export type SheetId = 'practices' | 'proceedings' | 'events' | 'diary' | 'rules' | 'holidays' | 'lists' | 'log';
@@ -84,13 +94,24 @@ export const LABELS = {
   holidayPolicy: { extend: 'Proroga', anticipate: 'Anticipa' },
   ruleOrigin: { lexcraft: 'Catalogo LexCraft', example: 'Esempio di studio', firm: 'Dello studio', imported: 'Importata' },
   diaryKind: { note: 'Nota', outcome: 'Esito', rule_validation: 'Validazione di una regola', reconciliation: 'Riconciliazione' },
-  list: { persons: 'Persone', courts: 'Uffici giudiziari', proceeding_types: 'Tipi di procedimento', rites: 'Riti', client_roles: 'Ruoli del cliente', hearing_modes: 'Modalità di udienza' },
+  list: { courts: 'Uffici giudiziari', proceeding_types: 'Tipi di procedimento', rites: 'Riti', client_roles: 'Ruoli del cliente', hearing_modes: 'Modalità di udienza' },
+  partyRole: {
+    client: 'Cliente',
+    counterparty: 'Controparte',
+    counterparty_lawyer: 'Avvocato di controparte',
+    co_counsel: 'Codifensore',
+    domiciliary: 'Domiciliatario',
+    judge: 'Giudice',
+    expert: 'Consulente tecnico',
+    third_party: 'Terzo',
+    other: 'Altro',
+  },
   source: { app: 'App', workbook: 'Cartella di Excel', import: 'Importazione', merge: 'Unione', mcp: 'Assistente', folder: 'Cartella della pratica' },
 } as const satisfies Record<string, Readonly<Record<string, string>>>;
 
 // --- The columns -----------------------------------------------------------------------------------------------
 
-type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels'>>;
+type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels' | 'member' | 'memberField'>>;
 
 const WIDTH: Record<ColumnType, number> = { text: 24, day: 13, time: 8, datetime: 19, integer: 10, cents: 14, boolean: 10 };
 
@@ -102,6 +123,17 @@ export function headerText(sheet: SheetLayout, column: Column): string {
   return column.kind === 'computed' && !sheet.readOnly ? `${column.header}${COMPUTED_SUFFIX}` : column.header;
 }
 
+const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** A party as the «Parti» cell says it: «Cliente: name»; a role «other» says its own words when it has them, else «Altro». */
+export const partyLine = (party: { role: string; label: string | null; name: string }): string => {
+  const own = party.role === 'other' && party.label !== null ? oneLine(party.label) : '';
+  return `${own === '' ? ((LABELS.partyRole as Record<string, string>)[party.role] ?? party.role) : own}: ${oneLine(party.name)}`;
+};
+
+/** The «Parti» cell: the parties in their order, each on `partyLine`, separated by «; ». Empty when there is none. */
+export const partiesCell = (parties: readonly { role: string; label: string | null; name: string }[]): string | null => (parties.length === 0 ? null : parties.map(partyLine).join('; '));
+
 const PRACTICES: SheetLayout = {
   id: 'practices',
   name: 'Pratiche',
@@ -111,12 +143,10 @@ const PRACTICES: SheetLayout = {
   readOnly: false,
   columns: [
     input({ key: 'code', header: 'Codice', type: 'text', required: true, width: 10 }),
-    input({ key: 'client', header: 'Cliente', type: 'text', width: 30 }),
-    input({ key: 'counterparty', header: 'Controparte', type: 'text', width: 30 }),
-    input({ key: 'counterpartyLawyer', header: 'Avvocato controparte', type: 'text', width: 28 }),
-    input({ key: 'counterpartyLawyerPec', header: 'PEC avvocato controparte', type: 'text', width: 30 }),
-    input({ key: 'responsible', header: 'Responsabile', type: 'text' }),
-    input({ key: 'collaborator', header: 'Collaboratore', type: 'text' }),
+    // The parties are the app's: the cell is read only and an import leaves it alone (the address book is the app's).
+    computed({ key: 'parties', header: 'Parti', type: 'text', width: 50 }),
+    input({ key: 'responsible', field: 'responsibleMemberId', header: 'Responsabile', type: 'text', member: true }),
+    input({ key: 'collaborator', field: 'collaboratorMemberId', header: 'Collaboratore', type: 'text', member: true }),
     input({ key: 'status', header: 'Stato', type: 'text', width: 14, labels: LABELS.practiceStatus }),
     input({ key: 'outcome', header: 'Esito', type: 'text', width: 30 }),
     input({ key: 'quoteStatus', header: 'Stato del preventivo', type: 'text', width: 16, labels: LABELS.quoteStatus }),
@@ -147,7 +177,7 @@ const PROCEEDINGS: SheetLayout = {
     input({ key: 'clientRole', header: 'Ruolo del cliente', type: 'text', width: 18 }),
     input({ key: 'court', header: 'Ufficio giudiziario', type: 'text', width: 28 }),
     input({ key: 'section', header: 'Sezione', type: 'text', width: 14 }),
-    input({ key: 'judge', header: 'Giudice', type: 'text' }),
+    computed({ key: 'parties', header: 'Parti', type: 'text', width: 40 }),
     input({ key: 'docketNumber', header: 'Numero di ruolo', type: 'text', width: 16 }),
     input({ key: 'decisionNumber', header: 'Numero della decisione', type: 'text', width: 16 }),
     input({ key: 'valueCents', header: 'Valore', type: 'cents' }),
@@ -185,7 +215,7 @@ const EVENTS: SheetLayout = {
     computed({ key: 'alarm', header: 'Allarme', type: 'text', width: 26 }),
     input({ key: 'mode', header: 'Modalità', type: 'text', width: 14, labels: LABELS.eventMode }),
     input({ key: 'peremptory', header: 'Perentorio', type: 'boolean' }),
-    input({ key: 'responsible', header: 'Responsabile', type: 'text' }),
+    input({ key: 'responsible', field: 'responsibleMemberId', header: 'Responsabile', type: 'text', member: true }),
     input({ key: 'noticeDays', header: 'Giorni di preavviso', type: 'integer', width: 12 }),
     input({ key: 'toVerify', header: 'Da verificare', type: 'boolean' }),
     input({ key: 'notes', header: 'Note', type: 'text', width: 40 }),
@@ -214,7 +244,7 @@ const DIARY: SheetLayout = {
   columns: [
     input({ key: 'practice', field: 'practiceId', header: 'Pratica', type: 'text', required: true, width: 10 }),
     input({ key: 'date', header: 'Data', type: 'day', required: true }),
-    input({ key: 'author', header: 'Autore', type: 'text' }),
+    input({ key: 'author', field: 'authorMemberId', header: 'Autore', type: 'text', member: true }),
     input({ key: 'text', header: 'Testo', type: 'text', required: true, width: 60 }),
     input({ key: 'kind', header: 'Tipo', type: 'text', width: 16, labels: LABELS.diaryKind }),
   ],
@@ -244,7 +274,7 @@ const RULES: SheetLayout = {
     computed({ key: 'origin', header: 'Origine', type: 'text', width: 18, labels: LABELS.ruleOrigin }),
     computed({ key: 'validated', header: 'Validata', type: 'boolean', width: 10 }),
     computed({ key: 'validatedAt', header: 'Validata il', type: 'datetime' }),
-    computed({ key: 'validatedBy', header: 'Validata da', type: 'text' }),
+    computed({ key: 'validatedBy', header: 'Validata da', type: 'text', memberField: 'validatedByMemberId' }),
   ],
 };
 
@@ -303,18 +333,29 @@ export const sheetOf = (id: SheetId): SheetLayout => SHEETS.find((sheet) => shee
 
 /**
  * The fields of each model the workbook leaves out on purpose: the row's own identity and bookkeeping (the code stands for
- * the id, the log for the version and the dates), the link to a dossier (the workbook knows practices by code), and the
- * engine's own record of how a date was computed.
+ * the id, the log for the version and the dates), the link to a dossier (the workbook knows practices by code), the
+ * engine's own record of how a date was computed, and what the app alone keeps (spec 2026-12-03-work-soggetti-members-design):
+ * - the old text fields of the names (a practice's client, counterparty, counterparty's lawyer and its PEC, a
+ *   proceeding's judge, and the written names of a responsible, a collaborator and a diary author), which the members
+ *   and the parties replaced: the workbook shows the members by name and the parties in one read only column;
+ * - who may see a practice (`visibility`, `groupId`) and the key it has in the web mirror (`mirrorId`), set in the app;
+ * - the hourly rate agreed for a practice, which belongs to the fees and not to this layout;
+ * - the id of the member who validated a rule (the «Validata da» column shows the name, or the catalogue's own mark);
+ * - the change log's author as a member's id: the log's «Autore» column shows the member's name.
  */
 export const NOT_IN_WORKBOOK: Readonly<Record<'WorkPractice' | 'WorkProceeding' | 'WorkEvent' | 'WorkRule' | 'WorkHoliday' | 'WorkListItem' | 'WorkDiaryEntry' | 'WorkChange', readonly string[]>> = {
-  WorkPractice: ['id', 'registerId', 'dossierId', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
-  WorkProceeding: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
-  WorkEvent: ['id', 'registerId', 'computedBy', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
-  WorkRule: ['id', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
+  WorkPractice: [
+    'id', 'registerId', 'dossierId', 'version', 'createdAt', 'updatedAt', 'deletedAt',
+    'client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec', 'responsible', 'collaborator',
+    'visibility', 'groupId', 'mirrorId', 'hourlyRateCents',
+  ],
+  WorkProceeding: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'judge'],
+  WorkEvent: ['id', 'registerId', 'computedBy', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'responsible'],
+  WorkRule: ['id', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'validatedByMemberId'],
   WorkHoliday: ['id', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
   WorkListItem: ['id', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
-  WorkDiaryEntry: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'deletedAt'],
-  WorkChange: ['id', 'registerId', 'version', 'createdAt', 'updatedAt'],
+  WorkDiaryEntry: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'author'],
+  WorkChange: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'authorMemberId'],
 };
 
 /** The model each sheet is derived from (the log's rows are the change log's). */
