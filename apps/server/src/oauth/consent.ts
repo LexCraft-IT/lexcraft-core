@@ -3,6 +3,7 @@ import { AppError } from '../middleware/errorHandler';
 import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
+import { cleanClientName } from './registration';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
@@ -99,6 +100,7 @@ export async function decideAuthorizationRequest(
   userId: string,
   approve: boolean,
   allowDelete = false,
+  deviceName?: string,
 ): Promise<{ redirectTo: string }> {
   const request = await claimable(requestId, userId);
   const now = new Date();
@@ -131,7 +133,11 @@ export async function decideAuthorizationRequest(
   const code = randomSecret();
   // The user read the current words of the texts' permission on this page (G-381 (b)): the grant records which.
   const textConsent = scopes.includes(TEXT_SCOPE) ? { textConsentVersion: TEXT_CONSENT_VERSION } : {};
+  // The desktop app registers as «LexCraft — Mac» (G-679, D5): the lawyer may name the device here, as «App collegate»
+  // will list it. Cleaned as a registration's name; an empty one keeps the name it has. Any other client keeps its own.
+  const newName = isDesktopClient(request.client.metadata as { software_id?: string }) ? cleanClientName(deviceName) : undefined;
   await prisma.$transaction(async (tx) => {
+    if (newName) await tx.oAuthClient.update({ where: { id: request.clientId }, data: { clientName: newName } });
     const live = await tx.oAuthGrant.findFirst({
       where: { userId, clientId: request.clientId, resource: request.resource, revokedAt: null },
     });
