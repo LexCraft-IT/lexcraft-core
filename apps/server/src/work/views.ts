@@ -3,6 +3,7 @@ import { addDays } from '../lingo/studyDay';
 import { dayToDate } from '../lingo/studyDays';
 import { serializeTask, VIEW_LIMIT } from '../tasks/tasks';
 import * as v from './validation';
+import { byEffectiveDate } from './alarms';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { AppError } from '../middleware/errorHandler';
 import { areasByType } from './service/lists';
@@ -95,12 +96,7 @@ export function undatedImpegni(userId: string) {
   return inWork(userId, async (tx) => ({ tasks: await undatedTasks(tx, userId) }));
 }
 
-const byDate = (a: View, b: View): number => {
-  if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
-  if (a.effectiveDate === null) return 1;
-  if (b.effectiveDate === null) return -1;
-  return a.effectiveDate < b.effectiveDate ? -1 : 1;
-};
+const byDate = byEffectiveDate;
 
 /** The week: open events with an alarm, hearings within 14 days, the others within 30. Only open events: the firm's workbook limits its week to them too. */
 export function weekView(userId: string, query: z.infer<typeof scopedDayQuerySchema>) {
