@@ -6,11 +6,13 @@ import { dateToDay } from '../../lingo/studyDays';
 import { isRecitalContent } from '../../schemas/recitalEntry';
 import { parseDecisionItemContent } from '../../schemas/decisionItem';
 import { wireNormaKey } from '../../services/studyImport';
+import { chunks } from '../chunks';
 import { inWork, todayRome, type WorkTx } from '../service/common';
+import { loadPeople, memberRef, type People } from '../service/people';
 import { listRules } from '../service/rules';
 import { EVENT_INCLUDE, viewEvents } from '../service/read';
 import { alarmsView, monthView, weekView } from '../views';
-import type { EventData, FolderModel, PracticeData, SourceData, ViewEventData } from './model';
+import type { EventData, FolderModel, PartyData, PracticeData, SourceData, ViewEventData } from './model';
 
 /**
  * Reads the main register into the model the folder is written from (`model.ts`): live practices, proceedings, events (as
@@ -21,14 +23,6 @@ import type { EventData, FolderModel, PracticeData, SourceData, ViewEventData } 
  * the reader pinned the anchors to, rule 23); a norm without one, and a decision (whose text the dossier never stores), is
  * listed by citation only. A note written by an assistant and not yet validated is not the lawyer's: it stays out.
  */
-
-const CHUNK = 500;
-
-function chunks<T>(items: readonly T[]): T[][] {
-  const out: T[][] = [];
-  for (let at = 0; at < items.length; at += CHUNK) out.push(items.slice(at, at + CHUNK));
-  return out;
-}
 
 const timeOf = (date: Date | null): string | null => (date ? date.toISOString().slice(11, 16) : null);
 const dayOf = (date: Date | null): string | null => (date ? dateToDay(date) : null);
@@ -58,6 +52,35 @@ function storedText(itemType: string, content: unknown): string | null {
   return typeof text === 'string' && text.length > 0 ? text : null;
 }
 
+const nameOf = (people: People, id: string | null): string | null => memberRef(people, id)?.name ?? null;
+
+/**
+ * The live parties of these practices, in their order, under their practice's id and, for a proceeding's own, under
+ * `practiceId proceedingId`. Read in chunks: SQLite takes 999 bound values a statement.
+ */
+async function loadParties(tx: WorkTx, practiceIds: readonly string[]): Promise<Map<string, PartyData[]>> {
+  const rows = [];
+  for (const part of chunks(practiceIds)) {
+    rows.push(...(await tx.workParty.findMany({
+      where: { practiceId: { in: part }, deletedAt: null },
+      select: { id: true, practiceId: true, proceedingId: true, subjectId: true, role: true, label: true, position: true, createdAt: true },
+    })));
+  }
+  rows.sort((a, b) => a.position - b.position || a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1));
+  const names = new Map<string, string>();
+  for (const part of chunks([...new Set(rows.map((row) => row.subjectId))])) {
+    for (const subject of await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) names.set(subject.id, subject.name);
+  }
+  const out = new Map<string, PartyData[]>();
+  for (const row of rows) {
+    const key = row.proceedingId === null ? row.practiceId : `${row.practiceId} ${row.proceedingId}`;
+    const list = out.get(key) ?? [];
+    list.push({ role: row.role, label: row.label, name: names.get(row.subjectId) ?? '' });
+    out.set(key, list);
+  }
+  return out;
+}
+
 const viewEventData = (view: { code: string; practice: string; title: string; type: string; effectiveDate: string | null; daysLeft: number | null; alarm: { text: string } | null; status: string }): ViewEventData => ({
   code: view.code,
   practice: view.practice,
@@ -75,13 +98,27 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
   const dossierIds = rows.map((row) => row.dossierId);
   const practiceIds = rows.map((row) => row.id);
 
-  const proceedings = await tx.workProceeding.findMany({ where: { registerId, deletedAt: null, practiceId: { in: practiceIds } }, orderBy: { code: 'asc' } });
+  const people = await loadPeople(tx);
+  const parties = await loadParties(tx, practiceIds);
+  const proceedings = (await Promise.all(chunks(practiceIds).map((part) => tx.workProceeding.findMany({ where: { registerId, deletedAt: null, practiceId: { in: part } } }))))
+    .flat()
+    .sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0));
   const events = await tx.workEvent.findMany({ where: { registerId, deletedAt: null, proceeding: { deletedAt: null, practice: { deletedAt: null } } }, include: EVENT_INCLUDE, orderBy: { code: 'asc' } });
   const views = await viewEvents(tx, events, today);
-  const diary = await tx.workDiaryEntry.findMany({ where: { registerId, deletedAt: null, practiceId: { in: practiceIds } }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] });
-  const tasks = await tx.task.findMany({ where: { userId, dossierId: { in: dossierIds }, deletedAt: null }, include: { workEvent: { select: { code: true } } }, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
-  const items = await tx.dossierItem.findMany({ where: { dossierId: { in: dossierIds } }, orderBy: [{ position: 'asc' }, { id: 'asc' }] });
-  const files = await tx.praticaFile.findMany({ where: { userId, dossierId: { in: dossierIds }, deletedAt: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] });
+  // Plain `findMany`s with an `in`, which Prisma splits past 999 values; the orders are kept by sorting here.
+  const diary = (await Promise.all(chunks(practiceIds).map((part) => tx.workDiaryEntry.findMany({ where: { registerId, deletedAt: null, practiceId: { in: part } } }))))
+    .flat()
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1)));
+  // The task that IS an event (an impegno's hearing, term or check) is written as the event's file, not as a task.
+  const tasks = (await Promise.all(chunks(dossierIds).map((part) => tx.task.findMany({ where: { userId, dossierId: { in: part }, deletedAt: null, isEventTask: false }, include: { workEvent: { select: { code: true } } } }))))
+    .flat()
+    .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : 1));
+  const items = (await Promise.all(chunks(dossierIds).map((part) => tx.dossierItem.findMany({ where: { dossierId: { in: part } } }))))
+    .flat()
+    .sort((a, b) => a.position - b.position || (a.id < b.id ? -1 : 1));
+  const files = (await Promise.all(chunks(dossierIds).map((part) => tx.praticaFile.findMany({ where: { userId, dossierId: { in: part }, deletedAt: null } }))))
+    .flat()
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || (a.id < b.id ? -1 : 1));
 
   // Each entry's wire key, to find the notes and highlights that sit on it.
   const keyOfItem = new Map(items.map((item) => [item.id, wireKeyOfEntry(item.itemType, item.content)]));
@@ -108,7 +145,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
       marks: view.marks.map((mark) => mark.text),
       mode: view.mode,
       peremptory: view.peremptory,
-      responsible: view.responsible,
+      responsible: view.responsible?.name ?? null,
       noticeDays: view.noticeDays,
       toVerify: view.toVerify,
       notes: view.notes,
@@ -144,12 +181,9 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
     return {
       code: row.code,
       title: row.dossier.name,
-      client: row.client,
-      counterparty: row.counterparty,
-      counterpartyLawyer: row.counterpartyLawyer,
-      counterpartyLawyerPec: row.counterpartyLawyerPec,
-      responsible: row.responsible,
-      collaborator: row.collaborator,
+      parties: parties.get(row.id) ?? [],
+      responsible: nameOf(people, row.responsibleMemberId),
+      collaborator: nameOf(people, row.collaboratorMemberId),
       status: row.status,
       outcome: row.outcome,
       quoteStatus: row.quoteStatus,
@@ -163,8 +197,9 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
         .filter((proceeding) => proceeding.practiceId === row.id)
         .map((p) => ({
           code: p.code, type: p.type, rite: p.rite, degree: p.degree, subject: p.subject, clientRole: p.clientRole, court: p.court, section: p.section,
-          judge: p.judge, docketNumber: p.docketNumber, decisionNumber: p.decisionNumber, valueCents: p.valueCents, valueIndeterminable: p.valueIndeterminable,
+          docketNumber: p.docketNumber, decisionNumber: p.decisionNumber, valueCents: p.valueCents, valueIndeterminable: p.valueIndeterminable,
           costsAwardedCents: p.costsAwardedCents, costsCollectedCents: p.costsCollectedCents, status: p.status, outcome: p.outcome, notes: p.notes, summerSuspension: p.summerSuspension,
+          parties: parties.get(`${row.id} ${p.id}`) ?? [],
         })),
       events: eventData,
       tasks: tasks
@@ -173,8 +208,9 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
           id: task.id, title: task.title, description: task.description, parentId: task.parentId, priority: task.priority,
           plannedDate: dayOf(task.plannedDate), plannedTime: timeOf(task.plannedTime), dueDate: dayOf(task.dueDate), dueTime: timeOf(task.dueTime),
           recurrence: task.recurrence, completedOn: task.completedAt ? romeDay(task.completedAt) : null, eventCode: task.workEvent?.code ?? null,
+          responsible: nameOf(people, task.workAssigneeMemberId),
         })),
-      diary: diary.filter((entry) => entry.practiceId === row.id).map((entry) => ({ id: entry.id, date: entry.date, author: entry.author, text: entry.text, kind: entry.kind })),
+      diary: diary.filter((entry) => entry.practiceId === row.id).map((entry) => ({ id: entry.id, date: entry.date, author: nameOf(people, entry.authorMemberId) ?? entry.author, text: entry.text, kind: entry.kind })),
       notesFree: entries
         .filter((item) => item.itemType === 'note' && typeof item.content === 'string' && (item.noteState === null || item.noteState === 'validated'))
         .map((item) => ({ id: item.id, title: item.title, text: item.content as string, aboutSourceId: item.aboutItemId && norms.has(item.aboutItemId) ? item.aboutItemId : null })),
@@ -194,9 +230,10 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
 export async function loadFolderModel(userId: string): Promise<FolderModel> {
   const today = todayRome();
   const practices = await inWork(userId, (tx, registerId) => loadPractices(tx, userId, registerId, today));
-  const week = await weekView(userId, { today });
-  const month = await monthView(userId, { today });
-  const alarms = await alarmsView(userId, { today });
+  // The whole firm's, whoever the session's member is: the folder is the file's, not one member's.
+  const week = await weekView(userId, { scope: 'firm', today });
+  const month = await monthView(userId, { scope: 'firm', today });
+  const alarms = await alarmsView(userId, { scope: 'firm', today });
   const rules = await listRules(userId);
   return {
     today,

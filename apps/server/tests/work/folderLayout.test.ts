@@ -25,12 +25,13 @@ const event = (over: Partial<EventData> = {}): EventData => ({
 const ARTICLE = 'Art. 1453.  Risolubilità del contratto\r\nNei contratti con prestazioni corrispettive...\n\n  comma due \u00a0con spazio unificatore.';
 
 const practice = (over: Partial<PracticeData> = {}): PracticeData => ({
-  code: 'P-001', title: 'Rossi c. Mondo S.r.l.', client: 'Rossi', counterparty: 'Mondo S.r.l.', counterpartyLawyer: null, counterpartyLawyerPec: null,
+  code: 'P-001', title: 'Rossi c. Mondo S.r.l.',
+  parties: [{ role: 'client', label: null, name: 'Rossi' }, { role: 'counterparty', label: null, name: 'Mondo S.r.l.' }, { role: 'other', label: 'custode', name: 'Verdi' }],
   responsible: 'Avv. Bianchi', collaborator: null, status: 'active', outcome: null, quoteStatus: null, quoteAmountCents: 150050, notes: 'Appunti sulla pratica.',
   insolvencyProcedure: false, nextEventCode: 'E-0001', nextEventDate: '2027-03-10', alarm: null,
-  proceedings: [{ code: 'P-001-A', type: 'Giudizio ordinario', rite: null, degree: null, subject: 'Risoluzione', clientRole: null, court: 'Tribunale di Roma', section: null, judge: null, docketNumber: '123/2027', decisionNumber: null, valueCents: 1000000, valueIndeterminable: false, costsAwardedCents: null, costsCollectedCents: null, status: 'open', outcome: null, notes: null, summerSuspension: 'yes' }],
+  proceedings: [{ code: 'P-001-A', type: 'Giudizio ordinario', rite: null, degree: null, subject: 'Risoluzione', clientRole: null, court: 'Tribunale di Roma', section: null, docketNumber: '123/2027', decisionNumber: null, valueCents: 1000000, valueIndeterminable: false, costsAwardedCents: null, costsCollectedCents: null, status: 'open', outcome: null, notes: null, summerSuspension: 'yes', parties: [{ role: 'judge', label: null, name: 'Dott. Neri' }] }],
   events: [event(), event({ code: 'E-0002', type: 'deadline', title: 'Comparsa: "conclusionale" # 2', date: null, origin: 'E-0001', rule: 'CPC-190-C1', computedDate: '2027-04-09', effectiveDate: '2027-04-09', ruleValidated: true, marks: ['spostato dal sabato'], openTaskIds: ['t-1'] })],
-  tasks: [{ id: 't-1', title: 'Preparare la comparsa', description: 'Da fare **presto**.', parentId: null, priority: 2, plannedDate: '2027-04-01', plannedTime: null, dueDate: '2027-04-09', dueTime: null, recurrence: null, completedOn: null, eventCode: 'E-0002' }],
+  tasks: [{ id: 't-1', title: 'Preparare la comparsa', description: 'Da fare **presto**.', parentId: null, priority: 2, plannedDate: '2027-04-01', plannedTime: null, dueDate: '2027-04-09', dueTime: null, recurrence: null, completedOn: null, eventCode: 'E-0002', responsible: 'Avv. Bianchi' }],
   diary: [{ id: 'd1', date: '2027-01-05', author: 'Avv. Bianchi', text: 'Colloquio con il cliente.', kind: 'note' }],
   notesFree: [{ id: 'n-1', title: 'Appunto', text: 'Una nota libera.', aboutSourceId: 's-1' }],
   anchoredNotes: [{ id: 'a-1', sourceId: 's-1', passage: 'Nei contratti con prestazioni corrispettive', text: 'Vedi Cass. 1/2020.' }],
@@ -121,7 +122,14 @@ describe('the layout (spec §8.1)', () => {
 
   it('keeps money as euros and the practice body as the lawyer wrote it, with the app blocks marked', () => {
     const p = at.get('Pratiche/P-001 Rossi c. Mondo S.r.l/P-001.md')!;
-    expect(parseDocument(p.content).front).toMatchObject({ codice: 'P-001', cliente: 'Rossi', importo_preventivo: 1500.5, titolo: 'Rossi c. Mondo S.r.l.' });
+    expect(parseDocument(p.content).front).toMatchObject({ codice: 'P-001', responsabile: 'Avv. Bianchi', importo_preventivo: 1500.5, titolo: 'Rossi c. Mondo S.r.l.' });
+    // Parties, never the old text keys: computed, as «role: name», in their order.
+    expect(parseDocument(p.content).front.calcolato_parti).toEqual(['Cliente: Rossi', 'Controparte: Mondo S.r.l.', 'custode: Verdi']);
+    for (const old of ['cliente', 'controparte', 'avvocato_controparte', 'pec_avvocato_controparte']) expect(parseDocument(p.content).front).not.toHaveProperty(old);
+    const proc = parseDocument(at.get('Pratiche/P-001 Rossi c. Mondo S.r.l/P-001-A.md')!.content).front;
+    expect(proc).not.toHaveProperty('giudice');
+    expect(proc.calcolato_parti).toEqual(['Giudice: Dott. Neri']);
+    expect(parseDocument(at.get('Pratiche/P-001 Rossi c. Mondo S.r.l/Compiti/t-1.md')!.content).front.responsabile).toBe('Avv. Bianchi');
     const body = parseDocument(p.content).body;
     expect(body.startsWith('Appunti sulla pratica.')).toBe(true);
     expect(body).toContain('<!-- lexcraft:begin procedimenti -->');

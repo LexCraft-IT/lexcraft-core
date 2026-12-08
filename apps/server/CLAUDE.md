@@ -319,8 +319,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
   `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
   dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back will
-  compare with: path, content and fingerprint are personal and never mirrored. The pure tests are
+  compare with: path, content and fingerprint are personal and never mirrored. The files carry members and parties,
+  never the old texts: `responsabile` and `collaboratore` (and an event's or a task's `responsabile`) are a member's
+  name, the parties of a practice and of a proceeding are `calcolato_parti` («Cliente: name», read-only: parties
+  change in the app only), and the task that IS an event (`Task.isEventTask`) is the event's file, never a task's.
+  The job starts after the one-time steps' gate, as the alert job does. Each pass that writes, puts back or fails is a
+  typed event `folder_written` of `src/work/activity.ts` (below). The pure tests are
   `tests/work/folderLayout.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
+- Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
+  app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
+  `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's
+  text is refused rather than stored; `data` and `at` are `personal; confirm`. Recording never throws and never fails
+  the work it describes. A new type is a new entry of `ACTIVITY`; a change of its fields bumps its version.
+  `tests/work/activity.test.ts`.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { recordActivity } from '../activity';
 import { workDb } from '../db';
 import { inWork } from '../service/common';
 import { onWorkWrite } from '../notifier';
@@ -70,20 +71,50 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
   const status = { lastWrittenAt: null as string | null, lastRunAt: null as string | null, lastReport: null as Omit<WriteReport, 'errors'> | null, errors: [] as Array<{ path: string; code: string }>, failure: null as string | null };
 
   async function once(recreateMissing: boolean): Promise<void> {
+    const started = Date.now();
+    let registerId: string | null = null;
+    let practices = 0;
+    let counts: Omit<WriteReport, 'errors'> | null = null;
+    let errorCodes: string[] = [];
+    let errorCount = 0;
     try {
       const model = await loadFolderModel(userId);
-      const registerId = await inWork(userId, async (_tx, id) => id);
-      const { errors, ...counts } = await writeFolder((pins) => layoutFolder(model, names, pins), { db: workDb, registerId, root, names, now, recreateMissing });
-      status.lastReport = counts;
+      practices = model.practices.length;
+      registerId = await inWork(userId, async (_tx, id) => id);
+      const { errors, ...written } = await writeFolder((pins) => layoutFolder(model, names, pins), { db: workDb, registerId, root, names, now, recreateMissing });
+      counts = written;
+      status.lastReport = written;
       status.errors = errors.slice(0, 20);
       status.failure = null;
-      if (counts.written > 0) status.lastWrittenAt = now().toISOString();
-      if (errors.length > 0) report(`folder: ${errors.length} file(s) not written (${[...new Set(errors.map((e) => e.code))].join(', ')})`);
+      errorCount = errors.length;
+      errorCodes = [...new Set(errors.map((e) => e.code))];
+      if (written.written > 0) status.lastWrittenAt = now().toISOString();
+      if (errors.length > 0) report(`folder: ${errors.length} file(s) not written (${errorCodes.join(', ')})`);
     } catch (error) {
       status.failure = error instanceof Error ? error.name : typeof error;
       report(`folder write failed: ${status.failure}`);
     } finally {
       status.lastRunAt = now().toISOString();
+    }
+    // What the pass did, as counts and codes (src/work/activity.ts): never a path or a name. A periodic pass that found
+    // nothing to write or put back is not an event (a file held back stays held back, pass after pass).
+    const quiet = !recreateMissing && status.failure === null && errorCount === 0 && counts !== null && counts.written === 0 && counts.restored === 0;
+    if (registerId !== null && !quiet) {
+      await recordActivity(workDb, registerId, 'folder_written', {
+        trigger: recreateMissing ? 'rewrite' : 'run',
+        names,
+        practices,
+        files: counts?.files ?? 0,
+        written: counts?.written ?? 0,
+        unchanged: counts?.unchanged ?? 0,
+        heldBack: counts?.heldBack ?? 0,
+        sourcesRestored: counts?.restored ?? 0,
+        stale: counts?.stale ?? 0,
+        errors: errorCount,
+        errorCodes: errorCodes.filter((c) => /^[A-Za-z0-9_]{1,40}$/.test(c)).slice(0, 20),
+        failed: status.failure !== null,
+        ms: Math.max(0, Date.now() - started),
+      }, now());
     }
   }
 

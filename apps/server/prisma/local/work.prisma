@@ -61,6 +61,7 @@ model WorkRegister {
   alertStates  WorkAlertState[]
   parties      WorkParty[]
   folderFiles  WorkFolderFile[]
+  activity     WorkActivity[]
 
   @@index([userId])
   @@index([parentId])
@@ -726,4 +727,25 @@ model WorkFolderFile {
   @@unique([registerId, path])
   @@index([registerId, entity, code])
   @@map("work_folder_files")
+}
+
+/// Typed, versioned events of what the app does on its own with the firm's data (the folder, the workbook): the
+/// granularity rule of 7 December 2026, `src/work/activity.ts`. `data` holds counts, codes and closed values only, by a
+/// strict schema per `type`; never a name, a title, a path or a client's text. It describes what one lawyer did, so it
+/// and its instant are personal and leave the computer only on the lawyer's word. LOCAL ONLY.
+model WorkActivity {
+  id            String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String   @map("register_id") /// class: non-personal; mirror: yes
+  type          String /// class: non-personal; mirror: yes
+  schemaVersion Int      @map("schema_version") /// class: non-personal; mirror: yes
+  data          Json     @default("{}") /// class: personal; mirror: confirm
+  at            DateTime /// class: personal; mirror: confirm
+  version       Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@index([registerId, type, at])
+  @@map("work_activity")
 }

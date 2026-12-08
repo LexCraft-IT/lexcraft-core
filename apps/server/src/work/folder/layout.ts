@@ -1,7 +1,7 @@
 import { renderDocument, wikilink, type FrontMatter } from './frontMatter';
 import { AGENTS_MD, CLAUDE_MD, CONFLICTS_MD, DOCUMENTS_BODY, README_MD } from './guide';
 import { KINDS, SCHEMA_FILES, schemaFor } from './keys';
-import type { AnchoredNoteData, EventData, FolderModel, PracticeData, ProceedingData, TaskData, ViewEventData } from './model';
+import type { AnchoredNoteData, EventData, FolderModel, PartyData, PracticeData, ProceedingData, TaskData, ViewEventData } from './model';
 import { safeName, shortId, uniqueNames } from './names';
 
 /**
@@ -76,14 +76,27 @@ export function practiceFolder(practice: Pick<PracticeData, 'code' | 'title'>, n
 
 // --- Fronts of each kind -------------------------------------------------------------------------------------------
 
+/** The role of a party as the app's pages say it. */
+const PARTY_ROLE_LABELS: Record<string, string> = {
+  client: 'Cliente',
+  counterparty: 'Controparte',
+  counterparty_lawyer: 'Avvocato di controparte',
+  co_counsel: 'Codifensore',
+  domiciliary: 'Domiciliatario',
+  judge: 'Giudice',
+  expert: 'Consulente tecnico',
+  third_party: 'Terzo',
+  other: 'Altro',
+};
+
+/** A party as one line: «Cliente: name»; a role «other» says its own words when it has them. */
+export const partyLine = (party: PartyData): string =>
+  `${party.role === 'other' && party.label ? oneLine(party.label) : (PARTY_ROLE_LABELS[party.role] ?? party.role)}: ${oneLine(party.name)}`;
+
 function practiceFront(p: PracticeData): FrontMatter {
   return {
     codice: p.code,
     titolo: p.title,
-    cliente: p.client,
-    controparte: p.counterparty,
-    avvocato_controparte: p.counterpartyLawyer,
-    pec_avvocato_controparte: p.counterpartyLawyerPec,
     responsabile: p.responsible,
     collaboratore: p.collaborator,
     stato: p.status,
@@ -94,6 +107,7 @@ function practiceFront(p: PracticeData): FrontMatter {
     calcolato_prossima_data: p.nextEventDate,
     calcolato_prossimo_evento: link(p.nextEventCode),
     calcolato_allarme: p.alarm,
+    calcolato_parti: p.parties.map(partyLine),
   };
 }
 
@@ -108,7 +122,6 @@ function proceedingFront(practice: string, p: ProceedingData): FrontMatter {
     ruolo_cliente: p.clientRole,
     ufficio: p.court,
     sezione: p.section,
-    giudice: p.judge,
     rg: p.docketNumber,
     numero_provvedimento: p.decisionNumber,
     valore_causa: euros(p.valueCents),
@@ -118,6 +131,7 @@ function proceedingFront(practice: string, p: ProceedingData): FrontMatter {
     stato: p.status,
     esito: p.outcome,
     sospensione_feriale: p.summerSuspension,
+    calcolato_parti: p.parties.map(partyLine),
   };
 }
 
@@ -172,6 +186,7 @@ function taskFront(practice: string, t: TaskData): FrontMatter {
     ora_scadenza: t.dueTime,
     ricorrenza: t.recurrence,
     completata: t.completedOn,
+    responsabile: t.responsible,
     calcolato_evento: link(t.eventCode),
   };
 }

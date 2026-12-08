@@ -74,8 +74,8 @@ describe('local migrations', () => {
     const recorded = db.prepare('SELECT count(*) AS n FROM "_lexcraft_migrations"').get() as { n: number };
     db.close();
     // The server's tables, Work in three levels, subjects and the firm's members, time and fees, the practice folder's
-    // base, and the local mode's own two.
-    expect(tables.n).toBe(82 + 11 + 8 + 3 + 1 + 2);
+    // base and the activity events, and the local mode's own two.
+    expect(tables.n).toBe(82 + 11 + 8 + 3 + 2 + 2);
     expect(recorded.n).toBe(shippedMigrations(SQL_DIR).length);
   });
 
@@ -89,7 +89,7 @@ describe('local migrations', () => {
     const good = { ...local, sqlDir: SQL_DIR };
     expect(migrateLocal(good).created).toBe(true);
     const db = open(local);
-    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(82 + 11 + 8 + 3 + 1 + 2);
+    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(82 + 11 + 8 + 3 + 2 + 2);
     db.close();
   });
 

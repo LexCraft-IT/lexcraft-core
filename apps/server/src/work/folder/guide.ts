@@ -47,10 +47,12 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
 - La chiave \`passaggio\` di \`Note ancorate/\`: è il passaggio su cui la nota è ancorata, e l'àncora vive solo nell'app. Si modifica il testo della nota, mai il passaggio.
 - \`_lexcraft/\` e \`Scadenzario/\`.
 - I campi \`codice\` e \`id\`: sono l'identità del file, non il nome.
+- Le parti (\`calcolato_parti\`: cliente, controparte, avvocati, giudice…): si cambiano solo nell'app, dove ogni parte è un soggetto della rubrica.
 
 ## Come si scrive un file
 
-- Le chiavi sono i nomi italiani che si leggono nel file: \`codice\`, \`cliente\`, \`controparte\`, \`stato\`, \`data\`, \`regola\`, \`calcolato_da\`…
+- Le chiavi sono i nomi italiani che si leggono nel file: \`codice\`, \`responsabile\`, \`stato\`, \`data\`, \`regola\`, \`calcolato_da\`…
+- \`responsabile\` e \`collaboratore\` sono membri dello studio, scritti con il nome che l'app mostra: un nome che non è di un membro rende il file non valido, e nessun membro nuovo nasce da un file.
 - Date \`AAAA-MM-GG\`, orari \`HH:MM\`, importi in euro come numero (\`1500.50\`). Un valore vuoto significa «nessuno».
 - I collegamenti sono wikilink tra virgolette: \`procedimento: "[[P-001-A]]"\`. Obsidian ne ricava il grafo della pratica.
 - Valori dei campi chiusi. Stato della pratica: ${list(v.PRACTICE_STATUSES)}. Stato dell'evento: ${list(v.EVENT_STATUSES)}. Tipo di evento: ${list(v.EVENT_TYPES)}. Sospensione feriale: \`yes\` o \`no\`.

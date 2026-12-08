@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { startFolderJob as StartFolderJob, FolderJob } from '../../src/work/folder/job';
-import { handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
+import { addMember, addParty, addSubject, handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const job = onLocalFile ? await import('../../src/work/folder/job') : null;
@@ -84,7 +84,10 @@ async function withSource(api: Lawyer, dossierId: string, text = ARTICLE) {
 describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
   it('writes the whole folder at start-up and records every file with its fingerprint and content', async () => {
     const api = await lawyer();
-    const { practice, proceeding } = await made(api, { name: 'Rossi c. Mondo', client: CANARIES[0] });
+    const responsible = await addMember(api, 'Avv. Bianchi');
+    const { practice, proceeding } = await made(api, { name: 'Rossi c. Mondo', responsibleMemberId: responsible });
+    await addParty(api, practice.code, await addSubject(api, CANARIES[0]), 'client');
+    await addParty(api, practice.code, await addSubject(api, 'Dott. Neri'), 'judge', { proceeding: proceeding.code });
     await handEvent(api, proceeding.code, '2027-03-10', { title: 'Prima udienza' });
     await api.post('/diary', { practice: practice.code, text: 'Colloquio col cliente.' });
     const root = temp();
@@ -97,12 +100,29 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
       'Pratiche/P-001 Rossi c. Mondo/P-001.md', 'Pratiche/P-001 Rossi c. Mondo/P-001-A.md', 'Pratiche/P-001 Rossi c. Mondo/Eventi/E-0001.md', 'Pratiche/P-001 Rossi c. Mondo/Diario.md', 'Pratiche/P-001 Rossi c. Mondo/Documenti.md',
     ]));
     expect(files.filter((file) => file.startsWith('_lexcraft/schema/'))).toHaveLength(9);
-    expect(read(root, 'Pratiche/P-001 Rossi c. Mondo/P-001.md')).toContain(`cliente: ${CANARIES[0]}`);
+    // Parties and members, never the old texts.
+    const front = read(root, 'Pratiche/P-001 Rossi c. Mondo/P-001.md');
+    expect(front).toContain(`calcolato_parti:\n  - "Cliente: ${CANARIES[0]}"`);
+    expect(front).toContain('responsabile: Avv. Bianchi');
+    expect(front).not.toMatch(/^(cliente|controparte|avvocato_controparte|pec_avvocato_controparte):/m);
+    expect(read(root, 'Pratiche/P-001 Rossi c. Mondo/P-001-A.md')).toContain('calcolato_parti:\n  - "Giudice: Dott. Neri"');
+    expect(read(root, 'Pratiche/P-001 Rossi c. Mondo/P-001-A.md')).not.toMatch(/^giudice:/m);
     expect(read(root, 'Pratiche/P-001 Rossi c. Mondo/Diario.md')).toContain('Colloquio col cliente.');
+    // The event's own task (the impegno) is the event's file, never a task's too.
+    expect(await prisma.task.count({ where: { userId: api.user.id, isEventTask: true } })).toBe(1);
+    expect(files.filter((file) => file.includes('/Compiti/'))).toEqual([]);
 
     const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
     const rows = await prisma.workFolderFile.findMany({ where: { registerId: register.id } });
     expect(rows.map((row) => row.path).sort()).toEqual(files.filter((file) => !file.startsWith('_lexcraft/fonti-modificate/')));
+    // The pass is a typed event of counts (the granularity rule), and a pass that changes nothing is not one.
+    const events = await prisma.workActivity.findMany({ where: { registerId: register.id, type: 'folder_written' } });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ schemaVersion: 1, data: expect.objectContaining({ trigger: 'run', names: 'titles', practices: 1, written: files.length - 0, errors: 0, failed: false }) });
+    expect(JSON.stringify(events[0].data)).not.toContain(CANARIES[0]);
+    running.schedule();
+    await running.idle();
+    expect(await prisma.workActivity.count({ where: { registerId: register.id, type: 'folder_written' } })).toBe(1);
     for (const row of rows) {
       expect(row.content).toBe(read(root, row.path));
       expect(row.fingerprint).toBe(sha(row.content));
@@ -286,7 +306,9 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
 
   it('never fails a write to Work because of the folder, and logs no client data', async () => {
     const api = await lawyer();
-    const { proceeding } = await made(api, { name: CANARIES[2], client: CANARIES[0], counterparty: CANARIES[1], notes: CANARIES[3] });
+    const { practice: canary, proceeding } = await made(api, { name: CANARIES[2], notes: CANARIES[3] });
+    await addParty(api, canary.code, await addSubject(api, CANARIES[0]), 'client');
+    await addParty(api, canary.code, await addSubject(api, CANARIES[1]), 'counterparty');
     const event = await handEvent(api, proceeding.code, '2027-03-10', { title: CANARIES[2], notes: CANARIES[3] });
     // The root is a file: nothing can be written.
     const parent = temp();
@@ -310,6 +332,15 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     const second = start(api, good);
     await second.job.idle();
     for (const line of second.reports) for (const canary of CANARIES) expect(line).not.toContain(canary);
+    // The events say what failed by its code, and name nothing: no client's datum, no path.
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const events = await prisma.workActivity.findMany({ where: { registerId: register.id } });
+    expect(events.some((row) => (row.data as { failed?: boolean; errors?: number }).failed || ((row.data as { errors?: number }).errors ?? 0) > 0)).toBe(true);
+    for (const row of events) {
+      const text = JSON.stringify(row.data);
+      for (const canary of CANARIES) expect(text).not.toContain(canary);
+      expect(text).not.toContain(parent);
+    }
   });
 });
 
@@ -322,7 +353,8 @@ const outsideLink = (root: string, relative: string, target: string) => {
 describe.skipIf(!onLocalFile)('the practice folder: names, links and what was there before', () => {
   it('with codes after titles on the same folder, carries no title over: the files move to code names', async () => {
     const api = await lawyer();
-    const { practice } = await made(api, { name: 'Rossi c. Mondo', client: CANARIES[0] });
+    const { practice } = await made(api, { name: 'Rossi c. Mondo' });
+    await addParty(api, practice.code, await addSubject(api, CANARIES[0]), 'client');
     await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Bozza Rossi', content: 'Testo della bozza.' } });
     const root = temp();
     const titled = start(api, root);

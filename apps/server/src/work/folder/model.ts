@@ -23,6 +23,7 @@ export type EventData = {
   marks: string[];
   mode: string | null;
   peremptory: boolean;
+  /** Who answers for it, a member of the firm, by name: its own, not the practice's. */
   responsible: string | null;
   noticeDays: number | null;
   toVerify: boolean;
@@ -55,7 +56,6 @@ export type ProceedingData = {
   clientRole: string | null;
   court: string | null;
   section: string | null;
-  judge: string | null;
   docketNumber: string | null;
   decisionNumber: string | null;
   valueCents: number | null;
@@ -66,6 +66,8 @@ export type ProceedingData = {
   outcome: string | null;
   notes: string | null;
   summerSuspension: string | null;
+  /** The parties of the proceeding alone (a judge, an expert), in their order. */
+  parties: PartyData[];
 };
 
 export type TaskData = {
@@ -82,9 +84,18 @@ export type TaskData = {
   completedOn: string | null;
   /** The code of the event that generated it. */
   eventCode: string | null;
+  /** The member of the firm the task is given to, by name. */
+  responsible: string | null;
 };
 
+/** `author`: the member who wrote it, by name, or the name written with it when it came from a workbook or an import. */
 export type DiaryData = { id: string; date: string; author: string | null; text: string; kind: string };
+
+/**
+ * A party of a practice or of a proceeding (spec 2026-12-03 §2.2): a subject of the address book with a role. Its
+ * subject's name and the role's free words are a client's data, like everything else in the folder.
+ */
+export type PartyData = { role: string; label: string | null; name: string };
 
 /** A free note of the dossier (an entry of type note). */
 export type NoteData = { id: string; title: string; text: string; aboutSourceId: string | null };
@@ -103,10 +114,9 @@ export type PracticeData = {
   code: string;
   /** The dossier's name. */
   title: string;
-  client: string | null;
-  counterparty: string | null;
-  counterpartyLawyer: string | null;
-  counterpartyLawyerPec: string | null;
+  /** The parties of the whole practice, in their order; a proceeding's own are on the proceeding. */
+  parties: PartyData[];
+  /** Members of the firm, by name. */
   responsible: string | null;
   collaborator: string | null;
   status: string;

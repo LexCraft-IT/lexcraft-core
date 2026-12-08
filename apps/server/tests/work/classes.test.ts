@@ -24,7 +24,7 @@ describe('the classes of the Work fields (spec §11.1)', () => {
       // Time, expenses and fee documents (spec 2026-12-07).
       'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
       // The practice folder's base (spec §8.4).
-      'WorkFolderFile',
+      'WorkFolderFile', 'WorkActivity',
     ]));
   });
 
