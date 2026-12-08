@@ -57,6 +57,7 @@ describe.skipIf(!onLocalFile)('versions, the summary, the deletion for good and 
     expect((await multipart(api, `/documents/${first.id}/versions`, { version: '2' }, { content: PDF, name: 'x.pdf' })).body.error).toBe('version_conflict');
     expect((await multipart(api, `/documents/${first.id}/versions`, { version: '3' })).body.error).toBe('document_empty');
     expect((await multipart(api, `/documents/${first.id}/versions`, { version: '3', practice: 'P-002' }, { content: PDF, name: 'x.pdf' })).status).toBe(400);
+    expect((await multipart(api, `/documents/${first.id}/versions`, { version: '3', note: 'n'.repeat(301) }, { content: PDF, name: 'x.pdf' })).status).toBe(400);
     expect(readdirSync(dir)).toHaveLength(stored);
     expect((await changesOf('document', practice.code)).filter(([field]) => field === 'fileVersion')).toEqual([['fileVersion', null, '1'], ['fileVersion', '1', '2'], ['fileVersion', '2', '3']]);
   });
@@ -69,16 +70,20 @@ describe.skipIf(!onLocalFile)('versions, the summary, the deletion for good and 
     await multipart(api, `/documents/${a.id}/versions`, { version: '1' }, { content: Buffer.alloc(50, 2), name: 'a2.pdf' });
     await multipart(api, '/documents', { practice: practice.code, folder: 'Atti di causa/Memorie' }, { content: Buffer.alloc(30, 3), name: 'b.docx' });
     await multipart(api, '/documents', { practice: practice.code }, { content: Buffer.alloc(7, 4), name: 'c.jpg' });
+    // Its type is its current file's, whatever its name says: a Word file over a PDF's name.
+    const f = (await multipart(api, '/documents', { practice: practice.code, folder: 'Prove' }, { content: Buffer.alloc(3, 7), name: 'f.pdf' })).body;
+    const fNow = (await multipart(api, `/documents/${f.id}/versions`, { version: '1' }, { content: Buffer.alloc(2, 8), name: 'f.docx' })).body;
+    expect(fNow).toMatchObject({ name: 'f.pdf', type: 'word' });
     const gone = (await multipart(api, '/documents', { practice: practice.code }, { content: Buffer.alloc(1000, 5), name: 'd.pdf' })).body;
     await multipart(api, '/documents', { practice: other.practice.code }, { content: Buffer.alloc(9, 6), name: 'e.pdf' });
     expect((await api.del(`/documents/${gone.id}?version=1`)).status).toBe(200);
     const summary = (await api.get(`/practices/${practice.code}/documents/summary`)).body;
     expect(summary).toEqual({
       practice: { code: practice.code },
-      count: 3,
-      bytes: 187,
-      byType: [{ type: 'pdf', count: 1, bytes: 150 }, { type: 'word', count: 1, bytes: 30 }, { type: 'image', count: 1, bytes: 7 }],
-      folders: [{ folder: '', count: 1 }, { folder: 'Atti di causa', count: 1 }, { folder: 'Atti di causa/Memorie', count: 1 }],
+      count: 4,
+      bytes: 192,
+      byType: [{ type: 'pdf', count: 1, bytes: 150 }, { type: 'word', count: 2, bytes: 35 }, { type: 'image', count: 1, bytes: 7 }],
+      folders: [{ folder: '', count: 1 }, { folder: 'Atti di causa', count: 1 }, { folder: 'Atti di causa/Memorie', count: 1 }, { folder: 'Prove', count: 1 }],
     });
     expect((await api.get('/practices/P-999/documents/summary')).status).toBe(404);
   });

@@ -402,9 +402,11 @@ export async function documentContent(userId: string, id: string, number?: numbe
 export const versionUploadSchema = z
   .object({
     version: z.coerce.number().int().min(1, { message: 'Versione non valida.' }),
-    note: z.string().max(2000).optional().transform((raw) => {
+    // What changed in this version: refused past 300 characters, never cut.
+    note: z.string().max(2000).optional().transform((raw, ctx) => {
       const text = raw === undefined ? undefined : raw.normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
-      return text === undefined ? undefined : text === '' ? null : [...text].slice(0, 300).join('');
+      if (text !== undefined && [...text].length > 300) ctx.addIssue({ code: 'custom', message: 'La nota supera 300 caratteri.' });
+      return text === undefined ? undefined : text === '' ? null : text;
     }),
     rename: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).optional(),
   })
