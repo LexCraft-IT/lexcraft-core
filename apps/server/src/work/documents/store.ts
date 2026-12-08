@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -110,7 +110,8 @@ export async function storedFiles(store: Pick<WorkStore, 'dir'>): Promise<Array<
   const now = Date.now();
   const out: Array<{ name: string; ageMs: number }> = [];
   for (const name of names) {
-    const info = await stat(path.join(store.dir, name)).catch(() => null);
+    // The entry itself, never what a link points to: a link is not a file of the store.
+    const info = await lstat(path.join(store.dir, name)).catch(() => null);
     if (info?.isFile()) out.push({ name, ageMs: now - info.mtimeMs });
   }
   return out;
