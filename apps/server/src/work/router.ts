@@ -1,4 +1,5 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
@@ -16,6 +17,7 @@ import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
+import { MAX_DOCUMENT_BYTES, contentQuerySchema, documentContent, documentQuerySchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
@@ -71,7 +73,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -421,6 +423,71 @@ router.get('/views/to-bill', async (req, res) => {
 });
 router.get('/views/fees', async (req, res) => {
   res.json(await feesView(who(req), feesQuerySchema.parse(req.query)));
+});
+
+// --- A practice's documents (spec 2026-12-07-work-documents-design §6) --------------------------------------------
+
+/** The multipart of an import: one file, a few short text fields, nothing written to the disk unencrypted. */
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 8, fieldSize: 4096, parts: 9 },
+  // UTF-8 file names: an accented Italian name otherwise arrives as latin1.
+  defParamCharset: 'utf8',
+});
+const TOO_LARGE = { detail: 'Il file supera 100 MB.', error: 'document_too_large' } as const;
+
+/** 503 before the body is read when the store is not there; 413 before it is read when it is declared too large. */
+function beforeUpload(req: Request, res: Response, next: NextFunction): void {
+  try {
+    requireWorkStore();
+  } catch (error) {
+    return next(error);
+  }
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_DOCUMENT_BYTES + 64 * 1024) {
+    res.set('Connection', 'close');
+    res.status(413).json(TOO_LARGE);
+    return;
+  }
+  documentUpload.single('file')(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return void res.status(413).json(TOO_LARGE);
+    // Never the field's name nor its text: a multipart part is the caller's.
+    res.status(400).json({ detail: 'Caricamento non valido: un solo file, nel campo «file», e i campi del documento.' });
+  });
+}
+
+router.get('/documents', async (req, res) => {
+  res.json(await listDocuments(who(req), documentQuerySchema.parse(req.query)));
+});
+router.post('/documents', beforeUpload, async (req, res) => {
+  created(res, await importDocument(who(req), importDocumentSchema.parse(req.body ?? {}), req.file));
+});
+router.get('/documents/:documentId', async (req, res) => {
+  res.json(await getDocument(who(req), req.params.documentId));
+});
+router.patch('/documents/:documentId', async (req, res) => {
+  res.json(await updateDocument(who(req), req.params.documentId, updateDocumentSchema.parse(req.body)));
+});
+router.delete('/documents/:documentId', async (req, res) => {
+  res.json(await trashDocument(who(req), req.params.documentId, versionOf(req)));
+});
+router.post('/documents/:documentId/restore', async (req, res) => {
+  res.json(await restoreDocument(who(req), req.params.documentId, versionQuerySchema.parse(req.body).version));
+});
+/**
+ * A document's file, always as a download (spec §2, «Risks first»): the app's pages and this server share an origin,
+ * so nothing a client sent is ever answered as something the window would draw or run.
+ */
+router.get('/documents/:documentId/content', async (req, res) => {
+  const { number } = contentQuerySchema.parse(req.query);
+  const { name, content } = await documentContent(who(req), req.params.documentId, number);
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.attachment(name);
+  res.type('application/octet-stream');
+  res.send(content);
 });
 
 // --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------

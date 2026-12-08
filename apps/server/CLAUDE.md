@@ -235,6 +235,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   documents' recipients back, as a party's. No message repeats a reason, a note or a recipient; the log names a
   document and a collection by their practice's code, and holds each entry that joins or leaves a document and each
   rate the issue writes (`logChangesOf`, one write for many rows), the document by its number.
+- A practice's documents (B2, `docs/superpowers/specs/2026-12-07-work-documents-design.md`, G-696…G-699; plan
+  `docs/superpowers/plans/2026-12-08-work-documents.md`; `service/documents.ts`, `src/work/documents/`). Two local
+  tables, `WorkDocument` and `WorkDocumentVersion`; **the bytes are in the encrypted store** (`documents/store.ts`,
+  `<data folder>/work-files/`, `WORK_FILES_DIR` and `WORK_FILES_KEY`, the key derived from the database's in
+  `src/local/main.ts` with a label of its own): one file per version named by its id, its own key wrapped in
+  `wrappedKey`, the id as AAD. Never in the database, never in `PraticaFile` (G-665), never in the practice folder
+  (G-697). A file is written **before** its rows and outside any transaction (the one connection is not held while
+  100 MB are encrypted), and removed if the rows are not written; a download is read after its transaction too.
+  **Always a download** (`router.ts`): `application/octet-stream`, `attachment`, `nosniff`, `sandbox` CSP, whatever
+  the file is, since the app's pages share this server's origin. A name and a folder are labels
+  (`documents/files.ts`: `cleanFileName`, `cleanFolder`); nothing on the disk is named after them. `type` is from the
+  extension and is a label; `preview` is from the first bytes, at import (PDF, PNG, JPEG, GIF, WebP within 40
+  megapixels; never SVG). `/documents` (100 a page, the newest date first; `type` filters the page's own rows).
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event

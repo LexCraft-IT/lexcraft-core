@@ -296,6 +296,9 @@ describe('the helpers', () => {
     expect(Buffer.from(first.filesKey, 'base64')).toHaveLength(32);
     expect(first.jwtSecret).not.toContain(key);
     expect(Buffer.from(first.filesKey, 'base64').toString('hex')).not.toBe(key);
+    // The documents' store has a key of its own, never the act files'.
+    expect(Buffer.from(first.workFilesKey, 'base64')).toHaveLength(32);
+    expect(first.workFilesKey).not.toBe(first.filesKey);
   });
 
   it('compares secrets whatever their lengths, and reads only the named cookie', () => {

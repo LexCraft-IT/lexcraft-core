@@ -73,12 +73,14 @@ export function parseLaunchLine(line: string): { keyHex: string; launchSecret: s
  * The server's own secrets, derived from the database key (HKDF-SHA256, one label each): stable across launches,
  * never written anywhere, and protected by the keychain as the key is. Knowing one tells nothing of the key.
  */
-export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: string } {
+export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: string; workFilesKey: string } {
   const key = Buffer.from(keyHex, 'hex');
   const derive = (label: string, length: number) => Buffer.from(crypto.hkdfSync('sha256', key, Buffer.alloc(0), label, length));
   return {
     jwtSecret: derive('lexcraft-local jwt', 48).toString('base64url'),
     filesKey: derive('lexcraft-local pratica-files', 32).toString('base64'),
+    // A practice's documents (spec 2026-12-07-work-documents-design §4): a store and a key of their own.
+    workFilesKey: derive('lexcraft-local work-files', 32).toString('base64'),
   };
 }
 
@@ -171,6 +173,8 @@ async function main(): Promise<void> {
   const file = path.join(dataDir, 'lexcraft.db');
   const filesDir = path.join(dataDir, 'pratica-files');
   fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
+  const workFilesDir = path.join(dataDir, 'work-files');
+  fs.mkdirSync(workFilesDir, { recursive: true, mode: 0o700 });
 
   // One process per data folder, and the file at this build's schema, before anything else opens it.
   const { holdInstanceLock, setLocalKey } = await import('./database');
@@ -182,7 +186,7 @@ async function main(): Promise<void> {
   const server = http.createServer();
   const port = await listen(server, preferredPort);
   const origin = `http://127.0.0.1:${port}`;
-  const { jwtSecret, filesKey } = derivedSecrets(launch.keyHex);
+  const { jwtSecret, filesKey, workFilesKey } = derivedSecrets(launch.keyHex);
   Object.assign(process.env, {
     LEXCRAFT_MODE: 'local',
     NODE_ENV: 'production',
@@ -200,6 +204,8 @@ async function main(): Promise<void> {
     NORMA_WATCH_ENABLED: 'false',
     PRATICA_FILES_DIR: filesDir,
     PRATICA_FILES_KEY: filesKey,
+    WORK_FILES_DIR: workFilesDir,
+    WORK_FILES_KEY: workFilesKey,
   });
   setLocalKey(launch.keyHex);
 

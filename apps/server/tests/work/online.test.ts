@@ -15,6 +15,7 @@ describe('where /api/work answers (spec §7.1)', () => {
       // names, tax codes and addresses of clients, counterparties and judges, and never has a route online.
       '/api/work/entries', '/api/work/views/hours',
       '/api/work/fee-documents', '/api/work/collections', '/api/work/practices/P-001/accounts', '/api/work/views/to-bill', '/api/work/views/fees',
+      '/api/work/documents',
       '/api/work/subjects', '/api/work/subjects/duplicates', '/api/work/practices/P-001/parties', '/api/work/members', '/api/work/org', '/api/work/groups',
     ];
     for (const route of routes) {

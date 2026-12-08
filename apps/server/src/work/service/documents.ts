@@ -1,0 +1,373 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
+import { AppError } from '../../middleware/errorHandler';
+import { chunks } from '../chunks';
+import type { Document, DocumentDetail, DocumentsPage, DocumentVersion } from '../contract';
+import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
+import * as v from '../validation';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
+import { placeOf } from './entries';
+import { loadPeople, memberRef, type People } from './people';
+import { livePractice } from './read';
+
+/**
+ * A practice's documents (B2, spec docs/superpowers/specs/2026-12-07-work-documents-design.md): what the practice
+ * holds, where it is filed, what it is linked to, and its versions. Local only, as all of Work, and more than the rest:
+ * these are the client's own papers.
+ *
+ * - **The bytes are in the encrypted store** (`../documents/store.ts`), never in the database and never in the practice
+ *   folder (G-697). A file is written before its rows, inside no transaction (the one connection is not held while 100
+ *   MB are encrypted); when the rows are not written, the file is removed.
+ * - **A document is always answered as a download** (`router.ts`): the app's pages and this server share an origin.
+ * - **A name and a folder are labels**, cleaned of separators and control characters; nothing on the disk is named
+ *   after them. No message here repeats one, and the change log, which keeps them as it keeps every field, names a
+ *   document by its practice's code.
+ * - A document of a practice in the trash is neither listed nor read, and is there again when the practice comes back.
+ * - No query takes a list of ids that grows with the register: the list is paged, 100 at a time.
+ */
+
+const iso = (date: Date): string => date.toISOString();
+
+/** The largest file a document takes (G-698). */
+export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
+
+const STORE_UNAVAILABLE = "L'archivio dei documenti non è disponibile su questo computer.";
+const NOT_FOUND = 'Documento non trovato.';
+
+/** A file's name, as a form sends it: cleaned, or refused. */
+const fileName = z
+  .string()
+  .max(2000, { message: 'Il nome è troppo lungo.' })
+  .transform((raw, ctx) => {
+    const name = cleanFileName(raw);
+    if (name === null) ctx.addIssue({ code: 'custom', message: 'Il nome del documento è vuoto.' });
+    return name ?? '';
+  });
+const folder = z
+  .string()
+  .max(2000, { message: 'La cartella è troppo lunga.' })
+  .transform((raw, ctx) => {
+    const cleaned = cleanFolder(raw);
+    if (cleaned === null) ctx.addIssue({ code: 'custom', message: 'Cartella non valida: al più quattro livelli, ciascuno di 1-60 caratteri.' });
+    return cleaned ?? '';
+  });
+/** A multipart field is text: an empty one is «none». */
+const optionalCode = <T extends z.ZodType<string>>(code: T) => z.preprocess((value) => (value === '' ? null : value), code.nullable());
+
+/** The fields of an import, as multipart text beside the part `file`. */
+export const importDocumentSchema = z
+  .object({
+    practice: v.practiceCode,
+    folder: folder.optional(),
+    proceeding: optionalCode(v.proceedingCode).optional(),
+    event: optionalCode(v.eventCode).optional(),
+    name: fileName.optional(),
+    date: v.day.optional(),
+  })
+  .strict();
+export const updateDocumentSchema = z
+  .object({
+    name: fileName,
+    folder,
+    proceeding: v.proceedingCode.nullable(),
+    event: v.eventCode.nullable(),
+    date: v.day,
+    version: v.version,
+  })
+  .partial()
+  .required({ version: true })
+  .strict();
+export const documentQuerySchema = z
+  .object({
+    practice: v.practiceCode.optional(),
+    proceeding: v.proceedingCode.optional(),
+    event: v.eventCode.optional(),
+    folder: z.string().max(2000).optional(),
+    type: v.closed(DOCUMENT_TYPES, 'Tipo non previsto.').optional(),
+    scope: v.closed(v.SCOPES, 'Ambito non previsto.').default('firm'),
+    cursor: v.uuid.optional(),
+    trashed: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).default('false'),
+  })
+  .refine((query) => query.folder === undefined || query.practice !== undefined, { message: 'La cartella si chiede insieme alla pratica.', path: ['folder'] });
+export const contentQuerySchema = z.object({ number: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000).optional() });
+
+/** The documents' page. */
+const PAGE = 100;
+
+/** The store, or 503: the app always has one; a server without it says so instead of losing a file. */
+export function requireWorkStore(): WorkStore {
+  const store = workStore();
+  if (!store) throw new AppError(503, STORE_UNAVAILABLE, 'document_store_unavailable');
+  return store;
+}
+
+// --- How a document is answered ---------------------------------------------------------------------------------
+
+type Around = {
+  practices: Map<string, string>;
+  proceedings: Map<string, string>;
+  events: Map<string, string>;
+  /** Every version of the documents asked, the newest first. */
+  versions: Map<string, WorkDocumentVersion[]>;
+  /** Whether the current version's file is in the store, by version id. */
+  present: Map<string, boolean>;
+  people: People;
+};
+
+async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around> {
+  const ids = (pick: (row: WorkDocument) => string | null): string[] => [...new Set(rows.flatMap((row) => (pick(row) === null ? [] : [pick(row) as string])))];
+  const practices = new Map<string, string>();
+  for (const part of chunks(ids((row) => row.practiceId))) {
+    for (const row of await tx.workPractice.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) practices.set(row.id, row.code);
+  }
+  const proceedings = new Map<string, string>();
+  for (const part of chunks(ids((row) => row.proceedingId))) {
+    for (const row of await tx.workProceeding.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) proceedings.set(row.id, row.code);
+  }
+  const events = new Map<string, string>();
+  for (const part of chunks(ids((row) => row.eventId))) {
+    for (const row of await tx.workEvent.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) events.set(row.id, row.code);
+  }
+  const versions = new Map<string, WorkDocumentVersion[]>();
+  for (const part of chunks(ids((row) => row.id))) {
+    for (const row of await tx.workDocumentVersion.findMany({ where: { documentId: { in: part } } })) {
+      const list = versions.get(row.documentId) ?? [];
+      list.push(row);
+      versions.set(row.documentId, list);
+    }
+  }
+  for (const list of versions.values()) list.sort((a, b) => b.number - a.number);
+  const store = workStore();
+  const present = new Map<string, boolean>();
+  for (const list of versions.values()) {
+    const current = list[0];
+    present.set(current.id, store ? await hasVersionFile(store, current.id) : false);
+  }
+  return { practices, proceedings, events, versions, present, people: await loadPeople(tx) };
+}
+
+function serializeDocument(row: WorkDocument, context: Around): Document {
+  const current = (context.versions.get(row.id) ?? [])[0];
+  return {
+    id: row.id,
+    version: row.version,
+    practice: { code: context.practices.get(row.practiceId) ?? '' },
+    proceeding: row.proceedingId === null ? null : { code: context.proceedings.get(row.proceedingId) ?? '' },
+    event: row.eventId === null ? null : { code: context.events.get(row.eventId) ?? '' },
+    name: row.name,
+    folder: row.folder,
+    type: typeOf(current?.fileName ?? row.name),
+    date: row.date,
+    currentVersion: current?.number ?? 0,
+    size: current?.size ?? 0,
+    hasFile: current ? (context.present.get(current.id) ?? false) : false,
+    preview: (current?.preview ?? null) as DocumentPreviewKind | null,
+    createdAt: iso(row.createdAt),
+    updatedAt: iso(row.updatedAt),
+  };
+}
+
+function serializeVersion(row: WorkDocumentVersion, people: People): DocumentVersion {
+  return { number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt) };
+}
+
+async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
+  const context = await around(tx, [row]);
+  return { ...serializeDocument(row, context), versions: (context.versions.get(row.id) ?? []).map((version) => serializeVersion(version, context.people)) };
+}
+
+/** The live document of an id, in a live practice of the register (404 otherwise). */
+async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise<WorkDocument> {
+  const row = await tx.workDocument.findFirst({ where: { id, registerId, deletedAt: null, practice: { deletedAt: null } } });
+  if (!row) throw new AppError(404, NOT_FOUND);
+  return row;
+}
+
+const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
+
+// --- The list and the card -------------------------------------------------------------------------------------
+
+/**
+ * A page of documents, the newest date first. `folder` (with `practice`) is that folder and its subfolders. `type`
+ * is read from each document's current file, not stored: it filters the page's own rows, so a page may hold fewer
+ * than 100 while more follow. `scope=mine` is the practices the session's member is responsible or collaborator of.
+ */
+export function listDocuments(userId: string, query: z.infer<typeof documentQuerySchema>): Promise<DocumentsPage> {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
+    const mine = query.scope === 'mine';
+    const practice: Prisma.WorkPracticeWhereInput = {
+      deletedAt: null,
+      ...(query.practice ? { code: query.practice } : {}),
+      ...(mine ? (selfMemberId === null ? { id: { in: [] } } : { OR: [{ responsibleMemberId: selfMemberId }, { collaboratorMemberId: selfMemberId }] }) : {}),
+    };
+    const and: Prisma.WorkDocumentWhereInput[] = [];
+    const where: Prisma.WorkDocumentWhereInput = { registerId, deletedAt: query.trashed === 'true' ? { not: null } : null, practice, AND: and };
+    if (query.proceeding) and.push({ proceeding: { code: query.proceeding, registerId } });
+    if (query.event) and.push({ event: { code: query.event, registerId } });
+    if (query.folder !== undefined) {
+      const wanted = cleanFolder(query.folder);
+      if (wanted === null) throw new AppError(400, 'Cartella non valida: al più quattro livelli, ciascuno di 1-60 caratteri.');
+      // A folder is itself and its subfolders; the empty folder, «Da smistare», is only itself.
+      and.push(wanted === '' ? { folder: '' } : { OR: [{ folder: wanted }, { folder: { startsWith: `${wanted}/` } }] });
+    }
+    if (query.cursor) {
+      // The cursor is a row of this register: another account's id is no page of this list.
+      const last = await tx.workDocument.findFirst({ where: { id: query.cursor, registerId }, select: { id: true, date: true, createdAt: true } });
+      if (!last) throw new AppError(400, "Pagina non trovata: ricaricare l'elenco.");
+      and.push({ OR: [{ date: { lt: last.date } }, { date: last.date, createdAt: { lt: last.createdAt } }, { date: last.date, createdAt: last.createdAt, id: { lt: last.id } }] });
+    }
+    const rows = await tx.workDocument.findMany({ where, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }], take: PAGE + 1 });
+    const page = rows.slice(0, PAGE);
+    const context = await around(tx, page);
+    const documents = page.map((row) => serializeDocument(row, context)).filter((document) => query.type === undefined || document.type === query.type);
+    return { documents, nextCursor: rows.length > PAGE ? page[PAGE - 1].id : null };
+  });
+}
+
+export function getDocument(userId: string, id: string): Promise<DocumentDetail> {
+  return inWork(userId, async (tx, registerId) => detail(tx, await liveDocument(tx, registerId, id)));
+}
+
+// --- Import ------------------------------------------------------------------------------------------------------
+
+/** A file as the upload gives it. */
+export type Upload = { buffer: Buffer; originalname: string; size: number };
+
+/** What a version's row takes from its file, read before any transaction. */
+function fileFacts(upload: Upload) {
+  if (upload.size === 0 || upload.buffer.length === 0) throw new AppError(400, 'Il file è vuoto.', 'document_empty');
+  if (upload.buffer.length > MAX_DOCUMENT_BYTES) throw new AppError(413, 'Il file supera 100 MB.', 'document_too_large');
+  return {
+    fileName: cleanFileName(upload.originalname) ?? 'documento',
+    size: upload.buffer.length,
+    sha256: createHash('sha256').update(upload.buffer).digest('hex'),
+    ...previewOf(upload.buffer),
+  };
+}
+
+/** Writes a version's file to the store, or answers 503 with nothing written. */
+async function storeFile(store: WorkStore, versionId: string, buffer: Buffer): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    return Uint8Array.from(await writeVersionFile(store, versionId, buffer));
+  } catch {
+    await removeVersionFile(store, versionId).catch(() => undefined);
+    throw new AppError(503, STORE_UNAVAILABLE, 'document_store_unavailable');
+  }
+}
+
+/**
+ * «Importa»: a document of the practice with its first version. The file is encrypted and written first; the rows
+ * after, in one transaction; if they are not written, the file goes too.
+ */
+export async function importDocument(userId: string, input: z.infer<typeof importDocumentSchema>, upload: Upload | undefined): Promise<DocumentDetail> {
+  if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
+  const store = requireWorkStore();
+  const facts = fileFacts(upload);
+  const versionId = randomUUID();
+  const wrappedKey = await storeFile(store, versionId, upload.buffer);
+  try {
+    return await inWork(userId, async (tx, registerId, selfMemberId) => {
+      const practice = await livePractice(tx, registerId, input.practice);
+      const place = await placeOf(tx, practice.id, input.proceeding, input.event);
+      const data = {
+        name: input.name ?? facts.fileName,
+        folder: input.folder ?? '',
+        date: input.date ?? todayRome(),
+        proceedingId: place.proceedingId ?? null,
+        eventId: place.eventId ?? null,
+      };
+      const row = await tx.workDocument.create({ data: { ...data, registerId, practiceId: practice.id } });
+      await tx.workDocumentVersion.create({
+        data: { id: versionId, registerId, documentId: row.id, number: 1, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, memberId: selfMemberId, preview: facts.preview, pixels: facts.pixels },
+      });
+      const { proceedingId: _p, eventId: _e, ...logged } = data;
+      await logChanges(tx, registerId, 'document', practice.code, null, { ...logged, proceeding: place.proceedingCode ?? null, event: place.eventCode ?? null, fileVersion: 1 });
+      return detail(tx, row);
+    });
+  } catch (error) {
+    await removeVersionFile(store, versionId).catch(() => undefined);
+    throw error;
+  }
+}
+
+// --- Changes, the trash ------------------------------------------------------------------------------------------
+
+export function updateDocument(userId: string, id: string, input: z.infer<typeof updateDocumentSchema>): Promise<DocumentDetail> {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    assertVersion(row.version, input.version);
+    const place = await placeOf(tx, row.practiceId, input.proceeding, input.event);
+    // A proceeding given by itself, while the document keeps its event: it is the event's, or the two would disagree.
+    if (input.proceeding !== undefined && input.event === undefined && row.eventId !== null) {
+      const event = await tx.workEvent.findUniqueOrThrow({ where: { id: row.eventId }, select: { proceedingId: true } });
+      if (place.proceedingId !== event.proceedingId) throw new AppError(400, "Il procedimento indicato non è quello dell'evento: togliere anche l'evento.");
+    }
+    const patch = { name: input.name, folder: input.folder, date: input.date, proceedingId: place.proceedingId, eventId: place.eventId };
+    const diff = changedFields(row, patch);
+    if (Object.keys(diff).length === 0) return detail(tx, row);
+    assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
+    // The log says the proceeding and the event by their codes, as the entries' does.
+    const { proceedingId: _p, eventId: _e, ...logged } = diff;
+    const before: Record<string, unknown> = { ...row, proceeding: null, event: null };
+    if ('proceedingId' in diff || 'eventId' in diff) {
+      const was = await around(tx, [row]);
+      before.proceeding = row.proceedingId === null ? null : (was.proceedings.get(row.proceedingId) ?? null);
+      before.event = row.eventId === null ? null : (was.events.get(row.eventId) ?? null);
+    }
+    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), before, {
+      ...logged,
+      ...('proceedingId' in diff ? { proceeding: place.proceedingCode ?? null } : {}),
+      ...('eventId' in diff ? { event: place.eventCode ?? null } : {}),
+    });
+    return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
+  });
+}
+
+/** A document goes to the trash with its versions; their files stay in the store until it is deleted for good. */
+export function trashDocument(userId: string, id: string, version: number) {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    assertVersion(row.version, version);
+    const deletedAt = new Date();
+    assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), row, { deletedAt });
+    return { id: row.id, version: row.version + 1 };
+  });
+}
+
+export function restoreDocument(userId: string, id: string, version: number): Promise<DocumentDetail> {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await tx.workDocument.findFirst({ where: { id, registerId, deletedAt: { not: null }, practice: { deletedAt: null } } });
+    if (!row) throw new AppError(404, NOT_FOUND);
+    assertVersion(row.version, version);
+    assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt: null, version: { increment: 1 } } })).count);
+    await logChanges(tx, registerId, 'document', await practiceCodeOf(tx, row.practiceId), row, { deletedAt: null });
+    return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
+  });
+}
+
+// --- The file ----------------------------------------------------------------------------------------------------
+
+/**
+ * A version's file (the current one, or `number`), decrypted whole, its tags verified, with the name it is downloaded
+ * as. The store is read after the transaction: the one connection is not held while 100 MB are decrypted.
+ */
+export async function documentContent(userId: string, id: string, number?: number): Promise<{ name: string; content: Buffer }> {
+  const store = requireWorkStore();
+  const found = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    const version = number === undefined
+      ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
+      : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number } });
+    if (!version) throw new AppError(404, 'Versione non trovata.');
+    return { name: row.name, versionId: version.id, wrappedKey: version.wrappedKey };
+  });
+  try {
+    return { name: found.name, content: await readVersionFile(store, found.versionId, found.wrappedKey) };
+  } catch (error) {
+    if (error instanceof MissingFile) throw new AppError(503, 'Il file di questo documento non è nell\'archivio, o non si apre.', 'document_store_unavailable');
+    throw error;
+  }
+}
