@@ -40,6 +40,13 @@
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
+ * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
+ *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
+ *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
+ *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
+ *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
+ *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
+ *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run
@@ -49,7 +56,9 @@
  *   seconds for before it kills the process, and never before the exchange, which it gives 10 and which uses the
  *   database. On stderr, one line per step (`work upgrade <step>: <counts>`), or `work upgrade failed: <kind of
  *   error>`: counts and kinds, never a name;
- * - when stdin closes, however the shell ended, the server closes the database and exits.
+ * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
+ *   line (the access lines and the pick answers above) is read by the one reader of stdin (`readStdin`), which does not
+ *   change that contract. Any other line on stdin is ignored with a warning that never shows it.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -124,10 +133,10 @@ export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: s
 
 /**
  * Reads stdin line by line for the whole life of the process, with one reader: the first line is the launch line, the
- * ones after it are the account's access lines (`access`). A reader of its own per phase could swallow a line that
- * arrives with the first one.
+ * ones after it are the account's access lines (`access`) and the answers of the pick channel (`pick`, given to
+ * `others`). A reader of its own per phase, or per kind of line, could swallow a line that arrives with another one.
  */
-function readStdin(access: AccessHolder): Promise<string> {
+function readStdin(access: AccessHolder, others: (line: string) => boolean): Promise<string> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: process.stdin });
     const timer = setTimeout(() => fail('no launch line on stdin within 10 s'), 10_000);
@@ -144,7 +153,7 @@ function readStdin(access: AccessHolder): Promise<string> {
       }
       if (line.trim() === '') return;
       // Nothing of the line in the message: it may hold a token.
-      if (!access.apply(line)) process.stderr.write('[lexcraft] ignoring a stdin line that is not an access line\n');
+      if (!access.apply(line) && !others(line)) process.stderr.write('[lexcraft] ignoring a stdin line the server does not know\n');
     });
   });
 }
@@ -192,7 +201,8 @@ async function main(): Promise<void> {
   const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
   if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
-  const launch = parseLaunchLine(await readStdin(access));
+  let onShellLine: (line: string) => boolean = () => false;
+  const launch = parseLaunchLine(await readStdin(access, (line) => onShellLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
@@ -251,6 +261,9 @@ async function main(): Promise<void> {
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => shellPicker.handleLine(line);
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
   // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
@@ -279,6 +292,7 @@ async function main(): Promise<void> {
     stopping = true;
     noticeJob?.stop();
     folderJob?.stop();
+    shellPicker.close();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

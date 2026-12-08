@@ -709,7 +709,7 @@ class NormaController:
         # The Massimario's reviews citing a norm, from the core's store (design
         # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. The web and the
         # ingress take it in the next PR (Vite proxy, the ingress's @legal list, behind the login).
-        self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['GET', 'POST'])
+        self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['POST'])
         # A word searched in every volume, for the page «Rassegne» (design
         # 2026-11-01-rassegne-search-page, G-404): POST only, so no address keeps the words;
         # behind the login (the ingress's @legal list) and in the Vite proxy.
@@ -2187,16 +2187,13 @@ class NormaController:
         """The Massimario's review paragraphs citing a norm, by year, a page at a time
         (`rassegne_routes`): 200 (`total: 0` when no store is built), 400
         `richiesta_non_valida`, 503 `rassegne_non_disponibili` (a store that cannot be read or
-        of an unknown schema). Reads a local file only. GET takes the query string; POST a JSON
-        body, the only place a keyword query (`q`) is taken: an address keeps no search."""
+        of an unknown schema). Reads a local file only. POST only, with a JSON body (G-678): a norm
+        read never sits in an address, which access logs keep."""
         try:
-            if request.method == 'POST':
-                args, error = rassegne_routes.body_args(await request.get_json(silent=True))
-                if error:
-                    return jsonify(error[0]), error[1]
-                answer, status = await rassegne_routes.fetch_rassegne(args, allow_q=True)
-            else:
-                answer, status = await rassegne_routes.fetch_rassegne(request.args)
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True))
+            if error:
+                return jsonify(error[0]), error[1]
+            answer, status = await rassegne_routes.fetch_rassegne(args, allow_q=True)
         except Exception as exc:
             log.error("Rassegne lookup failed unexpectedly", **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
