@@ -17,7 +17,7 @@ import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
-import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentQuerySchema, documentsSummary, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
+import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
@@ -478,6 +478,12 @@ router.post('/documents/:documentId/versions', beforeUpload, async (req, res) =>
 router.delete('/documents/:documentId/permanent', async (req, res) => {
   await deleteDocumentForGood(who(req), req.params.documentId, versionOf(req));
   res.status(204).end();
+});
+/** A Word file as HTML (spec §8.3): answered as data, never as a page; the page shows it in a sandboxed frame. */
+router.get('/documents/:documentId/preview', async (req, res) => {
+  const { number } = contentQuerySchema.parse(req.query);
+  res.set('Cache-Control', 'no-store');
+  res.json(await documentPreview(who(req), req.params.documentId, number));
 });
 router.get('/practices/:code/documents/summary', async (req, res) => {
   res.json(await documentsSummary(who(req), req.params.code));
