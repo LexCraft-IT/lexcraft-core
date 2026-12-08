@@ -248,6 +248,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (`documents/files.ts`: `cleanFileName`, `cleanFolder`); nothing on the disk is named after them. `type` is from the
   extension and is a label; `preview` is from the first bytes, at import (PDF, PNG, JPEG, GIF, WebP within 40
   megapixels; never SVG). `/documents` (100 a page, the newest date first; `type` filters the page's own rows).
+  A new version is numbered after the highest the document ever had; a document is deleted for good only from the
+  trash (rows first, files after); the change log never holds a document's name or folder (`logDocument`), since it
+  has no key to find a deleted document's rows by. The orphans' sweep (`documents/sweep.ts`) runs once per launch
+  after the one-time steps (`src/local/main.ts`) and removes a store file no version names, or a `.tmp`, older than
+  a day.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event

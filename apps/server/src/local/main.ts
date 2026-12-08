@@ -213,7 +213,7 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localDocumentSweep, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass }));
@@ -225,6 +225,8 @@ async function main(): Promise<void> {
   let noticeJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {
     if (ready && !stopping) noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+    // The documents' orphans, once, after the steps: a failure is reported by kind and never stops the app.
+    if (ready && !stopping) void localDocumentSweep()().catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
   });
 
   stop = (why: string) => {
