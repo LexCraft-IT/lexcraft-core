@@ -16,6 +16,11 @@ export function localUpgradeGate(): (userId: string) => LocalUpgradeGate {
   return (require('../work/upgrade/startup') as { upgradeGate: (userId: string) => LocalUpgradeGate }).upgradeGate;
 }
 
+/** The documents' orphans' sweep (spec 2026-12-07-work-documents-design §4), reached the same way. */
+export function localDocumentSweep(): () => Promise<number> {
+  return (require('../work/documents/sweep') as { sweepOrphanDocuments: () => Promise<number> }).sweepOrphanDocuments;
+}
+
 /** Work's alert job (spec §6.3), reached the same way: the online type check never follows it into `src/work/`. */
 export function localNoticeJob(): (options: { userId: string; write: (line: string) => void }) => { stop: () => void } {
   return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })

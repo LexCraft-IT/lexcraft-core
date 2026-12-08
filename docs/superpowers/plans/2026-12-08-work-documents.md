@@ -26,7 +26,8 @@ review; an attack review on the first that stores a client's file and on the one
 3. `DELETE /documents/:id/permanent`: from the trash only; rows first, files after.
 4. The orphans' sweep at launch, behind the one-time steps' gate: a file of the store that no version names, older
    than a day.
-5. A practice deleted for good, and an account deleted: their documents' files go too.
+5. An account deleted takes its documents' rows with it (a cascade); their files are the sweep's at the next launch
+   a day later. Work deletes no practice for good.
 
 ## PR 4: the preview's server half
 

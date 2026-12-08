@@ -3,8 +3,9 @@ import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import type { Document, DocumentDetail, DocumentsPage, DocumentVersion } from '../contract';
+import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentType, DocumentVersion } from '../contract';
 import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
@@ -391,6 +392,144 @@ export async function documentContent(userId: string, id: string, number?: numbe
     return { name: found.name, content: await readVersionFile(store, found.versionId, found.wrappedKey) };
   } catch (error) {
     if (error instanceof MissingFile) throw new AppError(503, 'Il file di questo documento non è nell\'archivio, o non si apre.', 'document_store_unavailable');
+    throw error;
+  }
+}
+
+// --- Versions, the summary, the deletion for good (B2, part 2) -------------------------------------------------------
+
+/** The fields of a new version, as multipart text beside the part `file`. */
+export const versionUploadSchema = z
+  .object({
+    version: z.coerce.number().int().min(1, { message: 'Versione non valida.' }),
+    // What changed in this version: refused past 300 characters, never cut.
+    note: z.string().max(2000).optional().transform((raw, ctx) => {
+      const text = raw === undefined ? undefined : raw.normalize('NFC').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '').trim();
+      if (text !== undefined && [...text].length > 300) ctx.addIssue({ code: 'custom', message: 'La nota supera 300 caratteri.' });
+      return text === undefined ? undefined : text === '' ? null : text;
+    }),
+    rename: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).optional(),
+  })
+  .strict();
+
+/**
+ * «Carica una nuova versione»: a new file over the document, numbered after the highest it ever had, so a number is
+ * never given twice. A write on the document: it gets a new `version`, and takes the new file's name when asked.
+ */
+export async function addDocumentVersion(userId: string, id: string, input: z.infer<typeof versionUploadSchema>, upload: Upload | undefined): Promise<DocumentDetail> {
+  if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
+  const store = requireWorkStore();
+  const facts = fileFacts(upload);
+  const versionId = randomUUID();
+  const wrappedKey = await storeFile(store, versionId, upload.buffer);
+  try {
+    return await inWork(userId, async (tx, registerId, selfMemberId) => {
+      const row = await liveDocument(tx, registerId, id);
+      assertVersion(row.version, input.version);
+      const last = await tx.workDocumentVersion.aggregate({ where: { documentId: row.id }, _max: { number: true } });
+      const number = (last._max.number ?? 0) + 1;
+      await tx.workDocumentVersion.create({
+        data: { id: versionId, registerId, documentId: row.id, number, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, memberId: selfMemberId, note: input.note ?? null, preview: facts.preview, pixels: facts.pixels },
+      });
+      const renamed = input.rename === 'true' && facts.fileName !== row.name ? { name: facts.fileName } : {};
+      assertUpdated((await tx.workDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...renamed, version: { increment: 1 } } })).count);
+      await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { ...row, fileVersion: number - 1 }, { ...renamed, fileVersion: number });
+      return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
+    });
+  } catch (error) {
+    await removeVersionFile(store, versionId).catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * `GET /practices/:code/documents/summary` (spec §3): the practice's live documents, the space every version of them
+ * takes, by type (of the current file), and the folders that hold one themselves.
+ */
+export function documentsSummary(userId: string, code: string): Promise<DocumentsSummary> {
+  return inWork(userId, async (tx, registerId) => {
+    const practice = await livePractice(tx, registerId, code);
+    const rows = await tx.workDocument.findMany({ where: { practiceId: practice.id, deletedAt: null }, select: { id: true, folder: true, name: true } });
+    const versions = new Map<string, { number: number; fileName: string; size: number }[]>();
+    for (const part of chunks(rows.map((row) => row.id))) {
+      for (const version of await tx.workDocumentVersion.findMany({ where: { documentId: { in: part } }, select: { documentId: true, number: true, fileName: true, size: true } })) {
+        versions.set(version.documentId, [...(versions.get(version.documentId) ?? []), version]);
+      }
+    }
+    const byType = new Map<DocumentType, { count: number; bytes: number }>();
+    const folders = new Map<string, number>();
+    let bytes = 0;
+    for (const row of rows) {
+      const list = versions.get(row.id) ?? [];
+      const current = list.reduce<(typeof list)[number] | null>((best, version) => (best === null || version.number > best.number ? version : best), null);
+      const size = list.reduce((sum, version) => sum + version.size, 0);
+      bytes += size;
+      const type = typeOf(current?.fileName ?? row.name);
+      const entry = byType.get(type) ?? { count: 0, bytes: 0 };
+      byType.set(type, { count: entry.count + 1, bytes: entry.bytes + size });
+      folders.set(row.folder, (folders.get(row.folder) ?? 0) + 1);
+    }
+    return {
+      practice: { code: practice.code },
+      count: rows.length,
+      bytes,
+      byType: DOCUMENT_TYPES.filter((type) => byType.has(type)).map((type) => ({ type, ...(byType.get(type) as { count: number; bytes: number }) })),
+      folders: [...folders.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([folder, count]) => ({ folder, count })),
+    };
+  });
+}
+
+/**
+ * A document deleted for good (G-699): only from the trash. The rows go first, in one transaction; the files after,
+ * outside it, and a file that cannot be removed now is the orphans' sweep's at a later launch. The change log keeps that
+ * a document of the practice was deleted, and nothing of its name.
+ */
+export async function deleteDocumentForGood(userId: string, id: string, version: number): Promise<void> {
+  const versionIds = await inWork(userId, async (tx, registerId) => {
+    const row = await tx.workDocument.findFirst({ where: { id, registerId, practice: { deletedAt: null } } });
+    if (!row) throw new AppError(404, NOT_FOUND);
+    if (row.deletedAt === null) throw new AppError(409, 'Il documento non è nel cestino: metterlo nel cestino prima di eliminarlo per sempre.', 'document_live');
+    assertVersion(row.version, version);
+    const ids = (await tx.workDocumentVersion.findMany({ where: { documentId: row.id }, select: { id: true } })).map((entry) => entry.id);
+    // The versions go with the document (a cascade of the table).
+    const { count } = await tx.workDocument.deleteMany({ where: { id: row.id, version: row.version } });
+    assertUpdated(count);
+    await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { deletedForGood: null }, { deletedForGood: 'true' });
+    return ids;
+  });
+  const store = workStore();
+  if (store) for (const versionId of versionIds) await removeVersionFile(store, versionId).catch(() => undefined);
+}
+
+// --- The preview of a Word file (B2, part 3; spec §8.3) ---------------------------------------------------------------
+
+/**
+ * `GET /documents/:id/preview`: a Word file (the current version, or `number`) as HTML the converter builds from its own
+ * tags (`../documents/wordPreview.ts`). PDF and images are drawn by the page from the file itself: for them, 409. The
+ * file is read and converted after the transaction; nothing of it is kept.
+ */
+export async function documentPreview(userId: string, id: string, number?: number): Promise<DocumentPreview> {
+  const store = requireWorkStore();
+  const found = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    const version = number === undefined
+      ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
+      : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number } });
+    if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
+    if (version.preview !== 'docx') throw new AppError(409, "Per questo file l'anteprima non viene dal server.", 'document_no_preview');
+    return { versionId: version.id, wrappedKey: version.wrappedKey };
+  });
+  let content: Buffer;
+  try {
+    content = await readVersionFile(store, found.versionId, found.wrappedKey);
+  } catch (error) {
+    if (error instanceof MissingFile) throw new AppError(503, "Il file di questo documento non è nell'archivio, o non si apre.", 'document_store_unavailable');
+    throw error;
+  }
+  try {
+    return { html: wordPreview(content) };
+  } catch (error) {
+    if (error instanceof WordPreviewError) throw new AppError(422, "L'anteprima di questo file non si può preparare: aprirlo con il suo programma.", 'document_preview_failed');
     throw error;
   }
 }

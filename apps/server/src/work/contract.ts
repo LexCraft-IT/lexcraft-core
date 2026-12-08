@@ -14,7 +14,7 @@ import type { LinkedTask } from './service/linkedTasks';
 import type { feesView, practiceAccounts, toBillView } from './service/accounts';
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
-import type { getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
+import type { addDocumentVersion, documentPreview, documentsSummary, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
 import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
@@ -639,6 +639,27 @@ export interface DocumentInput {
 }
 /** `PATCH /documents/:id`. */
 export type DocumentPatch = Partial<Omit<DocumentInput, 'practice'>> & { version: number };
+/** The fields of `POST /documents/:id/versions` (multipart text, beside the part `file`). */
+export interface DocumentVersionInput {
+  version: number;
+  note?: string | null;
+  /** True: the document takes the new file's name. */
+  rename?: boolean;
+}
+/** `GET /practices/:code/documents/summary`. */
+export interface DocumentsSummary {
+  practice: CodeRef;
+  count: number;
+  /** Bytes of every version of every live document. */
+  bytes: number;
+  byType: Array<{ type: DocumentType; count: number; bytes: number }>;
+  /** Each folder that holds a document itself, by path; the empty path is «Da smistare». */
+  folders: Array<{ folder: string; count: number }>;
+}
+/** `GET /documents/:id/preview`: a Word file as HTML from the converter's own tags (spec §8.3). */
+export interface DocumentPreview {
+  html: string;
+}
 /** `GET /documents`: 100 a page, the newest date first. */
 export interface DocumentsPage {
   documents: Document[];
@@ -678,6 +699,9 @@ export type ContractHolds = [
   Holds<Answer<typeof importDocument>, DocumentDetail>,
   Holds<Answer<typeof updateDocument>, DocumentDetail>,
   Holds<Answer<typeof restoreDocument>, DocumentDetail>,
+  Holds<Answer<typeof addDocumentVersion>, DocumentDetail>,
+  Holds<Answer<typeof documentsSummary>, DocumentsSummary>,
+  Holds<Answer<typeof documentPreview>, DocumentPreview>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -704,4 +728,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
