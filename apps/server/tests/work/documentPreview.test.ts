@@ -124,6 +124,21 @@ describe('a Word file, as HTML built from the converter\'s own tags (spec §8.3)
     expect(html).toBe('<p></p><table><tr><td>dentro</td></tr></table><p>dopo</p><p>abc<strong>d</strong></p><table><tr><td>fuori<br>annidata</td><td>accanto</td></tr></table>');
   });
 
+  it('reads a text box once, inside the paragraph that holds it, and spans as digits only', () => {
+    const box = '<w:txbxContent>' + para(run('riquadro')) + '</w:txbxContent>';
+    const html = wordPreview(word(
+      para(`${run('prima ')}<w:r><mc:AlternateContent><mc:Choice>${box}</mc:Choice><mc:Fallback>${box}</mc:Fallback></mc:AlternateContent></w:r>${run(' dopo')}`)
+      + '<w:tbl><w:tr><w:tc><w:tcPr><w:gridSpan w:val="1e1"/></w:tcPr>' + para(run('x')) + '</w:tc></w:tr></w:tbl>',
+    ));
+    expect(html).toBe('<p>prima riquadro dopo</p><table><tr><td>x</td></tr></table>');
+  });
+
+  it('counts what it builds as it builds it: text that escaping multiplies stops at the bound', () => {
+    const started = Date.now();
+    expect(() => wordPreview(word(para(run('"'.repeat(8 * 1024 * 1024)))))).toThrow(WordPreviewError);
+    expect(Date.now() - started).toBeLessThan(3000);
+  });
+
   it('grows with the file, never faster: thousands of tags left open take milliseconds', () => {
     for (const body of ['<w:p '.repeat(200_000), '<w:p>'.repeat(200_000), '<w:body>'.repeat(200_000), `<w:p><w:r>${'<w:t '.repeat(200_000)}`, '<w:tbl><w:tr>'.repeat(100_000), `${'<w:p>'.repeat(100_000)}${'</w:p>'.repeat(100_000)}`]) {
       const started = Date.now();

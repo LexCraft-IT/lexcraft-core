@@ -120,6 +120,18 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
   let row: string[] | null = null;
   let cell: Cell | null = null;
   let inTcPr = false;
+  // A text box's alternative content is written twice (`mc:Choice`, `mc:Fallback`): the fallback is skipped, and the
+  // box's own paragraphs join the paragraph that holds it.
+  let fallbackDepth = 0;
+  let boxDepth = 0;
+  // Every character the converter builds counts against the bound as it is built, not once a block is done: one text
+  // run of 48 MB of `"` would otherwise grow six times over before the check.
+  let built = 0;
+  const grow = (text: string): string => {
+    built += text.length;
+    if (built > MAX_HTML_BYTES) throw new WordPreviewError('too_large');
+    return text;
+  };
 
   const endParagraph = () => {
     if (!paragraph) return;
@@ -139,7 +151,7 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
     if ((++steps & 4095) === 1 && Date.now() > deadline) throw new WordPreviewError('too_slow');
     const lt = xml.indexOf('<', at);
     if (lt < 0) break;
-    if (inText && run && lt > at) run.text += escape(decode(xml.slice(at, lt)));
+    if (inText && run && lt > at) run.text += grow(escape(decode(xml.slice(at, lt))));
     const gt = xml.indexOf('>', lt + 1);
     if (gt < 0) break;
     at = gt + 1;
@@ -160,9 +172,19 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
       continue;
     }
     if (!inBody) continue;
+    if (name === 'mc:Fallback') {
+      if (!self) fallbackDepth += close ? -1 : 1;
+      continue;
+    }
+    if (fallbackDepth > 0) continue;
+    if (name === 'w:txbxContent') {
+      if (!self) boxDepth = Math.max(0, boxDepth + (close ? -1 : 1));
+      continue;
+    }
 
     switch (name) {
       case 'w:p':
+        if (boxDepth > 0) break;
         if (close) endParagraph();
         else {
           endParagraph();
@@ -181,7 +203,7 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
         break;
       case 'w:r':
         if (close || self) {
-          if (run && paragraph) paragraph.html += runHtml(run);
+          if (run && paragraph) paragraph.html += grow(runHtml(run));
           run = null;
           inRPr = false;
           inText = false;
@@ -199,11 +221,11 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
         inText = !close && !self && run !== null;
         break;
       case 'w:tab':
-        if (run && !close && !inRPr && !inPPr) run.text += '\t';
+        if (run && !close && !inRPr && !inPPr) run.text += grow('\t');
         break;
       case 'w:br':
       case 'w:cr':
-        if (run && !close) run.text += '<br>';
+        if (run && !close) run.text += grow('<br>');
         break;
       case 'w:tbl':
         if (self) break;
@@ -238,8 +260,8 @@ export function wordPreview(buf: Buffer, ms = 10_000): string {
         break;
       case 'w:gridSpan':
         if (cell && inTcPr && !close) {
-          const span = Number(valOf(attrs));
-          if (Number.isInteger(span) && span > 1 && span <= 63) cell.span = span;
+          const value = valOf(attrs) ?? '';
+          if (/^\d{1,2}$/.test(value) && Number(value) > 1 && Number(value) <= 63) cell.span = Number(value);
         }
         break;
       default:
