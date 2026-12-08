@@ -1,12 +1,13 @@
 // The OAuth sweep (sweep.ts, G-678 §6 #5, G-684): what is deleted, what is kept without its dates, and that a refresh
 // token presented again after its dates were blanked still revokes the connection.
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { app, createTestUser, prisma, request, type TestUser } from '../helpers';
 import { BLANK_DATE, forgetLastSweep, sweepOAuth } from '../../src/oauth/sweep';
 import { forgetRecentRotations, revokeGrant } from '../../src/oauth/tokens';
 import { DESKTOP_SOFTWARE_ID } from '../../src/oauth/config';
 import { LOOPBACK_REDIRECT, connectedTokens, refresh, tokenExchange } from './oauthHelpers';
 import { sha256 } from '../../src/oauth/hash';
+import { prisma as serverPrisma } from '../../src/lib/prisma';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -20,6 +21,9 @@ describe('the OAuth sweep', () => {
   beforeEach(async () => {
     alice = await createTestUser('sweep-alice');
     forgetLastSweep();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
   });
 
   it('keeps a rotated refresh token for a day with its dates, then only its hash and chain', async () => {
@@ -146,6 +150,45 @@ describe('the OAuth sweep', () => {
     // The device whose connection went is gone; one registered a moment ago, still signing in, stays; an MCP client's
     // registration waits for the seven-day rule.
     expect(clients).toEqual(['device-recent', 'device-shared', 'device-signing-in', 'mcp-client']);
+  });
+
+  it('never deletes a registration while a sign-in is underway on it', async () => {
+    const desktop = { software_id: DESKTOP_SOFTWARE_ID };
+    const old = ago(8 * DAY);
+    await prisma.oAuthClient.create({ data: { id: 'device-back', redirectUris: [LOOPBACK_REDIRECT], metadata: desktop, createdAt: old } });
+    await prisma.oAuthClient.create({ data: { id: 'never-connected', redirectUris: [LOOPBACK_REDIRECT], metadata: {}, createdAt: old } });
+    await prisma.oAuthGrant.create({ data: { userId: alice.id, clientId: 'device-back', scopes: [], resource: 'r', revokedAt: ago(31 * DAY) } });
+    for (const clientId of ['device-back', 'never-connected']) {
+      await prisma.oAuthAuthorizationRequest.create({
+        data: { clientId, redirectUri: LOOPBACK_REDIRECT, codeChallenge: 'c', scopes: [], resource: 'r', expiresAt: later(5 * 60 * 1000) },
+      });
+    }
+
+    await sweepOAuth();
+    expect(await prisma.oAuthGrant.count()).toBe(0);
+    expect((await prisma.oAuthClient.findMany({ orderBy: { id: 'asc' } })).map((row) => row.id)).toEqual(['device-back', 'never-connected']);
+    expect(await prisma.oAuthAuthorizationRequest.count()).toBe(2);
+  });
+
+  it('tries a revocation lost to a deadlock once more: a replay still revokes the connection', async () => {
+    const tokens = await connectedTokens(alice);
+    const rotated = await refresh(tokens.clientId, tokens.refresh);
+    expect(rotated.status).toBe(200);
+    forgetRecentRotations();
+    const original = serverPrisma.$transaction.bind(serverPrisma);
+    let calls = 0;
+    vi.spyOn(serverPrisma, '$transaction').mockImplementation(((arg: unknown, options?: unknown) => {
+      calls += 1;
+      if (calls === 1 && Array.isArray(arg)) {
+        return Promise.reject(Object.assign(new Error('Transaction failed due to a write conflict or a deadlock'), { code: 'P2034' }));
+      }
+      return (original as (a: unknown, o?: unknown) => Promise<unknown>)(arg, options);
+    }) as typeof serverPrisma.$transaction);
+
+    const replay = await refresh(tokens.clientId, tokens.refresh);
+    expect(replay.status).toBe(400);
+    expect(calls).toBeGreaterThanOrEqual(2);
+    expect((await prisma.oAuthGrant.findFirstOrThrow()).revokedAt).not.toBeNull();
   });
 
   it('runs on the token exchange, once the MCP server is authenticated', async () => {

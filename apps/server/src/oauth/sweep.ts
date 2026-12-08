@@ -33,7 +33,7 @@ const CHUNK = 500;
  * - a dead chain (no refresh token of it can be used: its last one expired or revoked) goes thirty days after it died,
  *   with every token of it, the spent ones included;
  * - a revoked connection goes thirty days after its revocation, with its tokens and codes, and with the device's
- *   registration when it was the desktop app's and nothing else holds it (G-678);
+ *   registration when it was the desktop app's, nothing else holds it and no sign-in is underway on it (G-678);
  * - a client registered more than seven days ago that never obtained a grant (spec 4.2), or whose last grant went.
  */
 export async function sweepOAuth(now = new Date()): Promise<void> {
@@ -57,12 +57,19 @@ export async function sweepOAuth(now = new Date()): Promise<void> {
   ]);
 
   await deleteDeadChains(now, monthAgo);
-  await deleteRevokedConnections(monthAgo);
+  await deleteRevokedConnections(now, monthAgo);
 
   await prisma.oAuthClient.deleteMany({
-    where: { createdAt: { lt: new Date(now.getTime() - UNUSED_CLIENT_LIFETIME_MS) }, grants: { none: {} } },
+    where: {
+      createdAt: { lt: new Date(now.getTime() - UNUSED_CLIENT_LIFETIME_MS) },
+      grants: { none: {} },
+      ...noSignInUnderway(now),
+    },
   });
 }
+
+/** A registration whose sign-in is underway (a request on the consent page) is never deleted under it. */
+const noSignInUnderway = (now: Date) => ({ authorizationRequests: { none: { expiresAt: { gt: now } } } });
 
 /**
  * A chain's head is its refresh token not rotated (one per chain: each rotation writes the next in the same
@@ -79,48 +86,49 @@ async function deleteDeadChains(now: Date, monthAgo: Date): Promise<void> {
     select: { chainId: true },
     distinct: ['chainId'],
   });
+  // No transaction around a chunk: a dead chain never comes back to life (nothing renews from a dead head, and a new
+  // chain has a new id), and one long transaction would outlive Prisma's five seconds on a large backlog.
   for (let i = 0; i < deadHeads.length; i += CHUNK) {
     const chainIds = deadHeads.slice(i, i + CHUNK).map((head) => head.chainId);
-    await prisma.$transaction(async (tx) => {
-      // Belt and braces: a chain that still has a usable refresh token is alive, whatever else it holds.
-      const alive = await tx.oAuthToken.findMany({
-        where: { chainId: { in: chainIds }, kind: 'REFRESH', rotatedAt: null, revokedAt: null, expiresAt: { gt: now } },
-        select: { chainId: true },
-        distinct: ['chainId'],
-      });
-      const keep = new Set(alive.map((row) => row.chainId));
-      const dead = chainIds.filter((chainId) => !keep.has(chainId));
-      if (dead.length > 0) await tx.oAuthToken.deleteMany({ where: { chainId: { in: dead } } });
+    // Belt and braces: a chain that still has a usable refresh token is alive, whatever else it holds.
+    const alive = await prisma.oAuthToken.findMany({
+      where: { chainId: { in: chainIds }, kind: 'REFRESH', rotatedAt: null, revokedAt: null, expiresAt: { gt: now } },
+      select: { chainId: true },
+      distinct: ['chainId'],
     });
+    const keep = new Set(alive.map((row) => row.chainId));
+    const dead = chainIds.filter((chainId) => !keep.has(chainId));
+    if (dead.length > 0) await prisma.oAuthToken.deleteMany({ where: { chainId: { in: dead } } });
   }
 }
 
 /**
  * A connection revoked thirty days ago goes, its tokens and codes with it (the cascade). The desktop app's device
- * registration goes with it when no other connection holds it: a new sign-in on that device registers again. A
+ * registration goes with it when no other connection holds it: the app registers again for a sign-in made when it
+ * holds no refresh token (lexcraft-app). A
  * registration from an MCP client is left to the seven-day rule, which removes it once no grant holds it.
  */
-async function deleteRevokedConnections(monthAgo: Date): Promise<void> {
-  await prisma.$transaction(async (tx) => {
-    const revoked = await tx.oAuthGrant.findMany({
-      where: { revokedAt: { lt: monthAgo } },
-      select: { id: true, clientId: true },
-    });
-    if (revoked.length === 0) return;
-    for (let i = 0; i < revoked.length; i += CHUNK) {
-      await tx.oAuthGrant.deleteMany({ where: { id: { in: revoked.slice(i, i + CHUNK).map((grant) => grant.id) } } });
-    }
-    const clientIds = [...new Set(revoked.map((grant) => grant.clientId))];
-    for (let i = 0; i < clientIds.length; i += CHUNK) {
-      await tx.oAuthClient.deleteMany({
-        where: {
-          id: { in: clientIds.slice(i, i + CHUNK) },
-          grants: { none: {} },
-          metadata: { path: ['software_id'], equals: DESKTOP_SOFTWARE_ID },
-        },
-      });
-    }
+async function deleteRevokedConnections(now: Date, monthAgo: Date): Promise<void> {
+  const revoked = await prisma.oAuthGrant.findMany({
+    where: { revokedAt: { lt: monthAgo } },
+    select: { id: true, clientId: true },
   });
+  // Chunk by chunk, each statement atomic on its own: a revoked grant never becomes live again, and the registration's
+  // own condition (no grant, no sign-in underway) is checked by the statement that deletes it.
+  for (let i = 0; i < revoked.length; i += CHUNK) {
+    await prisma.oAuthGrant.deleteMany({ where: { id: { in: revoked.slice(i, i + CHUNK).map((grant) => grant.id) } } });
+  }
+  const clientIds = [...new Set(revoked.map((grant) => grant.clientId))];
+  for (let i = 0; i < clientIds.length; i += CHUNK) {
+    await prisma.oAuthClient.deleteMany({
+      where: {
+        id: { in: clientIds.slice(i, i + CHUNK) },
+        grants: { none: {} },
+        metadata: { path: ['software_id'], equals: DESKTOP_SOFTWARE_ID },
+        ...noSignInUnderway(now),
+      },
+    });
+  }
 }
 
 let lastSweep = 0;
