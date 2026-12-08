@@ -42,8 +42,10 @@ const fileName = z
   .string()
   .max(2000, { message: 'Il nome è troppo lungo.' })
   .transform((raw, ctx) => {
-    const name = cleanFileName(raw);
+    // A name the lawyer writes is refused past 255 characters, never cut (a file's own name is cut at import).
+    const name = cleanFileName(raw, Infinity);
     if (name === null) ctx.addIssue({ code: 'custom', message: 'Il nome del documento è vuoto.' });
+    else if ([...name].length > 255) ctx.addIssue({ code: 'custom', message: 'Il nome supera 255 caratteri.' });
     return name ?? '';
   });
 const folder = z
@@ -51,7 +53,7 @@ const folder = z
   .max(2000, { message: 'La cartella è troppo lunga.' })
   .transform((raw, ctx) => {
     const cleaned = cleanFolder(raw);
-    if (cleaned === null) ctx.addIssue({ code: 'custom', message: 'Cartella non valida: al più quattro livelli, ciascuno di 1-60 caratteri.' });
+    if (cleaned === null) ctx.addIssue({ code: 'custom', message: 'Cartella non valida: al più quattro livelli di 1-60 caratteri, 200 in tutto.' });
     return cleaned ?? '';
   });
 /** A multipart field is text: an empty one is «none». */
@@ -228,9 +230,11 @@ export function listDocuments(userId: string, query: z.infer<typeof documentQuer
     if (query.event) and.push({ event: { code: query.event, registerId } });
     if (query.folder !== undefined) {
       const wanted = cleanFolder(query.folder);
-      if (wanted === null) throw new AppError(400, 'Cartella non valida: al più quattro livelli, ciascuno di 1-60 caratteri.');
-      // A folder is itself and its subfolders; the empty folder, «Da smistare», is only itself.
-      and.push(wanted === '' ? { folder: '' } : { OR: [{ folder: wanted }, { folder: { startsWith: `${wanted}/` } }] });
+      if (wanted === null) throw new AppError(400, 'Cartella non valida: al più quattro livelli di 1-60 caratteri, 200 in tutto.');
+      // A folder is itself and its subfolders; the empty folder, «Da smistare», is only itself. The subfolders are a
+      // range of the text, compared byte by byte: `startsWith` is a LIKE on SQLite, which ignores case and reads `_`
+      // and `%` as wildcards. Every path under `X/` sorts between `X/` and `X0` ('0' follows '/').
+      and.push(wanted === '' ? { folder: '' } : { OR: [{ folder: wanted }, { folder: { gte: `${wanted}/`, lt: `${wanted}0` } }] });
     }
     if (query.cursor) {
       // The cursor is a row of this register: another account's id is no page of this list.
@@ -381,7 +385,7 @@ export async function documentContent(userId: string, id: string, number?: numbe
     const version = number === undefined
       ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
       : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number } });
-    if (!version) throw new AppError(404, 'Versione non trovata.');
+    if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
     return { name: row.name, versionId: version.id, wrappedKey: version.wrappedKey };
   });
   try {
