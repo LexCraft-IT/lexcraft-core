@@ -44,17 +44,19 @@
  *   error>`: counts and kinds, never a name;
  * - the AI applications' channel (spec docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md, src/local/mcp.ts):
  *   - stdout, when the lawyer asks in the page to connect an application:
- *     `LEXCRAFT_MCP_CONNECT request=<id> client=<claude-desktop|claude-code|other>`; the shell asks him in its own dialog;
- *   - stdin, his answer: `mcp-grant=<id> client=<client> hash=<64 hex>` (the SHA-256 of the token the shell made and
- *     wrote in the application's configuration; the token itself never comes here) or `mcp-deny=<id>`. A line that
- *     answers no request of this launch, or answers one twice, is ignored;
+ *     `LEXCRAFT_MCP_CONNECT request=<id> client=<claude-desktop|claude-code|other> access=<full|read>`; the shell asks
+ *     him in its own dialog;
+ *   - stdin, his answer: `mcp-grant=<id> client=<client> access=<full|read> hash=<64 hex>` (the SHA-256 of the token
+ *     the shell made; the token itself never comes here) or `mcp-deny=<id>`;
  *   - stdout, once granted: `LEXCRAFT_MCP_GRANTED request=<id> connection=<uuid> address=<base64url>`, the address being
- *     the socket's path (macOS, Linux) or the pipe's name (Windows) the MCP process connects to;
+ *     the socket's path (macOS, Linux) or the pipe's name (Windows) the MCP process connects to; the shell then writes
+ *     the application's configuration, and when it cannot, `mcp-revoke=<connection>` on stdin;
  *   - stdout, when a grant is not kept (it answers no request pending: expired after 10 minutes, replaced by a newer one
- *     for the same application, answered already; or the file is not ready): `LEXCRAFT_MCP_REFUSED request=<id>`, for
- *     the shell to take out of the application's configuration the token it wrote;
- *   - stdout, when the lawyer revokes one in the page: `LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`, for the
- *     shell to take the entry out of the application's configuration;
+ *     for the same application, answered already, another client or access than asked; or the file is not ready):
+ *     `LEXCRAFT_MCP_REFUSED request=<id>`, and the shell forgets the token it made;
+ *   - stdout, when a connection is revoked (in the page, or by the shell's `mcp-revoke=`):
+ *     `LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`, for the shell to take the entry out of the application's
+ *     configuration;
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits.

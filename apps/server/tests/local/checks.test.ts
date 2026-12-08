@@ -137,6 +137,7 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_collections_amount_check: { amount_cents: 0 },
   work_mcp_connections_client_check: { client: 'chatgpt' },
   work_mcp_connections_token_hash_check: { token_hash: 'a'.repeat(63) },
+  work_mcp_connections_access_check: { access: 'admin' },
   work_mcp_events_kind_check: { kind: 'purge' },
   work_mcp_events_outcome_check: { outcome: 'deleted' },
   work_groups_name_check: { name: '\t' },

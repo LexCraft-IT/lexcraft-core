@@ -2,6 +2,7 @@
 CREATE TABLE "work_mcp_connections" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "client" TEXT NOT NULL,
+    "access" TEXT NOT NULL DEFAULT 'full',
     "token_hash" TEXT NOT NULL,
     "last_used_at" DATETIME,
     "revoked_at" DATETIME,
@@ -9,7 +10,8 @@ CREATE TABLE "work_mcp_connections" (
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
     CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other')),
-    CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
+    CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64),
+    CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
 );
 
 -- CreateTable

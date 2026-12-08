@@ -5,7 +5,10 @@ import request from 'supertest';
 import {
   CONNECT_WINDOW_MS,
   DELETES_PER_DAY,
+  CONFIRMATION_HEADER,
+  CONNECTION_PATH,
   EVENTS_PATH,
+  isConfirmed,
   MCP_REQUEST,
   MCP_ROUTES,
   McpChannel,
@@ -35,15 +38,15 @@ function memoryStore() {
   const events: McpEventInput[] = [];
   let n = 0;
   const store: McpStore = {
-    async grant(client, hash, at) {
+    async grant(client, access, hash, at) {
       for (const c of connections) if (c.client === client && !c.revokedAt) c.revokedAt = at;
-      const row = { id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, client, createdAt: at, lastUsedAt: null, hash, revokedAt: null };
+      const row = { id: `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`, client, access, createdAt: at, lastUsedAt: null, hash, revokedAt: null };
       connections.push(row);
       return row;
     },
     async findLive(hash) {
       const c = connections.find((x) => x.hash === hash && !x.revokedAt);
-      return c ? { id: c.id, client: c.client } : null;
+      return c ? { id: c.id, client: c.client, access: c.access } : null;
     },
     async touch(id, at) {
       const c = connections.find((x) => x.id === id);
@@ -104,9 +107,9 @@ afterEach(async () => {
   }
 });
 
-async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number) {
+async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full') {
   const { store, events, connections } = memoryStore();
-  const connection = await store.grant('claude-desktop', hashToken(TOKEN), new Date());
+  const connection = await store.grant('claude-desktop', access, hashToken(TOKEN), new Date());
   const { api, seen } = fakeApi(answer);
   const listener = mcpListener({ store, api, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
   servers.push(listener);
@@ -116,21 +119,32 @@ async function setUp(answer?: (req: Request, res: Response) => void, now?: () =>
   return { store, events, connections, connection, listener, seen, auth };
 }
 
+/** The user's yes as the MCP process records it: the ticket for that one request. */
+async function ticketFor(listener: http.Server, auth: Record<string, string>, method: string, path: string): Promise<Record<string, string>> {
+  const answer = await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', tool: 'work_cestina', method, path });
+  expect(answer.status).toBe(200);
+  return { [CONFIRMATION_HEADER]: answer.body.ticket as string };
+}
+
 describe('the stdin lines of the shell', () => {
   const id = 'abcdefghijklmnopqrstuv';
   const hash = 'a'.repeat(64);
   it('reads a grant and a denial', () => {
-    expect(parseMcpLine(`mcp-grant=${id} client=claude-desktop hash=${hash}`)).toEqual({ kind: 'grant', request: id, client: 'claude-desktop', hash });
+    expect(parseMcpLine(`mcp-grant=${id} client=claude-desktop access=read hash=${hash}`)).toEqual({ kind: 'grant', request: id, client: 'claude-desktop', access: 'read', hash });
+    expect(parseMcpLine('mcp-revoke=00000000-0000-4000-8000-000000000001')).toEqual({ kind: 'revoke', connection: '00000000-0000-4000-8000-000000000001' });
     expect(parseMcpLine(`mcp-deny=${id}\r`)).toEqual({ kind: 'deny', request: id });
   });
   it('refuses anything else', () => {
     for (const line of [
-      `mcp-grant=${id} client=chatgpt hash=${hash}`,
-      `mcp-grant=${id} client=claude-desktop hash=${hash.toUpperCase()}`,
-      `mcp-grant=${id} client=claude-desktop hash=${hash.slice(1)}`,
-      `mcp-grant=short client=claude-desktop hash=${hash}`,
-      `mcp-grant=${id} client=claude-desktop hash=${hash} extra`,
-      `mcp-grant=${id} hash=${hash} client=claude-desktop`,
+      `mcp-grant=${id} client=chatgpt access=full hash=${hash}`,
+      `mcp-grant=${id} client=claude-desktop hash=${hash}`,
+      `mcp-grant=${id} client=claude-desktop access=admin hash=${hash}`,
+      'mcp-revoke=../../x',
+      `mcp-grant=${id} client=claude-desktop access=full hash=${hash.toUpperCase()}`,
+      `mcp-grant=${id} client=claude-desktop access=full hash=${hash.slice(1)}`,
+      `mcp-grant=short client=claude-desktop access=full hash=${hash}`,
+      `mcp-grant=${id} client=claude-desktop access=full hash=${hash} extra`,
+      `mcp-grant=${id} access=full hash=${hash} client=claude-desktop`,
       'mcp-deny=',
       `access=${id} expires=1`,
     ]) expect(parseMcpLine(line)).toBeNull();
@@ -145,22 +159,22 @@ describe('the connections, between the page and the shell', () => {
     let now = 1_000_000;
     const channel = new McpChannel({ store, write: (l) => lines.push(l), address: async () => '/tmp/x/mcp.sock', onLiveCount: (c) => counts.push(c), now: () => now });
     const request = channel.ask('claude-desktop') as string;
-    expect(lines).toEqual([`LEXCRAFT_MCP_CONNECT request=${request} client=claude-desktop\n`]);
+    expect(lines).toEqual([`LEXCRAFT_MCP_CONNECT request=${request} client=claude-desktop access=full\n`]);
     expect(channel.pendingClients()).toEqual(['claude-desktop']);
     // A grant for another client than the one asked answers nothing, and the shell is told to take its token out.
-    expect(await channel.apply({ kind: 'grant', request, client: 'claude-code', hash: 'c'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request, client: 'claude-code', hash: 'c'.repeat(64) })).toBe(false);
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${request}\n`);
 
     now += CONNECT_WINDOW_MS;
     const again = channel.ask('claude-desktop') as string;
-    expect(await channel.apply({ kind: 'grant', request: again, client: 'claude-desktop', hash: 'c'.repeat(64) })).toBe(true);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request: again, client: 'claude-desktop', hash: 'c'.repeat(64) })).toBe(true);
     const [row] = await store.listLive();
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_GRANTED request=${again} connection=${row.id} address=${Buffer.from('/tmp/x/mcp.sock').toString('base64url')}\n`);
     expect(counts).toEqual([1]);
     // The same line again, or the first request now: nothing, said as refused.
-    expect(await channel.apply({ kind: 'grant', request: again, client: 'claude-desktop', hash: 'd'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request: again, client: 'claude-desktop', hash: 'd'.repeat(64) })).toBe(false);
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${again}\n`);
-    expect(await channel.apply({ kind: 'grant', request, client: 'claude-desktop', hash: 'd'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request, client: 'claude-desktop', hash: 'd'.repeat(64) })).toBe(false);
     expect(await store.countLive()).toBe(1);
 
     expect(await channel.revoke(row.id)).toBe(true);
@@ -188,15 +202,15 @@ describe('the connections, between the page and the shell', () => {
     const first = channel.ask('claude-desktop') as string;
     now += CONNECT_WINDOW_MS;
     const second = channel.ask('claude-desktop') as string;
-    expect(await channel.apply({ kind: 'grant', request: first, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request: first, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(false);
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${first}\n`);
-    expect(await channel.apply({ kind: 'grant', request: second, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request: second, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(false);
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${second}\n`);
     expect(await store.countLive()).toBe(0);
     ready = true;
     now += CONNECT_WINDOW_MS;
     const third = channel.ask('claude-desktop') as string;
-    expect(await channel.apply({ kind: 'grant', request: third, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(true);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request: third, client: 'claude-desktop', hash: 'f'.repeat(64) })).toBe(true);
   });
 
   it('a file that cannot take the grant: refused, never thrown', async () => {
@@ -207,7 +221,7 @@ describe('the connections, between the page and the shell', () => {
     const lines: string[] = [];
     const channel = new McpChannel({ store, write: (l) => lines.push(l), address: async () => 'x' });
     const request = channel.ask('other') as string;
-    expect(await channel.apply({ kind: 'grant', request, client: 'other', hash: 'f'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request, client: 'other', hash: 'f'.repeat(64) })).toBe(false);
     expect(lines.at(-1)).toBe(`LEXCRAFT_MCP_REFUSED request=${request}\n`);
   });
 
@@ -216,7 +230,7 @@ describe('the connections, between the page and the shell', () => {
     const channel = new McpChannel({ store, write: () => undefined, address: async () => 'x' });
     const request = channel.ask('other') as string;
     expect(await channel.apply({ kind: 'deny', request })).toBe(true);
-    expect(await channel.apply({ kind: 'grant', request, client: 'other', hash: 'e'.repeat(64) })).toBe(false);
+    expect(await channel.apply({ kind: 'grant', access: 'full', request, client: 'other', hash: 'e'.repeat(64) })).toBe(false);
     expect(await store.countLive()).toBe(0);
   });
 });
@@ -244,9 +258,9 @@ describe('the page\'s routes', () => {
 
   it('lists without a token or its hash, and revokes', async () => {
     const { app, store } = await page();
-    const row = await store.grant('claude-code', hashToken(TOKEN), new Date());
+    const row = await store.grant('claude-code', 'full', hashToken(TOKEN), new Date());
     const listed = await request(app).get('/api/local/mcp/connections');
-    expect(listed.body.connections).toEqual([{ id: row.id, client: 'claude-code', createdAt: row.createdAt.toISOString(), lastUsedAt: null }]);
+    expect(listed.body.connections).toEqual([{ id: row.id, client: 'claude-code', access: 'full', createdAt: row.createdAt.toISOString(), lastUsedAt: null }]);
     expect(listed.text).not.toContain(hashToken(TOKEN));
     expect((await request(app).delete(`/api/local/mcp/connections/${row.id}`)).status).toBe(403);
     expect((await request(app).delete(`/api/local/mcp/connections/${row.id}`).set(web)).status).toBe(204);
@@ -272,25 +286,40 @@ describe('the allow-list', () => {
     expect(matchRoute('GET', '/api/work/subjects/duplicates')).toEqual({ route: '/subjects/duplicates', target: null });
   });
 
-  it('refuses the firm\'s settings, the account, and anything off the table', () => {
+  it('serves the firm\'s settings (G-719), and asks a yes for the ones that move the terms', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    const served: Array<[string, string, boolean]> = [
+      ['POST', '/api/work/members', false],
+      ['PATCH', `/api/work/members/${id}`, false],
+      ['DELETE', `/api/work/members/${id}`, true],
+      ['PATCH', '/api/work/org', false],
+      ['PUT', '/api/work/groups', false],
+      ['PUT', '/api/work/task-templates', false],
+      ['PUT', '/api/work/holidays', true],
+      ['PUT', '/api/work/lists/courts', true],
+      ['POST', '/api/work/rules', true],
+      ['PATCH', '/api/work/rules/R-1', true],
+      ['DELETE', '/api/work/rules/R-1', true],
+      ['POST', '/api/work/rules/R-1/restore', true],
+      ['POST', '/api/work/rules/R-1/validate', true],
+      ['POST', `/api/work/alerts/${id}/snooze`, false],
+      ['POST', '/api/work/alerts/missed/seen', false],
+      ['GET', '/api/work/rules/R-1', false],
+      ['DELETE', '/api/work/practices/P-001', true],
+      ['PATCH', '/api/work/practices/P-001', false],
+      ['POST', '/api/work/practices/P-001/restore', false],
+    ];
+    for (const [method, path, confirmed] of served) {
+      const matched = matchRoute(method, path);
+      expect(matched, `${method} ${path}`).not.toBeNull();
+      expect(isConfirmed(method, matched!.route), `${method} ${path}`).toBe(confirmed);
+    }
+  });
+
+  it('refuses the member\'s claim, the account, and anything off the table', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     for (const [method, path] of [
-      ['POST', '/api/work/members'],
-      ['PATCH', `/api/work/members/${id}`],
-      ['DELETE', `/api/work/members/${id}`],
       ['POST', `/api/work/members/${id}/claim`],
-      ['PATCH', '/api/work/org'],
-      ['PUT', '/api/work/groups'],
-      ['PUT', '/api/work/holidays'],
-      ['PUT', '/api/work/lists/courts'],
-      ['PUT', '/api/work/task-templates'],
-      ['POST', '/api/work/rules'],
-      ['PATCH', '/api/work/rules/R-1'],
-      ['DELETE', '/api/work/rules/R-1'],
-      ['POST', '/api/work/rules/R-1/restore'],
-      ['POST', '/api/work/rules/R-1/validate'],
-      ['POST', `/api/work/alerts/${id}/snooze`],
-      ['POST', '/api/work/alerts/missed/seen'],
       ['GET', '/api/auth/me'],
       ['GET', '/api/local/online'],
       ['GET', '/api/local/mcp/connections'],
@@ -344,7 +373,7 @@ describe('the listener', () => {
 
   it('answers 404 off the allow-list, before the app', async () => {
     const { listener, seen, auth, events } = await setUp();
-    for (const [method, path] of [['patch', '/api/work/org'], ['get', '/api/auth/me'], ['post', '/api/work/members']] as const) {
+    for (const [method, path] of [['post', '/api/work/members/11111111-1111-4111-8111-111111111111/claim'], ['get', '/api/auth/me'], ['get', '/api/local/mcp/connections']] as const) {
       expect((await request(listener)[method](path).set(auth)).status).toBe(404);
     }
     expect(seen).toEqual([]);
@@ -378,23 +407,25 @@ describe('the listener', () => {
     let now = Date.UTC(2027, 0, 10, 9);
     const { listener, auth, events, seen } = await setUp((req, res) => void (req.url.endsWith('-0') ? res.status(404).json({}) : res.status(204).end()), () => now);
     // A refused deletion does not count.
-    expect((await request(listener).delete('/api/work/events/E-0').set(auth)).status).toBe(404);
-    for (let n = 1; n <= DELETES_PER_DAY; n += 1) expect((await request(listener).delete(`/api/work/events/E-${n}`).set(auth)).status).toBe(204);
-    const refused = await request(listener).delete('/api/work/events/E-99').set(auth);
+    const del = async (path: string) => request(listener).delete(path).set(auth).set(await ticketFor(listener, auth, 'DELETE', path));
+    expect((await del('/api/work/events/E-0')).status).toBe(404);
+    for (let n = 1; n <= DELETES_PER_DAY; n += 1) expect((await del(`/api/work/events/E-${n}`)).status).toBe(204);
+    const refused = await del('/api/work/events/E-99');
     expect(refused.status).toBe(429);
     expect(refused.body.error).toBe('mcp_rate_limited');
     expect(seen).toHaveLength(DELETES_PER_DAY + 1);
-    expect(events.at(-1)).toMatchObject({ kind: 'delete', outcome: 'rate_limited', target: 'E-99' });
+    expect(events.filter((e) => e.kind !== 'confirm').at(-1)).toMatchObject({ kind: 'delete', outcome: 'rate_limited', target: 'E-99' });
     // A day later, it can again.
     now += 24 * 60 * 60 * 1000 + 1;
-    expect((await request(listener).delete('/api/work/events/E-100').set(auth)).status).toBe(204);
+    expect((await del('/api/work/events/E-100')).status).toBe(204);
   });
 
   it('lets twenty deletions sent at once through, and not one more', async () => {
     const answers: Array<() => void> = [];
     const { listener, auth, seen } = await setUp((_req, res) => void answers.push(() => res.status(204).end()));
     {
-      const calls = Array.from({ length: DELETES_PER_DAY + 5 }, (_, n) => request(listener).delete(`/api/work/events/E-${n + 1}`).set(auth).then((r) => r.status));
+      const headers = await Promise.all(Array.from({ length: DELETES_PER_DAY + 5 }, (_, n) => ticketFor(listener, auth, 'DELETE', `/api/work/events/E-${n + 1}`)));
+      const calls = headers.map((ticket, n) => request(listener).delete(`/api/work/events/E-${n + 1}`).set(auth).set(ticket).then((r) => r.status));
       // Wait until every request either reached the app or was refused, then answer the ones that reached it.
       for (let n = 0; n < 200 && seen.length < DELETES_PER_DAY; n += 1) await new Promise((r) => setTimeout(r, 10));
       await new Promise((r) => setTimeout(r, 50));
@@ -433,9 +464,70 @@ describe('the listener', () => {
     expect(answer.text).not.toContain('Rossi');
   });
 
+  it('lets a read-only connection read, and nothing else', async () => {
+    const { listener, auth, seen } = await setUp(undefined, undefined, 'read');
+    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read' });
+    expect((await request(listener).get('/api/work/practices').set(auth)).status).toBe(200);
+    const write = await request(listener).post('/api/work/practices').set(auth).send({});
+    expect(write.status).toBe(403);
+    expect(write.body.error).toBe('mcp_read_only');
+    expect((await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', method: 'DELETE', path: '/api/work/events/E-1' })).status).toBe(400);
+    expect(seen.map((s) => s.method)).toEqual(['GET']);
+  });
+
+  it('asks a ticket of the user\'s yes for a deletion and for the rules, bound to the request and spent once', async () => {
+    const { listener, auth, seen, events } = await setUp((_req, res) => void res.status(200).json({}));
+    // Without one: 428, and the app never sees it.
+    for (const [method, path] of [['delete', '/api/work/practices/P-001'], ['patch', '/api/work/rules/R-1'], ['put', '/api/work/holidays'], ['put', '/api/work/lists/courts']] as const) {
+      const answer = await request(listener)[method](path).set(auth).send({});
+      expect(answer.status, `${method} ${path}`).toBe(428);
+      expect(answer.body.error).toBe('confirmation_required');
+    }
+    expect(seen).toEqual([]);
+
+    // With one, for this very request: through, once; the ticket does not reach the app.
+    const ticket = await ticketFor(listener, auth, 'DELETE', '/api/work/practices/P-001');
+    expect((await request(listener).delete('/api/work/practices/P-001').set(auth).set(ticket)).status).toBe(200);
+    expect(seen).toHaveLength(1);
+    expect((await request(listener).delete('/api/work/practices/P-001').set(auth).set(ticket)).status).toBe(428);
+
+    // Another path, another method, a made-up ticket: refused.
+    const other = await ticketFor(listener, auth, 'DELETE', '/api/work/practices/P-002');
+    expect((await request(listener).delete('/api/work/practices/P-003').set(auth).set(other)).status).toBe(428);
+    const rule = await ticketFor(listener, auth, 'PATCH', '/api/work/rules/R-1');
+    expect((await request(listener).delete('/api/work/rules/R-1').set(auth).set(rule)).status).toBe(428);
+    expect((await request(listener).delete('/api/work/practices/P-001').set(auth).set(CONFIRMATION_HEADER, 'x'.repeat(32))).status).toBe(428);
+    expect(seen).toHaveLength(1);
+
+    // The yes is recorded, with the route and the code, and nothing else.
+    expect(events.filter((e) => e.kind === 'confirm')[0]).toEqual({ at: expect.any(Date), connectionId: expect.any(String), tool: 'work_cestina', kind: 'confirm', outcome: 'confirm_accepted', method: 'DELETE', route: '/practices/:code', target: 'P-001' });
+  });
+
+  it('gives no ticket for a write that needs none, nor off the table', async () => {
+    const { listener, auth } = await setUp();
+    for (const [method, path] of [['PATCH', '/api/work/practices/P-001'], ['GET', '/api/work/rules/R-1'], ['POST', '/api/work/members/11111111-1111-4111-8111-111111111111/claim'], ['DELETE', '/api/auth/me']]) {
+      expect((await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', method, path })).status, `${method} ${path}`).toBe(400);
+    }
+  });
+
+  it('a ticket of one connection does not serve another', async () => {
+    const { store, listener, auth } = await setUp();
+    await store.grant('claude-code', 'full', hashToken(OTHER), new Date());
+    const ticket = await ticketFor(listener, auth, 'DELETE', '/api/work/events/E-1');
+    expect((await request(listener).delete('/api/work/events/E-1').set('authorization', `Bearer ${OTHER}`).set(ticket)).status).toBe(428);
+  });
+
+  it('a ticket lasts two minutes', async () => {
+    let now = 0;
+    const { listener, auth } = await setUp(undefined, () => now);
+    const ticket = await ticketFor(listener, auth, 'DELETE', '/api/work/events/E-1');
+    now += 2 * 60 * 1000 + 1;
+    expect((await request(listener).delete('/api/work/events/E-1').set(auth).set(ticket)).status).toBe(428);
+  });
+
   it('one token is one connection: the other application\'s is not it', async () => {
     const { store, listener, connections } = await setUp();
-    await store.grant('claude-code' as McpClient, hashToken(OTHER), new Date());
+    await store.grant('claude-code' as McpClient, 'full', hashToken(OTHER), new Date());
     expect((await request(listener).get('/api/work/status').set('authorization', `Bearer ${OTHER}`)).status).toBe(200);
     expect(connections.filter((c) => !c.revokedAt)).toHaveLength(2);
   });

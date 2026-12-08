@@ -29,7 +29,7 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     const { upgradeGate } = await import('../../src/work/upgrade/startup');
     const gate = upgradeGate(user.id, undefined, () => undefined);
     const store: McpStore = mcpStore();
-    const connection = await store.grant('claude-desktop', hashToken(TOKEN), new Date());
+    const connection = await store.grant('claude-desktop', 'full', hashToken(TOKEN), new Date());
     const api: RequestHandler = (req, res, next) => void gate.pass().then(() => expressApp(req, res, next));
     const listener = mcpListener({ store, api, accessToken: () => generateAccessToken(user.id, user.email) });
     return { user, store, connection, listener, auth: { authorization: `Bearer ${TOKEN}` } };
@@ -58,10 +58,12 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     expect(JSON.stringify(events)).not.toContain('Sempronio');
   });
 
-  it('reads through the channel, refuses the settings, and stops at revocation', async () => {
+  it('reads through the channel, refuses the claim, asks a yes for a rule, and stops at revocation', async () => {
     const { listener, auth, store, connection } = await setUp();
     expect((await request(listener).get('/api/work/org').set(auth)).status).toBe(200);
-    expect((await request(listener).patch('/api/work/org').set(auth).send({ name: 'Studio', version: 1 })).status).toBe(404);
+    expect((await request(listener).post('/api/work/members/11111111-1111-4111-8111-111111111111/claim').set(auth).send({})).status).toBe(404);
+    // A rule's change waits for the user's yes.
+    expect((await request(listener).post('/api/work/rules').set(auth).send({})).status).toBe(428);
     expect(await store.revoke(connection.id, new Date())).toBe('claude-desktop');
     expect((await request(listener).get('/api/work/org').set(auth)).status).toBe(401);
     expect(await store.countLive()).toBe(0);
@@ -69,7 +71,7 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
 
   it('a new grant for the same application revokes the one before', async () => {
     const { store, connection } = await setUp();
-    const next = await store.grant('claude-desktop', hashToken('R'.repeat(43)), new Date());
+    const next = await store.grant('claude-desktop', 'full', hashToken('R'.repeat(43)), new Date());
     expect((await store.listLive()).map((c) => c.id)).toEqual([next.id]);
     expect(await store.findLive(hashToken(TOKEN))).toBeNull();
     expect(connection.id).not.toBe(next.id);

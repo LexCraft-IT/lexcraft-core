@@ -13,8 +13,10 @@ import express, { Router, type Request, type RequestHandler, type Response } fro
  * so no web page can reach it at all. On it:
  * - a connection token (`Authorization: Bearer`), whose SHA-256 only is kept, one per connected application;
  * - no browser's header (`Origin`, `Cookie`, `Referer`, any `Sec-Fetch-*`);
- * - a fixed allow-list of Work's routes (`MCP_ROUTES`): the firm's settings, the account, the trash's emptying and
- *   everything outside `/api/work` answer 404;
+ * - a fixed allow-list of Work's routes (`MCP_ROUTES`): the member's claim, the account, the trash's emptying and
+ *   everything outside `/api/work` answer 404; a connection made «Solo leggere» is let through for `GET` only;
+ * - every `DELETE` and every write of the rules, the holidays and the lists (`CONFIRMED`) carries a ticket of the
+ *   user's yes, which the MCP process records first (`EVENTS_PATH`): without one, 428;
  * - per connection, 20 deletions a day and 120 requests a minute: the app's own limits count per account, and the
  *   window must keep its share of them;
  * - the request runs as the local profile, with the change log's source `mcp`, and leaves one typed event
@@ -29,6 +31,10 @@ import express, { Router, type Request, type RequestHandler, type Response } fro
 export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'other'] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 const isClient = (value: unknown): value is McpClient => typeof value === 'string' && (MCP_CLIENTS as readonly string[]).includes(value);
+/** What a connection may do, as the lawyer chose it (G-715): everything he does, or only read. */
+export const MCP_ACCESS = ['full', 'read'] as const;
+export type McpAccess = (typeof MCP_ACCESS)[number];
+const isAccess = (value: unknown): value is McpAccess => typeof value === 'string' && (MCP_ACCESS as readonly string[]).includes(value);
 
 /** How long the shell has to answer a connection asked from the page. */
 export const PENDING_MS = 10 * 60 * 1000;
@@ -43,6 +49,10 @@ export const TOUCH_MS = 10 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 /** A request id this server made, as the shell echoes it. */
 const REQUEST_ID = /^[A-Za-z0-9_-]{22}$/;
+const CONNECTION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** How long a ticket of the user's yes is good for, and how many a connection may hold at once. */
+export const TICKET_MS = 2 * 60 * 1000;
+export const TICKETS_PER_CONNECTION = 30;
 
 // --- The allow-list ------------------------------------------------------------------------------------------------
 
@@ -60,6 +70,24 @@ const READS = [
   '/subjects', '/subjects/duplicates', '/subjects/:id',
   '/entries', '/fee-documents', '/fee-documents/:id', '/collections',
   '/diary',
+];
+/** The firm's settings (G-719, «G-674 alla lettera»): all but the member's claim, which says who the account is. */
+const SETTINGS: ReadonlyArray<{ method: Method; route: string }> = [
+  { method: 'PATCH', route: '/org' },
+  { method: 'POST', route: '/members' },
+  { method: 'PATCH', route: '/members/:id' },
+  { method: 'DELETE', route: '/members/:id' },
+  { method: 'PUT', route: '/groups' },
+  { method: 'PUT', route: '/task-templates' },
+  { method: 'PUT', route: '/holidays' },
+  { method: 'PUT', route: '/lists/:list' },
+  { method: 'POST', route: '/rules' },
+  { method: 'PATCH', route: '/rules/:code' },
+  { method: 'DELETE', route: '/rules/:code' },
+  { method: 'POST', route: '/rules/:code/restore' },
+  { method: 'POST', route: '/rules/:code/validate' },
+  { method: 'POST', route: '/alerts/:id/snooze' },
+  { method: 'POST', route: '/alerts/missed/seen' },
 ];
 const CREATES = [
   '/practices', '/practices/:code/restore', '/proceedings', '/proceedings/:code/restore',
@@ -80,8 +108,7 @@ const ROWS = [
 
 /**
  * The routes of `/api/work` the channel serves (spec §4.2), method and pattern. A change here is a security change.
- * Left out on purpose (spec §4.3): the members', groups', organisation's, holidays', lists', task templates' and
- * rules' writes, a rule's validation, a member's claim, the alerts' snooze and «seen».
+ * Left out on purpose (spec §4.3): a member's claim.
  */
 export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
   ...READS.map((route) => ({ method: 'GET' as const, route })),
@@ -89,7 +116,18 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
   ...ROWS.map((route) => ({ method: 'PATCH' as const, route })),
   { method: 'PUT', route: '/practices/:code/parties/order' },
   ...ROWS.map((route) => ({ method: 'DELETE' as const, route })),
+  ...SETTINGS,
 ];
+
+/**
+ * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`, and the rules', the
+ * holidays' and the lists' writes, which move every term they compute.
+ */
+export function isConfirmed(method: string, route: string): boolean {
+  if (method === 'DELETE') return true;
+  if (method === 'PUT' && (route === '/holidays' || route === '/lists/:list')) return true;
+  return route === '/rules' || route.startsWith('/rules/:code') ? method !== 'GET' : false;
+}
 
 /** A path segment the channel lets through: a code, an id, a word. No `%`, no dot first, nothing else. */
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
@@ -128,6 +166,7 @@ export function matchRoute(method: string, rawPath: string): Matched | null {
 export interface McpConnectionRow {
   id: string;
   client: McpClient;
+  access: McpAccess;
   createdAt: Date;
   lastUsedAt: Date | null;
 }
@@ -153,9 +192,9 @@ export interface McpEventInput {
 
 export interface McpStore {
   /** A new live connection for `client`; the live one it had before, if any, is revoked in the same write. */
-  grant(client: McpClient, tokenHash: string, at: Date): Promise<McpConnectionRow>;
+  grant(client: McpClient, access: McpAccess, tokenHash: string, at: Date): Promise<McpConnectionRow>;
   /** The live connection whose token has this hash. */
-  findLive(tokenHash: string): Promise<{ id: string; client: McpClient } | null>;
+  findLive(tokenHash: string): Promise<{ id: string; client: McpClient; access: McpAccess } | null>;
   touch(id: string, at: Date): Promise<void>;
   listLive(): Promise<McpConnectionRow[]>;
   /** Revokes a live connection: its client, or null when there was none. */
@@ -172,18 +211,26 @@ export const hashToken = (token: string): string => crypto.createHash('sha256').
 
 // --- The lines with the shell ----------------------------------------------------------------------------------------
 
-export type McpLine = { kind: 'grant'; request: string; client: McpClient; hash: string } | { kind: 'deny'; request: string };
+export type McpLine =
+  | { kind: 'grant'; request: string; client: McpClient; access: McpAccess; hash: string }
+  | { kind: 'deny'; request: string }
+  | { kind: 'revoke'; connection: string };
 
 /**
  * A stdin line of the shell about a connection (contract in `main.ts`): `mcp-grant=<request> client=<client>
- * hash=<64 hex>` once the lawyer said yes, `mcp-deny=<request>` when he said no. Anything else is null.
+ * access=<full|read> hash=<64 hex>` once the lawyer said yes, `mcp-deny=<request>` when he said no,
+ * `mcp-revoke=<connection>` when the shell could not write the application's configuration. Anything else is null.
  */
 export function parseMcpLine(line: string): McpLine | null {
   const text = line.trim();
-  const grant = /^mcp-grant=(\S+) client=(\S+) hash=([0-9a-f]{64})$/.exec(text);
-  if (grant && REQUEST_ID.test(grant[1]) && isClient(grant[2])) return { kind: 'grant', request: grant[1], client: grant[2], hash: grant[3] };
+  const grant = /^mcp-grant=(\S+) client=(\S+) access=(\S+) hash=([0-9a-f]{64})$/.exec(text);
+  if (grant && REQUEST_ID.test(grant[1]) && isClient(grant[2]) && isAccess(grant[3])) {
+    return { kind: 'grant', request: grant[1], client: grant[2], access: grant[3], hash: grant[4] };
+  }
   const deny = /^mcp-deny=(\S+)$/.exec(text);
   if (deny && REQUEST_ID.test(deny[1])) return { kind: 'deny', request: deny[1] };
+  const revoke = /^mcp-revoke=(\S+)$/.exec(text);
+  if (revoke && CONNECTION_ID.test(revoke[1])) return { kind: 'revoke', connection: revoke[1] };
   return null;
 }
 
@@ -210,7 +257,7 @@ export interface McpChannelOptions {
  * client; a request id is answered once (a replayed line finds nothing).
  */
 export class McpChannel {
-  private readonly pending = new Map<string, { client: McpClient; until: number }>();
+  private readonly pending = new Map<string, { client: McpClient; access: McpAccess; until: number }>();
   private lastAskedAt = Number.NEGATIVE_INFINITY;
   private readonly now: () => number;
 
@@ -223,16 +270,16 @@ export class McpChannel {
     for (const [id, entry] of this.pending) if (entry.until < now) this.pending.delete(id);
   }
 
-  /** The page asked to connect `client`: the shell is told. Null when asked too soon after the last one. */
-  ask(client: McpClient): string | null {
+  /** The page asked to connect `client` with `access`: the shell is told. Null when asked too soon after the last one. */
+  ask(client: McpClient, access: McpAccess = 'full'): string | null {
     this.sweep();
     const now = this.now();
     if (now - this.lastAskedAt < CONNECT_WINDOW_MS) return null;
     this.lastAskedAt = now;
     for (const [id, entry] of this.pending) if (entry.client === client) this.pending.delete(id);
     const request = crypto.randomBytes(16).toString('base64url');
-    this.pending.set(request, { client, until: now + PENDING_MS });
-    this.options.write(`LEXCRAFT_MCP_CONNECT request=${request} client=${client}\n`);
+    this.pending.set(request, { client, access, until: now + PENDING_MS });
+    this.options.write(`LEXCRAFT_MCP_CONNECT request=${request} client=${client} access=${access}\n`);
     return request;
   }
 
@@ -247,6 +294,7 @@ export class McpChannel {
    * takes out of the application's configuration the token it wrote. False when nothing was granted.
    */
   async apply(line: McpLine): Promise<boolean> {
+    if (line.kind === 'revoke') return this.revoke(line.connection);
     this.sweep();
     const entry = this.pending.get(line.request);
     this.pending.delete(line.request);
@@ -255,11 +303,11 @@ export class McpChannel {
       this.options.write(`LEXCRAFT_MCP_REFUSED request=${line.request}\n`);
       return false;
     };
-    if (!entry || entry.client !== line.client) return refused();
+    if (!entry || entry.client !== line.client || entry.access !== line.access) return refused();
     let row: McpConnectionRow;
     try {
       if (!(await (this.options.ready?.() ?? Promise.resolve(true)))) return refused();
-      row = await this.options.store.grant(line.client, line.hash, new Date(this.now()));
+      row = await this.options.store.grant(line.client, line.access, line.hash, new Date(this.now()));
     } catch {
       return refused();
     }
@@ -305,7 +353,7 @@ export function mcpRoutes(channel: McpChannel | null): Router {
     channel.list().then((rows) => {
       res.json({
         available: true,
-        connections: rows.map((row) => ({ id: row.id, client: row.client, createdAt: row.createdAt.toISOString(), lastUsedAt: row.lastUsedAt?.toISOString() ?? null })),
+        connections: rows.map((row) => ({ id: row.id, client: row.client, access: row.access, createdAt: row.createdAt.toISOString(), lastUsedAt: row.lastUsedAt?.toISOString() ?? null })),
         pending: channel.pendingClients(),
       });
     }).catch(next);
@@ -313,9 +361,12 @@ export function mcpRoutes(channel: McpChannel | null): Router {
   router.post('/api/local/mcp/connect', json, (req: Request, res: Response) => {
     if (req.header(WEB_HEADER) !== 'web') return void res.status(403).json({ code: 'csrf_refused' });
     if (!channel) return unavailable(res);
-    const client = (req.body as { client?: unknown } | undefined)?.client;
+    const body = req.body as { client?: unknown; access?: unknown } | undefined;
+    const client = body?.client;
+    const access = body?.access ?? 'full';
     if (!isClient(client)) return void res.status(400).json({ detail: 'Applicazione non riconosciuta.' });
-    if (channel.ask(client) === null) return void res.status(429).set('Retry-After', '2').json({ code: 'too_soon' });
+    if (!isAccess(access)) return void res.status(400).json({ detail: 'Accesso non previsto.' });
+    if (channel.ask(client, access) === null) return void res.status(429).set('Retry-After', '2').json({ code: 'too_soon' });
     res.status(202).json({});
   });
   router.delete('/api/local/mcp/connections/:id', (req: Request, res: Response, next) => {
@@ -340,6 +391,9 @@ const TARGET = /^(?:[A-Z]{1,3}-[0-9]{1,6}(?:-[A-Z0-9]{1,6}){0,2}|[0-9a-f]{8}-[0-
 const ERROR_NAME = /^[a-z][a-z_]{0,39}$/;
 const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
 export const EVENTS_PATH = '/__lexcraft/mcp/events';
+export const CONNECTION_PATH = '/__lexcraft/mcp/connection';
+export const CONFIRMATION_HEADER = 'x-lexcraft-confirmation';
+const TICKET = /^[A-Za-z0-9_-]{32}$/;
 
 export interface McpListenerOptions {
   store: McpStore;
@@ -361,6 +415,12 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
   const touched = new Map<string, number>();
+  /** Tickets of the user's yes: ticket → the connection, the method and the path it allows, once, until when. */
+  const tickets = new Map<string, { connectionId: string; method: string; path: string; until: number }>();
+  const sweepTickets = () => {
+    const at = now();
+    for (const [ticket, entry] of tickets) if (entry.until < at) tickets.delete(ticket);
+  };
   const minute = new Map<string, { start: number; count: number }>();
   /** Deletions let through and not yet answered: counted with the recorded ones, so twenty sent at once are twenty. */
   const deleting = new Map<string, number>();
@@ -382,6 +442,7 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
       // Looked up by the hash of a 256-bit random token: nothing about the token can be learnt from the lookup.
       if (!found) return refuse(res, 401, { detail: 'Collegamento non valido: ricollega l’app AI da LexCraft.' });
       res.locals.connectionId = found.id;
+      res.locals.access = found.access;
       const at = now();
       if ((touched.get(found.id) ?? Number.NEGATIVE_INFINITY) + TOUCH_MS <= at) {
         touched.set(found.id, at);
@@ -391,14 +452,41 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     }).catch(next);
   });
 
-  // The MCP process's account of a deletion's confirmation: only the step, the tool and the connection.
+  // What the connection may do: the MCP process lists its tools by it.
+  listener.get(CONNECTION_PATH, (_req, res) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access }));
+
+  // The MCP process's account of a confirmation: only the step, the tool and the connection. A yes about a method and a
+  // path that need one is answered with the ticket that lets that one request through.
   listener.post(EVENTS_PATH, express.json({ limit: '1kb' }), (req, res, next) => {
-    const body = req.body as { tool?: unknown; step?: unknown } | undefined;
+    const body = req.body as { tool?: unknown; step?: unknown; method?: unknown; path?: unknown } | undefined;
     const step = body?.step;
     const tool = typeof body?.tool === 'string' && TOOL.test(body.tool) ? body.tool : null;
     if (typeof step !== 'string' || !(CONFIRM_STEPS as readonly string[]).includes(step)) return refuse(res, 400, { detail: 'Evento non valido.' });
-    store.record({ at: new Date(now()), connectionId: res.locals.connectionId as string, tool, kind: 'confirm', outcome: step as ConfirmStep })
-      .then(() => void res.status(204).end()).catch(next);
+    const connectionId = res.locals.connectionId as string;
+    let ticketFor: { method: string; path: string; route: string; target: string | null } | null = null;
+    if (step === 'confirm_accepted' && (body?.method !== undefined || body?.path !== undefined)) {
+      const method = body?.method;
+      const path = body?.path;
+      const matched = typeof method === 'string' && typeof path === 'string' ? matchRoute(method, path) : null;
+      if (!matched || !isConfirmed(method as string, matched.route) || res.locals.access !== 'full') return refuse(res, 400, { detail: 'Conferma non valida.' });
+      ticketFor = { method: method as string, path: path as string, route: matched.route, target: matched.target };
+    }
+    if (ticketFor) {
+      sweepTickets();
+      let held = 0;
+      for (const entry of tickets.values()) if (entry.connectionId === connectionId) held += 1;
+      if (held >= TICKETS_PER_CONNECTION) return refuse(res, 429, { detail: 'Troppe conferme in sospeso.', error: 'mcp_rate_limited' });
+    }
+    const target = ticketFor?.target && TARGET.test(ticketFor.target) ? ticketFor.target : null;
+    store.record({
+      at: new Date(now()), connectionId, tool, kind: 'confirm', outcome: step as ConfirmStep,
+      ...(ticketFor ? { method: ticketFor.method, route: ticketFor.route, target } : {}),
+    }).then(() => {
+      if (!ticketFor) return void res.status(204).end();
+      const ticket = crypto.randomBytes(24).toString('base64url');
+      tickets.set(ticket, { connectionId, method: ticketFor.method, path: ticketFor.path, until: now() + TICKET_MS });
+      res.status(200).set('Cache-Control', 'no-store').json({ ticket });
+    }).catch(next);
   });
 
   listener.use((req, res, next) => {
@@ -407,6 +495,9 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     const rawPath = (req.url ?? '').split('?')[0];
     const matched = matchRoute(req.method, rawPath);
     if (!matched) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
+    if (req.method !== 'GET' && res.locals.access !== 'full') {
+      return refuse(res, 403, { detail: 'Questa app AI è collegata in sola lettura.', error: 'mcp_read_only' });
+    }
     const kind = kindOf(req.method);
     const started = now();
     // The path's code or id, when it has the shape of one the app makes: a model may put a name in a path.
@@ -423,6 +514,17 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     }
 
     /** `done` runs once the request's event is written, or once its client left without an answer. */
+    // A write that waits for the user's yes carries the ticket of it, for this very method and path; spent here.
+    if (isConfirmed(req.method, matched.route)) {
+      const given = req.headers[CONFIRMATION_HEADER];
+      const ticket = typeof given === 'string' && TICKET.test(given) ? tickets.get(given) : undefined;
+      if (typeof given === 'string') tickets.delete(given);
+      if (!ticket || ticket.connectionId !== connectionId || ticket.method !== req.method || ticket.path !== rawPath || ticket.until < started) {
+        void recordAs('refused', { status: 428, error: 'confirmation_required' });
+        return void res.status(428).set('Cache-Control', 'no-store').json({ detail: 'Serve la conferma dell’utente.', error: 'confirmation_required' });
+      }
+    }
+
     const go = (done: () => void = () => undefined) => {
       // What the answer's refusal is called, never what it says.
       let error: string | null = null;
@@ -443,6 +545,7 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
       });
       // The app's own sign-in, for the local profile; nothing of the MCP's token goes further.
       req.headers.authorization = `Bearer ${accessToken()}`;
+      delete req.headers[CONFIRMATION_HEADER];
       (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = { connectionId };
       api(req, res, next);
     };

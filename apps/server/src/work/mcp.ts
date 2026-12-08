@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { workDb } from './db';
-import type { McpClient, McpConnectionRow, McpEventInput, McpStore } from '../local/mcp';
+import type { McpAccess, McpClient, McpConnectionRow, McpEventInput, McpStore } from '../local/mcp';
 
 /**
  * The AI applications' connections and their events on the local file (spec
@@ -9,22 +9,23 @@ import type { McpClient, McpConnectionRow, McpEventInput, McpStore } from '../lo
  */
 export function mcpStore(): McpStore {
   const live = { revokedAt: null };
-  const row = (r: { id: string; client: string; createdAt: Date; lastUsedAt: Date | null }): McpConnectionRow => ({
+  const row = (r: { id: string; client: string; access: string; createdAt: Date; lastUsedAt: Date | null }): McpConnectionRow => ({
     id: r.id,
     client: r.client as McpClient,
+    access: r.access as McpAccess,
     createdAt: r.createdAt,
     lastUsedAt: r.lastUsedAt,
   });
   return {
-    async grant(client, tokenHash, at) {
+    async grant(client, access, tokenHash, at) {
       return workDb.$transaction(async (tx) => {
         await tx.workMcpConnection.updateMany({ where: { client, ...live }, data: { revokedAt: at, version: { increment: 1 } } });
-        return row(await tx.workMcpConnection.create({ data: { client, tokenHash } }));
+        return row(await tx.workMcpConnection.create({ data: { client, access, tokenHash } }));
       });
     },
     async findLive(tokenHash) {
-      const found = await workDb.workMcpConnection.findFirst({ where: { tokenHash, ...live }, select: { id: true, client: true } });
-      return found ? { id: found.id, client: found.client as McpClient } : null;
+      const found = await workDb.workMcpConnection.findFirst({ where: { tokenHash, ...live }, select: { id: true, client: true, access: true } });
+      return found ? { id: found.id, client: found.client as McpClient, access: found.access as McpAccess } : null;
     },
     async touch(id, at) {
       await workDb.workMcpConnection.updateMany({ where: { id, ...live }, data: { lastUsedAt: at } });

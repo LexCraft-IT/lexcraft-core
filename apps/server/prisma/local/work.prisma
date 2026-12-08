@@ -709,6 +709,8 @@ model WorkMcpConnection {
   id         String    @id @default(uuid()) /// class: personal; mirror: never
   // claude-desktop, claude-code or other.
   client     String /// class: personal; mirror: never
+  // full (read and write, as the lawyer) or read (G-715: his choice, per application).
+  access     String    @default("full") /// class: personal; mirror: never
   tokenHash  String    @unique @map("token_hash") /// class: personal; mirror: never
   lastUsedAt DateTime? @map("last_used_at") /// class: personal; mirror: never
   revokedAt  DateTime? @map("revoked_at") /// class: personal; mirror: never

@@ -147,6 +147,7 @@ CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)
 -- table: work_mcp_connections
 CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other'))
 CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
+CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
 
 -- table: work_mcp_events
 CONSTRAINT "work_mcp_events_kind_check" CHECK ("kind" IN ('read', 'write', 'delete', 'confirm'))
