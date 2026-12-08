@@ -8,6 +8,8 @@ from playwright.async_api import async_playwright, Browser, BrowserContext, Page
 from typing import AsyncIterator, Optional
 from urllib.parse import urlparse
 
+from ..tools.failure_log import failure
+
 log = structlog.get_logger()
 
 
@@ -125,16 +127,18 @@ class PDFExtractor:
         str -- Path to the downloaded PDF file
         """
         if not is_allowed_pdf_urn(urn):
-            log.warning("Rejected PDF extraction for non-normattiva URN", urn=urn)
+            log.warning("Rejected PDF extraction for non-normattiva URN")
             raise ValueError('URN non valido: sono ammessi solo URL normattiva.it')
         urn = urn.strip()
 
-        log.info(f"Extracting PDF for URN: {urn} with timeout: {timeout}ms (pool: {use_pool})")
+        # The address names the act: debug only.
+        log.info("Extracting PDF", timeout_ms=timeout, pool=use_pool)
+        log.debug("Extracting PDF", urn=urn)
 
         download_dir = os.path.join(os.getcwd(), "download")
         if not os.path.exists(download_dir):
             os.makedirs(download_dir)
-            log.info(f"Created download directory: {download_dir}")
+            log.info("Created download directory")
 
         if use_pool:
             # Use persistent browser pool (faster for multiple requests)
@@ -173,7 +177,7 @@ class PDFExtractor:
         try:
             # Navigate to the URN - use 'load' instead of 'networkidle' for 2-3x speed improvement
             await page.goto(urn, wait_until='load', timeout=timeout)
-            log.info(f"Accessed URN: {urn}")
+            log.info("Accessed the act's page")
 
             # Selectors for the export button and the PDF download button
             export_button_selector = "#mySidebarRight > div > div:nth-child(2) > div > div > ul > li:nth-child(2) > a"
@@ -213,11 +217,11 @@ class PDFExtractor:
             # Get file size for logging
             import os as os_module
             file_size = os_module.path.getsize(pdf_file_path) / 1024 / 1024  # MB
-            log.info(f"PDF downloaded successfully: {pdf_file_path} ({file_size:.2f} MB)")
+            log.info("PDF downloaded successfully", size_mb=round(file_size, 2))
             return pdf_file_path
 
         except Exception as e:
-            log.error(f"Error extracting PDF: {e}", exc_info=True)
+            log.error("Error extracting PDF", **failure(e))
             raise
         finally:
             await page.close()
@@ -266,7 +270,8 @@ def sweep_exported_pdfs(directory: str, max_age: float = EXPORTED_PDF_MAX_AGE,
                 os.remove(entry.path)
                 removed += 1
         except OSError as exc:
-            log.warning("Exported PDF could not be removed", file=entry.name, error=str(exc))
+            # The file's name is the act's: never in the log.
+            log.warning("Exported PDF could not be removed", **failure(exc))
     return removed
 
 

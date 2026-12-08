@@ -157,18 +157,23 @@ def test_the_source_notice_is_never_the_text():
 
 
 def test_a_record_without_text_or_notice_gives_no_cause(monkeypatch):
-    warnings = []
+    warnings, debugs = [], []
 
     class Log:
         def warning(self, event, **fields):
             warnings.append((event, fields))
+
+        def debug(self, event, **fields):
+            debugs.append((event, fields))
 
     monkeypatch.setattr(italgiure, "log", Log())
     d = to_decision({"id": "snciv2024300001S", "numdec": "1", "anno": "2024", "szdec": "3"},
                     "civile")
     # never presented as the source's anonymisation: nothing said why
     assert d.testo == {} and d.testo_assente is None
-    assert warnings == [("Italgiure record without text", {"id": "snciv2024300001S"})]
+    # the warning says it happened; which record is said at debug, which the deployed app does not write
+    assert warnings == [("Italgiure record without text", {})]
+    assert debugs == [("Italgiure record without text", {"id": "snciv2024300001S"})]
 
 
 def test_the_valuation_notice_is_never_the_text():
@@ -396,11 +401,13 @@ async def test_without_a_usable_pdf_the_field_is_used_and_said(monkeypatch, pdf_
 
 async def test_a_fallback_is_logged_with_its_reason(monkeypatch):
     _serve_with_pdf(monkeypatch, _record(LINES), b"<html>")
-    events = []
+    events, debugs = [], []
     monkeypatch.setattr(italgiure.log, "warning", lambda event, **kw: events.append((event, kw)))
+    monkeypatch.setattr(italgiure.log, "debug", lambda event, **kw: debugs.append((event, kw)))
     await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
-    assert events and events[0][1]["key"] == "cassazione:civile:12345:2026"
-    assert "PDF refused" in events[0][1]["reason"]
+    # the reason at warning, the decision at debug only
+    assert events and "PDF refused" in events[0][1]["reason"] and "key" not in events[0][1]
+    assert (events[0][0], {"key": "cassazione:civile:12345:2026"}) in debugs
 
 
 async def test_a_withheld_text_fetches_no_pdf(monkeypatch):

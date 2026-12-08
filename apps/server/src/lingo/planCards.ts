@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { issueMessage } from '../utils/validationMessage';
 import { resolveAnchors, type AnchorOutcome } from './anchors';
 import { lingoCardCreateSchema, MAX_ANCHORS_PER_CARD, type LingoCardAncoraInput } from '../schemas/lingo/card';
 
@@ -57,7 +58,8 @@ export async function planCards(cards: CardInput[]): Promise<CardsPlan> {
     const input = { ...fields, ancore: [...byUrn.values()] };
     const valid = lingoCardCreateSchema.safeParse(input);
     if (!valid.success) {
-      return { index, refused: { detail: `La scheda non rispetta il formato: ${valid.error.issues[0]?.message ?? 'dati non validi'}.` } };
+      const first = valid.error.issues[0];
+      return { index, refused: { detail: `La scheda non rispetta il formato: ${first ? issueMessage(first) : 'dati non validi'}.` } };
     }
     return { index, input };
   });

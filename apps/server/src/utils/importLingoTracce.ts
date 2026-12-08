@@ -21,6 +21,7 @@
 import { readFile } from 'node:fs/promises';
 import type { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
+import { issueMessage } from './validationMessage';
 import {
   isImportable,
   lingoTracciaImportRowSchema,
@@ -128,7 +129,7 @@ export async function importLingoTracce(input: unknown, options: ImportOptions):
   input.forEach((raw, index) => {
     const parsed = lingoTracciaImportRowSchema.safeParse(raw);
     if (!parsed.success) {
-      const reason = parsed.error.issues.map((i) => `${i.path.join('.') || '(row)'}: ${i.message}`).join('; ');
+      const reason = parsed.error.issues.map((i) => `${i.path.join('.') || '(row)'}: ${issueMessage(i)}`).join('; ');
       rejected.push({ index, chiave: keyOf(raw), reason });
       return;
     }

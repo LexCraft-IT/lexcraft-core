@@ -11,6 +11,7 @@ from typing import Any
 import structlog
 
 from ...tools.cache_manager import get_cache_manager
+from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from .resolver import _SOURCE_ERRORS, ITALGIURE_TIMEOUT, SEARCH_NS, get_resolver
 from .search import UnsupportedAct, article_clause, build_query, index_clause, topic_clause
@@ -146,7 +147,8 @@ async def search_decisions(body: Any) -> tuple[dict, int]:
             ITALGIURE_TIMEOUT)
     except _SOURCE_ERRORS as exc:
         since.cancel()
-        log.warning("Decision search failed", error=str(exc), error_type=type(exc).__name__)
+        # The class and the place only: a source's error carries the query it was sent.
+        log.warning("Decision search failed", **failure(exc))
         return {"esito": "fonte_non_raggiungibile", "fonte": "cassazione"}, 503
     except BaseException:
         since.cancel()

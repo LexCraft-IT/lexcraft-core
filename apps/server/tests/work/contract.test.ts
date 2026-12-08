@@ -22,6 +22,8 @@ describe('the contract file', () => {
     const held = [...source.matchAll(/^  Holds<(?:Answer<typeof (\w+)>|ReturnType<typeof (\w+)>|(\w+),)/gm)].map((m) => m[1] ?? m[2] ?? m[3]);
     expect(held).toEqual([
       'listEntries', 'createEntry', 'updateEntry', 'restoreEntry', 'hoursView',
+      'listFeeDocuments', 'getFeeDocument', 'createFeeDocument', 'updateFeeDocument', 'takeEntries', 'issueFeeDocument', 'reopenFeeDocument', 'restoreFeeDocument',
+      'listCollections', 'createCollection', 'updateCollection', 'restoreCollection', 'practiceAccounts', 'toBillView', 'feesView',
       'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',
       'taskProposals', 'createEventTasks', 'LinkedTask', 'setTaskAssignee', 'listTaskAssignees',
@@ -159,5 +161,10 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     expect(invalid.status).toBe(400);
     expect(keys(invalid.body)).toEqual(['detail', 'errors']);
     expect(JSON.stringify(invalid.body)).not.toContain('Canarino');
+    // Nor a key it does not know: its name is the caller's text too.
+    const unknown = await api.post('/members', { name: 'Paolo Conti', role: 'collaborator', 'Canarino Rossi deve 5000 euro': 1 });
+    expect(unknown.status).toBe(400);
+    expect(JSON.stringify(unknown.body)).not.toContain('Canarino');
+    expect(unknown.body.errors).toEqual([{ field: '(body)', message: 'Unrecognized key' }]);
   });
 });

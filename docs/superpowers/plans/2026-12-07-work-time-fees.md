@@ -44,7 +44,9 @@ which is the first to store amounts.
 4. The totals, each defined once (spec §6), a pair counted once: `GET /practices/:code/accounts`, `accounts` in
    `GET /views/practice/:code`, `GET /views/to-bill`, `GET /views/fees`.
 5. `src/work/contract.ts`: the rest of the B3 types.
-6. Tests: a document's life and each refusal; a proforma and its invoice in every total, before and after the invoice
+6. A recipient and the address book: a subject a live document names is in use; a merge moves the documents to the
+   surviving subject; a practice back from the trash brings its documents' recipients back.
+7. Tests: a document's life and each refusal; a proforma and its invoice in every total, before and after the invoice
    is issued; the totals on a fixture built by hand; scopes; a register past 999 values; the canary.
 
 ## Not in B3

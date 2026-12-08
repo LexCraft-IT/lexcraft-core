@@ -14,6 +14,7 @@ import { NO_PARTY_NAMES, partyNames, restorePartiesWith, trashPartiesWith } from
 import { assertAssignable, loadPeople } from './people';
 import { assertOriginsRestorable, livePractice } from './read';
 import { serializePractice } from './serialize';
+import { restoreSubjectsOf } from './subjects';
 
 /**
  * Practices (spec §2.2): one per work dossier per register, with the firm's data. A practice hangs on a dossier of kind
@@ -266,6 +267,10 @@ export function restorePractice(userId: string, code: string, version: number) {
     await tx.workDiaryEntry.updateMany({ where: { practiceId: row.id, deletedAt: at }, data: { deletedAt: null, version: { increment: 1 } } });
     for (let n = 0; n < entries.length; n += 1) await logChanges(tx, registerId, 'diary', code, { deletedAt: at }, { deletedAt: null });
     await restorePartiesWith(tx, registerId, { practiceId: row.id }, code, at);
+    // Its fee documents were never in the trash with it (they are read through their practice): the subject one names
+    // as its recipient was free to go there meanwhile, and comes back with the practice as a party's does.
+    const recipients = await tx.workFeeDocument.findMany({ where: { practiceId: row.id, deletedAt: null, recipientSubjectId: { not: null } }, select: { recipientSubjectId: true } });
+    await restoreSubjectsOf(tx, registerId, recipients.map((document) => document.recipientSubjectId as string));
     await syncEventTasksOf(tx, coming.map((event) => event.id), null);
     await ensureOwnTasks(tx, coming.map((event) => event.id));
     // The dates may have moved while it was away (a holiday, a rule): they are brought up to date.

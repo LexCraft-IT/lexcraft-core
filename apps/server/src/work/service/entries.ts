@@ -3,10 +3,11 @@ import type { Prisma, WorkEntry } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { addDays } from '../../lingo/studyDay';
 import { chunks } from '../chunks';
-import type { Entry, EntryBilling, EntryKind, EntriesPage, FeeDocumentKind, FeeDocumentRef, Hours } from '../contract';
+import type { Entry, EntryBilling, EntryKind, EntriesPage, FeeDocumentRef, Hours } from '../contract';
 import { appliedRate, timeValue } from '../money';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
+import { feeDocumentRefs } from './feeDocuments';
 import { assertAssignable, loadPeople, memberRef, selfOf, type People } from './people';
 import { livePractice } from './read';
 
@@ -78,14 +79,15 @@ type Around = {
   proceedings: ReadonlyMap<string, string>;
   events: ReadonlyMap<string, string>;
   rates: ReadonlyMap<string, number | null>;
-  documents: ReadonlyMap<string, FeeDocumentRef & { live: boolean }>;
+  /** The live documents these entries are on, as an entry names them; one in the trash is not among them. */
+  documents: ReadonlyMap<string, FeeDocumentRef>;
   people: People;
 };
 
 /** Where an entry stands: not to be charged, to bill, on a draft, on an issued document. One in the trash holds nothing. */
-function billingOf(row: WorkEntry, document: (FeeDocumentRef & { live: boolean }) | undefined): EntryBilling {
+function billingOf(row: WorkEntry, document: FeeDocumentRef | undefined): EntryBilling {
   if (!row.billable) return 'not_billable';
-  if (!document || !document.live) return 'to_bill';
+  if (!document) return 'to_bill';
   return document.state === 'draft' ? 'drafted' : 'billed';
 }
 
@@ -93,7 +95,9 @@ function serializeEntry(row: WorkEntry, around: Around): Entry {
   const practice = around.practices.get(row.practiceId);
   const document = row.feeDocumentId === null ? undefined : around.documents.get(row.feeDocumentId);
   const isTime = row.kind === 'time';
-  const applied = isTime ? appliedRate(row, practice?.hourlyRateCents ?? null, row.memberId === null ? null : (around.rates.get(row.memberId) ?? null)) : null;
+  // On an issued document it follows no rate but its own: the one the issue wrote on it, or none.
+  const billed = document !== undefined && document.state !== 'draft';
+  const applied = isTime ? appliedRate(row, practice?.hourlyRateCents ?? null, row.memberId === null ? null : (around.rates.get(row.memberId) ?? null), billed) : null;
   return {
     id: row.id,
     version: row.version,
@@ -112,14 +116,14 @@ function serializeEntry(row: WorkEntry, around: Around): Entry {
     description: row.description,
     billable: row.billable,
     billing: billingOf(row, document),
-    feeDocument: document && document.live ? { id: document.id, number: document.number, kind: document.kind, state: document.state } : null,
+    feeDocument: document ?? null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
   };
 }
 
 /** What these entries need of the rows around them, read in pieces (a page is 100 entries; a document's set may be more). */
-async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
+async function around(tx: WorkTx, rows: readonly WorkEntry[], known?: ReadonlyMap<string, FeeDocumentRef>): Promise<Around> {
   const ids = (pick: (row: WorkEntry) => string | null): string[] => [...new Set(rows.flatMap((row) => (pick(row) === null ? [] : [pick(row) as string])))];
   const practices = new Map<string, { code: string; hourlyRateCents: number | null }>();
   for (const part of chunks(ids((row) => row.practiceId))) {
@@ -133,13 +137,9 @@ async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
   for (const part of chunks(ids((row) => row.eventId))) {
     for (const event of await tx.workEvent.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) events.set(event.id, event.code);
   }
-  const documents = new Map<string, FeeDocumentRef & { live: boolean }>();
-  for (const part of chunks(ids((row) => row.feeDocumentId))) {
-    for (const document of await tx.workFeeDocument.findMany({ where: { id: { in: part } }, select: { id: true, number: true, kind: true, status: true, deletedAt: true } })) {
-      // What was collected on it is said by the documents' own routes: for an entry, a document is a draft or issued.
-      documents.set(document.id, { id: document.id, number: document.number, kind: document.kind as FeeDocumentKind, state: document.status === 'issued' ? 'issued' : 'draft', live: document.deletedAt === null });
-    }
-  }
+  // Each live document as its own routes say it: a draft, issued, collected in part or in whole, invoiced. A document's
+  // card already knows its own, and gives them: its entries are not read a second time to say where it stands.
+  const documents = known ?? (await feeDocumentRefs(tx, ids((row) => row.feeDocumentId)));
   // A firm has tens of members, not thousands.
   const rates = new Map((await tx.workMember.findMany({ select: { id: true, hourlyRateCents: true } })).map((member) => [member.id, member.hourlyRateCents]));
   return { practices, proceedings, events, rates, documents, people: await loadPeople(tx) };
@@ -148,6 +148,20 @@ async function around(tx: WorkTx, rows: readonly WorkEntry[]): Promise<Around> {
 /** An entry as it is answered. */
 async function answer(tx: WorkTx, row: WorkEntry): Promise<Entry> {
   return serializeEntry(row, await around(tx, [row]));
+}
+
+/**
+ * These entries as they are answered, in the order given: a document's card lists the ones it covers. `documents` are
+ * the live documents the entries are on, when the caller has read them already.
+ */
+export async function serializeEntries(tx: WorkTx, rows: readonly WorkEntry[], documents?: ReadonlyMap<string, FeeDocumentRef>): Promise<Entry[]> {
+  const context = await around(tx, rows, documents);
+  return rows.map((row) => serializeEntry(row, context));
+}
+
+/** The live entries on these documents (at most a chunk of them), the oldest day first, as a document lists them. */
+export function entriesOf(tx: WorkTx, documentIds: readonly string[]): Promise<WorkEntry[]> {
+  return tx.workEntry.findMany({ where: { feeDocumentId: { in: [...documentIds] }, deletedAt: null }, orderBy: [{ date: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }] });
 }
 
 /** The live entry of an id, in a live practice of the register (404 otherwise). */
@@ -159,13 +173,25 @@ async function liveEntry(tx: WorkTx, registerId: string, id: string): Promise<Wo
 
 const BILLED = 'La voce è in un documento emesso: riaprire il documento prima di cambiarla.';
 
-/** An entry on an issued document does not move: the document is reopened first (409 `entry_billed`). Answers its document, if it is on a live draft. */
-async function assertNotBilled(tx: WorkTx, row: WorkEntry): Promise<{ id: string } | null> {
+/** The document an entry is on, as a write needs it: its number for the log, and whether it is a live draft. */
+type OnDocument = { id: string; number: string; liveDraft: boolean };
+
+/** An entry on an issued document does not move: the document is reopened first (409 `entry_billed`). Answers its document, a draft or one in the trash. */
+async function assertNotBilled(tx: WorkTx, row: WorkEntry): Promise<OnDocument | null> {
   if (row.feeDocumentId === null) return null;
-  const document = await tx.workFeeDocument.findUnique({ where: { id: row.feeDocumentId }, select: { id: true, status: true, deletedAt: true } });
-  if (!document || document.deletedAt !== null) return null;
-  if (document.status === 'issued') throw new AppError(409, BILLED, 'entry_billed');
-  return { id: document.id };
+  const document = await tx.workFeeDocument.findUnique({ where: { id: row.feeDocumentId }, select: { id: true, number: true, status: true, deletedAt: true } });
+  if (!document) return null;
+  if (document.deletedAt === null && document.status === 'issued') throw new AppError(409, BILLED, 'entry_billed');
+  return { id: document.id, number: document.number, liveDraft: document.deletedAt === null };
+}
+
+/**
+ * A write on an entry of a live draft is a write on the draft: what the draft covers, or what it is worth, is no
+ * longer what a page read, and the draft is another version of itself. So an issue that names the version read never
+ * writes an amount the lawyer did not see.
+ */
+async function touchDraft(tx: WorkTx, document: OnDocument | null): Promise<void> {
+  if (document?.liveDraft) await tx.workFeeDocument.updateMany({ where: { id: document.id }, data: { version: { increment: 1 } } });
 }
 
 /**
@@ -258,7 +284,7 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
   return inWork(userId, async (tx, registerId) => {
     const row = await liveEntry(tx, registerId, id);
     assertVersion(row.version, input.version);
-    await assertNotBilled(tx, row);
+    const document = await assertNotBilled(tx, row);
     const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } });
     const place = await placeOf(tx, row.practiceId, input.proceeding, input.event);
     // A proceeding given by itself, while the entry keeps its event: it is the event's, or the two would disagree.
@@ -283,11 +309,13 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
     assertShape(row.kind, { minutes: row.minutes, amountCents: row.amountCents, rateCents: row.rateCents, memberId: row.memberId, ...(diff as Partial<Pick<WorkEntry, 'minutes' | 'amountCents' | 'rateCents' | 'memberId'>>) });
     // Only what is to be charged is on a document: no longer billable, it leaves the one it was on, a draft or one in
     // the trash (which would come back with it).
-    const left = diff.billable === false && row.feeDocumentId !== null ? { feeDocumentId: null } : {};
-    assertUpdated((await tx.workEntry.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, ...left, version: { increment: 1 } } })).count);
-    // The log says the proceeding and the event by their codes, as it does when the entry is made.
+    const leaves = diff.billable === false && row.feeDocumentId !== null;
+    assertUpdated((await tx.workEntry.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, ...(leaves ? { feeDocumentId: null } : {}), version: { increment: 1 } } })).count);
+    await touchDraft(tx, document);
+    // The log says the proceeding and the event by their codes, as it does when the entry is made, and the document by
+    // its number, as the documents' own writes do.
     const { proceedingId: _proceedingId, eventId: _eventId, ...logged } = diff;
-    const before = { ...row, proceeding: null as string | null, event: null as string | null };
+    const before = { ...row, proceeding: null as string | null, event: null as string | null, feeDocument: document?.number ?? null };
     if ('proceedingId' in diff || 'eventId' in diff) {
       const was = await around(tx, [row]);
       before.proceeding = row.proceedingId === null ? null : (was.proceedings.get(row.proceedingId) ?? null);
@@ -295,7 +323,7 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
     }
     await logChanges(tx, registerId, 'entry', practice.code, before, {
       ...logged,
-      ...left,
+      ...(leaves ? { feeDocument: null } : {}),
       ...('proceedingId' in diff ? { proceeding: place.proceedingCode ?? null } : {}),
       ...('eventId' in diff ? { event: place.eventCode ?? null } : {}),
     });
@@ -307,11 +335,12 @@ export function trashEntry(userId: string, id: string, version: number) {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveEntry(tx, registerId, id);
     assertVersion(row.version, version);
-    await assertNotBilled(tx, row);
+    const document = await assertNotBilled(tx, row);
     const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } });
-    const gone = { deletedAt: new Date(), feeDocumentId: null };
-    assertUpdated((await tx.workEntry.updateMany({ where: { id: row.id, version: row.version }, data: { ...gone, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'entry', practice.code, row, gone);
+    const deletedAt = new Date();
+    assertUpdated((await tx.workEntry.updateMany({ where: { id: row.id, version: row.version }, data: { deletedAt, feeDocumentId: null, version: { increment: 1 } } })).count);
+    await touchDraft(tx, document);
+    await logChanges(tx, registerId, 'entry', practice.code, { ...row, feeDocument: document?.number ?? null }, { deletedAt, feeDocument: null });
     return { id: row.id, version: row.version + 1 };
   });
 }
