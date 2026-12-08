@@ -1,10 +1,9 @@
 # The desktop app's local MCP: the lawyer's AI application on his own Work
 
-Status: draft, for the owners. tsk T145. Decisions it rests on: G-621 (client data stay on the computer), G-674 (the
+Status: decided, 8 December 2026. tsk T145. Decisions it rests on: G-621 (client data stay on the computer), G-674 (the
 MCP does what the user does: «è un'estensione»), G-676 (MCP protocol 2026-07-28, SDK v2), G-694 (no Python in the
 app), G-707 (the first public app is Work only), G-708 (the local MCP goes into that first release), G-709 (B2, the
-practice's documents, too). The questions still open for the owners are in §11, each with a recommendation; the text
-below assumes the recommendation.
+practice's documents, too), and the owners' answers of 8 December to this spec's questions, G-715…G-720 (§11).
 
 Related: `2026-11-26-desktop-local-mode-design.md` (the local server, its port and guards, §6),
 `2026-12-03-desktop-sources-token-design.md` (the shell's stdin and stdout contract), the online MCP's
@@ -27,7 +26,10 @@ carries public texts only.
 **What it is not.** It does not keep the data on the computer once the lawyer's AI application has read them: that
 application sends what a tool returns to its own model provider (Anthropic, for Claude). That is the lawyer's choice,
 as it is when he pastes a document into a chat; the consent (§5) says it in plain words. G-621 is about LexCraft's
-servers, and they stay out. §11, Q1.
+servers, and they stay out (G-715: «diamo libertà, partiamo privacy by design e ognuno sceglie»). So every reach of the
+AI is the lawyer's choice: he connects each application himself, chooses for each whether it only reads or also
+writes (§5), is asked before each deletion and each change of the rules that compute terms (§6), and can cut it off at
+any time; and everything it does is recorded at the granularity of MERL-T's events (§8).
 
 ## 2. Where it lives
 
@@ -69,21 +71,24 @@ opens a second listener, for the MCP only:
 The listener serves only an allow-list (§4.3), never the page's files, never `/__lexcraft/session`, never
 `/api/local/*`. On it:
 
-1. **The connection token**, `Authorization: Bearer <43 base64url>`, compared in constant time against the SHA-256
-   kept for each live connection (§5). Unknown, revoked or missing: 401, nothing else said.
+1. **The connection token**, `Authorization: Bearer <43 base64url>`, looked up by its SHA-256 among the live
+   connections (a 256-bit random token: the lookup tells nothing of it). Unknown, revoked or missing: 401, nothing else
+   said. `GET /__lexcraft/mcp/connection` answers the connection's `access`, so the MCP process lists only the read
+   tools to a «Solo leggere» connection.
 2. **No browser headers.** A request with `Origin`, `Cookie` or any `Sec-Fetch-*` is refused (403): only the MCP
    process talks here. No CORS header is ever sent.
 3. **Who writes.** The request runs as the local profile's account (as the window does), and `inWork`'s writer gets
    source `mcp` (already in `WorkSource`), and the change log's `author` is `mcp:<connection id>`, so it tells the
    AI's writes from the lawyer's, and one application's from another's.
 4. **The file's gate.** `whenReady`, as for the page: a request waits for Work's one-time steps.
-5. **Limits.** Per connection: 20 deletions a day (as online; a deletion whose client left before the answer counts),
+5. **Access.** A connection made «Solo leggere» (§5) is let through for `GET` only; anything else answers 403.
+6. **Confirmed writes.** Every `DELETE` and every «C» route (§4.2) needs a ticket of the user's recorded yes (§6).
+7. **Limits.** Per connection: 20 deletions a day (as online; a deletion whose client left before the answer counts),
    and 120 requests a minute, below the app's own limits per account (300 requests and 200 writes a minute), which the
    window shares; beyond them 429 with the reason.
 
 **When the app is closed** there is no socket. The MCP process still answers `tools/list` (its list is its own), and
-each call answers «LexCraft è chiusa: aprila e riprova» as a tool error. §11, Q4 asks whether it should open the app
-instead.
+each call answers «LexCraft è chiusa: aprila e riprova» as a tool error (G-718).
 
 ## 4. The tools
 
@@ -92,7 +97,7 @@ instead.
 Italian, as the app's interface, taken from the draft of lexcraft-mcp #4: `tipo` (compito, udienza, termine,
 verifica), `titolo`, `priorita` 1–4, `responsabile`, `pratica` and `procedimento` by code, `data`/`ora` or a computed
 date (`origine` + `regola`), `ripetizione`, `versione`. Codes, never internal ids, wherever a row has one (P-001,
-P-001-A, E-001). Names: `work_<verbo>_<oggetto>` (§11, Q3).
+P-001-A, E-001). Names: `work_<verbo>_<oggetto>` (G-717).
 
 Every write names the `versione` it read, as the page does; a `version_conflict` comes back as «la scheda è cambiata:
 rileggila». Refusals come back with the core's Italian `detail` and its stable `error`.
@@ -120,7 +125,12 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | `work_elenca_soggetti` | R | `GET /subjects`, `/subjects/:id`, `/subjects/duplicates` |
 | `work_crea_soggetto`, `work_modifica_soggetto`, `work_unisci_soggetti` | W | `POST /subjects`, `PATCH /subjects/:id`, `POST /subjects/:id/merge` |
 | `work_aggiungi_parte`, `work_modifica_parte`, `work_ordina_parti` | W | `POST /practices/:code/parties`, `PATCH /parties/:id`, `PUT /practices/:code/parties/order` |
-| `work_studio` | R | `GET /org`, `/members`, `/groups` |
+| `work_studio` | R | `GET /org`, `/members`, `/groups`, `/holidays`, `/lists/:list`, `/task-templates` |
+| `work_modifica_studio` | W | `PATCH /org` |
+| `work_crea_membro`, `work_modifica_membro` | W | `POST /members`, `PATCH /members/:id` |
+| `work_imposta_gruppi` | W | `PUT /groups` |
+| `work_imposta_modelli_impegni` | W | `PUT /task-templates` |
+| `work_imposta_festivi`, `work_imposta_lista` | C | `PUT /holidays`, `PUT /lists/:list` |
 | `work_elenca_voci` | R | `GET /entries`, `/views/hours` |
 | `work_registra_voce`, `work_modifica_voce` | W | `POST /entries`, `PATCH /entries/:id` |
 | `work_elenca_documenti_compenso` | R | `GET /fee-documents`, `/fee-documents/:id` |
@@ -131,22 +141,28 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | `work_conti` | R | `GET /views/to-bill`, `/views/fees` |
 | `work_diario`, `work_scrivi_diario` | R, W | `GET /diary`, `POST /diary` |
 | `work_avvisi` | R | `GET /alerts`, `/alerts/missed` |
+| `work_avvisi_rinvia`, `work_avvisi_visti` | W | `POST /alerts/:id/snooze`, `POST /alerts/missed/seen` |
 | `work_regole` | R | `GET /rules`, `/rules/:code`, `/rules/:code/preview` |
-| `work_cestina` | D | the `DELETE` of practices, proceedings, events, impegni, subjects, parties, entries, fee documents, collections (`cosa` + code or id) |
-| `work_ripristina` | W | the matching `POST …/restore` |
+| `work_crea_regola`, `work_modifica_regola`, `work_valida_regola` | C | `POST /rules`, `PATCH /rules/:code`, `POST /rules/:code/validate` |
+| `work_cestina` | D | the `DELETE` of practices, proceedings, events, impegni, subjects, parties, entries, fee documents, collections, members, rules (`cosa` + code or id) |
+| `work_ripristina` | W (C for a rule) | the matching `POST …/restore` |
 | `lexcraft_leggi_norma`, `lexcraft_leggi_sentenza`, `lexcraft_cerca_sentenze` | R | the sources' forwarding (`src/local/sources.ts`): `/fetch_article_text`, `/fetch_decision`, `/search_decisions` |
-| B2, when it lands | R, W, D | the documents' routes of core #841: list, read the metadata, attach, move, trash; the bytes only on an explicit `work_leggi_documento` (§11, Q2) |
+| B2, when it lands | R, W, D | the documents' routes of core #841: list, read the metadata, attach, move, trash; a document's content only through its own tool, `work_leggi_documento` (G-716) |
 
-About 45 tools. The AI applications cope with that many, but each tool's description costs context: descriptions
+«C» writes after the user's yes, as a deletion (§6): the rules compute every term of every proceeding they apply to,
+and the holidays and lists feed them, so a wrong one moves deadlines everywhere at once (G-719).
+
+About 60 tools. The AI applications cope with that many, but each tool's description costs context: descriptions
 stay to one or two lines, and the reads that the page splits into several routes are one tool each.
 
 ### 4.3 What the MCP does not do
 
-These are the lawyer's alone, and the listener's allow-list refuses them (404), whatever a tool might ask:
+The firm's settings are in (G-719: «Sì, come tutto il resto (G-674 alla lettera)»), the rules, holidays and lists behind
+a confirmation. These stay the lawyer's alone, and the listener's allow-list refuses them (404), whatever a tool might
+ask:
 
-- the settings of the firm and of the app: members' and groups' writes, the organisation's name, holidays, lists,
-  task templates, rules' writes and validation, the alerts' snooze (§11, Q5 asks whether some of these should be in);
-- `POST /members/:id/claim` and anything of the account, the session, the online sign-in, the updates;
+- `POST /members/:id/claim` (which member the account is: G-681 asks no one) and anything of the account, the
+  session, the online sign-in, the updates;
 - connecting, listing or revoking AI applications (§5): an AI never grants itself or another one access;
 - emptying the trash, exports and backups of the file.
 
@@ -157,25 +173,28 @@ any addition a security change (CODEOWNERS), as `oauth/delegatedRoutes.ts` is on
 
 **Connecting** («Collega la tua app AI al tuo Work»), in the app's Settings:
 
-1. The lawyer picks the application (Claude desktop, Claude Code, «altra app»). The page calls
-   `POST /api/local/mcp/connect { client }`; the server writes on stdout
-   `LEXCRAFT_MCP_CONNECT request=<id> client=<claude-desktop|claude-code|other>`.
+1. The lawyer picks the application (Claude desktop, Claude Code, «altra app») and what it may do: «Leggere e
+   modificare» (the default, G-715) or «Solo leggere». The page calls `POST /api/local/mcp/connect { client, access }`;
+   the server writes on stdout `LEXCRAFT_MCP_CONNECT request=<id> client=<claude-desktop|claude-code|other>
+   access=<full|read>`.
 2. The **shell** shows a native dialog, never the page: a script in the page cannot connect anything on its own.
-   Its text: «Collegare <app> al tuo Work? Potrà leggere e modificare pratiche, scadenze, soggetti, tempi e compensi,
-   come fai tu dall'app. Quello che legge viene inviato al servizio dell'app AI che usi (per Claude, Anthropic): non
-   passa per LexCraft. Le eliminazioni te le chiederà una per una. Puoi scollegarla quando vuoi da Impostazioni.»
-   Buttons «Collega» and «Annulla».
-3. On «Collega» the shell makes the token (32 random bytes), writes the client's configuration (§7), and sends the
-   server on stdin `mcp-grant=<id> client=<name> hash=<sha256 hex>`. The token itself never reaches the server, the
-   page, a log or the database: only its hash does. A configuration that could not be written is reported and no
-   grant is sent; «Annulla» sends `mcp-deny=<id>`.
+   Its text (for `full`): «Collegare <app> al tuo Work? Potrà leggere e modificare pratiche, scadenze, soggetti, tempi
+   e compensi e le impostazioni dello studio, come fai tu dall'app. Quello che legge viene inviato al servizio dell'app
+   AI che usi (per Claude, Anthropic): non passa per LexCraft. Le eliminazioni e le modifiche alle regole dei termini te
+   le chiederà una per una. Puoi scollegarla quando vuoi da Impostazioni.» For `read`: «Potrà leggere …» and no
+   sentence on changes. `<app>` is one of three fixed names, never text the page sent. Buttons «Collega» and «Annulla».
+3. On «Collega» the shell makes the token (32 random bytes) and sends the server on stdin
+   `mcp-grant=<id> client=<name> access=<full|read> hash=<sha256 hex>`; on «Annulla», `mcp-deny=<id>`. The token itself
+   never reaches the server, the page, a log or the database: only its hash does.
 4. The server answers `LEXCRAFT_MCP_GRANTED request=<id> connection=<uuid> address=<base64url>` (where the MCP process
    connects), or `LEXCRAFT_MCP_REFUSED request=<id>` when it keeps no grant: the request expired (10 minutes), a newer
-   one for the same application replaced it, it was answered already, or the file is not ready. On a refusal the shell
-   takes the token it wrote out of the configuration.
+   one for the same application replaced it, it was answered already, its client or access is not the one asked, or
+   the file is not ready.
+5. On GRANTED the shell writes the client's configuration (§7) with the token and the address. If it cannot, it says
+   so to the lawyer and sends `mcp-revoke=<connection>`: no connection is left that no application holds.
 
-The core keeps, in the local file, one `WorkMcpConnection` row per grant: id, client, the token's hash, created, last
-used, revoked. **Revoking**, from the same Settings section (a list: the app, when connected, when last used), sets
+The core keeps, in the local file, one `WorkMcpConnection` row per grant: id, client, access, the token's hash,
+created, last used, revoked. A `read` connection's requests other than `GET` answer 403. **Revoking**, from the same Settings section (a list: the app, when connected, when last used), sets
 `revokedAt`; the next request with that token is 401 at once, and the shell removes the entry from the client's
 configuration when it can (`LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`). Connecting the same application
 again revokes its previous grant. The page's routes and the grants wait, as the app does, for Work's one-time steps;
@@ -183,12 +202,15 @@ the socket opens only once they are done.
 
 The socket listener opens only while at least one connection is live; it closes when the last is revoked.
 
-## 6. Deletions
+## 6. Deletions, and the rules of the terms
 
 The guarantees of the online server (T140, lexcraft-mcp #5), unchanged: nothing goes without the user's yes, it goes
-to the trash (30 days, restorable from the app and by `work_ripristina`), and a yes is used once.
+to the trash (30 days, restorable from the app and by `work_ripristina`), and a yes is used once. The same yes, asked
+the same way, comes before each write of a rule (create, change, validate, restore), of the holidays and of a list
+(G-719): they move every term they compute. Its text names the rule's code or the list, what changes (fields' names,
+never their values) and how many open proceedings it applies to.
 
-- `work_cestina` answers `input_required` with the form (protocol 2026-07-28), or asks inside the call on a 2025
+- `work_cestina` and the «C» tools answer `input_required` with the form (protocol 2026-07-28), or asks inside the call on a 2025
   client, exactly as online. The text is built from stored data only, with the fixed words first: the kind, the code,
   the date, how many things go with it; never a title, a name or a description (they may name a client, and a model
   may have written them).
@@ -197,8 +219,12 @@ to the trash (30 days, restorable from the app and by `work_ripristina`), and a 
   a key made when the MCP process starts, bound to the connection and to the operation's digest, expires after five
   minutes, and its identifier is used once (in that process's memory).
 - A client that cannot ask its user (no elicitation, no `input_required`) cannot delete: «Elimina dall'app».
-- The core does not take the MCP's word alone: a `DELETE` on the MCP listener counts against the connection's 20 a
-  day, and only the trash routes exist (nothing on the allow-list deletes for good).
+- The core does not take the MCP's word alone. After the user's yes, the MCP process records it
+  (`POST /__lexcraft/mcp/events`, step `confirm_accepted`, with the method and the path it is about to call) and
+  receives a ticket: single use, two minutes, bound to the connection, the method and the path. Every `DELETE` and every
+  «C» route on the listener needs it (`X-LexCraft-Confirmation`), or answers 428 `confirmation_required`. So no such
+  write exists without a recorded yes. A `DELETE` also counts against the connection's 20 a day, and only the trash
+  routes exist (nothing on the allow-list deletes for good).
 
 ## 7. Configuring the AI application
 
@@ -218,7 +244,7 @@ The entry:
 "lexcraft": {
   "command": "<app>/Contents/MacOS/node",
   "args": ["<app>/Contents/Resources/mcp/lexcraft-mcp-local.mjs"],
-  "env": { "LEXCRAFT_MCP_TOKEN": "<token>", "LEXCRAFT_MCP_SOCKET": "<socket or pipe>" }
+  "env": { "LEXCRAFT_MCP_TOKEN": "<token>", "LEXCRAFT_MCP_ADDRESS": "<socket or pipe>" }
 }
 ```
 
@@ -274,7 +300,18 @@ local MCP), against these questions:
 
 Findings are fixed, never dismissed; the report goes to the owners.
 
-## 11. Questions for the owners
+## 11. The owners' answers (8 December 2026)
+
+| | Question | Answer |
+|---|---|---|
+| G-715 | What the AI may read | «Tutto, come fai tu (G-674); il consenso dice chiaro che ciò che l'AI legge va al suo fornitore (per Claude, Anthropic)», with «diamo libertà, partiamo privacy by design e ognuno sceglie. Granularità scientifica»: §1, §5 (the access chosen per application), §8 |
+| G-716 | The documents' bytes | Only through a tool of its own |
+| G-717 | The prefix | `work_` |
+| G-718 | App closed | The tool answers «apri LexCraft» |
+| G-719 | The firm's settings | «Sì, come tutto il resto (G-674 alla lettera)»; the rules and lists behind a confirmation per call, recorded: §4.2, §6. The holidays are added to them here, since they feed the same terms |
+| G-720 | Who connects | Claude desktop in one click, Claude Code by its command, the others with the text to copy |
+
+The questions as they were put:
 
 - **Q1. What the AI may read.** Recommended: everything the lawyer reads (G-674), with the consent text of §5 saying
   that what the AI reads goes to its provider. Alternative: hide some fields (tax codes, addresses, notes) from the
