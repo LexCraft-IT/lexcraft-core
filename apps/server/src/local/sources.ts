@@ -69,6 +69,8 @@ export interface SourcesForward {
   log?: (line: string) => void;
   /** Whether a new token opens a connection ahead (2b); on unless a test turns it off to count the upstream's requests. */
   warm?: boolean;
+  /** The clock of the alias catalogue's day (`ALIAS_CATALOG_TTL_MS`); a test sets its own. */
+  now?: () => number;
 }
 
 /**
@@ -230,7 +232,7 @@ export const KEEP_ALIVE = { keepAlive: true, keepAliveMsecs: 30_000, maxSockets:
 /** A public, cheap address on the online server, asked to open a connection ahead (2b): its answer is thrown away. */
 export const WARM_PATH = '/.well-known/oauth-authorization-server';
 
-function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine, warm: warmAhead = true }: SourcesForward) {
+function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine, warm: warmAhead = true, now = Date.now }: SourcesForward) {
   const allowedOrigin = new URL(origin).origin;
   const secure = allowedOrigin.startsWith('https:');
   const agent = secure ? new https.Agent(KEEP_ALIVE) : new http.Agent(KEEP_ALIVE);
@@ -249,7 +251,7 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     const route = routeOf(req.originalUrl, kind.routes);
     const catalogue = route === ALIAS_CATALOG_ROUTE && req.method === 'GET';
     const kept = catalogue ? catalogues.get(req.originalUrl) : undefined;
-    if (kept && Date.now() - kept.at < ALIAS_CATALOG_TTL_MS) {
+    if (kept && now() - kept.at < ALIAS_CATALOG_TTL_MS) {
       res.status(200).setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
       res.setHeader('content-type', kept.type);
@@ -403,7 +405,7 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       }
       if (keep && keptBytes <= ALIAS_CATALOG_MAX_BYTES) {
         const type = upstream.headers['content-type'];
-        catalogues.set(req.originalUrl, { at: Date.now(), type: typeof type === 'string' ? type : 'application/json', body: Buffer.concat(keep) });
+        catalogues.set(req.originalUrl, { at: now(), type: typeof type === 'string' ? type : 'application/json', body: Buffer.concat(keep) });
       }
     } catch {
       // The upstream broke off after the headers, or the web went away: the response is already under way, so end it.

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, afterEach, beforeEach } from 'vitest';
 import http from 'node:http';
 import net, { type AddressInfo } from 'node:net';
 import zlib from 'node:zlib';
@@ -118,7 +118,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); }, warm: false } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, log: (line) => { timings.push(line); }, warm: false, now: () => clock } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -238,7 +238,6 @@ describe('with an online origin', () => {
   });
 
   it('keeps the alias catalogue for a day: asked once, then served without the network, then asked again', async () => {
-    const realNow = Date.now();
     const first = await call(port, { path: '/fetch_alias_catalog' });
     expect(first.status).toBe(200);
     expect(JSON.parse(first.text)).toEqual({ act_names: ['codice civile'] });
@@ -251,12 +250,9 @@ describe('with an online origin', () => {
     access.clear();
     expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(200);
     access.set(TOKEN, clock / 1000 + 600);
-    vi.useFakeTimers({ toFake: ['Date'], now: realNow + ALIAS_CATALOG_TTL_MS + 1 });
-    try {
-      expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(200);
-    } finally {
-      vi.useRealTimers();
-    }
+    clock += ALIAS_CATALOG_TTL_MS + 1;
+    access.set(TOKEN, clock / 1000 + 600);
+    expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(200);
     expect(seen.filter((s) => s.url === '/fetch_alias_catalog')).toHaveLength(2);
   });
 
