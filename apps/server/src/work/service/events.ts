@@ -134,16 +134,25 @@ export function createEvent(userId: string, input: CreateEventInput) {
 }
 
 /**
- * `createEvent` inside the caller's transaction (the import writes everything in one). `wantedCode` is a code the caller
+ * `createEvent` inside the caller's transaction, answering the event as the page reads it. `wantedCode` is a code the caller
  * brings: it must be an event code and never one that was given before.
  */
 export async function createEventIn(tx: WorkTx, userId: string, registerId: string, input: CreateEventInput, wantedCode?: string) {
+  return viewEvent(tx, await createEventRowIn(tx, userId, registerId, input, wantedCode), todayRome());
+}
+
+/**
+ * The write of `createEventIn` without the answer: the event made, with its own task (the impegno) as for any event. The import
+ * makes thousands in one transaction and answers none of them, so it does not pay for the page's view of each (five queries
+ * an event). `positions` is the caller's own count of the next task position of each dossier (`createEventTask`).
+ */
+export async function createEventRowIn(tx: WorkTx, userId: string, registerId: string, input: CreateEventInput, wantedCode?: string, positions?: Map<string | null, number>) {
   const proceeding = await liveProceeding(tx, registerId, input.proceeding);
   await assertAssignable(tx, input.responsibleMemberId, null);
   const row = await insertEvent(tx, registerId, proceeding, input, wantedCode);
   // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
-  await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null });
-  return viewEvent(tx, row, todayRome());
+  await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null }, positions);
+  return row;
 }
 
 export function listEvents(userId: string, query: z.infer<typeof eventQuerySchema>) {

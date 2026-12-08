@@ -2,20 +2,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../../src/middleware/errorHandler';
-import { clearHeldPreview } from '../../src/work/excel/import';
+import { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY } from '../../src/work/excel/import';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 // A write that fails on request, at the last operation of the plan: the diary's. Everything before it has been written by then.
-const control = vi.hoisted(() => ({ fail: false }));
+const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null }));
 vi.mock('../../src/work/service/diary', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/work/service/diary')>();
   return {
     ...original,
     createDiaryEntryIn: (...args: Parameters<typeof original.createDiaryEntryIn>) => {
       if (control.fail) throw new AppError(409, 'Rifiutato dalla prova.');
+      // The transaction ran out of its time at this write (a real error of Prisma's, made by the test).
+      if (control.expired) throw control.expired;
       return original.createDiaryEntryIn(...args);
     },
   };
@@ -23,6 +25,7 @@ vi.mock('../../src/work/service/diary', async (importOriginal) => {
 
 afterEach(() => {
   control.fail = false;
+  control.expired = null;
   detachShellPicker();
   clearHeldPreview();
   cleanFolders();
@@ -109,5 +112,54 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     expect(refused.status).toBe(409);
     expect(refused.body.detail).toBe("L'anteprima segnala problemi che impediscono l'importazione: correggere il file e rifare l'anteprima.");
     expect(await written()).toEqual({ practices: 0, proceedings: 0, events: 0, rules: 0, holidays: 0, diary: 0, dossiers: 0, changes: 0 });
+  });
+
+  /** The error Prisma gives a transaction that ran past its time, made by one that does (never invented). */
+  async function expiredError(api: Lawyer): Promise<Error> {
+    await api.get('/status');
+    const { workDb } = await import('../../src/work/db');
+    try {
+      await workDb.$transaction(async (tx) => {
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        await tx.workRule.count();
+      }, { timeout: 50, maxWait: 5000 });
+    } catch (error) {
+      return error as Error;
+    }
+    throw new Error('the transaction did not expire');
+  }
+
+  it('answers 409 with a fixed text, and writes nothing, when the transaction runs out of its time: in the preview and in the apply', async () => {
+    const api = await lawyer();
+    const error = await expiredError(api);
+    expect(isTransactionExpired(error)).toBe(true);
+    const shell = fakeShell();
+    const ok = await preview(api, shell);
+    expect(ok.status).toBe(200);
+    const before = await written();
+    // In the apply.
+    control.expired = error;
+    const applied = await api.post(`/excel/import/${ok.body.previewId}/apply`, {});
+    expect(applied.status).toBe(409);
+    expect(applied.body.detail).toBe(TOO_BIG_COPY);
+    expect(JSON.stringify(applied.body)).not.toContain('Invalid');
+    expect(JSON.stringify(applied.body)).not.toContain(process.cwd());
+    expect(await written()).toEqual(before);
+    // In the preview.
+    const previewed = await preview(api, shell);
+    expect(previewed.status).toBe(409);
+    expect(previewed.body.detail).toBe(TOO_BIG_COPY);
+    expect(await written()).toEqual(before);
+  });
+
+  it('takes for «too big» only the transaction that expired, not the wait to start one, nor any other error', () => {
+    const named = (code: string, message: string) => Object.assign(new Error(message), { code });
+    expect(isTransactionExpired(named('P2028', 'Transaction API error: A query cannot be executed on an expired transaction. The timeout for this transaction was 30000 ms'))).toBe(true);
+    expect(isTransactionExpired(named('P2028', 'Transaction API error: Transaction already closed: A query cannot be executed on a committed transaction.'))).toBe(true);
+    expect(isTransactionExpired(named('P2028', 'Transaction API error: Unable to start a transaction in the given time.'))).toBe(false);
+    expect(isTransactionExpired(named('P2002', 'Unique constraint failed'))).toBe(false);
+    expect(isTransactionExpired(new Error('expired transaction'))).toBe(false);
+    expect(isTransactionExpired(null)).toBe(false);
+    expect(isTransactionExpired('P2028')).toBe(false);
   });
 });

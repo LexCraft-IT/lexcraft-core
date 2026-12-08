@@ -73,10 +73,13 @@ export type Plan = { reports: SheetReport[]; ops: Op[]; ignored: string[]; block
 
 export const MAX_REPORTED = 500;
 /**
- * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind, and a row
- * costs about 1.7 ms on a laptop (`tests/work/excelImportScale.test.ts`). A plan with more is blocked, not cut.
+ * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind. Measured on a
+ * laptop, in the shape that costs most (the events of one practice, one in ten computed), a write is about 1.4 ms: the
+ * cap is 8 s here, and the transaction's limit 3.5 times that for a slower machine. `tests/work/excelImportScale.test.ts`
+ * runs an import at the cap. A plan with more is blocked, not cut; a transaction that expires all the same is a 409
+ * (`import.ts`).
  */
-export const MAX_OPS = 10_000;
+export const MAX_OPS = 6_000;
 /** The columns whose change moves a date or a state: an update of one is always in the preview, even past `MAX_REPORTED`. */
 const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data scritta a mano', 'Stato']);
 /** The highest «Posizione» of a list value. */
@@ -861,6 +864,16 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         if (!origin) reasons.push(`L'evento di partenza ${final.origin} non esiste.`);
         else if (origin.origin !== null || origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
         else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
+      }
+      // An event that others compute from cannot be computed itself (`updateEventIn`): the app's own events that start from this one
+      // and are not in the file stand as they are, and the row that would make it computed is refused, not the whole import.
+      if (final.origin !== null) {
+        for (const [code, other] of states) {
+          if (other.origin === candidate.code && !standing.has(code)) {
+            reasons.push('Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
+            break;
+          }
+        }
       }
       if (reasons.length === 0) continue;
       standing.delete(candidate.code);

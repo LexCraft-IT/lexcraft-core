@@ -1077,4 +1077,55 @@ describe.skipIf(!onLocalFile)('what the attack review found', () => {
     expect(sheetOfReport(res, 'practices').counts.create).toBe(1);
     expect(await snapshot()).toBe(before);
   });
+
+  it('refuses the row that would make an event computed while an event of the app that is not in the file computes from it, and imports the rest', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const origin = await handEvent(api, proceeding.code, '2027-05-05');
+    const hearing = await handEvent(api, proceeding.code, '2027-06-06');
+    const term = await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
+    const view = (await api.get(`/events/${hearing.code}`)).body;
+    const res = await preview(api, fakeShell(), writeWorkbook({
+      practices: [{ code: 'P-050', notes: 'Una pratica che passa' }],
+      events: [rowFrom('events', view, { date: null, origin: origin.code, rule: 'MEM-171TER-1' })],
+    }));
+    expect(res.status).toBe(200);
+    // One row refused, with the reason the app itself gives, and nothing else stopped: the import can be applied.
+    expect(rowOf(res, 'events', hearing.code)).toMatchObject({ outcome: 'invalid', reasons: ['Altri eventi si calcolano da questo: non può essere calcolato a sua volta.'] });
+    expect(res.body.blocking).toEqual([]);
+    expect(res.body.canApply).toBe(true);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1, updated: 0, skipped: { invalid: 1 } });
+    expect((await api.get('/practices/P-050')).status).toBe(200);
+    expect((await api.get(`/events/${hearing.code}`)).body).toMatchObject({ date: '2027-06-06', origin: null });
+    expect((await api.get(`/events/${term.code}`)).body).toMatchObject({ origin: hearing.code });
+  });
+
+  it('recomputes the events of more courts than one statement can name, and does not fail on them', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api, {}, { court: 'Tribunale 0' });
+    const hearing = await handEvent(api, proceeding.code, '2027-06-06');
+    await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
+    const courts = Array.from({ length: 1_100 }, (_, at) => ({ date: '2027-12-08', label: 'Festa patronale', court: `Tribunale ${at}` }));
+    const res = await preview(api, fakeShell(), writeWorkbook({ holidays: courts }));
+    expect(res.status).toBe(200);
+    expect(res.body.canApply).toBe(true);
+    expect(sheetOfReport(res, 'holidays').counts.create).toBe(1_100);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1_100 });
+  }, 60_000);
+
+  it('gives the own tasks of the events of one import their places in the practice\'s list, one after the other, across imports', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const own = async () => (await prisma.task.findMany({ where: { isEventTask: true, userId: api.user.id }, orderBy: { workEvent: { code: 'asc' } }, select: { position: true, workEvent: { select: { code: true } } } })).map((task) => [task.workEvent?.code, task.position]);
+    const first = await preview(api, fakeShell(), writeWorkbook({ events: ['E-0001', 'E-0002', 'E-0003'].map((code, at) => ({ code, proceeding: proceeding.code, type: 'hearing', title: code, date: `2027-07-0${at + 1}` })) }));
+    expect((await apply(api, first.body.previewId)).status).toBe(200);
+    expect(await own()).toEqual([['E-0001', 0], ['E-0002', 1], ['E-0003', 2]]);
+    const second = await preview(api, fakeShell(), writeWorkbook({ events: ['E-0004', 'E-0005'].map((code, at) => ({ code, proceeding: proceeding.code, type: 'hearing', title: code, date: `2027-08-0${at + 1}` })) }));
+    expect((await apply(api, second.body.previewId)).status).toBe(200);
+    expect(await own()).toEqual([['E-0001', 0], ['E-0002', 1], ['E-0003', 2], ['E-0004', 3], ['E-0005', 4]]);
+    // The page's own door still takes the next place after them.
+    const made6 = await api.post('/events', { proceeding: proceeding.code, type: 'check', title: 'Sesto', date: '2027-09-01' });
+    expect(made6.status).toBe(201);
+    expect((await own()).at(-1)).toEqual(['E-0006', 5]);
+  });
 });

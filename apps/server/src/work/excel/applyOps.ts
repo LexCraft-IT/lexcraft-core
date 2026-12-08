@@ -1,11 +1,12 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
 import { writingFrom } from '../author';
+import { chunks } from '../chunks';
 import { effectiveDay } from '../alarms';
 import { assertUpdated, logChanges, type WorkTx } from '../service/common';
 import { computedEventsWhere, recomputeEvents } from '../service/computation';
 import { createDiaryEntryIn } from '../service/diary';
-import { createEventIn, createEventSchema, updateEventIn, writeEvent } from '../service/events';
+import { createEventRowIn, createEventSchema, updateEventIn, writeEvent } from '../service/events';
 import { createPracticeIn, updatePracticeIn } from '../service/practices';
 import { createProceedingIn, updateProceedingIn } from '../service/proceedings';
 import { syncEventTask } from '../service/linkedTasks';
@@ -91,7 +92,10 @@ async function writeRecordedState(tx: WorkTx, userId: string, registerId: string
 
 const noLive = (what: string) => new AppError(409, `${what} non c'è più: rifare l'anteprima.`);
 
-async function run(tx: WorkTx, userId: string, registerId: string, op: Op, courts: Set<string>): Promise<'created' | 'updated'> {
+/** What the operations of one plan share: the courts whose events may move, and the next task position of each dossier. */
+type Scope = { courts: Set<string>; positions: Map<string | null, number> };
+
+async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { courts, positions }: Scope): Promise<'created' | 'updated'> {
   switch (op.kind) {
     case 'rule': {
       if (op.mode === 'create') {
@@ -157,7 +161,7 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, court
     case 'event': {
       if (op.mode === 'create') {
         // The same door as the page's: the event gets the task that IS it (the impegno) as any event does, and none is made here.
-        const created = await createEventIn(tx, userId, registerId, { ...op.input, proceeding: op.proceeding } as z.infer<typeof createEventSchema>, op.code);
+        const created = await createEventRowIn(tx, userId, registerId, { ...op.input, proceeding: op.proceeding } as z.infer<typeof createEventSchema>, op.code, positions);
         // What cannot be given at creation is a write of its own, as the page would do it: a day written by hand over a computed event…
         if (op.manualOverride) await updateEventIn(tx, userId, registerId, op.code, { manualOverride: op.manualOverride, version: created.version });
         // …and a state past to do: a fact the file records, written as it is (`writeEvent`, without the hearing's action).
@@ -180,20 +184,23 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, court
 /** Runs the plan's operations. A refusal is an `ImportOpError`; the caller rolls the transaction back. */
 export async function executePlan(tx: WorkTx, userId: string, registerId: string, plan: Plan): Promise<Counts> {
   const counts: Counts = { created: 0, updated: 0 };
-  const courts = new Set<string>();
+  const scope: Scope = { courts: new Set<string>(), positions: new Map() };
   await writingFrom('import', async () => {
     for (const op of plan.ops) {
       try {
-        counts[(await run(tx, userId, registerId, op, courts)) === 'created' ? 'created' : 'updated'] += 1;
+        counts[(await run(tx, userId, registerId, op, scope)) === 'created' ? 'created' : 'updated'] += 1;
       } catch (error) {
         if (error instanceof AppError) throw new ImportOpError(op.sheet, op.line, 'code' in op ? op.code : null, error.message);
         throw error;
       }
     }
     // The firm's own holidays move the dates computed for the courts they name (spec §4.6).
+    // A filter on a relation, ordered, is one Prisma does not split past 999 values (`../chunks`): the courts go in pieces, and a
+    // holiday for every court (`''`) is every event.
+    const { courts } = scope;
     if (courts.size > 0) {
-      const where = courts.has('') ? {} : { proceeding: { court: { in: [...courts] } } };
-      await recomputeEvents(tx, await computedEventsWhere(tx, userId, where));
+      const wheres = courts.has('') ? [{}] : chunks([...courts]).map((part) => ({ proceeding: { court: { in: part } } }));
+      for (const where of wheres) await recomputeEvents(tx, await computedEventsWhere(tx, userId, where));
     }
   });
   return counts;

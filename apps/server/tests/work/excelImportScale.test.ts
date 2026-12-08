@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { clearHeldPreview } from '../../src/work/excel/import';
+import { MAX_OPS } from '../../src/work/excel/plan';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma } from './support';
@@ -60,6 +61,49 @@ describe.skipIf(!onLocalFile)('an import of two thousand events', () => {
     expect((await prisma.workEvent.count({ where: { originEventId: { not: null }, computedDate: { not: null } } }))).toBe(EVENTS / 10);
     // The codes are the file's, and the next one the app gives follows the highest.
     expect((await api.post('/events', { proceeding: 'P-001-A', type: 'check', title: 'Dopo', date: '2029-01-01' })).body.code).toBe('E-2001');
+  }, 180_000);
+});
+
+/**
+ * The most an import may hold, in the shape that costs most: every event in ONE practice (its dossier's tasks all in one
+ * place), one in ten computed from the hearing before it. The apply is one transaction of 30 s that every other request waits
+ * behind, and a Windows laptop is slower than the machine this was measured on: the bound is a third of the limit.
+ */
+const CAP_BOUND_MS = 12_000;
+
+describe.skipIf(!onLocalFile)('an import of as many writes as it may hold', () => {
+  it('previews and applies, events of one practice with computed ones, in well under the transaction limit', async () => {
+    const api = await lawyer();
+    const events: Row[] = [];
+    for (let at = 1; at <= MAX_OPS - 2; at += 1) {
+      const code = `E-${String(at).padStart(4, '0')}`;
+      if (at % 10 === 0) events.push({ code, proceeding: 'P-001-A', type: 'deadline', title: `Termine ${at}`, origin: `E-${String(at - 1).padStart(4, '0')}`, rule: 'MEM-171TER-1' });
+      else events.push({ code, proceeding: 'P-001-A', type: 'hearing', title: `Udienza ${at}`, date: `2028-${String(1 + (at % 12)).padStart(2, '0')}-${String(1 + (at % 27)).padStart(2, '0')}` });
+    }
+    const file = path.join(tempFolder(), 'al-limite.xlsx');
+    fs.writeFileSync(file, writeWorkbook({ practices: [{ code: 'P-001', notes: 'Una pratica grande' }], proceedings: [{ code: 'P-001-A', practice: 'P-001', type: 'Giudizio', summerSuspension: 'yes' }], events }));
+    const shell = fakeShell();
+
+    const t0 = performance.now();
+    const answered = api.post('/excel/import/preview', {}).then((res) => res);
+    await wait(() => shell.lines.length === 1, 'the pick line');
+    shell.choose(file);
+    const res = await answered;
+    const previewMs = performance.now() - t0;
+    expect(res.status).toBe(200);
+    expect(res.body.blocking).toEqual([]);
+    expect(res.body.totals).toMatchObject({ create: MAX_OPS, invalid: 0, conflict: 0 });
+
+    const t1 = performance.now();
+    const applied = await api.post(`/excel/import/${res.body.previewId}/apply`, {});
+    const applyMs = performance.now() - t1;
+    expect(applied.status).toBe(200);
+    expect(applied.body).toMatchObject({ applied: true, created: MAX_OPS });
+    process.stdout.write(`import at the cap, ${MAX_OPS} writes in one practice: preview ${Math.round(previewMs)} ms, apply ${Math.round(applyMs)} ms\n`);
+    expect(previewMs).toBeLessThan(CAP_BOUND_MS);
+    expect(applyMs).toBeLessThan(CAP_BOUND_MS);
+    expect(await prisma.workEvent.count()).toBe(MAX_OPS - 2);
+    expect(await prisma.task.count({ where: { isEventTask: true, userId: api.user.id } })).toBe(MAX_OPS - 2);
   }, 180_000);
 });
 

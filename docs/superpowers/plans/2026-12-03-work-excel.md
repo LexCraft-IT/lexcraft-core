@@ -114,18 +114,18 @@ has the source `import`, which the local CHECK already allows (`excel` would nee
      reason in the preview, an empty cell is none (a diary entry the file gives no author has none), and an import never creates
      a member. The parties are read only: the old columns (Cliente, Controparte, Avvocato controparte, PEC avvocato controparte,
      Giudice) are ignored with a warning on the sheet's report, and «Parti (calcolato)» is never input. The event's own task (the
-     impegno) is made by the event's write (`createEventIn`) and is no row of the workbook.
+     impegno) is made by the event's write (`createEventRowIn`) and is no row of the workbook.
 4. **`applyOps.ts`, `import.ts`**: `POST /excel/import/preview` (no body, no query: a path is a 400) asks the shell for the
    file (`mode=open`), reads it once (`importFile.ts`: no symbolic link, a regular file), plans it, dry-runs the plan in a
    transaction that is rolled back, and holds it 15 minutes, one at a time, with the SHA-256 of the file's bytes.
    `POST /excel/import/:previewId/apply` takes the preview out of the store, compares the register's fingerprint (id and
    version of every row an import can touch) with the preview's (409), and runs the plan in one transaction through the
-   services (`createPracticeIn`, `createEventIn`, `updateEventIn`, …), which keep versions, change log (source `import`, through
+   services (`createPracticeIn`, `createEventRowIn`, `updateEventIn`, …), which keep versions, change log (source `import`, through
    `writingFrom`), the members' guards and recomputation. Unknown, expired,
    another user's or applied: 404. A refusal midway: 409 naming the row, nothing written.
    **Review hardening.** The reader bounds the work as well as the bytes (nesting 64, 32 sheets and no shared part, 50,000
    rows counted empty ones too, 500,000 cells, number formats read linearly, rows and cells in order and once each, no entry
-   named twice); the plan is keyed by row, not by line; a plan of more than 10,000 writes is blocked (one 30 s transaction);
+   named twice); the plan is keyed by row, not by line; a plan of more than 6,000 writes is blocked (one 30 s transaction; measured about 1.4 ms a write, so 8 s here) and a transaction that still expires is a 409 with a fixed text;
    the dry run lists the dates the import moves without the file naming them (`indirectDates`) and every update of a date,
    origin, rule, override or state; a recorded `postponed` closes the event's own task; a diary entry already there is
    unchanged whoever wrote it; a hidden sheet is a warning.

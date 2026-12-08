@@ -46,6 +46,19 @@ export function clearHeldPreview(): void {
   held = null;
 }
 
+export const TOO_BIG_COPY = "Il file è troppo grande per un'importazione sola: dividerlo in più file.";
+
+/**
+ * Whether an error is the transaction running out of its 30 seconds (Prisma's P2028, «expired transaction»): the import was
+ * too much work for one. Not the other P2028, the wait to start one: that one is not the file's. Nothing was written: the
+ * transaction is rolled back.
+ */
+export function isTransactionExpired(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return code === 'P2028' && typeof message === 'string' && /expired transaction|already closed|timeout for this transaction/i.test(message);
+}
+
 export const BLOCKED_COPY = "L'anteprima segnala problemi che impediscono l'importazione: correggere il file e rifare l'anteprima.";
 export const STALE_PREVIEW_COPY = "I dati sono cambiati dopo l'anteprima: rifare l'anteprima.";
 
@@ -112,6 +125,7 @@ export async function previewImport(userId: string) {
     });
     throw new Error('the dry run did not roll back');
   } catch (error) {
+    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
     if (!(error instanceof DryRunDone)) throw error;
     outcome = error;
   }
@@ -170,6 +184,7 @@ export async function applyImport(userId: string, previewId: string) {
     };
   } catch (error) {
     if (error instanceof ImportOpError) throw new AppError(409, `Importazione annullata, non è stato scritto nulla. ${describeOpError(error)}`);
+    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
     throw error;
   }
 }
