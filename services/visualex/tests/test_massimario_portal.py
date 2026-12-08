@@ -61,6 +61,8 @@ class TestFetchElement:
         assert data == {"id": 20828}
         assert request.await_args.kwargs["headers"]["User-Agent"] == mp.USER_AGENT
         assert "VisuaLex" in mp.USER_AGENT
+        # The project's contact, never a person's account (G-678 §6 #18).
+        assert "visualex.org" in mp.USER_AGENT and "github.com" not in mp.USER_AGENT
 
     async def test_retries_an_invalid_page_then_succeeds(self):
         bad = HttpResult(text="<html>errore</html>", status=200, headers={})
