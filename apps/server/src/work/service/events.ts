@@ -4,7 +4,7 @@ import { dateToDay } from '../../lingo/studyDays';
 import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { isClosingState } from '../alarms';
-import { nextEventCode } from '../codes';
+import { codeWasGiven, nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
@@ -107,10 +107,11 @@ function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: 
   return { day: result.day, computedBy: result.computedBy };
 }
 
-/** Writes a new event of the proceeding, hand-dated or computed, and logs it. */
-export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput): Promise<LoadedEvent> {
+/** Writes a new event of the proceeding, hand-dated or computed, and logs it. `wantedCode` is a code the caller brings (the import). */
+export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput, wantedCode?: string): Promise<LoadedEvent> {
   const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
-  const code = await nextEventCode(tx, registerId);
+  if (wantedCode !== undefined && (!v.EVENT_CODE.test(wantedCode) || (await codeWasGiven(tx, registerId, 'event', wantedCode)))) throw new AppError(409, 'Questo codice è già stato usato.');
+  const code = wantedCode ?? (await nextEventCode(tx, registerId));
   const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
   if (date !== undefined) {
     data.date = date;
@@ -126,14 +127,20 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
 }
 
 export function createEvent(userId: string, input: CreateEventInput) {
-  return inWork(userId, async (tx, registerId) => {
-    const proceeding = await liveProceeding(tx, registerId, input.proceeding);
-      await assertAssignable(tx, input.responsibleMemberId, null);
-      const row = await insertEvent(tx, registerId, proceeding, input);
-      // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
-      await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null });
-      return viewEvent(tx, row, todayRome());
-  });
+  return inWork(userId, (tx, registerId) => createEventIn(tx, userId, registerId, input));
+}
+
+/**
+ * `createEvent` inside the caller's transaction (the import writes everything in one). `wantedCode` is a code the caller
+ * brings: it must be an event code and never one that was given before.
+ */
+export async function createEventIn(tx: WorkTx, userId: string, registerId: string, input: CreateEventInput, wantedCode?: string) {
+  const proceeding = await liveProceeding(tx, registerId, input.proceeding);
+  await assertAssignable(tx, input.responsibleMemberId, null);
+  const row = await insertEvent(tx, registerId, proceeding, input, wantedCode);
+  // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
+  await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null });
+  return viewEvent(tx, row, todayRome());
 }
 
 export function listEvents(userId: string, query: z.infer<typeof eventQuerySchema>) {

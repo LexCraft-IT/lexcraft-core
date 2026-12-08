@@ -70,32 +70,38 @@ export function getRule(userId: string, code: string) {
 }
 
 export function createRule(userId: string, input: z.infer<typeof createRuleSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    assertCoherent(input);
-    if (await tx.workRule.findUnique({ where: { code: input.code }, select: { id: true } })) throw new AppError(409, 'Esiste già una regola con questo codice.');
-    // A rule a firm adds computes at once and says so: it starts unvalidated (spec §4.6).
-    const row = await tx.workRule.create({ data: { ...input, reference: input.reference ?? null, notes: input.notes ?? null, origin: 'firm' } });
-    await logChanges(tx, registerId, 'rule', row.code, null, { ...input, origin: 'firm' });
-    return serializeRule(row, await loadPeople(tx));
-  });
+  return inWork(userId, (tx, registerId) => createRuleIn(tx, registerId, input, 'firm'));
+}
+
+/** `createRule` inside the caller's transaction; `origin` says where the rule comes from (`firm`, or `imported`). */
+export async function createRuleIn(tx: WorkTx, registerId: string, input: z.infer<typeof createRuleSchema>, origin: 'firm' | 'imported') {
+  assertCoherent(input);
+  if (await tx.workRule.findUnique({ where: { code: input.code }, select: { id: true } })) throw new AppError(409, 'Esiste già una regola con questo codice.');
+  // A rule a firm adds computes at once and says so: it starts unvalidated (spec §4.6).
+  const row = await tx.workRule.create({ data: { ...input, reference: input.reference ?? null, notes: input.notes ?? null, origin } });
+  await logChanges(tx, registerId, 'rule', row.code, null, { ...input, origin });
+  return serializeRule(row, await loadPeople(tx));
 }
 
 export function updateRule(userId: string, code: string, input: z.infer<typeof updateRuleSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveRule(tx, code);
-    assertVersion(row.version, input.version);
-    const { version: _version, ...patch } = input;
-    const diff = changedFields(row, patch);
-    assertCoherent({ direction: String(diff.direction ?? row.direction), unit: String(diff.unit ?? row.unit) });
-    if (Object.keys(diff).length === 0) return serializeRule(row, await loadPeople(tx));
-    // A rule changed after validation goes back to unvalidated, and its events' marks with it (spec §4.6).
-    const unvalidate = row.validatedAt !== null && COMPUTING_SETTINGS.some((field) => field in diff);
-    const data = unvalidate ? { ...diff, validatedAt: null, validatedBy: null, validatedByMemberId: null } : diff;
-    assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'rule', row.code, row, data);
-    if (DATE_SETTINGS.some((field) => field in diff)) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { ruleCode: row.code }));
-    return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
-  });
+  return inWork(userId, (tx, registerId) => updateRuleIn(tx, userId, registerId, code, input));
+}
+
+/** `updateRule` inside the caller's transaction. */
+export async function updateRuleIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof updateRuleSchema>) {
+  const row = await liveRule(tx, code);
+  assertVersion(row.version, input.version);
+  const { version: _version, ...patch } = input;
+  const diff = changedFields(row, patch);
+  assertCoherent({ direction: String(diff.direction ?? row.direction), unit: String(diff.unit ?? row.unit) });
+  if (Object.keys(diff).length === 0) return serializeRule(row, await loadPeople(tx));
+  // A rule changed after validation goes back to unvalidated, and its events' marks with it (spec §4.6).
+  const unvalidate = row.validatedAt !== null && COMPUTING_SETTINGS.some((field) => field in diff);
+  const data = unvalidate ? { ...diff, validatedAt: null, validatedBy: null, validatedByMemberId: null } : diff;
+  assertUpdated((await tx.workRule.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
+  await logChanges(tx, registerId, 'rule', row.code, row, data);
+  if (DATE_SETTINGS.some((field) => field in diff)) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { ruleCode: row.code }));
+  return serializeRule(await tx.workRule.findUniqueOrThrow({ where: { id: row.id } }), await loadPeople(tx));
 }
 
 /** A rule goes to the trash while no event, live or in the trash (it may come back), is computed by it. */

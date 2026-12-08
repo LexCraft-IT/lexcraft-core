@@ -22,3 +22,19 @@ export function writeFromNowAs(memberId: string): void {
   const writer = storage.getStore();
   if (writer) writer.memberId = memberId;
 }
+
+/**
+ * Runs `fn` with the changes it logs coming from `source` (an import's, a merge's), whoever the member: the session's
+ * writer is the one `inWork` set, and its source is put back when `fn` ends.
+ */
+export async function writingFrom<T>(source: WorkSource, fn: () => Promise<T>): Promise<T> {
+  const writer = storage.getStore();
+  if (!writer) return writingAs({ memberId: null, source }, fn);
+  const before = writer.source;
+  writer.source = source;
+  try {
+    return await fn();
+  } finally {
+    writer.source = before;
+  }
+}

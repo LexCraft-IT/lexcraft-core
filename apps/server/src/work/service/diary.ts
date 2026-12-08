@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import * as v from '../validation';
-import { inWork, logChanges, todayRome } from './common';
+import { inWork, logChanges, todayRome, type WorkTx } from './common';
 import { assertAssignable, loadPeople } from './people';
 import { livePractice } from './read';
 import { serializeDiaryEntry } from './serialize';
@@ -32,13 +32,19 @@ export function listDiary(userId: string, practiceCode: string) {
 }
 
 export function createDiaryEntry(userId: string, input: z.infer<typeof createDiarySchema>) {
-  return inWork(userId, async (tx, registerId, selfMemberId) => {
-    const practice = await livePractice(tx, registerId, input.practice);
-    await assertAssignable(tx, input.authorMemberId, null);
-    const row = await tx.workDiaryEntry.create({
-      data: { registerId, practiceId: practice.id, date: input.date ?? todayRome(), authorMemberId: input.authorMemberId ?? selfMemberId, text: input.text, kind: input.kind },
-    });
-    await logChanges(tx, registerId, 'diary', practice.code, null, { date: row.date, authorMemberId: row.authorMemberId, text: row.text, kind: row.kind });
-    return serializeDiaryEntry(row, practice.code, await loadPeople(tx));
+  return inWork(userId, (tx, registerId, selfMemberId) => createDiaryEntryIn(tx, registerId, selfMemberId, input));
+}
+
+/**
+ * `createDiaryEntry` inside the caller's transaction. Without an author in the input the session's member writes it; the
+ * import says `authorMemberId: null` for an entry whose file names nobody, and then it has no author at all.
+ */
+export async function createDiaryEntryIn(tx: WorkTx, registerId: string, selfMemberId: string | null, input: Omit<z.infer<typeof createDiarySchema>, 'authorMemberId'> & { authorMemberId?: string | null }) {
+  const practice = await livePractice(tx, registerId, input.practice);
+  await assertAssignable(tx, input.authorMemberId, null);
+  const row = await tx.workDiaryEntry.create({
+    data: { registerId, practiceId: practice.id, date: input.date ?? todayRome(), authorMemberId: input.authorMemberId === undefined ? selfMemberId : input.authorMemberId, text: input.text, kind: input.kind },
   });
+  await logChanges(tx, registerId, 'diary', practice.code, null, { date: row.date, authorMemberId: row.authorMemberId, text: row.text, kind: row.kind });
+  return serializeDiaryEntry(row, practice.code, await loadPeople(tx));
 }

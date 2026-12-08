@@ -161,52 +161,58 @@ export function getPractice(userId: string, code: string) {
 }
 
 export function createPractice(userId: string, input: z.infer<typeof createPracticeSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const { code: wantedCode, dossierId: givenDossier, name, ...rest } = input;
-    let dossierIdOfPractice: string;
-    if (givenDossier !== undefined) {
-      const dossier = await tx.dossier.findFirst({ where: { id: givenDossier, userId }, select: { id: true, kind: true } });
-      if (!dossier) throw new AppError(404, 'Dossier non trovato.');
-      if (dossier.kind !== 'lavoro') throw new AppError(400, 'Una pratica si lega a un dossier di lavoro.');
-      if (await tx.workPractice.findFirst({ where: { registerId, dossierId: dossier.id }, select: { id: true } })) {
-        throw new AppError(409, 'Questo dossier ha già una pratica.');
-      }
-      dossierIdOfPractice = dossier.id;
-    } else {
-      dossierIdOfPractice = '';
+  return inWork(userId, (tx, registerId) => createPracticeIn(tx, userId, registerId, input));
+}
+
+/** `createPractice` inside the caller's transaction (the import writes everything in one). */
+export async function createPracticeIn(tx: WorkTx, userId: string, registerId: string, input: z.infer<typeof createPracticeSchema>) {
+  const { code: wantedCode, dossierId: givenDossier, name, ...rest } = input;
+  let dossierIdOfPractice: string;
+  if (givenDossier !== undefined) {
+    const dossier = await tx.dossier.findFirst({ where: { id: givenDossier, userId }, select: { id: true, kind: true } });
+    if (!dossier) throw new AppError(404, 'Dossier non trovato.');
+    if (dossier.kind !== 'lavoro') throw new AppError(400, 'Una pratica si lega a un dossier di lavoro.');
+    if (await tx.workPractice.findFirst({ where: { registerId, dossierId: dossier.id }, select: { id: true } })) {
+      throw new AppError(409, 'Questo dossier ha già una pratica.');
     }
-    if (wantedCode !== undefined && (await codeWasGiven(tx, registerId, 'practice', wantedCode))) {
-      throw new AppError(409, 'Questo codice è già stato usato.');
-    }
-    const code = wantedCode ?? (await nextPracticeCode(tx, registerId));
-    if (givenDossier === undefined) {
-      // The dossier a practice creates is named as the lawyer says, or after the practice's code (never a client's name unasked).
-      dossierIdOfPractice = (await tx.dossier.create({ data: { name: name ?? code, userId, kind: 'lavoro' }, select: { id: true } })).id;
-    }
-    await assertAssignable(tx, rest.responsibleMemberId, null);
-    await assertAssignable(tx, rest.collaboratorMemberId, null);
-    const written = { ...rest, ...(await visibilityOf(tx, { visibility: 'firm', groupId: null }, rest)) };
-    const data = { ...written, registerId, dossierId: dossierIdOfPractice, code };
-    const row = await tx.workPractice.create({ data });
-    await logChanges(tx, registerId, 'practice', code, null, { ...written, dossierId: dossierIdOfPractice, code });
-    return answer(tx, row);
-  });
+    dossierIdOfPractice = dossier.id;
+  } else {
+    dossierIdOfPractice = '';
+  }
+  if (wantedCode !== undefined && (await codeWasGiven(tx, registerId, 'practice', wantedCode))) {
+    throw new AppError(409, 'Questo codice è già stato usato.');
+  }
+  const code = wantedCode ?? (await nextPracticeCode(tx, registerId));
+  if (givenDossier === undefined) {
+    // The dossier a practice creates is named as the lawyer says, or after the practice's code (never a client's name unasked).
+    dossierIdOfPractice = (await tx.dossier.create({ data: { name: name ?? code, userId, kind: 'lavoro' }, select: { id: true } })).id;
+  }
+  await assertAssignable(tx, rest.responsibleMemberId, null);
+  await assertAssignable(tx, rest.collaboratorMemberId, null);
+  const written = { ...rest, ...(await visibilityOf(tx, { visibility: 'firm', groupId: null }, rest)) };
+  const data = { ...written, registerId, dossierId: dossierIdOfPractice, code };
+  const row = await tx.workPractice.create({ data });
+  await logChanges(tx, registerId, 'practice', code, null, { ...written, dossierId: dossierIdOfPractice, code });
+  return answer(tx, row);
 }
 
 export function updatePractice(userId: string, code: string, input: z.infer<typeof updatePracticeSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await livePractice(tx, registerId, code);
-    assertVersion(row.version, input.version);
-    const { version: _version, ...sent } = input;
-    await assertAssignable(tx, sent.responsibleMemberId, row.responsibleMemberId);
-    await assertAssignable(tx, sent.collaboratorMemberId, row.collaboratorMemberId);
-    const patch = sent.visibility === undefined && sent.groupId === undefined ? sent : { ...sent, ...(await visibilityOf(tx, row, sent)) };
-    const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return answer(tx, row);
-    assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'practice', code, row, diff);
-    return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
-  });
+  return inWork(userId, (tx, registerId) => updatePracticeIn(tx, registerId, code, input));
+}
+
+/** `updatePractice` inside the caller's transaction. */
+export async function updatePracticeIn(tx: WorkTx, registerId: string, code: string, input: z.infer<typeof updatePracticeSchema>) {
+  const row = await livePractice(tx, registerId, code);
+  assertVersion(row.version, input.version);
+  const { version: _version, ...sent } = input;
+  await assertAssignable(tx, sent.responsibleMemberId, row.responsibleMemberId);
+  await assertAssignable(tx, sent.collaboratorMemberId, row.collaboratorMemberId);
+  const patch = sent.visibility === undefined && sent.groupId === undefined ? sent : { ...sent, ...(await visibilityOf(tx, row, sent)) };
+  const diff = changedFields(row, patch);
+  if (Object.keys(diff).length === 0) return answer(tx, row);
+  assertUpdated((await tx.workPractice.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
+  await logChanges(tx, registerId, 'practice', code, row, diff);
+  return answer(tx, await tx.workPractice.findUniqueOrThrow({ where: { id: row.id } }));
 }
 
 /**
