@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
-import { executePlan, ImportOpError, stateFingerprint } from './applyOps';
+import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint } from './applyOps';
 import { readChosenFile } from './importFile';
 import { SHEETS } from './layout';
 import { requestPick } from './pick';
-import { buildPlan, type Outcome, type Plan, type SheetReport } from './plan';
+import { buildPlan, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
 import { readWorkbookBytes, WorkbookRefusal } from './read';
 import { interpretWorkbook } from './rows';
 
@@ -21,6 +21,10 @@ import { interpretWorkbook } from './rows';
  * - **The preview is a dry run.** After planning, the same operations are run in the same transaction and the transaction
  *   is rolled back: a refusal of the services (a computed date the engine cannot give, a rule that cannot compute) is found
  *   now and listed in `blocking`, and nothing is written. `canApply` is false while anything blocks.
+ * - **The dates the import moves without the file saying so** (a holiday, a rule, a court or a suspension that changes) are
+ *   found by the same dry run: the effective day of every live event is read before and after, and `indirectDates` lists the
+ *   ones that changed and are not written by the plan (code, day before, day after: nothing else), as «N scadenze cambiano
+ *   data». A plan of more than `MAX_OPS` writes is blocked, not cut: the apply is one transaction of 30 seconds.
  * - **Apply never applies partially.** One transaction, through the services, every change log row `import`: a refusal
  *   anywhere rolls everything back and answers 409 naming the row. Before writing, the register's state is compared with the
  *   one the preview saw (every row of the sheets an import can touch, by id and version); a difference is a 409 and the
@@ -45,11 +49,14 @@ export function clearHeldPreview(): void {
 export const BLOCKED_COPY = "L'anteprima segnala problemi che impediscono l'importazione: correggere il file e rifare l'anteprima.";
 export const STALE_PREVIEW_COPY = "I dati sono cambiati dopo l'anteprima: rifare l'anteprima.";
 
+/** An event the import moves without the file naming its date: its code and the day it counts on, before and after. Nothing else. */
+export type MovedDate = { code: string; before: string | null; after: string | null };
+
 const zeroCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
 
 /** The preview's DryRunDone: thrown inside the transaction to roll it back, carrying what was found. */
 class DryRunDone extends Error {
-  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[]) {
+  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[], readonly moved: MovedDate[]) {
     super('dry run');
   }
 }
@@ -83,16 +90,25 @@ export async function previewImport(userId: string) {
       const fingerprint = await stateFingerprint(tx, registerId);
       const plan = await buildPlan(tx, registerId, sheets);
       const blocking = [...plan.blocking];
+      let moved: MovedDate[] = [];
       if (blocking.length === 0) {
         try {
+          const before = await effectiveDays(tx, registerId);
           await executePlan(tx, userId, registerId, plan);
+          // The dates the import moves without the file saying so: a holiday, a rule, a court or a suspension that changes.
+          const named = namedDirectly(plan);
+          for (const [code, after] of await effectiveDays(tx, registerId)) {
+            if (named.has(code) || !before.has(code) || before.get(code) === after) continue;
+            moved.push({ code, before: before.get(code) ?? null, after });
+          }
+          moved = moved.sort((a, b) => (a.code < b.code ? -1 : 1));
         } catch (error) {
           if (error instanceof ImportOpError) blocking.push(describeOpError(error));
           else throw error;
         }
       }
       // Always rolled back: the preview writes nothing.
-      throw new DryRunDone(fingerprint, plan, blocking);
+      throw new DryRunDone(fingerprint, plan, blocking, moved);
     });
     throw new Error('the dry run did not roll back');
   } catch (error) {
@@ -114,6 +130,12 @@ export async function previewImport(userId: string) {
     blocking: outcome.blocking,
     ignoredSheets: outcome.plan.ignored,
     totals,
+    indirectDates: {
+      count: outcome.moved.length,
+      text: outcome.moved.length === 0 ? null : `${outcome.moved.length} ${outcome.moved.length === 1 ? 'scadenza cambia data' : 'scadenze cambiano data'} per effetto dell'importazione.`,
+      truncated: outcome.moved.length > MAX_REPORTED,
+      rows: outcome.moved.slice(0, MAX_REPORTED),
+    },
     sheets: outcome.plan.reports satisfies SheetReport[],
   };
 }

@@ -123,6 +123,12 @@ has the source `import`, which the local CHECK already allows (`excel` would nee
    services (`createPracticeIn`, `createEventIn`, `updateEventIn`, …), which keep versions, change log (source `import`, through
    `writingFrom`), the members' guards and recomputation. Unknown, expired,
    another user's or applied: 404. A refusal midway: 409 naming the row, nothing written.
+   **Review hardening.** The reader bounds the work as well as the bytes (nesting 64, 32 sheets and no shared part, 50,000
+   rows counted empty ones too, 500,000 cells, number formats read linearly, rows and cells in order and once each, no entry
+   named twice); the plan is keyed by row, not by line; a plan of more than 10,000 writes is blocked (one 30 s transaction);
+   the dry run lists the dates the import moves without the file naming them (`indirectDates`) and every update of a date,
+   origin, rule, override or state; a recorded `postponed` closes the event's own task; a diary entry already there is
+   unchanged whoever wrote it; a hidden sheet is a warning.
 5. **Tests** on workbooks built in the tests: the round trip changes nothing, every check and each refusal, the bombs (too
    many entries, too many bytes, lying headers), DTD and XXE, a zero-byte file, a path in the body, a stale and an expired
    preview, atomicity (a failure at the last operation), and the exchange in `npm run local:flow`.

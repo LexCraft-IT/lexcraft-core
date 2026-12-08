@@ -72,6 +72,15 @@ export type Op = Where &
 export type Plan = { reports: SheetReport[]; ops: Op[]; ignored: string[]; blocking: string[] };
 
 export const MAX_REPORTED = 500;
+/**
+ * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind, and a row
+ * costs about 1.7 ms on a laptop (`tests/work/excelImportScale.test.ts`). A plan with more is blocked, not cut.
+ */
+export const MAX_OPS = 10_000;
+/** The columns whose change moves a date or a state: an update of one is always in the preview, even past `MAX_REPORTED`. */
+const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data scritta a mano', 'Stato']);
+/** The highest «Posizione» of a list value. */
+export const MAX_POSITION = 100_000;
 
 const emptyCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
 
@@ -243,7 +252,9 @@ class Reporter {
   add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
     this.counts[outcome] += 1;
     if (outcome === 'unchanged') return;
-    if (this.rows.length >= MAX_REPORTED) {
+    // An update that moves a date, an origin, a rule or a state is never left out of the list for want of room.
+    const always = outcome === 'update' && changes.some((change) => ALWAYS_REPORTED.has(change.field));
+    if (this.rows.length >= MAX_REPORTED && !always) {
       this.truncated = true;
       return;
     }
@@ -251,7 +262,9 @@ class Reporter {
   }
 
   report(): SheetReport {
-    const warnings = this.sheet.ignoredColumns.length === 0 ? [] : [`Colonne ignorate: ${this.sheet.ignoredColumns.join(', ')}. Le parti (cliente, controparte, giudice…) si gestiscono nell'app: l'importazione non le scrive.`];
+    const warnings: string[] = [];
+    if (this.sheet.ignoredColumns.length > 0) warnings.push(`Colonne ignorate: ${this.sheet.ignoredColumns.join(', ')}. Le parti (cliente, controparte, giudice…) si gestiscono nell'app: l'importazione non le scrive.`);
+    if (this.sheet.hidden) warnings.push('Il foglio è nascosto in Excel: i suoi dati vengono importati comunque.');
     return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated };
   }
 }
@@ -361,6 +374,7 @@ export async function buildPlan(tx: WorkTx, registerId: string, read: ReadSheets
   // Sheets with a problem of their own are reported too, with no rows.
   for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
   reports.sort((a, b) => SHEETS.findIndex((layout) => layout.id === a.id) - SHEETS.findIndex((layout) => layout.id === b.id));
+  if (ops.length > MAX_OPS) blocking.push(`L'importazione scriverebbe ${ops.length} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
   return { reports, ops, ignored: read.ignored, blocking };
 }
 
@@ -498,8 +512,8 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     const value = checked.data;
     const wantedPosition = row.values.position as number | null | undefined;
     const wantedArea = row.values.area as string | null | undefined;
-    if (wantedPosition !== undefined && wantedPosition !== null && wantedPosition < 0) {
-      reporter.add(row, 'invalid', ['Posizione: non può essere negativa.']);
+    if (wantedPosition !== undefined && wantedPosition !== null && (wantedPosition < 0 || wantedPosition > MAX_POSITION)) {
+      reporter.add(row, 'invalid', [wantedPosition < 0 ? 'Posizione: non può essere negativa.' : `Posizione: al massimo ${MAX_POSITION}.`]);
       continue;
     }
     if (wantedArea && list !== 'proceeding_types') {
@@ -697,8 +711,9 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
   };
 
   const candidates: EventCandidate[] = [];
-  const settled = new Map<number, { row: ImportRow; outcome: Outcome; reasons: string[] }>();
-  const refuse = (row: ImportRow, outcome: Outcome, reasons: string[]) => settled.set(row.line, { row, outcome, reasons });
+  // Keyed by the row itself, never by its line: whatever a file says of its lines, a verdict belongs to the row it was made for.
+  const settled = new Map<ImportRow, { outcome: Outcome; reasons: string[] }>();
+  const refuse = (row: ImportRow, outcome: Outcome, reasons: string[]) => settled.set(row, { outcome, reasons });
 
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -785,7 +800,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         changes.push({ field: column.header, before: show(column, app.status), after: show(column, statusChange) });
       }
       if (Object.keys(patch).length === 0 && statusChange === undefined) {
-        settled.set(row.line, { row, outcome: 'unchanged', reasons: [] });
+        settled.set(row, { outcome: 'unchanged', reasons: [] });
         continue;
       }
       // In the order of the columns, whichever way each was found.
@@ -857,14 +872,14 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
   }
 
   // The order of the rows' own report is the file's; the order of the writes is the dates': by hand first, then computed.
-  const verdicts = new Map<number, { outcome: Outcome; reasons: string[]; changes: Change[]; notes: string[] }>();
-  for (const [, entry] of settled) verdicts.set(entry.row.line, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
+  const verdicts = new Map<ImportRow, { outcome: Outcome; reasons: string[]; changes: Change[]; notes: string[] }>();
+  for (const [row, entry] of settled) verdicts.set(row, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
   for (const candidate of candidates) {
-    if (!standing.has(candidate.code)) verdicts.set(candidate.row.line, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
-    else verdicts.set(candidate.row.line, { outcome: candidate.mode, reasons: [], changes: candidate.changes, notes: candidate.notes });
+    if (!standing.has(candidate.code)) verdicts.set(candidate.row, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
+    else verdicts.set(candidate.row, { outcome: candidate.mode, reasons: [], changes: candidate.changes, notes: candidate.notes });
   }
   for (const row of sheet.rows) {
-    const verdict = verdicts.get(row.line);
+    const verdict = verdicts.get(row);
     if (verdict) reporter.add(row, verdict.outcome, verdict.reasons, verdict.changes, verdict.notes);
   }
   const written = candidates.filter((candidate) => standing.has(candidate.code));
@@ -904,11 +919,6 @@ function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
       continue;
     }
     const key = `${practice}|${date}|${text}`;
-    const unknownMember = resolveMembers(layout, row, () => null, state.members);
-    if (unknownMember.length > 0) {
-      reporter.add(row, 'invalid', unknownMember);
-      continue;
-    }
     if (seen.has(key)) {
       reporter.add(row, 'unchanged');
       continue;
@@ -916,6 +926,13 @@ function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     // An entry the practice had and put in the trash is not brought back by an old export: a conflict, as for the other sheets.
     if (state.diaryTrashed.has(key)) {
       reporter.add(row, 'conflict', ['La voce è nel cestino dell\'app: ripristinarla prima.']);
+      continue;
+    }
+    // After the duplicates: an entry the practice already has is unchanged whoever wrote it, even a member who has left, so that
+    // the export of a register imports into it as nothing to do.
+    const unknownMember = resolveMembers(layout, row, () => null, state.members);
+    if (unknownMember.length > 0) {
+      reporter.add(row, 'invalid', unknownMember);
       continue;
     }
     const input: Record<string, unknown> = { practice, date, text };

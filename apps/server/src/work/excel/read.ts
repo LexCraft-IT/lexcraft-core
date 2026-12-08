@@ -16,6 +16,12 @@ import { SaxesParser, type SaxesTagNS } from 'saxes';
  *   `<!DOCTYPE` or `<!ENTITY` (in any case) is refused, whatever is in it. Then `saxes` (ISC) parses it; it fetches nothing
  *   and knows only the five predefined entities and numeric references, so no entity could expand, and its `doctype` event
  *   is an error as well. OWASP's guidance against XML external entities is to disable DTDs altogether.
+ * - **The work is bounded, not only the bytes** (the parse is synchronous and the server has one thread): elements are
+ *   nested at most `MAX_DEPTH` deep (`saxes` costs the square of the depth), a workbook has at most `MAX_SHEETS` sheets, each
+ *   sheet part is read once and no two sheets share one, a sheet counts every row (an empty one too) and every cell against
+ *   `MAX_ROWS` and `MAX_CELLS`, a number format code is looked at only up to `MAX_FORMAT_CODE` characters and in one linear
+ *   pass, and an archive that names an entry twice is refused. Rows and cells must come in order, once each: a row number
+ *   or a column that goes back or repeats is a file refused, never read by guessing which of two rows counts.
  * - **Values only.** A cell is a string (shared or inline), a number, a boolean, or empty; a formula's cached value is
  *   kept apart (`formula: true`) and never taken for the value of an input column (`rows.ts`). A cell's style says whether
  *   its number is a date (`isDate`): a day, a time or an instant is a number under a date format, and only then.
@@ -25,8 +31,18 @@ import { SaxesParser, type SaxesTagNS } from 'saxes';
 export const MAX_FILE_BYTES = 20 * 1024 * 1024;
 export const MAX_ENTRIES = 2_000;
 export const MAX_INFLATED_BYTES = 200 * 1024 * 1024;
-/** What a sheet may hold: a lawyer's register is thousands of rows, not millions. A bigger one is refused, not cut. */
-export const MAX_CELLS = 2_000_000;
+/**
+ * What a workbook may hold: a lawyer's register is thousands of rows, not millions. A bigger one is refused, not cut. The
+ * figures are what one transaction of 30 s can write (about 1.7 ms a row on a laptop, measured by the scale test): a
+ * register of ten thousand events with thirty columns each is 300,000 cells, and `MAX_OPS` of `plan.ts` bounds the writes.
+ */
+export const MAX_CELLS = 500_000;
+export const MAX_ROWS = 50_000;
+/** Nesting of XML elements: a sheet is five deep. `saxes` costs the square of the depth. */
+export const MAX_DEPTH = 64;
+export const MAX_SHEETS = 32;
+/** A number format code is a few dozen characters; a longer one is not taken for a date. */
+export const MAX_FORMAT_CODE = 255;
 const FEED_BYTES = 16 * 1024;
 
 /** A refusal of the whole file, with the reason the lawyer reads. */
@@ -49,7 +65,10 @@ export const REFUSALS = {
   xml: 'Il file non è una cartella di lavoro .xlsx valida: una sua parte non è leggibile.',
   encoding: 'Il file usa una codifica che non è UTF-8: non viene letto.',
   unreadable: 'Il file non è una cartella di lavoro .xlsx valida.',
-  tooManyCells: 'Il file contiene troppe celle: non viene letto.',
+  tooManyCells: 'Il file contiene troppe celle o troppe righe: non viene letto.',
+  tooManySheets: 'Il file contiene troppi fogli, o più fogli che puntano alla stessa pagina: non viene letto.',
+  duplicateEntry: 'Il file nomina due volte lo stesso elemento: non viene letto.',
+  disorder: 'Il file non è una cartella di lavoro valida: righe o celle fuori ordine o ripetute.',
   noSheets: 'Il file non contiene fogli leggibili.',
 } as const;
 
@@ -73,7 +92,10 @@ function unzipLimited(bytes: Uint8Array): { parts: Map<string, Uint8Array>; name
   const unzip = new Unzip();
   unzip.register(UnzipInflate);
   unzip.register(UnzipPassThrough);
+  const seen = new Set<string>();
   unzip.onfile = (file) => {
+    if (seen.has(file.name)) throw new WorkbookRefusal(REFUSALS.duplicateEntry);
+    seen.add(file.name);
     names.push(file.name);
     if (names.length > MAX_ENTRIES) throw new WorkbookRefusal(REFUSALS.entries);
     const chunks: Uint8Array[] = [];
@@ -143,6 +165,8 @@ function parseXml(part: Uint8Array, handlers: Handlers): void {
     throw error;
   });
   parser.on('opentag', (tag: SaxesTagNS) => {
+    // `saxes` costs the square of the depth: a part nested deeper than any workbook is refused at once.
+    if (stack.length >= MAX_DEPTH) throw new WorkbookRefusal(REFUSALS.xml);
     stack.push(tag.local);
     handlers.open?.(
       tag.local,
@@ -179,20 +203,39 @@ export const unescapeExcel = (text: string): string => text.replace(/_x([0-9A-Fa
 
 const BUILTIN_DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58]);
 
-/** Whether a number format code shows a date or a time: a `d`, `m`, `y`, `h` or `s` outside quotes, escapes and brackets. */
+/**
+ * Whether a number format code shows a date or a time: a `d`, `m`, `y`, `h` or `s` outside quotes, escapes and brackets
+ * (`[h]`, `[mm]`, `[ss]`, elapsed time, count). One pass over at most `MAX_FORMAT_CODE` characters, with no pattern that
+ * backtracks: an unclosed quote or bracket is looked for once and, not found, is a plain character.
+ */
 export function isDateFormatCode(code: string): boolean {
-  if (/^general$/i.test(code.trim())) return false;
-  const bare = code
-    .replace(/"[^"]*"/g, '')
-    .replace(/\\./g, '')
-    .replace(/\[(?:h+|m+|s+)\]/gi, 'h')
-    .replace(/\[[^\]]*\]/g, '')
-    .replace(/_./g, '')
-    .replace(/\*./g, '');
-  return /[dmyhs]/i.test(bare);
+  if (code.length > MAX_FORMAT_CODE || /^general$/i.test(code.trim())) return false;
+  let noQuote = false;
+  let noBracket = false;
+  for (let at = 0; at < code.length; at += 1) {
+    const char = code[at];
+    if (char === '"' && !noQuote) {
+      const end = code.indexOf('"', at + 1);
+      if (end === -1) noQuote = true;
+      else at = end;
+    } else if (char === '\\' || char === '_' || char === '*') {
+      at += 1;
+    } else if (char === '[' && !noBracket) {
+      const end = code.indexOf(']', at + 1);
+      if (end === -1) {
+        noBracket = true;
+      } else {
+        if (/^(?:h+|m+|s+)$/i.test(code.slice(at + 1, end))) return true;
+        at = end;
+      }
+    } else if (/[dmyhs]/i.test(char)) {
+      return true;
+    }
+  }
+  return false;
 }
 
-type SheetRef = { name: string; relId: string };
+type SheetRef = { name: string; relId: string; hidden: boolean };
 
 function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boolean } {
   const sheets: SheetRef[] = [];
@@ -202,7 +245,9 @@ function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boo
       if (local === 'sheet') {
         const name = attribute('name');
         const relId = attribute('id');
-        if (name !== undefined && relId !== undefined) sheets.push({ name, relId });
+        const state = attribute('state');
+        if (sheets.length >= MAX_SHEETS) throw new WorkbookRefusal(REFUSALS.tooManySheets);
+        if (name !== undefined && relId !== undefined) sheets.push({ name, relId, hidden: state === 'hidden' || state === 'veryHidden' });
       } else if (local === 'workbookPr') {
         const flag = attribute('date1904');
         date1904 = flag === '1' || flag === 'true';
@@ -261,6 +306,8 @@ function parseSharedStrings(part: Uint8Array): string[] {
 function parseStyles(part: Uint8Array | undefined): boolean[] {
   if (!part) return [];
   const custom = new Map<number, string>();
+  // A format is looked at once, whatever the number of cell formats that use it.
+  const isDate = new Map<number, boolean>();
   const dates: boolean[] = [];
   parseXml(part, {
     open: (local, attribute, stack) => {
@@ -270,7 +317,8 @@ function parseStyles(part: Uint8Array | undefined): boolean[] {
         if (Number.isInteger(id) && code !== undefined) custom.set(id, code);
       } else if (local === 'xf' && stack.includes('cellXfs')) {
         const id = Number(attribute('numFmtId') ?? 0);
-        dates.push(BUILTIN_DATE_FORMATS.has(id) || (custom.has(id) && isDateFormatCode(custom.get(id) as string)));
+        if (!BUILTIN_DATE_FORMATS.has(id) && custom.has(id) && !isDate.has(id)) isDate.set(id, isDateFormatCode(custom.get(id) as string));
+        dates.push(BUILTIN_DATE_FORMATS.has(id) || isDate.get(id) === true);
       }
     },
   });
@@ -281,28 +329,41 @@ function parseStyles(part: Uint8Array | undefined): boolean[] {
 export type RawCell = { value: string | number | boolean | null; isDate: boolean; formula: boolean; /** The formula's text (cut short), never evaluated: `TRUE()` is how LibreOffice saves a boolean. */ formulaText: string; error: boolean };
 /** A row of a sheet: its line number in the file and its cells by 0-based column. */
 export type RawRow = { line: number; cells: Map<number, RawCell> };
-export type RawSheet = { name: string; rows: RawRow[] };
+export type RawSheet = { name: string; /** Hidden in Excel (`hidden`, `veryHidden`): read all the same, and the preview says so. */ hidden: boolean; rows: RawRow[] };
 export type RawWorkbook = { sheets: RawSheet[]; date1904: boolean };
 
 const columnIndex = (letters: string): number => [...letters.toUpperCase()].reduce((n, letter) => n * 26 + (letter.charCodeAt(0) - 64), 0) - 1;
 
-function parseSheet(name: string, part: Uint8Array, shared: readonly string[], dates: readonly boolean[], budget: { cells: number }): RawSheet {
+function parseSheet(name: string, part: Uint8Array, shared: readonly string[], dates: readonly boolean[], budget: { cells: number; rows: number }, hidden: boolean): RawSheet {
   const rows: RawRow[] = [];
+  // A row is made when its first cell comes: a row with none (an empty `<row/>`, as many as the file likes) costs a count only.
   let row: RawRow | null = null;
-  let nextLine = 0;
+  let inRow = false;
+  let line = 0;
   let nextColumn = 0;
+  let lastColumn = -1;
   let cell: { column: number; type: string; style: number; value: string; inline: string; hasV: boolean; formula: boolean; formulaText: string } | null = null;
   parseXml(part, {
     open: (local, attribute, stack) => {
       if (local === 'row' && stack[stack.length - 2] === 'sheetData') {
-        const line = Number(attribute('r'));
-        nextLine = Number.isInteger(line) && line > 0 ? line : nextLine + 1;
-        row = { line: nextLine, cells: new Map() };
+        if (--budget.rows < 0) throw new WorkbookRefusal(REFUSALS.tooManyCells);
+        const wanted = attribute('r');
+        const given = wanted === undefined ? NaN : Number(wanted);
+        // The rows come in order, each once: two rows on one line would be two different rows for the preview and the apply.
+        if (wanted !== undefined && (!Number.isInteger(given) || given <= line)) throw new WorkbookRefusal(REFUSALS.disorder);
+        line = wanted === undefined ? line + 1 : given;
+        inRow = true;
+        row = null;
         nextColumn = 0;
-      } else if (local === 'c' && row !== null && stack[stack.length - 2] === 'row') {
+        lastColumn = -1;
+      } else if (local === 'c' && inRow && stack[stack.length - 2] === 'row') {
         const ref = /^([A-Za-z]{1,3})(\d+)$/.exec(attribute('r') ?? '');
         const column = ref ? columnIndex(ref[1]) : nextColumn;
+        // A cell goes after the one before it in its row, and sits in the row it says.
+        if (column <= lastColumn || (ref !== null && Number(ref[2]) !== line)) throw new WorkbookRefusal(REFUSALS.disorder);
+        lastColumn = column;
         nextColumn = column + 1;
+        row ??= { line, cells: new Map() };
         cell = { column, type: attribute('t') ?? 'n', style: Number(attribute('s') ?? 0), value: '', inline: '', hasV: false, formula: false, formulaText: '' };
         if (--budget.cells < 0) throw new WorkbookRefusal(REFUSALS.tooManyCells);
       } else if (local === 'f' && cell !== null) {
@@ -322,13 +383,14 @@ function parseSheet(name: string, part: Uint8Array, shared: readonly string[], d
       if (local === 'c' && cell !== null && row !== null && stack[stack.length - 2] === 'row') {
         row.cells.set(cell.column, finishCell(cell, shared, dates));
         cell = null;
-      } else if (local === 'row' && row !== null && stack[stack.length - 2] === 'sheetData') {
-        rows.push(row);
+      } else if (local === 'row' && inRow && stack[stack.length - 2] === 'sheetData') {
+        if (row !== null) rows.push(row);
         row = null;
+        inRow = false;
       }
     },
   });
-  return { name, rows };
+  return { name, hidden, rows };
 }
 
 function finishCell(cell: { type: string; style: number; value: string; inline: string; hasV: boolean; formula: boolean; formulaText: string }, shared: readonly string[], dates: readonly boolean[]): RawCell {
@@ -384,13 +446,17 @@ export function readWorkbookBytes(bytes: Uint8Array): RawWorkbook {
   const targets = parseRelationships(relsPart);
   const shared = parts.has('xl/sharedStrings.xml') ? parseSharedStrings(parts.get('xl/sharedStrings.xml') as Uint8Array) : [];
   const dates = parseStyles(parts.get('xl/styles.xml'));
-  const budget = { cells: MAX_CELLS };
+  const budget = { cells: MAX_CELLS, rows: MAX_ROWS };
   const out: RawSheet[] = [];
+  const used = new Set<string>();
   for (const sheet of sheets) {
     const target = targets.get(sheet.relId);
+    // A part is read once: two sheets that point at one would read it twice, and a workbook can name one thousands of times.
+    if (target !== undefined && used.has(target)) throw new WorkbookRefusal(REFUSALS.tooManySheets);
     const part = target === undefined ? undefined : parts.get(target);
     if (!part) continue;
-    out.push(parseSheet(sheet.name, part, shared, dates, budget));
+    used.add(target as string);
+    out.push(parseSheet(sheet.name, part, shared, dates, budget, sheet.hidden));
   }
   if (out.length === 0) throw new WorkbookRefusal(REFUSALS.noSheets);
   return { sheets: out, date1904 };

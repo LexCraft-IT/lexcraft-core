@@ -44,6 +44,8 @@ export type SheetRows = {
   error: string | null;
   /** The headers of columns the layout once had and the import never writes (the parties): present in this sheet, left alone. */
   ignoredColumns: string[];
+  /** The sheet is hidden in Excel: read all the same, and the preview says so. */
+  hidden: boolean;
   rows: ImportRow[];
 };
 
@@ -155,14 +157,14 @@ function convertCell(column: Column, cell: RawCell, date1904: boolean): Converte
 
 const isBlank = (row: RawRow): boolean => [...row.cells.values()].every((cell) => cell.value === null || (typeof cell.value === 'string' && cell.value.trim() === ''));
 
-function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow[], date1904: boolean): SheetRows {
+function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow[], date1904: boolean, hidden: boolean): SheetRows {
   const header = rows.find((row) => row.line === layout.headerRow);
   const headerCells: (string | null)[] = [];
   if (header) for (const [column, cell] of header.cells) headerCells[column] = cell.value === null ? null : String(cell.value);
   const found = findColumns(layout, headerCells);
   const retired = new Set((RETIRED_COLUMNS[layout.id] ?? []).map(normaliseHeader));
   const ignoredColumns = [...new Set(found.unknown.filter((text) => retired.has(normaliseHeader(text))))];
-  const base = { id: layout.id, name, found, ignoredColumns, rows: [] as ImportRow[] };
+  const base = { id: layout.id, name, found, ignoredColumns, hidden, rows: [] as ImportRow[] };
   if (!header) return { ...base, error: 'Manca la riga delle intestazioni.' };
   if (found.duplicates.length > 0) return { ...base, error: `Intestazioni ripetute: ${found.duplicates.join(', ')}.` };
   if (found.missingRequired.length > 0) return { ...base, error: `Mancano le colonne obbligatorie: ${found.missingRequired.map((column) => column.header).join(', ')}.` };
@@ -205,7 +207,7 @@ export function interpretWorkbook(workbook: RawWorkbook): ReadSheets {
       ignored.push(raw.name);
       continue;
     }
-    sheets[layout.id] = interpretSheet(layout, raw.name, raw.rows, workbook.date1904);
+    sheets[layout.id] = interpretSheet(layout, raw.name, raw.rows, workbook.date1904, raw.hidden);
   }
   return { sheets, ignored };
 }

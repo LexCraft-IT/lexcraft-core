@@ -248,7 +248,7 @@ describe('what a cell may say', () => {
   });
 
   it('leaves what the app has when a cell is empty and the field cannot be cleared, clears what can be, and touches no field of a column the sheet lacks', () => {
-    const sheet = read(xmlRow(2, [text('A', 'E-0001'), text('B', 'P-001-A'), text('C', ''), text('D', ''), text('J', ''), text('H', '')]));
+    const sheet = read(xmlRow(2, [text('A', 'E-0001'), text('B', 'P-001-A'), text('C', ''), text('D', ''), text('H', ''), text('J', '')]));
     const values = sheet.rows[0].values;
     // Type, title, status and the boolean cannot be cleared: absent. A date, a time, a notice, an amount can: null.
     for (const key of ['type', 'title', 'status', 'peremptory']) expect(values).not.toHaveProperty(key);
@@ -480,5 +480,110 @@ describe('the encoding of a part', () => {
     expect(unescapeExcel('_x0041__x0042_')).toBe('AB');
     expect(unescapeExcel('a_b_x_ _xZZZZ_ _x41_')).toBe('a_b_x_ _xZZZZ_ _x41_');
     expect(unescapeExcel('_xD83D__xDE00_')).toBe('😀');
+  });
+});
+
+// --- The work is bounded, not only the bytes (attack review of the import) ------------------------------------------------------
+
+const MS = 1000;
+const timed = <T>(run: () => T): { out: T; ms: number } => {
+  const t0 = performance.now();
+  const out = run();
+  return { out, ms: performance.now() - t0 };
+};
+/** A workbook whose one sheet holds `data` as its `<sheetData>`. */
+const withData = (data: string, name = 'Pratiche') => craft({ sheets: [[name, data]] });
+
+describe('rows and cells out of order', () => {
+  it('refuses two rows on one line: a preview and an apply could not agree on which one counts', () => {
+    expect(refused(withData(xmlRow(2, [['A', 't="inlineStr"', '<is><t>P-001</t></is>']]) + xmlRow(2, [['A', 't="inlineStr"', '<is><t>P-002</t></is>']])))).toBe(REFUSALS.disorder);
+  });
+
+  it('refuses a row that goes back, a cell that goes back or repeats, and a cell that sits in another row than its own', () => {
+    const cell = (column: string, line: number) => `<c r="${column}${line}" t="inlineStr"><is><t>x</t></is></c>`;
+    expect(refused(withData(`<row r="5">${cell('A', 5)}</row><row r="3">${cell('A', 3)}</row>`))).toBe(REFUSALS.disorder);
+    expect(refused(withData(`<row r="2">${cell('B', 2)}${cell('A', 2)}</row>`))).toBe(REFUSALS.disorder);
+    expect(refused(withData(`<row r="2">${cell('A', 2)}${cell('A', 2)}</row>`))).toBe(REFUSALS.disorder);
+    expect(refused(withData(`<row r="2">${cell('A', 9)}</row>`))).toBe(REFUSALS.disorder);
+    expect(refused(withData('<row r="0"><c r="A0"/></row>'))).toBe(REFUSALS.disorder);
+    expect(refused(withData('<row r="x"><c r="A1"/></row>'))).toBe(REFUSALS.disorder);
+  });
+
+  it('reads rows and cells in order, with gaps, and with no r at all', () => {
+    const cell = (column: string, line: number) => `<c r="${column}${line}" t="inlineStr"><is><t>${column}${line}</t></is></c>`;
+    const sheet = readWorkbookBytes(withData(`<row r="1">${cell('A', 1)}${cell('C', 1)}</row><row r="7">${cell('B', 7)}</row><row><c t="inlineStr"><is><t>no r</t></is></c></row>`)).sheets[0];
+    expect(sheet.rows.map((row) => [row.line, [...row.cells.keys()]])).toEqual([[1, [0, 2]], [7, [1]], [8, [0]]]);
+  });
+});
+
+describe('a workbook made to cost the server time', () => {
+  it('refuses elements nested deeper than a workbook is, at once: the parser costs the square of the depth', () => {
+    const deep = `<row r="1"><c r="A1">${'<x>'.repeat(200_000)}</c></row>`;
+    const { out, ms } = timed(() => refused(withData(deep)));
+    expect(out).toBe(REFUSALS.xml);
+    expect(ms).toBeLessThan(MS);
+    // A depth the parser handles well is still read: the limit is above the deepest real part.
+    const ok = `<row r="1"><c r="A1" t="inlineStr"><is><r><t>fine</t></r></is></c></row>`;
+    expect(readWorkbookBytes(withData(ok)).sheets[0].rows).toHaveLength(1);
+  });
+
+  it('refuses a workbook with more than 32 sheets, or with sheets that share one part, without reading the part again', () => {
+    const many = (count: number, same: boolean) => {
+      const rels = Array.from({ length: count }, (_, at) => `<Relationship Id="rId${at + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${same ? 1 : at + 1}.xml"/>`).join('');
+      const bytes = craft({
+        sheets: [['Pratiche', xmlRow(1, [['A', 't="inlineStr"', '<is><t>Codice</t></is>']])]],
+        extraParts: {
+          'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${Array.from({ length: count }, (_, at) => `<sheet name="S${at}" sheetId="${at + 1}" r:id="rId${at + 1}"/>`).join('')}</sheets></workbook>`,
+          'xl/_rels/workbook.xml.rels': `<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${rels}</Relationships>`,
+        },
+      });
+      return bytes;
+    };
+    const a = timed(() => refused(many(5_000, true)));
+    expect(a.out).toBe(REFUSALS.tooManySheets);
+    expect(a.ms).toBeLessThan(MS);
+    expect(refused(many(3, true))).toBe(REFUSALS.tooManySheets);
+    expect(refused(many(33, false))).toBe(REFUSALS.tooManySheets);
+  });
+
+  it('does not take a long or hostile number format for a date, and looks at each format once', () => {
+    for (const code of ['[' .repeat(100_000), '"'.repeat(100_000), `${'['.repeat(250)}d`, `${'[a'.repeat(120)}]`, '['.repeat(255)]) {
+      const { ms } = timed(() => isDateFormatCode(code));
+      expect(ms).toBeLessThan(50);
+    }
+    expect(isDateFormatCode(`d${'x'.repeat(300)}`)).toBe(false);
+    expect([['dd/mm/yyyy', true], ['hh:mm;@', true], ['[h]:mm', true], ['[mm]:ss', true], ['0.00', false], ['General', false], ['"d"0', false], ['\\d0', false], ['[Red]0.00', false], ['[$-409]mmm', true], ['0"d', true], ['0[', false], ['_dd0', true]].map(([code]) => isDateFormatCode(code as string))).toEqual([true, true, true, true, false, false, false, false, false, true, true, false, true]);
+    // Twenty thousand cell formats on one custom format: the format is worked out once.
+    const xfs = '<xf numFmtId="164"/>'.repeat(20_000);
+    const styles = `<numFmts count="1"><numFmt numFmtId="164" formatCode="${'['.repeat(250)}0"/></numFmts><cellXfs count="20000">${xfs}</cellXfs>`;
+    const { ms } = timed(() => readWorkbookBytes(craft({ sheets: [['Pratiche', textRow(1, ['Codice'])]], styles })));
+    expect(ms).toBeLessThan(MS);
+  });
+
+  it('counts an empty row: millions of them are refused fast, and few of them cost nothing', () => {
+    const many = withData('<row/>'.repeat(3_000_000));
+    const { out, ms } = timed(() => refused(many));
+    expect(out).toBe(REFUSALS.tooManyCells);
+    expect(ms).toBeLessThan(5 * MS);
+    const some = readWorkbookBytes(withData(`${'<row/>'.repeat(40_000)}<row><c t="inlineStr"><is><t>x</t></is></c></row>${'<row r="50000"/>'.slice(0, 0)}`)).sheets[0];
+    // The empty rows are not rows: only the one with a cell is kept, and its line counts the empty ones before it.
+    expect(some.rows.map((row) => row.line)).toEqual([40_001]);
+  });
+
+  it('refuses an archive that names an entry twice', () => {
+    const bytes = craft({ sheets: [['Pratiche', textRow(1, ['Codice'])], ['Eventi', textRow(1, ['Codice'])]] });
+    const text = Buffer.from(bytes).toString('latin1').split('sheet2.xml').join('sheet1.xml');
+    expect(refused(new Uint8Array(Buffer.from(text, 'latin1')))).toBe(REFUSALS.duplicateEntry);
+  });
+
+  it('says that a sheet is hidden, read all the same', () => {
+    const hidden = (state: string) =>
+      craft({
+        sheets: [['Pratiche', textRow(1, ['Codice']) + textRow(2, ['P-001'])]],
+        extraParts: { 'xl/workbook.xml': `<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Pratiche" sheetId="1" ${state} r:id="rId1"/></sheets></workbook>` },
+      });
+    for (const state of ['state="hidden"', 'state="veryHidden"']) expect(readWorkbookBytes(hidden(state)).sheets[0]).toMatchObject({ hidden: true });
+    expect(readWorkbookBytes(hidden('state="visible"')).sheets[0].hidden).toBe(false);
+    expect(READ(hidden('state="hidden"')).sheets.practices).toMatchObject({ hidden: true, error: null });
   });
 });

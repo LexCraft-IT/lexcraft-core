@@ -324,10 +324,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `GET /api/work/excel` (`{ linked: false, export: true, import: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
   strict body: a path or any other key is a 400; answers `{ written: true, name }`, the base name only).
   The import (spec §5.2, §5.10; `POST /api/work/excel/import/preview`, then `.../:previewId/apply`, both with an empty strict
-  body): `read.ts` reads the bytes of an `.xlsx` under limits enforced while inflating (20 MB, 2,000 entries, 200 MB
+  body): `read.ts` reads the bytes of an `.xlsx` under limits enforced while inflating (20 MB, 2,000 entries, no entry named twice, 200 MB
   inflated, counted from what comes out of fflate's streaming `Unzip` fed 16 KB at a time, never from a header), refuses a
   macro or binary workbook and any part that holds `<!DOCTYPE` or `<!ENTITY` (checked as text before `saxes`, ISC, parses it;
-  its `doctype` event is an error too), reads values only (a formula's cached value is kept apart, never taken for an input);
+  its `doctype` event is an error too), bounds the work as well as the bytes (elements nested at most 64 deep, at most 32 sheets and
+  none sharing a part, 50,000 rows counted even when empty and 500,000 cells, a number format code read in one linear pass up
+  to 255 characters, rows and cells in order and once each or the file is refused), reads values only (a formula's cached value is kept apart, never taken for an input);
   `rows.ts` finds the sheets and columns by name and header text and types each cell (dates only under a date number format,
   Italian list texts back to their values, a cell that cannot be read is a problem of its row); `plan.ts` classifies each
   row against the register (create, update with field-level before and after, unchanged, conflict, invalid) and runs the pane's
@@ -346,7 +348,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Controparte, Avvocato controparte, PEC avvocato controparte and Giudice are ignored with a `warnings` entry on the sheet's
   report (`RETIRED_COLUMNS` of `rows.ts`) and «Parti (calcolato)» is a computed column; no subject and no party is written.
   An event is made through `createEventIn`, the page's own door, so it has the task that IS it as any event does; the
-  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
+  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (10,000) writes is blocked, and a hidden sheet is a warning. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
   the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
   indexed lookups).
   `src/local/work.ts` reaches the picker with a loose `require`; `src/local/main.ts`'s one reader of stdin hands it the

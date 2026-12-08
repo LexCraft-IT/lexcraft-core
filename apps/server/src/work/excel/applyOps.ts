@@ -1,12 +1,14 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
 import { writingFrom } from '../author';
+import { effectiveDay } from '../alarms';
 import { assertUpdated, logChanges, type WorkTx } from '../service/common';
 import { computedEventsWhere, recomputeEvents } from '../service/computation';
 import { createDiaryEntryIn } from '../service/diary';
 import { createEventIn, createEventSchema, updateEventIn, writeEvent } from '../service/events';
 import { createPracticeIn, updatePracticeIn } from '../service/practices';
 import { createProceedingIn, updateProceedingIn } from '../service/proceedings';
+import { syncEventTask } from '../service/linkedTasks';
 import { liveEvent } from '../service/read';
 import { createRuleIn, updateRuleIn } from '../service/rules';
 import type { z } from 'zod';
@@ -55,6 +57,36 @@ export async function stateFingerprint(tx: WorkTx, registerId: string): Promise<
     (rows as { id: string; version: number; deletedAt: Date | null }[]).map((row) => `${kind as string}:${row.id}:${row.version}:${row.deletedAt === null ? 0 : 1}`),
   );
   return crypto.createHash('sha256').update(lines.sort().join('\n')).digest('hex');
+}
+
+/**
+ * The day each live event counts on, by code: what the preview compares before and after its dry run to find the dates the
+ * import moves without the file naming them (a holiday, a rule, a court or a suspension that changes).
+ */
+export async function effectiveDays(tx: WorkTx, registerId: string): Promise<Map<string, string | null>> {
+  const rows = await tx.workEvent.findMany({ where: { registerId, deletedAt: null }, select: { code: true, date: true, manualOverride: true, computedDate: true } });
+  return new Map(rows.map((row) => [row.code, effectiveDay(row)]));
+}
+
+/** The codes of the events whose own date, origin, rule or override the plan writes: their change is in their row of the report. */
+export function namedDirectly(plan: Plan): Set<string> {
+  const named = new Set<string>();
+  for (const op of plan.ops) {
+    if (op.kind !== 'event') continue;
+    if (op.mode === 'create' || ['date', 'origin', 'rule', 'manualOverride'].some((key) => key in op.input) || op.manualOverride !== undefined) named.add(op.code);
+  }
+  return named;
+}
+
+/**
+ * A state the file records for an event, written as it is (`writeEvent`, without the hearing's action). A postponed hearing's
+ * own task is not closed by that write — it goes on to the new hearing (`postponeHearing`) — and a recorded postponement has no
+ * new hearing, so the task is closed here: the impegno of an event the register holds as postponed is not open.
+ */
+async function writeRecordedState(tx: WorkTx, userId: string, registerId: string, code: string, status: string): Promise<void> {
+  const row = await liveEvent(tx, registerId, code);
+  await writeEvent(tx, userId, registerId, row, { status });
+  if (status === 'postponed') await syncEventTask(tx, row.id, { closed: true });
 }
 
 const noLive = (what: string) => new AppError(409, `${what} non c'è più: rifare l'anteprima.`);
@@ -129,14 +161,14 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, court
         // What cannot be given at creation is a write of its own, as the page would do it: a day written by hand over a computed event…
         if (op.manualOverride) await updateEventIn(tx, userId, registerId, op.code, { manualOverride: op.manualOverride, version: created.version });
         // …and a state past to do: a fact the file records, written as it is (`writeEvent`, without the hearing's action).
-        if (op.status) await writeEvent(tx, userId, registerId, await liveEvent(tx, registerId, op.code), { status: op.status });
+        if (op.status) await writeRecordedState(tx, userId, registerId, op.code, op.status);
         return 'created';
       }
       if (Object.keys(op.input).length > 0) {
         const row = await liveEvent(tx, registerId, op.code);
         await updateEventIn(tx, userId, registerId, op.code, { ...op.input, version: row.version } as never);
       }
-      if (op.status) await writeEvent(tx, userId, registerId, await liveEvent(tx, registerId, op.code), { status: op.status });
+      if (op.status) await writeRecordedState(tx, userId, registerId, op.code, op.status);
       return 'updated';
     }
     case 'diary':

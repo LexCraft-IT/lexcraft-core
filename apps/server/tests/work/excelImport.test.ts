@@ -6,7 +6,10 @@ import { zipSync } from 'fflate';
 import { clearHeldPreview, PREVIEW_TTL_MS } from '../../src/work/excel/import';
 import { sheetOf, type SheetId } from '../../src/work/excel/layout';
 import { detachShellPicker } from '../../src/work/excel/pick';
-import { REFUSALS } from '../../src/work/excel/read';
+import { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED } from '../../src/work/excel/plan';
+import { REFUSALS, readWorkbookBytes } from '../../src/work/excel/read';
+import { interpretWorkbook } from '../../src/work/excel/rows';
+import { inWork } from '../../src/work/service/common';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { addMember, addParty, addSubject, app, authHeader, computedEvent, createTestUser, fixClock, handEvent, lawyer, made, onLocalFile, prisma, request, resetClockAfterEach, type Lawyer } from './support';
 import { b64, cleanFolders, craft, fakeShell, readWorkbook, rewrite, tempFolder, textRow, wait } from './support.excel';
@@ -358,6 +361,14 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     // …and no task but the one each event has of its own (the impegno), made by the event's write as for any event.
     expect(await prisma.task.count({ where: { userId: second.user.id, isEventTask: false } })).toBe(0);
     expect(await prisma.task.count({ where: { userId: second.user.id, isEventTask: true } })).toBe(9);
+    // The impegno of an event follows its state: open while the event is open, closed in every closing state, a postponed hearing
+    // included (it has no new hearing to hand its task on to, and an open task would be due on a date that has passed).
+    const ownTask = async (code: string) => prisma.task.findFirstOrThrow({ where: { isEventTask: true, workEvent: { code, register: { userId: second.user.id } } } });
+    for (const status of states) {
+      const open = status === 'to_do' || status === 'draft';
+      expect({ status, closed: (await ownTask(made_[status])).completedAt !== null }).toEqual({ status, closed: !open });
+    }
+    expect((await ownTask(term.code)).completedAt).not.toBeNull();
     // The same file again changes nothing.
     const again = await preview(second, shell, bytes);
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
@@ -643,6 +654,8 @@ describe.skipIf(!onLocalFile)('rules, holidays, lists and the diary in an import
     expect(line('lists', 2)).toMatchObject({ outcome: 'update', changes: [{ field: 'Posizione', before: '0', after: '4' }, { field: 'Area', before: 'Giudiziale', after: 'Esecuzioni' }] });
     expect(line('lists', 5)).toMatchObject({ outcome: 'invalid', reasons: ['Area: si indica solo per i tipi di procedimento.'] });
 
+    // The term the closing day moves is not in the file: the preview says so, with its code and the day before and after.
+    expect(res.body.indirectDates).toMatchObject({ count: 1, truncated: false, text: "1 scadenza cambia data per effetto dell'importazione." });
     expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 5, updated: 2 });
     expect((await prisma.workHoliday.findFirstOrThrow({ where: { date: '2027-06-20' } })).label).toBe('Patrono, nome nuovo');
     expect(await prisma.workHoliday.count({ where: { date: '2027-12-08', court: '', deletedAt: null } })).toBe(1);
@@ -652,6 +665,7 @@ describe.skipIf(!onLocalFile)('rules, holidays, lists and the diary in an import
     expect(await prisma.workListItem.count({ where: { value: 'Con area' } })).toBe(0);
     const after = (await api.get('/events/E-0002')).body.computedDate;
     expect(after < before).toBe(true);
+    expect(res.body.indirectDates.rows).toEqual([{ code: 'E-0002', before, after }]);
     const sources = await prisma.workChange.findMany({ where: { entity: { in: ['holiday', 'list'] } } });
     expect(sources.some((row) => row.source === 'import')).toBe(true);
   });
@@ -932,5 +946,135 @@ describe.skipIf(!onLocalFile)('the life of a preview', () => {
     const none = await preview(api, shell, craft({ sheets: [['Scheda1', textRow(1, ['a'])]] }));
     expect(none.status).toBe(409);
     expect(none.body.detail).toMatch(/^Nessun foglio riconosciuto/);
+  });
+});
+
+describe.skipIf(!onLocalFile)('what the attack review found', () => {
+  it('refuses a sheet with two rows on one line, and the plan keys each verdict by its row, whatever the lines say', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const before = await snapshot();
+    const cell = (column: string, line: number, text: string) => `<c r="${column}${line}" t="inlineStr"><is><t>${text}</t></is></c>`;
+    const twoOnOneLine = craft({ sheets: [['Pratiche', `<row r="1">${cell('A', 1, 'Codice')}${cell('B', 1, 'Note')}</row><row r="2">${cell('A', 2, 'P-040')}${cell('B', 2, 'prima')}</row><row r="2">${cell('A', 2, 'P-041')}${cell('B', 2, 'seconda')}</row>`]] });
+    const res = await preview(api, fakeShell(), twoOnOneLine);
+    expect(res.status).toBe(409);
+    expect(res.body.detail).toBe(REFUSALS.disorder);
+    expect(await snapshot()).toBe(before);
+
+    // Under the reader, in case another door ever lets it through: the verdicts of two rows with one line are their own.
+    const sheets = interpretWorkbook(readWorkbookBytes(writeWorkbook({ events: [
+      { code: 'E-0010', proceeding: proceeding.code, type: 'hearing', title: 'Prima nuova', date: '2027-11-01' },
+      { code: 'E-0011', proceeding: proceeding.code, type: 'hearing', title: 'Seconda nuova', date: '2027-11-02' },
+    ] })));
+    for (const row of sheets.sheets.events!.rows) row.line = 2;
+    const plan = await inWork(api.user.id, (tx, registerId) => buildPlan(tx, registerId, sheets));
+    const rows = plan.reports.find((report) => report.id === 'events')!.rows;
+    expect(rows.map((row) => [row.code, row.outcome, row.changes.find((change) => change.field === 'Titolo')?.after])).toEqual([['E-0010', 'create', 'Prima nuova'], ['E-0011', 'create', 'Seconda nuova']]);
+    expect(plan.ops.map((op) => [op.kind, 'code' in op ? op.code : null])).toEqual([['event', 'E-0010'], ['event', 'E-0011']]);
+  });
+
+  it('says which dates the import moves without naming them: a rule that changes moves the term, the hearing named is in its own row', async () => {
+    const api = await lawyer();
+    const { hearing, term } = await rich(api);
+    const rule = (await api.get('/rules/MEM-171TER-1')).body;
+    const byRule = await preview(api, fakeShell(), writeWorkbook({ rules: [rowFrom('rules', rule, { quantity: rule.quantity + 10 })] }));
+    expect(byRule.body.indirectDates).toMatchObject({ count: 1, truncated: false, text: "1 scadenza cambia data per effetto dell'importazione." });
+    const [moved] = byRule.body.indirectDates.rows as { code: string; before: string; after: string }[];
+    expect(moved).toMatchObject({ code: term.code, before: term.computedDate });
+    expect(moved.after).not.toBe(moved.before);
+    expect(Object.keys(moved).sort()).toEqual(['after', 'before', 'code']);
+    expect((await apply(api, byRule.body.previewId)).status).toBe(200);
+    expect((await api.get(`/events/${term.code}`)).body.computedDate).toBe(moved.after);
+
+    // The hearing's own move is its row's «Data»; only what hangs on it is indirect.
+    const view = (await api.get(`/events/${hearing.code}`)).body;
+    const byHearing = await preview(api, fakeShell(), writeWorkbook({ events: [rowFrom('events', view, { date: '2027-04-20' })] }));
+    expect(rowOf(byHearing, 'events', hearing.code).changes).toContainEqual({ field: 'Data', before: '10/03/2027', after: '20/04/2027' });
+    expect((byHearing.body.indirectDates.rows as { code: string }[]).map((row) => row.code)).toEqual([term.code]);
+    // A file that moves nothing says nothing.
+    const none = await preview(api, fakeShell(), writeWorkbook({ practices: [] }));
+    expect(none.body.indirectDates).toEqual({ count: 0, text: null, truncated: false, rows: [] });
+  });
+
+  it('lists every update that moves a date or a state, however many rows there are; the others stop at the limit', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const owner = await prisma.workProceeding.findFirstOrThrow({ where: { code: proceeding.code } });
+    const rows = MAX_REPORTED + 100;
+    const codeOf = (at: number) => `E-${String(at + 1).padStart(4, '0')}`;
+    await prisma.workEvent.createMany({ data: Array.from({ length: rows }, (_, at) => ({ registerId: owner.registerId, proceedingId: owner.id, code: codeOf(at), type: 'check', title: 't', date: '2028-01-01' })) });
+    expect(practice.code).toBe('P-001');
+    const file = (change: Row) => writeWorkbook({ events: Array.from({ length: rows }, (_, at) => ({ code: codeOf(at), proceeding: proceeding.code, type: 'check', title: 't', date: '2028-01-01', ...change })) });
+    // A new day on every row: all of them are listed, though the limit is lower.
+    const moved = await preview(api, fakeShell(), file({ date: '2029-02-02' }));
+    expect(sheetOfReport(moved, 'events').counts.update).toBe(rows);
+    expect(sheetOfReport(moved, 'events').rows).toHaveLength(rows);
+    expect((sheetOfReport(moved, 'events') as unknown as { truncated: boolean }).truncated).toBe(false);
+    // A new title on every row: the limit holds, and the report says it was cut.
+    const retitled = await preview(api, fakeShell(), file({ title: 'u' }));
+    expect(sheetOfReport(retitled, 'events').counts.update).toBe(rows);
+    expect(sheetOfReport(retitled, 'events').rows).toHaveLength(MAX_REPORTED);
+    expect((sheetOfReport(retitled, 'events') as unknown as { truncated: boolean }).truncated).toBe(true);
+    // A new state is always listed too.
+    const closed = await preview(api, fakeShell(), file({ status: 'done' }));
+    expect(sheetOfReport(closed, 'events').rows).toHaveLength(rows);
+  }, 120_000);
+
+  it('refuses a position of a list value that cannot be written, as an invalid row and not a failure', async () => {
+    const api = await lawyer();
+    const res = await preview(api, fakeShell(), writeWorkbook({ lists: [{ list: 'courts', value: 'Alto', position: MAX_POSITION }, { list: 'courts', value: 'Altissimo', position: MAX_POSITION + 1 }, { list: 'courts', value: 'Enorme', position: 1e15 }] }));
+    expect(res.status).toBe(200);
+    expect(sheetOfReport(res, 'lists').counts).toMatchObject({ create: 1, invalid: 2 });
+    const reasons = (sheetOfReport(res, 'lists').rows as unknown as RowReport[]).filter((row) => row.outcome === 'invalid').map((row) => row.reasons);
+    expect(reasons).toEqual([[`Posizione: al massimo ${MAX_POSITION}.`], [`Posizione: al massimo ${MAX_POSITION}.`]]);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1, skipped: { invalid: 2 } });
+  });
+
+  it('leaves a diary entry the practice has unchanged whoever wrote it, a member who left included: the export of a register imports as nothing', async () => {
+    const api = await lawyer();
+    const { practice } = await rich(api);
+    const prova = ((await api.get('/members')).body.members as { id: string; name: string; version: number }[]).find((member) => member.name === 'Avv. Prova')!;
+    const shell = fakeShell();
+    const bytes = await exportBytes(api, shell);
+    expect((await api.patch(`/members/${prova.id}`, { version: prova.version, state: 'left' })).status).toBe(200);
+    const res = await preview(api, shell, bytes);
+    expect(sheetOfReport(res, 'diary').counts).toMatchObject({ unchanged: 1, invalid: 0, create: 0 });
+    expect(res.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
+    // The same entry in the trash is still the trash's conflict, and a new entry by the member who left is still refused.
+    const fresh = await preview(api, shell, writeWorkbook({ diary: [{ practice: practice.code, date: '2027-03-01', text: 'Nuova', author: 'Avv. Prova' }] }));
+    expect(sheetOfReport(fresh, 'diary').counts).toMatchObject({ invalid: 1, create: 0 });
+  });
+
+  it('blocks a plan of more writes than one transaction can hold, with the number, and writes nothing', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const before = await snapshot();
+    const days = Array.from({ length: MAX_OPS + 1 }, (_, at) => ({ date: new Date(Date.UTC(2100, 0, 1 + at)).toISOString().slice(0, 10), label: 'Festivo' }));
+    const res = await preview(api, fakeShell(), writeWorkbook({ holidays: days }));
+    expect(res.status).toBe(200);
+    expect(res.body.canApply).toBe(false);
+    expect(res.body.blocking).toEqual([`L'importazione scriverebbe ${MAX_OPS + 1} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`]);
+    expect((await apply(api, res.body.previewId)).status).toBe(409);
+    expect(await snapshot()).toBe(before);
+  }, 120_000);
+
+  it('refuses a file of millions of empty rows at once, says a sheet is hidden, and writes nothing', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const before = await snapshot();
+    const t0 = performance.now();
+    const empties = await preview(api, fakeShell(), craft({ sheets: [['Pratiche', '<row/>'.repeat(3_000_000)]] }));
+    expect(empties.status).toBe(409);
+    expect(empties.body.detail).toBe(REFUSALS.tooManyCells);
+    expect(performance.now() - t0).toBeLessThan(10_000);
+    const hidden = craft({
+      sheets: [['Pratiche', textRow(1, ['Codice', 'Note']) + textRow(2, ['P-050', 'dal foglio nascosto'])]],
+      extraParts: { 'xl/workbook.xml': '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Pratiche" sheetId="1" state="veryHidden" r:id="rId1"/></sheets></workbook>' },
+    });
+    const res = await preview(api, fakeShell(), hidden);
+    expect(res.status).toBe(200);
+    expect(res.body.sheets.find((sheet: { id: string }) => sheet.id === 'practices').warnings).toEqual(['Il foglio è nascosto in Excel: i suoi dati vengono importati comunque.']);
+    expect(sheetOfReport(res, 'practices').counts.create).toBe(1);
+    expect(await snapshot()).toBe(before);
   });
 });
