@@ -1,0 +1,507 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import express, { Router, type Request, type RequestHandler, type Response } from 'express';
+
+/**
+ * The private channel between the lawyer's AI application and his Work (spec
+ * docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md §3, §5, §8).
+ *
+ * The AI application launches lexcraft-mcp's local entry over stdio; that process reaches this server on a listener
+ * of its own: a Unix socket in the data folder (macOS, Linux) or a named pipe (Windows), never the window's TCP port,
+ * so no web page can reach it at all. On it:
+ * - a connection token (`Authorization: Bearer`), whose SHA-256 only is kept, one per connected application;
+ * - no browser's header (`Origin`, `Cookie`, `Referer`, any `Sec-Fetch-*`);
+ * - a fixed allow-list of Work's routes (`MCP_ROUTES`): the firm's settings, the account, the trash's emptying and
+ *   everything outside `/api/work` answer 404;
+ * - per connection, 20 deletions a day and 120 requests a minute: the app's own limits count per account, and the
+ *   window must keep its share of them;
+ * - the request runs as the local profile, with the change log's source `mcp`, and leaves one typed event
+ *   (`WorkMcpEvent`), with no value of the request or the answer.
+ *
+ * Connecting is the shell's: the page asks (`POST /api/local/mcp/connect`), the server tells the shell
+ * (`LEXCRAFT_MCP_CONNECT`), the shell asks the lawyer in a native dialog, makes the token, writes it in the
+ * application's configuration and gives the server its hash on stdin (`mcp-grant=`). The token never reaches this
+ * process, the page, a log or the file.
+ */
+
+export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'other'] as const;
+export type McpClient = (typeof MCP_CLIENTS)[number];
+const isClient = (value: unknown): value is McpClient => typeof value === 'string' && (MCP_CLIENTS as readonly string[]).includes(value);
+
+/** How long the shell has to answer a connection asked from the page. */
+export const PENDING_MS = 10 * 60 * 1000;
+/** At most one request from the page per this window, whatever the client: the dialog is not a toy for scripts. */
+export const CONNECT_WINDOW_MS = 2_000;
+export const DELETES_PER_DAY = 20;
+/** Below the app's own limits per account (300 requests, 200 writes a minute), which the window shares. */
+export const REQUESTS_PER_MINUTE = 120;
+/** `lastUsedAt` is written at most this often per connection. */
+export const TOUCH_MS = 10 * 60 * 1000;
+/** The token's shape, as the shell makes it: 32 random bytes, base64url. */
+const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+/** A request id this server made, as the shell echoes it. */
+const REQUEST_ID = /^[A-Za-z0-9_-]{22}$/;
+
+// --- The allow-list ------------------------------------------------------------------------------------------------
+
+type Method = 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+const READS = [
+  '/status', '/classes', '/registers', '/org', '/members', '/groups', '/holidays', '/lists/:list', '/task-templates',
+  '/practices', '/practices/:code', '/practices/:code/parties', '/practices/:code/accounts',
+  '/proceedings', '/proceedings/:code',
+  '/events', '/events/:code', '/events/:code/task-proposals',
+  '/impegni', '/impegni/:id', '/tasks/assignees',
+  '/alerts', '/alerts/missed',
+  '/views/week', '/views/month', '/views/acts', '/views/alarms', '/views/practice/:code', '/views/person/:id',
+  '/views/area/:area', '/views/hours', '/views/to-bill', '/views/fees',
+  '/rules', '/rules/:code', '/rules/:code/preview',
+  '/subjects', '/subjects/duplicates', '/subjects/:id',
+  '/entries', '/fee-documents', '/fee-documents/:id', '/collections',
+  '/diary',
+];
+const CREATES = [
+  '/practices', '/practices/:code/restore', '/proceedings', '/proceedings/:code/restore',
+  '/events', '/events/:code/restore', '/events/:code/done', '/events/:code/held', '/events/:code/postpone',
+  '/events/:code/recheck', '/events/:code/payment', '/events/:code/tasks',
+  '/impegni', '/impegni/:id/complete', '/tasks/:id/assignee',
+  '/subjects', '/subjects/:id/restore', '/subjects/:id/merge', '/practices/:code/parties',
+  '/entries', '/entries/:id/restore',
+  '/fee-documents', '/fee-documents/:id/take', '/fee-documents/:id/issue', '/fee-documents/:id/reopen', '/fee-documents/:id/restore',
+  '/collections', '/collections/:id/restore',
+  '/diary',
+];
+/** The rows the AI may change and send to the trash: the same set. */
+const ROWS = [
+  '/practices/:code', '/proceedings/:code', '/events/:code', '/impegni/:id', '/subjects/:id', '/parties/:id', '/entries/:id',
+  '/fee-documents/:id', '/collections/:id',
+];
+
+/**
+ * The routes of `/api/work` the channel serves (spec §4.2), method and pattern. A change here is a security change.
+ * Left out on purpose (spec §4.3): the members', groups', organisation's, holidays', lists', task templates' and
+ * rules' writes, a rule's validation, a member's claim, the alerts' snooze and «seen».
+ */
+export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
+  ...READS.map((route) => ({ method: 'GET' as const, route })),
+  ...CREATES.map((route) => ({ method: 'POST' as const, route })),
+  ...ROWS.map((route) => ({ method: 'PATCH' as const, route })),
+  { method: 'PUT', route: '/practices/:code/parties/order' },
+  ...ROWS.map((route) => ({ method: 'DELETE' as const, route })),
+];
+
+/** A path segment the channel lets through: a code, an id, a word. No `%`, no dot first, nothing else. */
+const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
+
+export interface Matched {
+  route: string;
+  /** The code or id the path names, when it names one. */
+  target: string | null;
+}
+
+/** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
+export function matchRoute(method: string, rawPath: string): Matched | null {
+  const prefix = '/api/work/';
+  if (!rawPath.startsWith(prefix)) return null;
+  const segments = rawPath.slice(prefix.length).split('/');
+  if (!segments.every((segment) => SEGMENT.test(segment))) return null;
+  for (const entry of MCP_ROUTES) {
+    if (entry.method !== method) continue;
+    const pattern = entry.route.slice(1).split('/');
+    if (pattern.length !== segments.length) continue;
+    let target: string | null = null;
+    const fits = pattern.every((part, at) => {
+      if (part.startsWith(':')) {
+        target ??= segments[at];
+        return true;
+      }
+      return part === segments[at];
+    });
+    if (fits) return { route: entry.route, target };
+  }
+  return null;
+}
+
+// --- The store, which the local file holds (src/work/mcp.ts) ---------------------------------------------------------
+
+export interface McpConnectionRow {
+  id: string;
+  client: McpClient;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+}
+
+export type McpEventKind = 'read' | 'write' | 'delete' | 'confirm';
+export type McpOutcome = 'ok' | 'refused' | 'failed' | 'rate_limited' | ConfirmStep;
+export const CONFIRM_STEPS = ['confirm_asked', 'confirm_accepted', 'confirm_declined', 'confirm_expired', 'confirm_refused'] as const;
+export type ConfirmStep = (typeof CONFIRM_STEPS)[number];
+
+export interface McpEventInput {
+  at: Date;
+  connectionId: string;
+  tool: string | null;
+  kind: McpEventKind;
+  outcome: McpOutcome;
+  error?: string | null;
+  status?: number | null;
+  method?: string | null;
+  route?: string | null;
+  target?: string | null;
+  durationMs?: number | null;
+}
+
+export interface McpStore {
+  /** A new live connection for `client`; the live one it had before, if any, is revoked in the same write. */
+  grant(client: McpClient, tokenHash: string, at: Date): Promise<McpConnectionRow>;
+  /** The live connection whose token has this hash. */
+  findLive(tokenHash: string): Promise<{ id: string; client: McpClient } | null>;
+  touch(id: string, at: Date): Promise<void>;
+  listLive(): Promise<McpConnectionRow[]>;
+  /** Revokes a live connection: its client, or null when there was none. */
+  revoke(id: string, at: Date): Promise<McpClient | null>;
+  countLive(): Promise<number>;
+  record(event: McpEventInput): Promise<void>;
+  /** The deletions a connection made since `since` that went through. */
+  deletesSince(connectionId: string, since: Date): Promise<number>;
+  /** The Windows pipe's name, made once and kept in the file. */
+  pipeName(): Promise<string>;
+}
+
+export const hashToken = (token: string): string => crypto.createHash('sha256').update(token).digest('hex');
+
+// --- The lines with the shell ----------------------------------------------------------------------------------------
+
+export type McpLine = { kind: 'grant'; request: string; client: McpClient; hash: string } | { kind: 'deny'; request: string };
+
+/**
+ * A stdin line of the shell about a connection (contract in `main.ts`): `mcp-grant=<request> client=<client>
+ * hash=<64 hex>` once the lawyer said yes, `mcp-deny=<request>` when he said no. Anything else is null.
+ */
+export function parseMcpLine(line: string): McpLine | null {
+  const text = line.trim();
+  const grant = /^mcp-grant=(\S+) client=(\S+) hash=([0-9a-f]{64})$/.exec(text);
+  if (grant && REQUEST_ID.test(grant[1]) && isClient(grant[2])) return { kind: 'grant', request: grant[1], client: grant[2], hash: grant[3] };
+  const deny = /^mcp-deny=(\S+)$/.exec(text);
+  if (deny && REQUEST_ID.test(deny[1])) return { kind: 'deny', request: deny[1] };
+  return null;
+}
+
+const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64url');
+
+export interface McpChannelOptions {
+  store: McpStore;
+  /** Writes a line to the shell (stdout, newline included). */
+  write: (line: string) => void;
+  /** Where the MCP process finds the listener: the socket's path or the pipe's name. */
+  address: () => Promise<string>;
+  /** Called after a grant or a revocation, with how many live connections there are now. */
+  onLiveCount?: (count: number) => void;
+  /**
+   * Whether the file is ready (the gate of Work's one-time steps): a grant waits for it, and none is written on a file
+   * whose step failed. Ready at once when absent.
+   */
+  ready?: () => Promise<boolean>;
+  now?: () => number;
+}
+
+/**
+ * The connections' bookkeeping: what the page asked, what the shell answered, the revocations. One pending request per
+ * client; a request id is answered once (a replayed line finds nothing).
+ */
+export class McpChannel {
+  private readonly pending = new Map<string, { client: McpClient; until: number }>();
+  private lastAskedAt = Number.NEGATIVE_INFINITY;
+  private readonly now: () => number;
+
+  constructor(private readonly options: McpChannelOptions) {
+    this.now = options.now ?? Date.now;
+  }
+
+  private sweep(): void {
+    const now = this.now();
+    for (const [id, entry] of this.pending) if (entry.until < now) this.pending.delete(id);
+  }
+
+  /** The page asked to connect `client`: the shell is told. Null when asked too soon after the last one. */
+  ask(client: McpClient): string | null {
+    this.sweep();
+    const now = this.now();
+    if (now - this.lastAskedAt < CONNECT_WINDOW_MS) return null;
+    this.lastAskedAt = now;
+    for (const [id, entry] of this.pending) if (entry.client === client) this.pending.delete(id);
+    const request = crypto.randomBytes(16).toString('base64url');
+    this.pending.set(request, { client, until: now + PENDING_MS });
+    this.options.write(`LEXCRAFT_MCP_CONNECT request=${request} client=${client}\n`);
+    return request;
+  }
+
+  pendingClients(): McpClient[] {
+    this.sweep();
+    return [...new Set([...this.pending.values()].map((entry) => entry.client))];
+  }
+
+  /**
+   * A stdin line, already parsed. A grant that is not kept (it answers nothing pending: expired, replaced by a newer
+   * request, answered already; or the file could not take it) is told to the shell as `LEXCRAFT_MCP_REFUSED`, so it
+   * takes out of the application's configuration the token it wrote. False when nothing was granted.
+   */
+  async apply(line: McpLine): Promise<boolean> {
+    this.sweep();
+    const entry = this.pending.get(line.request);
+    this.pending.delete(line.request);
+    if (line.kind === 'deny') return entry !== undefined;
+    const refused = () => {
+      this.options.write(`LEXCRAFT_MCP_REFUSED request=${line.request}\n`);
+      return false;
+    };
+    if (!entry || entry.client !== line.client) return refused();
+    let row: McpConnectionRow;
+    try {
+      if (!(await (this.options.ready?.() ?? Promise.resolve(true)))) return refused();
+      row = await this.options.store.grant(line.client, line.hash, new Date(this.now()));
+    } catch {
+      return refused();
+    }
+    const address = await this.options.address();
+    this.options.write(`LEXCRAFT_MCP_GRANTED request=${line.request} connection=${row.id} address=${b64(address)}\n`);
+    this.options.onLiveCount?.(await this.options.store.countLive());
+    return true;
+  }
+
+  list(): Promise<McpConnectionRow[]> {
+    return this.options.store.listLive();
+  }
+
+  /** The page revoked a connection: the shell is told, so it can take the entry out of the application's configuration. */
+  async revoke(id: string): Promise<boolean> {
+    const client = await this.options.store.revoke(id, new Date(this.now()));
+    if (!client) return false;
+    this.options.write(`LEXCRAFT_MCP_REVOKED connection=${id} client=${client}\n`);
+    this.options.onLiveCount?.(await this.options.store.countLive());
+    return true;
+  }
+}
+
+// --- The page's routes, behind the window's guards ------------------------------------------------------------------
+
+const WEB_HEADER = 'x-visualex-client';
+const ID = /^[0-9a-f-]{36}$/;
+
+/**
+ * - `POST /api/local/mcp/connect` `{ client }`: the lawyer asked to connect an application; the shell asks him.
+ * - `GET /api/local/mcp/connections`: the live connections (client, when made, when last used) and the clients
+ *   waiting for the shell's dialog. Never a token or its hash.
+ * - `DELETE /api/local/mcp/connections/:id`: revokes one.
+ * The writes need the web's header, as every write of the page does.
+ */
+export function mcpRoutes(channel: McpChannel | null): Router {
+  const router = Router();
+  const json = express.json({ limit: '1kb' });
+  const unavailable = (res: Response) => void res.status(409).json({ code: 'mcp_unavailable' });
+  router.get('/api/local/mcp/connections', (_req: Request, res: Response, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!channel) return void res.json({ available: false, connections: [], pending: [] });
+    channel.list().then((rows) => {
+      res.json({
+        available: true,
+        connections: rows.map((row) => ({ id: row.id, client: row.client, createdAt: row.createdAt.toISOString(), lastUsedAt: row.lastUsedAt?.toISOString() ?? null })),
+        pending: channel.pendingClients(),
+      });
+    }).catch(next);
+  });
+  router.post('/api/local/mcp/connect', json, (req: Request, res: Response) => {
+    if (req.header(WEB_HEADER) !== 'web') return void res.status(403).json({ code: 'csrf_refused' });
+    if (!channel) return unavailable(res);
+    const client = (req.body as { client?: unknown } | undefined)?.client;
+    if (!isClient(client)) return void res.status(400).json({ detail: 'Applicazione non riconosciuta.' });
+    if (channel.ask(client) === null) return void res.status(429).set('Retry-After', '2').json({ code: 'too_soon' });
+    res.status(202).json({});
+  });
+  router.delete('/api/local/mcp/connections/:id', (req: Request, res: Response, next) => {
+    if (req.header(WEB_HEADER) !== 'web') return void res.status(403).json({ code: 'csrf_refused' });
+    if (!channel) return unavailable(res);
+    const id = req.params.id;
+    if (typeof id !== 'string' || !ID.test(id)) return void res.status(404).json({});
+    channel.revoke(id).then((done) => void (done ? res.status(204).end() : res.status(404).json({}))).catch(next);
+  });
+  return router;
+}
+
+// --- The listener --------------------------------------------------------------------------------------------------
+
+/** Set on a request the channel lets through: Work's router reads it (`src/work/author.ts`). No header can set it. */
+export const MCP_REQUEST = Symbol.for('lexcraft.mcp.request');
+export type McpMark = { connectionId: string };
+
+const TOOL = /^[a-z][a-z0-9_]{0,63}$/;
+/** What an event keeps as its target: a code the app made (P-001, P-001-A, E-007) or a row's uuid, nothing else. */
+const TARGET = /^(?:[A-Z]{1,3}-[0-9]{1,6}(?:-[A-Z0-9]{1,6}){0,2}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+const ERROR_NAME = /^[a-z][a-z_]{0,39}$/;
+const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
+export const EVENTS_PATH = '/__lexcraft/mcp/events';
+
+export interface McpListenerOptions {
+  store: McpStore;
+  /** The app, as the window reaches it: behind `whenReady` (`guards.ts`), the gate of Work's one-time steps. */
+  api: RequestHandler;
+  /** A short-lived access token for the local profile, made per request: the app's own `authenticate` reads it. */
+  accessToken: () => string;
+  now?: () => number;
+}
+
+const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
+  void res.status(status).set('Cache-Control', 'no-store').json(body);
+
+const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
+
+/** The handler of the channel's listener (spec §3). */
+export function mcpListener({ store, api, accessToken, now = Date.now }: McpListenerOptions): express.Express {
+  const listener = express();
+  listener.disable('x-powered-by');
+  listener.set('trust proxy', false);
+  const touched = new Map<string, number>();
+  const minute = new Map<string, { start: number; count: number }>();
+  /** Deletions let through and not yet answered: counted with the recorded ones, so twenty sent at once are twenty. */
+  const deleting = new Map<string, number>();
+
+  // Only the MCP process talks here: a request that carries anything a browser would send is not its.
+  listener.use((req, res, next) => {
+    const browser = BROWSER_HEADERS.some((name) => req.headers[name] !== undefined) || Object.keys(req.headers).some((name) => name.startsWith('sec-fetch-'));
+    if (browser) return refuse(res, 403, { detail: 'Richiesta non ammessa.' });
+    next();
+  });
+
+  // The connection's token, against the hashes of the live connections.
+  listener.use((req, res, next) => {
+    const auth = req.headers.authorization ?? '';
+    const token = auth.startsWith('Bearer ') ? auth.slice('Bearer '.length) : '';
+    if (!TOKEN.test(token)) return refuse(res, 401, { detail: 'Collegamento non valido: ricollega l’app AI da LexCraft.' });
+    const hash = hashToken(token);
+    store.findLive(hash).then((found) => {
+      // Looked up by the hash of a 256-bit random token: nothing about the token can be learnt from the lookup.
+      if (!found) return refuse(res, 401, { detail: 'Collegamento non valido: ricollega l’app AI da LexCraft.' });
+      res.locals.connectionId = found.id;
+      const at = now();
+      if ((touched.get(found.id) ?? Number.NEGATIVE_INFINITY) + TOUCH_MS <= at) {
+        touched.set(found.id, at);
+        void store.touch(found.id, new Date(at)).catch(() => undefined);
+      }
+      next();
+    }).catch(next);
+  });
+
+  // The MCP process's account of a deletion's confirmation: only the step, the tool and the connection.
+  listener.post(EVENTS_PATH, express.json({ limit: '1kb' }), (req, res, next) => {
+    const body = req.body as { tool?: unknown; step?: unknown } | undefined;
+    const step = body?.step;
+    const tool = typeof body?.tool === 'string' && TOOL.test(body.tool) ? body.tool : null;
+    if (typeof step !== 'string' || !(CONFIRM_STEPS as readonly string[]).includes(step)) return refuse(res, 400, { detail: 'Evento non valido.' });
+    store.record({ at: new Date(now()), connectionId: res.locals.connectionId as string, tool, kind: 'confirm', outcome: step as ConfirmStep })
+      .then(() => void res.status(204).end()).catch(next);
+  });
+
+  listener.use((req, res, next) => {
+    const connectionId = res.locals.connectionId as string;
+    const tool = typeof req.headers['x-lexcraft-tool'] === 'string' && TOOL.test(req.headers['x-lexcraft-tool']) ? req.headers['x-lexcraft-tool'] : null;
+    const rawPath = (req.url ?? '').split('?')[0];
+    const matched = matchRoute(req.method, rawPath);
+    if (!matched) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
+    const kind = kindOf(req.method);
+    const started = now();
+    // The path's code or id, when it has the shape of one the app makes: a model may put a name in a path.
+    const target = matched.target !== null && TARGET.test(matched.target) ? matched.target : null;
+    const base = { connectionId, tool, kind, method: req.method, route: matched.route, target };
+    const recordAs = (outcome: McpOutcome, extra: Partial<McpEventInput> = {}): Promise<void> =>
+      store.record({ at: new Date(started), ...base, outcome, ...extra }).catch(() => undefined);
+
+    const window = minute.get(connectionId);
+    if (!window || window.start + 60_000 <= started) minute.set(connectionId, { start: started, count: 1 });
+    else if (++window.count > REQUESTS_PER_MINUTE) {
+      void recordAs('rate_limited', { status: 429 });
+      return void res.status(429).set('Retry-After', '60').json({ detail: 'Troppe richieste: riprova tra un minuto.', error: 'mcp_rate_limited' });
+    }
+
+    /** `done` runs once the request's event is written, or once its client left without an answer. */
+    const go = (done: () => void = () => undefined) => {
+      // What the answer's refusal is called, never what it says.
+      let error: string | null = null;
+      const json = res.json.bind(res);
+      res.json = (body: unknown) => {
+        const name = (body as { error?: unknown } | null)?.error;
+        if (typeof name === 'string' && ERROR_NAME.test(name)) error = name;
+        return json(body);
+      };
+      res.once('finish', () => {
+        const status = res.statusCode;
+        void recordAs(status < 400 ? 'ok' : status < 500 ? 'refused' : 'failed', { status, error, durationMs: now() - started }).finally(done);
+      });
+      res.once('close', () => {
+        if (res.writableFinished) return;
+        // The client left before the answer: whether the app went on is not known here, so a deletion counts.
+        void recordAs('failed', { error: 'aborted', durationMs: now() - started }).finally(done);
+      });
+      // The app's own sign-in, for the local profile; nothing of the MCP's token goes further.
+      req.headers.authorization = `Bearer ${accessToken()}`;
+      (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = { connectionId };
+      api(req, res, next);
+    };
+    if (kind !== 'delete') return go();
+    const pending = () => deleting.get(connectionId) ?? 0;
+    deleting.set(connectionId, pending() + 1);
+    const settled = () => deleting.set(connectionId, pending() - 1);
+    store.deletesSince(connectionId, new Date(started - 24 * 60 * 60 * 1000)).then((count) => {
+      // Ours is among the pending ones: the others are what may still go through.
+      if (count + pending() - 1 < DELETES_PER_DAY) return go(settled);
+      settled();
+      void recordAs('rate_limited', { status: 429 });
+      res.status(429).json({ detail: 'Limite giornaliero di eliminazioni raggiunto: elimina dall’app.', error: 'mcp_rate_limited' });
+    }).catch((error: unknown) => {
+      settled();
+      next(error);
+    });
+  });
+
+  // Whatever went wrong: a fixed answer, nothing of the error.
+  listener.use((_error: unknown, _req: Request, res: Response, _next: express.NextFunction) => {
+    if (!res.headersSent) refuse(res, 500, { detail: 'Errore interno.' });
+  });
+  return listener;
+}
+
+// --- Where it listens ----------------------------------------------------------------------------------------------
+
+/** The socket's path for a data folder (macOS and Linux); null when the system's limit on its length is passed. */
+export function socketPath(dataDir: string): string | null {
+  const file = path.join(dataDir, 'mcp.sock');
+  return Buffer.byteLength(file) < 104 ? file : null;
+}
+
+/**
+ * Opens the listener on the socket or the pipe. A stale socket of an earlier launch is removed (the instance lock
+ * makes this process the folder's only one); a file of another kind in its place is never touched.
+ */
+export async function listenMcp(server: http.Server, address: string): Promise<void> {
+  if (process.platform !== 'win32') {
+    const stat = fs.lstatSync(address, { throwIfNoEntry: false });
+    if (stat && !stat.isSocket()) throw new Error('the MCP socket path holds something else');
+    if (stat) fs.unlinkSync(address);
+  }
+  // The socket is made with this mask, so it is never readable by others, not even for an instant.
+  // The bind is synchronous, so the process's mask is given back at once.
+  const listening = new Promise<void>((resolve, reject) => {
+    server.once('error', reject);
+    server.once('listening', () => {
+      server.off('error', reject);
+      resolve();
+    });
+  });
+  const mask = process.umask(0o177);
+  try {
+    server.listen(address);
+  } finally {
+    process.umask(mask);
+  }
+  await listening;
+  if (process.platform !== 'win32') fs.chmodSync(address, 0o600);
+}

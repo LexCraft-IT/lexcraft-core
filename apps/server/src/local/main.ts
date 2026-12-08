@@ -42,6 +42,21 @@
  *   seconds for before it kills the process, and never before the exchange, which it gives 10 and which uses the
  *   database. On stderr, one line per step (`work upgrade <step>: <counts>`), or `work upgrade failed: <kind of
  *   error>`: counts and kinds, never a name;
+ * - the AI applications' channel (spec docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md, src/local/mcp.ts):
+ *   - stdout, when the lawyer asks in the page to connect an application:
+ *     `LEXCRAFT_MCP_CONNECT request=<id> client=<claude-desktop|claude-code|other>`; the shell asks him in its own dialog;
+ *   - stdin, his answer: `mcp-grant=<id> client=<client> hash=<64 hex>` (the SHA-256 of the token the shell made and
+ *     wrote in the application's configuration; the token itself never comes here) or `mcp-deny=<id>`. A line that
+ *     answers no request of this launch, or answers one twice, is ignored;
+ *   - stdout, once granted: `LEXCRAFT_MCP_GRANTED request=<id> connection=<uuid> address=<base64url>`, the address being
+ *     the socket's path (macOS, Linux) or the pipe's name (Windows) the MCP process connects to;
+ *   - stdout, when a grant is not kept (it answers no request pending: expired after 10 minutes, replaced by a newer one
+ *     for the same application, answered already; or the file is not ready): `LEXCRAFT_MCP_REFUSED request=<id>`, for
+ *     the shell to take out of the application's configuration the token it wrote;
+ *   - stdout, when the lawyer revokes one in the page: `LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`, for the
+ *     shell to take the entry out of the application's configuration;
+ *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
+ *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits.
  */
 import crypto from 'node:crypto';
@@ -87,7 +102,7 @@ export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: s
  * ones after it are the account's access lines (`access`). A reader of its own per phase could swallow a line that
  * arrives with the first one.
  */
-function readStdin(access: AccessHolder): Promise<string> {
+function readStdin(access: AccessHolder, mcpLine: (line: string) => boolean): Promise<string> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: process.stdin });
     const timer = setTimeout(() => fail('no launch line on stdin within 10 s'), 10_000);
@@ -104,6 +119,10 @@ function readStdin(access: AccessHolder): Promise<string> {
       }
       if (line.trim() === '') return;
       // Nothing of the line in the message: it may hold a token.
+      if (line.trimStart().startsWith('mcp-')) {
+        if (!mcpLine(line)) process.stderr.write('[lexcraft] ignoring an mcp line that is not one\n');
+        return;
+      }
       if (!access.apply(line)) process.stderr.write('[lexcraft] ignoring a stdin line that is not an access line\n');
     });
   });
@@ -152,7 +171,9 @@ async function main(): Promise<void> {
   const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
   if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
-  const launch = parseLaunchLine(await readStdin(access));
+  // The AI applications' lines go to the channel once it exists; one before it answers nothing this launch asked.
+  let mcpLine: (line: string) => boolean = () => false;
+  const launch = parseLaunchLine(await readStdin(access, (line) => mcpLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
@@ -210,21 +231,74 @@ async function main(): Promise<void> {
   const { localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass }));
+  let stopping = false;
+  // The AI applications' channel (the contract above): its socket or pipe opens once the steps are done.
+  const { localMcpStore } = await import('./work');
+  const { McpChannel, listenMcp, mcpListener, parseMcpLine, socketPath } = await import('./mcp');
+  const { whenReady } = await import('./guards');
+  const { generateAccessToken } = await import('../utils/jwt');
+  const { LOCAL_PROFILE } = await import('./profile');
+  const { default: app } = await import('../app');
+  const mcpStore = localMcpStore();
+  const socket = process.platform === 'win32' ? null : socketPath(dataDir);
+  if (process.platform !== 'win32' && !socket) process.stderr.write('[lexcraft] the data folder\'s path is too long for a socket: no AI application can connect\n');
+  const mcpServer = http.createServer(mcpListener({
+    store: mcpStore,
+    api: whenReady(gate.pass, app),
+    accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email),
+  }));
+  let mcpOpen = false;
+  let mcpWanted = false;
+  let mcpBusy: Promise<void> = Promise.resolve();
+  const mcpAddress = async (): Promise<string> => (process.platform === 'win32' ? mcpStore.pipeName() : (socket as string));
+  // Open while a connection is live, closed when the last is revoked; one change at a time.
+  // Not before the file is ready: the steps hold the one connection, and a file whose step failed serves no AI.
+  let workReady = false;
+  const syncMcp = (live: number) => {
+    if (!workReady) return;
+    mcpWanted = live > 0;
+    mcpBusy = mcpBusy.then(async () => {
+      if (mcpWanted && !mcpOpen && !stopping) {
+        await listenMcp(mcpServer, await mcpAddress());
+        mcpOpen = true;
+      } else if (!mcpWanted && mcpOpen) {
+        const closed = new Promise<void>((resolve) => mcpServer.close(() => resolve()));
+        // At once: a connection kept alive would otherwise hold the close, and the next grant would wait behind it.
+        mcpServer.closeAllConnections();
+        await closed;
+        mcpOpen = false;
+      }
+    }).catch((error: unknown) => {
+      process.stderr.write(`[lexcraft] the AI applications' channel: ${error instanceof Error && 'code' in error ? String((error as NodeJS.ErrnoException).code) : 'error'}\n`);
+    });
+  };
+  const channel = socket || process.platform === 'win32'
+    ? new McpChannel({ store: mcpStore, write: (line) => process.stdout.write(line), address: mcpAddress, onLiveCount: syncMcp, ready: () => gate.pass().then(() => gate.passed) })
+    : null;
+  mcpLine = (line) => {
+    const parsed = channel ? parseMcpLine(line) : null;
+    if (!parsed || !channel) return false;
+    void channel.apply(parsed);
+    return true;
+  };
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass, mcp: channel }));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window,
   // and after the steps (at once, when there is none to run). Not at all when a step failed: Work answers 503 until
   // the next launch, and the job would read a file this build expects otherwise.
-  let stopping = false;
   let noticeJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {
     if (ready && !stopping) noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+    workReady = ready;
+    if (ready && !stopping && channel) void mcpStore.countLive().then(syncMcp, () => undefined);
   });
 
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
     noticeJob?.stop();
+    if (mcpOpen) mcpServer.close();
+    mcpServer.closeAllConnections();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

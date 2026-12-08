@@ -31,6 +31,7 @@ import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, 
 import { createProceeding, createProceedingSchema, getProceeding, listProceedings, proceedingQuerySchema, restoreProceeding, trashProceeding, updateProceeding, updateProceedingSchema } from './service/proceedings';
 import { createRule, createRuleSchema, versionQuerySchema, getRule, listRules, previewRule, previewSchema, restoreRule, trashRule, updateRule, updateRuleSchema, validateRule, validateRuleSchema } from './service/rules';
 import { serializeRegister } from './service/serialize';
+import { sourceOfRequest } from './author';
 
 /**
  * Work in three levels under `/api/work` (spec §7.2), mounted by `src/local/work.ts` only in the desktop app's local
@@ -49,6 +50,8 @@ import { serializeRegister } from './service/serialize';
  *   (with the branches).
  */
 const router = Router();
+// First: a request the AI applications' channel let through writes with source `mcp` (spec 2026-12-08 §3).
+router.use(sourceOfRequest);
 router.use(authenticate);
 // A one-time step that failed at this launch left the file as it was, for a build that expects it done: nothing of
 // Work answers until the next launch has tried again (`upgrade/startup.ts`).

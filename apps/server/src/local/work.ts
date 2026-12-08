@@ -22,3 +22,8 @@ export function localNoticeJob(): (options: { userId: string; write: (line: stri
     .startNoticeJob;
 }
 
+
+/** The AI applications' connections and events on the local file (`src/work/mcp.ts`), reached the same way. */
+export function localMcpStore(): import('./mcp').McpStore {
+  return (require('../work/mcp') as { mcpStore: () => import('./mcp').McpStore }).mcpStore();
+}
