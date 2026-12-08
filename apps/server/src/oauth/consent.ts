@@ -137,7 +137,15 @@ export async function decideAuthorizationRequest(
   // will list it. Cleaned as a registration's name; an empty one keeps the name it has. Any other client keeps its own.
   const newName = isDesktopClient(request.client.metadata as { software_id?: string }) ? cleanClientName(deviceName) : undefined;
   await prisma.$transaction(async (tx) => {
-    if (newName) await tx.oAuthClient.update({ where: { id: request.clientId }, data: { clientName: newName } });
+    if (newName) {
+      // A registration is per device, not per person: while another account holds a live connection on it, the name
+      // stays, so nobody renames what someone else lists (the review of #848).
+      const others = await tx.oAuthGrant.count({ where: { clientId: request.clientId, revokedAt: null, userId: { not: userId } } });
+      if (others === 0) {
+        const metadata = { ...(request.client.metadata as Record<string, unknown>), client_name: newName };
+        await tx.oAuthClient.update({ where: { id: request.clientId }, data: { clientName: newName, metadata } });
+      }
+    }
     const live = await tx.oAuthGrant.findFirst({
       where: { userId, clientId: request.clientId, resource: request.resource, revokedAt: null },
     });

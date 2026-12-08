@@ -97,6 +97,13 @@ describe("the device's name (G-679, D5)", () => {
     const named = await connectDesktop(alice, { deviceName: '  Studio\u0007  —  portatile  ' });
     const listed = await request(app).get('/api/oauth/grants').set(authHeader(alice));
     expect(listed.body.map((grant: { clientName: string }) => grant.clientName)).toEqual(['Studio — portatile']);
+    const client = await prisma.oAuthClient.findUniqueOrThrow({ where: { id: named.clientId } });
+    expect(client.clientName).toBe('Studio — portatile');
+    expect((client.metadata as { client_name?: string }).client_name).toBe('Studio — portatile');
+
+    // Another account signing in on the same registration while Alice's connection lives renames nothing.
+    const eve = await createTestUser('device-name-eve');
+    await connectDesktop(eve, { deviceName: 'Rinominato da Eve' }, SOURCES_SCOPE, named.clientId);
     expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: named.clientId } })).clientName).toBe('Studio — portatile');
 
     const bob = await createTestUser('device-name-bob');
