@@ -58,8 +58,14 @@ export async function writeVersionFile(store: WorkStore, id: string, plain: Buff
   const target = fileOf(store.dir, id);
   const fileKey = randomBytes(32);
   await mkdir(store.dir, { recursive: true, mode: 0o700 });
-  await writeFile(`${target}.tmp`, seal(fileKey, plain, id), { mode: 0o600 });
-  await rename(`${target}.tmp`, target);
+  try {
+    await writeFile(`${target}.tmp`, seal(fileKey, plain, id), { mode: 0o600 });
+    await rename(`${target}.tmp`, target);
+  } catch (error) {
+    // A write cut short (a full disk) leaves nothing behind, not even its ciphertext.
+    await unlink(`${target}.tmp`).catch(() => undefined);
+    throw error;
+  }
   return seal(store.key, fileKey, id);
 }
 
