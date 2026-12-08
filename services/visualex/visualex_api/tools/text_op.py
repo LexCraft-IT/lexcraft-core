@@ -261,7 +261,7 @@ def nospazi(text):
     """
     logging.debug("Removing extra spaces from text")
     textout = ' '.join(text.split())
-    logging.debug(f"Text after removing spaces: {textout}")
+    logging.debug("Text after removing spaces: %d characters", len(textout))
     return textout
 
 def parse_date(input_date):

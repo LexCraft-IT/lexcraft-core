@@ -823,6 +823,34 @@ Errors use the hierarchy in `services/visualex/visualex_api/tools/exceptions.py`
 (`ValidationError`, `ResourceNotFoundError`, `RateLimitExceededError`), surfaced
 by `NormaController.handle_error()`. Logging is structlog.
 
+### What the log holds
+
+The route, the outcome and counts. Never what a request asked for (G-621, G-678): the norm someone
+reads, the decision they open and the words they search say what a lawyer is working on.
+
+- **Never, at any level:** a request's body as it came, or a text (an article's, a decision's, a
+  document's). A body can hold what the client should not have sent: until December 2026 the web
+  sent the label of the place a search landed in, which is a dossier's, a practice's or a dropped
+  file's name, and `app.py` wrote the whole body at INFO.
+- **At INFO and above, which is what the deployed app writes:** no act, number, article, date, URN
+  or address of a norm, no key of a decision, no searched word, no file name built from them. A
+  line that helps in development says the same at debug beside it (`log.info("Fetching Normattiva
+  document")`, then `log.debug(..., norma=...)`).
+- **A failure is `**failure(exc)`** (`tools/failure_log.py`): the exception's class and the frames
+  it crossed, as «file:line function». Never its message, `log.exception` or `exc_info`: an
+  aiohttp error carries the address it could not reach, a source's error the query it was sent, a
+  refusal the norm it refuses («Articolo … non presente in …»), and a traceback ends with the
+  message. A message made of this service's own fixed words (`PdfRefused`) may go as `reason`.
+- **The deployed app logs at INFO** only because the root logger's first configuration, by a
+  module `app.py` imports, asks for INFO; `app.py`'s own `basicConfig(DEBUG)` comes later and
+  changes nothing.
+
+Tests: `test_request_logs.py` runs the reading routes, `/parse_query`, `/search_decisions`,
+`/export_pdf` and `/extract_citations` with the network faked under the shared client and reads
+what was written; `test_fetch_norm_links_logs.py` and `test_parse_query_batch.py` do the same for
+their routes; `test_log_lines_guard.py` reads every log call in the source (the names a field may
+have, no traceback, counts only in an interpolated message) and checks the deployed level.
+
 ## Shared utilities — check before writing a new one
 
 Duplicating any of these is a defect, not a shortcut.

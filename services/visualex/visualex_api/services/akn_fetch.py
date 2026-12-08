@@ -31,6 +31,7 @@ import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import AKN_CACHE_MAX_ACTS, AKN_ENABLED
+from ..tools.failure_log import failure
 from .akn_parser import parse_akn
 from .http_client import http_client
 
@@ -164,19 +165,21 @@ def _to_index(act, codice: str, data_gu: str) -> AktIndex:
 async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     act_url = norma.url
     if not act_url:
-        log.warning("AKN skipped: no act URL", norma=str(norma))
+        log.warning("AKN skipped: no act URL")
+        log.debug("AKN skipped: no act URL", norma=str(norma))
         return None
 
     try:
         landing = await http_client.request("GET", act_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001 - AKN is a fallback; never fail the request
-        log.warning("AKN landing page failed", norma=str(norma), error=str(exc))
+        log.warning("AKN landing page failed", **failure(exc))
+        log.debug("AKN landing page failed", norma=str(norma))
         return None
 
     params = _extract_params(landing.text)
     if params is None:
-        log.warning("AKN export params not found on landing page",
-                    norma=str(norma), url=act_url[:100])
+        log.warning("AKN export params not found on landing page")
+        log.debug("AKN export params not found on landing page", norma=str(norma), url=act_url[:100])
         return None
 
     codice, data_gu = params
@@ -185,24 +188,26 @@ async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     try:
         export = await http_client.request("GET", export_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN export request failed", norma=str(norma), error=str(exc))
+        log.warning("AKN export request failed", **failure(exc))
+        log.debug("AKN export request failed", norma=str(norma))
         return None
 
     xml = export.text
     if not xml.lstrip().startswith("<?xml"):
-        log.warning("AKN export was not XML (cold session?)",
-                    norma=str(norma), length=len(xml))
+        log.warning("AKN export was not XML (cold session?)", length=len(xml))
+        log.debug("AKN export was not XML (cold session?)", norma=str(norma))
         return None
     if len(xml) < _MIN_XML_CHARS:
-        log.warning("AKN export too short to be a real act",
-                    norma=str(norma), length=len(xml))
+        log.warning("AKN export too short to be a real act", length=len(xml))
+        log.debug("AKN export too short to be a real act", norma=str(norma))
         return None
 
     # Parsing a 10.6 MB export takes ~250 ms of CPU. On Quart that would stall
     # every concurrent request (CLAUDE.md gotcha 2).
     act = await asyncio.to_thread(parse_akn, xml)
     if not act.article_count:
-        log.warning("AKN export parsed to zero articles", norma=str(norma))
+        log.warning("AKN export parsed to zero articles")
+        log.debug("AKN export parsed to zero articles", norma=str(norma))
         return None
 
     return _to_index(act, codice, data_gu)
@@ -262,7 +267,8 @@ async def fetch_act_index(norma, data_vigenza: str | None = None) -> AktIndex | 
             future.set_result(None)
         raise
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN index fetch failed", norma=str(norma), error=str(exc))
+        log.warning("AKN index fetch failed", **failure(exc))
+        log.debug("AKN index fetch failed", norma=str(norma))
         if not future.done():
             future.set_result(None)
         return None
@@ -292,8 +298,8 @@ async def fetch_act_article(norma, article: str, data_vigenza: str | None = None
         export = await http_client.request("GET", export_url, source="normattiva")
         act = await asyncio.to_thread(parse_akn, export.text)
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN article fallback failed",
-                    norma=str(norma), article=article, error=str(exc))
+        log.warning("AKN article fallback failed", **failure(exc))
+        log.debug("AKN article fallback failed", norma=str(norma), article=article)
         return None
 
     return act.article(article)
