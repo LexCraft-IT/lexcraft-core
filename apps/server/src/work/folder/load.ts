@@ -211,6 +211,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
           plannedDate: dayOf(task.plannedDate), plannedTime: timeOf(task.plannedTime), dueDate: dayOf(task.dueDate), dueTime: timeOf(task.dueTime),
           recurrence: task.recurrence, completedOn: task.completedAt ? romeDay(task.completedAt) : null, eventCode: task.workEvent?.code ?? null,
           responsible: nameOf(people, task.workAssigneeMemberId),
+          responsibleId: task.workAssigneeMemberId,
         })),
       diary: diary.filter((entry) => entry.practiceId === row.id).map((entry) => ({ id: entry.id, date: entry.date, author: nameOf(people, entry.authorMemberId) ?? entry.author, text: entry.text, kind: entry.kind })),
       notesFree: entries

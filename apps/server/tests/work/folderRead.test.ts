@@ -1207,9 +1207,10 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: members and parti
     const { api, root, job: running } = await setup();
     await addMember(api, 'Avv. Rossi');
     await addMember(api, 'avv. rossi ');
+    await prisma.workMember.update({ where: { id: await addMember(api, 'Avv. Gialli') }, data: { state: 'left' } });
     const members = await prisma.workMember.count();
     const file = `${P}/P-001.md`;
-    for (const [name, reason] of [[CANARY, 'non è il nome di un membro'], ['Avv. Rossi', 'più membri']] as const) {
+    for (const [name, reason] of [[CANARY, 'non è il nome di un membro'], ['Avv. Rossi', 'più membri'], ['Avv. Gialli', 'ha lasciato lo studio']] as const) {
       edit(root, file, (text) => setKey('esito', 'vinta')(setKey('responsabile', name)(text)));
       await sync(running);
       const [invalid] = (await review(api)).invalid;
@@ -1317,5 +1318,64 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: members and parti
     await sync(running);
     const listed = read(root, '_lexcraft/conflitti.md');
     expect(listed).not.toMatch(/^## Istruzioni/m);
+  });
+
+  it('gives a task to another member from its file when the one it had has left the firm', async () => {
+    const { api, root, job: running, practice } = await setup();
+    const verdi = await addMember(api, 'Avv. Verdi');
+    const bianchi = await addMember(api, 'Avv. Bianchi');
+    const task = await prisma.task.create({ data: { userId: api.user.id, dossierId: practice.dossierId, title: 'Preparare', priority: 4, origin: 'lavoro', workAssigneeMemberId: verdi } });
+    await prisma.workMember.update({ where: { id: verdi }, data: { state: 'left' } });
+    await sync(running);
+    edit(root, `${P}/Compiti/${task.id}.md`, setKey('responsabile', 'Avv. Bianchi'));
+    await sync(running);
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ workAssigneeMemberId: bianchi });
+    expect((await review(api)).invalid).toEqual([]);
+    // And one who left is never given anything new.
+    edit(root, `${P}/Compiti/${task.id}.md`, setKey('responsabile', 'Avv. Verdi'));
+    await sync(running);
+    expect((await review(api)).invalid[0].reason).toContain('ha lasciato lo studio');
+    expect(await prisma.task.findUniqueOrThrow({ where: { id: task.id } })).toMatchObject({ workAssigneeMemberId: bianchi });
+  });
+
+  it('records a conflict that also carries an ignored edit once, not on every pass', async () => {
+    const { api, root, job: running } = await setup();
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const file = `${P}/P-001.md`;
+    edit(root, file, (text) => setKey('calcolato_allarme', 'finto')(setKey('esito', 'Dal-file')(text)));
+    await api.patch('/practices/P-001', { version: 1, outcome: 'Dall-app' });
+    await sync(running);
+    const after = await prisma.workActivity.count({ where: { registerId: register.id, type: 'folder_read' } });
+    for (let pass = 0; pass < 3; pass += 1) await sync(running);
+    expect(await prisma.workActivity.count({ where: { registerId: register.id, type: 'folder_read' } })).toBe(after);
+  });
+
+  it('keeps to its budget: a bounded number of new files a pass, and no deletion proposed by a pass that ran out', async () => {
+    const { PASS_LIMITS } = await import('../../src/work/folder/readback');
+    const saved = { ...PASS_LIMITS };
+    try {
+      const { api, root, job: running, proceeding } = await setup();
+      await handEvent(api, proceeding.code, '2027-03-10');
+      await sync(running);
+      PASS_LIMITS.creations = 2;
+      for (const name of ['a', 'b', 'c']) write(root, `${P}/Note/${name}.md`, `Nota ${name}.`);
+      // One scan takes two; the job's next passes take the rest.
+      const { scanFolder } = await import('../../src/work/folder/readback');
+      const scan = await scanFolder(await readbackInput(api, root));
+      expect(scan.outcomes.filter((outcome) => outcome.path.includes('/Note/') && outcome.run !== null)).toHaveLength(2);
+      await sync(running);
+      expect(await prisma.dossierItem.count({ where: { itemType: 'note' } })).toBe(3);
+
+      // A pass that cannot read everything does not take an unread file for a deleted one.
+      PASS_LIMITS.bytes = 1;
+      fs.rmSync(abs(root, `${P}/Eventi/E-0001.md`));
+      await sync(running);
+      expect((await review(api)).deletions).toEqual([]);
+      PASS_LIMITS.bytes = saved.bytes;
+      await sync(running);
+      expect((await review(api)).deletions).toHaveLength(1);
+    } finally {
+      Object.assign(PASS_LIMITS, saved);
+    }
   });
 });

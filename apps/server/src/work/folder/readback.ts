@@ -169,7 +169,8 @@ export type Outcome = {
   trash: (() => Promise<void>) | null;
 };
 
-export type Scan = { outcomes: Outcome[]; at: string };
+/** `budgetExhausted`: the pass stopped reading for its byte budget (files after the cut were not read; no deletion proposed). */
+export type Scan = { outcomes: Outcome[]; at: string; budgetExhausted?: boolean };
 
 const blank = (path: string, entity: string, code: string | null, over: Partial<Outcome> = {}): Outcome => ({
   path, entity, code, text: null, rowId: null, movedFrom: null, practice: null, invalid: null, conflicts: [], ignored: [], deleted: null, run: null, accept: false, trash: null, ...over,
@@ -357,7 +358,7 @@ async function exists(root: string, relative: string): Promise<boolean> {
  * A regular file's text; null when it is not there, is not a regular file, or its folder leads outside the root (a link in the
  * path): what is outside the practice folder is never read, whatever the records say.
  */
-async function readText(root: string, relative: string, budget: Budget): Promise<string | null> {
+async function readText(root: string, relative: string, budget: Budget, head = false): Promise<string | null> {
   if (budget.bytes <= 0) {
     budget.exhausted = true;
     return null;
@@ -368,7 +369,7 @@ async function readText(root: string, relative: string, budget: Budget): Promise
     const [rootReal, folderReal] = await Promise.all([fs.realpath(root), fs.realpath(path.dirname(target))]);
     if (folderReal !== rootReal && !folderReal.startsWith(rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep)) return null;
     // One open handle: no link, no hard link, no FIFO, never past the bound however the file grew (safeRead.ts).
-    const text = await readRegular(target, { maxBytes: MAX_FILE_BYTES });
+    const text = await readRegular(target, head ? { maxBytes: HEAD_BYTES, head: true } : { maxBytes: MAX_FILE_BYTES });
     budget.bytes -= Buffer.byteLength(text, 'utf8');
     return text;
   } catch {
@@ -381,8 +382,9 @@ async function readText(root: string, relative: string, budget: Budget): Promise
  * the app or flood it with new rows. What is left is read on the next pass.
  */
 type Budget = { bytes: number; creations: number; exhausted: boolean };
-export const PASS_BYTES = 64 * 1024 * 1024;
-export const PASS_CREATIONS = 100;
+export const PASS_LIMITS = { bytes: 64 * 1024 * 1024, creations: 100 };
+/** Enough of a file to read its front matter (at most 256 KiB): what a file elsewhere in a practice's folder is read for. */
+const HEAD_BYTES = 260 * 1024;
 
 // --- The scan --------------------------------------------------------------------------------------------------------------
 
@@ -495,6 +497,13 @@ async function evaluate(ctx: Ctx, row: WorkFolderFile, relative: string, raw: st
 
   const three = sides(entity, base, file, ours);
   if (three === null) return invalid('Un blocco scritto dall’app («<!-- lexcraft:begin … -->») è rimasto senza la sua chiusura: va ripristinato intero.');
+  // A member written by short name or in other letters is the same member as the plan's name: not a change, nor a conflict.
+  for (const [key, def] of Object.entries(spec.fields)) {
+    const [fileName, oursName] = [three.file.front[key], three.ours.front[key]];
+    if (!def.member || typeof fileName !== 'string' || typeof oursName !== 'string' || fileName === oursName) continue;
+    const [a, b] = [memberOf(ctx.input.members, key, fileName), memberOf(ctx.input.members, key, oursName)];
+    if (a.ok && b.ok && a.value === b.value) three.file.front[key] = oursName;
+  }
   const merged = mergeDocs(three.base, three.file, three.ours, { editable: editableKeys(entity), readOnly: (key) => !editableKeys(entity).has(key), identity: spec.identity ? [spec.identity] : [] }, ctx.prefer.has(relative));
   outcome.ignored = merged.ignored;
   outcome.conflicts = conflictsOf(merged);
@@ -630,6 +639,7 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
   const data = parsed.data;
   const hasPatch = Object.keys(data).length > 0;
   const assign = responsibleMemberId !== undefined;
+  const assignedTo = ctx.input.model.practices.flatMap((p) => p.tasks).find((task) => task.id === id)?.responsibleId ?? null;
   if (!hasPatch && !complete && !reopen && !assign) return { run: null };
   // A task has no version: what is about to change is checked, inside the service's own transaction, against what the scan read.
   const read = taskOurs(ours);
@@ -640,19 +650,14 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
   const changing = [...Object.keys(data), ...(complete || reopen ? ['completed'] : [])];
   return {
     run: async () => {
-      if (assign) {
-        // Before anything is written: the task is still given to whom the file was written with, or the app's change wins.
-        const now = await workDb.task.findFirst({ where: { id, userId }, select: { workAssigneeMemberId: true } });
-        const wrote = typeof ours.front.responsabile === 'string' && ours.front.responsabile !== '' ? memberOf(ctx.input.members, 'responsabile', ours.front.responsabile) : { ok: true as const, value: null };
-        if (!now || !wrote.ok || (now.workAssigneeMemberId ?? null) !== wrote.value) throw new AppError(409, STALE_COPY, 'version_conflict');
-      }
+      // Who the task is given to first, a member through the impegno's service (the planner's own column follows the member's
+      // account), checked in its transaction against the member the plan was written with, by id (that member may have left
+      // since, or share a name): a change in the app meanwhile wins.
+      if (assign) await updateImpegno(userId, id, { responsibleMemberId: responsibleMemberId as string | null }, { assignee: assignedTo });
       // Each call is checked as the transaction reads the task; the first to change a field moves the rest off what was read, so the
       // fields the later calls check are those they alone change.
       if (reopen) await reopenTask(userId, id, undefined, expectFields(['completed']));
       if (hasPatch) await updateTask(userId, id, { ...data, recurrence: data.recurrence as RecurrenceRule | null | undefined }, expectFields(changing.filter((field) => field !== 'completed' && field in data)));
-      // Who the task is given to: a member, through the impegno's service (the planner's own column follows the member's
-      // account). Only if the task is still given to whom the file was written with: a change in the app meanwhile wins.
-      if (assign) await updateImpegno(userId, id, { responsibleMemberId: responsibleMemberId as string | null });
       if (complete) await completeTask(userId, id, undefined, undefined, false, expectFields(['completed']));
     },
   };
@@ -780,7 +785,7 @@ function newNote(ctx: Ctx, relative: string, raw: string, practice: string, file
 export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<string> = new Set()): Promise<Scan> {
   const ctx = context(input, prefer);
   const outcomes: Outcome[] = [];
-  const budget: Budget = { bytes: PASS_BYTES, creations: PASS_CREATIONS, exhausted: false };
+  const budget: Budget = { bytes: PASS_LIMITS.bytes, creations: PASS_LIMITS.creations, exhausted: false };
   const onDisk = await walk(input.root);
   // On macOS and Windows `E-0001.md` and `e-0001.md` are one file: a rename that changes only the case is no move, and no record
   // is left stale, made twice or proposed for the trash.
@@ -832,7 +837,8 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   for (const relative of onDisk.keys()) {
     const [, folder, ...rest] = relative.split('/');
     if (rest.length !== 1 || folders.has(folder) || (onDisk.get(relative) ?? 0) > MAX_FILE_BYTES) continue;
-    const raw = await readText(input.root, relative, budget);
+    // Its front matter is what tells: the head of the file is read, not the whole.
+    const raw = await readText(input.root, relative, budget, true);
     if (raw === null) continue;
     try {
       const claim = claimOf(readDoc(raw, false).front);
@@ -854,8 +860,21 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
       if (where !== 'altro') outcomes.push(blank(relative, 'file', null, { invalid: 'Il file è troppo grande per essere letto.', practice }));
       continue;
     }
-    const raw = await readText(input.root, relative, budget);
+    // Elsewhere in a practice's folder a file is the person's unless its front matter names one of the app's own: its head is
+    // read first, and the whole only for a file that claims something.
+    let raw = await readText(input.root, relative, budget, where === 'altro');
     if (raw === null) continue;
+    if (where === 'altro') {
+      let named = false;
+      try {
+        named = claimOf(readDoc(raw, false).front) !== null;
+      } catch {
+        // No front matter: the person's.
+      }
+      if (!named) continue;
+      raw = await readText(input.root, relative, budget);
+      if (raw === null) continue;
+    }
     let doc: Doc | null = null;
     let error: string | null = null;
     try {
@@ -927,7 +946,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
     if (trashable) outcome.trash = trashFor(ctx, row.entity as Entity, row.code as string, practice);
     outcomes.push(outcome);
   }
-  return { outcomes, at: input.now().toISOString() };
+  return { outcomes, at: input.now().toISOString(), budgetExhausted: budget.exhausted };
 }
 
 function claimedRow(ctx: Ctx, claim: Claim): WorkFolderFile | null {

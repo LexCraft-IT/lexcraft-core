@@ -379,13 +379,21 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   when something was done or the lists changed, so a waiting conflict is one event) and `folder_settled` (the finding's
   kind, the choice, the kind of file).
   **Bounds** (the attack review): every file is read through `readRegular` (no link, no hard link, no FIFO, 1 MiB from the
-  open handle); a pass reads at most `PASS_BYTES` (64 MiB) and creates at most `PASS_CREATIONS` (100) events and notes,
-  the rest waits for the next pass, and a pass that ran out proposes no deletion; a front matter has at most 1,000
+  open handle); a pass reads at most `PASS_LIMITS.bytes` (64 MiB: the recorded files first, then the others in the walk's
+  order; a folder larger than that has its last files unread pass after pass, which `folder_read` says as
+  `budgetExhausted`) and creates at most `PASS_LIMITS.creations` (100) events and notes, the rest on the next passes; a
+  pass that ran out proposes no deletion; a file elsewhere in a practice's folder is read by its head (its front
+  matter) and whole only when it names one of the app's own; a front matter has at most 1,000
   lines; the app's blocks are cut by `indexOf`, bodies trimmed by `trimEnd` (both were quadratic as regular
   expressions). A text a service refused is not sent again while it stays the same (`Refusals`); a diary file's new
   entries are one transaction (`createDiaryEntries`); an answer applies or removes a file only if it still holds the
   text the lawyer answered about, in a folder inside the root; a file name's control characters never leave its code
   span in `conflitti.md`.
+  **Not atomic across services**: a file whose fields go to several services (a task's member, fields and completion;
+  a practice's fields and its name) is applied one service after the other; a refusal of a later one leaves the
+  earlier ones written and the file listed as invalid (its «restore» rewrites it from the database). A task's member
+  is written first, checked in the impegno's transaction against the member the plan was written with, by id. A
+  member named by short name or in other letters is the same member, not a change nor a conflict.
 - Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
   app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's

@@ -58,6 +58,7 @@ export const ACTIVITY = {
       invalid: count,
       deletions: count,
       ignoredKeys: count,
+      budgetExhausted: z.boolean(),
       failed: count,
       retry: z.boolean(),
       ms: count,

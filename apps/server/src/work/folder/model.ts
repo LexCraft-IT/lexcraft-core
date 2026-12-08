@@ -87,8 +87,9 @@ export type TaskData = {
   completedOn: string | null;
   /** The code of the event that generated it. */
   eventCode: string | null;
-  /** The member of the firm the task is given to, by name. */
+  /** The member of the firm the task is given to, by name, and its id (what a change from the folder is checked against). */
   responsible: string | null;
+  responsibleId?: string | null;
 };
 
 /** `author`: the member who wrote it, by name, or the name written with it when it came from a workbook or an import. */

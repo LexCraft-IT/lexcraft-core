@@ -170,12 +170,14 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
         try {
           const readStarted = Date.now();
           const scan = await scanFolder(input);
+          const budgetOut = scan.budgetExhausted === true;
           const applied = await applyScan(scan.outcomes, refusals);
           const found = reviewOf(scan.outcomes, scan.at);
           // What the read-back did, as counts (src/work/activity.ts): never a path, a key's value or a name.
           // The lists by their findings' ids: a refusal or a conflict that waits pass after pass is one event, a new one another.
-          const lists = [...found.review.conflicts, ...found.review.invalid, ...found.review.deletions].map((item) => item.id).sort().join(' ');
-          const acted = Object.values(applied.applied).some((n) => n > 0) || applied.moved > 0 || found.ignored.length > 0 || (applied.failed > 0 && applied.failed !== lastFailed);
+          // The ignored edits too: one on a file that waits with a conflict comes back on every pass.
+          const lists = [...found.review.conflicts, ...found.review.invalid, ...found.review.deletions, ...found.ignored].map((item) => item.id).sort().join(' ') + (budgetOut ? ' budget' : '');
+          const acted = Object.values(applied.applied).some((n) => n > 0) || applied.moved > 0 || (applied.failed > 0 && applied.failed !== lastFailed);
           if (acted || lists !== lastLists) {
             lastLists = lists;
             await recordActivity(workDb, registerId, 'folder_read', {
@@ -189,6 +191,7 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
               invalid: found.review.invalid.length,
               deletions: found.review.deletions.length,
               ignoredKeys: found.ignored.reduce((sum, item) => sum + item.keys.length, 0),
+              budgetExhausted: budgetOut,
               failed: applied.failed,
               retry: applied.retry,
               ms: Math.max(0, Date.now() - readStarted),
