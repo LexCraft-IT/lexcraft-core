@@ -4,7 +4,7 @@ import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { prisma } from '../lib/prisma';
 import { DELETE_SCOPE, SCOPES, SOURCES_SCOPE, isDesktopClient, oauthConfig } from '../oauth/config';
-import { SCOPE_LABELS, decideAuthorizationRequest, readAuthorizationRequest } from '../oauth/consent';
+import { SCOPE_LABELS, clientIdHost, decideAuthorizationRequest, readAuthorizationRequest } from '../oauth/consent';
 import { revokeGrant } from '../oauth/tokens';
 import { delegatedQuotaStatus } from '../middleware/delegated';
 
@@ -45,6 +45,8 @@ router.get('/grants', async (req, res) => {
       // The desktop app on one device (G-659), or an application connected through MCP: the page lists them apart.
       kind: isDesktopClient(grant.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
       redirectHost: grant.client.redirectUris[0] ? new URL(grant.client.redirectUris[0]).hostname : null,
+      // For a client known by the address of its metadata document (CIMD): the host that publishes it.
+      idHost: clientIdHost(grant.clientId),
       scopes: grant.scopes,
       canDelete: grant.scopes.includes(DELETE_SCOPE),
       createdAt: grant.createdAt,

@@ -3,6 +3,8 @@ import { AppError } from '../middleware/errorHandler';
 import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
+import { isClientIdUrl } from './cimd/url';
+import { matchesRedirectUri } from './redirectUri';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
@@ -30,6 +32,15 @@ export const SCOPE_LABELS: Record<string, string> = {
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
 
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * For a client known by the address of its metadata document (CIMD): the host that publishes the document. It is
+ * the one thing about such a client that it did not simply say of itself; the page shows it beside the name.
+ * Null for a registered client.
+ */
+export const clientIdHost = (clientId: string): string | null => (isClientIdUrl(clientId) ? hostOf(clientId) : null);
+
 /**
  * The pending request, as the consent page reads it. The first signed-in user
  * who opens it claims it; for anyone else it does not exist (404, not 403: a
@@ -49,8 +60,12 @@ export async function readAuthorizationRequest(requestId: string, userId: string
     client: {
       name: request.client.clientName,
       redirectHost: hostOf(request.redirectUri),
-      // Every client today registered itself (RFC 7591): nobody vouched for its name.
+      // Every client registered itself (RFC 7591) or published its own document (CIMD): nobody vouched for its name.
       registeredAutomatically: true,
+      idHost: clientIdHost(request.clientId),
+      // This request goes back to this computer: the code goes to whatever answers there, which a document's host
+      // does not vouch for. The page says so for a CIMD client (MCP 2026-07-28, «Localhost Redirect URI Risks»).
+      loopbackRedirect: LOOPBACK_HOSTS.has(hostOf(request.redirectUri)),
       // The desktop app (G-659), by its own word: the page names it as LexCraft on a computer, with the device's name.
       kind: isDesktopClient(request.client.metadata as { software_id?: string }) ? 'desktop' : 'mcp',
     },
@@ -82,6 +97,11 @@ async function claimable(requestId: string, userId: string) {
   if (request.decidedAt) throw new AppError(409, 'Questa richiesta di collegamento è già stata decisa.');
   if (request.expiresAt.getTime() <= Date.now()) {
     throw new AppError(410, 'La richiesta di collegamento è scaduta: riavvia il collegamento dall’applicazione.');
+  }
+  // Where the request goes back to must still be the client's. A registered client's list never changes; a CIMD
+  // client's follows its document, which may have been read again since this request was stored.
+  if (!matchesRedirectUri(request.client.redirectUris, request.redirectUri)) {
+    throw new AppError(410, 'Questa richiesta di collegamento non è più valida: riavvia il collegamento dall’applicazione.');
   }
   return request;
 }

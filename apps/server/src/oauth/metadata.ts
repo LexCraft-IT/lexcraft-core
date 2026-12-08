@@ -9,8 +9,8 @@ export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exch
  * token exchange nor introspection, and adds a trailing slash to the issuer:
  * `iss` must equal this `issuer` character for character (RFC 9207).
  */
-// RFC 9207's flag is not in the SDK's type yet.
-export type ServerMetadata = OAuthMetadata & { authorization_response_iss_parameter_supported: boolean };
+// RFC 9207's flag and CIMD's are not in the SDK's type.
+export type ServerMetadata = OAuthMetadata & { authorization_response_iss_parameter_supported: boolean; client_id_metadata_document_supported: boolean };
 
 export function authorizationServerMetadata(config: OAuthConfig): ServerMetadata {
   return {
@@ -28,5 +28,8 @@ export function authorizationServerMetadata(config: OAuthConfig): ServerMetadata
     introspection_endpoint_auth_methods_supported: ['client_secret_basic'],
     scopes_supported: [...SCOPES],
     authorization_response_iss_parameter_supported: true,
+    // MCP 2026-07-28: a client that sees this uses the address of its metadata document as its client_id, and
+    // registers only where it is absent. It follows the switch.
+    client_id_metadata_document_supported: config.cimdEnabled,
   };
 }

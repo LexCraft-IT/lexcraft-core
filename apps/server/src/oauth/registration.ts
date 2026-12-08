@@ -5,17 +5,15 @@ import { CustomOAuthError, InvalidClientMetadataError } from '@modelcontextproto
 import { prisma } from '../lib/prisma';
 import { isDesktopClient, type OAuthConfig } from './config';
 import { isDesktopRedirectUri, isRegistrableRedirectUri } from './redirectUri';
-import { sweepAtMostEvery } from './sweep';
-
-const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
+import { SWEEP_INTERVAL_MS, sweepAtMostEvery } from './sweep';
 
 export const MAX_REDIRECT_URIS = 5;
 const MAX_CLIENT_NAME = 80;
 
-// Control characters and the Unicode bidirectional overrides and isolates: a
-// name built with them can show the consent page one thing and mean another.
-// eslint-disable-next-line no-control-regex
-const UNSAFE_NAME_CHARACTERS = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
+// Control characters and every format character (the bidirectional overrides and isolates, the zero-width
+// marks, the soft hyphen, the tag characters): a name built with them can show the consent page one thing and
+// mean another.
+const UNSAFE_NAME_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
 
 /** The client's name as the consent page may show it: plain, short, or none. */
 export function cleanClientName(name: string | undefined): string | undefined {
