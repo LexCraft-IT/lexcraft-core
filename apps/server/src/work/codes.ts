@@ -64,7 +64,17 @@ export async function nextEventCode(tx: WorkTx, registerId: string): Promise<str
   return nextEventCodeAfter(await givenCodes(tx, registerId, 'event'));
 }
 
-/** Whether a code of that entity was ever given in the register. */
+/**
+ * Whether a code of that entity was ever given in the register: a row (live or trashed) or a change log row names it. Two
+ * lookups on the indexes that exist for it (`@@unique([registerId, code])`, `@@index([registerId, entity, code])`), not a read
+ * of every code: an import asks it once per row it creates.
+ */
 export async function codeWasGiven(tx: WorkTx, registerId: string, entity: Entity, code: string): Promise<boolean> {
-  return (await givenCodes(tx, registerId, entity)).includes(code);
+  const where = { registerId, code };
+  const row =
+    entity === 'practice' ? await tx.workPractice.findFirst({ where, select: { id: true } })
+    : entity === 'proceeding' ? await tx.workProceeding.findFirst({ where, select: { id: true } })
+    : await tx.workEvent.findFirst({ where, select: { id: true } });
+  if (row) return true;
+  return (await tx.workChange.findFirst({ where: { registerId, entity, code }, select: { id: true } })) !== null;
 }

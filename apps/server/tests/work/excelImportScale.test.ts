@@ -1,0 +1,94 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import fs from 'node:fs';
+import path from 'node:path';
+import { clearHeldPreview } from '../../src/work/excel/import';
+import { detachShellPicker } from '../../src/work/excel/pick';
+import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
+import { lawyer, onLocalFile, prisma } from './support';
+import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
+
+/**
+ * An import of a real register's size (spec §5.10): a few thousand rows must preview and apply in seconds, not minutes. The
+ * apply runs in one transaction that every other request waits behind, so a cost that grows with the square of the rows
+ * (a read of every code ever given, once per row created) shows here as a timeout.
+ */
+
+afterEach(() => {
+  detachShellPicker();
+  clearHeldPreview();
+  cleanFolders();
+});
+
+const EVENTS = 2000;
+/** Generous for a slow CI runner: the figures on a laptop are a fraction of it. */
+const BOUND_MS = 40_000;
+
+describe.skipIf(!onLocalFile)('an import of two thousand events', () => {
+  it('previews and applies in well under the time limit, and the codes are all there', async () => {
+    const api = await lawyer();
+    const events: Row[] = [];
+    for (let at = 1; at <= EVENTS; at += 1) {
+      const code = `E-${String(at).padStart(4, '0')}`;
+      // Nine in ten by hand, one in ten computed from the hearing before it.
+      if (at % 10 === 0) events.push({ code, proceeding: 'P-001-A', type: 'deadline', title: `Termine ${at}`, origin: `E-${String(at - 1).padStart(4, '0')}`, rule: 'MEM-171TER-1' });
+      else events.push({ code, proceeding: 'P-001-A', type: 'hearing', title: `Udienza ${at}`, date: `2028-${String(1 + (at % 12)).padStart(2, '0')}-${String(1 + (at % 27)).padStart(2, '0')}` });
+    }
+    const file = path.join(tempFolder(), 'grande.xlsx');
+    fs.writeFileSync(file, writeWorkbook({ practices: [{ code: 'P-001', notes: 'Cliente grande' }], proceedings: [{ code: 'P-001-A', practice: 'P-001', type: 'Giudizio', summerSuspension: 'yes' }], events }));
+    const shell = fakeShell();
+
+    const t0 = performance.now();
+    const answered = api.post('/excel/import/preview', {}).then((res) => res);
+    await wait(() => shell.lines.length === 1, 'the pick line');
+    shell.choose(file);
+    const res = await answered;
+    const previewMs = performance.now() - t0;
+    expect(res.status).toBe(200);
+    expect(res.body.canApply).toBe(true);
+    expect(res.body.totals).toMatchObject({ create: EVENTS + 2, invalid: 0, conflict: 0 });
+
+    const t1 = performance.now();
+    const applied = await api.post(`/excel/import/${res.body.previewId}/apply`, {});
+    const applyMs = performance.now() - t1;
+    expect(applied.status).toBe(200);
+    expect(applied.body).toMatchObject({ applied: true, created: EVENTS + 2 });
+    process.stdout.write(`import of ${EVENTS} events: preview ${Math.round(previewMs)} ms, apply ${Math.round(applyMs)} ms\n`);
+    expect(previewMs).toBeLessThan(BOUND_MS);
+    expect(applyMs).toBeLessThan(BOUND_MS);
+
+    expect(await prisma.workEvent.count()).toBe(EVENTS);
+    expect((await prisma.workEvent.count({ where: { originEventId: { not: null }, computedDate: { not: null } } }))).toBe(EVENTS / 10);
+    // The codes are the file's, and the next one the app gives follows the highest.
+    expect((await api.post('/events', { proceeding: 'P-001-A', type: 'check', title: 'Dopo', date: '2029-01-01' })).body.code).toBe('E-2001');
+  }, 180_000);
+});
+
+describe.skipIf(!onLocalFile)('the lookup of a code ever given', () => {
+  it('does not read every code of the register: its cost does not grow with the rows', async () => {
+    const { codeWasGiven } = await import('../../src/work/codes');
+    const api = await lawyer();
+    await api.get('/status');
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id } });
+    const practice = await prisma.workPractice.create({ data: { registerId: register.id, dossierId: (await prisma.dossier.create({ data: { name: 'x', userId: api.user.id, kind: 'lavoro' } })).id, code: 'P-001' } });
+    const proceeding = await prisma.workProceeding.create({ data: { registerId: register.id, practiceId: practice.id, code: 'P-001-A' } });
+    const rows = 5000;
+    await prisma.workEvent.createMany({ data: Array.from({ length: rows }, (_, at) => ({ registerId: register.id, proceedingId: proceeding.id, code: `E-${String(at + 1).padStart(4, '0')}`, type: 'check', title: 't', date: '2028-01-01' })) });
+    await prisma.workChange.createMany({ data: Array.from({ length: rows * 6 }, (_, at) => ({ registerId: register.id, at: new Date(), entity: 'event', code: `E-${String((at % rows) + 1).padStart(4, '0')}`, field: `f${at % 6}`, after: 'x', source: 'app' })) });
+    const { workDb } = await import('../../src/work/db');
+    const asked = 300;
+    const t0 = performance.now();
+    await workDb.$transaction(async (tx) => {
+      for (let at = 0; at < asked; at += 1) expect(await codeWasGiven(tx, register.id, 'event', `E-${String(at + 1).padStart(4, '0')}`)).toBe(true);
+      expect(await codeWasGiven(tx, register.id, 'event', 'E-9999')).toBe(false);
+      // A code only the change log still names (its row was deleted outside the trash) was given too.
+      await tx.workEvent.deleteMany({ where: { registerId: register.id, code: 'E-0007' } });
+      expect(await codeWasGiven(tx, register.id, 'event', 'E-0007')).toBe(true);
+      expect(await codeWasGiven(tx, register.id, 'practice', 'P-001')).toBe(true);
+      expect(await codeWasGiven(tx, register.id, 'proceeding', 'P-001-A')).toBe(true);
+      expect(await codeWasGiven(tx, register.id, 'proceeding', 'P-001-B')).toBe(false);
+    });
+    const ms = performance.now() - t0;
+    process.stdout.write(`codeWasGiven x${asked} over ${rows} events and ${rows * 6} log rows: ${Math.round(ms)} ms\n`);
+    expect(ms).toBeLessThan(3000);
+  }, 120_000);
+});
