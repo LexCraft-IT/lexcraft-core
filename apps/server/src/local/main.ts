@@ -25,7 +25,7 @@
  *   shows it. The token lives in memory only, goes to the online origin as a Bearer header on the source routes and
  *   nowhere else, and is never logged or written;
  * - stdout, when a source route that a lawyer's action calls needs a token it does not have (not the web's
- *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking):
+ *   background call, `/fetch_alias_catalog`, which answers the 503 without asking; `/health` is answered locally):
  *   `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>` (none held, the held one is past its time, the online
  *   server answered 401), at most one line per 5 s. The web is then answered 503 `online_sign_in`, never 401.
  *   `src/local/sources.ts` has the whole answer table;

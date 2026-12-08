@@ -22,8 +22,21 @@ export const SOURCE_ROUTES = [
   '/fetch_norma_data', '/fetch_article_text', '/stream_article_text', '/fetch_brocardi_info', '/fetch_all_data',
   '/fetch_tree', '/fetch_rubriche', '/fetch_alias_catalog', '/fetch_decision', '/fetch_decision_pdf',
   '/search_decisions', '/search_eu_case_law', '/fetch_rassegne', '/search_rassegne', '/parse_query',
-  '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals', '/health',
+  '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals',
 ];
+
+/**
+ * The web's health check, answered here (G-678 §6 #7): forwarded, it told the online server every five minutes that this
+ * account's app was open. The answer carries no sources' map, so the web reads the service as up; a source that fails
+ * says so when it is asked.
+ */
+export const HEALTH_ROUTES = ['/health', '/health/detailed'];
+
+/** The alias catalogue (act names), the same for everyone: kept this long after a good answer, so it is asked once a day. */
+export const ALIAS_CATALOG_ROUTE = '/fetch_alias_catalog';
+export const ALIAS_CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+/** A catalogue larger than this is not kept (it is forwarded all the same). */
+const ALIAS_CATALOG_MAX_BYTES = 5 * 1024 * 1024;
 
 /**
  * The community, read-only: an article's discussions, its passages' and one discussion (G-659, glosse (b)), and the
@@ -33,8 +46,11 @@ export const SOURCE_ROUTES = [
 export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
 const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
 
-/** The request headers sent upstream besides `Authorization`: nothing else of the web's request leaves the computer. */
-const REQUEST_HEADERS = ['content-type', 'accept', 'accept-language'];
+/**
+ * The request headers sent upstream besides `Authorization`: nothing else of the web's request leaves the computer. Not
+ * `accept-language` (G-678 §6 #7): the sources answer in Italian whatever it says, and it describes the computer.
+ */
+const REQUEST_HEADERS = ['content-type', 'accept'];
 /** The response headers handed to the web: nothing else of the upstream's answer reaches it. */
 const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'content-length', 'cache-control', 'retry-after'];
 /** To the upstream's response headers; the body then streams for as long as it takes. */
@@ -64,9 +80,88 @@ interface ForwardKind {
   routes: readonly string[];
   maxSegments: number;
   quiet: boolean;
+  /** Only the named fields go up (the sources): the body rebuilt by `BODY_FIELDS`, no query string. */
+  namedFieldsOnly: boolean;
 }
-const SOURCES_KIND: ForwardKind = { routes: SOURCE_ROUTES, maxSegments: Infinity, quiet: false };
-const GLOSSE_KIND: ForwardKind = { routes: [COMMUNITY_READ_ROUTE], maxSegments: 1, quiet: true };
+const SOURCES_KIND: ForwardKind = { routes: SOURCE_ROUTES, maxSegments: Infinity, quiet: false, namedFieldsOnly: true };
+const GLOSSE_KIND: ForwardKind = { routes: [COMMUNITY_READ_ROUTE], maxSegments: 1, quiet: true, namedFieldsOnly: false };
+
+/**
+ * What each source route reads of its JSON body (services/visualex/app.py and the helpers it hands the body to, read on
+ * 8 December 2026), and nothing else goes up (G-678, G-621): a field the web adds later stays on the computer until it
+ * is named here. Nested values are rebuilt the same way. A route of SOURCE_ROUTES with no entry sends no body.
+ */
+type Shape = { [key: string]: true | Shape | [Shape] };
+const keys = (...names: string[]): Shape => Object.fromEntries(names.map((name) => [name, true]));
+const NORM = keys('act_type', 'act_number', 'date', 'article', 'annex', 'version', 'version_date', 'upcoming', 'parte', 'comma', 'celex_consolidated');
+export const BODY_FIELDS: Record<string, Shape> = {
+  '/fetch_norma_data': NORM,
+  '/fetch_article_text': NORM,
+  '/fetch_all_data': NORM,
+  '/stream_article_text': { ...NORM, end_line: true },
+  '/fetch_brocardi_info': {},
+  '/fetch_tree': keys('urn', 'link', 'details', 'return_metadata'),
+  '/fetch_rubriche': keys('urn'),
+  '/export_pdf': keys('urn'),
+  '/fetch_recitals': keys('act_type', 'act_number', 'date'),
+  '/fetch_decision': keys('corte', 'numero', 'anno', 'archivio', 'sezione', 'sede', 'regione', 'provvedimento', 'tipo'),
+  '/fetch_decision_pdf': keys('corte', 'archivio', 'numero', 'anno'),
+  '/search_decisions': {
+    ...keys('tema', 'pagina', 'archivio', 'modo', 'anno_dal', 'anno_al'),
+    norma: keys('tipo_atto', 'numero_articolo', 'numero_atto', 'data'),
+  },
+  '/search_eu_case_law': keys('celex', 'articolo'),
+  '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
+  // `urn` and `anno` are read to be refused: they go up, so the refusal still says so.
+  '/search_rassegne': keys('q', 'archivio', 'cursor', 'limit', 'urn', 'anno'),
+  '/parse_query': keys('query', 'q'),
+  '/parse_query_batch': keys('queries'),
+  '/fetch_norm_links': { pin_day: true, norms: [keys('act_type', 'act_number', 'date', 'article', 'annex')] },
+  '/extract_citations': keys('text', 'context_act_type'),
+};
+/** The most a source request's body may be: the online ingress takes 10 MB. */
+export const MAX_FORWARDED_BODY = 10 * 1024 * 1024;
+
+function pickFields(value: unknown, shape: Shape): Record<string, unknown> | undefined {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const source = value as Record<string, unknown>;
+  const out: Record<string, unknown> = {};
+  for (const [name, rule] of Object.entries(shape)) {
+    if (!Object.prototype.hasOwnProperty.call(source, name)) continue;
+    const field = source[name];
+    if (rule === true) out[name] = field;
+    else if (Array.isArray(rule)) {
+      // A list of objects, each rebuilt; anything in it that is not an object is dropped.
+      if (Array.isArray(field)) out[name] = field.map((item) => pickFields(item, rule[0])).filter((item) => item !== undefined);
+      else out[name] = field;
+    } else {
+      const nested = pickFields(field, rule);
+      out[name] = nested === undefined ? field : nested;
+    }
+  }
+  return out;
+}
+
+/** The body to send upstream: the named fields of the JSON the web sent, or null for one that is not a JSON object. */
+async function namedBody(req: Request, route: string): Promise<Buffer | null | 'too_large'> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    size += chunk.length;
+    if (size > MAX_FORWARDED_BODY) return 'too_large';
+    chunks.push(chunk);
+  }
+  const shape = BODY_FIELDS[route];
+  if (!shape) return Buffer.alloc(0);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  } catch {
+    return null;
+  }
+  const picked = pickFields(parsed, shape);
+  return picked === undefined ? null : Buffer.from(JSON.stringify(picked));
+}
 
 function onlineSection(res: Response): void {
   res.status(503).json({ detail: ONLINE_COPY, code: 'online_section' });
@@ -90,7 +185,7 @@ const stderrLine = (line: string) => void process.stderr.write(`${line}\n`);
  * the query rebuilt from its parsed pairs. Null when the path is not a source route or its rest is not clean.
  */
 const SEGMENT = /^[A-Za-z0-9._~-]+$/;
-function upstreamUrl(allowedOrigin: string, originalUrl: string, routes: readonly string[] = SOURCE_ROUTES, maxSegments = Infinity): string | null {
+function upstreamUrl(allowedOrigin: string, originalUrl: string, routes: readonly string[] = SOURCE_ROUTES, maxSegments = Infinity, withQuery = true): string | null {
   const cut = originalUrl.indexOf('?');
   const path = cut === -1 ? originalUrl : originalUrl.slice(0, cut);
   const search = cut === -1 ? '' : originalUrl.slice(cut + 1);
@@ -106,16 +201,16 @@ function upstreamUrl(allowedOrigin: string, originalUrl: string, routes: readonl
       if (!SEGMENT.test(segment) || segment === '.' || segment === '..') return null;
     }
   }
-  const query = new URLSearchParams(search).toString();
+  const query = withQuery ? new URLSearchParams(search).toString() : '';
   return `${allowedOrigin}${route}${rest}${query ? `?${query}` : ''}`;
 }
 
 /**
- * The web's background calls (at start and every five minutes): without a token they answer the sign-in 503 but never
- * ask the shell for one. Only a lawyer's own action does that.
+ * The web's background call (the alias catalogue, at start): without a token it answers the sign-in 503 but never asks
+ * the shell for one. Only a lawyer's own action does that. (The health check is answered here: `HEALTH_ROUTES`.)
  */
 function isBackground(originalUrl: string): boolean {
-  return /^\/(health|fetch_alias_catalog)(\/|$)/i.test(originalUrl.split('?')[0]);
+  return /^\/fetch_alias_catalog(\/|$)/i.test(originalUrl.split('?')[0]);
 }
 
 function signIn(res: Response): void {
@@ -146,10 +241,21 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     warm.on('timeout', () => warm.destroy());
     warm.on('error', () => undefined);
   });
+  // The alias catalogue of the last good answer, per address (the web asks it bare): served without the network while fresh.
+  const catalogues = new Map<string, { at: number; type: string; body: Buffer }>();
   // One agent and one warm-up for both kinds: the sources and the glosse go to the same origin.
   return (kind: ForwardKind = SOURCES_KIND) => async (req: Request, res: Response): Promise<void> => {
     const started = performance.now();
     const route = routeOf(req.originalUrl, kind.routes);
+    const catalogue = route === ALIAS_CATALOG_ROUTE && req.method === 'GET';
+    const kept = catalogue ? catalogues.get(req.originalUrl) : undefined;
+    if (kept && Date.now() - kept.at < ALIAS_CATALOG_TTL_MS) {
+      res.status(200).setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
+      res.setHeader('content-type', kept.type);
+      log(`[lexcraft] source GET ${route} 200(kept) headers_ms=- total_ms=0 bytes=${kept.body.length}`);
+      return void res.end(kept.body);
+    }
     let headersMs: number | null = null;
     let bytes = 0;
     let outcome = '';
@@ -175,7 +281,8 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     }
     // The address the web called, rebuilt from checked parts (`upstreamUrl`): the ingress decodes %2f, %5c and %2e, so
     // none may pass, and a path that starts with `//` or names another host is no route of ours.
-    const target = upstreamUrl(allowedOrigin, req.originalUrl, kind.routes, kind.maxSegments);
+    // The sources take no query string: what they read is in the body (`BODY_FIELDS`), and nothing else goes up.
+    const target = upstreamUrl(allowedOrigin, req.originalUrl, kind.routes, kind.maxSegments, !kind.namedFieldsOnly);
     if (target === null) {
       return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
     }
@@ -191,13 +298,25 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       if (typeof value === 'string' && value !== '') headers[name] = value;
     }
 
+    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
+    // The sources' body: read whole and rebuilt from its named fields (`BODY_FIELDS`), never piped as the web wrote it.
+    let named: Buffer | null = null;
+    if (hasBody && kind.namedFieldsOnly) {
+      const body = await namedBody(req, route);
+      if (body === 'too_large') return void res.status(413).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
+      if (body === null) return void res.status(400).json({ detail: BAD_REQUEST_COPY, code: 'bad_request' });
+      named = body;
+      delete headers['content-type'];
+      if (named.length > 0) headers['content-type'] = 'application/json';
+      headers['content-length'] = String(named.length);
+    }
+
     const abort = new AbortController();
     const timer = setTimeout(() => abort.abort(), headersTimeoutMs);
     // The web gave up: so does the upstream request (a closed response with nothing written back is that case).
     const onClose = () => { if (!res.writableFinished) abort.abort(); };
     res.once('close', onClose);
 
-    const hasBody = req.method !== 'GET' && req.method !== 'HEAD';
     let upstream: http.IncomingMessage;
     try {
       // node:https on a kept-alive agent rather than fetch (2b): the connection to the online server stays open between
@@ -206,7 +325,8 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       upstream = await new Promise<http.IncomingMessage>((resolve, reject) => {
         const request = (url.protocol === 'https:' ? https : http).request(url, { method: req.method, headers, agent, signal: abort.signal }, resolve);
         request.once('error', reject);
-        if (hasBody) req.pipe(request);
+        if (named) request.end(named);
+        else if (hasBody) req.pipe(request);
         else request.end();
       });
     } catch {
@@ -263,8 +383,15 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       if (value === undefined || (name === 'content-length' && decoder)) continue;
       res.setHeader(name, Array.isArray(value) ? value.join(', ') : value);
     }
+    // A good catalogue is kept as it reached the web (decoded), unless it is too large.
+    const keep: Buffer[] | null = catalogue && status === 200 ? [] : null;
+    let keptBytes = 0;
     const counted = (chunk: Buffer) => {
       bytes += chunk.length;
+      if (keep) {
+        keptBytes += chunk.length;
+        if (keptBytes <= ALIAS_CATALOG_MAX_BYTES) keep.push(chunk);
+      }
     };
     try {
       if (decoder) {
@@ -273,6 +400,10 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       } else {
         upstream.on('data', counted);
         await pipeline(upstream, res);
+      }
+      if (keep && keptBytes <= ALIAS_CATALOG_MAX_BYTES) {
+        const type = upstream.headers['content-type'];
+        catalogues.set(req.originalUrl, { at: Date.now(), type: typeof type === 'string' ? type : 'application/json', body: Buffer.concat(keep) });
       }
     } catch {
       // The upstream broke off after the headers, or the web went away: the response is already under way, so end it.
@@ -287,6 +418,7 @@ export function localSources(version: string, forward?: SourcesForward | null): 
   const router = Router();
   // The settings' technical panel reads `git.branch`: an answer without it throws there.
   router.get('/version', (_req: Request, res: Response) => void res.json({ version, git: { branch: 'local', commit: '' }, changelog: [] }));
+  router.get(HEALTH_ROUTES, (_req: Request, res: Response) => void res.json({ status: 'ok', local: true }));
   if (forward) {
     const forwardFor = forwarder(forward);
     const sources = forwardFor(SOURCES_KIND);
