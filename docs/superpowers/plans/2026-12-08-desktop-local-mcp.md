@@ -1,7 +1,6 @@
 # Plan: the desktop app's local MCP (T145)
 
-Spec: `docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md`. No code before the owners have seen the spec
-and answered §11. Each PR is small, opened into its repository's `develop`, reviewed once by an independent reader;
+Spec: `docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md`, decided on 8 December (G-715…G-720). Each PR is small, opened into its repository's `develop`, reviewed once by an independent reader;
 the attack review (spec §10) runs on PRs 1, 3 and 5 together before the app's release. This session commits, pushes
 and opens PRs; it never merges.
 
@@ -18,6 +17,10 @@ and opens PRs; it never merges.
 - `main.ts`'s header: the contract lines.
 - Tests: spec §9, core. Runs: the touched files on the local file, then a throwaway Postgres for the server job.
 
+Amended by the answers (core PR 1, #849): the access of a connection (`full`, `read`) in the grant and the
+table; the firm's settings on the allow-list (but the member's claim); the confirmation ticket for every `DELETE` and
+the rules', holidays' and lists' writes; `mcp-revoke=` from the shell; `GET /__lexcraft/mcp/connection`.
+
 ## PR 2 — lexcraft-mcp: the shared confirmation
 
 - `src/confirmation.ts` takes `callerOf` as an option; online behaviour unchanged (its tests unchanged and green).
@@ -31,8 +34,8 @@ and opens PRs; it never merges.
 
 ## PR 4 — lexcraft-mcp: writes and the trash
 
-- The W tools, starting from `src/tools/impegni.ts` of #4 for the impegni; `work_cestina` with the
-  confirmation, `work_ripristina`. #4's commits are kept, as #837 kept them in the core.
+- The W and C tools, starting from `src/tools/impegni.ts` of #4 for the impegni; `work_cestina` and the rules',
+  holidays' and lists' writes with the confirmation and the core's ticket, `work_ripristina`. #4's commits are kept, as #837 kept them in the core.
 
 ## PR 5 — lexcraft-app: bundle, consent, configuration
 
