@@ -3,8 +3,9 @@ import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import type { Document, DocumentDetail, DocumentsPage, DocumentsSummary, DocumentType, DocumentVersion } from '../contract';
+import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentType, DocumentVersion } from '../contract';
 import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
@@ -492,4 +493,37 @@ export async function deleteDocumentForGood(userId: string, id: string, version:
   });
   const store = workStore();
   if (store) for (const versionId of versionIds) await removeVersionFile(store, versionId).catch(() => undefined);
+}
+
+// --- The preview of a Word file (B2, part 3; spec §8.3) ---------------------------------------------------------------
+
+/**
+ * `GET /documents/:id/preview`: a Word file (the current version, or `number`) as HTML the converter builds from its own
+ * tags (`../documents/wordPreview.ts`). PDF and images are drawn by the page from the file itself: for them, 409. The
+ * file is read and converted after the transaction; nothing of it is kept.
+ */
+export async function documentPreview(userId: string, id: string, number?: number): Promise<DocumentPreview> {
+  const store = requireWorkStore();
+  const found = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    const version = number === undefined
+      ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
+      : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number } });
+    if (!version) throw new AppError(404, 'Versione non trovata.');
+    if (version.preview !== 'docx') throw new AppError(409, "Per questo file l'anteprima non viene dal server.", 'document_no_preview');
+    return { versionId: version.id, wrappedKey: version.wrappedKey };
+  });
+  let content: Buffer;
+  try {
+    content = await readVersionFile(store, found.versionId, found.wrappedKey);
+  } catch (error) {
+    if (error instanceof MissingFile) throw new AppError(503, "Il file di questo documento non è nell'archivio, o non si apre.", 'document_store_unavailable');
+    throw error;
+  }
+  try {
+    return { html: wordPreview(content) };
+  } catch (error) {
+    if (error instanceof WordPreviewError) throw new AppError(422, "L'anteprima di questo file non si può preparare: aprirlo con il suo programma.", 'document_preview_failed');
+    throw error;
+  }
 }

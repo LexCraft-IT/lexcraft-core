@@ -5,8 +5,9 @@
  * - `typeOf` is a label for the page's chips, from the extension: the server trusts it for nothing else.
  * - `previewOf` is what the preview may draw, from the bytes: a file named `.pdf` that is not a PDF gets no preview,
  *   and a PDF named `.txt` gets one. An image's size is read from its header, so that one too large to decode safely
- *   is never offered. A Word file is recognised by the preview's own pull request; until then it gets none.
+ *   is never offered. A Word file is a ZIP that declares a Word document's main part, at most 20 MB (`wordPreview.ts`).
  */
+import { isWordDocument, MAX_WORD_PREVIEW_BYTES } from './wordPreview';
 
 export const DOCUMENT_TYPES = ['pdf', 'word', 'sheet', 'image', 'email', 'archive', 'other'] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
@@ -88,6 +89,7 @@ export function imageSize(buf: Buffer): { width: number; height: number } | null
 /** What the preview may draw of a file, from its bytes, and an image's size in pixels. */
 export function previewOf(buf: Buffer): { preview: DocumentPreviewKind | null; pixels: number | null } {
   if (startsWith(buf, '%PDF-')) return { preview: 'pdf', pixels: null };
+  if (buf.length <= MAX_WORD_PREVIEW_BYTES && isWordDocument(buf)) return { preview: 'docx', pixels: null };
   const size = imageSize(buf);
   if (size) {
     const pixels = size.width * size.height;
