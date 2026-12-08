@@ -212,12 +212,22 @@ describe('with an online origin', () => {
     expect(JSON.parse(seen[1].body)).toEqual({ urn: 'urn:nir:x', link: true });
     await call(port, { method: 'POST', path: '/search_decisions', body: { norma: { tipo_atto: 'codice civile', numero_articolo: '1453', nota: 'Rossi' }, tema: 'risoluzione', pratica: 'P-001' } });
     expect(JSON.parse(seen[2].body)).toEqual({ norma: { tipo_atto: 'codice civile', numero_articolo: '1453' }, tema: 'risoluzione' });
-    await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: [{ ...norm, label: 'Rossi' }, 'not an object'], pin_day: '2026-12-08', dossier: 'd-1' } });
+    await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: [{ ...norm, label: 'Rossi' }], pin_day: '2026-12-08', dossier: 'd-1' } });
     expect(JSON.parse(seen[3].body)).toEqual({ norms: [{ act_type: 'codice civile', act_number: '', date: '', article: '1453', annex: '' }], pin_day: '2026-12-08' });
     await call(port, { method: 'POST', path: '/fetch_brocardi_info', body: { ...norm, tabLabel: 'Rossi' } });
     expect(JSON.parse(seen[4].body)).toEqual({});
     // The length upstream is the rebuilt body's.
     expect(Number(seen[0].headers['content-length'])).toBe(Buffer.byteLength(seen[0].body));
+  });
+
+  it('a named field of the wrong shape goes up as null, never as it came; a list with an item that is not an object is refused', async () => {
+    await call(port, { method: 'POST', path: '/search_decisions', body: { norma: 'Rossi c. Bianchi', tema: 't' } });
+    expect(JSON.parse(seen[0].body)).toEqual({ norma: null, tema: 't' });
+    await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: { label: 'Rossi' } } });
+    expect(JSON.parse(seen[1].body)).toEqual({ norms: null });
+    const refused = await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: [{ act_type: 'c.c.' }, 'Rossi'] } });
+    expect(refused.status).toBe(400);
+    expect(seen).toHaveLength(2);
   });
 
   it('refuses a source body that is not a JSON object, with nothing sent upstream', async () => {

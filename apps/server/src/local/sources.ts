@@ -121,10 +121,13 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/fetch_norm_links': { pin_day: true, norms: [keys('act_type', 'act_number', 'date', 'article', 'annex')] },
   '/extract_citations': keys('text', 'context_act_type'),
 };
-/** The most a source request's body may be: the online ingress takes 10 MB. */
-export const MAX_FORWARDED_BODY = 10 * 1024 * 1024;
+/** The most a source request's body may be: the online ingress takes 1 MB on the sources (`max_size 1MB`). */
+export const MAX_FORWARDED_BODY = 1024 * 1024;
 
-function pickFields(value: unknown, shape: Shape): Record<string, unknown> | undefined {
+/** A list whose items are not all objects: refused, never sent with an item fewer (answers follow the order asked). */
+const NOT_A_LIST = Symbol('not a list of objects');
+
+function pickFields(value: unknown, shape: Shape): Record<string, unknown> | undefined | typeof NOT_A_LIST {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined;
   const source = value as Record<string, unknown>;
   const out: Record<string, unknown> = {};
@@ -133,12 +136,18 @@ function pickFields(value: unknown, shape: Shape): Record<string, unknown> | und
     const field = source[name];
     if (rule === true) out[name] = field;
     else if (Array.isArray(rule)) {
-      // A list of objects, each rebuilt; anything in it that is not an object is dropped.
-      if (Array.isArray(field)) out[name] = field.map((item) => pickFields(item, rule[0])).filter((item) => item !== undefined);
-      else out[name] = field;
+      // A list of objects, each rebuilt. Anything of another shape goes up as null (the API refuses it), never as
+      // it came: what it holds is not a named field.
+      if (!Array.isArray(field)) out[name] = null;
+      else {
+        const items = field.map((item) => pickFields(item, rule[0]));
+        if (items.some((item) => item === undefined || item === NOT_A_LIST)) return NOT_A_LIST;
+        out[name] = items;
+      }
     } else {
       const nested = pickFields(field, rule);
-      out[name] = nested === undefined ? field : nested;
+      if (nested === NOT_A_LIST) return NOT_A_LIST;
+      out[name] = nested === undefined ? null : nested;
     }
   }
   return out;
@@ -162,7 +171,7 @@ async function namedBody(req: Request, route: string): Promise<Buffer | null | '
     return null;
   }
   const picked = pickFields(parsed, shape);
-  return picked === undefined ? null : Buffer.from(JSON.stringify(picked));
+  return picked === undefined || picked === NOT_A_LIST ? null : Buffer.from(JSON.stringify(picked));
 }
 
 function onlineSection(res: Response): void {
@@ -250,7 +259,8 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     const started = performance.now();
     const route = routeOf(req.originalUrl, kind.routes);
     const catalogue = route === ALIAS_CATALOG_ROUTE && req.method === 'GET';
-    const kept = catalogue ? catalogues.get(req.originalUrl) : undefined;
+    // One entry: the query does not go up, so every address of the route is the same answer.
+    const kept = catalogue ? catalogues.get(route) : undefined;
     if (kept && now() - kept.at < ALIAS_CATALOG_TTL_MS) {
       res.status(200).setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
@@ -405,7 +415,7 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       }
       if (keep && keptBytes <= ALIAS_CATALOG_MAX_BYTES) {
         const type = upstream.headers['content-type'];
-        catalogues.set(req.originalUrl, { at: now(), type: typeof type === 'string' ? type : 'application/json', body: Buffer.concat(keep) });
+        catalogues.set(route, { at: now(), type: typeof type === 'string' ? type : 'application/json', body: Buffer.concat(keep) });
       }
     } catch {
       // The upstream broke off after the headers, or the web went away: the response is already under way, so end it.
