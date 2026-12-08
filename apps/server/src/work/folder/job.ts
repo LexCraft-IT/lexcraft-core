@@ -162,7 +162,11 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
 
   const unsubscribe = onWorkWrite(schedule);
   // The same run, folded into any that is under way: the signal above only covers writes through `/api/work`.
-  const every = setInterval(() => void run(), intervalMs);
+  // A tick that finds a pass under way is skipped, not queued: a pass longer than the interval (a large folder, a slow
+  // disk) would otherwise be followed by another at once, for ever.
+  const every = setInterval(() => {
+    if (!running) void run();
+  }, intervalMs);
   every.unref();
   void run();
 
