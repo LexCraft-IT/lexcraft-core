@@ -5,6 +5,7 @@ import { canonicalResource } from './authorize';
 import { effectiveScopes, type OAuthConfig } from './config';
 import { ACTOR, DELEGATED_TOKEN_LIFETIME_SECONDS, delegationSecret } from './delegationSecret';
 import { isMcpClient } from './mcpClient';
+import { sweepAtMostEvery } from './sweep';
 import { findActiveAccessToken } from './tokens';
 
 export const ACCESS_TOKEN_TYPE = 'urn:ietf:params:oauth:token-type:access_token';
@@ -43,6 +44,10 @@ export function createExchangeHandler(config: OAuthConfig) {
       oauthError(res, 401, 'invalid_client', 'Client authentication failed');
       return;
     }
+    // Housekeeping rides here too: the MCP server exchanges on every call, so the tables are swept even in weeks
+    // when nobody registers. Awaited, once per interval, never thrown (sweep.ts); only after the MCP server's
+    // credential, so no other caller can make the token endpoint do this work.
+    await sweepAtMostEvery();
     const secret = delegationSecret();
     if (!secret) {
       console.error('[oauth] token exchange refused: OAUTH_DELEGATION_SECRET is unset or equals JWT_SECRET');
