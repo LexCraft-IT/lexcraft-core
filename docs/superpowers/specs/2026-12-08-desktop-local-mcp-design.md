@@ -66,7 +66,12 @@ opens a second listener, for the MCP only:
   computer cannot open it, and a browser cannot reach a Unix socket at all (no DNS rebinding, no CSRF);
 - Windows: a named pipe `\\.\pipe\lexcraft-mcp-<32 random hex, kept in the database>`. Node gives a pipe the default
   security descriptor (full control to the user, SYSTEM and administrators, read to Everyone): a reader cannot send a
-  request, and the token is required anyway. The attack review checks it (§10).
+  request, and the token is required anyway. But while the app is closed another user can create a pipe of the same
+  name and wait (the attack review of 8 December). So the MCP process sends nothing, not even its token, before the
+  server has proved it holds the token's hash: it names its connection by a hint that tells nothing of the token
+  (`SHA-256("lexcraft-mcp-hint:" + SHA-256(token))`) and sends a nonce to `GET /__lexcraft/mcp/hello`, and only the
+  app can answer `HMAC-SHA256(SHA-256(token), "lexcraft-mcp-server:" + nonce)`. It asks before every request. The same
+  holds on macOS, where the socket's 0600 already keeps others out.
 
 The listener serves only an allow-list (§4.3), never the page's files, never `/__lexcraft/session`, never
 `/api/local/*`. On it:
@@ -123,13 +128,15 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | `work_impegni_da_evento` | W | `POST /events/:code/tasks` |
 | `work_assegna_impegno` | W | `POST /tasks/:taskId/assignee` |
 | `work_elenca_soggetti` | R | `GET /subjects`, `/subjects/:id`, `/subjects/duplicates` |
-| `work_crea_soggetto`, `work_modifica_soggetto`, `work_unisci_soggetti` | W | `POST /subjects`, `PATCH /subjects/:id`, `POST /subjects/:id/merge` |
+| `work_crea_soggetto`, `work_modifica_soggetto` | W | `POST /subjects`, `PATCH /subjects/:id` |
+| `work_unisci_soggetti` | C | `POST /subjects/:id/merge` |
 | `work_aggiungi_parte`, `work_modifica_parte`, `work_ordina_parti` | W | `POST /practices/:code/parties`, `PATCH /parties/:id`, `PUT /practices/:code/parties/order` |
 | `work_studio` | R | `GET /org`, `/members`, `/groups`, `/holidays`, `/lists/:list`, `/task-templates` |
 | `work_modifica_studio` | W | `PATCH /org` |
-| `work_crea_membro`, `work_modifica_membro` | W | `POST /members`, `PATCH /members/:id` |
-| `work_imposta_gruppi` | W | `PUT /groups` |
-| `work_imposta_modelli_impegni` | W | `PUT /task-templates` |
+| `work_crea_membro` | W | `POST /members` |
+| `work_modifica_membro` | C | `PATCH /members/:id` |
+| `work_imposta_gruppi` | C | `PUT /groups` |
+| `work_imposta_modelli_impegni` | C | `PUT /task-templates` |
 | `work_imposta_festivi`, `work_imposta_lista` | C | `PUT /holidays`, `PUT /lists/:list` |
 | `work_elenca_voci` | R | `GET /entries`, `/views/hours` |
 | `work_registra_voce`, `work_modifica_voce` | W | `POST /entries`, `PATCH /entries/:id` |
@@ -150,7 +157,9 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | B2, when it lands | R, W, D | the documents' routes of core #841: list, read the metadata, attach, move, trash; a document's content only through its own tool, `work_leggi_documento` (G-716) |
 
 «C» writes after the user's yes, as a deletion (§6): the rules compute every term of every proceeding they apply to,
-and the holidays and lists feed them, so a wrong one moves deadlines everywhere at once (G-719).
+and the holidays and lists feed them, so a wrong one moves deadlines everywhere at once (G-719); and a subjects' merge,
+the groups, the task templates and a member's change trash rows or change who sees what without a `DELETE` (the attack
+review of 8 December).
 
 About 60 tools. The AI applications cope with that many, but each tool's description costs context: descriptions
 stay to one or two lines, and the reads that the page splits into several routes are one tool each.
@@ -207,13 +216,15 @@ The socket listener opens only while at least one connection is live; it closes 
 The guarantees of the online server (T140, lexcraft-mcp #5), unchanged: nothing goes without the user's yes, it goes
 to the trash (30 days, restorable from the app and by `work_ripristina`), and a yes is used once. The same yes, asked
 the same way, comes before each write of a rule (create, change, validate, restore), of the holidays and of a list
-(G-719): they move every term they compute. Its text names the rule's code or the list, what changes (fields' names,
-never their values) and how many open proceedings it applies to.
+(G-719): they move every term they compute; and before the other «C» writes of §4.2. Its text names the rule's code or
+the list, and what changes (fields' names, never their values).
 
 - `work_cestina` and the «C» tools answer `input_required` with the form (protocol 2026-07-28), or asks inside the call on a 2025
-  client, exactly as online. The text is built from stored data only, with the fixed words first: the kind, the code,
-  the date, how many things go with it; never a title, a name or a description (they may name a client, and a model
-  may have written them).
+  client, exactly as online. The text is built with the fixed words first, then what the app stores of the row, read
+  just before asking: its code, its kind and state, its days, its numbers, how many things go with it; never a title, a
+  name, a description or any value that is not of a shape the app makes (they may name a client, and a model may have
+  written them). A code or a field's name that does not have its shape is refused before anything is asked. A row that
+  cannot be restored from the MCP says so.
 - The confirmation module is the online one, `src/confirmation.ts` and `src/confirm.ts` of lexcraft-mcp, made to take
   the caller from a function: online the user, grant and client; locally the connection's id. The state is sealed with
   a key made when the MCP process starts, bound to the connection and to the operation's digest, expires after five
@@ -244,12 +255,14 @@ The entry:
 "lexcraft": {
   "command": "<app>/Contents/MacOS/node",
   "args": ["<app>/Contents/Resources/mcp/lexcraft-mcp-local.mjs"],
-  "env": { "LEXCRAFT_MCP_TOKEN": "<token>", "LEXCRAFT_MCP_ADDRESS": "<socket or pipe>" }
+  "env": { "LEXCRAFT_MCP_TOKEN_FILE": "<app data>/mcp/token-<client>", "LEXCRAFT_MCP_ADDRESS": "<socket or pipe>" }
 }
 ```
 
-The token is in that file in the clear, readable by the lawyer's own programs: the same holds for every MCP client's
-credentials, and a program running as the lawyer could read his data anyway. What the token protects against is other
+The token is never on a command line (any user of a Mac can read command lines) nor in text to copy: the shell writes
+it in a file of its own (0600, in a 0700 folder) and the configuration names the file; the MCP process reads it only
+from a regular file of the user that no one else can read. It is readable by the lawyer's own programs: the same holds
+for every MCP client's credentials, and a program running as the lawyer could read his data anyway. What the token protects against is other
 users of the computer and any web page; and it lets the lawyer cut one application off.
 
 At each launch the shell checks that a connected client's entry still points at this app (the app may have moved) and
