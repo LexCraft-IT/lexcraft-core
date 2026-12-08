@@ -7,14 +7,14 @@ and opens PRs; it never merges.
 
 ## PR 1 — core: the MCP listener (lexcraft-core)
 
-- `McpConnection` and `McpEvent` in the local schema (a local migration, `npm run local:migration`; reserve it in the
+- `WorkMcpConnection` and `WorkMcpEvent` in the local schema (a local migration, `npm run local:migration`; reserve it in the
   owners' register first).
-- `src/local/mcp/` : the stdin line `mcp-grant=<id> client=<name> hash=<hex>` and `mcp-revoke=<id>`, the stdout line
-  `LEXCRAFT_MCP_CONNECT`, the `POST /api/local/mcp/connect` and `GET`/`DELETE /api/local/mcp/connections` routes
-  for the page (window guard).
+- `src/local/mcp.ts`: the stdin lines `mcp-grant=<id> client=<name> hash=<hex>` and `mcp-deny=<id>`, the stdout lines
+  `LEXCRAFT_MCP_CONNECT`, `…_GRANTED`, `…_REFUSED`, `…_REVOKED`, the `POST /api/local/mcp/connect` and
+  `GET`/`DELETE /api/local/mcp/connections` routes for the page (window guard); the store in `src/work/mcp.ts`.
 - The second listener (Unix socket / named pipe), opened while a connection is live: token guard, browser-header
   refusal, the allow-list table (spec §4.2–4.3), `whenReady`, the writer's source `mcp`, the per-connection limits,
-  `McpEvent` rows.
+  `WorkMcpEvent` rows.
 - `main.ts`'s header: the contract lines.
 - Tests: spec §9, core. Runs: the touched files on the local file, then a throwaway Postgres for the server job.
 

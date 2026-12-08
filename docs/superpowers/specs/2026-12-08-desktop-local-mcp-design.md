@@ -74,11 +74,12 @@ The listener serves only an allow-list (§4.3), never the page's files, never `/
 2. **No browser headers.** A request with `Origin`, `Cookie` or any `Sec-Fetch-*` is refused (403): only the MCP
    process talks here. No CORS header is ever sent.
 3. **Who writes.** The request runs as the local profile's account (as the window does), and `inWork`'s writer gets
-   source `mcp` (already in `WorkSource`) with the connection's id, so the change log tells the AI's writes from the
-   lawyer's.
+   source `mcp` (already in `WorkSource`), and the change log's `author` is `mcp:<connection id>`, so it tells the
+   AI's writes from the lawyer's, and one application's from another's.
 4. **The file's gate.** `whenReady`, as for the page: a request waits for Work's one-time steps.
-5. **Limits.** Per connection: 20 deletions a day (as online), and a request rate the page never reaches; beyond
-   them 429 with the reason.
+5. **Limits.** Per connection: 20 deletions a day (as online; a deletion whose client left before the answer counts),
+   and 120 requests a minute, below the app's own limits per account (300 requests and 200 writes a minute), which the
+   window shares; beyond them 429 with the reason.
 
 **When the app is closed** there is no socket. The MCP process still answers `tools/list` (its list is its own), and
 each call answers «LexCraft è chiusa: aprila e riprova» as a tool error. §11, Q4 asks whether it should open the app
@@ -167,12 +168,18 @@ any addition a security change (CODEOWNERS), as `oauth/delegatedRoutes.ts` is on
 3. On «Collega» the shell makes the token (32 random bytes), writes the client's configuration (§7), and sends the
    server on stdin `mcp-grant=<id> client=<name> hash=<sha256 hex>`. The token itself never reaches the server, the
    page, a log or the database: only its hash does. A configuration that could not be written is reported and no
-   grant is sent.
+   grant is sent; «Annulla» sends `mcp-deny=<id>`.
+4. The server answers `LEXCRAFT_MCP_GRANTED request=<id> connection=<uuid> address=<base64url>` (where the MCP process
+   connects), or `LEXCRAFT_MCP_REFUSED request=<id>` when it keeps no grant: the request expired (10 minutes), a newer
+   one for the same application replaced it, it was answered already, or the file is not ready. On a refusal the shell
+   takes the token it wrote out of the configuration.
 
-The core keeps, in the local file, one `McpConnection` row per grant: id, client, the token's hash, created, last
+The core keeps, in the local file, one `WorkMcpConnection` row per grant: id, client, the token's hash, created, last
 used, revoked. **Revoking**, from the same Settings section (a list: the app, when connected, when last used), sets
 `revokedAt`; the next request with that token is 401 at once, and the shell removes the entry from the client's
-configuration when it can. Connecting the same application again revokes its previous grant.
+configuration when it can (`LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`). Connecting the same application
+again revokes its previous grant. The page's routes and the grants wait, as the app does, for Work's one-time steps;
+the socket opens only once they are done.
 
 The socket listener opens only while at least one connection is live; it closes when the last is revoked.
 
@@ -224,10 +231,11 @@ offers to fix it.
 
 ## 8. What is recorded (the granularity rule of 7 December)
 
-A local table `McpEvent`, typed and versioned (`v: 1`), one row per tool call and per confirmation step: when, the
+A local table `WorkMcpEvent`, typed and versioned (`v: 1`), one row per tool call and per confirmation step: when, the
 connection, the tool, the kind (read, write, delete), the outcome (`ok`, the refusal's `error` name, `confirm_asked`,
 `confirm_accepted`, `confirm_declined`, `confirm_expired`, `app_closed`, `rate_limited`), the duration, the entity
-kinds and counts touched, and their codes (P-001, E-007: identifiers made by the app, not client text). Never an
+kinds and counts touched, and the code or id the path names when it has the shape of one the app makes (P-001, E-007, a row's uuid: not
+client text; anything else in a path is dropped). Never an
 argument's value, a title, a name, a description, an amount or a query. The change log (`WorkChange`, source `mcp`)
 keeps, as for the lawyer's own writes, what changed.
 
@@ -240,7 +248,7 @@ sharing these events is the owners' separate decision (as G-706 for PseudoCraft)
 - **Core:** the listener refuses a missing, wrong or revoked token, any browser header, any path off the allow-list
   (the whole table walked, the settings' and account's routes among the refused); a write through it is logged with
   source `mcp`; the daily deletion limit; the stdin `mcp-grant` line's parsing (bad hash, unknown client, replayed
-  request id); `McpEvent` rows carry no value (a test writes a client's name and checks it appears in no event).
+  request id); `WorkMcpEvent` rows carry no value (a test writes a client's name and checks it appears in no event).
 - **lexcraft-mcp:** each tool against a stub of the core's routes, as the online tools are, plus one run against a
   real local server on a test file (`npm run test:local` of the core); the confirmation's existing tests, run with the
   local caller; the app-closed answer; the protocol 2026-07-28 leg and the 2025 leg over stdio.
@@ -261,7 +269,7 @@ local MCP), against these questions:
    prefixes, the sources' forwarding used to send Work data online?
 4. Can a model trick the confirmation: a stored title posing as the dialog, a state replayed across connections or
    restarts, a digest computed on other targets than those deleted?
-5. Does anything of a client reach a log, `McpEvent`, stderr, or the online server?
+5. Does anything of a client reach a log, `WorkMcpEvent`, stderr, or the online server?
 6. The configuration writer: symlinks, a file another program is writing, the backup's permissions.
 
 Findings are fixed, never dismissed; the report goes to the owners.
