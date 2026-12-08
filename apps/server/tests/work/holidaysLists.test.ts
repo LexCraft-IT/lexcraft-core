@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, lawyer, noLostDates, onLocalFile, prisma } from './support';
+import { changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma } from './support';
 
 noLostDates();
 
@@ -32,6 +32,22 @@ describe.skipIf(!onLocalFile)('holidays (spec §2.5, §4.3)', () => {
     expect((await api.put('/holidays', { items: [{ id: 'x', date: '2027-04-10', label: 'a' }] })).status).toBe(400);
     expect((await api.put('/holidays', { items: [{ id: 'x', version: 1, date: '2027-04-10', label: 'a' }] })).status).toBe(404);
     expect((await api.get('/holidays')).body.holidays).toEqual([]);
+  });
+});
+
+describe.skipIf(!onLocalFile)('holidays of many courts', () => {
+  it('takes more than 999 courts in one write (SQLite\'s bound values) and moves the dates of the court that changed', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api, { name: 'Molti uffici' }, { court: 'Tribunale 7' });
+    const origin = await handEvent(api, proceeding.code, '2027-03-10');
+    const computed = await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
+    const items = Array.from({ length: 1100 }, (_, i) => ({ date: '2027-01-02', label: 'Patrono', court: `Tribunale ${i}` }));
+    items[7] = { date: computed.computedDate as string, label: 'Patrono', court: 'Tribunale 7' };
+    const put = await api.put('/holidays', { items });
+    expect(put.status).toBe(200);
+    expect(put.body.holidays).toHaveLength(1100);
+    const after = (await api.get(`/events/${computed.code}`)).body;
+    expect(after.computedDate).not.toBe(computed.computedDate);
   });
 });
 
