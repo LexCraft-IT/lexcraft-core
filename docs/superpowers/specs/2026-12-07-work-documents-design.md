@@ -143,7 +143,7 @@ Nothing is added to an existing table. The files themselves are outside the data
 | `note` | text?, ≤ 300 | pseudonymisable; pseudonymise | What changed in this version |
 | `preview` | text? | non-personal; yes | `pdf`, `image` or `docx`: what the preview may draw, read from the file's first bytes at import (§8.2); empty: no preview |
 | `pixels` | int? | non-personal; yes | An image's width × height, read from its header at import; the preview refuses one over the bound |
-| `createdAt` | | as every Work row | A version is never changed, so it has no `version` of its own |
+| `version`, `createdAt`, `updatedAt` | | as every Work row | Written once: they never move |
 
 - A version is written once and never edited. The document is what changes: a new version is a write on the
   document, which gets a new `version`.
@@ -181,7 +181,8 @@ not a check: the server trusts no extension for anything else.
 ## 4. The store
 
 - **Where.** A folder of the app's data folder, `work-files/`, beside the database and beside the dossier's
-  `pratica-files/`. Inside it one folder per register, and in it one file per version, named by the version's id.
+  `pratica-files/`. In it one file per version, named by the version's id: a uuid, which says nothing of the register,
+  the practice or the document.
 - **How.** As the act files (`src/pratica/fileStore.ts`): a random 256-bit key per file, AES-256-GCM with a random
   IV, the version's id as additional authenticated data, so a file moved under another id does not open. The file's
   key is wrapped with a key derived from the database's (HKDF, a label of its own), and kept in `wrappedKey`.
