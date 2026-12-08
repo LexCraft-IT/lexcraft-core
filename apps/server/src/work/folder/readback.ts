@@ -9,7 +9,7 @@ import { hasNoNul } from '../../lingo/noNul';
 import { workDb } from '../db';
 import { nameKey } from '../names';
 import { updateImpegno } from '../service/impegni';
-import { createDiaryEntry, createDiarySchema } from '../service/diary';
+import { createDiaryEntries, createDiarySchema } from '../service/diary';
 import { createEvent, createEventSchema, trashEvent, updateEvent, updateEventSchema } from '../service/events';
 import { anchoredTextSchema, updateAnchoredNoteText } from '../service/anchoredNotes';
 import { createNote, noteTextSchema, trashNote, updateNoteText } from '../service/notes';
@@ -25,6 +25,9 @@ import type { FolderModel } from './model';
 import { resolveInside } from './names';
 import { reviewId, shown, type Conflict, type ConflictValue, type DeletedFile, type FolderReview, type IgnoredEdit, type InvalidFile } from './review';
 import { fingerprintOf } from './writer';
+import { MAX_FILE_BYTES, readRegular } from './safeRead';
+
+export { MAX_FILE_BYTES };
 
 /**
  * Reads the practice folder back (spec §8.2, §8.4, §8.5): finds what a person or an agent changed outside the app and
@@ -53,7 +56,6 @@ import { fingerprintOf } from './writer';
  */
 
 /** The most a file may be for the read-back to read it, and the most the walk visits. */
-export const MAX_FILE_BYTES = 1024 * 1024;
 const MAX_FILES = 20_000;
 const MAX_DEPTH = 8;
 
@@ -355,17 +357,32 @@ async function exists(root: string, relative: string): Promise<boolean> {
  * A regular file's text; null when it is not there, is not a regular file, or its folder leads outside the root (a link in the
  * path): what is outside the practice folder is never read, whatever the records say.
  */
-async function readText(root: string, relative: string): Promise<string | null> {
+async function readText(root: string, relative: string, budget: Budget): Promise<string | null> {
+  if (budget.bytes <= 0) {
+    budget.exhausted = true;
+    return null;
+  }
   try {
     const target = resolveInside(root, relative);
     if (!(await fs.lstat(target)).isFile()) return null;
     const [rootReal, folderReal] = await Promise.all([fs.realpath(root), fs.realpath(path.dirname(target))]);
     if (folderReal !== rootReal && !folderReal.startsWith(rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep)) return null;
-    return await fs.readFile(target, 'utf8');
+    // One open handle: no link, no hard link, no FIFO, never past the bound however the file grew (safeRead.ts).
+    const text = await readRegular(target, { maxBytes: MAX_FILE_BYTES });
+    budget.bytes -= Buffer.byteLength(text, 'utf8');
+    return text;
   } catch {
     return null;
   }
 }
+
+/**
+ * What one pass may read and create: a folder is anyone's, and thousands of large files must not exhaust the memory of
+ * the app or flood it with new rows. What is left is read on the next pass.
+ */
+type Budget = { bytes: number; creations: number; exhausted: boolean };
+export const PASS_BYTES = 64 * 1024 * 1024;
+export const PASS_CREATIONS = 100;
 
 // --- The scan --------------------------------------------------------------------------------------------------------------
 
@@ -623,11 +640,18 @@ function planTask(ctx: Ctx, id: string, practice: string | null, ours: Doc, inpu
   const changing = [...Object.keys(data), ...(complete || reopen ? ['completed'] : [])];
   return {
     run: async () => {
+      if (assign) {
+        // Before anything is written: the task is still given to whom the file was written with, or the app's change wins.
+        const now = await workDb.task.findFirst({ where: { id, userId }, select: { workAssigneeMemberId: true } });
+        const wrote = typeof ours.front.responsabile === 'string' && ours.front.responsabile !== '' ? memberOf(ctx.input.members, 'responsabile', ours.front.responsabile) : { ok: true as const, value: null };
+        if (!now || !wrote.ok || (now.workAssigneeMemberId ?? null) !== wrote.value) throw new AppError(409, STALE_COPY, 'version_conflict');
+      }
       // Each call is checked as the transaction reads the task; the first to change a field moves the rest off what was read, so the
       // fields the later calls check are those they alone change.
       if (reopen) await reopenTask(userId, id, undefined, expectFields(['completed']));
       if (hasPatch) await updateTask(userId, id, { ...data, recurrence: data.recurrence as RecurrenceRule | null | undefined }, expectFields(changing.filter((field) => field !== 'completed' && field in data)));
-      // Who the task is given to: a member, through the impegno's service (the planner's own column follows the member's account).
+      // Who the task is given to: a member, through the impegno's service (the planner's own column follows the member's
+      // account). Only if the task is still given to whom the file was written with: a change in the app meanwhile wins.
       if (assign) await updateImpegno(userId, id, { responsibleMemberId: responsibleMemberId as string | null });
       if (complete) await completeTask(userId, id, undefined, undefined, false, expectFields(['completed']));
     },
@@ -684,7 +708,7 @@ function evaluateDiary(ctx: Ctx, outcome: Outcome, base: Doc, file: Doc, ours: D
   outcome.accept = true;
   if (parsed.length > 0) {
     outcome.run = async () => {
-      for (const entry of parsed) await createDiaryEntry(userId, entry);
+      await createDiaryEntries(userId, parsed);
     };
   }
   return outcome;
@@ -756,6 +780,7 @@ function newNote(ctx: Ctx, relative: string, raw: string, practice: string, file
 export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<string> = new Set()): Promise<Scan> {
   const ctx = context(input, prefer);
   const outcomes: Outcome[] = [];
+  const budget: Budget = { bytes: PASS_BYTES, creations: PASS_CREATIONS, exhausted: false };
   const onDisk = await walk(input.root);
   // On macOS and Windows `E-0001.md` and `e-0001.md` are one file: a rename that changes only the case is no move, and no record
   // is left stale, made twice or proposed for the trash.
@@ -771,7 +796,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
     if (isLegacyAnchored(row)) {
       // A copy in a practice's folder, as an earlier layout wrote them: the writer removes it when nobody touched it. One that was
       // edited is told, and never applied: which of the copies would be the note's text?
-      const raw = await readText(input.root, row.path);
+      const raw = await readText(input.root, row.path, budget);
       if (raw !== null && fingerprintOf(raw) !== row.fingerprint) {
         outcomes.push(blank(row.path, 'anchored-note', row.code, { rowId: row.id, text: raw, invalid: 'È una copia di una nota ancorata nella cartella di una pratica (le scriveva una versione precedente): ora la nota è una sola, in «Note ancorate/». Questa copia è stata modificata, non viene applicata né cancellata: si riporta la modifica nel file nuovo e poi si toglie questa.' }));
       }
@@ -793,7 +818,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
       outcomes.push(blank(row.path, row.entity, row.code, { rowId: row.id, invalid: 'Il file è troppo grande per essere letto.' }));
       continue;
     }
-    const raw = await readText(input.root, row.path);
+    const raw = await readText(input.root, row.path, budget);
     if (raw === null) continue;
     present.set(row.path, raw);
     if (fingerprintOf(raw) === row.fingerprint) continue;
@@ -807,7 +832,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   for (const relative of onDisk.keys()) {
     const [, folder, ...rest] = relative.split('/');
     if (rest.length !== 1 || folders.has(folder) || (onDisk.get(relative) ?? 0) > MAX_FILE_BYTES) continue;
-    const raw = await readText(input.root, relative);
+    const raw = await readText(input.root, relative, budget);
     if (raw === null) continue;
     try {
       const claim = claimOf(readDoc(raw, false).front);
@@ -829,7 +854,7 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
       if (where !== 'altro') outcomes.push(blank(relative, 'file', null, { invalid: 'Il file è troppo grande per essere letto.', practice }));
       continue;
     }
-    const raw = await readText(input.root, relative);
+    const raw = await readText(input.root, relative, budget);
     if (raw === null) continue;
     let doc: Doc | null = null;
     let error: string | null = null;
@@ -839,6 +864,9 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
       error = describeError(cause);
     }
     const claim = doc ? claimOf(doc.front) : null;
+    // Elsewhere in a practice's folder only a file that names one of the app's own is of interest: the rest is the person's,
+    // and its text is not kept.
+    if (where === 'altro' && claim === null) continue;
     strangers.push({ relative, raw, practice, doc, error, claim, area: where });
     if (claim) {
       const row = claimedRow(ctx, claim);
@@ -875,6 +903,9 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
       if (outcome) outcomes.push(outcome);
       continue;
     }
+    // A pass creates a bounded number of events and notes; the others wait for the next one, as they are.
+    if ((area === 'Eventi' || area === 'Note') && budget.creations <= 0) continue;
+    if (area === 'Eventi' || area === 'Note') budget.creations -= 1;
     if (area === 'Eventi') outcomes.push(newEvent(ctx, relative, raw, practice, doc));
     else if (area === 'Note') {
       const note = newNote(ctx, relative, raw, practice, doc);
@@ -885,7 +916,8 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   }
 
   // 3. Recorded files that are gone and were not found elsewhere: a proposal for the trash, never a deletion.
-  for (const row of missing) {
+  // A pass that stopped reading for its budget may not have seen where a file went: no deletion is proposed then.
+  for (const row of budget.exhausted ? [] : missing) {
     if (moved.has(row.id) || !ctx.planBy.has(`${row.entity}:${row.code}`)) continue;
     const planned = ctx.planBy.get(`${row.entity}:${row.code}`) as { path: string };
     const practice = practiceOfPath(ctx, planned.path);
@@ -936,10 +968,21 @@ export type Applied = {
  * A file with nothing left to settle becomes the app's base (its text and fingerprint), so the writer rewrites it from the
  * database; one with a conflict stays as it is.
  */
-export async function applyScan(outcomes: Outcome[]): Promise<Applied> {
+/**
+ * The files a service refused, by path, with the fingerprint of the text refused and the reason: the same text is not sent
+ * to the service again on every pass (the job keeps the map from one pass to the next).
+ */
+export type Refusals = Map<string, { fingerprint: string; reason: string }>;
+
+export async function applyScan(outcomes: Outcome[], refusals: Refusals = new Map()): Promise<Applied> {
   const result: Applied = { changed: false, retry: false, failed: 0, applied: { practice: 0, proceeding: 0, event: 0, task: 0, diary: 0, note: 0, 'anchored-note': 0 }, created: 0, moved: 0, refused: 0 };
   for (const outcome of outcomes) {
     if (outcome.invalid || outcome.deleted || outcome.text === null) continue;
+    const known = refusals.get(outcome.path);
+    if (known && outcome.run && known.fingerprint === fingerprintOf(outcome.text)) {
+      outcome.invalid = known.reason;
+      continue;
+    }
     try {
       if (outcome.movedFrom && outcome.rowId) {
         await workDb.workFolderFile.update({ where: { id: outcome.rowId }, data: { path: outcome.path } });
@@ -960,6 +1003,7 @@ export async function applyScan(outcomes: Outcome[]): Promise<Applied> {
         else {
           outcome.invalid = error.message;
           result.refused += 1;
+          refusals.set(outcome.path, { fingerprint: fingerprintOf(outcome.text), reason: error.message });
         }
       } else {
         // Not a refusal of a service: the file is left as it is (its text is not the base, so the writer keeps it) and the rest go on.

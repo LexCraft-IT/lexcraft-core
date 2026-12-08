@@ -1,4 +1,5 @@
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import { AppError } from '../../middleware/errorHandler';
 import { workDb } from '../db';
 import { withChangeSource } from '../service/common';
@@ -6,6 +7,20 @@ import { applyScan, isLegacyAnchored, scanFolder, type Outcome, type ReadbackInp
 import { resolveInside } from './names';
 import { reviewId } from './review';
 import { REPLACED_DIR, keepCopy } from './writer';
+import { readRegular } from './safeRead';
+
+/**
+ * Removes a file of the folder only if it is still the text the lawyer answered about, in a folder that is the root's
+ * once links are resolved: a file changed since, or a folder swapped for a link, is not removed (404, read the lists again).
+ */
+async function removeIfSame(root: string, relative: string, expected: string | null): Promise<void> {
+  const target = resolveInside(root, relative);
+  const [rootReal, folderReal] = await Promise.all([fs.realpath(root), fs.realpath(path.dirname(target))]);
+  if (folderReal !== rootReal && !folderReal.startsWith(rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep)) throw new AppError(404, STALE);
+  const now = await readRegular(target).catch(() => null);
+  if (now === null || now !== expected) throw new AppError(404, STALE);
+  await fs.rm(target, { force: true });
+}
 
 /**
  * What the lawyer answers to the lists of the read-back (spec §8.4), by the id of a finding: never a path. Each function
@@ -41,8 +56,8 @@ async function toAppVersion(input: ReadbackInput, outcome: Outcome): Promise<str
   if (!planned || outcome.rowId === null) throw new AppError(409, 'Questo file non ha una versione dell’app da ripristinare: si corregge o si toglie.');
   if (outcome.path !== planned.path && outcome.text !== null) {
     // Away from its place: what it holds is kept, the file is removed, its record is the planned path's, and the writer writes it there.
+    await removeIfSame(input.root, outcome.path, outcome.text);
     await keepCopy(input.root, REPLACED_DIR, outcome.path, outcome.text, input.now());
-    await fs.rm(resolveInside(input.root, outcome.path), { force: true });
     await workDb.workFolderFile.deleteMany({ where: { registerId: input.registerId, path: planned.path, NOT: { id: outcome.rowId } } });
     await workDb.workFolderFile.update({ where: { id: outcome.rowId }, data: { path: planned.path } });
   }
@@ -56,7 +71,8 @@ export async function settleConflict(input: ReadbackInput, scan: Scan, id: strin
   if (found.entity === 'diary') throw new AppError(409, 'Il diario non si riscrive: una voce già scritta resta com’è. Si può solo tenere la versione dell’app.');
   const preferred = await scanFolder(input, new Set([found.path]));
   const mine = preferred.outcomes.filter((o) => o.path === found.path);
-  if (mine.length !== 1) throw new AppError(404, STALE);
+  // The text applied is the one the lawyer answered about: a file changed between the list and the answer is not.
+  if (mine.length !== 1 || mine[0].text !== found.text) throw new AppError(404, STALE);
   const { changed, retry } = await applyScan(mine);
   if (mine[0].invalid) throw new AppError(409, mine[0].invalid);
   if (retry) throw new AppError(409, 'La scheda è stata modificata altrove: ricaricarla e riprovare.', 'version_conflict');
@@ -68,8 +84,8 @@ export async function settleInvalid(input: ReadbackInput, scan: Scan, id: string
   // A copy of an anchored note in a practice's folder (an earlier layout): the note is the common file, which stays as it is, any
   // conflict on it included. Only the copy goes, kept first, with its record; nothing is written from the database.
   if (isLegacyAnchored(found)) {
+    await removeIfSame(input.root, found.path, found.text);
     if (found.text !== null) await keepCopy(input.root, REPLACED_DIR, found.path, found.text, input.now());
-    await fs.rm(resolveInside(input.root, found.path), { force: true });
     if (found.rowId !== null) await workDb.workFolderFile.delete({ where: { id: found.rowId } });
     return { force: [], changed: false };
   }

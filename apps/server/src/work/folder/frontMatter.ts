@@ -15,6 +15,7 @@ const FENCE = '---';
 
 /** The most a front matter block may be when it is read back (a size limit before any parsing, spec §8.2). */
 export const MAX_FRONT_MATTER_BYTES = 256 * 1024;
+const MAX_FRONT_MATTER_LINES = 1000;
 
 // Words a YAML 1.1 reader (Obsidian's may be one) takes for a boolean or a null, which the core schema leaves as text.
 const YAML_1_1_WORDS = /^(?:y|yes|n|no|on|off|true|false|null|~)$/i;
@@ -68,6 +69,8 @@ export function parseDocument(text: string): ParsedDocument {
   if (end < 0) throw new Error('front matter not closed');
   const block = lines.slice(1, end).join('\n');
   if (Buffer.byteLength(block, 'utf8') > MAX_FRONT_MATTER_BYTES) throw new Error('front matter too large');
+  // The parser's check of repeated keys grows with the square of their number: a front matter has tens of keys.
+  if (end > MAX_FRONT_MATTER_LINES) throw new Error('front matter too large');
   const parsed: unknown = block.trim() === '' ? {} : load(block);
   if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('front matter is not a mapping');
   return { front: parsed as Record<string, unknown>, body: lines.slice(end + 1).join('\n').replace(/^\n/, '') };

@@ -7,7 +7,7 @@ import { inWork } from '../service/common';
 import { announceWorkWrite, onWorkWrite } from '../notifier';
 import { layoutFolder, type NameStyle } from './layout';
 import { loadFolderModel } from './load';
-import { applyScan, reviewOf, scanFolder, type ReadbackInput, type Scan } from './readback';
+import { applyScan, reviewOf, scanFolder, type ReadbackInput, type Refusals, type Scan } from './readback';
 import { settleConflict, settleDeletion, settleInvalid, type Settled } from './resolve';
 import { EMPTY_REVIEW, type FolderReview, type IgnoredEdit } from './review';
 import { pinsFrom, writeFolder, type WriteReport } from './writer';
@@ -136,6 +136,10 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
 
   /** The last lists recorded, so that a finding waiting run after run is one event, not one a minute. */
   let lastLists = '';
+  /** How many files the last pass could not apply for an internal error: told again only when it changes. */
+  let lastFailed = 0;
+  /** The texts a service refused, not sent to it again while they stay the same. */
+  const refusals: Refusals = new Map();
 
   /**
    * What went wrong in the last pass (the failure, the error codes and how many): a trouble that stays the same is told
@@ -166,11 +170,12 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
         try {
           const readStarted = Date.now();
           const scan = await scanFolder(input);
-          const applied = await applyScan(scan.outcomes);
+          const applied = await applyScan(scan.outcomes, refusals);
           const found = reviewOf(scan.outcomes, scan.at);
           // What the read-back did, as counts (src/work/activity.ts): never a path, a key's value or a name.
-          const lists = [found.review.conflicts.length, found.review.invalid.length, found.review.deletions.length].join(' ');
-          const acted = Object.values(applied.applied).some((n) => n > 0) || applied.moved > 0 || applied.failed > 0 || applied.refused > 0 || found.ignored.length > 0;
+          // The lists by their findings' ids: a refusal or a conflict that waits pass after pass is one event, a new one another.
+          const lists = [...found.review.conflicts, ...found.review.invalid, ...found.review.deletions].map((item) => item.id).sort().join(' ');
+          const acted = Object.values(applied.applied).some((n) => n > 0) || applied.moved > 0 || found.ignored.length > 0 || (applied.failed > 0 && applied.failed !== lastFailed);
           if (acted || lists !== lastLists) {
             lastLists = lists;
             await recordActivity(workDb, registerId, 'folder_read', {
@@ -195,7 +200,8 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
           ignored.clear();
           for (const edit of recent) ignored.set(edit.id, edit);
           review = { ...found.review, ignored: recent };
-          if (applied.failed > 0) report(`folder: ${applied.failed} file(s) not applied (internal error)`);
+          if (applied.failed > 0 && applied.failed !== lastFailed) report(`folder: ${applied.failed} file(s) not applied (internal error)`);
+          lastFailed = applied.failed;
           if (applied.changed) {
             // The database moved: the writer writes from what it is now, and the sidecar's alerts are told as for any write.
             model = await loadFolderModel(userId);

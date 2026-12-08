@@ -46,7 +46,8 @@ export function shown(value: unknown, max = 2000): string | null {
   return text.length > max ? `${text.slice(0, max)}…` : text;
 }
 
-const code = (text: string): string => `\`${text.replace(/`/g, "'")}\``;
+// A name may hold anything a filesystem allows (a new line on macOS): in the list an agent reads, it stays one code span.
+const code = (text: string): string => `\`${text.replace(/`/g, "'").replace(/[\u0000-\u001f\u007f\u2028\u2029]/g, '�')}\``;
 
 /** The count of what waits for the lawyer. */
 export const pending = (review: FolderReview): number => review.conflicts.length + review.invalid.length + review.deletions.length;

@@ -31,6 +31,23 @@ export function listDiary(userId: string, practiceCode: string) {
   });
 }
 
+/**
+ * Several entries of one practice in one transaction (the folder's read-back: a diary file appended with three entries is
+ * three entries or none, never the first two again on the next pass).
+ */
+export function createDiaryEntries(userId: string, inputs: ReadonlyArray<z.infer<typeof createDiarySchema>>) {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
+    for (const input of inputs) {
+      const practice = await livePractice(tx, registerId, input.practice);
+      await assertAssignable(tx, input.authorMemberId, null);
+      const row = await tx.workDiaryEntry.create({
+        data: { registerId, practiceId: practice.id, date: input.date ?? todayRome(), authorMemberId: input.authorMemberId ?? selfMemberId, text: input.text, kind: input.kind },
+      });
+      await logChanges(tx, registerId, 'diary', practice.code, null, { date: row.date, authorMemberId: row.authorMemberId, text: row.text, kind: row.kind });
+    }
+  });
+}
+
 export function createDiaryEntry(userId: string, input: z.infer<typeof createDiarySchema>) {
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const practice = await livePractice(tx, registerId, input.practice);

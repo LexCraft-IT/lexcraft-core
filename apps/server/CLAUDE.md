@@ -378,6 +378,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   **Typed events**: `folder_read` (counts by kind of file applied, created, moved, refused, the lists' sizes; recorded
   when something was done or the lists changed, so a waiting conflict is one event) and `folder_settled` (the finding's
   kind, the choice, the kind of file).
+  **Bounds** (the attack review): every file is read through `readRegular` (no link, no hard link, no FIFO, 1 MiB from the
+  open handle); a pass reads at most `PASS_BYTES` (64 MiB) and creates at most `PASS_CREATIONS` (100) events and notes,
+  the rest waits for the next pass, and a pass that ran out proposes no deletion; a front matter has at most 1,000
+  lines; the app's blocks are cut by `indexOf`, bodies trimmed by `trimEnd` (both were quadratic as regular
+  expressions). A text a service refused is not sent again while it stays the same (`Refusals`); a diary file's new
+  entries are one transaction (`createDiaryEntries`); an answer applies or removes a file only if it still holds the
+  text the lawyer answered about, in a folder inside the root; a file name's control characters never leave its code
+  span in `conflitti.md`.
 - Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
   app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's

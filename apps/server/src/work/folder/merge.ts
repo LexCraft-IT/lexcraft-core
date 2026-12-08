@@ -17,7 +17,7 @@ import { OBSIDIAN_KEYS } from './keys';
 export type Doc = { front: Record<string, unknown>; body: string };
 
 /** Line ends as `\n`, nothing blank at the top, nothing trailing: the form `renderDocument` writes a body in. */
-export const normBody = (body: string): string => body.replace(/\r\n?/g, '\n').replace(/^\n+/, '').replace(/\s+$/, '');
+export const normBody = (body: string): string => body.replace(/\r\n?/g, '\n').replace(/^\n+/, '').trimEnd();
 
 /** An empty string and a missing value both mean «none». */
 const norm = (value: unknown): unknown => (value === '' || value === undefined ? null : value);
@@ -72,15 +72,40 @@ export function mergeDocs(base: Doc, file: Doc, ours: Doc, spec: MergeSpec, pref
 
 // --- Practice: the app's blocks inside the body ---------------------------------------------------------------------
 
-const BLOCK = /<!-- lexcraft:begin [a-z0-9-]+ -->[\s\S]*?<!-- lexcraft:end -->/g;
+const BEGIN = /^<!-- lexcraft:begin [a-z0-9-]+ -->/;
+const BEGIN_MARK = '<!-- lexcraft:begin ';
+const END_MARK = '<!-- lexcraft:end -->';
 const SEPARATOR = '\u0000';
+
+/**
+ * The body with each app block (a begin mark, anything, the next end mark) replaced by the separator. By `indexOf`, in
+ * linear time: a lazy regular expression over many begin marks without an end is quadratic, and a file is anyone's.
+ */
+function cutBlocks(text: string): string {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const begin = text.indexOf(BEGIN_MARK, at);
+    if (begin < 0) break;
+    if (!BEGIN.test(text.slice(begin, begin + 80))) {
+      out += text.slice(at, begin + BEGIN_MARK.length);
+      at = begin + BEGIN_MARK.length;
+      continue;
+    }
+    const end = text.indexOf(END_MARK, begin);
+    if (end < 0) break;
+    out += text.slice(at, begin) + SEPARATOR;
+    at = end + END_MARK.length;
+  }
+  return out + text.slice(at);
+}
 
 /**
  * The practice's own notes: the body without the blocks the app writes between marks. Null when a mark is left
  * without its pair (an edit that cut a block in half): the file is not read until it is mended.
  */
 export function practiceNotes(body: string): string | null {
-  const rest = body.replace(/\r\n?/g, '\n').replace(BLOCK, SEPARATOR);
+  const rest = cutBlocks(body.replace(/\r\n?/g, '\n'));
   if (rest.includes('lexcraft:begin') || rest.includes('lexcraft:end')) return null;
   return rest.split(SEPARATOR).map((part) => part.trim()).filter((part) => part !== '').join('\n\n');
 }
