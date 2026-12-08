@@ -25,6 +25,7 @@ import structlog
 from ...tools.cache_manager import get_cache_manager
 from ...tools.config import PERSISTENT_CACHE_DIR
 from ...tools.exceptions import DocumentNotFoundError, NetworkError
+from ...tools.failure_log import failure
 from ...tools.tls import IntermediateCertificateMismatch
 from .corte_cost import CorteCostReader
 from .curia import CuriaReader
@@ -131,8 +132,9 @@ class Resolver:
         try:
             decision = await asyncio.wait_for(call(), timeout)
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte=fonte, key=key, error=str(exc),
-                        error_type=type(exc).__name__)
+            # Which decision is named at debug only; the message may carry its address.
+            log.warning("Decision source failed", fonte=fonte, **failure(exc))
+            log.debug("Decision source failed", fonte=fonte, key=key)
             raise SourceUnavailable(fonte, str(exc)) from exc
         if decision is None:
             await self.absent.set(key, True)
@@ -177,8 +179,8 @@ class Resolver:
             try:
                 await self.pdfs.set(decision.identita.key(), base64.b64encode(pdf[0]).decode())
             except Exception as exc:  # noqa: BLE001
-                log.warning("Decision PDF not cached", key=decision.identita.key(),
-                            error_type=type(exc).__name__)
+                log.warning("Decision PDF not cached", error_type=type(exc).__name__)
+                log.debug("Decision PDF not cached", key=decision.identita.key())
         return decision
 
     async def original_pdf(self, identity: Identity) -> bytes | None:
@@ -191,7 +193,8 @@ class Resolver:
         try:
             cached = await self.pdfs.get(key)
         except Exception as exc:  # noqa: BLE001 - a broken cache costs a request, not the answer
-            log.warning("Decision PDF cache not read", key=key, error_type=type(exc).__name__)
+            log.warning("Decision PDF cache not read", error_type=type(exc).__name__)
+            log.debug("Decision PDF cache not read", key=key)
             cached = None
         if cached is not None:
             # served only while the decision's text is kept too: when the court withholds a
@@ -213,7 +216,8 @@ class Resolver:
             try:
                 await self.pdfs.delete(key)  # stale, or not a PDF
             except Exception as exc:  # noqa: BLE001
-                log.warning("Decision PDF entry not dropped", key=key, error_type=type(exc).__name__)
+                log.warning("Decision PDF entry not dropped", error_type=type(exc).__name__)
+                log.debug("Decision PDF entry not dropped", key=key)
         data = await asyncio.wait_for(
             self.italgiure.original_pdf(identity.archivio, identity.numero, identity.anno),
             ITALGIURE_TIMEOUT)
@@ -222,7 +226,8 @@ class Resolver:
         try:
             await self.pdfs.set(key, base64.b64encode(data).decode())
         except Exception as exc:  # noqa: BLE001
-            log.warning("Decision PDF not cached", key=key, error_type=type(exc).__name__)
+            log.warning("Decision PDF not cached", error_type=type(exc).__name__)
+            log.debug("Decision PDF not cached", key=key)
         return data
 
     async def _start(self, archivio: str) -> tuple[int, str] | None:
@@ -232,8 +237,7 @@ class Resolver:
                 start = await asyncio.wait_for(
                     self.italgiure.archive_start(archivio), ITALGIURE_TIMEOUT)
             except _SOURCE_ERRORS as exc:
-                log.warning("Italgiure archive start unknown", archivio=archivio,
-                            error=str(exc))
+                log.warning("Italgiure archive start unknown", archivio=archivio, **failure(exc))
                 return None  # not cached: tried again on the next miss
             if start is None:
                 return None  # unreadable: not kept either
@@ -263,8 +267,8 @@ class Resolver:
                 decisions = await asyncio.wait_for(
                     self.curia.lookup(ref.corte, ref.numero, ref.anno), CURIA_TIMEOUT)
             except _SOURCE_ERRORS as exc:
-                log.warning("Decision source failed", fonte="curia", key=key, error=str(exc),
-                            error_type=type(exc).__name__)
+                log.warning("Decision source failed", fonte="curia", **failure(exc))
+                log.debug("Decision source failed", fonte="curia", key=key)
                 raise SourceUnavailable("curia", str(exc)) from exc
             if not decisions:
                 await self.absent.set(key, True)
@@ -338,8 +342,7 @@ class Resolver:
                 # a measure with that number the reader cannot identify could be the one asked for
                 raise ga.SourceChanged("giustizia-amministrativa: un provvedimento senza ECLI leggibile")
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte="giustizia_amministrativa", error=str(exc),
-                        error_type=type(exc).__name__)
+            log.warning("Decision source failed", fonte="giustizia_amministrativa", **failure(exc))
             raise SourceUnavailable("giustizia_amministrativa", str(exc)) from exc
         measures = [(d, r) for sede, r in same if (d := ga.to_decision(r, ref.corte, sede)) is not None]
         wanted = ((ref.provvedimento,) if ref.provvedimento
@@ -358,8 +361,7 @@ class Resolver:
         try:
             decision = await asyncio.wait_for(self._admin_text(decision, result), GA_TIMEOUT)
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte="giustizia_amministrativa", error=str(exc),
-                        error_type=type(exc).__name__)
+            log.warning("Decision source failed", fonte="giustizia_amministrativa", **failure(exc))
             raise SourceUnavailable("giustizia_amministrativa", str(exc)) from exc
         avvisi: list[dict[str, str]] = []
         if ref.corte == "tar" and not ref.sede and decision.identita.sede:

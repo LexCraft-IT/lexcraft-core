@@ -254,7 +254,8 @@ def to_decision(doc: dict, archivio: str) -> Decision:
     if not testo and not flat:
         # no text and no notice (a missing `ocr`, a renamed field): never presented as the
         # source's anonymisation
-        log.warning("Italgiure record without text", id=_scalar(doc.get("id")))
+        log.warning("Italgiure record without text")
+        log.debug("Italgiure record without text", id=_scalar(doc.get("id")))
     return decision
 
 
@@ -350,7 +351,7 @@ class ItalgiureReader:
                     aiohttp.ClientError) as exc:
                 # the homepage often times out (2026-10-07) and the select sets the cookie
                 # itself: the retry goes ahead, and the attempt counts for the requests queued
-                log.warning("Italgiure homepage not fetched", error=type(exc).__name__)
+                log.warning("Italgiure homepage not fetched", error_type=type(exc).__name__)
             finally:
                 self._generation += 1
 
@@ -432,14 +433,18 @@ class ItalgiureReader:
         except PdfRefused as exc:
             if exc.kind != "unreadable":
                 # a damaged file (cut short, corrupt): never served as the court's
-                log.warning("Original PDF damaged", key=ident.key(), reason=str(exc))
+                # PdfRefused's words are this reader's own («not a PDF», «over the size limit»).
+                log.warning("Original PDF damaged", reason=str(exc))
+                log.debug("Original PDF damaged", key=ident.key())
                 return None
             # a file with nothing to read the header from (no text layer, too many pages, too
             # slow): nothing contradicts the record and the filename, which were checked
-            log.warning("Original PDF header not read", key=ident.key(), reason=str(exc))
+            log.warning("Original PDF header not read", reason=str(exc))
+            log.debug("Original PDF header not read", key=ident.key())
             header = None
         if header is not None and header != (numero, anno):
-            log.warning("Original PDF names another decision", key=ident.key())
+            log.warning("Original PDF names another decision")
+            log.debug("Original PDF names another decision", key=ident.key())
             return None
         return data
 
@@ -471,8 +476,8 @@ class ItalgiureReader:
         except asyncio.TimeoutError:
             data_pdf, reason = None, "PDF step timed out"
         if data_pdf is None:
-            log.warning("Decision read from the archive's text, not the PDF",
-                        key=decision.identita.key(), reason=reason)
+            log.warning("Decision read from the archive's text, not the PDF", reason=reason)
+            log.debug("Decision read from the archive's text, not the PDF", key=decision.identita.key())
             decision.testo_origine = "archivio"
             return decision, None
         return decision, data_pdf
