@@ -1,0 +1,55 @@
+# Plan: the desktop app's local MCP (T145)
+
+Spec: `docs/superpowers/specs/2026-12-08-desktop-local-mcp-design.md`. No code before the owners have seen the spec
+and answered §11. Each PR is small, opened into its repository's `develop`, reviewed once by an independent reader;
+the attack review (spec §10) runs on PRs 1, 3 and 5 together before the app's release. This session commits, pushes
+and opens PRs; it never merges.
+
+## PR 1 — core: the MCP listener (lexcraft-core)
+
+- `McpConnection` and `McpEvent` in the local schema (a local migration, `npm run local:migration`; reserve it in the
+  owners' register first).
+- `src/local/mcp/` : the stdin line `mcp-grant=<id> client=<name> hash=<hex>` and `mcp-revoke=<id>`, the stdout line
+  `LEXCRAFT_MCP_CONNECT`, the `POST /api/local/mcp/connect` and `GET`/`DELETE /api/local/mcp/connections` routes
+  for the page (window guard).
+- The second listener (Unix socket / named pipe), opened while a connection is live: token guard, browser-header
+  refusal, the allow-list table (spec §4.2–4.3), `whenReady`, the writer's source `mcp`, the per-connection limits,
+  `McpEvent` rows.
+- `main.ts`'s header: the contract lines.
+- Tests: spec §9, core. Runs: the touched files on the local file, then a throwaway Postgres for the server job.
+
+## PR 2 — lexcraft-mcp: the shared confirmation
+
+- `src/confirmation.ts` takes `callerOf` as an option; online behaviour unchanged (its tests unchanged and green).
+
+## PR 3 — lexcraft-mcp: the local entry, reads
+
+- `src/local/main.ts` (stdio, SDK v2, both protocol legs), `src/local/core.ts` (HTTP over the socket, the token,
+  `X-LexCraft-Tool`), the app-closed answer, the read tools of spec §4.2 and the sources' three.
+- `npm run build:local`: one bundled file, its size written into the spec §2.
+- Tests against the stub; one run against a real local server.
+
+## PR 4 — lexcraft-mcp: writes and the trash
+
+- The W tools, starting from `src/tools/impegni.ts` of #4 for the impegni; `work_cestina` with the
+  confirmation, `work_ripristina`. #4's commits are kept, as #837 kept them in the core.
+
+## PR 5 — lexcraft-app: bundle, consent, configuration
+
+- `mcp/` submodule at a lexcraft-mcp tag, `scripts/build-resources.mjs` copies the bundled file into
+  `resources/mcp/`; `scripts/check-pins.mjs` holds it.
+- `src-tauri/src/mcp.rs`: the `LEXCRAFT_MCP_CONNECT` line, the native dialog, the token, the configuration writer
+  (spec §7), the `mcp-grant` and `mcp-revoke` lines, the launch check of the entries.
+- Tests: the writer's fixtures; `npm test`'s invariants.
+
+## PR 6 — lexcraft-web: «App AI collegate» in Settings
+
+- The section, local mode only: connect, the list, revoke. Its owners say when and who.
+
+## PR 7 — B2's tools, once core #841's code is merged.
+
+## Then
+
+- Attack review (spec §10) on PRs 1, 3, 4, 5; findings fixed.
+- Live test on an owner's Mac (spec §9, «Live»), from a .dmg of the release workflow.
+- Order of release: core tag → lexcraft-mcp tag → app pins both → app release.
