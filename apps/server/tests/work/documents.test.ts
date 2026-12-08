@@ -82,6 +82,14 @@ describe('what a file is (spec §2.3, §8.2)', () => {
     expect(cleanFolder('')).toBe('');
     for (const bad of ['a/b/c/d/e', 'a//b', '../Prove', 'Prove/..', 'a\\b', 'Prove\u0000', 'x'.repeat(61), '/Prove']) expect({ bad, folder: cleanFolder(bad) }).toEqual({ bad, folder: null });
     expect(cleanFolder('x'.repeat(60))).toBe('x'.repeat(60));
+    // At most 200 characters in all, as the table's CHECK.
+    expect(cleanFolder(['a', 'b', 'c'].map((c) => c.repeat(60)).join('/') + '/' + 'd'.repeat(17))).toHaveLength(200);
+    expect(cleanFolder(['a', 'b', 'c', 'd'].map((c) => c.repeat(60)).join('/'))).toBeNull();
+    // What is not shown, or changes what is shown, goes: a name cannot hide its real extension.
+    expect(cleanFileName('fattura\u202efdp.exe')).toBe('fatturafdp.exe');
+    expect(cleanFileName('a\u200b\u2066b\ufeff.pdf')).toBe('ab.pdf');
+    expect(cleanFileName('\u202e')).toBeNull();
+    expect(cleanFolder('Pro\u200bve/\u202eSub')).toBe('Prove/Sub');
   });
 });
 
@@ -210,6 +218,8 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
       [{ practice: practice.code, proceeding: other.proceeding.code, event: event.code }, 400],
       [{ practice: practice.code, date: '2027-02-30' }, 400],
       [{ practice: practice.code, name: '///' }, 400],
+      [{ practice: practice.code, name: `${'n'.repeat(300)}.pdf` }, 400],
+      [{ practice: practice.code, folder: ['a', 'b', 'c', 'd'].map((c) => c.repeat(60)).join('/') }, 400],
       [{ practice: practice.code, owner: 'Canarino Rossi' }, 400],
       [{ practice: 'P-999' }, 404],
       [{}, 400],
@@ -298,10 +308,21 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
     expect(await ids(`?practice=${practice.code}&folder=${encodeURIComponent('Atti di causa')}`)).toEqual(['a.pdf', 'b.docx']);
     expect(await ids(`?practice=${practice.code}&folder=${encodeURIComponent('Atti di causa/Memorie')}`)).toEqual(['b.docx']);
     expect(await ids(`?practice=${practice.code}&folder=`)).toEqual(['d.pdf']);
+    // A folder is exactly itself and its subfolders: case counts, and `_` and `%` are characters.
+    for (const [name, folder] of [['p1.pdf', 'prove/Sub'], ['p2.pdf', 'A_B/c'], ['p3.pdf', 'AxB/c'], ['p4.pdf', 'Prove/Sub']] as const) await upload(api, { practice: practice.code, folder, date: '2026-12-01' }, { content: Buffer.from(name), name });
+    expect(await ids(`?practice=${practice.code}&folder=Prove`)).toEqual(['c.jpg', 'p4.pdf']);
+    expect(await ids(`?practice=${practice.code}&folder=A_B`)).toEqual(['p2.pdf']);
+    expect(await ids(`?practice=${practice.code}&folder=${encodeURIComponent('A%')}`)).toEqual([]);
     expect(await ids(`?event=${event.code}`)).toEqual(['b.docx']);
     expect(await ids(`?proceeding=${proceeding.code}`)).toEqual(['b.docx', 'c.jpg']);
-    expect(await ids('?type=pdf')).toEqual(['d.pdf', 'a.pdf', 'altro.pdf']);
+    expect(await ids('?type=pdf')).toEqual(['d.pdf', 'a.pdf', 'altro.pdf', 'p4.pdf', 'p3.pdf', 'p2.pdf', 'p1.pdf']);
     for (const bad of ['folder=Prove', `practice=${practice.code}&folder=a/b/c/d/e`, 'type=svg', 'cursor=non-un-id', 'scope=team']) expect({ bad, status: (await api.get(`/documents?${bad}`)).status }).toEqual({ bad, status: 400 });
+    // «I miei»: the practices the session's member answers for; none yet, then this one.
+    expect(await ids('?scope=mine')).toEqual([]);
+    const self = (await api.get('/org')).body.self as string;
+    const card = (await api.get(`/practices/${practice.code}`)).body;
+    expect((await api.patch(`/practices/${practice.code}`, { version: card.version, responsibleMemberId: self })).status).toBe(200);
+    expect(await ids('?scope=mine')).toHaveLength(8);
     // Paging: the cursor is the last row of the page.
     const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id } });
     const row = await prisma.workPractice.findFirstOrThrow({ where: { registerId: register.id, code: practice.code } });
@@ -312,7 +333,7 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
     const second = (await api.get(`/documents?practice=${practice.code}&cursor=${first.nextCursor}`)).body;
     expect(second.nextCursor).toBeNull();
     const all = [...first.documents, ...second.documents].map((document: { id: string }) => document.id);
-    expect(new Set(all).size).toBe(154);
+    expect(new Set(all).size).toBe(158);
     // A document with no version yet (rows written by hand) is listed with no file.
     expect(second.documents.find((document: { name: string }) => document.name.startsWith('doc-'))).toMatchObject({ currentVersion: 0, hasFile: false, preview: null });
   });
@@ -326,7 +347,7 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
     expect((await api.get(`/documents/${document.id}`)).body.hasFile).toBe(false);
     const got = await content(api, document.id);
     expect({ status: got.status, error: JSON.parse((got.body as Buffer).toString()).error }).toEqual({ status: 503, error: 'document_store_unavailable' });
-    expect((await content(api, document.id, '?number=7')).status).toBe(404);
+    expect((await content(api, document.id, '?number=7')).status).toBe(400);
     // Without the store the app does not take a file at all, and says so.
     const saved = process.env.WORK_FILES_DIR;
     delete process.env.WORK_FILES_DIR;
