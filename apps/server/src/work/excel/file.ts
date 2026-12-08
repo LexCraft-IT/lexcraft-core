@@ -88,8 +88,8 @@ export function writeFileAtomic(target: string, data: Uint8Array): void {
     } finally {
       fs.closeSync(fd);
     }
-    checkTarget(target);
-    fs.renameSync(temp, target);
+    const replacing = checkTarget(target) !== null;
+    renameReplacing(temp, target, replacing);
     temp = null;
     syncFolder(dir);
   } catch (error) {
@@ -101,6 +101,26 @@ export function writeFileAtomic(target: string, data: Uint8Array): void {
       } catch {
         // Already gone, or not ours to remove any more: nothing else to do.
       }
+    }
+  }
+}
+
+/**
+ * The rename that puts the file in place. On Windows a file open in Excel, or held a moment by OneDrive or the indexer,
+ * refuses to be replaced with EPERM or EACCES as often as with EBUSY: the rename is tried again for about a second, then
+ * said to be a file in use, which is what it nearly always is.
+ */
+function renameReplacing(temp: string, target: string, replacing: boolean): void {
+  const held = new Set(['EPERM', 'EACCES', 'EBUSY']);
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      fs.renameSync(temp, target);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? '';
+      if (process.platform !== 'win32' || !replacing || !held.has(code)) throw error;
+      if (attempt >= 9) throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100);
     }
   }
 }

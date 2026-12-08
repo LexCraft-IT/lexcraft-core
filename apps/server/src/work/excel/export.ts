@@ -21,6 +21,8 @@ export const noBodySchema = z.object({}).strict();
 export const suggestedName = (today: string): string => `LexCraft-registro-${today}.xlsx`;
 
 export async function exportWorkbook(userId: string, input: z.infer<typeof exportSchema>): Promise<{ written: true; name: string }> {
+  // Work answers before the dialog opens: a file not ready (its one-time steps) is said before the lawyer picks a file.
+  await inWork(userId, async () => undefined);
   const target = await requestPick({ mode: 'save', name: suggestedName(todayRome()), ext: 'xlsx', cancelled: 'Esportazione annullata.' });
   const today = todayRome();
   const rows = await inWork(userId, (tx, registerId) => collectWorkbookRows(tx, registerId, today, input.includeLog === true));
