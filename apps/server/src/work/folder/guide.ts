@@ -16,7 +16,7 @@ export const AGENTS_MD = `${PLAIN_TEXT}
 
 # Come si lavora in questa cartella
 
-Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo database cifrato e li scrive qui come file di testo: un file per cosa, con i campi in testa (front matter YAML piatto) e il testo sotto. **In questa versione la cartella è una vista in sola lettura: l'app la scrive, ma non rilegge ancora ciò che vi si modifica.** Una modifica fatta qui non arriva nell'app (né le sue scadenze, né i suoi avvisi), e l'app smette di aggiornare il file modificato. Per cambiare un dato, usare l'app.
+Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo database cifrato e li scrive qui come file di testo: un file per cosa, con i campi in testa (front matter YAML piatto) e il testo sotto. Le modifiche fatte qui l'app le rilegge, le controlla con le stesse regole delle sue schermate e le applica; ciò che non è valido non viene applicato e resta elencato in \`_lexcraft/conflitti.md\`.
 
 ## Dove sta cosa
 
@@ -33,7 +33,7 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
 - \`Scadenzario/\`: \`Settimana.md\`, \`Mese.md\`, \`Allarmi.md\`, \`Regole.md\`. Sono viste scritte dall'app, in sola lettura: per sapere cosa scade non serve girare ogni pratica.
 - \`_lexcraft/\`: i file dell'app.
 
-## Cosa si potrà modificare (non ancora: vedi sopra)
+## Cosa si può modificare
 
 - I campi del front matter, **tranne** quelli che iniziano con \`calcolato_\`: sono calcolati dall'app, una modifica viene ignorata e riscritta.
 - Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Anche il corpo di \`Note ancorate/*.md\` è il testo di una nota e si può modificare.
@@ -71,12 +71,13 @@ export const README_MD = `${PLAIN_TEXT}
 
 Questa cartella è tua: la scrive LexCraft e puoi aprirla con un editor di testo o con Obsidian. Ogni pratica ha la sua cartella, con un file per procedimento, per evento e per compito, il diario, le note e i testi delle norme.
 
-- **Per ora è una vista in sola lettura**: l'app non rilegge ancora le modifiche fatte qui, e un file modificato non viene più aggiornato. Per cambiare un dato, usa l'app.
+- Puoi modificare i campi in testa a ogni file e il testo delle note. L'app rilegge le modifiche e le applica con le regole delle sue schermate.
 - I campi che iniziano con \`calcolato_\` li calcola l'app: se li cambi, li riscrive.
 - \`Fonti/\` e \`Scadenzario/\` sono in sola lettura. I testi delle norme non si modificano.
 - \`AGENTS.md\` spiega a un agente come lavorare qui. Se lo apri a un agente, ricorda l'avvertenza in cima.
+- Se un file ha un errore, l'app non lo applica e lo elenca in \`_lexcraft/conflitti.md\`.
 
-Il database cifrato resta l'archivio di riferimento: questa cartella ne è una vista, non una copia di sicurezza.
+Il database cifrato resta l'archivio di riferimento: questa cartella ne è una vista che si può modificare, non una copia di sicurezza.
 `;
 
 /** `Documenti.md`: written once, never changed by the app; the lawyer's own links to the client's documents. */

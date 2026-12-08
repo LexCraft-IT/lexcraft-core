@@ -206,11 +206,11 @@ describe('AGENTS.md (spec §8.6, §8.5)', () => {
   });
 
   it('says what may be edited and what never, and to validate against the schemas', () => {
-    expect(AGENTS_MD).toMatch(/Cosa si potrà modificare[\s\S]*calcolato_[\s\S]*nuovo-[\s\S]*in fondo/);
-    // Until the read-back, both guides say the folder is a view: an edit reaches nothing (the review of #795).
-    expect(AGENTS_MD).toContain('vista in sola lettura');
-    expect(README_MD).toContain('vista in sola lettura');
-    expect(`${AGENTS_MD}${README_MD}`).not.toMatch(/rilegge le modifiche e le applica|le rilegge, le controlla/);
+    expect(AGENTS_MD).toMatch(/Cosa si può modificare[\s\S]*calcolato_[\s\S]*nuovo-[\s\S]*in fondo/);
+    // With the read-back, the guides say that an edit is read and applied, and where a refused one is listed.
+    expect(AGENTS_MD).toContain('rilegge');
+    expect(README_MD).toContain('conflitti.md');
+    expect(`${AGENTS_MD}${README_MD}`).not.toContain('vista in sola lettura');
     expect(AGENTS_MD).toMatch(/Cosa non si tocca mai[\s\S]*Fonti\/[\s\S]*passaggio[\s\S]*_lexcraft\//);
     expect(AGENTS_MD).toMatch(/_lexcraft\/schema\//);
     const files = byPath(layoutFolder(model()).files);

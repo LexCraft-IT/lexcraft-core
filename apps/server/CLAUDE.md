@@ -322,8 +322,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   never the old texts: `responsabile` and `collaboratore` (and an event's or a task's `responsabile`) are a member's
   name, the parties of a practice and of a proceeding are `calcolato_parti` («Cliente: name», read-only: parties
   change in the app only), and the task that IS an event (`Task.isEventTask`) is the event's file, never a task's.
-  Until the read-back lands, `AGENTS.md` and `README.md` say the folder is a view only: an edit there reaches nothing
-  and the edited file is no longer updated. A trouble that stays the same (a failure, the same error codes) is told once
+  `AGENTS.md` and `README.md` say what the read-back (below) reads and applies. A trouble that stays the same (a failure, the same error codes) is told once
   in the log and as an event, not once a pass. Before a file is read or replaced its folder is checked to be the root's
   once links are resolved (`assertParentInside`), and an editable file is replaced only if its size and last change are
   still those read (spec §5.7). `folderRootProblem` compares real paths, case-folded on Windows and macOS. Every file of the folder is read through `safeRead.ts`'s
