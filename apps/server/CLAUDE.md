@@ -255,7 +255,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   a day.
   The Word preview (`documents/wordPreview.ts`, `GET /documents/:id/preview`) **builds** its HTML from its own tags
   around escaped text (paragraphs, headings, bold, italic, underline, lists, tables with spans); nothing of the
-  file's markup is passed through, so there is nothing to filter. Bounds: 20 MB of file, 50 MB inflated
+  file's markup is passed through, so there is nothing to filter. It reads the part in **one linear pass, tag by
+  tag with `indexOf`**, never a regular expression over the body: unclosed tags made the first version quadratic
+  and blind to its deadline (attack review). Bounds: 20 MB of file, 50 MB inflated
   (`zipEntry` of `src/pratica/docText.ts`, now taking a bound), 5 MB of HTML, a deadline. PDF and images are the
   page's to draw from `/content`.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,

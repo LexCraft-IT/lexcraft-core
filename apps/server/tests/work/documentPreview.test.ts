@@ -112,6 +112,30 @@ describe('a Word file, as HTML built from the converter\'s own tags (spec §8.3)
     expect(html).not.toMatch(/esempio\.invalid|rId|onclick|<script|<img|<object|javascript:|\u0000/);
   });
 
+  it('reads an empty paragraph written as one tag without swallowing what follows, and a toggle switched off in either quotes', () => {
+    const html = wordPreview(word([
+      '<w:p w:rsidR="00A1"/>',
+      '<w:tbl><w:tr><w:tc>' + para(run('dentro')) + '</w:tc></w:tr></w:tbl>',
+      para(run('dopo')),
+      para(`${run('a', "<w:b w:val='0'/>")}${run('b', '<w:i w:val="off"/>')}${run('c', '<w:u w:val="none"/>')}${run('d', '<w:b w:val="1"/>')}`),
+      // A table inside a cell: its text joins the cell that holds it.
+      '<w:tbl><w:tr><w:tc>' + para(run('fuori')) + '<w:tbl><w:tr><w:tc>' + para(run('annidata')) + '</w:tc></w:tr></w:tbl></w:tc><w:tc>' + para(run('accanto')) + '</w:tc></w:tr></w:tbl>',
+    ].join('')));
+    expect(html).toBe('<p></p><table><tr><td>dentro</td></tr></table><p>dopo</p><p>abc<strong>d</strong></p><table><tr><td>fuori<br>annidata</td><td>accanto</td></tr></table>');
+  });
+
+  it('grows with the file, never faster: thousands of tags left open take milliseconds', () => {
+    for (const body of ['<w:p '.repeat(200_000), '<w:p>'.repeat(200_000), '<w:body>'.repeat(200_000), `<w:p><w:r>${'<w:t '.repeat(200_000)}`, '<w:tbl><w:tr>'.repeat(100_000), `${'<w:p>'.repeat(100_000)}${'</w:p>'.repeat(100_000)}`]) {
+      const started = Date.now();
+      try {
+        wordPreview(word(body));
+      } catch (error) {
+        expect(error).toBeInstanceOf(WordPreviewError);
+      }
+      expect(Date.now() - started).toBeLessThan(3000);
+    }
+  });
+
   it('stops within its bounds: a file too large, a part that inflates past 50 MB, a damaged package, no time left', () => {
     const fail = (fn: () => unknown) => {
       try {
