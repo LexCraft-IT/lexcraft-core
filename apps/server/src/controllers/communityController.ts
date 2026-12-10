@@ -9,7 +9,7 @@ import { withDailyLimit } from '../forum/limits';
 import { lockComment, lockThread } from '../forum/locks';
 import { notify } from '../forum/notify';
 import { moderatesSubject, readRoles } from '../forum/roles';
-import { appealStateOf } from '../forum/appeals';
+import { appealStateOf, type AppealRow } from '../forum/appeals';
 import {
   VALIDATIONS_SELECT, readThreshold, validatedAt, validatedRepliesOf, validatedThreadIds, validationSummary, withdrawValidations,
 } from '../forum/validation';
@@ -200,7 +200,7 @@ type PageContext = {
   viewer: { id: string; isModerator: boolean };
   authors: Authors;
   threshold: number;
-  appeals: { targetKind: string; targetId: string; status: string; createdAt: Date }[];
+  appeals: AppealRow[];
 };
 
 /**
@@ -220,7 +220,7 @@ function itemView(item: CommentRow, page: PageContext) {
     editedAt: item.editedAt,
     deleted: item.deletedAt !== null,
     removed: item.isHidden && !shown,
-    hidden: item.isHidden && shown ? { category: item.hiddenReason, appeal: appealStateOf(page.appeals, 'comment', item) } : null,
+    hidden: item.isHidden && shown ? { category: item.hiddenReason, ...appealStateOf(page.appeals, 'comment', item, own) } : null,
     ...voteSummaryOf(item, page.viewer.id),
     validation: shown ? validationSummary(item.validations, page.threshold, page.authors) : null,
     isOwner: own,
@@ -281,7 +281,7 @@ export const getThread = async (req: Request, res: Response) => {
   }
   const [threshold, appeals] = await Promise.all([
     readThreshold(prisma),
-    prisma.forumAppeal.findMany({ where: { threadId: thread.id }, select: { targetKind: true, targetId: true, status: true, createdAt: true } }),
+    prisma.forumAppeal.findMany({ where: { threadId: thread.id }, select: { targetKind: true, targetId: true, status: true, createdAt: true, decisionNote: true } }),
   ]);
   const accepted = acceptedId(thread);
   // Only what is visible leads: a hidden reply, in its author's or a moderator's view, keeps its place by score.
@@ -331,7 +331,7 @@ export const getThread = async (req: Request, res: Response) => {
     editedAt: thread.editedAt,
     deleted: thread.deletedAt !== null,
     locked: thread.lockedAt !== null,
-    hidden: thread.isHidden ? { category: thread.hiddenReason, appeal: appealStateOf(appeals, 'thread', thread) } : null,
+    hidden: thread.isHidden ? { category: thread.hiddenReason, ...appealStateOf(appeals, 'thread', thread, own) } : null,
     acceptedCommentId: accepted,
     ...voteSummaryOf(thread, viewerId),
     validation: thread.deletedAt === null ? validationSummary(thread.validations, threshold, authors) : null,
