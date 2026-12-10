@@ -780,8 +780,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
   side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
-  gloss written while the web's side is off is one the user could neither see nor remove), and `assistant_glosses` is
-  switched on only once the web shows glosses: today's web draws an unknown colour as yellow. `article_parts` (G-387 (a),
+  gloss written while the web's side is off is one the user could neither see nor remove). The web shows
+  glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
   spec 2026-10-29): a part of an article Normattiva splits as an entry of its own; on, a reference's comma reaches the
   API and the part that holds it is stored (`parte`, below); off, the article is stored as before. Switched on only once
   the web opens parts (3c).

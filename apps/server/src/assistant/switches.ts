@@ -13,8 +13,8 @@ export const APP_SWITCHES = {
   assistant_passages: 'Proposte e note dell’IA nella pratica, da validare a mano (D7b).',
   // D8: the connected application's side of glosses. Off: the delegated route that proposes them answers 404 and
   // the MCP does not list `omnilex_glossa_voce` (an entry's text is behind no switch). The route also needs
-  // `assistant_passages`, the web app's side where the user validates them. Switch this on only once the web shows
-  // glosses: today's web draws a gloss's missing colour as yellow.
+  // `assistant_passages`, the web app's side where the user validates them. The web shows a gloss as a card and counts
+  // it on its block's sign; it never draws one as a coloured mark.
   assistant_glosses: 'Glosse dell’IA sui passaggi, proposte dalle applicazioni collegate (D8).',
   // Gymnasium's courses («Percorsi», A1, spec 2026-10-23 §10.10). Off: every /api/lingo/corsi route and the
   // declaration's accept route answer 404, the card route refuses a module, the trash hides a course and a module
