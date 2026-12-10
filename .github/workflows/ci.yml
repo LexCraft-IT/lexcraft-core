@@ -9,6 +9,12 @@ on:
 permissions:
   contents: read
 
+# A newer push of the same branch replaces the runs of the one before: the queue is shared by the organisation's
+# repositories. Runs on main are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 jobs:
   visualex:
     name: Python API (${{ matrix.python-version }})
@@ -108,11 +114,38 @@ jobs:
           docker run --rm -e JWT_SECRET=ci -e DATABASE_URL=postgresql://ci:ci@127.0.0.1:5432/ci_test visualex-server \
             node -e "const fs = require('fs'); require('./dist/app'); for (const m of ['better-sqlite3', 'prisma']) if (fs.existsSync('node_modules/' + m)) { console.error(m + ' is in the runtime image'); process.exit(1); } console.log('ok');"
 
+  local-changes:
+    # macOS and Windows runners are the scarce ones: a pull request that touches none of what local mode is made of
+    # does not wait for them. Every push to develop and main still runs it. When in doubt it runs.
+    name: Does it touch local mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          # A pull request is checked out as its merge commit: the first parent is the base.
+          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && [ -n "$files" ]; then
+            printf '%s\n' "$files" | grep -qE '^(apps/server/|conventions$|\.gitmodules$|\.github/workflows/ci\.yml$)' || run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   local:
     # The desktop app's local mode (G-612; spec §8 and §10.7): tests/local/ and the Work test files of
     # apps/server/tests/local/work-files.txt on an encrypted SQLite file, with no Postgres, on both platforms of the
     # first version. Not a required check: the owners decide that once it has run green for a while.
     name: Local mode (${{ matrix.os }})
+    needs: local-changes
+    if: ${{ !cancelled() && needs.local-changes.outputs.run != 'false' }}
     strategy:
       fail-fast: false
       matrix:
