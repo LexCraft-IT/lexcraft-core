@@ -1318,7 +1318,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `appeal_rejected`; the author told, `appeal`; the queue's `hidingReason` is the log's, so after 12 months
   it reads «(tolto dopo 12 mesi)» and only the category is left, G-550); showing an item by any route closes its pending appeal as
   upheld with a fixed note, never the moderator's free reason (it may name who reported); the author's deletion of the item deletes its appeals; the hidden notice carries `appeal`
-  (`pending` | `rejected` | null). The profiles carry `roles` (public) and `validatedCount`; `GET
+  (`pending` | `rejected` | null) and, to the author alone after a rejection, `appealReason`; an `appeal` notification carries
+  `appeal: { status, reason } | null`, the decision it tells of (`forum/appeals.ts` `decisionToldBy`). The profiles carry `roles` (public) and `validatedCount`; `GET
   /forum/profiles/:profileId/validated` lists the visible contributions at the threshold. The export
   carries the roles, the validations given and the appeals, never who appointed or decided.
 - **LingoLex trace bank** (first slice of the study layer; plan in
