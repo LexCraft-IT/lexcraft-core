@@ -154,7 +154,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   reaches the app waits in `src/local/guards.ts`'s `whenReady`, while the page's files, the online status and the
   sources' routes do not. A request waits 20 s at most, then gets 503 `work_upgrading` with `Retry-After` and is never
   run afterwards (the web gives up at 30 s of its own); one whose client went away while it waited is not run either
-  (a write the lawyer saw fail must not happen later). The alert job starts after the gate. Never before READY, which
+  (a write the lawyer saw fail must not happen later). The alert job and the practice folder start after the gate. Never before READY, which
   the app's shell waits 30 s for before it kills the process, nor before the exchange, which it gives 10 s and which
   uses the database; and not left to the page's first request, since a window started at login is hidden and the
   alerts would wait on it. A step that fails leaves the file as it was and the gate open: every Work route answers 503
@@ -295,6 +295,50 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
   rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
   second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
+- The practice folder (spec §8, G-629; `src/work/folder/`), written by the app, never read back yet (the read-back, the
+  conflicts and the invalid-file list are the next pull request). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
+  (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
+  filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
+  code and short title): an environment flag, because the app keeps no settings table yet. `job.ts` writes at start-up and,
+  debounced, after each Work write (`notifier.ts`), reached from `main.ts` through `localFolderJob()` in `src/local/work.ts`
+  (loosely typed `require`, never an import); a failure is logged by error code only and never fails a Work write.
+  `GET /api/work/folder` (state) and `POST /api/work/folder/rewrite`; no route takes a path (spec §5.8).
+  `model.ts` is the plain data, `load.ts` reads it from the database (the only file here that does), `layout.ts` is a pure
+  function from the model to the list of files (paths, names, keys), `keys.ts` the one table of front matter keys the files
+  and the JSON Schemas of `_lexcraft/schema/` are both made from, `guide.ts` the text of `AGENTS.md`, `names.ts` the
+  sanitising of every name that becomes a path (`safeName`) and the lock (`resolveInside`), `frontMatter.ts` the flat YAML
+  (the `yaml` package, core schema, no custom tags; keys are Italian labels, computed ones `calcolato_*`, links wikilinks),
+  `writer.ts` the atomic write. The writer touches only a file whose text changed, never writes over an editable file
+  changed or removed outside (`heldBack`; a rewrite on request brings back the removed ones), keeps a practice's folder and
+  a note's or source's name once written but only a name of the style in force (`pinsFrom`: with `codes` no title is ever
+  carried over, and when the style changes the files nobody touched are moved to their new names), and takes the names from
+  one table passed to `layoutFolder`, so files and wikilinks agree (a pinned name is never given to another item, in any
+  case). It never reads, changes or replaces through a link at the file itself (`ELINK`) and checks the real path of the
+  deepest existing folder before every `mkdir` (`EOUTSIDE`). `Fonti/` is the stored `article_text` byte for byte, `0o444`;
+  one changed outside is put back and its copy kept in `_lexcraft/fonti-modificate/` (an update of the stored text keeps no
+  copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
+  `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
+  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back will
+  compare with: path, content and fingerprint are personal and never mirrored. The files carry members and parties,
+  never the old texts: `responsabile` and `collaboratore` (and an event's or a task's `responsabile`) are a member's
+  name, the parties of a practice and of a proceeding are `calcolato_parti` («Cliente: name», read-only: parties
+  change in the app only), and the task that IS an event (`Task.isEventTask`) is the event's file, never a task's.
+  Until the read-back lands, `AGENTS.md` and `README.md` say the folder is a view only: an edit there reaches nothing
+  and the edited file is no longer updated. A trouble that stays the same (a failure, the same error codes) is told once
+  in the log and as an event, not once a pass. Before a file is read or replaced its folder is checked to be the root's
+  once links are resolved (`assertParentInside`), and an editable file is replaced only if its size and last change are
+  still those read (spec §5.7). `folderRootProblem` compares real paths, case-folded on Windows and macOS. Every file of the folder is read through `safeRead.ts`'s
+  `readRegular`: no link, no hard link, no FIFO or device, at most a bound read from the open handle (`ETOOBIG`). With
+  `codes`, a source that has no citation (its name would be the title the lawyer typed) is `fonte-<id>`.
+  The job starts after the one-time steps' gate, as the alert job does. Each pass that writes, puts back or fails is a
+  typed event `folder_written` of `src/work/activity.ts` (below). The pure tests are
+  `tests/work/folderLayout.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
+- Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
+  app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
+  `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's
+  text is refused rather than stored; `data` and `at` are `personal; confirm`. Recording never throws and never fails
+  the work it describes. A new type is a new entry of `ACTIVITY`; a change of its fields bumps its version.
+  `tests/work/activity.test.ts`.
 - The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
   `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
   (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian

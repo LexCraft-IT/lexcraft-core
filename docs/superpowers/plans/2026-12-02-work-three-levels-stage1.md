@@ -115,3 +115,30 @@ PR 1 and PR 2 are independent. PR 3 stacks on both (a merge of the two branches)
 - **One main register per profile** is enforced in the service: Prisma cannot declare a partial unique index.
 - **Models with client text and no class yet**: `AssistantNoteVersion`, `DossierSnapshot`, `TrashEntry`. The mirror
   excludes any model without classes by default; classes for them come with the mirror's stage.
+
+## Stage 3 — the practice folder (spec §8, G-629)
+
+| PR | Branch | Base | What |
+|---|---|---|---|
+| 5 | `feat/work-folders-write` | 4 | the folder written by the app: layout, files, schemas, `AGENTS.md`, read-only sources, views |
+| 6 | `feat/work-folders-read` | 5 | changes read back: scan, safe YAML, apply through the services, conflicts, invalid files, moves, deletions |
+
+**Where the folder is.** The shell chooses it at first launch, with its native dialog, and passes it at start-up as
+`LEXCRAFT_FOLDER_DIR`, as it passes `LEXCRAFT_DATA_DIR`. No route takes a path, so the page never chooses a file
+(spec §5.8). Without the variable the folder is off. Coordinated with the porting line.
+
+**Schema change (PR 5, local only):** `WorkFolderFile` (path, entity, code, fingerprint, content, writtenAt), with its
+class comments; a local migration.
+
+**Dependency (PR 5):** `yaml` (ISC), with its safe core schema; no custom tags.
+
+**How the folder follows the database (PR 5).** The job writes at start-up, after each write through `/api/work` (the
+announcement of `notifier.ts`) and every 60 seconds. Writes that do not go through `/api/work` (the planner's tasks, the
+dossier's entries and notes, anchored notes and highlights, the MCP server) reach the folder within a minute; the online
+routes are not touched.
+
+**Open point to decide before PR 6: the same anchored note in several practices.** An `Annotation` has no dossier, only the
+article's key, so a user who holds the same article in two practices sees the note copied into both folders (as the highlight
+is). The read-back cannot tell which copy was edited, so a note edited in one copy would be applied to the other. Options:
+write the note in the first practice only; mark the copies and apply an edit to all; or give the read-back a per-practice
+copy. Not changed in PR 5.

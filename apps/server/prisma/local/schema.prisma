@@ -2520,6 +2520,8 @@ model WorkRegister {
   changes      WorkChange[]
   alertStates  WorkAlertState[]
   parties      WorkParty[]
+  folderFiles  WorkFolderFile[]
+  activity     WorkActivity[]
 
   @@index([userId])
   @@index([parentId])
@@ -3159,4 +3161,51 @@ model WorkCollection {
   @@index([registerId, date])
   @@index([feeDocumentId])
   @@map("work_collections")
+}
+
+/// The last version the app wrote of each file of the practice folder (spec §2.7, §8.4), the base a later read-back
+/// compares the file with. LOCAL ONLY, like every model of this fragment: the online schema never names it. `path` is
+/// relative to the folder's root and may carry a practice's title, `content` is the file itself (a client's text, a
+/// source's article byte for byte), `fingerprint` is the SHA-256 of that content: all three personal, never mirrored.
+/// `entity` names the kind of file (practice, proceeding, event, task, diary, note, anchored-note, source, view, app)
+/// and `code` the code or id of what it shows, when it has one. Never trashed: a row goes when the plan no longer has the file and it is gone from the folder (a file still there, edited or not, keeps its row).
+model WorkFolderFile {
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId  String   @map("register_id") /// class: non-personal; mirror: yes
+  path        String /// class: personal; mirror: never
+  entity      String /// class: non-personal; mirror: yes
+  code        String? /// class: non-personal; mirror: yes
+  fingerprint String /// class: personal; mirror: never
+  content     String /// class: personal; mirror: never
+  writtenAt   DateTime @map("written_at") /// class: personal; mirror: never
+  version     Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@unique([registerId, path])
+  @@index([registerId, entity, code])
+  @@map("work_folder_files")
+}
+
+/// Typed, versioned events of what the app does on its own with the firm's data (the folder, the workbook): the
+/// granularity rule of 7 December 2026, `src/work/activity.ts`. `data` holds counts, codes and closed values only, by a
+/// strict schema per `type`; never a name, a title, a path or a client's text. It describes what one lawyer did, so it
+/// and its instant are personal and leave the computer only on the lawyer's word. LOCAL ONLY.
+model WorkActivity {
+  id            String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String   @map("register_id") /// class: non-personal; mirror: yes
+  type          String /// class: non-personal; mirror: yes
+  schemaVersion Int      @map("schema_version") /// class: non-personal; mirror: yes
+  data          Json     @default("{}") /// class: personal; mirror: confirm
+  at            DateTime /// class: personal; mirror: confirm
+  version       Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@index([registerId, type, at])
+  @@map("work_activity")
 }
