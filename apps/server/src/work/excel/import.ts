@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { AppError } from '../../middleware/errorHandler';
+import type { ActivityData } from '../activity';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
 import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type NextCheck } from './applyOps';
@@ -8,7 +8,9 @@ import { readChosenFile } from './importFile';
 import { SHEETS } from './layout';
 import { requestPick } from './pick';
 import { buildPlan, italianDay, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
-import { readWorkbookBytes, WorkbookRefusal } from './read';
+import { readWorkbookBytes, refusalCode, WorkbookRefusal } from './read';
+import { fieldsChanged, recordExcel, sheetCounts } from './record';
+import { excelRefusal, resultOf } from './refusals';
 import { interpretWorkbook } from './rows';
 
 /**
@@ -42,7 +44,7 @@ export const PREVIEW_TTL_MS = 15 * 60_000;
 
 export const previewBodySchema = z.object({}).strict();
 
-type Held = { id: string; userId: string; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean };
+type Held = { id: string; userId: string; shownAt: number; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean };
 let held: Held | null = null;
 
 /** Forgets the held preview (a test, or a shutdown). */
@@ -102,18 +104,50 @@ function describeOpError(error: ImportOpError): string {
 }
 
 export async function previewImport(userId: string) {
+  // The wait for the dialog is not the operation's time: the clock starts once a file is chosen.
+  const seen: Seen = { chosenAt: null, bytes: 0 };
+  const ms = () => (seen.chosenAt === null ? 0 : Math.round(performance.now() - seen.chosenAt));
+  try {
+    const { answer, plan } = await previewChosen(userId, seen);
+    await recordExcel(userId, 'excel_import_previewed', {
+      result: 'done',
+      preview: answer.previewId,
+      canApply: answer.canApply,
+      bytes: seen.bytes,
+      sheets: sheetCounts(plan),
+      unreadableSheets: plan.reports.filter((report) => report.error !== null).length,
+      ignoredSheets: plan.ignored.length,
+      warnings: plan.reports.reduce((sum, report) => sum + report.warnings.length, 0),
+      blocking: answer.blocking.length,
+      fieldsChanged: fieldsChanged(plan.ops),
+      indirectDates: answer.indirectDates.count,
+      nextChecks: answer.nextChecks.count,
+      ms: ms(),
+    });
+    return answer;
+  } catch (error) {
+    await recordExcel(userId, 'excel_import_previewed', { result: resultOf(error), preview: null, canApply: false, bytes: seen.bytes, sheets: {}, unreadableSheets: 0, ignoredSheets: 0, warnings: 0, blocking: 0, fieldsChanged: {}, indirectDates: 0, nextChecks: 0, ms: ms() });
+    throw error;
+  }
+}
+
+type Seen = { chosenAt: number | null; bytes: number };
+
+async function previewChosen(userId: string, seen: Seen) {
   const target = await requestPick({ mode: 'open', name: 'LexCraft-registro.xlsx', ext: 'xlsx', cancelled: 'Importazione annullata.' });
+  seen.chosenAt = performance.now();
   const bytes = readChosenFile(target);
+  seen.bytes = bytes.length;
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
   let sheets;
   try {
     sheets = interpretWorkbook(readWorkbookBytes(bytes));
   } catch (error) {
-    if (error instanceof WorkbookRefusal) throw new AppError(409, error.message);
+    if (error instanceof WorkbookRefusal) throw excelRefusal(refusalCode(error.message), error.message);
     throw error;
   }
   if (Object.keys(sheets.sheets).length === 0) {
-    throw new AppError(409, `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
+    throw excelRefusal('excel_no_known_sheet', `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
   }
 
   // The register and the catalogue are made at first use, committed (as every request of Work does), so that the dry run below,
@@ -149,7 +183,7 @@ export async function previewImport(userId: string) {
     });
     throw new Error('the dry run did not roll back');
   } catch (error) {
-    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
+    if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);
     if (!(error instanceof DryRunDone)) throw error;
     outcome = error;
   }
@@ -157,10 +191,10 @@ export async function previewImport(userId: string) {
   const id = crypto.randomUUID();
   const expiresAt = workNow().getTime() + PREVIEW_TTL_MS;
   const canApply = outcome.blocking.length === 0;
-  held = { id, userId, expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply };
+  held = { id, userId, shownAt: workNow().getTime(), expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply };
   const totals = zeroCounts();
   for (const report of outcome.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
-  return {
+  const answer = {
     previewId: id,
     expiresAt: new Date(expiresAt).toISOString(),
     file: { sha256, bytes: bytes.length },
@@ -177,28 +211,46 @@ export async function previewImport(userId: string) {
     nextChecks: describeNextChecks(outcome.nextChecks),
     sheets: outcome.plan.reports satisfies SheetReport[],
   };
+  return { answer, plan: outcome.plan };
 }
 
 const NOT_FOUND = 'Anteprima non trovata o scaduta: rifarla.';
 
 export async function applyImport(userId: string, previewId: string) {
+  const started = performance.now();
+  // The preview of this id and this user, if it is the one held: what the event can say of it, whatever the apply answers.
+  const shown = held && held.id === previewId && held.userId === userId ? held : null;
+  const heldMs = shown ? Math.min(Math.max(0, workNow().getTime() - shown.shownAt), 86_400_000) : 0;
+  const record = (data: Omit<ActivityData<'excel_imported'>, 'preview' | 'heldMs' | 'ms'>) =>
+    recordExcel(userId, 'excel_imported', { ...data, preview: shown?.id ?? null, heldMs, ms: Math.round(performance.now() - started) });
+  try {
+    const answer = await applyHeld(userId, previewId);
+    await record({ result: 'done', created: answer.created, updated: answer.updated, unchanged: answer.unchanged, ...answer.skipped, nextChecks: answer.nextChecks.count });
+    return answer;
+  } catch (error) {
+    await record({ result: resultOf(error), created: 0, updated: 0, unchanged: 0, conflict: 0, invalid: 0, nextChecks: 0 });
+    throw error;
+  }
+}
+
+async function applyHeld(userId: string, previewId: string) {
   const current = held;
   // Not the preview of this id and this user: nothing is touched, the owner's preview stays.
-  if (!current || current.id !== previewId || current.userId !== userId) throw new AppError(404, NOT_FOUND);
+  if (!current || current.id !== previewId || current.userId !== userId) throw excelRefusal('excel_preview_gone', NOT_FOUND, 404);
   if (current.expiresAt <= workNow().getTime()) {
     held = null;
-    throw new AppError(404, NOT_FOUND);
+    throw excelRefusal('excel_preview_gone', NOT_FOUND, 404);
   }
   // Taken out of the store first: a second apply of the same preview, however fast, finds nothing.
   held = null;
-  if (!current.canApply) throw new AppError(409, BLOCKED_COPY);
+  if (!current.canApply) throw excelRefusal('excel_blocked', BLOCKED_COPY);
   try {
     const counts = await inWork(userId, async (tx, registerId) => {
-      if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw new AppError(409, STALE_PREVIEW_COPY);
+      if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
       const done = await executePlan(tx, userId, registerId, current.plan);
       // The repetition sits on the check's task, and its next day may count from today: neither is in the fingerprint. What was
       // not shown is not written.
-      if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw new AppError(409, STALE_PREVIEW_COPY);
+      if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
       return done;
     });
     const totals = zeroCounts();
@@ -213,8 +265,8 @@ export async function applyImport(userId: string, previewId: string) {
       sheets: current.plan.reports.map((report) => ({ id: report.id, name: report.name, ...report.counts })),
     };
   } catch (error) {
-    if (error instanceof ImportOpError) throw new AppError(409, `Importazione annullata, non è stato scritto nulla. ${describeOpError(error)}`);
-    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
+    if (error instanceof ImportOpError) throw excelRefusal('excel_row_refused', `Importazione annullata, non è stato scritto nulla. ${describeOpError(error)}`);
+    if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);
     throw error;
   }
 }

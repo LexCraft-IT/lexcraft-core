@@ -1,5 +1,6 @@
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate';
 import { SaxesParser, type SaxesTagNS } from 'saxes';
+import type { ExcelRefusal } from './refusals';
 
 /**
  * The reader of a workbook (spec §5.2): only the bytes of an `.xlsx` in, only values out. Pure: no database, no file, no
@@ -71,6 +72,29 @@ export const REFUSALS = {
   disorder: 'Il file non è una cartella di lavoro valida: righe o celle fuori ordine o ripetute.',
   noSheets: 'Il file non contiene fogli leggibili.',
 } as const;
+
+/** The stable name of each refusal (`refusals.ts`). */
+const REFUSAL_CODES: Record<keyof typeof REFUSALS, ExcelRefusal> = {
+  empty: 'excel_empty',
+  tooBig: 'excel_too_big',
+  notZip: 'excel_not_workbook',
+  macro: 'excel_macro',
+  binary: 'excel_binary',
+  entries: 'excel_entries',
+  inflated: 'excel_inflated',
+  dtd: 'excel_dtd',
+  xml: 'excel_not_workbook',
+  encoding: 'excel_encoding',
+  unreadable: 'excel_not_workbook',
+  tooManyCells: 'excel_cells',
+  tooManySheets: 'excel_sheets',
+  duplicateEntry: 'excel_not_workbook',
+  disorder: 'excel_disorder',
+  noSheets: 'excel_no_sheets',
+};
+const CODE_OF = new Map<string, ExcelRefusal>(Object.entries(REFUSALS).map(([key, text]) => [text, REFUSAL_CODES[key as keyof typeof REFUSALS]]));
+/** The stable name that goes with one of the texts of `REFUSALS`. */
+export const refusalCode = (text: string): ExcelRefusal => CODE_OF.get(text) ?? 'excel_not_workbook';
 
 // --- The archive -------------------------------------------------------------------------------------------------
 

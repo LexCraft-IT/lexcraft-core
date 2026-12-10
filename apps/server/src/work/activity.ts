@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { WorkDb } from './db';
 import type { WorkTx } from './service/common';
+import { EXCEL_REFUSALS } from './excel/refusals';
 
 /**
  * Typed, versioned events of what the app does with the firm's data on its own (the practice folder, the workbook):
@@ -20,6 +21,14 @@ const count = z.number().int().min(0).max(1_000_000_000);
 /** An error's code, as Node gives it (`EACCES`, `ENOSPC`) or the app's own (`not_inside`): never its message. */
 const code = z.string().regex(/^[A-Za-z0-9_]{1,40}$/);
 const codes = z.array(code).max(20);
+
+/** How an export or an import of the workbook ended: done, one of its refusals (`excel/refusals.ts`), or `failed`. */
+const excelResult = z.enum(['done', ...EXCEL_REFUSALS, 'failed']);
+const excelSheets = <T extends z.ZodType>(value: T) =>
+  z.object({ practices: value, proceedings: value, events: value, diary: value, rules: value, holidays: value, lists: value, log: value }).partial().strict();
+const excelRows = z.object({ create: count, update: count, unchanged: count, conflict: count, invalid: count }).strict();
+/** A field of a Work model, as the code names it (`event.status`). */
+const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event)\.[A-Za-z]{1,40}$/);
 
 export const ACTIVITY = {
   /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
@@ -71,6 +80,50 @@ export const ACTIVITY = {
       finding: z.enum(['conflict', 'invalid', 'deletion']),
       choice: z.enum(['database', 'file', 'restore', 'trash', 'keep']),
       entity: z.enum(['practice', 'proceeding', 'event', 'task', 'diary', 'note', 'anchored-note', 'documents', 'other']),
+    }).strict(),
+  },
+  /** An export to a workbook (spec §5.10), however it ended. `ms` is the work after the dialog, not the wait for a choice: 0 when no file was chosen. */
+  excel_exported: {
+    version: 1,
+    schema: z.object({ result: excelResult, includeLog: z.boolean(), rows: excelSheets(count), bytes: count, ms: count }).strict(),
+  },
+  /**
+   * A file chosen for an import and what it would do (spec §5.10), or why it was refused. `preview` is the random id its
+   * apply carries too, so that the two can be read together; it names nothing else.
+   */
+  excel_import_previewed: {
+    version: 1,
+    schema: z.object({
+      result: excelResult,
+      preview: z.uuid().nullable(),
+      canApply: z.boolean(),
+      bytes: count,
+      sheets: excelSheets(excelRows),
+      unreadableSheets: count,
+      ignoredSheets: count,
+      warnings: count,
+      blocking: count,
+      fieldsChanged: z.record(fieldName, count),
+      indirectDates: count,
+      nextChecks: count,
+      ms: count,
+    }).strict(),
+  },
+  /** An import applied, or refused with nothing written. `preview` is null when the id was of no held preview. */
+  excel_imported: {
+    version: 1,
+    schema: z.object({
+      result: excelResult,
+      preview: z.uuid().nullable(),
+      created: count,
+      updated: count,
+      unchanged: count,
+      conflict: count,
+      invalid: count,
+      nextChecks: count,
+      /** From the preview shown to the apply asked, a day at most. */
+      heldMs: count,
+      ms: count,
     }).strict(),
   },
 } as const;
