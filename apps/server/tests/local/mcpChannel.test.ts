@@ -334,6 +334,31 @@ describe('the allow-list', () => {
     }
   });
 
+  it('serves a practice\'s documents, their content only as text by its own route (G-716)', () => {
+    const id = '11111111-1111-4111-8111-111111111111';
+    for (const [method, path, confirmed] of [
+      ['GET', '/api/work/documents', false],
+      ['GET', `/api/work/documents/${id}`, false],
+      ['GET', `/api/work/documents/${id}/text`, false],
+      ['GET', '/api/work/practices/P-001/documents/summary', false],
+      ['PATCH', `/api/work/documents/${id}`, false],
+      ['POST', `/api/work/documents/${id}/restore`, false],
+      ['DELETE', `/api/work/documents/${id}`, true],
+    ] as const) {
+      const matched = matchRoute(method, path);
+      expect(matched, `${method} ${path}`).not.toBeNull();
+      expect(isConfirmed(method, matched!.route), `${method} ${path}`).toBe(confirmed);
+    }
+    // The bytes, the page's preview, a file in, and the deletion for good stay the lawyer's.
+    for (const [method, path] of [
+      ['GET', `/api/work/documents/${id}/content`],
+      ['GET', `/api/work/documents/${id}/preview`],
+      ['POST', '/api/work/documents'],
+      ['POST', `/api/work/documents/${id}/versions`],
+      ['DELETE', `/api/work/documents/${id}/permanent`],
+    ]) expect(matchRoute(method, path), `${method} ${path}`).toBeNull();
+  });
+
   it('refuses the member\'s claim, the account, and anything off the table', () => {
     const id = '11111111-1111-4111-8111-111111111111';
     for (const [method, path] of [

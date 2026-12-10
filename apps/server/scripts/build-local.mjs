@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // The desktop app's local server as the app's shell will start it (G-612, spec §6): `dist-local/`, with
 // - main.cjs, one esbuild bundle of src/local/main.ts with the server and both generated Prisma clients;
+// - document-text.cjs, the thread that reads a document's text (src/work/documents/textWorker.ts);
 // - sql/, the local SQL it migrates the file with (prisma/local: init.sql, migrations/);
 // - node_modules/better-sqlite3, the encrypted SQLite driver (better-sqlite3-multiple-ciphers): its JavaScript and
 //   the one native addon of this platform, nothing else.
@@ -24,20 +25,19 @@ for (const generated of ['src/generated/prisma/client.ts', 'src/generated/prisma
 }
 
 rmSync(OUT, { recursive: true, force: true });
-const result = await build({
-  entryPoints: [path.join(root, 'src/local/main.ts')],
+const shared = {
   bundle: true,
   platform: 'node',
   format: 'cjs',
   target: 'node24',
-  outfile: path.join(OUT, 'main.cjs'),
   // The driver is native, beside the bundle; pg's optional native binding is never used.
   external: ['better-sqlite3', 'pg-native', '*.node'],
   // The class comments of the Work fragment travel inside the bundle as text (src/work/classes.ts).
   loader: { '.prisma': 'text' },
   logLevel: 'warning',
-  metafile: true,
-});
+};
+const result = await build({ ...shared, entryPoints: [path.join(root, 'src/local/main.ts')], outfile: path.join(OUT, 'main.cjs'), metafile: true });
+await build({ ...shared, entryPoints: [path.join(root, 'src/work/documents/textWorker.ts')], outfile: path.join(OUT, 'document-text.cjs') });
 writeFileSync(path.join(OUT, 'meta.json'), JSON.stringify(result.metafile));
 
 cpSync(path.join(root, 'prisma/local/init.sql'), path.join(OUT, 'sql/init.sql'));

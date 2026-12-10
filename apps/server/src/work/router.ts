@@ -21,7 +21,7 @@ import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
-import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
+import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, documentText, textQuerySchema, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
@@ -538,6 +538,12 @@ router.get('/documents/:documentId/preview', async (req, res) => {
   const { number } = contentQuerySchema.parse(req.query);
   res.set('Cache-Control', 'no-store');
   res.json(await documentPreview(who(req), req.params.documentId, number));
+});
+/** A document's text, a part at a time: what the lawyer's AI application reads, and the only way it has (G-716). */
+router.get('/documents/:documentId/text', async (req, res) => {
+  const query = textQuerySchema.parse(req.query);
+  res.set('Cache-Control', 'no-store');
+  res.json(await documentText(who(req), req.params.documentId, query));
 });
 router.get('/practices/:code/documents/summary', async (req, res) => {
   res.json(await documentsSummary(who(req), req.params.code));

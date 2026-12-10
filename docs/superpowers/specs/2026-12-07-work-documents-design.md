@@ -88,7 +88,8 @@ recognises text (search, the pseudonymiser) may store it in the local file, unde
   to make room.
 - **No connected application reaches them.** The dossier's act files have three routes an MCP client may call
   (testing only). A practice's documents have none in B2: they come with the local MCP server's Work tools, behind
-  its own switches, in their own design.
+  its own switches, in their own design (`2026-12-08-desktop-local-mcp-design.md`, §4.2: the list and the card, and
+  the content as text only, `GET /documents/:id/text`).
 - **A large register.** A practice has tens of documents, a register thousands. The lists are paged, the summary is
   read in groups by the database, and no query takes a list of ids that grows with the register (`src/work/chunks.ts`).
 
