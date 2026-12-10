@@ -35,6 +35,11 @@ Two mechanisms, with different guarantees:
   document fetches and the court-decision lookups; they are not the only way this
   process opens a socket.
 
+### Inside the deployment
+
+With `CITEX_ENABLED` on, the Python API also calls the citex container at `CITEX_URL`, an internal
+address the operator sets. It sends only public texts the API has just served, never one a user sent.
+
 ### Not yet covered
 
 Two paths reach the network without passing `is_allowed()`. They are known and

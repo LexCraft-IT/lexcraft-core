@@ -119,6 +119,19 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     guess. It also holds the request guard `reject_future_version_date`, and
     `is_historical_request`, which guarded the Brocardi calls and has no caller since
     they stopped (D-078).
+  - `citex/` — the citation spans of the public texts this service serves, read by citex, a model in a
+    container of its own (`citex-service/1`). Off by default (`CITEX_ENABLED`): then no answer changes.
+    On, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256`
+    (a note outside the text, `testo_sha256`), and `POST /extract_citations_spans` gives the spans of a
+    fingerprint: never of a text sent in (G-623). `service.py` reads a text once, one at a time, when
+    it is first asked for, and keeps citex's raw answer in the `citex` cache per engine and region;
+    every failure is an item `status` the web answers with its own parser. `spans.py` converts code
+    points to UTF-16 and the rule-23 projection, reads each norm again with `identifies_act` and the
+    codes table (not identified: no link), and holds the rule of the act being read (`context_act`): a
+    bare article goes to it, never the article of «(con l'art. N)», one inside quotation marks, one
+    followed by «del/della …», or the agent of a change. Where it cannot tell, it leaves the reference
+    to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
+    never runs the model. Nobody has measured citex on Normattiva's notes (say so beside any figure).
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves
