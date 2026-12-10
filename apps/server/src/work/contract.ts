@@ -183,6 +183,15 @@ export interface Member {
   state: MemberState;
   /** What an hour of this member is charged, in cents, where neither the entry nor the practice says (spec 2026-12-07 §3). */
   hourlyRateCents: number | null;
+  /** What a lawyer signs with (G-725): written before the name («Avv.»), and the card a document's template reads. */
+  title: string | null;
+  taxCode: string | null;
+  vatNumber: string | null;
+  /** The Foro it is registered with («Milano»). */
+  bar: string | null;
+  address: string | null;
+  phone: string | null;
+  pec: string | null;
   position: number;
   /** The member that holds the session's account. */
   isSelf: boolean;
@@ -206,6 +215,14 @@ export interface MemberInput {
   state?: MemberState;
   /** In cents; null: no rate. */
   hourlyRateCents?: number | null;
+  /** Each as the address book checks it; null or empty: none. */
+  title?: string | null;
+  taxCode?: string | null;
+  vatNumber?: string | null;
+  bar?: string | null;
+  address?: string | null;
+  phone?: string | null;
+  pec?: string | null;
 }
 
 /** `GET /groups`, `PUT /groups` (`{ groups }`). */

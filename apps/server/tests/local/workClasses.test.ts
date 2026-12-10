@@ -262,7 +262,7 @@ describe('subjects, members and every reference to them stay at home', () => {
       for (const name of names) expect(byModel(model).find((f) => f.name === name)).toMatchObject({ cls: 'personal', mirror: 'never' });
     };
     never('WorkOrganisation', ['id', 'name']);
-    never('WorkMember', ['id', 'userId', 'name', 'shortName', 'email']);
+    never('WorkMember', ['id', 'userId', 'name', 'shortName', 'email', 'title', 'taxCode', 'vatNumber', 'bar', 'address', 'phone', 'pec']);
     never('WorkParty', ['id']);
   });
 

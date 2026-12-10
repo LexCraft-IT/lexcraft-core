@@ -117,7 +117,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
   code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
   side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
-  self member; `claimPending` marks the one a step made up), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
+  self member; `claimPending` marks the one a step made up; `title`, `taxCode`, `vatNumber`, `bar`, `address`, `phone` and
+  `pec` are what a lawyer signs with, G-725, checked as a subject's), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
   to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
   log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
   and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a

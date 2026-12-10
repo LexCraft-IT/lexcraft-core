@@ -130,3 +130,16 @@ export const DEFAULT_SIDE: Record<(typeof PARTY_ROLES)[number], (typeof PARTY_SI
 
 export type Area = (typeof AREAS)[number];
 export type ListName = (typeof LISTS)[number];
+
+// --- Who a person is: a subject's and a member's ---------------------------------------------------------------
+
+/** A box sent back empty clears its field: nothing but spaces is no value. */
+export const blankIsNull = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? null : value), schema.nullable());
+
+/** A codice fiscale: 16 letters and digits (a person's, a sole trader's) or 11 digits (a company's). Its shape only. */
+export const taxCode = z
+  .string()
+  .trim()
+  .transform((value) => value.toUpperCase())
+  .refine((value) => /^(?:[A-Z0-9]{16}|[0-9]{11})$/.test(value), { message: 'Un codice fiscale ha 16 lettere e cifre, oppure 11 cifre.' });
+export const vatNumber = z.string().trim().regex(/^[0-9]{11}$/, { message: 'Una partita IVA ha 11 cifre.' });
