@@ -115,3 +115,28 @@ PR 1 and PR 2 are independent. PR 3 stacks on both (a merge of the two branches)
 - **One main register per profile** is enforced in the service: Prisma cannot declare a partial unique index.
 - **Models with client text and no class yet**: `AssistantNoteVersion`, `DossierSnapshot`, `TrashEntry`. The mirror
   excludes any model without classes by default; classes for them come with the mirror's stage.
+
+## Stage 3 — the practice folder (spec §8, G-629)
+
+| PR | Branch | Base | What |
+|---|---|---|---|
+| 5 | `feat/work-folders-write` | 4 | the folder written by the app: layout, files, schemas, `AGENTS.md`, read-only sources, views |
+| 6 | `feat/work-folders-read` | 5 | changes read back: scan, safe YAML, apply through the services, conflicts, invalid files, moves, deletions |
+
+**Where the folder is.** The shell chooses it at first launch, with its native dialog, and passes it at start-up as
+`LEXCRAFT_FOLDER_DIR`, as it passes `LEXCRAFT_DATA_DIR`. No route takes a path, so the page never chooses a file
+(spec §5.8). Without the variable the folder is off. Coordinated with the porting line.
+
+**Schema change (PR 5, local only):** `WorkFolderFile` (path, entity, code, fingerprint, content, writtenAt), with its
+class comments; a local migration.
+
+**Dependency (PR 5):** `yaml` (ISC), with its safe core schema; no custom tags.
+
+**How the folder follows the database (PR 5).** The job writes at start-up, after each write through `/api/work` (the
+announcement of `notifier.ts`) and every 60 seconds. Writes that do not go through `/api/work` (the planner's tasks, the
+dossier's entries and notes, anchored notes and highlights, the MCP server) reach the folder within a minute; the online
+routes are not touched.
+
+**Anchored notes in several practices: decided by the owner on 2 December: (b).**
+
+**What (b) means in PR 6:** one file for each annotation in a common `Note ancorate/` folder beside `Pratiche/` (identity: the annotation id in the front matter; names pinned as the others, `A-<short id>` with `codes`), and one link to it from the file of every practice that holds the article. The per-practice copies PR 5 wrote are removed when untouched and kept, and listed, when edited. The body is read back through the annotation's own write; the anchor is never read back. No schema change.

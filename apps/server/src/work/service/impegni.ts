@@ -7,7 +7,7 @@ import { completeTask, createTaskIn, serializeTask, trashTask, updateTaskIn } fr
 import type { MemberRef } from '../contract';
 import { startingPriority } from '../priorities';
 import * as v from '../validation';
-import { inWork, todayRome, type WorkTx } from './common';
+import { inWork, todayRome, type WorkTx, STALE_COPY } from './common';
 import { createEventSchema, doneSchema, heldSchema, insertEvent, markDoneIn, markHeldIn, trashEventIn, updateEventIn, updateEventSchema } from './events';
 import { createEventTask } from './linkedTasks';
 import { assertAssignable, loadPeople, memberRef } from './people';
@@ -182,10 +182,12 @@ async function linked(tx: WorkTx, userId: string, taskId: string) {
  * 409); the title, the responsible and the date go to the event, the priority, labels, description and repetition to its task.
  * Returns the impegno.
  */
-export async function updateImpegno(userId: string, id: string, input: z.infer<typeof updateImpegnoSchema>) {
+export async function updateImpegno(userId: string, id: string, input: z.infer<typeof updateImpegnoSchema>, expect?: { assignee: string | null }) {
   return inWork(userId, async (tx, registerId) => {
     const { task: found, event } = await linked(tx, userId, id);
     if (found.deletedAt !== null) throw new AppError(404, 'Compito non trovato.');
+    // A caller that read the task (the practice folder's read-back) writes only over the member it read: another one since is a 409.
+    if (expect && (found.workAssigneeMemberId ?? null) !== expect.assignee) throw new AppError(409, STALE_COPY, 'version_conflict');
     const { event: eventInput, plannedDate, plannedTime, dueDate, dueTime, dossierId, responsibleMemberId: who, recurrence: rule, ...own } = input;
 
     if (!event) {

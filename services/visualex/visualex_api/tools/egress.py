@@ -72,7 +72,6 @@ NON_NETWORK_HOSTS: dict[str, str] = {
         "the page of a Corte costituzionale decision: a link the reader's browser opens; "
         "never fetched by the server"
     ),
-    "github.com": "appears only in massimario_portal.USER_AGENT, which names the project; never fetched",
     "www.w3.org": (
         "XML names, never fetched: the XML Schema datatype IRIs (xsd:gYear, xsd:string) inside the "
         "CGUE reader's SPARQL query (decisions/curia.py), the OWL namespace of the query that lists the "

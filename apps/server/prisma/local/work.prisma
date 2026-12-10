@@ -53,6 +53,8 @@ model WorkRegister {
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
   collections  WorkCollection[]
+  documents    WorkDocument[]
+  documentVersions WorkDocumentVersion[]
   practices    WorkPractice[]
   proceedings  WorkProceeding[]
   events       WorkEvent[]
@@ -60,6 +62,8 @@ model WorkRegister {
   changes      WorkChange[]
   alertStates  WorkAlertState[]
   parties      WorkParty[]
+  folderFiles  WorkFolderFile[]
+  activity     WorkActivity[]
 
   @@index([userId])
   @@index([parentId])
@@ -115,6 +119,7 @@ model WorkPractice {
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
   collections  WorkCollection[]
+  documents    WorkDocument[]
   proceedings WorkProceeding[]
   diaryEntries WorkDiaryEntry[]
   parties     WorkParty[]
@@ -164,6 +169,7 @@ model WorkProceeding {
   events   WorkEvent[]
   parties  WorkParty[]
   entries  WorkEntry[]
+  documents WorkDocument[]
 
   @@unique([registerId, code])
   @@index([practiceId])
@@ -227,6 +233,7 @@ model WorkEvent {
   tasks       Task[]
   alertStates WorkAlertState[]
   entries     WorkEntry[]
+  documents   WorkDocument[]
 
   @@unique([registerId, code])
   @@index([proceedingId])
@@ -537,6 +544,7 @@ model WorkMember {
   assignedTasks  Task[]            @relation("TaskWorkAssignee")
   groups         WorkGroupMember[]
   entries        WorkEntry[]
+  documentVersions WorkDocumentVersion[]
 
   @@index([organisationId, position])
   @@map("work_members")
@@ -699,4 +707,168 @@ model WorkCollection {
   @@index([registerId, date])
   @@index([feeDocumentId])
   @@map("work_collections")
+}
+
+/// The last version the app wrote of each file of the practice folder (spec §2.7, §8.4), the base a later read-back
+/// compares the file with. LOCAL ONLY, like every model of this fragment: the online schema never names it. `path` is
+/// relative to the folder's root and may carry a practice's title, `content` is the file itself (a client's text, a
+/// source's article byte for byte), `fingerprint` is the SHA-256 of that content: all three personal, never mirrored.
+/// `entity` names the kind of file (practice, proceeding, event, task, diary, note, anchored-note, source, view, app)
+/// and `code` the code or id of what it shows, when it has one. Never trashed: a row goes when the plan no longer has the file and it is gone from the folder (a file still there, edited or not, keeps its row).
+model WorkFolderFile {
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId  String   @map("register_id") /// class: non-personal; mirror: yes
+  path        String /// class: personal; mirror: never
+  entity      String /// class: non-personal; mirror: yes
+  code        String? /// class: non-personal; mirror: yes
+  fingerprint String /// class: personal; mirror: never
+  content     String /// class: personal; mirror: never
+  writtenAt   DateTime @map("written_at") /// class: personal; mirror: never
+  version     Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@unique([registerId, path])
+  @@index([registerId, entity, code])
+  @@map("work_folder_files")
+}
+
+/// Typed, versioned events of what the app does on its own with the firm's data (the folder, the workbook): the
+/// granularity rule of 7 December 2026, `src/work/activity.ts`. `data` holds counts, codes and closed values only, by a
+/// strict schema per `type`; never a name, a title, a path or a client's text. It describes what one lawyer did, so it
+/// and its instant are personal and leave the computer only on the lawyer's word. LOCAL ONLY.
+model WorkActivity {
+  id            String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String   @map("register_id") /// class: non-personal; mirror: yes
+  type          String /// class: non-personal; mirror: yes
+  schemaVersion Int      @map("schema_version") /// class: non-personal; mirror: yes
+  data          Json     @default("{}") /// class: personal; mirror: confirm
+  at            DateTime /// class: personal; mirror: confirm
+  version       Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@index([registerId, type, at])
+  @@map("work_activity")
+}
+
+/// An AI application the lawyer connected to his Work (spec 2026-12-08-desktop-local-mcp §5): the token lives in that
+/// application's own configuration, written by the app's shell after its dialog; only its SHA-256 is kept here. A
+/// revoked connection keeps its row (the events name it) and opens nothing. Never mirrored: nothing of it is about
+/// the law, and a connection is the lawyer's own.
+model WorkMcpConnection {
+  id         String    @id @default(uuid()) /// class: personal; mirror: never
+  // claude-desktop, claude-code or other.
+  client     String /// class: personal; mirror: never
+  // full (read and write, as the lawyer) or read (G-715: his choice, per application).
+  access     String    @default("full") /// class: personal; mirror: never
+  tokenHash  String    @unique @map("token_hash") /// class: personal; mirror: never
+  lastUsedAt DateTime? @map("last_used_at") /// class: personal; mirror: never
+  revokedAt  DateTime? @map("revoked_at") /// class: personal; mirror: never
+  version    Int       @default(1) /// class: personal; mirror: never
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([client, revokedAt])
+  @@map("work_mcp_connections")
+}
+
+/// What an AI application did through its connection (spec 2026-12-08-desktop-local-mcp §8, the granularity rule of
+/// 7 December 2026): one row per request and per step of a deletion's confirmation, typed (`v`). The route's pattern,
+/// never its path's values but the one code or id it names; the refusal's stable name, never its sentence; no value
+/// of a body, a query or an answer. Never mirrored, never sent: sharing these is a separate decision of the owners.
+model WorkMcpEvent {
+  id           String   @id @default(uuid()) /// class: personal; mirror: never
+  v            Int      @default(1) /// class: personal; mirror: never
+  at           DateTime /// class: personal; mirror: never
+  connectionId String   @map("connection_id") /// class: personal; mirror: never
+  // The tool the MCP process says it is running, when it says one ([a-z0-9_], up to 64).
+  tool         String? /// class: personal; mirror: never
+  // read, write, delete or confirm.
+  kind         String /// class: personal; mirror: never
+  // ok, refused, failed, rate_limited, or a confirmation's step (confirm_asked, confirm_accepted, confirm_declined,
+  // confirm_expired, confirm_refused).
+  outcome      String /// class: personal; mirror: never
+  // The refusal's stable name (`error` of the answer), when it gave one.
+  error        String? /// class: personal; mirror: never
+  status       Int? /// class: personal; mirror: never
+  method       String? /// class: personal; mirror: never
+  // The allow-list's pattern, as `/practices/:code`.
+  route        String? /// class: personal; mirror: never
+  // The code or id the path names (P-001, E-007, a row's id), made by the app: never a name.
+  target       String? /// class: personal; mirror: never
+  durationMs   Int?     @map("duration_ms") /// class: personal; mirror: never
+  // Rows are never changed: as on every row, a version and the dates all the same.
+  version      Int      @default(1) /// class: personal; mirror: never
+  createdAt    DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt    DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([connectionId, at])
+  @@index([connectionId, kind, outcome, at])
+  @@map("work_mcp_events")
+}
+
+/// A document of a practice (B2, spec 2026-12-07-work-documents-design §2.1): a name, a folder, a date and what it is
+/// linked to. Its files are its versions; the bytes are in the encrypted store outside the database (§4), never here.
+/// A folder is a label: a path of names, the empty one «Da smistare».
+model WorkDocument {
+  id           String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId   String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId   String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  eventId      String?   @map("event_id") /// class: non-personal; mirror: yes
+  name         String /// class: pseudonymisable; mirror: pseudonymise
+  folder       String    @default("") /// class: pseudonymisable; mirror: pseudonymise
+  date         String /// class: personal; mirror: confirm
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice   WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  event      WorkEvent?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  versions   WorkDocumentVersion[]
+
+  @@index([practiceId, date])
+  @@index([registerId, date])
+  @@index([proceedingId])
+  @@index([eventId])
+  @@map("work_documents")
+}
+
+/// One file of a document (§2.2): the first, then each version put over it. Written once, never edited. Its id names
+/// the file in the store; its key is kept wrapped with the store's key. What the preview may draw is read from the
+/// file's first bytes at import (§8.2).
+model WorkDocumentVersion {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId String   @map("register_id") /// class: non-personal; mirror: yes
+  documentId String   @map("document_id") /// class: non-personal; mirror: yes
+  number     Int /// class: non-personal; mirror: yes
+  fileName   String   @map("file_name") /// class: pseudonymisable; mirror: pseudonymise
+  size       Int /// class: non-personal; mirror: yes
+  sha256     String /// class: personal; mirror: never
+  wrappedKey Bytes    @map("wrapped_key") /// class: personal; mirror: never
+  memberId   String?  @map("member_id") /// class: personal; mirror: never
+  note       String? /// class: pseudonymisable; mirror: pseudonymise
+  preview    String? /// class: non-personal; mirror: yes
+  pixels     Int? /// class: non-personal; mirror: yes
+  // Written once: as every Work row it has a version and its dates, and they never move.
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  member   WorkMember?  @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, number])
+  @@index([registerId])
+  @@index([memberId])
+  @@map("work_document_versions")
 }

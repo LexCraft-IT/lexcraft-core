@@ -55,6 +55,11 @@ const VALID: Record<string, Record<string, unknown>> = {
   work_entries: { kind: 'time', minutes: 60 },
   work_fee_documents: { kind: 'proforma', status: 'draft' },
   work_collections: { amount_cents: 100 },
+  // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
+  work_mcp_connections: { client: 'claude-desktop', token_hash: 'a'.repeat(64) },
+  work_mcp_events: { kind: 'delete', outcome: 'confirm_accepted' },
+  work_documents: { name: 'Atto di citazione.pdf' },
+  work_document_versions: { number: 1, size: 1000 },
 };
 // One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
 const BREAKS: Record<string, Record<string, unknown>> = {
@@ -132,6 +137,17 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_fee_documents_amount_check: { amount_cents: -1 },
   work_fee_documents_proforma_check: { proforma_id: 'a-proforma-of-a-proforma' },
   work_collections_amount_check: { amount_cents: 0 },
+  work_mcp_connections_client_check: { client: 'chatgpt' },
+  work_mcp_connections_token_hash_check: { token_hash: 'a'.repeat(63) },
+  work_mcp_connections_access_check: { access: 'admin' },
+  work_mcp_events_kind_check: { kind: 'purge' },
+  work_mcp_events_outcome_check: { outcome: 'deleted' },
+  work_documents_name_check: { name: '' },
+  work_documents_folder_check: { folder: 'x'.repeat(201) },
+  work_document_versions_number_check: { number: 0 },
+  work_document_versions_size_check: { number: 11, size: 104857601 },
+  work_document_versions_preview_check: { number: 12, preview: 'svg' },
+  work_document_versions_pixels_check: { number: 13, pixels: 0 },
   work_groups_name_check: { name: '\t' },
 };
 
@@ -292,6 +308,17 @@ describe('the local file refuses a row that breaks a CHECK', () => {
     ['a document of no amount at all', 'work_fee_documents', { seq: 90, amount_cents: 0 }, null],
     ['a collection of one cent', 'work_collections', { amount_cents: 1 }, null],
     ['a collection of less than nothing', 'work_collections', { amount_cents: -1 }, 'work_collections_amount_check'],
+    // A practice's documents (spec 2026-12-07-work-documents-design §2): a name and a folder are labels, a file has a size.
+    ['a document named in 255 characters', 'work_documents', { name: 'x'.repeat(255) }, null],
+    ['a document named in 256 characters', 'work_documents', { name: 'x'.repeat(256) }, 'work_documents_name_check'],
+    ['a document name with a NUL', 'work_documents', { name: 'atto\u0000.pdf' }, 'work_documents_name_check'],
+    ['a document in «Da smistare»', 'work_documents', { folder: '' }, null],
+    ['a folder with a NUL', 'work_documents', { folder: 'Prove\u0000' }, 'work_documents_folder_check'],
+    ['a file of one byte', 'work_document_versions', { number: 2, size: 1 }, null],
+    ['a file of 100 MB', 'work_document_versions', { number: 3, size: 104857600 }, null],
+    ['a file of no bytes', 'work_document_versions', { number: 14, size: 0 }, 'work_document_versions_size_check'],
+    ['a version with a PDF preview', 'work_document_versions', { number: 4, preview: 'pdf' }, null],
+    ['an image of one pixel', 'work_document_versions', { number: 5, preview: 'image', pixels: 1 }, null],
   ];
   it.each(EDGES)('%s', (_label, table, change, refusedBy) => {
     const row = { ...baseRow(db, table), ...VALID[table], ...change };
