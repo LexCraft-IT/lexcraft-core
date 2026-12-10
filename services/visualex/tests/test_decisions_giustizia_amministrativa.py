@@ -20,21 +20,27 @@ PAGE = (FIX / "ga_search_page.html").read_text(encoding="utf-8")
 RESULTS = (FIX / "ga_results.html").read_text(encoding="utf-8")
 DOCUMENT = (FIX / "ga_document.xml").read_text(encoding="utf-8")
 RENDERED = (FIX / "ga_document_rendered.html").read_text(encoding="utf-8")
+# the answer to a search that found nothing: the form, then the banner
+NOTHING = PAGE.replace("</form></body>", ('<div class="results__heading"><div class="banner__noresult" role="alert">\n<p class="banner__noresult-text">\n'
+           '0<span>&#32;risultati trovati!</span>\n</p>\n</div></div></form></body>'))
 PREFIX = "_decisioni_pareri_web_DecisioniPareriWebPortlet_INSTANCE_Test123_"
 
 
-def test_the_form_is_read_from_the_page_with_its_token_and_prefix():
+def test_the_form_is_read_from_the_page_with_its_action_and_prefix():
     form = read_search_form(PAGE)
     assert form.prefix == PREFIX
-    assert form.action.startswith("https://www.giustizia-amministrativa.it/web/guest/dcsnprr?")
-    assert "&p_auth=tok3n" in form.action and "&amp;" not in form.action
+    assert form.action.startswith("https://www.giustizia-amministrativa.it/it/web/guest/decisione-e-pareri?")
+    assert form.action.endswith(f"&{PREFIX}jakarta.portlet.action=search")
+    # with the ampersands written as entities, the same action
+    assert read_search_form(PAGE.replace("&p_p", "&amp;p_p").replace("&_dec", "&amp;_dec")).action == form.action
 
 
 @pytest.mark.parametrize("page", [
     "<html><body>manutenzione</body></html>",
     PAGE.replace("form-provvedimenti", "altro"),
-    PAGE.replace("https://www.giustizia-amministrativa.it/web/guest/dcsnprr", "https://example.org/x"),
-    PAGE.replace("&amp;p_auth=tok3n", ""),
+    PAGE.replace("https://www.giustizia-amministrativa.it/it/web/guest/decisione-e-pareri", "https://example.org/x"),
+    PAGE.replace("https://www.giustizia-amministrativa.it/it/web/guest/decisione-e-pareri", "http://www.giustizia-amministrativa.it/x"),
+    PAGE.replace("portlet.action=search", "portlet.action=altro"),
 ])
 def test_a_page_without_the_known_form_is_a_changed_source(page):
     with pytest.raises(SourceChanged):
@@ -45,7 +51,7 @@ def test_the_search_fields_ask_for_seat_number_and_year_in_the_provv_mode():
     fields = search_fields(read_search_form(PAGE), "Consiglio di Stato", 42, 2099)
     assert fields[f"{PREFIX}sedeProvvedimenti"] == "Consiglio di Stato"
     assert fields[f"{PREFIX}numeroProvvedimenti"] == "42" and fields[f"{PREFIX}DataYearItem"] == "2099"
-    assert fields[f"{PREFIX}asSearchMode"] == fields[f"{PREFIX}searchModeRadio"] == "provv"
+    assert fields[f"{PREFIX}asSearchMode"] == fields[f"{PREFIX}searchMode"] == "provv"
 
 
 def test_every_measure_is_listed_with_its_kind_and_link_on_the_document_host():
@@ -64,18 +70,24 @@ def test_an_answer_with_no_count_is_a_changed_source_and_a_count_of_zero_is_none
         read_results("<html><body>errore</body></html>")
     with pytest.raises(SourceChanged):
         read_results("<html><body>Nessun risultato trovato</body></html>")
-    assert read_results("<html><body><h2>Trovati <strong>0</strong> risultati</h2></body></html>") == []
+    with pytest.raises(SourceChanged):
+        read_results(PAGE)  # the search page served again
+    assert read_results(NOTHING) == []
+    with pytest.raises(SourceChanged):  # «0» above a list
+        read_results(NOTHING + RESULTS[RESULTS.index('<div class="container-fluid'):])
 
 
 @pytest.mark.parametrize("change", [
     # a row whose link leaves the document host
-    lambda page: page.replace("https://mdp.giustizia-amministrativa.it/visualizza/?nodeRef=&amp;schema=cds&amp;nrg=209800002",
-                              "https://example.org/visualizza/?nodeRef=&amp;schema=cds&amp;nrg=209800002"),
+    lambda page: page.replace('href="https://mdp.giustizia-amministrativa.it/visualizza/?nodeRef=&schema=cds&nrg=209800002',
+                              'href="https://example.org/visualizza/?nodeRef=&schema=cds&nrg=209800002'),
     # a row with no number the reader can read
-    lambda page: page.replace("numero provv.: <b>209900042</b></div>\n<div class=\"col-sm-12\">Numero ricorso: <b>209800002",
-                              "numero: <b>?</b></div>\n<div class=\"col-sm-12\">Numero ricorso: <b>209800002"),
-    # fewer rows than announced
-    lambda page: page.replace("Trovati <strong>2</strong>", "Trovati <strong>3</strong>"),
+    lambda page: page.replace("numero provv.: <b>209900042</b>", "numero provv.: <b>?</b>", 1),
+    # more rows than announced, and fewer
+    lambda page: page.replace('summary__count">2<', 'summary__count">1<'),
+    lambda page: page.replace('summary__count">2<', 'summary__count">3<'),
+    # a count the reader cannot read
+    lambda page: page.replace('summary__count">2<', 'summary__count">due<'),
 ])
 def test_a_row_the_reader_cannot_read_is_a_changed_source_never_dropped(change):
     changed = change(RESULTS)
@@ -103,13 +115,13 @@ def test_the_count_is_read_quickly_from_a_hostile_page():
     import time
     start = time.perf_counter()
     with pytest.raises(SourceChanged):
-        read_results("Trovati" + " " * 50000 + "x")
+        read_results('<div class="results__heading"><strong class="summary__count">' + " " * 50000 + "x</strong></div>")
     assert time.perf_counter() - start < 0.5
 
 
 def test_results_announced_and_not_read_are_a_changed_source():
     with pytest.raises(SourceChanged):
-        read_results("<html><body><section>Trovati 2 risultati</section><div>altro</div></body></html>")
+        read_results('<div class="results__heading"><strong class="summary__count">2</strong> risultati trovati</div>')
 
 
 def test_the_page_is_read_into_three_blocks_in_its_own_order():
@@ -231,7 +243,14 @@ async def test_a_lookup_is_the_page_the_search_and_the_document(monkeypatch):
     testo, published = await reader.text(sentenza)
     assert testo == read_document(RENDERED.encode("utf-8"))[0] and published == "2099-02-01"
     assert [c[0] for c in client.calls] == ["GET", "POST", "GET"]
-    assert client.calls[1][1].endswith("p_auth=tok3n")
+    assert client.calls[1][1].endswith("jakarta.portlet.action=search")
+
+
+async def test_an_answer_to_another_search_is_a_changed_source(monkeypatch):
+    # a portal that renamed a field ignores it and lists other measures: never «not found»
+    monkeypatch.setattr(ga, "decisions_http_client", FakeClient())
+    with pytest.raises(SourceChanged):
+        await GiustiziaAmministrativaReader().search("Consiglio di Stato", 43, 2099)
 
 
 async def test_a_pdf_or_a_foreign_link_is_not_fetched(monkeypatch):
