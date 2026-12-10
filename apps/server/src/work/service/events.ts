@@ -170,12 +170,18 @@ export function getEvent(userId: string, code: string) {
 }
 
 /**
+ * What a write of an event says of the next check it made, and, for a caller that closes many checks in one transaction (the
+ * import), where that check takes its code and its place from: `nextCode` gives a code never given before.
+ */
+export type NextCheckOut = { nextCheck?: string | null; nextCode?: () => Promise<string>; positions?: Map<string | null, number> };
+
+/**
  * The one way an existing event is written: the fields that changed (version + 1, refused as 409 when the row moved), one
  * change log row each, and, when its date, channel or receipt time changed, the events that start from it recomputed; when
  * its effective date may have changed, the tasks it generated take the new due date, in the same transaction.
  * `origin` is the origin's code when `originEventId` is among the fields: the log names the code, not the id.
  */
-export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null, out?: { nextCheck?: string | null }): Promise<LoadedEvent> {
+export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null, out?: NextCheckOut): Promise<LoadedEvent> {
   const diff = changedFields(row, data);
   if (Object.keys(diff).length === 0) return row;
   assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } as Prisma.WorkEventUpdateManyMutationInput })).count);
@@ -192,7 +198,7 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
     if (!closing) await ensureOwnTasks(tx, [row.id]);
     // A check that repeats gives the next one however it is closed (the route «done», a recheck, an edit of its state).
     if (closing && diff.status !== 'not_due' && !isClosingState(row.status)) {
-      const next = await repeatCheck(tx, userId, registerId, row, typeof diff.doneDate === 'string' ? diff.doneDate : (row.doneDate ?? todayRome()));
+      const next = await repeatCheck(tx, userId, registerId, row, typeof diff.doneDate === 'string' ? diff.doneDate : (row.doneDate ?? todayRome()), out);
       if (out) out.nextCheck = next;
     }
   }
@@ -323,7 +329,7 @@ export async function markDoneIn(tx: WorkTx, userId: string, registerId: string,
  * (`Task.recurrence`), the next date is the planner's (`nextOccurrence`), and the rule moves to the new check's task, so the
  * series has one open check at a time. Returns the new check's code.
  */
-async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string): Promise<string | null> {
+async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string, from: NextCheckOut = {}): Promise<string | null> {
   if (row.type !== 'check') return null;
   const own = await tx.task.findFirst({ where: { workEventId: row.id, isEventTask: true, deletedAt: null } });
   if (!own?.recurrence || !own.plannedDate) return null;
@@ -336,7 +342,7 @@ async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: 
     ...(row.time === null ? {} : { time: row.time }),
     responsibleMemberId: row.responsibleMemberId,
     noticeDays: row.noticeDays,
-  });
+  }, await from.nextCode?.());
   await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, {
     title: created.title,
     description: own.description,
@@ -347,7 +353,7 @@ async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: 
     recurrence: own.recurrence,
     recurrenceFrom: own.recurrenceFrom,
     recurrenceDay: own.recurrenceDay,
-  });
+  }, from.positions);
   // The series goes on in the new check: this one, closed, no longer repeats (reopened, it would double the series).
   await tx.task.update({ where: { id: own.id }, data: { recurrence: null } });
   return created.code;

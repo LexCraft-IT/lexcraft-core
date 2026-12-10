@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
 import { writingFrom } from '../author';
 import { chunks } from '../chunks';
+import { givenCodes, nextEventCodeAfter } from '../codes';
 import { effectiveDay } from '../alarms';
 import { assertUpdated, logChanges, type WorkTx } from '../service/common';
 import { computedEventsWhere, recomputeEvents } from '../service/computation';
 import { createDiaryEntryIn } from '../service/diary';
-import { createEventRowIn, createEventSchema, updateEventIn, writeEvent } from '../service/events';
+import { createEventRowIn, createEventSchema, updateEventIn, writeEvent, type NextCheckOut } from '../service/events';
 import { createPracticeIn, updatePracticeIn } from '../service/practices';
 import { createProceedingIn, updateProceedingIn } from '../service/proceedings';
 import { syncEventTask } from '../service/linkedTasks';
@@ -92,9 +93,8 @@ export function namedDirectly(plan: Plan): Set<string> {
  * new hearing, so the task is closed here: the impegno of an event the register holds as postponed is not open.
  * Answers the code of the next check, when the event is a check that repeats and this state closes it.
  */
-async function writeRecordedState(tx: WorkTx, userId: string, registerId: string, code: string, status: string): Promise<string | null> {
+async function writeRecordedState(tx: WorkTx, userId: string, registerId: string, code: string, status: string, out: NextCheckOut = {}): Promise<string | null> {
   const row = await liveEvent(tx, registerId, code);
-  const out: { nextCheck?: string | null } = {};
   await writeEvent(tx, userId, registerId, row, { status }, undefined, out);
   if (status === 'postponed') await syncEventTask(tx, row.id, { closed: true });
   return out.nextCheck ?? null;
@@ -209,8 +209,9 @@ async function forRow<T>(op: Op, work: () => Promise<T>): Promise<T> {
 /**
  * Runs the plan's operations. A refusal is an `ImportOpError`; the caller rolls the transaction back.
  *
- * The state of a check is written after every other operation: closing one that repeats makes the next check, which takes
- * the register's next code and the next place in its dossier, and neither may be one that a later row of the file brings.
+ * The state of a check is written last, after the dates the holidays move: closing one that repeats makes the next check,
+ * whose day counts from this one's. Its code is past every code the file names, on a skipped row too: the row, corrected and
+ * imported again, must not find the app's own check under its code.
  */
 export async function executePlan(tx: WorkTx, userId: string, registerId: string, plan: Plan): Promise<Counts> {
   const counts: Counts = { created: 0, updated: 0, nextChecks: [] };
@@ -219,12 +220,6 @@ export async function executePlan(tx: WorkTx, userId: string, registerId: string
     for (const op of plan.ops) {
       counts[await forRow(op, () => run(tx, userId, registerId, op, scope))] += 1;
     }
-    for (const op of scope.checks) {
-      const code = await forRow(op, () => writeRecordedState(tx, userId, registerId, op.code, op.status));
-      if (code === null) continue;
-      const next = await liveEvent(tx, registerId, code);
-      counts.nextChecks.push({ after: op.code, line: op.line, code, title: next.title, date: next.date });
-    }
     // The firm's own holidays move the dates computed for the courts they name (spec §4.6).
     // A filter on a relation, ordered, is one Prisma does not split past 999 values (`../chunks`): the courts go in pieces, and a
     // holiday for every court (`''`) is every event.
@@ -232,6 +227,15 @@ export async function executePlan(tx: WorkTx, userId: string, registerId: string
     if (courts.size > 0) {
       const wheres = courts.has('') ? [{}] : chunks([...courts]).map((part) => ({ proceeding: { court: { in: part } } }));
       for (const where of wheres) await recomputeEvents(tx, await computedEventsWhere(tx, userId, where));
+    }
+    // One read of the codes ever given, then one more each time: what `nextEventCode` would read again for every check.
+    let last: string | null = null;
+    const nextCode = async () => (last = nextEventCodeAfter(last === null ? [...(await givenCodes(tx, registerId, 'event')), ...plan.eventCodes] : [last]));
+    for (const op of scope.checks) {
+      const code = await forRow(op, () => writeRecordedState(tx, userId, registerId, op.code, op.status, { nextCode, positions: scope.positions }));
+      if (code === null) continue;
+      const next = await liveEvent(tx, registerId, code);
+      counts.nextChecks.push({ after: op.code, line: op.line, code, title: next.title, date: next.date });
     }
   });
   return counts;
