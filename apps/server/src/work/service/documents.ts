@@ -9,6 +9,7 @@ import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type Doc
 import { readDocumentText, TEXT_PART, textPart } from '../documents/text';
 import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
+import { builtinTemplate } from '../templates/builtin';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { placeOf } from './entries';
@@ -178,13 +179,22 @@ function serializeDocument(row: WorkDocument, context: Around): Document {
   };
 }
 
-function serializeVersion(row: WorkDocumentVersion, people: People): DocumentVersion {
-  return { number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt) };
+function serializeVersion(row: WorkDocumentVersion, people: People, templates: ReadonlyMap<string, string>): DocumentVersion {
+  const from = row.templateId ?? row.templateKey;
+  const name = from === null ? undefined : (templates.get(from) ?? builtinTemplate(from)?.name);
+  return {
+    template: from === null || name === undefined ? null : { id: from, name, number: row.templateNumber ?? 1 },
+    number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt) };
 }
 
 async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
   const context = await around(tx, [row]);
-  return { ...serializeDocument(row, context), versions: (context.versions.get(row.id) ?? []).map((version) => serializeVersion(version, context.people)) };
+  const versions = context.versions.get(row.id) ?? [];
+  const templates = new Map<string, string>();
+  for (const part of chunks([...new Set(versions.flatMap((version) => version.templateId ?? []))])) {
+    for (const template of await tx.workDocumentTemplate.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) templates.set(template.id, template.name);
+  }
+  return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)) };
 }
 
 /** The live document of an id, in a live practice of the register (404 otherwise). */
@@ -296,10 +306,22 @@ export function importDocument(userId: string, input: z.infer<typeof importDocum
   return recorded(userId, 'document_imported', known, (seen) => importFile(userId, input, upload, seen));
 }
 
+/** Which template a file was made from: one of the firm's, or the key of one of the app's. */
+export interface MadeFrom {
+  templateId: string | null;
+  templateKey: string | null;
+  templateNumber: number;
+}
+
+/** A document the app itself made from a template (B4), stored as an import is; its event is the template's. */
+export function storeMadeDocument(userId: string, input: z.infer<typeof importDocumentSchema>, file: Buffer, from: MadeFrom): Promise<DocumentDetail> {
+  return importFile(userId, input, { buffer: file, originalname: input.name ?? 'documento.docx', size: file.length }, importFacts(), from);
+}
+
 /** What an event says of an upload. */
 const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
 
-async function importFile(userId: string, input: z.infer<typeof importDocumentSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_imported'>): Promise<DocumentDetail> {
+async function importFile(userId: string, input: z.infer<typeof importDocumentSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_imported'>, from?: MadeFrom): Promise<DocumentDetail> {
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
   const store = requireWorkStore();
   const facts = fileFacts(upload);
@@ -320,7 +342,7 @@ async function importFile(userId: string, input: z.infer<typeof importDocumentSc
       };
       const row = await tx.workDocument.create({ data: { ...data, registerId, practiceId: practice.id } });
       await tx.workDocumentVersion.create({
-        data: { id: versionId, registerId, documentId: row.id, number: 1, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, memberId: selfMemberId, preview: facts.preview, pixels: facts.pixels },
+        data: { id: versionId, registerId, documentId: row.id, number: 1, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, memberId: selfMemberId, preview: facts.preview, pixels: facts.pixels, ...from },
       });
       const { proceedingId: _p, eventId: _e, ...logged } = data;
       await logDocument(tx, registerId, practice.code, null, { ...logged, proceeding: place.proceedingCode ?? null, event: place.eventCode ?? null, fileVersion: 1 });

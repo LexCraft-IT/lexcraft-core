@@ -7,7 +7,7 @@ import { resultOf } from './refusals';
  * closed names and yes or no only: never a name, a folder, a note, a practice's code, a document's id or any text.
  */
 
-export type DocumentEvent = Extract<ActivityType, `document_${string}`>;
+export type DocumentEvent = Exclude<Extract<ActivityType, `document_${string}`>, 'document_generated'>;
 /** What the action itself fills in, as it learns it: how it ended and how long it took are added here. */
 export type DocumentFacts<T extends DocumentEvent> = Omit<ActivityData<T>, 'result' | 'ms'>;
 

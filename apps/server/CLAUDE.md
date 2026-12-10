@@ -117,7 +117,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
   code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
   side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
-  self member; `claimPending` marks the one a step made up), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
+  self member; `claimPending` marks the one a step made up; `title`, `taxCode`, `vatNumber`, `bar`, `address`, `phone` and
+  `pec` are what a lawyer signs with, G-725, checked as a subject's), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
   to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
   log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
   and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a
@@ -433,6 +434,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   earlier ones written and the file listed as invalid (its «restore» rewrites it from the database). A task's member
   is written first, checked in the impegno's transaction against the member the plan was written with, by id. A
   member named by short name or in other letters is the same member, not a change nor a conflict.
+- Document templates (B4, spec `docs/superpowers/specs/2026-12-10-work-document-templates-design.md`):
+  `service/documentTemplates.ts` (the firm's), `service/templateUse.ts` (the app's, preview, document, copy, export),
+  `service/letterhead.ts`, `src/work/templates/`. A template's text is a tree of our own (`templates/body.ts`): every node,
+  mark and key is checked on the way in, and what is beyond them is refused, never dropped in silence nor stored. A new
+  node goes in that schema, in `contract.ts`, in the Word writer (`templates/docx.ts`) and in the editor together. The
+  fields are the closed list of `templates/fields.ts`, each read from one named place (`templates/values.ts`): no note,
+  outcome, rate, fee or computed term is ever in it. A value goes in as text and is not read again (`templates/fill.ts`);
+  what is missing is written «[manca: …]», in yellow. The app's own templates are `templates/builtin/`, each with its
+  source, licence and norms; `approvedOn` is set only on the owner's words, and until then the document says so.
+  `WorkDocumentVersion`'s `templateId`, `templateKey` and `templateNumber` are plain columns, emptied by the service: a
+  relation would rebuild the table that holds every file's key. An export looks for what this computer knows
+  (`templates/known.ts`). `tests/work/templateBody.test.ts` and `templateDocx.test.ts` (pure),
+  `documentTemplates.test.ts` and `templateUse.test.ts`.
 - Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
   app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's

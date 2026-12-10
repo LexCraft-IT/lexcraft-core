@@ -74,6 +74,24 @@ describe.skipIf(!onLocalFile)('the members', () => {
     expect(await changesOf('member', '')).toEqual(expect.arrayContaining([['name', null, 'Paolo Conti'], ['role', null, 'associate'], ['email', null, 'giulia.sala@example.invalid']]));
   });
 
+  it('keep what a lawyer signs with, checked as the address book checks it, and an empty box is no value', async () => {
+    const api = await lawyer();
+    const none = { title: null, taxCode: null, vatNumber: null, bar: null, address: null, phone: null, pec: null };
+    const paolo = await member(api, { name: 'Paolo Conti' });
+    expect(paolo).toMatchObject(none);
+    const card = { title: 'Avv.', taxCode: 'CNTPLA80A01F205X', vatNumber: '12345678901', bar: 'Milano', address: 'via Roma 1, 20100 Milano', phone: '02 000000', pec: 'paolo.conti@pec.example.invalid' };
+    const giulia = await member(api, { name: 'Giulia Sala', ...card, taxCode: ' cntpla80a01f205x ' });
+    expect(giulia).toMatchObject(card);
+    const changed = (await api.patch(`/members/${giulia.id}`, { bar: 'Roma', pec: '  ', version: 1 })).body;
+    expect(changed).toMatchObject({ ...card, bar: 'Roma', pec: null, name: 'Giulia Sala', version: 2 });
+    expect((await members(api)).find((row) => row.id === giulia.id)).toMatchObject({ bar: 'Roma', pec: null });
+    for (const bad of [{ taxCode: 'CNTPLA' }, { vatNumber: '123' }, { title: 'x'.repeat(41) }, { address: 'x'.repeat(301) }]) {
+      const res = await api.patch(`/members/${giulia.id}`, { ...bad, version: 2 });
+      expect(res.status).toBe(400);
+      expect(res.text).not.toContain('CNTPLA');
+    }
+  });
+
   it('refuses a member that names nobody, an unknown role or state, and a field it does not know', async () => {
     const api = await lawyer();
     const bad = [

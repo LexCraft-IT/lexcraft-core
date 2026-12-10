@@ -29,6 +29,8 @@ describe('the classes of the Work fields (spec §11.1)', () => {
       'WorkMcpConnection', 'WorkMcpEvent',
       // A practice's documents (spec 2026-12-07-work-documents-design).
       'WorkDocument', 'WorkDocumentVersion',
+      // The firm's document templates and its letterhead (spec 2026-12-10-work-document-templates-design §9).
+      'WorkDocumentTemplate', 'WorkDocumentTemplateVersion', 'WorkLetterhead',
     ]));
   });
 
