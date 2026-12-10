@@ -305,7 +305,8 @@ A save that changes the text makes a version; the last fifty are kept.
 never. `pageNumbers`, `font`, `size`, `spacing`, `margins`, `version`: non-personal, yes.
 
 **On `WorkDocumentVersion`**: `templateId?`, `templateKey?` (one of the app's) and `templateNumber?` (non-personal; yes): which
-template, and which version of it, a file was made from. Emptied when the template is deleted for good.
+template, and which version of it, a file was made from. Plain columns, not a relation, which would make SQLite rebuild the
+table that holds every file's key; the service empties them when the template is deleted for good.
 
 The answers to a template's questions are stored nowhere but in the document. The change log says that a template was added,
 changed, trashed or deleted, and that a document was made in a practice; never a name, a question or a value.
@@ -319,7 +320,7 @@ app's template has a key in place of a uuid (`lexcraft.procura-giudizio`) and ta
 | --- | --- |
 | Templates | `GET /document-templates` (`trashed`), the app's first, then by name, all of them.<br>`POST /document-templates`: `name`, `description`, `folder`, `letterhead`, `body`: 201.<br>`GET /document-templates/:id` (`?number=`). `PATCH /document-templates/:id`, the same fields.<br>`POST /document-templates/:id/copy`: `name`: 201.<br>`DELETE /document-templates/:id?version=`: to the trash. `POST /document-templates/:id/restore`.<br>`DELETE /document-templates/:id/permanent?version=`: from the trash only. 204 |
 | The list | `GET /document-templates/fields`: every field with its Italian label |
-| Letterhead | `GET /letterhead`. `PUT /letterhead` (multipart: the fields, and `logo`) |
+| Letterhead | `GET /letterhead`. `PUT /letterhead`: all its fields; `version` 0 until the first save.<br>`GET /letterhead/logo`: a download, with B2's headers. `PUT /letterhead/logo?version=` (multipart: `file`). `DELETE /letterhead/logo?version=` |
 | Using it | `POST /document-templates/:id/preview`. Writes nothing; a `POST` because a question's answer never travels in an address.<br>`POST /documents/from-template`: 201 |
 | Export | `GET /document-templates/:id/export` (§7.4) |
 
