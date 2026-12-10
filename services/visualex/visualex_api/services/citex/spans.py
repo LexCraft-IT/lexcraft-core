@@ -1,0 +1,273 @@
+"""citex's answer, turned into the spans the web draws (`conventions/contract/citations.json`).
+
+Three things are the core's and not citex's:
+
+- **the offsets**: citex counts code points of the region it read; the contract counts UTF-16
+  units of the whole text as served, with rule 23's projection beside them. A span whose text is
+  not the slice is dropped and counted;
+- **the second reading**: a norm is `resolved` here only when VisuaLex identifies the act too.
+  Otherwise it is `unresolved`, `not_identified_by_visualex`: no link rather than a wrong one;
+- **the act being read** (`context_act`): citex does not know it. A bare article goes to it only
+  where nothing in the text says another act is speaking (`_speaks_for_another_act`).
+"""
+from __future__ import annotations
+
+import re
+from bisect import bisect_left, bisect_right
+from typing import Any, Optional
+
+from ...tools.act_identity import NUMBERED_ACT_TYPES, identifies_act
+from ...tools.map import codice_urn
+
+KINDS = frozenset({"norma", "giurisprudenza", "provvedimento", "rinvio", "generico", "non_fonte"})
+CITEX_REASONS = frozenset({"act_named_elsewhere", "generic_reference", "ambiguous_abbreviation", "unknown_act",
+                           "incomplete", "not_served", "not_a_source"})
+NORM_FIELDS = ("tipo_atto", "data", "numero_atto", "numero_articolo", "allegato")
+DECISION_FIELDS = ("court", "section", "number", "year", "date")
+_TREATIES = {"tue": "TUE", "tfue": "TFUE", "cdfue": "CDFUE"}
+_ARTICLE = re.compile(r"\d{1,5}(?:-[a-z]{2,20})?(?:\.\d{1,3})?")
+
+# ── the notes' region ───────────────────────────────────────────
+
+_HWS = r"[ \t\xa0]"
+# The web's own pattern (`articleStructure.ts`, TAIL_RE): the two must open the notes at one place.
+_NOTES = re.compile(rf"(?:^|\n){_HWS}*(?:-{{3,}}{_HWS}*\n(?:{_HWS}*\n)*{_HWS}*)?"
+                    rf"(AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\))")
+_NOTE_HEAD = re.compile(rf"(?:^|\n){_HWS}*AGGIORNAMENTO{_HWS}*\(")
+
+
+def notes_start(text: str) -> Optional[int]:
+    """Where the «AGGIORNAMENTO (N)» notes that close a text begin, or None."""
+    found = _NOTES.search(text)
+    return found.start(1) if found else None
+
+
+# ── offsets ─────────────────────────────────────────────────────
+
+class Offsets:
+    """Code points of a text → UTF-16 units, plain and in the projection where `\\n` is invisible."""
+
+    def __init__(self, text: str) -> None:
+        self._astral = [i for i, c in enumerate(text) if ord(c) > 0xFFFF]
+        self._breaks = [i for i, c in enumerate(text) if c == "\n"]
+
+    def utf16(self, position: int) -> int:
+        return position + bisect_left(self._astral, position)
+
+    def projection(self, position: int) -> int:
+        return self.utf16(position) - bisect_left(self._breaks, position)
+
+
+# ── the act being read ──────────────────────────────────────────
+
+# «(con l'art. 5, comma 2)»: the formula of Normattiva's notes, where the article is the amending act's.
+_FORMULA = re.compile(r"\(\s*con\s", re.I)
+# «lett. a)», «lettere a) e b)», «n. 2)»: a bracket that closes an enumerator and not the formula.
+_ENUMERATOR = re.compile(r"(?:\blett(?:era|ere|\.)?\s*|[,;e]\s+)[a-z]{1,2}(?:-[a-z]+)?$|(?:\bn(?:umer[oi]|\.)|\bpunt[oi])\s*\d+$", re.I)
+# After the article: the rest of its own words, then «del/della …» or «di cui …», which name something else.
+_OWN_WORDS = (r"(?:\s*,?\s*(?:e\s+)?(?:(?:comm[ai]|co\.|lett(?:era|ere|\.)|numer[oi]|n\.|punt[oi]|paragraf[oi]|period[oi]|alinea|cpv\.?)"
+              r"(?:\s*[\da-z]{1,4}(?:-[a-z]+)?\)?)?|(?:prim|second|terz|quart|quint|sest|settim|ottav|ultim)[oaie]\b|\d{1,4}\b\)?))*")
+_OTHER_ACT_AFTER = re.compile(_OWN_WORDS + r"\s*,?\s*\(?(?:del(?:l[oae])?\b|dell['’]|degli\b|dei\b|di\s+cui\b|di\s+(?:tale|detta|detto|quest)|ivi\b|cit\b)", re.I)
+# Before it: the act just named («n. 304, art. 5»), or the agent of a change («modificato dall'art. 5»).
+_ACT_BEFORE = re.compile(r"(?:\bn\.?\s*\d+|/\s*\d{2,4}|\b(?:19|20)\d{2})\s*[,(]?\s*(?:all['’]\s*)?$", re.I)
+_AGENT_BEFORE = re.compile(r"\b(?:modificat|sostituit|introdott|inserit|aggiunt|abrogat|dispost|prorogat|differit|convertit|soppress)[oaie]"
+                           r"\s+(?:dall['’]|dagli|dal|dai|con\s+l['’]|con\s+gli)\s*$", re.I)
+
+# citex leaves «art.» outside the span: what comes before the article is read without it.
+_ARTICLE_WORD = re.compile(r"\bart(?:icol[oi]|t?\.?)\s*$", re.I)
+
+
+def _formulas(text: str) -> list[tuple[int, int]]:
+    """The spans of «(con l'art. …)». One whose closing bracket cannot be told runs to the end of
+    its note: silence there, never an article given to the wrong act."""
+    spans = []
+    for opening in _FORMULA.finditer(text):
+        if spans and opening.start() < spans[-1][1]:
+            continue
+        note = _NOTE_HEAD.search(text, opening.end())
+        limit = note.start() if note else len(text)
+        depth, end = 1, limit
+        for bracket in re.finditer(r"[()]", text[opening.end():limit]):
+            at = opening.end() + bracket.start()
+            if bracket.group() == "(":
+                depth += 1
+            elif not _ENUMERATOR.search(text[max(opening.end(), at - 30):at]):
+                depth -= 1
+                if depth == 0:
+                    end = at + 1
+                    break
+        spans.append((opening.start(), end))
+    return spans
+
+
+def _quotes(text: str) -> list[tuple[int, int]]:
+    """The quoted passages, note by note: a note quotes the words of the act it is about. An
+    opening mark that never closes quotes to the end of its note."""
+    spans = []
+    starts = [m.start() for m in _NOTE_HEAD.finditer(text)]
+    edges = sorted({0, *starts, len(text)})
+    for low, high in zip(edges, edges[1:]):
+        opened, closing = None, ""
+        for mark in re.finditer(r'["«»“”]', text[low:high]):
+            at, char = low + mark.start(), mark.group()
+            if opened is None:
+                if char in '"«“':
+                    opened, closing = at, {'"': '"', "«": "»", "“": "”"}[char]
+            elif char == closing:
+                spans.append((opened, at + 1))
+                opened = None
+        if opened is not None:
+            spans.append((opened, high))
+    return spans
+
+
+class ReadingAct:
+    """The rule of the act being read, over one region (spec §3.5)."""
+
+    def __init__(self, region: str, context: dict) -> None:
+        self.region = region
+        self.norm = _context_norm(context)
+        self._taken = sorted(_formulas(region) + _quotes(region)) if self.norm else []
+        self._starts = [start for start, _ in self._taken]
+
+    def _speaks_for_another_act(self, start: int, end: int) -> bool:
+        if any(low < end and start < high for low, high in self._taken[:bisect_right(self._starts, end)]):
+            return True
+        before = _ARTICLE_WORD.sub("", self.region[max(0, start - 80):start])
+        return bool(_OTHER_ACT_AFTER.match(self.region[end:end + 160])
+                    or _ACT_BEFORE.search(before) or _AGENT_BEFORE.search(before))
+
+    def article(self, start: int, end: int, locators: dict) -> Optional[dict]:
+        """The norm a bare reference names in the act being read, or None: left to the reader."""
+        articles = locators.get("articles")
+        if self.norm is None or not isinstance(articles, list) or len(articles) != 1:
+            return None
+        article = str(articles[0]).strip().lower()
+        if not _ARTICLE.fullmatch(article) or self._speaks_for_another_act(start, end):
+            return None
+        return {**self.norm, "numero_articolo": article}
+
+
+def _text_or_none(value: Any, longest: int = 160) -> Optional[str]:
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return None
+    value = str(value).strip()
+    return value if value and len(value) <= longest else None
+
+
+def read_norm(norm: Any) -> Optional[dict]:
+    """A reference read again with VisuaLex's own tables: the five fields of the convention, or
+    None when VisuaLex does not identify the act. No network: a year stays a year."""
+    if not isinstance(norm, dict):
+        return None
+    fields = {name: _text_or_none(norm.get(name)) for name in NORM_FIELDS}
+    act = (fields["tipo_atto"] or "").lower()
+    if fields["numero_articolo"] is not None:
+        fields["numero_articolo"] = fields["numero_articolo"].lower()
+        if not _ARTICLE.fullmatch(fields["numero_articolo"]):
+            return None
+    if act in _TREATIES or codice_urn(act):
+        # Its name is its whole identity, as the search sends it; the annex is the code itself.
+        return {**fields, "tipo_atto": _TREATIES.get(act, act), "data": None, "numero_atto": None, "allegato": None}
+    if act not in NUMBERED_ACT_TYPES or not identifies_act(
+            {"act_type": act, "act_number": fields["numero_atto"], "date": fields["data"]}):
+        return None
+    return {**fields, "tipo_atto": act}
+
+
+def _context_norm(context: dict) -> Optional[dict]:
+    """The act being read as the web names it, or None when it names none."""
+    fields = {name: _text_or_none(context.get(name)) for name in NORM_FIELDS}
+    if not fields["tipo_atto"] or not identifies_act(
+            {"act_type": fields["tipo_atto"], "act_number": fields["numero_atto"], "date": fields["data"]}):
+        return None
+    return {**fields, "numero_articolo": None}
+
+
+# ── the answer ──────────────────────────────────────────────────
+
+def keep_readable(region: str, spans: list) -> tuple[list[dict], int]:
+    """`(spans worth keeping, how many were not)`: the primary spans of a raw answer whose text is
+    the slice, in order, none over another. What the cache holds: nothing depends on the context."""
+    kept, dropped = [], 0
+    for span in spans:
+        if not isinstance(span, dict):
+            dropped += 1
+            continue
+        if span.get("primary") is not True:
+            continue  # a second reading of words another span covers
+        start, end = span.get("start"), span.get("end")
+        sound = (type(start) is int and type(end) is int and 0 <= start < end <= len(region)
+                 and region[start:end] == span.get("text") and span.get("kind") in KINDS
+                 and span.get("status") in ("resolved", "identified", "unresolved"))
+        if sound:
+            kept.append(span)
+        else:
+            dropped += 1
+    kept.sort(key=lambda s: s["start"])
+    apart, last = [], 0
+    for span in kept:
+        if span["start"] < last:
+            dropped += 1
+            continue
+        apart.append(span)
+        last = span["end"]
+    return apart, dropped
+
+
+def _identity(span: dict, reading: ReadingAct) -> dict:
+    """What a span refers to: `status`, `reason`, `source`, `norm`, `decision`, `deduced`."""
+    out = {"status": span["status"], "reason": None, "source": "citex", "norm": None, "decision": None, "deduced": None}
+    kind, status = span["kind"], span["status"]
+    locators = span.get("locators") if isinstance(span.get("locators"), dict) else {}
+    if kind in ("giurisprudenza", "provvedimento"):
+        decision = span.get("decision")
+        if isinstance(decision, dict):
+            out["decision"] = {name: _text_or_none(decision.get(name)) for name in DECISION_FIELDS}
+        if status == "resolved":
+            # Not read again here: the web's own reader links the decisions it can open.
+            out["status"] = "identified"
+    elif kind == "norma" and status == "resolved":
+        out["norm"] = read_norm(span.get("norm"))
+        if out["norm"] is None:
+            out.update(status="unresolved", reason="not_identified_by_visualex")
+            return out
+    elif kind == "norma" and status == "identified" and isinstance(span.get("norm"), dict):
+        out["norm"] = {name: _text_or_none(span["norm"].get(name)) for name in NORM_FIELDS}
+    elif kind == "rinvio" and status == "unresolved" and span.get("reason") == "act_named_elsewhere":
+        whole = span.get("citation") if isinstance(span.get("citation"), dict) else span
+        start, end = whole.get("start"), whole.get("end")
+        if type(start) is int and type(end) is int and start <= span["start"] and span["end"] <= end:
+            norm = reading.article(start, end, locators)
+            if norm is not None:
+                out.update(status="deduced", source="context", norm=norm,
+                           deduced={"rule": "context_act", "model_agrees": None})
+                return out
+    if out["status"] == "unresolved":
+        reason = span.get("reason")
+        out["reason"] = reason if reason in CITEX_REASONS else "incomplete"
+    return out
+
+
+def contract_spans(offsets: Offsets, region: str, region_start: int, spans: list[dict], context: dict) -> tuple[list[dict], dict]:
+    """`(spans, counts)` of the contract, from what `keep_readable` kept."""
+    reading = ReadingAct(region, context)
+    counts = {"resolved": 0, "identified": 0, "deduced": 0, "unresolved": 0, "generic": 0}
+    out = []
+    for index, span in enumerate(spans, start=1):
+        start, end = region_start + span["start"], region_start + span["end"]
+        confidence = span.get("confidence")
+        identity = _identity(span, reading)
+        out.append({
+            "id": f"s{index}",
+            "group": str(span.get("group") or f"s{index}"),
+            "start": offsets.utf16(start), "end": offsets.utf16(end),
+            "projection_start": offsets.projection(start), "projection_end": offsets.projection(end),
+            "text": span["text"],
+            "kind": span["kind"],
+            **identity,
+            "locators": span["locators"] if isinstance(span.get("locators"), dict) else {},
+            "confidence": confidence if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) else None,
+        })
+        counts["generic" if span["kind"] == "generico" else identity["status"]] += 1
+    return out, counts

@@ -33,7 +33,7 @@ FIELDS = {
     # counts, sizes and times
     "articles", "failed", "count", "parts", "queries", "norms", "distinct", "acts", "reasons",
     "presets", "known_acts", "act_names", "removed", "expired", "sent", "missing", "budget",
-    "length", "size", "size_mb", "bytes", "freed_mb", "kept_mb", "tokens", "duration", "duration_ms",
+    "length", "size", "size_mb", "bytes", "freed_mb", "kept_mb", "tokens", "duration", "duration_ms", "spans", "dropped",
     "attempt", "slots", "waited_s", "timeout_ms", "unread", "in_text",
     # the source asked, never what it was asked for
     "source", "fonte", "corte", "archivio", "bundle", "host", "extra",
