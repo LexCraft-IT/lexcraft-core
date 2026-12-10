@@ -125,7 +125,7 @@ app.use('/api', csrfGuard);
 // it (G-484), so that a page making many calls does not make the check fail and look like a lost session (#459).
 app.get('/api/auth/me', sessionCheckRateLimiter, authenticate, getCurrentUser);
 
-// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min
+// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min (local mode: 1500 and 1000)
 // Uses Redis if REDIS_ENABLED=true, otherwise in-memory
 app.use(globalRateLimiter);
 

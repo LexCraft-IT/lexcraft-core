@@ -564,7 +564,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (~6 s, measured), past what a process manager waits before its SIGKILL (pm2,
   on the old server, waited 1.6 s).
 - `src/middleware/rateLimiter.ts` — tiers: anonymous 100/min (by IP),
-  authenticated 300/min (by userId), writes 200/min. Every limiter comes from
+  authenticated 300/min (by userId), writes 200/min; in the desktop app's local
+  mode 1500 and 1000, since the window and the AI applications share one user's
+  count there (each AI connection keeps its own 120). Every limiter comes from
   `createLimiter`: `RateLimiterRedis` when `REDIS_ENABLED=true`, else in-memory
   with a startup warning. On Redis, a store error (down, not ready; a Redis that hangs without erring is not covered, there is no command timeout) hands the
   count to an in-memory limiter with the same limits (the insurance limiter),
