@@ -646,14 +646,20 @@ describe.skipIf(!onLocalFile)('rules, holidays, lists and the diary in an import
     const line = (id: SheetId, n: number): RowReport => (sheetOfReport(res, id).rows as unknown as RowReport[]).find((row) => row.line === n) as RowReport;
     expect(sheetOfReport(res, 'holidays').counts).toMatchObject({ create: 2, update: 1, invalid: 2, conflict: 2 });
     expect(line('holidays', 2)).toMatchObject({ outcome: 'update', changes: [{ field: 'Descrizione', before: 'Patrono', after: 'Patrono, nome nuovo' }] });
-    expect(line('holidays', 3).outcome).toBe('create');
-    expect(line('holidays', 4).outcome).toBe('create');
+    // A new row without a code is named by what stands for one: the day and the court, the list and the value.
+    const asDay = (day: string) => day.split('-').reverse().join('/');
+    expect(line('holidays', 3)).toMatchObject({
+      outcome: 'create',
+      changes: [{ field: 'Data', before: null, after: asDay(before) }, { field: 'Descrizione', before: null, after: 'Chiusura straordinaria' }, { field: 'Ufficio giudiziario', before: null, after: 'Tribunale di Prova' }],
+    });
+    expect(line('holidays', 4)).toMatchObject({ outcome: 'create', changes: [{ field: 'Data', before: null, after: '08/12/2027' }, { field: 'Descrizione', before: null, after: 'Immacolata (dello studio)' }] });
     expect(line('holidays', 5).outcome).toBe('invalid');
     expect(line('holidays', 6)).toMatchObject({ outcome: 'invalid', reasons: ['Descrizione: manca il valore.'] });
     expect(line('holidays', 7).outcome).toBe('conflict');
     expect(line('holidays', 8).outcome).toBe('conflict');
     expect(sheetOfReport(res, 'lists').counts).toMatchObject({ create: 3, update: 1, invalid: 1 });
     expect(line('lists', 2)).toMatchObject({ outcome: 'update', changes: [{ field: 'Posizione', before: '0', after: '4' }, { field: 'Area', before: 'Giudiziale', after: 'Esecuzioni' }] });
+    expect(line('lists', 4)).toMatchObject({ outcome: 'create', changes: [{ field: 'Elenco', before: null, after: 'Uffici giudiziari' }, { field: 'Valore', before: null, after: 'Tribunale di Nuova Prova' }, { field: 'Posizione', before: null, after: '3' }] });
     expect(line('lists', 5)).toMatchObject({ outcome: 'invalid', reasons: ['Area: si indica solo per i tipi di procedimento.'] });
 
     // The term the closing day moves is not in the file: the preview says so, with its code and the day before and after.
@@ -695,6 +701,12 @@ describe.skipIf(!onLocalFile)('rules, holidays, lists and the diary in an import
     );
     expect(res.status).toBe(200);
     expect(sheetOfReport(res, 'diary').counts).toMatchObject({ create: 2, unchanged: 3, invalid: 3, update: 0, conflict: 0 });
+    expect((sheetOfReport(res, 'diary').rows as unknown as RowReport[]).find((row) => row.line === 4)?.changes).toEqual([
+      { field: 'Pratica', before: null, after: practice.code },
+      { field: 'Data', before: null, after: '06/01/2027' },
+      { field: 'Testo', before: null, after: 'Nota nuova' },
+      { field: 'Autore', before: null, after: 'Avv. Prova' },
+    ]);
     expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 2, updated: 0 });
     const entries = (await api.get(`/diary?practice=${practice.code}`)).body.entries as { date: string; text: string; kind: string; author: { name: string } | null }[];
     expect(entries.map((entry) => `${entry.date} ${entry.text}`).sort()).toEqual(['2027-01-05 Telefonata con il cliente', '2027-01-06 Nota nuova', '2027-01-07 Telefonata con il cliente', '2027-02-01 Seconda nota']);
