@@ -4,6 +4,7 @@ import type { WorkTx } from './service/common';
 import { DOCUMENT_TYPES } from './documents/files';
 import { DOCUMENT_REFUSALS } from './documents/refusals';
 import { EXCEL_REFUSALS } from './excel/refusals';
+import { isTemplateField } from './templates/fields';
 
 /**
  * Typed, versioned events of what the app does with the firm's data on its own (the practice folder, the workbook) and of what the lawyer does with a practice's documents:
@@ -37,6 +38,9 @@ const documentResult = z.enum(['done', ...DOCUMENT_REFUSALS, 'failed']);
 /** Null when the action ended before the file was known, and for a file of which nothing is drawn (`preview`). */
 const documentType = z.enum(DOCUMENT_TYPES).nullable();
 const documentPreview = z.enum(['pdf', 'image', 'docx']).nullable();
+
+/** A field of the templates' closed list (`templates/fields.ts`): it says nothing about anybody. */
+const templateField = z.string().refine(isTemplateField);
 
 export const ACTIVITY = {
   /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
@@ -202,6 +206,26 @@ export const ACTIVITY = {
   document_text_read: {
     version: 1,
     schema: z.object({ result: documentResult, fileType: documentType, bytes: count, current: z.boolean(), part: count, parts: count, chars: count, hasText: z.boolean(), ms: count }).strict(),
+  },
+  /** A template written or changed in the editor (templates spec §11): how large it is and the list's fields it uses. */
+  template_saved: {
+    version: 1,
+    schema: z.object({
+      how: z.enum(['new', 'copy', 'version']),
+      /** The key of one of the app's own templates, for a copy of it. */
+      copiedFrom: z.string().regex(/^lexcraft\.[a-z-]{1,60}$/).nullable(),
+      blocks: count,
+      tables: count,
+      lists: count,
+      asks: count,
+      fields: z.array(templateField).max(100),
+      letterhead: z.boolean(),
+    }).strict(),
+  },
+  template_removed: { version: 1, schema: z.object({ how: z.enum(['trashed', 'restored', 'deleted']) }).strict() },
+  letterhead_saved: {
+    version: 1,
+    schema: z.object({ logo: z.boolean(), above: count, below: count, font: z.enum(['Times New Roman', 'Garamond', 'Georgia', 'Arial', 'Calibri']), size: count, pageNumbers: z.boolean() }).strict(),
   },
 } as const;
 

@@ -28,6 +28,9 @@ import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hou
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
+import { createTemplate, createTemplateSchema, deleteTemplateForGood, getTemplate, listTemplates as listDocumentTemplates, restoreTemplate, templateQuerySchema, templatesQuerySchema, trashTemplate, updateTemplate, updateTemplateSchema } from './service/documentTemplates';
+import { getLetterhead, getLogo, letterheadSchema, logoQuerySchema, MAX_LOGO_BYTES, putLetterhead, putLogo, removeLogo } from './service/letterhead';
+import { TEMPLATE_FIELDS } from './templates/fields';
 import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
@@ -86,7 +89,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId', 'templateId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -569,6 +572,66 @@ router.get('/documents/:documentId/content', async (req, res) => {
   res.attachment(name);
   res.type('application/octet-stream');
   res.send(content);
+});
+
+// --- Document templates and the letterhead (spec 2026-12-10-work-document-templates-design §10) ---------------------
+
+router.get('/document-templates', async (req, res) => {
+  res.json({ templates: await listDocumentTemplates(who(req), templatesQuerySchema.parse(req.query)) });
+});
+router.post('/document-templates', async (req, res) => {
+  created(res, await createTemplate(who(req), createTemplateSchema.parse(req.body)));
+});
+// Before the routes of an id.
+router.get('/document-templates/fields', (_req, res) => {
+  res.json({ fields: TEMPLATE_FIELDS });
+});
+router.get('/document-templates/:templateId', async (req, res) => {
+  res.json(await getTemplate(who(req), req.params.templateId, templateQuerySchema.parse(req.query).number));
+});
+router.patch('/document-templates/:templateId', async (req, res) => {
+  res.json(await updateTemplate(who(req), req.params.templateId, updateTemplateSchema.parse(req.body)));
+});
+router.delete('/document-templates/:templateId', async (req, res) => {
+  res.json(await trashTemplate(who(req), req.params.templateId, versionOf(req)));
+});
+router.post('/document-templates/:templateId/restore', async (req, res) => {
+  res.json(await restoreTemplate(who(req), req.params.templateId, versionQuerySchema.parse(req.body).version));
+});
+router.delete('/document-templates/:templateId/permanent', async (req, res) => {
+  await deleteTemplateForGood(who(req), req.params.templateId, versionOf(req));
+  res.status(204).end();
+});
+
+const logoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_LOGO_BYTES, files: 1, fields: 0, parts: 1 } });
+function beforeLogo(req: Request, res: Response, next: NextFunction): void {
+  logoUpload.single('file')(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return void res.status(413).json({ detail: 'Il logo supera 1 MB.' });
+    res.status(400).json({ detail: 'Caricamento non valido: un solo file, nel campo «file».' });
+  });
+}
+router.get('/letterhead', async (req, res) => {
+  res.json(await getLetterhead(who(req)));
+});
+router.put('/letterhead', async (req, res) => {
+  res.json(await putLetterhead(who(req), letterheadSchema.parse(req.body)));
+});
+/** The logo's bytes, as every file of Work: never something the window would draw by itself. */
+router.get('/letterhead/logo', async (req, res) => {
+  const logo = await getLogo(who(req));
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.attachment('logo');
+  res.type('application/octet-stream');
+  res.send(logo);
+});
+router.put('/letterhead/logo', beforeLogo, async (req, res) => {
+  res.json(await putLogo(who(req), logoQuerySchema.parse(req.query).version, req.file?.buffer));
+});
+router.delete('/letterhead/logo', async (req, res) => {
+  res.json(await removeLogo(who(req), logoQuerySchema.parse(req.query).version));
 });
 
 // --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------

@@ -15,6 +15,8 @@ import type { feesView, practiceAccounts, toBillView } from './service/accounts'
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
 import type { addDocumentVersion, documentPreview, documentsSummary, documentText, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
+import type { createTemplate, getTemplate, updateTemplate } from './service/documentTemplates';
+import type { TemplateBody } from './templates/body';
 import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
@@ -699,6 +701,103 @@ export interface DocumentsPage {
   nextCursor: string | null;
 }
 
+// --- Document templates (spec 2026-12-10-work-document-templates-design §10) ----------------------------------------
+
+/** A field of the closed list: `GET /document-templates/fields` answers `{ fields }`. */
+export interface TemplateFieldInfo {
+  name: string;
+  label: string;
+  group: string;
+}
+export type TemplateMark = 'bold' | 'italic' | 'underline';
+export type TemplateInline =
+  | { type: 'text'; text: string; marks?: TemplateMark[] }
+  /** A name of the list. */
+  | { type: 'field'; name: string; marks?: TemplateMark[] }
+  /** A question asked when the template is used; `long`: a box of several lines. */
+  | { type: 'ask'; label: string; long?: boolean; marks?: TemplateMark[] }
+  | { type: 'break' };
+export interface TemplateParagraph {
+  type: 'paragraph';
+  style: 'text' | 'title' | 'subtitle' | 'heading' | 'quote' | 'signature';
+  align?: 'left' | 'center' | 'right' | 'justify';
+  content: TemplateInline[];
+}
+/** Up to three levels, one inside the other. */
+export interface TemplateList {
+  type: 'list';
+  ordered: boolean;
+  items: Array<{ content: Array<TemplateParagraph | TemplateList> }>;
+}
+/** Rows of cells, each of one or more paragraphs; as many cells in every row. */
+export interface TemplateTable {
+  type: 'table';
+  headerRow: boolean;
+  rows: TemplateParagraph[][][];
+}
+export interface TemplateText {
+  schemaVersion: 1;
+  content: Array<TemplateParagraph | TemplateList | TemplateTable | { type: 'pageBreak' }>;
+}
+
+export interface DocumentTemplate {
+  /** A uuid, or the key of one of the app's. */
+  id: string;
+  origin: 'lexcraft' | 'firm';
+  version: number;
+  name: string;
+  description: string | null;
+  /** Where its documents go; empty: «Da smistare». */
+  folder: string;
+  letterhead: boolean;
+  currentVersion: number;
+  /** The fields it uses, by name, and its questions: each once, in reading order. */
+  fields: string[];
+  asks: Array<{ label: string; long: boolean }>;
+  /** The app's only: the day its text was approved; null: «Da approvare». Always null for the firm's. */
+  approvedOn: Day | null;
+  copiedFrom: string | null;
+  updatedAt: Iso;
+  deletedAt: Iso | null;
+}
+/** `GET /document-templates/:id` (`?number=`: that version's text), and the answer of every write. The newest version first. */
+export interface DocumentTemplateDetail extends DocumentTemplate {
+  body: TemplateText;
+  versions: Array<{ number: number; addedBy: MemberRef | null; createdAt: Iso }>;
+  /** The app's only: where its text comes from, its licence, the norms it rests on. */
+  source: { text: string; licence: string | null; norms: string[] } | null;
+}
+/** `POST /document-templates`; `PATCH /document-templates/:id` takes any of these and `version`. */
+export interface DocumentTemplateInput {
+  name: string;
+  description?: string | null;
+  folder?: string;
+  letterhead?: boolean;
+  body: TemplateText;
+}
+
+export interface LetterheadLine {
+  text: string;
+  align: 'left' | 'center' | 'right';
+  bold: boolean;
+}
+/** `GET /letterhead`; `PUT` takes it without `hasLogo`. `version` is 0 until the first save. */
+export interface Letterhead {
+  version: number;
+  above: LetterheadLine[];
+  below: LetterheadLine[];
+  /** Read and written at `/letterhead/logo`. */
+  hasLogo: boolean;
+  logoPlace: 'left' | 'center' | 'right';
+  pageNumbers: boolean;
+  font: string;
+  /** Points. */
+  size: number;
+  spacing: 'single' | 'oneAndHalf' | 'double';
+  /** Millimetres. */
+  margins: { top: number; right: number; bottom: number; left: number };
+}
+
 // --- The serializers are held to the contract, at compile time -----------------------------------------------------
 
 // In brackets, so that an answer that is a union is held whole: every variant must satisfy the shape, not one.
@@ -736,6 +835,10 @@ export type ContractHolds = [
   Holds<Answer<typeof documentsSummary>, DocumentsSummary>,
   Holds<Answer<typeof documentPreview>, DocumentPreview>,
   Holds<Answer<typeof documentText>, DocumentText>,
+  Holds<Answer<typeof getTemplate>, DocumentTemplateDetail>,
+  Holds<Answer<typeof createTemplate>, DocumentTemplateDetail>,
+  Holds<Answer<typeof updateTemplate>, DocumentTemplateDetail>,
+  Holds<TemplateBody, TemplateText>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -762,4 +865,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
