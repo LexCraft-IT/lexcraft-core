@@ -1,10 +1,13 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { AppError } from '../../middleware/errorHandler';
+import type { ActivityData } from '../activity';
 import { inWork, todayRome } from '../service/common';
 import { collectWorkbookRows } from './data';
 import { writeFileAtomic } from './file';
+import type { SheetId } from './layout';
 import { requestPick } from './pick';
+import { recordExcel } from './record';
+import { excelRefusal, resultOf } from './refusals';
 import { WorkbookTooLargeError, writeWorkbook } from './xlsx';
 
 /**
@@ -23,16 +26,31 @@ export const suggestedName = (today: string): string => `LexCraft-registro-${tod
 export async function exportWorkbook(userId: string, input: z.infer<typeof exportSchema>): Promise<{ written: true; name: string }> {
   // Work answers before the dialog opens: a file not ready (its one-time steps) is said before the lawyer picks a file.
   await inWork(userId, async () => undefined);
-  const target = await requestPick({ mode: 'save', name: suggestedName(todayRome()), ext: 'xlsx', cancelled: 'Esportazione annullata.' });
-  const today = todayRome();
-  const rows = await inWork(userId, (tx, registerId) => collectWorkbookRows(tx, registerId, today, input.includeLog === true));
-  let bytes: Uint8Array;
+  const includeLog = input.includeLog === true;
+  let started = performance.now();
+  let counted: Partial<Record<SheetId, number>> = {};
+  let size = 0;
+  const record = (result: ActivityData<'excel_exported'>['result']) =>
+    recordExcel(userId, 'excel_exported', { result, includeLog, rows: counted, bytes: size, ms: Math.round(performance.now() - started) });
   try {
-    bytes = writeWorkbook(rows);
+    const target = await requestPick({ mode: 'save', name: suggestedName(todayRome()), ext: 'xlsx', cancelled: 'Esportazione annullata.' });
+    started = performance.now();
+    const today = todayRome();
+    const rows = await inWork(userId, (tx, registerId) => collectWorkbookRows(tx, registerId, today, includeLog));
+    counted = Object.fromEntries(Object.entries(rows).map(([id, list]) => [id, list.length]));
+    let bytes: Uint8Array;
+    try {
+      bytes = writeWorkbook(rows);
+    } catch (error) {
+      if (error instanceof WorkbookTooLargeError) throw excelRefusal('excel_register_too_big', 'Il registro è troppo grande per un file di Excel.');
+      throw error;
+    }
+    size = bytes.length;
+    writeFileAtomic(target, bytes);
+    await record('done');
+    return { written: true, name: path.basename(target) };
   } catch (error) {
-    if (error instanceof WorkbookTooLargeError) throw new AppError(409, 'Il registro è troppo grande per un file di Excel.');
+    await record(resultOf(error));
     throw error;
   }
-  writeFileAtomic(target, bytes);
-  return { written: true, name: path.basename(target) };
 }

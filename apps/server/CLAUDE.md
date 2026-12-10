@@ -424,7 +424,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's
   text is refused rather than stored; `data` and `at` are `personal; confirm`. Recording never throws and never fails
   the work it describes. A new type is a new entry of `ACTIVITY`; a change of its fields bumps its version.
-  `tests/work/activity.test.ts`.
+  The workbook's are `excel_exported`, `excel_import_previewed` and `excel_imported` (`excel/record.ts`): one for each
+  operation however it ends, `result` being `done`, `failed` or a name of the closed list `EXCEL_REFUSALS`
+  (`excel/refusals.ts`), which the page is answered too, as `error`. A new refusal of the workbook takes its name there.
+  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`.
 - The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
   `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
   (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian

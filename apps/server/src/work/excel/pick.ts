@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
 import { assertOpenPath, assertWorkbookPath, PATH_COPY } from './file';
+import { excelRefusal } from './refusals';
 
 /**
  * The shell's pick channel (spec §5.8): the page never chooses a path. A route asks, the server writes ONE line on its
@@ -90,16 +91,16 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
 
   return {
     request(request) {
-      if (waiting) return Promise.reject(new AppError(409, 'Una scelta di file è già in corso: completarla o annullarla.'));
+      if (waiting) return Promise.reject(excelRefusal('excel_choice_pending', 'Una scelta di file è già in corso: completarla o annullarla.'));
       return new Promise<string>((resolve, reject) => {
         const id = newId();
-        const timer = setTimeout(() => finish({ error: new AppError(409, 'Nessun file scelto.') }), timeoutMs);
+        const timer = setTimeout(() => finish({ error: excelRefusal('excel_no_choice', 'Nessun file scelto.') }), timeoutMs);
         timer.unref?.();
         waiting = { id, request, timer, settle: (outcome) => ('path' in outcome ? resolve(outcome.path) : reject(outcome.error)) };
         try {
           write(`LEXCRAFT_PICK id=${id} mode=${request.mode} name=${b64(request.name)} ext=${request.ext}\n`);
         } catch {
-          finish({ error: new AppError(503, 'La scelta del file non è disponibile.') });
+          finish({ error: excelRefusal('excel_no_shell', 'La scelta del file non è disponibile.', 503) });
         }
       });
     },
@@ -110,15 +111,15 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
       const current = waiting;
       if (!current || current.id !== match[1]) return true;
       if (match[2] === 'cancel') {
-        finish({ error: new AppError(409, current.request.cancelled) });
+        finish({ error: excelRefusal('excel_cancelled', current.request.cancelled) });
         return true;
       }
       const chosen = decodeUtf8(match[3]);
       try {
-        if (chosen === null) throw new AppError(409, PATH_COPY);
+        if (chosen === null) throw excelRefusal('excel_path', PATH_COPY);
         finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen) });
       } catch (error) {
-        finish({ error: error instanceof AppError ? error : new AppError(409, PATH_COPY) });
+        finish({ error: error instanceof AppError ? error : excelRefusal('excel_path', PATH_COPY) });
       }
       return true;
     },
@@ -126,7 +127,7 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
     pending: () => waiting !== null,
 
     close() {
-      finish({ error: new AppError(409, waiting?.request.cancelled ?? 'Operazione annullata.') });
+      finish({ error: excelRefusal('excel_cancelled', waiting?.request.cancelled ?? 'Operazione annullata.') });
     },
   };
 }
@@ -149,6 +150,6 @@ export function detachShellPicker(): void {
 
 /** Asks the shell for a path. Without a shell (the server was not started by the app) there is nobody to ask: 503. */
 export function requestPick(request: PickRequest): Promise<string> {
-  if (!shell) return Promise.reject(new AppError(503, "La scelta del file non è disponibile: serve l'app."));
+  if (!shell) return Promise.reject(excelRefusal('excel_no_shell', "La scelta del file non è disponibile: serve l'app.", 503));
   return shell.request(request);
 }
