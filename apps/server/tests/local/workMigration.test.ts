@@ -5,16 +5,29 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { configure } from '../../src/local/database';
 import { migrateLocal, shippedMigrations } from '../../src/local/migrate';
+import { WORK_FRAGMENT } from '../../scripts/local-schema';
 import { SQL_DIR, localPaths, type LocalDatabase } from './client';
 
 /**
- * The first local migration (spec §3): the `work_*` tables and `tasks.work_event_id`. SQLite changes `tasks` by
- * rebuilding it, so a file as the first release of the desktop app made it (`m1-init.sql`, the local schema as it
- * was before Work in three levels, kept as it was) must come out with every task row, its links and its CHECKs.
+ * The local migrations of Work, on a file an earlier release made.
+ *
+ * - The first (Work spec §3): the `work_*` tables and `tasks.work_event_id`. SQLite changes `tasks` by rebuilding it,
+ *   so a file as the first release of the desktop app made it (`m1-init.sql`, the local schema as it was before Work
+ *   in three levels, kept as it was) must come out with every task row, its links and its CHECKs.
+ * - The second (spec 2026-12-03-work-soggetti-members-design §4): subjects, parties, the organisation, members, groups
+ *   and the one-time steps, with the links to a member on six tables it rebuilds.
+ * - Every one, in order: a file of the first release taken through all the migrations shipped has the schema a new
+ *   file gets from `init.sql`. A migration that rebuilds a table copies only the columns its author's schema knew, so
+ *   two of them written side by side on two branches lose each other's columns: this is the test that fails then, and
+ *   the one that merges second is made again from develop (`npm run local:migration`).
  */
 const M1_INIT = path.join(__dirname, 'm1-init.sql');
-const MIGRATION = shippedMigrations(SQL_DIR).find((name) => name.endsWith('_work_three_levels')) ?? 'no work_three_levels migration';
+const SHIPPED = shippedMigrations(SQL_DIR);
+const MIGRATION = SHIPPED.find((name) => name.endsWith('_work_three_levels')) ?? 'no work_three_levels migration';
+const MEMBERS = SHIPPED.find((name) => name.endsWith('_work_subjects_members')) ?? 'no work_subjects_members migration';
 const NOW = '2026-12-02T09:00:00.000+00:00';
+/** The local-only tables, as the fragment names them. */
+const WORK_TABLES = [...readFileSync(WORK_FRAGMENT, 'utf8').matchAll(/@@map\("(work_\w+)"\)/g)].map((m) => m[1]).sort();
 
 let cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -32,6 +45,13 @@ function m1SqlDir(): string {
   cleanups.push(() => rmSync(dir, { recursive: true, force: true }));
   return dir;
 }
+
+/** Copies these shipped migrations into a test's own SQL folder, as a later release brings them. */
+function shipInto(sqlDir: string, names: string[]): void {
+  for (const name of names) cpSync(path.join(SQL_DIR, 'migrations', name), path.join(sqlDir, 'migrations', name), { recursive: true });
+}
+
+const db_integrity = (db: Database.Database): unknown => db.pragma('integrity_check', { simple: true });
 
 function open(local: LocalDatabase): Database.Database {
   const db = new Database(local.file);
@@ -61,9 +81,9 @@ const columns = (db: Database.Database, table: string) => db.prepare(`SELECT nam
 const tableNames = (db: Database.Database) => (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_lexcraft\\_%' ESCAPE '\\' ORDER BY name`).all() as { name: string }[]).map((r) => r.name);
 
 describe('the first local migration, on a file the first release made', () => {
-  it('ships exactly this one, and it creates only work_ tables, their indexes and tasks.work_event_id', () => {
-    expect(shippedMigrations(SQL_DIR)).toEqual([expect.stringMatching(/^\d{14}_work_three_levels$/)]);
-    expect(shippedMigrations(SQL_DIR)).toEqual([MIGRATION]);
+  it('is the first one shipped, and it creates only work_ tables, their indexes and tasks.work_event_id', () => {
+    expect(MIGRATION).toMatch(/^\d{14}_work_three_levels$/);
+    expect(SHIPPED[0]).toBe(MIGRATION);
     const sql = readFileSync(path.join(SQL_DIR, 'migrations', MIGRATION, 'migration.sql'), 'utf8');
     const created = [...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((m) => m[1]);
     expect(created.filter((t) => !t.startsWith('work_'))).toEqual(['new_tasks']);
@@ -106,13 +126,16 @@ describe('the first local migration, on a file the first release made', () => {
     db.close();
   });
 
-  it('gives the schema a new file gets from init.sql: same tables, columns, indexes and foreign keys', () => {
+});
+
+describe('every local migration shipped, in order, on a file the first release made', () => {
+  it('gives the schema a new file gets from init.sql: same tables, columns, indexes, foreign keys and CHECKs', () => {
     const sqlDir = m1SqlDir();
     const migrated = localPaths(sqlDir);
     cleanups.push(() => migrated.remove());
     migrateLocal(migrated);
-    cpSync(path.join(SQL_DIR, 'migrations', MIGRATION), path.join(sqlDir, 'migrations', MIGRATION), { recursive: true });
-    expect(migrateLocal(migrated).applied).toEqual([MIGRATION]);
+    shipInto(sqlDir, SHIPPED);
+    expect(migrateLocal(migrated).applied).toEqual(SHIPPED);
     const fresh = localPaths();
     cleanups.push(() => fresh.remove());
     migrateLocal(fresh);
@@ -120,21 +143,208 @@ describe('the first local migration, on a file the first release made', () => {
     const a = open(migrated);
     const b = open(fresh);
     expect(tableNames(a)).toEqual(tableNames(b));
-    expect(tableNames(a).filter((t) => t.startsWith('work_'))).toHaveLength(11);
+    expect(tableNames(a).filter((t) => t.startsWith('work_'))).toEqual(WORK_TABLES);
     for (const table of tableNames(b)) {
       expect({ table, columns: columns(a, table) }).toEqual({ table, columns: columns(b, table) });
       const keys = (db: Database.Database) => db.prepare(`SELECT "table", "from", "to", on_update, on_delete FROM pragma_foreign_key_list('${table}') ORDER BY "from", "table"`).all();
       expect({ table, keys: keys(a) }).toEqual({ table, keys: keys(b) });
     }
-    const indexes = (db: Database.Database) => db.prepare(`SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all();
+    // The indexes with what they cover, a unique one told from a plain one.
+    const indexes = (db: Database.Database) => db.prepare(`SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name`).all();
     expect(indexes(a)).toEqual(indexes(b));
-    // Every table keeps the same CHECK names.
-    const checkNames = (db: Database.Database) => (db.prepare(`SELECT sql FROM sqlite_master WHERE type = 'table'`).all() as { sql: string | null }[])
-      .flatMap((row) => [...(row.sql ?? '').matchAll(/CONSTRAINT "(\w+_(?:check|one_kind))" CHECK/g)].map((m) => m[1])).sort();
-    expect(checkNames(a)).toEqual(checkNames(b));
-    expect(readdirSync(path.join(SQL_DIR, 'migrations'))).toEqual([MIGRATION]);
+    // Every table keeps the same CHECKs, by name and by rule: a rebuilt table carries today's, never an older list.
+    const checksOf = (db: Database.Database) => (db.prepare(`SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name`).all() as { name: string; sql: string | null }[])
+      .flatMap((row) => (row.sql ?? '').split('\n').map((line) => line.trim().replace(/,$/, '')).filter((line) => /^CONSTRAINT "\w+" CHECK/.test(line)).map((line) => `${row.name}: ${line}`));
+    expect(checksOf(a)).toEqual(checksOf(b));
+    expect(checksOf(b).length).toBeGreaterThan(60);
+    expect(db_integrity(a)).toBe('ok');
+    expect(a.pragma('foreign_key_check')).toEqual([]);
+    // Every folder of prisma/local/migrations is a migration: none is left without its SQL.
+    expect(readdirSync(path.join(SQL_DIR, 'migrations')).sort()).toEqual(SHIPPED);
     a.close();
     b.close();
+  });
+
+  it('are named by their time, so they apply in the order they were written', () => {
+    for (const name of SHIPPED) expect(name).toMatch(/^\d{14}_[a-z0-9_]+$/);
+    expect([...SHIPPED].sort()).toEqual(SHIPPED);
+    expect(new Set(SHIPPED.map((name) => name.slice(0, 14))).size).toBe(SHIPPED.length);
+  });
+});
+
+/**
+ * The second migration (spec 2026-12-03-work-soggetti-members-design §4), on a file as the release before it left it:
+ * the first release's schema plus Work in three levels, with a firm's practices, events, rules, diary and log in it.
+ * It rebuilds six tables to give them their link to a member; no row and no value may be lost on the way.
+ */
+describe('the migration of subjects and members, on a file with a firm\'s work in it', () => {
+  const REBUILT = ['tasks', 'work_practices', 'work_events', 'work_rules', 'work_diary_entries', 'work_changes'];
+  /** What each rebuilt table gains, with the value an old row gets. */
+  const ADDED: Record<string, Record<string, unknown>> = {
+    tasks: { work_assignee_member_id: null },
+    work_practices: { responsible_member_id: null, collaborator_member_id: null, visibility: 'firm', group_id: null, mirror_id: null },
+    work_events: { responsible_member_id: null },
+    work_rules: { validated_by_member_id: null },
+    work_diary_entries: { author_member_id: null },
+    work_changes: { author_member_id: null },
+  };
+  const rows = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+
+  /** A file of the release before: the first release's schema and Work in three levels, nothing later. */
+  function releaseBefore(): { local: LocalDatabase; sqlDir: string } {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    expect(migrateLocal(local).created).toBe(true);
+    shipInto(sqlDir, [MIGRATION]);
+    expect(migrateLocal(local).applied).toEqual([MIGRATION]);
+    return { local, sqlDir };
+  }
+
+  /** A firm's work as the release before wrote it: every name is a written text. Invented names only. */
+  function seedWork(local: LocalDatabase): void {
+    seed(local);
+    const db = open(local);
+    insert(db, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(db, 'work_practices', {
+      id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', client: 'Mario Rossi', counterparty: 'Verdi S.r.l.',
+      counterparty_lawyer: 'Avv. Carlo Ferri', counterparty_lawyer_pec: 'carlo.ferri@pec.example.invalid', responsible: 'Elena Marchetti',
+      collaborator: 'Paolo Conti', status: 'in_decision', outcome: 'In attesa', quote_status: 'sent', quote_amount_cents: 250000,
+      notes: 'Sfratto per morosità', insolvency_procedure: 1, version: 4, created_at: '2026-11-30T08:00:00.000+00:00', updated_at: NOW,
+    });
+    insert(db, 'dossiers', { id: 'd-2', name: 'Seconda pratica', user_id: 'u-1', updated_at: NOW });
+    insert(db, 'work_practices', { id: 'p-2', register_id: 'r-1', dossier_id: 'd-2', code: 'P-002', client: 'Bianchi S.p.A.', deleted_at: NOW, updated_at: NOW });
+    insert(db, 'work_proceedings', { id: 'c-1', register_id: 'r-1', practice_id: 'p-1', code: 'P-001-A', judge: 'Dott.ssa Anna Neri', docket_number: '1234/2026', court: 'Tribunale di Roma', updated_at: NOW });
+    insert(db, 'work_events', {
+      id: 'e-1', register_id: 'r-1', proceeding_id: 'c-1', code: 'E-0001', type: 'hearing', title: 'Prima udienza', date: '2026-12-10', time: '09:30',
+      mode: 'in_person', responsible: 'Paolo Conti', notice_days: 3, to_verify: 1, notes: 'Aula 4', status: 'held', hearing_outcome: 'Rinvio', version: 2, updated_at: NOW,
+    });
+    insert(db, 'work_events', {
+      id: 'e-2', register_id: 'r-1', proceeding_id: 'c-1', code: 'E-0002', type: 'deadline', title: 'Memoria', origin_event_id: 'e-1', rule_code: 'R-TEST',
+      computed_date: '2026-12-30', computed_by: '{"engine":1}', manual_override: '2026-12-29', peremptory: 1, channel: 'telematic', receipts_complete: 1,
+      expected_amount_cents: 9800, updated_at: NOW,
+    });
+    insert(db, 'work_events', { id: 'e-3', register_id: 'r-1', proceeding_id: 'c-1', code: 'E-0003', type: 'check', title: 'Verifica', date: '2026-12-12', deleted_at: NOW, updated_at: NOW });
+    insert(db, 'work_rules', {
+      id: 'ru-1', code: 'R-TEST', description: 'Termine di prova', reference: 'art. 0', direction: 'forward', quantity: 20, unit: 'days', summer_suspension: 1,
+      holiday_policy: 'anticipate', saturday_is_holiday: 1, follows_postponement: 1, validated_at: NOW, validated_by: 'Elena Marchetti', notes: 'Nota', origin: 'firm', version: 3, updated_at: NOW,
+    });
+    insert(db, 'work_rules', { id: 'ru-2', code: 'R-CATALOGUE', description: 'Dal catalogo', direction: 'backward', quantity: 10, unit: 'days', validated_at: NOW, validated_by: 'LexCraft (G-633)', origin: 'lexcraft', updated_at: NOW });
+    insert(db, 'work_diary_entries', { id: 'di-1', register_id: 'r-1', practice_id: 'p-1', date: '2026-12-01', author: 'Elena Marchetti', text: 'Sentito il cliente', kind: 'note', updated_at: NOW });
+    insert(db, 'work_diary_entries', { id: 'di-2', register_id: 'r-1', practice_id: 'p-1', date: '2026-12-02', text: 'Regola R-TEST validata da Elena Marchetti.', kind: 'rule_validation', deleted_at: NOW, updated_at: NOW });
+    insert(db, 'work_changes', { id: 'ch-1', register_id: 'r-1', at: NOW, entity: 'practice', code: 'P-001', field: 'client', after: 'Mario Rossi', source: 'app', updated_at: NOW });
+    insert(db, 'work_changes', { id: 'ch-2', register_id: 'r-1', at: NOW, author: 'Elena Marchetti', entity: 'event', code: 'E-0001', field: 'status', before: 'to_do', after: 'held', source: 'workbook', updated_at: NOW });
+    insert(db, 'work_list_items', { id: 'li-1', list: 'persons', value: 'Elena Marchetti', updated_at: NOW });
+    db.prepare(`UPDATE tasks SET work_event_id = 'e-2', assignee_id = 'u-1' WHERE id = 't-4'`).run();
+    db.close();
+  }
+
+  it('is the second one shipped, creates the eight new tables and rebuilds six, and drops or alters nothing else', () => {
+    expect(MEMBERS).toMatch(/^\d{14}_work_subjects_members$/);
+    // Right after the first. A migration that sorts between the two was written on a branch that did not have this
+    // one: on a file that has run this one already it would come after it, out of order. Make it again from develop
+    // (`npm run local:migration`), which gives it today's time, and add it to this list after this one.
+    expect(SHIPPED.indexOf(MEMBERS)).toBe(SHIPPED.indexOf(MIGRATION) + 1);
+    const sql = readFileSync(path.join(SQL_DIR, 'migrations', MEMBERS, 'migration.sql'), 'utf8');
+    const created = [...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((m) => m[1]);
+    expect(created.filter((t) => !t.startsWith('new_')).sort()).toEqual(['work_group_members', 'work_groups', 'work_members', 'work_organisations', 'work_parties', 'work_subject_aliases', 'work_subjects', 'work_upgrades']);
+    expect(created.filter((t) => t.startsWith('new_')).map((t) => t.slice(4)).sort()).toEqual([...REBUILT].sort());
+    expect([...sql.matchAll(/^DROP TABLE "(\w+)"/gm)].map((m) => m[1]).sort()).toEqual([...REBUILT].sort());
+    expect([...sql.matchAll(/^ALTER TABLE "(\w+)" RENAME TO "(\w+)"/gm)].map((m) => `${m[1]}>${m[2]}`).sort()).toEqual(REBUILT.map((t) => `new_${t}>${t}`).sort());
+    expect(sql.match(/^ALTER TABLE /gm)).toHaveLength(REBUILT.length);
+    // Every rebuilt table is copied whole before it is dropped: an INSERT … SELECT from it, and no DELETE or UPDATE.
+    for (const table of REBUILT) expect(sql).toMatch(new RegExp(`^INSERT INTO "new_${table}" \\(.+\\) SELECT .+ FROM "${table}";\\r?$`, 'm'));
+    expect(sql).not.toMatch(/^\s*(?:DELETE|UPDATE)\b/m);
+    // No name, role or side is written by the migration: the steps do that, in code, once (spec §4).
+    expect(sql).not.toMatch(/^INSERT INTO "work_/m);
+  });
+
+  it('keeps every row of the six tables it rebuilds, value by value, and gives the new columns their empty value', () => {
+    const { local, sqlDir } = releaseBefore();
+    seedWork(local);
+    const before = open(local);
+    const kept = Object.fromEntries(REBUILT.map((table) => [table, rows(before, table)]));
+    const others = ['work_registers', 'work_proceedings', 'work_list_items', 'users', 'dossiers', 'dossier_items'];
+    const untouched = Object.fromEntries(others.map((table) => [table, rows(before, table)]));
+    for (const table of REBUILT) for (const column of Object.keys(ADDED[table])) expect(columns(before, table).map((c) => (c as { name: string }).name)).not.toContain(column);
+    expect(kept.work_practices).toHaveLength(2);
+    expect(kept.work_events).toHaveLength(3);
+    expect(kept.tasks).toHaveLength(4);
+    before.close();
+
+    shipInto(sqlDir, [MEMBERS]);
+    const result = migrateLocal(local);
+    expect(result.applied).toEqual([MEMBERS]);
+    expect(result.backup).not.toBeNull();
+
+    const db = open(local);
+    for (const table of REBUILT) {
+      const after = rows(db, table);
+      expect({ table, rows: after.length }).toEqual({ table, rows: kept[table].length });
+      expect({ table, rows: after }).toEqual({ table, rows: kept[table].map((row) => ({ ...row, ...ADDED[table] })) });
+      // Nothing but the columns named above was added, and none was lost.
+      expect({ table, columns: Object.keys(after[0]).sort() }).toEqual({ table, columns: [...Object.keys(kept[table][0]), ...Object.keys(ADDED[table])].sort() });
+    }
+    for (const table of others) expect({ table, rows: rows(db, table) }).toEqual({ table, rows: untouched[table] });
+    // The written names are all still there for the steps to read (spec §4): the migration moves none of them.
+    expect(db.prepare(`SELECT client, counterparty, counterparty_lawyer, counterparty_lawyer_pec, responsible, collaborator FROM work_practices WHERE id = 'p-1'`).get())
+      .toEqual({ client: 'Mario Rossi', counterparty: 'Verdi S.r.l.', counterparty_lawyer: 'Avv. Carlo Ferri', counterparty_lawyer_pec: 'carlo.ferri@pec.example.invalid', responsible: 'Elena Marchetti', collaborator: 'Paolo Conti' });
+    expect(db.prepare(`SELECT judge FROM work_proceedings WHERE id = 'c-1'`).get()).toEqual({ judge: 'Dott.ssa Anna Neri' });
+    for (const table of ['work_subjects', 'work_subject_aliases', 'work_parties', 'work_organisations', 'work_members', 'work_groups', 'work_group_members', 'work_upgrades']) {
+      expect({ table, rows: db.prepare(`SELECT count(*) AS n FROM "${table}"`).get() }).toEqual({ table, rows: { n: 0 } });
+    }
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db_integrity(db)).toBe('ok');
+    db.close();
+  });
+
+  it('leaves the rebuilt tables guarded: their CHECKs, their unique codes and their links', () => {
+    const { local, sqlDir } = releaseBefore();
+    seedWork(local);
+    shipInto(sqlDir, [MEMBERS]);
+    migrateLocal(local);
+    const db = open(local);
+    const event = { register_id: 'r-1', proceeding_id: 'c-1', type: 'hearing', title: 'x', date: '2026-12-11', updated_at: NOW };
+    expect(() => insert(db, 'work_events', { ...event, id: 'e-9', code: 'E-0009', status: 'lost' })).toThrow(/CHECK constraint failed: work_events_status_check/);
+    expect(() => insert(db, 'work_events', { ...event, id: 'e-9', code: 'E-0009', date: '2026-02-30' })).toThrow(/CHECK constraint failed: work_events_day_format_check/);
+    expect(() => insert(db, 'work_events', { ...event, id: 'e-9', code: 'E-0001' })).toThrow(/UNIQUE constraint failed/);
+    expect(() => insert(db, 'work_practices', { id: 'p-9', register_id: 'r-1', dossier_id: 'd-1', code: 'P-009', updated_at: NOW })).toThrow(/UNIQUE constraint failed/);
+    expect(() => db.prepare(`UPDATE work_practices SET status = 'archived' WHERE id = 'p-1'`).run()).toThrow(/CHECK constraint failed: work_practices_status_check/);
+    expect(() => db.prepare(`UPDATE work_practices SET visibility = 'group' WHERE id = 'p-1'`).run()).toThrow(/CHECK constraint failed: work_practices_group_visibility_check/);
+    expect(() => db.prepare(`UPDATE work_rules SET unit = 'weeks' WHERE id = 'ru-1'`).run()).toThrow(/CHECK constraint failed: work_rules_unit_check/);
+    expect(() => insert(db, 'work_rules', { id: 'ru-9', code: 'R-TEST', description: 'x', direction: 'forward', quantity: 1, unit: 'days', updated_at: NOW })).toThrow(/UNIQUE constraint failed/);
+    expect(() => db.prepare(`UPDATE work_diary_entries SET kind = 'chat' WHERE id = 'di-1'`).run()).toThrow(/CHECK constraint failed: work_diary_entries_kind_check/);
+    expect(() => db.prepare(`UPDATE work_changes SET source = 'dream' WHERE id = 'ch-1'`).run()).toThrow(/CHECK constraint failed: work_changes_source_check/);
+    expect(() => db.prepare(`UPDATE tasks SET priority = 5 WHERE id = 't-1'`).run()).toThrow(/CHECK constraint failed: tasks_priority_check/);
+    // The links the release before had still hold: an origin under its computed event, a task and its event, subtasks.
+    expect(() => db.prepare(`DELETE FROM work_events WHERE id = 'e-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    db.prepare(`DELETE FROM work_events WHERE id = 'e-2'`).run();
+    expect(db.prepare(`SELECT work_event_id, assignee_id FROM tasks WHERE id = 't-4'`).get()).toEqual({ work_event_id: null, assignee_id: 'u-1' });
+    db.prepare(`DELETE FROM tasks WHERE id = 't-1'`).run();
+    expect(db.prepare('SELECT id FROM tasks ORDER BY id').all()).toEqual([{ id: 't-4' }]);
+    db.prepare(`DELETE FROM work_practices WHERE id = 'p-1'`).run();
+    for (const table of ['work_proceedings', 'work_events', 'work_diary_entries']) expect({ table, rows: db.prepare(`SELECT count(*) AS n FROM "${table}"`).get() }).toEqual({ table, rows: { n: 0 } });
+    db.close();
+  });
+
+  it('fails whole: a migration that breaks leaves the file as the release before left it, with its backup', () => {
+    const { local, sqlDir } = releaseBefore();
+    seedWork(local);
+    const before = open(local);
+    const kept = Object.fromEntries(REBUILT.map((table) => [table, rows(before, table)]));
+    before.close();
+    // The real migration, then a statement that cannot run: everything before it must be undone.
+    shipInto(sqlDir, [MEMBERS]);
+    const file = path.join(sqlDir, 'migrations', MEMBERS, 'migration.sql');
+    writeFileSync(file, `${readFileSync(file, 'utf8')}\nINSERT INTO "work_no_such_table" ("id") VALUES ('x');\n`);
+    expect(() => migrateLocal(local)).toThrow(/migration failed at \d{14}_work_subjects_members; the database is as it was/);
+    const db = open(local);
+    for (const table of REBUILT) expect({ table, rows: rows(db, table) }).toEqual({ table, rows: kept[table] });
+    expect(tableNames(db).filter((t) => /^work_(?:subject|part|organisation|member|group|upgrade)/.test(t))).toEqual([]);
+    expect(tableNames(db).filter((t) => t.startsWith('new_'))).toEqual([]);
+    expect(db.prepare('SELECT name FROM "_lexcraft_migrations" ORDER BY name').all()).toEqual([{ name: MIGRATION }]);
+    expect(db.pragma('foreign_keys', { simple: true })).toBe(1);
+    db.close();
   });
 });
 
@@ -204,5 +414,121 @@ describe('the links the migration gives the file', () => {
     db.prepare(`UPDATE work_events SET deleted_at = ? WHERE id = 'e-1'`).run(NOW);
     expect(() => insert(db, 'work_events', { id: 'e-3', register_id: 'r-1', proceeding_id: 'c-1', code: 'E-0001', type: 'check', title: 'x', date: '2026-12-11', updated_at: NOW })).toThrow(/UNIQUE constraint failed/);
     expect(() => insert(db, 'work_practices', { id: 'p-2', register_id: 'r-1', dossier_id: 'd-1', code: 'P-002', updated_at: NOW })).toThrow(/UNIQUE constraint failed/);
+  });
+
+  /** The firm around the chain: the organisation, two members (one with the account), a group, two subjects, parties. */
+  function firm(db: Database.Database): void {
+    chain(db);
+    insert(db, 'work_organisations', { id: 'o-1', name: 'Studio', updated_at: NOW });
+    insert(db, 'work_members', { id: 'm-1', organisation_id: 'o-1', user_id: 'u-1', name: 'Elena Marchetti', role: 'owner', updated_at: NOW });
+    insert(db, 'work_members', { id: 'm-2', organisation_id: 'o-1', name: 'Paolo Conti', updated_at: NOW });
+    insert(db, 'work_groups', { id: 'g-1', organisation_id: 'o-1', name: 'Contenzioso', updated_at: NOW });
+    insert(db, 'work_group_members', { id: 'gm-1', group_id: 'g-1', member_id: 'm-2', updated_at: NOW });
+    insert(db, 'work_subjects', { id: 's-1', kind: 'person', name: 'Mario Rossi', search_name: 'mario rossi', updated_at: NOW });
+    insert(db, 'work_subjects', { id: 's-2', kind: 'person', name: 'Dott.ssa Anna Neri', search_name: 'anna neri', updated_at: NOW });
+    insert(db, 'work_subject_aliases', { id: 'a-1', subject_id: 's-1', name: 'M. Rossi', search_name: 'm. rossi', updated_at: NOW });
+    insert(db, 'work_parties', { id: 'pa-1', register_id: 'r-1', practice_id: 'p-1', subject_id: 's-1', role: 'client', side: 'ours', updated_at: NOW });
+    insert(db, 'work_parties', { id: 'pa-2', register_id: 'r-1', practice_id: 'p-1', proceeding_id: 'c-1', subject_id: 's-2', role: 'judge', side: 'neutral', updated_at: NOW });
+  }
+  const count = (db: Database.Database, table: string, where = '1 = 1') => (db.prepare(`SELECT count(*) AS n FROM "${table}" WHERE ${where}`).get() as { n: number }).n;
+
+  it('a member goes: the practice, the event, the diary, the rule, the log and the task stay, and lose the link', () => {
+    const { db } = fresh();
+    firm(db);
+    db.prepare(`UPDATE work_practices SET responsible_member_id = 'm-2', collaborator_member_id = 'm-2' WHERE id = 'p-1'`).run();
+    db.prepare(`UPDATE work_events SET responsible_member_id = 'm-2' WHERE id = 'e-1'`).run();
+    insert(db, 'work_diary_entries', { id: 'di-1', register_id: 'r-1', practice_id: 'p-1', date: '2026-12-01', text: 'Nota', author_member_id: 'm-2', updated_at: NOW });
+    insert(db, 'work_rules', { id: 'ru-1', code: 'R', description: 'x', direction: 'forward', quantity: 1, unit: 'days', validated_by_member_id: 'm-2', updated_at: NOW });
+    insert(db, 'work_changes', { id: 'ch-1', register_id: 'r-1', at: NOW, entity: 'practice', code: 'P-001', field: 'status', source: 'app', author_member_id: 'm-2', updated_at: NOW });
+    db.prepare(`UPDATE tasks SET work_assignee_member_id = 'm-2' WHERE id = 't-4'`).run();
+    db.prepare(`DELETE FROM work_members WHERE id = 'm-2'`).run();
+    expect(db.prepare(`SELECT responsible_member_id, collaborator_member_id FROM work_practices WHERE id = 'p-1'`).get()).toEqual({ responsible_member_id: null, collaborator_member_id: null });
+    expect(db.prepare(`SELECT responsible_member_id FROM work_events WHERE id = 'e-1'`).get()).toEqual({ responsible_member_id: null });
+    expect(db.prepare(`SELECT author_member_id FROM work_diary_entries WHERE id = 'di-1'`).get()).toEqual({ author_member_id: null });
+    expect(db.prepare(`SELECT validated_by_member_id FROM work_rules WHERE id = 'ru-1'`).get()).toEqual({ validated_by_member_id: null });
+    expect(db.prepare(`SELECT author_member_id FROM work_changes WHERE id = 'ch-1'`).get()).toEqual({ author_member_id: null });
+    expect(db.prepare(`SELECT work_assignee_member_id FROM tasks WHERE id = 't-4'`).get()).toEqual({ work_assignee_member_id: null });
+    // Its place in a group is nothing but the link: it goes with the member, the group stays.
+    expect(count(db, 'work_group_members')).toBe(0);
+    expect(count(db, 'work_groups')).toBe(1);
+  });
+
+  it('a link names a row that exists: no member, subject, group or organisation out of thin air', () => {
+    const { db } = fresh();
+    firm(db);
+    expect(() => db.prepare(`UPDATE work_practices SET responsible_member_id = 'nobody' WHERE id = 'p-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => db.prepare(`UPDATE work_events SET responsible_member_id = 'nobody' WHERE id = 'e-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => db.prepare(`UPDATE tasks SET work_assignee_member_id = 'nobody' WHERE id = 't-4'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => db.prepare(`UPDATE work_practices SET visibility = 'group', group_id = 'no-group' WHERE id = 'p-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => insert(db, 'work_parties', { id: 'pa-9', register_id: 'r-1', practice_id: 'p-1', subject_id: 'nobody', role: 'client', side: 'ours', updated_at: NOW })).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => insert(db, 'work_members', { id: 'm-9', organisation_id: 'no-firm', name: 'x', updated_at: NOW })).toThrow(/FOREIGN KEY constraint failed/);
+    expect(() => insert(db, 'work_members', { id: 'm-9', organisation_id: 'o-1', user_id: 'no-account', name: 'x', updated_at: NOW })).toThrow(/FOREIGN KEY constraint failed/);
+  });
+
+  it('a subject is never deleted from under a party, live or in the trash, nor from under the ones merged into it', () => {
+    const { db } = fresh();
+    firm(db);
+    expect(() => db.prepare(`DELETE FROM work_subjects WHERE id = 's-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    db.prepare(`UPDATE work_parties SET deleted_at = ? WHERE id = 'pa-1'`).run(NOW);
+    expect(() => db.prepare(`DELETE FROM work_subjects WHERE id = 's-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    db.prepare(`DELETE FROM work_parties WHERE id = 'pa-1'`).run();
+    insert(db, 'work_subjects', { id: 's-3', kind: 'person', name: 'Rossi', search_name: 'rossi', merged_into_id: 's-1', deleted_at: NOW, updated_at: NOW });
+    expect(() => db.prepare(`DELETE FROM work_subjects WHERE id = 's-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    db.prepare(`DELETE FROM work_subjects WHERE id = 's-3'`).run();
+    // Free at last: it goes, and its aliases with it.
+    db.prepare(`DELETE FROM work_subjects WHERE id = 's-1'`).run();
+    expect(count(db, 'work_subject_aliases')).toBe(0);
+  });
+
+  it('a practice takes its parties with it, a proceeding only its own; the subjects stay in the address book', () => {
+    const { db } = fresh();
+    firm(db);
+    db.prepare(`DELETE FROM work_proceedings WHERE id = 'c-1'`).run();
+    expect(db.prepare('SELECT id FROM work_parties ORDER BY id').all()).toEqual([{ id: 'pa-1' }]);
+    db.prepare(`DELETE FROM work_practices WHERE id = 'p-1'`).run();
+    expect(count(db, 'work_parties')).toBe(0);
+    expect(count(db, 'work_subjects')).toBe(2);
+  });
+
+  it('a group is never deleted from under a practice visible to it', () => {
+    const { db } = fresh();
+    firm(db);
+    db.prepare(`UPDATE work_practices SET visibility = 'group', group_id = 'g-1' WHERE id = 'p-1'`).run();
+    expect(() => db.prepare(`DELETE FROM work_groups WHERE id = 'g-1'`).run()).toThrow(/FOREIGN KEY constraint failed/);
+    db.prepare(`UPDATE work_practices SET visibility = 'firm', group_id = NULL WHERE id = 'p-1'`).run();
+    db.prepare(`DELETE FROM work_groups WHERE id = 'g-1'`).run();
+    expect(count(db, 'work_group_members')).toBe(0);
+  });
+
+  it('an account has one member, a step is recorded once, a mirror id names one practice', () => {
+    const { db } = fresh();
+    firm(db);
+    expect(() => insert(db, 'work_members', { id: 'm-3', organisation_id: 'o-1', user_id: 'u-1', name: 'Un altro', updated_at: NOW })).toThrow(/UNIQUE constraint failed: work_members.user_id/);
+    // Members without an account are as many as the firm has.
+    insert(db, 'work_members', { id: 'm-3', organisation_id: 'o-1', name: 'Un altro', updated_at: NOW });
+    insert(db, 'work_upgrades', { id: 'up-1', name: 'members_from_names', done_at: NOW, updated_at: NOW });
+    expect(() => insert(db, 'work_upgrades', { id: 'up-2', name: 'members_from_names', done_at: NOW, updated_at: NOW })).toThrow(/UNIQUE constraint failed: work_upgrades.name/);
+    insert(db, 'dossiers', { id: 'd-2', name: 'Seconda', user_id: 'u-1', updated_at: NOW });
+    insert(db, 'work_practices', { id: 'p-2', register_id: 'r-1', dossier_id: 'd-2', code: 'P-002', updated_at: NOW });
+    db.prepare(`UPDATE work_practices SET mirror_id = 'mirror-a' WHERE id = 'p-1'`).run();
+    expect(() => db.prepare(`UPDATE work_practices SET mirror_id = 'mirror-a' WHERE id = 'p-2'`).run()).toThrow(/UNIQUE constraint failed: work_practices.mirror_id/);
+    // Two practices not mirrored yet both have none.
+    expect(count(db, 'work_practices', 'mirror_id IS NULL')).toBe(1);
+  });
+
+  it('deleting the account still goes through with parties and members in place; the firm and its address book stay', () => {
+    const { db } = fresh();
+    firm(db);
+    db.prepare(`UPDATE work_practices SET responsible_member_id = 'm-1', visibility = 'group', group_id = 'g-1' WHERE id = 'p-1'`).run();
+    db.prepare(`UPDATE tasks SET work_assignee_member_id = 'm-1' WHERE id = 't-4'`).run();
+    db.prepare(`DELETE FROM users WHERE id = 'u-1'`).run();
+    for (const table of ['work_registers', 'work_practices', 'work_proceedings', 'work_events', 'work_parties', 'tasks']) {
+      expect({ table, rows: count(db, table) }).toEqual({ table, rows: 0 });
+    }
+    // The member loses the account and stays, like the firm's rules and lists: they are the firm's, not the account's.
+    expect(db.prepare(`SELECT id, user_id FROM work_members ORDER BY id`).all()).toEqual([{ id: 'm-1', user_id: null }, { id: 'm-2', user_id: null }]);
+    expect(count(db, 'work_subjects')).toBe(2);
+    expect(count(db, 'work_organisations')).toBe(1);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 });

@@ -1,10 +1,16 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
+import { currentRequestSource, currentWriter, writingAs, type Writer } from '../author';
 import { workDb } from '../db';
 import { ensureWorkReady } from '../registers';
+import { ensureSelfMember } from '../self';
 
 export type WorkTx = Prisma.TransactionClient;
+
+/** Where the writes come from when it is not the app's own page (`withChangeSource`, below). */
+const changeSource = new AsyncLocalStorage<'folder'>();
 
 /** An interactive transaction of Work: a holiday that moves a hundred events is one transaction, not five seconds. */
 export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
@@ -12,9 +18,22 @@ export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
 /**
  * Runs `fn` in one transaction, on the profile's main register (the catalogue and the register made at first use).
  * Everything a request writes, its change log and the dates it recomputes included, happens inside it.
+ *
+ * The session's member is who writes: every change logged inside is the self member's (spec 2026-12-03 §3.3). `fn`
+ * gets its id too, null on a file the members step has not been through.
  */
-export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string) => Promise<T>): Promise<T> {
-  return workDb.$transaction(async (tx) => fn(tx, (await ensureWorkReady(tx, userId)).id), TX_OPTIONS);
+export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>): Promise<T> {
+  // The folder's read-back says it is the folder, even when the write that woke it came from an AI application's request
+  // (the async context follows the job's timer); every other write is of the request being answered.
+  const named = changeSource.getStore();
+  const writer: Writer = { memberId: null, ...(named ? { source: named, connectionId: null } : currentRequestSource()) };
+  return writingAs(writer, () =>
+    workDb.$transaction(async (tx) => {
+      const register = await ensureWorkReady(tx, userId);
+      writer.memberId = await ensureSelfMember(tx, userId);
+      return fn(tx, register.id, writer.memberId);
+    }, TX_OPTIONS),
+  );
 }
 
 export const STALE_COPY = 'La scheda è stata modificata altrove: ricaricarla e riprovare.';
@@ -44,9 +63,19 @@ export function changedFields(row: Row, patch: Row): Row {
   return out;
 }
 
+
 /**
- * One WorkChange row per field written (spec §2.6), source `app`. `before` is null for a row just created: every field
- * it was given is logged (so its code stays in the log for good, see `codes.ts`). Fields that did not change are not.
+ * Runs `fn` with every change it logs marked as made from the practice folder (spec §8.2, source `folder`) instead of the app:
+ * the read-back goes through the same services as a request, and only the mark differs: `inWork` takes it as its
+ * writer's source, and the session's member stays the author.
+ */
+export const withChangeSource = <T>(source: 'folder', fn: () => Promise<T>): Promise<T> => changeSource.run(source, fn);
+
+/**
+ * One WorkChange row per field written (spec §2.6), by who is writing (`author.ts`: inside `inWork`, the session's
+ * member, source `app`). `before` is null for a row just created: every field it was given is logged (so its code
+ * stays in the log for good, see `codes.ts`). Fields that did not change are not. A row without a code (a member, a
+ * group, the organisation) logs an empty `code`, never its id or its name.
  */
 export async function logChanges(
   tx: WorkTx,
@@ -57,20 +86,42 @@ export async function logChanges(
   after: Row,
   at: Date = new Date(),
 ): Promise<void> {
-  const data = Object.entries(after)
-    .filter(([field, value]) => (before === null ? value !== null && value !== undefined : changed(before[field], value)))
-    .map(([field, value]) => ({
-      registerId,
-      at,
-      author: null,
-      entity,
-      code,
-      field,
-      before: before === null ? null : loggedValue(before[field]),
-      after: loggedValue(value),
-      source: 'app',
-    }));
-  if (data.length > 0) await tx.workChange.createMany({ data });
+  await logChangesOf(tx, registerId, entity, code, [[before, after]], at);
+}
+
+/**
+ * `logChanges` for several rows of one entity under one code, in one write: the entries a document takes, leaves or
+ * issues. One WorkChange row per field written of each, as if each had been logged by itself.
+ */
+export async function logChangesOf(
+  tx: WorkTx,
+  registerId: string,
+  entity: string,
+  code: string,
+  changes: ReadonlyArray<readonly [before: Row | null, after: Row]>,
+  at: Date = new Date(),
+): Promise<void> {
+  const writer = currentWriter();
+  const data = changes.flatMap(([before, after]) =>
+    Object.entries(after)
+      .filter(([field, value]) => (before === null ? value !== null && value !== undefined : changed(before[field], value)))
+      .map(([field, value]) => ({
+        registerId,
+        at,
+        // Which AI application wrote, for a write through its channel (spec 2026-12-08-desktop-local-mcp §3): its
+        // connection's id, never its name.
+        author: writer.source === 'mcp' && writer.connectionId ? `mcp:${writer.connectionId}` : null,
+        authorMemberId: writer.memberId,
+        entity,
+        code,
+        field,
+        before: before === null ? null : loggedValue(before[field]),
+        after: loggedValue(value),
+        source: writer.source,
+      })),
+  );
+  // Ten values a row: a write of many is cut well below what one statement takes.
+  for (let from = 0; from < data.length; from += 90) await tx.workChange.createMany({ data: data.slice(from, from + 90) });
 }
 
 /** An update that names the version it read: no row, or another version, is a conflict. */

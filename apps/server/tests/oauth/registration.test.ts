@@ -27,7 +27,7 @@ describe('GET /.well-known/oauth-authorization-server', () => {
       ],
       token_endpoint_auth_methods_supported: ['none', 'client_secret_basic'],
       scopes_supported: [
-        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
+        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write', 'lingo:traces:read',
         'content:delete',
       ],
       authorization_response_iss_parameter_supported: true,
@@ -66,6 +66,17 @@ describe('POST /oauth/register', () => {
   it("accepts Claude's own HTTPS callback, which is on the allow-list", async () => {
     const response = await registerClient({ redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
     expect(response.status).toBe(201);
+  });
+
+  // MCP 2026-07-28 asks clients to send `application_type` (SEP-837): an OpenID provider would refuse a loopback
+  // redirect from a client it takes for a web one. This server is not one and attaches no rule to the field.
+  it('accepts a registration that says its application_type, native or web', async () => {
+    const native = await registerClient({ application_type: 'native' });
+    expect(native.status).toBe(201);
+    expect(native.body.redirect_uris).toEqual([LOOPBACK_REDIRECT]);
+    const web = await registerClient({ application_type: 'web', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
+    expect(web.status).toBe(201);
+    expect(web.body.token_endpoint_auth_method).toBe('none');
   });
 
   it('refuses an HTTPS callback outside the allow-list', async () => {

@@ -113,8 +113,8 @@ app.get('/api/features', features);
 // it is counted per user rather than per address.
 app.use('/api', delegatedAuth);
 
-// The desktop app's token on the three glosse readings (G-659, glosse (b)), before the general limiter so that it counts
-// per user. GET only: a write with it stays what a made-up token is.
+// The desktop app's token on the community's readings (G-659 glosse (b), G-677 feed), before the general limiter so
+// that it counts per user. GET only: a write with it stays what a made-up token is.
 app.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead());
 
 // Requests another site starts (CSRF): a write that carries the session cookie, or says it comes from the web,

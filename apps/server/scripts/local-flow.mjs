@@ -5,7 +5,7 @@
 // everything again, one process per data folder. Each check prints one line; any failure exits 1.
 //   npm run local:flow
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,6 +22,7 @@ if (!existsSync(MAIN)) {
 const work = mkdtempSync(path.join(tmpdir(), 'lexcraft-flow-'));
 const dataDir = path.join(work, 'data');
 const webDir = path.join(work, 'web');
+const folderDir = path.join(work, 'cartella');
 mkdirSync(webDir, { recursive: true });
 writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>LexCraft</title>');
 const keyHex = randomBytes(32).toString('hex');
@@ -40,7 +41,7 @@ function check(name, ok, detail = '') {
 function start(launchSecret) {
   const child = spawn(process.execPath, [MAIN], {
     cwd: work,
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_FOLDER_DIR: folderDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   running.add(child);
@@ -159,17 +160,52 @@ async function flow() {
   // Work in three levels, in the bundle: the router is mounted, the classes travel inside it, the engine computes a term.
   const workStatus = await call(port, { path: '/api/work/status', headers: { cookie: window1.cookie } });
   check('Work answers in the app: /api/work/status', workStatus.status === 200 && workStatus.json?.register?.kind === 'main', `status ${workStatus.status}`);
+  // The one-time steps (spec 2026-12-03 §4) ran behind the gate, started by the answer to the shell's exchange: the
+  // firm and the user's own member are there before the first request reaches Work, and the address book is empty.
+  const stepLines = (text) => [...text.matchAll(/^\[lexcraft\] (work upgrade [^\r\n]*)\r?$/gm)].map((m) => m[1]);
+  const org = await call(port, { path: '/api/work/org', headers: { cookie: window1.cookie } });
+  const members = await call(port, { path: '/api/work/members', headers: { cookie: window1.cookie } });
+  const member = members.json?.members?.[0];
+  check(
+    'a new file has its firm «Studio» and the user as its one member, «Titolare»',
+    org.status === 200 && org.json?.name === 'Studio' && org.json?.selfUnclaimed === false
+      && members.status === 200 && members.json?.members?.length === 1 && member?.name === 'Titolare' && member?.role === 'owner' && member?.isSelf === true && org.json?.self === member?.id,
+    `org ${org.status} ${org.json?.name}, members ${members.status} ${members.json?.members?.length} ${member?.name}`,
+  );
   const workClasses = await call(port, { path: '/api/work/classes', headers: { cookie: window1.cookie } });
   check(
     'the classes of the Work fields are in the bundle',
     workClasses.status === 200 && (workClasses.json?.classes ?? []).some((c) => c.model === 'WorkEvent' && c.field === 'date' && c.mirror === 'confirm'),
     `status ${workClasses.status}`,
   );
-  const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: { client: 'Rossi' } });
+  const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: {} });
+  // The practice's client is a subject of the address book, and a party of the practice (spec 2026-12-03 §2).
+  const subject = await call(port, { method: 'POST', path: '/api/work/subjects', headers: web, body: { kind: 'person', name: 'Mario Rossi' } });
+  const party = await call(port, { method: 'POST', path: `/api/work/practices/${workPractice.json?.code}/parties`, headers: web, body: { subjectId: subject.json?.id, role: 'client' } });
+  const withClient = await call(port, { path: `/api/work/practices/${workPractice.json?.code}`, headers: { cookie: window1.cookie } });
+  check(
+    'a subject is written in the address book and is the practice\'s client',
+    subject.status === 201 && party.status === 201 && party.json?.side === 'ours' && withClient.json?.parties?.client === 'Mario Rossi',
+    `subject ${subject.status}, party ${party.status}, practice ${withClient.status} ${JSON.stringify(withClient.json?.parties)}`,
+  );
   const workProceeding = await call(port, { method: 'POST', path: '/api/work/proceedings', headers: web, body: { practice: workPractice.json?.code, summerSuspension: 'yes' } });
   const hearing = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'hearing', title: 'Prima udienza', date: '2027-03-10' } });
   const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
   check('a term is computed from a hearing by a catalogue rule', term.status === 201 && term.json?.computedDate === '2026-12-30', `status ${term.status}, ${term.json?.computedDate}`);
+
+  // The practice folder (spec §8, LEXCRAFT_FOLDER_DIR): the job is in the bundle, writes the folder after the write above, and
+  // the routes say so. A rewrite takes no path.
+  const written = () => existsSync(path.join(folderDir, 'Pratiche')) && readdirSync(path.join(folderDir, 'Pratiche')).some((name) => existsSync(path.join(folderDir, 'Pratiche', name, 'Eventi', 'E-0002.md')));
+  for (let tries = 0; tries < 60 && !written(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 250));
+  const folder = await call(port, { path: '/api/work/folder', headers: { cookie: window1.cookie } });
+  const rewritten = await call(port, { method: 'POST', path: '/api/work/folder/rewrite', headers: web, body: { path: path.join(work, 'altrove') } });
+  const practiceFolders = existsSync(path.join(folderDir, 'Pratiche')) ? readdirSync(path.join(folderDir, 'Pratiche')) : [];
+  check(
+    'the practice folder is written: guides, schemas, the practice and its event',
+    folder.status === 200 && folder.json?.enabled === true && existsSync(path.join(folderDir, 'AGENTS.md')) && existsSync(path.join(folderDir, '_lexcraft/schema/evento.json')) && practiceFolders.length === 1 && existsSync(path.join(folderDir, 'Pratiche', practiceFolders[0], 'Eventi', 'E-0002.md')),
+    `status ${folder.status}, ${JSON.stringify(folder.json)}`,
+  );
+  check('a rewrite writes nothing new and takes no path', rewritten.status === 200 && rewritten.json?.lastReport?.written === 0 && !existsSync(path.join(work, 'altrove')), `status ${rewritten.status}`);
 
   // The alert job's line for the shell (spec §6.3, the contract in src/local/main.ts): a deadline due today, written by the
   // web, is told at once, in counts, with no name of the client or of the event.
@@ -187,6 +223,29 @@ async function flow() {
     check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/Rossi|Bianchi|Memoria|Pratica|Prima udienza|Costituzione/i.test(line.text)), JSON.stringify(notices()));
   }
 
+  // The export through the shell's pick channel (spec §5.8, §5.10; the contract in src/local/main.ts): the sidecar writes a
+  // LEXCRAFT_PICK line, the shell answers on stdin, the file lands where the shell said, and the page never names a path.
+  const picks = () => [...first.stdout().matchAll(/^LEXCRAFT_PICK id=([0-9a-f-]{36}) mode=save name=([A-Za-z0-9+/]+={0,2}) ext=xlsx$/gm)];
+  const exportFile = path.join(work, 'esportazione.xlsx');
+  const exporting = call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: {} });
+  const asked = await waitFor(() => picks()[0], 10_000);
+  const askedName = asked ? Buffer.from(asked[2], 'base64').toString('utf8') : '';
+  check('the export asks the shell for a file with a LEXCRAFT_PICK line that names no client', /^LexCraft-registro-\d{4}-\d{2}-\d{2}\.xlsx$/.test(askedName), `got: ${first.stdout().slice(-300)}`);
+  if (asked) first.child.stdin.write(`pick id=${asked[1]} path=${Buffer.from(exportFile, 'utf8').toString('base64')}\n`);
+  const exported = await exporting;
+  check(
+    "the shell's answer on stdin writes the file it chose, and the page gets its name only",
+    exported.status === 200 && exported.json?.written === true && exported.json?.name === 'esportazione.xlsx' && existsSync(exportFile) && readFileSync(exportFile).subarray(0, 2).toString() === 'PK',
+    `status ${exported.status}, ${exported.text.slice(0, 200)}`,
+  );
+  const refusedPath = await call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: { path: path.join(work, 'dalla-pagina.xlsx') } });
+  check('a path in the body is refused: 400, nothing asked, nothing written', refusedPath.status === 400 && picks().length === 1 && !existsSync(path.join(work, 'dalla-pagina.xlsx')), `status ${refusedPath.status}`);
+  const cancelling = call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: {} });
+  const askedAgain = await waitFor(() => picks()[1], 10_000);
+  if (askedAgain) first.child.stdin.write(`pick id=${askedAgain[1]} cancel\n`);
+  const cancelled = await cancelling;
+  check('a cancel from the shell ends the export with a 409', cancelled.status === 409 && cancelled.json?.detail === 'Esportazione annullata.', `status ${cancelled.status}, ${cancelled.text.slice(0, 200)}`);
+
   // 14-15. What M1 does not do says so.
   const source = await call(port, { method: 'POST', path: '/fetch_article_text', headers: web, body: { act_type: 'codice civile', article: '1453' } });
   check('a source needs the network: 503', source.status === 503 && source.json?.detail === 'Per questo testo serve la rete.', `status ${source.status}`);
@@ -201,6 +260,13 @@ async function flow() {
   // 17. The shell closes: the server stops by itself.
   const stopped = await stop(first);
   check('closing stdin stops the server within 3 s', stopped.code === 0 && stopped.ms < 3000, `exit ${stopped.code} after ${stopped.ms} ms`);
+  const said = stepLines(first.stderr());
+  check(
+    'the three one-time steps said what they did once, in numbers',
+    said.length === 3 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]) && /^work upgrade subjects_from_names: subjects=0( [A-Za-z]+=\d+)*$/.test(said[1])
+      && /^work upgrade event_tasks_from_events: events=0( [A-Za-z]+=\d+)*$/.test(said[2]),
+    JSON.stringify(said),
+  );
 
   // 18-19. A new launch finds everything; the old window's cookies open nothing.
   const launch2 = randomBytes(32).toString('base64url');
@@ -224,7 +290,13 @@ async function flow() {
     kept.status === 200 && marks.status === 200 && found.entry && found.note && found.highlight,
     `status ${kept.status}, highlights ${marks.status}, ${JSON.stringify(found)}`,
   );
+  const membersAgain = await call(again.port, { path: '/api/work/members', headers: { cookie: window2.cookie } });
   await stop(again);
+  check(
+    'a second launch runs no step: the same member, and not a line',
+    membersAgain.status === 200 && membersAgain.json?.members?.length === 1 && membersAgain.json.members[0].id === member?.id && stepLines(again.stderr()).length === 0,
+    `members ${membersAgain.status} ${membersAgain.json?.members?.length}, ${JSON.stringify(stepLines(again.stderr()))}`,
+  );
 }
 
 try {

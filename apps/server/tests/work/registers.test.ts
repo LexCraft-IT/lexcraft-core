@@ -40,7 +40,7 @@ describe.skipIf(!onLocalFile)('the main register and the catalogue (spec §2.1, 
     const rules = (await api.get('/rules')).body.rules as Array<Record<string, unknown>>;
     expect(rules).toHaveLength(CATALOGUE.length);
     const cost = rules.find((rule) => rule.code === 'COST-CONV-70');
-    expect(cost).toMatchObject({ direction: 'backward', quantity: 70, unit: 'days', summerSuspension: true, holidayPolicy: 'anticipate', saturdayIsHoliday: true, followsPostponement: false, validated: true, validatedBy: 'LexCraft (G-633)', origin: 'lexcraft', version: 1 });
+    expect(cost).toMatchObject({ direction: 'backward', quantity: 70, unit: 'days', summerSuspension: true, holidayPolicy: 'anticipate', saturdayIsHoliday: true, followsPostponement: false, validated: true, validatedBy: null, validatedByText: 'LexCraft (G-633)', origin: 'lexcraft', version: 1 });
     expect(rules.find((rule) => rule.code === 'PREVENTIVO-7')).toMatchObject({ origin: 'example', validated: true });
     expect(rules.every((rule) => rule.validated === true)).toBe(true);
     await api.get('/rules');

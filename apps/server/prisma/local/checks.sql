@@ -46,6 +46,8 @@ CONSTRAINT "work_registers_main_no_parent_check" CHECK ("kind" <> 'main' OR "par
 CONSTRAINT "work_practices_status_check" CHECK ("status" IN ('active', 'in_decision', 'waiting', 'suspended', 'closed'))
 CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed'))
 CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0)
+CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own'))
+CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL))
 
 -- table: work_proceedings
 CONSTRAINT "work_proceedings_status_check" CHECK ("status" IN ('open', 'closed'))
@@ -91,3 +93,72 @@ CONSTRAINT "work_changes_source_check" CHECK ("source" IN ('app', 'workbook', 'i
 CONSTRAINT "work_task_templates_one_target_check" CHECK (("event_type" IS NULL) <> ("rule_code" IS NULL))
 CONSTRAINT "work_task_templates_event_type_check" CHECK ("event_type" IS NULL OR "event_type" IN ('hearing', 'deadline', 'check'))
 CONSTRAINT "work_task_templates_days_before_check" CHECK ("days_before" >= 0)
+
+-- local-only (work_): subjects and the firm's members (spec docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md
+-- §2-3). The fixed lists are text. A name names somebody: the pseudonymiser replaces the exact names, and one that is
+-- empty, or a dash, would match everywhere. The code keeps only a name with a letter or a digit (src/work/names.ts);
+-- no CHECK can say that of every alphabet, so these are what is left when the code is not there: no NUL; not blank,
+-- the blanks being the tab, the line ends (LF, VT, FF, CR, NEL, U+2028, U+2029), the space, the no-break, zero-width
+-- and ideographic spaces and the byte order mark (SQLite's trim() takes off only spaces by itself); and not ASCII
+-- punctuation alone (the GLOB asks for one character outside ' '-'/', ':'-'@', '['-'`', '{'-'~'). A tax code is 16
+-- capital letters and digits or 11 digits, a VAT number 11 digits: the shape only, never whether it exists. GLOB reads
+-- a text up to a NUL, so each shape refuses a NUL outright.
+
+-- table: work_subjects
+CONSTRAINT "work_subjects_kind_check" CHECK ("kind" IN ('person', 'organisation'))
+CONSTRAINT "work_subjects_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+CONSTRAINT "work_subjects_tax_code_check" CHECK ("tax_code" IS NULL OR (instr("tax_code", char(0)) = 0 AND ("tax_code" GLOB '[A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9][A-Z0-9]' OR "tax_code" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]')))
+CONSTRAINT "work_subjects_vat_number_check" CHECK ("vat_number" IS NULL OR (instr("vat_number", char(0)) = 0 AND "vat_number" GLOB '[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]'))
+CONSTRAINT "work_subjects_not_merged_into_self_check" CHECK ("merged_into_id" IS NULL OR "merged_into_id" <> "id")
+
+-- table: work_subject_aliases
+CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_parties
+CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'))
+CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutral'))
+
+-- table: work_organisations
+CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_members
+CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff'))
+CONSTRAINT "work_members_state_check" CHECK ("state" IN ('active', 'invited', 'left'))
+CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_groups
+CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_entries
+CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense'))
+CONSTRAINT "work_entries_time_check" CHECK ("kind" <> 'time' OR ("minutes" IS NOT NULL AND "minutes" >= 1 AND "minutes" <= 1440 AND "amount_cents" IS NULL))
+CONSTRAINT "work_entries_expense_check" CHECK ("kind" <> 'expense' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
+CONSTRAINT "work_entries_rate_check" CHECK ("rate_cents" IS NULL OR "rate_cents" >= 0)
+
+-- table: work_fee_documents
+CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice'))
+CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued'))
+CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0)
+CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))
+
+-- table: work_collections
+CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)
+
+-- table: work_mcp_connections
+CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other'))
+CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
+CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
+
+-- table: work_mcp_events
+CONSTRAINT "work_mcp_events_kind_check" CHECK ("kind" IN ('read', 'write', 'delete', 'confirm'))
+CONSTRAINT "work_mcp_events_outcome_check" CHECK ("outcome" IN ('ok', 'refused', 'failed', 'rate_limited', 'confirm_asked', 'confirm_accepted', 'confirm_declined', 'confirm_expired', 'confirm_refused'))
+
+-- table: work_documents
+CONSTRAINT "work_documents_name_check" CHECK (length("name") BETWEEN 1 AND 255 AND instr("name", char(0)) = 0)
+CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)
+
+-- table: work_document_versions
+CONSTRAINT "work_document_versions_number_check" CHECK ("number" >= 1)
+CONSTRAINT "work_document_versions_size_check" CHECK ("size" >= 1 AND "size" <= 104857600)
+CONSTRAINT "work_document_versions_preview_check" CHECK ("preview" IS NULL OR "preview" IN ('pdf', 'image', 'docx'))
+CONSTRAINT "work_document_versions_pixels_check" CHECK ("pixels" IS NULL OR "pixels" >= 1)

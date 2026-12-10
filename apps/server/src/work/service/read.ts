@@ -1,7 +1,9 @@
 import type { WorkEvent, WorkPractice, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
+import { chunks } from '../chunks';
 import type { WorkTx } from './common';
-import { openTasksByEvent } from './linkedTasks';
+import { eventTasksByEvent, openTasksByEvent } from './linkedTasks';
+import { loadPeople, type People } from './people';
 import { serializeEvent } from './serialize';
 
 /** An event with the rows its answer names: its proceeding and practice, and its origin's code. */
@@ -9,11 +11,17 @@ export type LoadedEvent = WorkEvent & { proceeding: WorkProceeding & { practice:
 
 export const EVENT_INCLUDE = { proceeding: { include: { practice: true } }, originEvent: { select: { code: true } } } as const;
 
-/** The events as the page reads them: each with its alarm, its marks and whether its rule is validated. */
-export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today: string) {
+/**
+ * The events as the page reads them: each with its alarm, its marks, whether its rule is validated, who answers for it
+ * and its open tasks. `people` is the firm's members and groups, when the caller has read them already.
+ */
+export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today: string, known?: People) {
   const codes = [...new Set(rows.map((row) => row.ruleCode).filter((code): code is string => code !== null))];
   const rules = new Map((codes.length ? await tx.workRule.findMany({ where: { code: { in: codes } }, select: { code: true, validatedAt: true } }) : []).map((rule) => [rule.code, rule]));
-  const tasks = await openTasksByEvent(tx, rows.map((row) => row.id));
+  const people = known ?? (await loadPeople(tx));
+  const ids = rows.map((row) => row.id);
+  const tasks = await openTasksByEvent(tx, ids, people);
+  const own = await eventTasksByEvent(tx, ids);
   return rows.map((row) =>
     serializeEvent(row, {
       proceedingCode: row.proceeding.code,
@@ -21,7 +29,9 @@ export async function viewEvents(tx: WorkTx, rows: readonly LoadedEvent[], today
       originCode: row.originEvent?.code ?? null,
       rule: row.ruleCode === null ? null : (rules.get(row.ruleCode) ?? null),
       today,
+      people,
       openTasks: tasks.get(row.id) ?? [],
+      impegno: own.get(row.id) ?? null,
     }),
   );
 }
@@ -67,5 +77,8 @@ export const ORIGIN_IN_TRASH_COPY = "L'evento di partenza è nel cestino: ripris
 export async function assertOriginsRestorable(tx: WorkTx, events: ReadonlyArray<{ originEventId: string | null }>, restoring: ReadonlySet<string>): Promise<void> {
   const ids = [...new Set(events.map((event) => event.originEventId).filter((id): id is string => id !== null && !restoring.has(id)))];
   if (ids.length === 0) return;
-  if ((await tx.workEvent.count({ where: { id: { in: ids }, deletedAt: { not: null } } })) > 0) throw new AppError(409, ORIGIN_IN_TRASH_COPY);
+  // Counted in pieces: a `count` with a long `in` is one Prisma does not split (`../chunks`).
+  for (const part of chunks(ids)) {
+    if ((await tx.workEvent.count({ where: { id: { in: part }, deletedAt: { not: null } } })) > 0) throw new AppError(409, ORIGIN_IN_TRASH_COPY);
+  }
 }

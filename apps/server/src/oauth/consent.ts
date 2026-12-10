@@ -18,12 +18,14 @@ export const SCOPE_LABELS: Record<string, string> = {
   // Percorsi (A1, spec 2026-10-23 §10.6): they join this one consent (G-372), worded as the spec proposes.
   'lingo:courses:read': 'Leggere i tuoi percorsi di studio, i tuoi esiti e le tue segnalazioni',
   'lingo:courses:write': 'Creare percorsi di studio e aggiungervi moduli ed esami (non può modificare né cancellare nulla)',
+  // Exam traces (spec 2026-12-03-learn-exam-traces-design, part 1a): the bank and the guide to the correction.
+  'lingo:traces:read': 'Leggere le tracce d’esame di LexCraft e la guida alla correzione',
   [DELETE_SCOPE]: 'Eliminare pratiche, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
   // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
   [SOURCES_SCOPE]:
     'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
   // G-659, glosse (b): reading only; nothing is written from the app.
-  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall’app non si pubblica nulla)',
+  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse e le discussioni della comunità (solo lettura: dall’app non si pubblica nulla)',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;

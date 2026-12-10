@@ -1,26 +1,43 @@
-import { Router, type Request, type Response } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
+import multer from 'multer';
+import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { setDossierDeleteGuard } from '../trash/dossierGuard';
 import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
-import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, monthQuerySchema, monthView, personParamSchema, personView, practiceCard, weekView } from './views';
+import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
+import { exportSchema, exportWorkbook } from './excel/export';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
+import { folderJob, type FolderJob } from './folder/job';
+import { EMPTY_REVIEW, REVIEW_ID } from './folder/review';
 import { parseAlertId } from './alerts';
 import { workNow } from './clock';
+import { assertWorkUpgraded } from './upgrade/startup';
 import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, seenSchema, snoozeAlert, snoozeSchema } from './service/alerts';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
+import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
+import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
+import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
+import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
-import { createEventTasks, createTasksSchema, listTemplates, putTemplates, putTemplatesSchema, taskProposals } from './service/eventTasks';
+import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
+import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
+import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
+import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
+import { createParty, createPartySchema, listParties, orderParties, orderPartiesSchema, trashParty, updateParty, updatePartySchema } from './service/parties';
+import { createSubject, createSubjectSchema, getSubject, listDuplicates, listSubjects, mergeSubject, mergeSubjectSchema, restoreSubject, subjectQuerySchema, trashSubject, updateSubject, updateSubjectSchema } from './service/subjects';
+import * as v from './validation';
 import { createPractice, createPracticeSchema, getPractice, guardDossierDelete, listPractices, practiceQuerySchema, restorePractice, trashPractice, updatePractice, updatePracticeSchema } from './service/practices';
 import { createProceeding, createProceedingSchema, getProceeding, listProceedings, proceedingQuerySchema, restoreProceeding, trashProceeding, updateProceeding, updateProceedingSchema } from './service/proceedings';
 import { createRule, createRuleSchema, versionQuerySchema, getRule, listRules, previewRule, previewSchema, restoreRule, trashRule, updateRule, updateRuleSchema, validateRule, validateRuleSchema } from './service/rules';
 import { serializeRegister } from './service/serialize';
+import { sourceOfRequest } from './author';
 
 /**
  * Work in three levels under `/api/work` (spec §7.2), mounted by `src/local/work.ts` only in the desktop app's local
@@ -35,14 +52,25 @@ import { serializeRegister } from './service/serialize';
  * - Alerts (`/alerts`, spec §6) are read from every active register; the page snoozes by an alert's id and marks the
  *   missed ones as shown, all on the server's clock: no request names `now`.
  * - Tasks generated by events (spec §2.8): `/task-templates`, an event's `task-proposals` and `tasks`.
- * - Not here yet: the Excel link, the folder and the mirror (later pull requests); the registers' merge and archive
- *   (with the branches).
+ * - The practice folder (spec §8): `/folder`, `/folder/rewrite`, and what its read-back left for the lawyer, answered by id
+ *   (`/folder/review`, `…/conflicts/:id/resolve`, `…/invalid/:id/restore`, `…/deletions/:id/resolve`), never a path.
+ * - Excel (spec §5.8, §5.10): `GET /excel` and `POST /excel/export`, through the shell's file dialog (`excel/pick.ts`).
+ * - Not here yet: the Excel link and import, and the mirror (later pull requests); the registers' merge and archive (with the branches).
  */
 const router = Router();
+// First: a request the AI applications' channel let through writes with source `mcp` (spec 2026-12-08 §3).
+router.use(sourceOfRequest);
 router.use(authenticate);
+// A one-time step that failed at this launch left the file as it was, for a build that expects it done: nothing of
+// Work answers until the next launch has tried again (`upgrade/startup.ts`).
+router.use((_req, _res, next) => {
+  assertWorkUpgraded();
+  next();
+});
 // After any write that was answered, the sidecar's alert job is told, so a new alert is noticed at once (spec §6.3).
 router.use((req, res, next) => {
-  if (req.method !== 'GET' && req.method !== 'HEAD') {
+  // The folder's own rewrite writes files, not Work: it announces nothing.
+  if (req.method !== 'GET' && req.method !== 'HEAD' && !req.path.startsWith('/folder')) {
     res.once('finish', () => {
       if (res.statusCode < 400) announceWorkWrite();
     });
@@ -50,8 +78,13 @@ router.use((req, res, next) => {
   next();
 });
 // A code with a NUL byte names nothing (and would be a 500 in the database).
-for (const name of ['code', 'person', 'list']) {
+for (const name of ['code', 'list']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Non trovato.')));
+}
+// The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
+// 2026-12-03 §6).
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
+  router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
 /** The session's user: `authenticate` has set it. */
@@ -85,6 +118,50 @@ router.get('/classes', (_req, res) => {
 
 router.get('/registers', async (req, res) => {
   res.json({ registers: (await inWork(who(req), (tx) => listRegisters(tx, who(req)))).map(serializeRegister) });
+});
+
+// --- The practice folder (spec §8): the state of what the app writes, and a rewrite on request. No route takes a path:
+// the folder is the one the shell gave at start-up (`LEXCRAFT_FOLDER_DIR`).
+
+router.get('/folder', (_req, res) => {
+  res.json(folderJob()?.state() ?? { enabled: false });
+});
+router.post('/folder/rewrite', async (_req, res) => {
+  const job = folderJob();
+  if (!job) throw new AppError(409, 'La cartella delle pratiche non è attiva.');
+  res.json(await job.rewrite());
+});
+
+// What the read-back of the folder found and did not apply (spec §8.2, §8.4): conflicts, invalid files, deleted files, edits that
+// were ignored. A finding is named by its id (a hash of its path and text: it stops naming anything once the file changes).
+router.param('rid', (_req, _res, next, value: string) => next(REVIEW_ID.test(value) ? undefined : new AppError(404, 'Non trovato.')));
+const activeFolder = (): FolderJob => {
+  const job = folderJob();
+  if (!job) throw new AppError(409, 'La cartella delle pratiche non è attiva.');
+  return job;
+};
+const keepSchema = z.object({ keep: z.enum(['database', 'file'], { error: 'Scelta non prevista.' }) }).strict();
+const deletionSchema = z.object({ action: z.enum(['trash', 'keep'], { error: 'Scelta non prevista.' }) }).strict();
+
+router.get('/folder/review', (_req, res) => {
+  const job = folderJob();
+  res.json({ enabled: job !== null, ...(job ? job.review() : EMPTY_REVIEW) });
+});
+router.post('/folder/conflicts/:rid/resolve', async (req, res) => {
+  const job = activeFolder();
+  await job.resolveConflict(req.params.rid, keepSchema.parse(req.body).keep);
+  res.json(job.review());
+});
+router.post('/folder/invalid/:rid/restore', async (req, res) => {
+  const job = activeFolder();
+  z.object({}).strict().parse(req.body ?? {});
+  await job.restoreInvalid(req.params.rid);
+  res.json(job.review());
+});
+router.post('/folder/deletions/:rid/resolve', async (req, res) => {
+  const job = activeFolder();
+  await job.resolveDeletion(req.params.rid, deletionSchema.parse(req.body).action);
+  res.json(job.review());
 });
 
 // --- Practices ---------------------------------------------------------------------------------------------
@@ -165,11 +242,39 @@ router.post('/events/:code/payment', async (req, res) => {
   res.json(await recordPayment(who(req), req.params.code, paymentSchema.parse(req.body)));
 });
 
+// The impegno (docs/superpowers/specs/2026-12-04-agenda-impegni-design.md): a task, a hearing, a term or a check, one way in.
+router.post('/impegni', async (req, res) => {
+  created(res, await createImpegno(who(req), createImpegnoSchema.parse(req.body)));
+});
+router.get('/impegni', async (req, res) => {
+  // `?undated=true`: the tasks with no date (Oggi's «Senza data»); else an interval, `?from=&to=`.
+  if (req.query.undated === 'true') return void res.json(await undatedImpegni(who(req)));
+  res.json(await impegniInRange(who(req), rangeQuerySchema.parse(req.query)));
+});
+router.get('/impegni/:taskId', async (req, res) => {
+  res.json(await readImpegno(who(req), req.params.taskId));
+});
+router.patch('/impegni/:taskId', async (req, res) => {
+  res.json(await updateImpegno(who(req), req.params.taskId, updateImpegnoSchema.parse(req.body)));
+});
+router.post('/impegni/:taskId/complete', async (req, res) => {
+  res.json(await completeImpegno(who(req), req.params.taskId, completeImpegnoSchema.parse(req.body ?? {})));
+});
+router.delete('/impegni/:taskId', async (req, res) => {
+  res.json(await trashImpegno(who(req), req.params.taskId));
+});
+
 router.get('/events/:code/task-proposals', async (req, res) => {
   res.json(await taskProposals(who(req), req.params.code));
 });
 router.post('/events/:code/tasks', async (req, res) => {
   created(res, await createEventTasks(who(req), req.params.code, createTasksSchema.parse(req.body)));
+});
+router.get('/tasks/assignees', async (req, res) => {
+  res.json(await listTaskAssignees(who(req), assigneesQuerySchema.parse(req.query)));
+});
+router.post('/tasks/:taskId/assignee', async (req, res) => {
+  res.json(await setTaskAssignee(who(req), req.params.taskId, assigneeSchema.parse(req.body)));
 });
 router.get('/task-templates', async (req, res) => {
   res.json({ templates: await listTemplates(who(req)) });
@@ -201,22 +306,22 @@ router.post('/alerts/:id/snooze', async (req, res) => {
 // --- Views -------------------------------------------------------------------------------------------------
 
 router.get('/views/week', async (req, res) => {
-  res.json(await weekView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await weekView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/month', async (req, res) => {
   res.json(await monthView(who(req), monthQuerySchema.parse(req.query)));
 });
 router.get('/views/acts', async (req, res) => {
-  res.json(await actsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await actsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/alarms', async (req, res) => {
-  res.json(await alarmsView(who(req), dayQuerySchema.parse(req.query)));
+  res.json(await alarmsView(who(req), scopedDayQuerySchema.parse(req.query)));
 });
 router.get('/views/practice/:code', async (req, res) => {
   res.json(await practiceCard(who(req), req.params.code, dayQuerySchema.parse(req.query)));
 });
-router.get('/views/person/:person', async (req, res) => {
-  res.json(await personView(who(req), personParamSchema.parse(req.params.person), dayQuerySchema.parse(req.query)));
+router.get('/views/person/:memberId', async (req, res) => {
+  res.json(await memberView(who(req), req.params.memberId, dayQuerySchema.parse(req.query)));
 });
 router.get('/views/area/:area', async (req, res) => {
   res.json(await areaView(who(req), areaParamSchema.parse(req.params.area), dayQuerySchema.parse(req.query)));
@@ -249,6 +354,242 @@ router.get('/rules/:code/preview', async (req, res) => {
   res.json(await previewRule(who(req), req.params.code, previewSchema.parse(req.query)));
 });
 
+// --- The address book and the parties (spec 2026-12-03 §2, §6) ---------------------------------------------------
+// Everything here is personal: a subject is addressed by its id, in the path, and no answer of these routes is ever
+// mirrored or handed to the local MCP server.
+
+router.get('/subjects', async (req, res) => {
+  res.json(await listSubjects(who(req), subjectQuerySchema.parse(req.query)));
+});
+// Before `/subjects/:subjectId`: «duplicates» is not an id.
+router.get('/subjects/duplicates', async (req, res) => {
+  res.json({ pairs: await listDuplicates(who(req)) });
+});
+router.post('/subjects', async (req, res) => {
+  created(res, await createSubject(who(req), createSubjectSchema.parse(req.body)));
+});
+router.get('/subjects/:subjectId', async (req, res) => {
+  res.json(await getSubject(who(req), req.params.subjectId));
+});
+router.patch('/subjects/:subjectId', async (req, res) => {
+  res.json(await updateSubject(who(req), req.params.subjectId, updateSubjectSchema.parse(req.body)));
+});
+router.delete('/subjects/:subjectId', async (req, res) => {
+  res.json(await trashSubject(who(req), req.params.subjectId, versionOf(req)));
+});
+router.post('/subjects/:subjectId/restore', async (req, res) => {
+  res.json(await restoreSubject(who(req), req.params.subjectId, versionQuerySchema.parse(req.body).version));
+});
+router.post('/subjects/:subjectId/merge', async (req, res) => {
+  res.json(await mergeSubject(who(req), req.params.subjectId, mergeSubjectSchema.parse(req.body)));
+});
+router.get('/practices/:code/parties', async (req, res) => {
+  res.json(await listParties(who(req), req.params.code));
+});
+router.post('/practices/:code/parties', async (req, res) => {
+  created(res, await createParty(who(req), req.params.code, createPartySchema.parse(req.body)));
+});
+router.put('/practices/:code/parties/order', async (req, res) => {
+  res.json(await orderParties(who(req), req.params.code, orderPartiesSchema.parse(req.body)));
+});
+router.patch('/parties/:partyId', async (req, res) => {
+  res.json(await updateParty(who(req), req.params.partyId, updatePartySchema.parse(req.body)));
+});
+router.delete('/parties/:partyId', async (req, res) => {
+  res.json(await trashParty(who(req), req.params.partyId, versionOf(req)));
+});
+
+// --- Time and expenses (spec 2026-12-07 §2, §8) ------------------------------------------------------------------
+// What a firm did for a client, and for how much: local only, never mirrored, not among the local MCP server's routes.
+
+router.get('/entries', async (req, res) => {
+  res.json(await listEntries(who(req), entryQuerySchema.parse(req.query)));
+});
+router.post('/entries', async (req, res) => {
+  created(res, await createEntry(who(req), createEntrySchema.parse(req.body)));
+});
+router.patch('/entries/:entryId', async (req, res) => {
+  res.json(await updateEntry(who(req), req.params.entryId, updateEntrySchema.parse(req.body)));
+});
+router.delete('/entries/:entryId', async (req, res) => {
+  res.json(await trashEntry(who(req), req.params.entryId, versionOf(req)));
+});
+router.post('/entries/:entryId/restore', async (req, res) => {
+  res.json(await restoreEntry(who(req), req.params.entryId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/views/hours', async (req, res) => {
+  res.json(await hoursView(who(req), hoursQuerySchema.parse(req.query)));
+});
+
+// --- Fee documents, collections and the totals (spec 2026-12-07 §4–§6, §8) ----------------------------------------
+// Records only (G-687): no tax, no page, no fiscal number, no payment deadline; no money moves through LexCraft.
+
+router.get('/fee-documents', async (req, res) => {
+  res.json(await listFeeDocuments(who(req), feeDocumentQuerySchema.parse(req.query)));
+});
+router.post('/fee-documents', async (req, res) => {
+  created(res, await createFeeDocument(who(req), createFeeDocumentSchema.parse(req.body)));
+});
+router.get('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await getFeeDocument(who(req), req.params.feeDocumentId));
+});
+router.patch('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await updateFeeDocument(who(req), req.params.feeDocumentId, updateFeeDocumentSchema.parse(req.body)));
+});
+router.post('/fee-documents/:feeDocumentId/take', async (req, res) => {
+  res.json(await takeEntries(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
+router.post('/fee-documents/:feeDocumentId/issue', async (req, res) => {
+  const issued = await issueFeeDocument(who(req), req.params.feeDocumentId, issueFeeDocumentSchema.parse(req.body));
+  // With something missing nothing was written: the refusal says what, by name (spec §4.2).
+  if ('missing' in issued && !('id' in issued)) return void res.status(409).json({ ...FEE_DOCUMENT_INCOMPLETE, missing: issued.missing });
+  res.json(issued);
+});
+router.post('/fee-documents/:feeDocumentId/reopen', async (req, res) => {
+  res.json(await reopenFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
+router.delete('/fee-documents/:feeDocumentId', async (req, res) => {
+  res.json(await trashFeeDocument(who(req), req.params.feeDocumentId, versionOf(req)));
+});
+router.post('/fee-documents/:feeDocumentId/restore', async (req, res) => {
+  res.json(await restoreFeeDocument(who(req), req.params.feeDocumentId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/collections', async (req, res) => {
+  res.json(await listCollections(who(req), collectionQuerySchema.parse(req.query)));
+});
+router.post('/collections', async (req, res) => {
+  created(res, await createCollection(who(req), createCollectionSchema.parse(req.body)));
+});
+router.patch('/collections/:collectionId', async (req, res) => {
+  res.json(await updateCollection(who(req), req.params.collectionId, updateCollectionSchema.parse(req.body)));
+});
+router.delete('/collections/:collectionId', async (req, res) => {
+  res.json(await trashCollection(who(req), req.params.collectionId, versionOf(req)));
+});
+router.post('/collections/:collectionId/restore', async (req, res) => {
+  res.json(await restoreCollection(who(req), req.params.collectionId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/practices/:code/accounts', async (req, res) => {
+  res.json(await practiceAccounts(who(req), req.params.code));
+});
+router.get('/views/to-bill', async (req, res) => {
+  res.json(await toBillView(who(req), toBillQuerySchema.parse(req.query)));
+});
+router.get('/views/fees', async (req, res) => {
+  res.json(await feesView(who(req), feesQuerySchema.parse(req.query)));
+});
+
+// --- A practice's documents (spec 2026-12-07-work-documents-design §6) --------------------------------------------
+
+/** The multipart of an import: one file, a few short text fields, nothing written to the disk unencrypted. */
+const documentUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_DOCUMENT_BYTES, files: 1, fields: 8, fieldSize: 4096, parts: 9 },
+  // UTF-8 file names: an accented Italian name otherwise arrives as latin1.
+  defParamCharset: 'utf8',
+});
+const TOO_LARGE = { detail: 'Il file supera 100 MB.', error: 'document_too_large' } as const;
+
+/** 503 before the body is read when the store is not there; 413 before it is read when it is declared too large. */
+function beforeUpload(req: Request, res: Response, next: NextFunction): void {
+  try {
+    requireWorkStore();
+  } catch (error) {
+    return next(error);
+  }
+  const declared = Number(req.headers['content-length']);
+  if (Number.isFinite(declared) && declared > MAX_DOCUMENT_BYTES + 64 * 1024) {
+    res.set('Connection', 'close');
+    res.status(413).json(TOO_LARGE);
+    return;
+  }
+  documentUpload.single('file')(req, res, (err: unknown) => {
+    if (!err) return next();
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return void res.status(413).json(TOO_LARGE);
+    // Never the field's name nor its text: a multipart part is the caller's.
+    res.status(400).json({ detail: 'Caricamento non valido: un solo file, nel campo «file», e i campi del documento.' });
+  });
+}
+
+router.get('/documents', async (req, res) => {
+  res.json(await listDocuments(who(req), documentQuerySchema.parse(req.query)));
+});
+router.post('/documents', beforeUpload, async (req, res) => {
+  created(res, await importDocument(who(req), importDocumentSchema.parse(req.body ?? {}), req.file));
+});
+router.get('/documents/:documentId', async (req, res) => {
+  res.json(await getDocument(who(req), req.params.documentId));
+});
+router.patch('/documents/:documentId', async (req, res) => {
+  res.json(await updateDocument(who(req), req.params.documentId, updateDocumentSchema.parse(req.body)));
+});
+router.delete('/documents/:documentId', async (req, res) => {
+  res.json(await trashDocument(who(req), req.params.documentId, versionOf(req)));
+});
+router.post('/documents/:documentId/versions', beforeUpload, async (req, res) => {
+  created(res, await addDocumentVersion(who(req), req.params.documentId, versionUploadSchema.parse(req.body ?? {}), req.file));
+});
+router.delete('/documents/:documentId/permanent', async (req, res) => {
+  await deleteDocumentForGood(who(req), req.params.documentId, versionOf(req));
+  res.status(204).end();
+});
+/** A Word file as HTML (spec §8.3): answered as data, never as a page; the page shows it in a sandboxed frame. */
+router.get('/documents/:documentId/preview', async (req, res) => {
+  const { number } = contentQuerySchema.parse(req.query);
+  res.set('Cache-Control', 'no-store');
+  res.json(await documentPreview(who(req), req.params.documentId, number));
+});
+router.get('/practices/:code/documents/summary', async (req, res) => {
+  res.json(await documentsSummary(who(req), req.params.code));
+});
+router.post('/documents/:documentId/restore', async (req, res) => {
+  res.json(await restoreDocument(who(req), req.params.documentId, versionQuerySchema.parse(req.body).version));
+});
+/**
+ * A document's file, always as a download (spec §2, «Risks first»): the app's pages and this server share an origin,
+ * so nothing a client sent is ever answered as something the window would draw or run.
+ */
+router.get('/documents/:documentId/content', async (req, res) => {
+  const { number } = contentQuerySchema.parse(req.query);
+  const { name, content } = await documentContent(who(req), req.params.documentId, number);
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.attachment(name);
+  res.type('application/octet-stream');
+  res.send(content);
+});
+
+// --- The firm: organisation, members, groups (spec 2026-12-03 §3, §6) --------------------------------------------
+
+router.get('/org', async (req, res) => {
+  res.json(await getOrganisation(who(req)));
+});
+router.patch('/org', async (req, res) => {
+  res.json(await updateOrganisation(who(req), updateOrganisationSchema.parse(req.body)));
+});
+router.get('/members', async (req, res) => {
+  res.json({ members: await listMembers(who(req), memberQuerySchema.parse(req.query)) });
+});
+router.post('/members', async (req, res) => {
+  created(res, await createMember(who(req), createMemberSchema.parse(req.body)));
+});
+router.patch('/members/:memberId', async (req, res) => {
+  res.json(await updateMember(who(req), req.params.memberId, updateMemberSchema.parse(req.body)));
+});
+router.delete('/members/:memberId', async (req, res) => {
+  res.json(await trashMember(who(req), req.params.memberId, versionOf(req)));
+});
+router.post('/members/:memberId/claim', async (req, res) => {
+  res.json(await claimMember(who(req), req.params.memberId, claimSchema.parse(req.body)));
+});
+router.get('/groups', async (req, res) => {
+  res.json({ groups: await listGroups(who(req)) });
+});
+router.put('/groups', async (req, res) => {
+  res.json({ groups: await putGroups(who(req), putGroupsSchema.parse(req.body)) });
+});
+
 // --- Holidays, lists, diary ------------------------------------------------------------------------------------
 
 router.get('/holidays', async (req, res) => {
@@ -257,6 +598,8 @@ router.get('/holidays', async (req, res) => {
 router.put('/holidays', async (req, res) => {
   res.json({ holidays: await putHolidays(who(req), putHolidaysSchema.parse(req.body)) });
 });
+// The «persons» list is gone: the members are the list (spec 2026-12-03 §1). Its name names nothing now.
+router.param('list', (_req, _res, next, value: string) => next(value === 'persons' ? new AppError(404, 'Non trovato.') : undefined));
 router.get('/lists/:list', async (req, res) => {
   res.json({ items: await readList(who(req), listNameSchema.parse(req.params.list)) });
 });
@@ -270,13 +613,33 @@ router.post('/diary', async (req, res) => {
   created(res, await createDiaryEntry(who(req), createDiarySchema.parse(req.body)));
 });
 
+// --- Excel (spec §5.8, §5.10) -------------------------------------------------------------------------------------
+
+// What the page may ask of the workbook: whether it is linked, and an export. The file is chosen by the shell's own dialog
+// (`excel/pick.ts`), never named by the page: a body with any key but `includeLog`, a query string, a path, is a 400.
+router.get('/excel', (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json({ linked: false, export: true });
+});
+router.post('/excel/export', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await exportWorkbook(who(req), exportSchema.parse(req.body ?? {})));
+});
+
 // A dossier with a live practice is not deleted from under it (src/trash/dossierGuard.ts).
 setDossierDeleteGuard((tx, userId, dossierId) => guardDossierDelete(tx as never, userId, dossierId));
 
 // A task generated by an event is due on the event's date: the task routes refuse a change of it (src/tasks/linkedTaskGuard.ts).
 setLinkedTaskGuard(async (tx, userId, taskId, change) => {
-  const task = await (tx as unknown as WorkTx).task.findFirst({ where: { id: taskId, userId }, select: { workEvent: { select: { code: true } } } });
+  const task = await (tx as unknown as WorkTx).task.findFirst({ where: { id: taskId, userId }, select: { isEventTask: true, workEvent: { select: { code: true } } } });
   if (!task?.workEvent) return;
+  if (change.state !== undefined) {
+    // The task that IS the event follows it (`linkedTasks.ts`): what is the event's is changed through the event, never by itself.
+    if (!task.isEventTask) return;
+    if (change.state === 'edit') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: titolo, date e pratica si cambiano dall'evento.`);
+    if (change.state === 'parent') throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: non ha sottocompiti. I compiti dell'evento si generano dall'evento.`);
+    throw new AppError(409, `Questo compito è l'evento ${task.workEvent.code}: si chiude, si riapre e si elimina dall'evento.`);
+  }
   if (change.dueDate !== undefined) throw new AppError(409, `La scadenza segue l'evento ${task.workEvent.code}.`);
   throw new AppError(409, `Un compito generato dall'evento ${task.workEvent.code} non si ripete: la scadenza segue l'evento.`);
 });

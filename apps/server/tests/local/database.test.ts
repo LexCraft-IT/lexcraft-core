@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach } from 'vitest';
-import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import Database from 'better-sqlite3';
 import { configure, setLocalKey, takeLocalKey } from '../../src/local/database';
@@ -44,9 +44,13 @@ describe('the encrypted local client', () => {
     const copy = `${local.file}.tampered`;
     copyFileSync(local.file, copy);
     const bytes = readFileSync(copy);
-    const pages = Math.floor(statSync(copy).size / 4096);
-    const at = 4096 * Math.max(1, pages - 2) + 1500;
-    bytes[at] ^= 1;
+    // A page the reading below opens: the dossiers' own. One counted from the end of the file may be an index's, which
+    // a plain SELECT never reads, and which page that is moves with every table added.
+    const clean = new Database(local.file);
+    configure(clean, local.keyHex);
+    const { rootpage } = clean.prepare("SELECT rootpage FROM sqlite_master WHERE type='table' AND name='dossiers'").get() as { rootpage: number };
+    clean.close();
+    bytes[4096 * (rootpage - 1) + 1500] ^= 1;
     writeFileSync(copy, bytes);
     const db = new Database(copy);
     try {

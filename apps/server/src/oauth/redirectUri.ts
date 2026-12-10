@@ -5,6 +5,8 @@
  * port is free (RFC 8252 §7.3: a native client such as Claude Code listens on a
  * port the system gives it, a new one each session). Scheme, host, path and
  * query must still match; `localhost` and `127.0.0.1` are not interchangeable.
+ * A fragment or credentials in the requested URI are never accepted, whatever
+ * is registered.
  */
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -20,8 +22,12 @@ function parse(uri: string): URL | null {
 const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
 
 export function matchesRedirectUri(registered: string[], requested: string): boolean {
+  // What reaches this rule comes from a request, where a parameter given twice is an array: an array of one
+  // registered URI would parse, and match, as that URI. Only a string is ever compared.
+  if (typeof requested !== 'string') return false;
   const req = parse(requested);
-  if (!req || req.hash) return false;
+  // `includes('#')`, not `req.hash`: a bare `#` at the end parses to an empty fragment.
+  if (!req || requested.includes('#') || req.username || req.password) return false;
   return registered.some((uri) => {
     if (uri === requested) return true;
     const reg = parse(uri);

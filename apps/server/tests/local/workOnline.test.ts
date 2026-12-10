@@ -21,7 +21,8 @@ describe('the online schema stays clean', () => {
   it('names no Work model, no work_ table and none of the fragment\'s directives\' fields', () => {
     expect(names(source).filter((name) => /^Work/.test(name))).toEqual([]);
     expect(source).not.toMatch(/@@map\("work_/);
-    expect(source).not.toMatch(/\bwork(?:Event|Practices|Registers)\b/);
+    expect(source).not.toMatch(/\bwork(?:Event|Practices|Registers|Member|AssigneeMember)(?:Id)?\b/);
+    expect(source).not.toMatch(/work_(?:event|assignee_member)_id/);
     expect(source).not.toMatch(/\/\/\/ (?:back-relation|local-field)/);
   });
 
@@ -31,20 +32,21 @@ describe('the online schema stays clean', () => {
     for (const name of fragmentModels) expect(names(source)).not.toContain(name);
   });
 
-  it.skipIf(isLocalRun())('leaves Postgres without a work_ table and without tasks.work_event_id (server job)', async () => {
+  it.skipIf(isLocalRun())('leaves Postgres without a work_ table and without the local columns of tasks (server job)', async () => {
     const tables = await prisma.$queryRaw<{ table_name: string }[]>`
       SELECT table_name::text FROM information_schema.tables WHERE table_schema = 'public' AND table_name LIKE 'work\\_%'`;
     expect(tables).toEqual([]);
+    // No column of any table online is named after Work: neither the task's event nor the member it is assigned to.
     const columns = await prisma.$queryRaw<{ column_name: string }[]>`
-      SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'tasks' AND column_name = 'work_event_id'`;
+      SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'public' AND column_name LIKE 'work\\_%'`;
     expect(columns).toEqual([]);
   });
 
   it.skipIf(!isLocalRun())('has them all in the local file (the desktop app)', async () => {
     const rows = await prisma.$queryRawUnsafe<{ name: string }[]>(`SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'work\\_%' ESCAPE '\\'`);
     expect(rows.map((row) => row.name).sort()).toEqual([...fragment.matchAll(/@@map\("(work_\w+)"\)/g)].map((m) => m[1]).sort());
-    const columns = await prisma.$queryRawUnsafe<{ name: string }[]>(`SELECT name FROM pragma_table_info('tasks') WHERE name = 'work_event_id'`);
-    expect(columns).toHaveLength(1);
+    const columns = await prisma.$queryRawUnsafe<{ name: string }[]>(`SELECT name FROM pragma_table_info('tasks') WHERE name LIKE 'work\\_%' ESCAPE '\\' ORDER BY name`);
+    expect(columns.map((column) => column.name)).toEqual(['work_assignee_member_id', 'work_event_id']);
   });
 });
 
@@ -62,7 +64,11 @@ describe('the derived local schema holds the fragment', () => {
 
   it('has the field of every directive in its model', () => {
     const { directives } = parseFragment(fragment);
-    expect(directives.map((d) => `${d.model}.${d.field}`)).toEqual(['User.workRegisters', 'Dossier.workPractices', 'Task.workEventId', 'Task.workEvent']);
+    // This list grows on purpose: each directive gives a server model something that exists only locally.
+    expect(directives.map((d) => `${d.model}.${d.field}`)).toEqual([
+      'User.workRegisters', 'Dossier.workPractices', 'Task.workEventId', 'Task.workEvent',
+      'User.workMember', 'Task.workAssigneeMemberId', 'Task.workAssigneeMember', 'Task.isEventTask',
+    ]);
     for (const { model, field, rest } of directives) {
       expect(body(derived, model)).toMatch(new RegExp(`^\\s+${field} ${rest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));
     }

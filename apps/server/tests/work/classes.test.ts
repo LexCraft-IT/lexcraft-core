@@ -16,7 +16,20 @@ describe('the classes of the Work fields (spec §11.1)', () => {
     expect(classes).toContainEqual({ model: 'WorkEvent', field: 'date', class: 'personal', mirror: 'confirm' });
     expect(classes).toContainEqual({ model: 'WorkEvent', field: 'title', class: 'pseudonymisable', mirror: 'pseudonymise' });
     expect(classes).toContainEqual({ model: 'WorkRule', field: 'code', class: 'non-personal', mirror: 'yes' });
-    expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set(['WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState']));
+    expect(classes).toContainEqual({ model: 'WorkSubject', field: 'taxCode', class: 'personal', mirror: 'never' });
+    expect(classes).toContainEqual({ model: 'WorkParty', field: 'role', class: 'non-personal', mirror: 'yes' });
+    expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set([
+      'WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState',
+      'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember', 'WorkUpgrade',
+      // Time, expenses and fee documents (spec 2026-12-07).
+      'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
+      // The practice folder's base (spec §8.4).
+      'WorkFolderFile', 'WorkActivity',
+      // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
+      'WorkMcpConnection', 'WorkMcpEvent',
+      // A practice's documents (spec 2026-12-07-work-documents-design).
+      'WorkDocument', 'WorkDocumentVersion',
+    ]));
   });
 
   it('holds every scalar field of the fragment: none is left without a class', () => {

@@ -15,6 +15,7 @@ from ..tools.sys_op import BaseScraper
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import HTTP_TIMEOUT
 from ..tools.exceptions import DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError
+from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
 from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
@@ -133,11 +134,13 @@ class NormattivaScraper(BaseScraper):
     @cached(ttl=86400, cache=Cache.MEMORY, serializer=JsonSerializer(), skip_cache_func=_is_akn_result)
     @single_flight(call_key)
     async def get_document(self, normavisitata: NormaVisitata) -> Tuple[str, str]:
-        log.info("Fetching Normattiva document", norma=str(normavisitata))
+        # What is read is named at debug only: the log keeps the route, the outcome and counts.
+        log.info("Fetching Normattiva document")
+        log.debug("Fetching Normattiva document", norma=str(normavisitata))
         if normavisitata.parte:
             return await self._get_part(normavisitata)
         urn: str = normavisitata.urn
-        log.info("Requesting URL", urn=urn[:100])
+        log.debug("Requesting URL", urn=urn[:100])
 
         cache_key = urn
         keep_long = False
@@ -160,7 +163,8 @@ class NormattivaScraper(BaseScraper):
                 await self.cache.set(cache_key, html_content)
 
         if not html_content:
-            log.error("Document not found or malformed", urn=urn)
+            log.error("Document not found or malformed")
+            log.debug("Document not found or malformed", urn=urn)
             raise DocumentNotFoundError(
                 f"Document not found for {normavisitata}",
                 urn=urn
@@ -170,8 +174,8 @@ class NormattivaScraper(BaseScraper):
             try:
                 document_text = await self.estrai_da_html(html_content)
             except Exception as exc:  # noqa: BLE001
-                log.warning("HTML extraction failed, trying the AKN export",
-                            urn=urn[:100], error=str(exc))
+                log.warning("HTML extraction failed, trying the AKN export", **failure(exc))
+                log.debug("HTML extraction failed, trying the AKN export", urn=urn[:100])
                 document_text = None
 
             if not document_text or not document_text.strip():
@@ -191,8 +195,8 @@ class NormattivaScraper(BaseScraper):
                     _akn_vigenza(normavisitata.data_versione),
                 )
                 if akn_text:
-                    log.info("Served article text from the AKN export",
-                             urn=urn[:100])
+                    log.info("Served article text from the AKN export")
+                    log.debug("Served article text from the AKN export", urn=urn[:100])
                     return AknArticleText(akn_text), urn
                 raise ParsingError(f"Impossibile estrarre il testo dell'articolo da {urn}")
 
@@ -289,7 +293,7 @@ class NormattivaScraper(BaseScraper):
         key = part_cache_key(nv.urn, nv.parte)
         page = await self.cache.get(key)
         if page:
-            log.info("Cache hit", source="normattiva_persistent", parte=nv.parte)
+            log.info("Cache hit", source="normattiva_persistent")
             return await self._part_text(page, nv), key
         _, text = await self._read_part(nv)
         return text, key
@@ -321,7 +325,8 @@ class NormattivaScraper(BaseScraper):
             page = (await http_client.request("GET", part["url"], source="normattiva", session=session)).text
         text = await self._part_text(page, nv)
         await store_page(self.cache, part_cache_key(nv.urn, nv.parte), page, nv.urn)
-        log.info("Read a part of a split article", norma=str(nv), progressivo=part["progressivo"])
+        log.info("Read a part of a split article")
+        log.debug("Read a part of a split article", norma=str(nv), progressivo=part["progressivo"])
         return page, text
 
     @staticmethod
@@ -350,7 +355,8 @@ class NormattivaScraper(BaseScraper):
         text = await self.estrai_da_html(page) if page else None
         first = nv.parte.split("-", 1)[0]
         if not isinstance(text, str) or not re.search(rf"(?m)^[\W_]{{0,6}}{re.escape(first)}(?![0-9])", text):
-            log.error("A part's page is not the part asked for", norma=str(nv))
+            log.error("A part's page is not the part asked for")
+            log.debug("A part's page is not the part asked for", norma=str(nv))
             raise ParsingError(f"Impossibile leggere i commi {nv.parte} dell'art. {nv.numero_articolo} di {nv.norma}")
         return text
 
@@ -392,7 +398,7 @@ class NormattivaScraper(BaseScraper):
             # Re-raise ParsingError as-is
             raise
         except Exception as e:
-            log.error("Failed to extract text from HTML", error=str(e), exc_info=True)
+            log.error("Failed to extract text from HTML", **failure(e))
             raise ParsingError(f"Failed to extract text from HTML: {e}", html_snippet=atto)
 
     def extract_text_recursive(
@@ -458,8 +464,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_dettagliato: {e}") from e
 
     def _estrai_testo_akn_semplice(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -492,8 +497,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_akn_semplice",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_akn_semplice", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_semplice: {e}") from e
 
     def _estrai_testo_allegato(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -549,8 +553,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_allegato",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_allegato", **failure(e))
             raise ParsingError(f"_estrai_testo_allegato: {e}") from e
 
     def _estrai_testo_fallback(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -582,8 +585,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_fallback",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_fallback", **failure(e))
             raise ParsingError(f"_estrai_testo_fallback: {e}") from e
 
     def parse_document(self, atto: str) -> BeautifulSoup:

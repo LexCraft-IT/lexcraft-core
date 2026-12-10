@@ -10,7 +10,7 @@
  * `title` follows it. Reading a dossier writes nothing.
  */
 import { z } from 'zod';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, issueMessage } from '../middleware/errorHandler';
 import { citeDecision } from '../norms/decisionCitation';
 import { EU_CASE, EU_COURTS, EU_FIRST_YEAR, EU_MAX_NUMERO, EU_SECTION, isEuCourt } from '../norms/euCourts';
 import { ADMIN_COURTS, ADMIN_FIRST_YEAR, ADMIN_MAX_NUMERO, ADMIN_SECTION, PROVVEDIMENTO, isAdminCourt, isSeat, kindFamily } from '../norms/adminCourts';
@@ -105,7 +105,7 @@ export type DecisionItemContent = z.infer<typeof decisionItemContentSchema>;
 export function parseDecisionItemContent(content: unknown): DecisionItemContent {
   const parsed = decisionItemContentSchema.safeParse(content);
   if (!parsed.success) {
-    const detail = parsed.error.issues.map((i) => `${i.path.join('.') || 'voce'}: ${i.message}`).join('; ');
+    const detail = parsed.error.issues.map((i) => `${i.path.join('.') || 'voce'}: ${issueMessage(i)}`).join('; ');
     throw new AppError(400, `Contenuto della sentenza non valido: ${detail}`);
   }
   return withDecisionLabel(parsed.data);
@@ -132,7 +132,8 @@ export function rebuildDecisionEntry(raw: unknown): DecisionRebuild {
   const parsed = decisionItemContentSchema.safeParse(input);
   if (!parsed.success) {
     const field = parsed.error.issues[0]?.path.join('.') || 'voce';
-    return { ok: false, reason: `Sentenza non valida (${field}: ${parsed.error.issues[0]?.message ?? 'non accettato'})` };
+    const first = parsed.error.issues[0];
+    return { ok: false, reason: `Sentenza non valida (${field}: ${first ? issueMessage(first) : 'non accettato'})` };
   }
   const { _dossierMeta: _ignored, ...decision } = withDecisionLabel(parsed.data);
   return { ok: true, entry: decision };
