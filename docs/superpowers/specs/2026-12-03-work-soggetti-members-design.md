@@ -511,6 +511,7 @@ interface SubjectCard extends Subject {
   conflicts: Conflict[];
 }
 interface Conflict {
+  subjectId: string;      // who stands in `practice`: two parties of one role are told apart by it (10 Dec 2026)
   practice: string;       // P-004
   role: PartyRole;
   side: PartySide;
