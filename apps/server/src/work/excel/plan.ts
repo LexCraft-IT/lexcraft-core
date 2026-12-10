@@ -69,7 +69,8 @@ export type Op = Where &
     | { kind: 'diary'; practice: string; input: Record<string, unknown> }
   );
 
-export type Plan = { reports: SheetReport[]; ops: Op[]; ignored: string[]; blocking: string[] };
+/** `eventCodes`: every well-formed event code the file names, on a row that is skipped too: the app gives none of them to an event of its own. */
+export type Plan = { eventCodes: string[]; reports: SheetReport[]; ops: Op[]; ignored: string[]; blocking: string[] };
 
 export const MAX_REPORTED = 500;
 /**
@@ -378,7 +379,8 @@ export async function buildPlan(tx: WorkTx, registerId: string, read: ReadSheets
   for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
   reports.sort((a, b) => SHEETS.findIndex((layout) => layout.id === a.id) - SHEETS.findIndex((layout) => layout.id === b.id));
   if (ops.length > MAX_OPS) blocking.push(`L'importazione scriverebbe ${ops.length} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
-  return { reports, ops, ignored: read.ignored, blocking };
+  const eventCodes = (eventsSheet?.rows ?? []).flatMap((row) => (row.code !== null && numberedRefusal('event', row.code) === null ? [row.code] : []));
+  return { eventCodes, reports, ops, ignored: read.ignored, blocking };
 }
 
 // --- Rules ---------------------------------------------------------------------------------------------------------
@@ -689,6 +691,8 @@ const EVENT_SKIP = new Set(['code', 'proceeding', 'date', 'origin', 'rule', 'man
 /** The states an import takes as facts the register recorded, without the action that makes them (the hearing's own). */
 const RECORDED_STATES: readonly string[] = ['held', 'postponed'];
 const RECORDED_NOTE = "Stato importato senza l'azione dell'udienza: nessun nuovo evento, nessuna data cambiata, nessun compito.";
+/** A check is no hearing: «held» only closes it, and one that repeats does give a new event, said by its own note. */
+const recordedNotes = (status: string | undefined, type: unknown): string[] => (status !== undefined && RECORDED_STATES.includes(status) && !(type === 'check' && status === 'held') ? [RECORDED_NOTE] : []);
 
 type EventCandidate = {
   row: ImportRow;
@@ -814,7 +818,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
         continue;
       }
-      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: statusChange !== undefined && RECORDED_STATES.includes(statusChange) ? [RECORDED_NOTE] : [], fallback: current });
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: recordedNotes(statusChange, row.values.type ?? app.type), fallback: current });
     } else {
       const base = forCreate(row.values, EVENT_SKIP);
       const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
@@ -836,7 +840,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         const column = layout.columns.find((candidate) => candidate.key === 'status') as Column;
         changes.push({ field: column.header, before: null, after: show(column, laterStatus) });
       }
-      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: laterStatus !== undefined && RECORDED_STATES.includes(laterStatus) ? [RECORDED_NOTE] : [], fallback: null });
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: recordedNotes(laterStatus, row.values.type), fallback: null });
     }
   }
 

@@ -1182,6 +1182,36 @@ describe.skipIf(!onLocalFile)('a check that repeats, closed by the file (G-721)'
     expect(await prisma.workEvent.count()).toBe(2);
   });
 
+  it('gives the next one no code the file names, on a row that is skipped too: corrected, that row comes in as its own event', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const check = await weekly(api, proceeding.code);
+    const second = await weekly(api, proceeding.code);
+    const hearing = { code: 'E-0003', proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-05-05' } as Row;
+    const res = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(check), closedRow(second), { ...hearing, responsible: 'Nessuno Così' }] }));
+    expect(rowOf(res, 'events', 'E-0003').outcome).toBe('invalid');
+    expect(res.body.nextChecks.rows.map((row: { code: string }) => row.code)).toEqual(['E-0004', 'E-0005']);
+    expect((await apply(api, res.body.previewId)).status).toBe(200);
+    const own = await prisma.task.findMany({ where: { isEventTask: true }, select: { position: true } });
+    expect(new Set(own.map((task) => task.position)).size).toBe(4);
+    const again = await preview(api, fakeShell(), writeWorkbook({ events: [hearing] }));
+    expect(rowOf(again, 'events', 'E-0003').outcome).toBe('create');
+  });
+
+  it('counts the next day from where the file\'s own holidays move the check, and says of a held check only what is so', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    expect((await api.post('/rules', { code: 'REGOLA-5', description: 'Cinque giorni', direction: 'forward', quantity: 5, unit: 'days', summerSuspension: false, holidayPolicy: 'extend', saturdayIsHoliday: false, followsPostponement: false })).status).toBe(201);
+    const origin = await handEvent(api, proceeding.code, '2027-03-05', { title: 'Partenza' });
+    const check = await weekly(api, proceeding.code, { event: { origin: origin.code, rule: 'REGOLA-5' } });
+    const res = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(check, { status: 'held' })], holidays: [{ date: '2027-03-10', label: 'Patrono' }] }));
+    expect(res.body.blocking).toEqual([]);
+    // Wednesday 10 becomes a holiday: the check is on the 11th, and the next one a week after that.
+    expect(res.body.nextChecks.rows[0].date).toBe('2027-03-18');
+    expect(rowOf(res, 'events', check.code).notes).toEqual([expect.stringContaining('si crea la prossima')]);
+    expect((await apply(api, res.body.previewId)).status).toBe(200);
+  });
+
   it('writes nothing when what it would make is not what was shown: the repetition changed since', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
