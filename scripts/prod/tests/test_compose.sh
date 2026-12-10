@@ -11,6 +11,7 @@ fail=0
 
 # Hermetic: nothing the developer has exported may change what is rendered.
 for v in INGRESS_BIND INGRESS_PORT PUBLIC_ORIGIN APP_SUBNET EDGE_SUBNET MCP_PUBLIC_URL MCP_CLIENT_SECRET MCP_PORT SCRAPERS_ADDR SCRAPERS_MEM_LIMIT \
+         CITEX_ENABLED CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN CITEX_MEM_LIMIT CITEX_CPUS \
          MERLT_ENABLED POSTGRES_PASSWORD PLATFORM_DB_PASSWORD MERLT_DB_PASSWORD \
          VITE_FEATURE_MERLT VITE_FEATURE_MERLT_GRAPH VITE_FEATURE_STUDIA VISUALEX_STACK ENV_FILE; do
   unset "$v"
@@ -53,6 +54,16 @@ all="compose.yml compose.app.yml compose.scrapers.yml compose.prod.yml"
 (scenario scrapers-alone "" compose.scrapers.yml) || fail=1
 (MCP_PUBLIC_URL=https://vlx.example:8443/mcp PUBLIC_ORIGIN=https://vlx.example MCP_CLIENT_SECRET=test-mcp-secret-0123456789abcdef
  export MCP_PUBLIC_URL PUBLIC_ORIGIN MCP_CLIENT_SECRET; scenario prod-mcp "merlt mcp" $all) || fail=1
+citex="compose.yml compose.app.yml compose.scrapers.yml compose.citex.yml compose.prod.yml"
+(CITEX_IMAGE=citex:test CITEX_WEIGHTS_DIR=/srv/citex CITEX_TOKEN=test-citex-token
+ export CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN; scenario prod-citex merlt $citex) || fail=1
+if (CITEX_IMAGE=citex:test CITEX_WEIGHTS_DIR=/srv/citex; export CITEX_IMAGE CITEX_WEIGHTS_DIR; render "$tmp/notoken.json" merlt $citex); then
+  echo "FAIL a missing CITEX_TOKEN is accepted"; fail=1
+elif grep -q CITEX_TOKEN "$tmp/stderr"; then
+  echo "ok   a missing CITEX_TOKEN is refused, by name"
+else
+  echo "FAIL the refusal is not about CITEX_TOKEN:"; sed 's/^/     /' "$tmp/stderr" | head -3; fail=1
+fi
 
 # Fail closed: without the shared secret the production files must not render.
 if (unset MERLT_INTERNAL_SECRET; render "$tmp/nosecret.json" merlt $all); then

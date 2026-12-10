@@ -1,0 +1,69 @@
+# citex: the model that finds the citations in the public texts the app serves.
+#
+# OFF unless CITEX_ENABLED=true in infra/.env: only then does ./start.sh --prod add this file, after
+# compose.scrapers.yml and before compose.prod.yml. It also turns the Python API's side on (the
+# `scrapers` part below), so one switch does both, and without it nothing changes.
+#
+# The image is built from its own repository at a release tag and named in CITEX_IMAGE: it is never
+# pulled. The weights are not in it: they are a folder of this host, mounted read-only, and citex
+# refuses to start on weights that are not its version's.
+#
+#  - It sits on the `citex` network, internal, with the Python API and nothing else: it reaches no
+#    store, no other module and not the internet, and it publishes no port.
+#  - It is sent only public texts the API has served (norms and their notes), and keeps none.
+#  - The host is shared, so both ceilings are hard. citex measured 1.2 GB at rest and 1.8 GB at peak,
+#    for version 1.0 and on another machine: the figures of this version on this host are owed. No
+#    swap: a model that swaps slows every other module. At the ceiling only this container dies, and
+#    the app goes on with its own links.
+
+services:
+  citex:
+    image: "${CITEX_IMAGE:?CITEX_IMAGE is not set in infra/.env, and CITEX_ENABLED is true}"
+    pull_policy: never
+    container_name: ${VISUALEX_STACK:-visualex}-citex
+    restart: unless-stopped
+    init: true
+    environment:
+      CITEX_HOST: "0.0.0.0"
+      CITEX_PORT: "8765"
+      CITEX_TOKEN: &token "${CITEX_TOKEN:?CITEX_TOKEN is not set in infra/.env (./start.sh --prod creates it)}"
+      CITEX_MODEL_DIR: "/model"
+      CITEX_THREADS: "2"
+    volumes:
+      - type: bind
+        source: "${CITEX_WEIGHTS_DIR:?CITEX_WEIGHTS_DIR is not set in infra/.env, and CITEX_ENABLED is true}"
+        target: /model
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [citex]
+    read_only: true
+    tmpfs: [/tmp]
+    mem_limit: ${CITEX_MEM_LIMIT:-2g}
+    memswap_limit: ${CITEX_MEM_LIMIT:-2g}
+    cpus: ${CITEX_CPUS:-2}
+    pids_limit: 128
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      # 503 while the weights load.
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=4)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 120s
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "5"}
+
+  # The Python API: the switch, the address, and the way there. No depends_on: it starts and serves
+  # whatever citex does.
+  scrapers:
+    environment:
+      CITEX_ENABLED: "true"
+      CITEX_URL: "http://citex:8765"
+      CITEX_TOKEN: *token
+    networks: [app, citex]
+
+networks:
+  citex:
+    internal: true
