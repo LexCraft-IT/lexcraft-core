@@ -127,6 +127,13 @@ async function merge(tx: WorkTx, registerId: string, id: string, use: Use, expec
 /** The name proposed: the template's and the practice's code, never a client's name. */
 const proposedName = (text: Text, practice: string): string => cleanFileName(`${[...text.name].slice(0, 200).join('')} ${practice}.docx`) ?? 'documento.docx';
 
+/** A name the lawyer wrote, ending in `.docx` once; null when nothing is left of it. */
+function wordName(written: string): string | null {
+  const name = cleanFileName(written, Infinity);
+  const bare = name?.toLowerCase().endsWith('.docx') ? name.slice(0, -5).trimEnd() : name;
+  return bare ? `${bare}.docx` : null;
+}
+
 /** What both events say of a use (§11): names of our lists, yes or no, counts. */
 function factsOf(id: string, merged: Merged | null, use: Use): Omit<ActivityData<'template_previewed'>, 'result' | 'ms'> {
   const missing = new Set(merged?.filled.missing.fields);
@@ -186,8 +193,8 @@ export async function makeDocument(userId: string, input: z.infer<typeof fromTem
     merged = found.merged;
     const { text, read, filled } = merged;
     const proposed = proposedName(text, read.practice.code);
-    const asked = input.name === undefined ? proposed : cleanFileName(input.name.replace(/(?:\.docx)?\s*$/i, '.docx'), Infinity);
-    if (asked === null || asked === '.docx') throw new AppError(400, 'Il nome del documento è vuoto.');
+    const asked = input.name === undefined ? proposed : wordName(input.name);
+    if (asked === null) throw new AppError(400, 'Il nome del documento è vuoto.');
     if ([...asked].length > 255) throw new AppError(400, 'Il nome supera 255 caratteri.');
     const folder = input.folder === undefined ? text.folder : cleanFolder(input.folder);
     if (folder === null) throw new AppError(400, 'Cartella non valida: al più quattro livelli di 1-60 caratteri, 200 in tutto.');

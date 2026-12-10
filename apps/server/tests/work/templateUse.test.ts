@@ -148,11 +148,13 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     expect((await send({ signer: '00000000-0000-4000-8000-000000000000' })).status).toBe(400);
     expect((await send({ folder: 'a/b/c/d/e' })).status).toBe(400);
     expect((await send({ name: ' ' })).status).toBe(400);
+    expect((await send({ name: '.DOCX ' })).status).toBe(400);
     expect(await prisma.workDocument.count()).toBe(0);
     expect(readdirSync(dir)).toHaveLength(files);
-    expect((await eventsOf(api, 'document_generated')).map((event) => event.result)).toEqual(['template_changed', 'invalid', 'invalid', 'not_found', 'invalid', 'invalid', 'invalid']);
+    expect((await eventsOf(api, 'document_generated')).map((event) => event.result)).toEqual(['template_changed', 'invalid', 'invalid', 'not_found', 'invalid', 'invalid', 'invalid', 'invalid']);
     const named = await send({ name: 'Lettera', folder: 'Uscita', date: '2026-12-01' });
     expect(named.body.document).toMatchObject({ name: 'Lettera.docx', folder: 'Uscita', date: '2026-12-01' });
+    expect((await send({ name: ' Lettera due .DOCX ' })).body.document.name).toBe('Lettera due.docx');
   });
 
   it('offers the app’s templates first, to use and to copy, never to change; their documents say nobody approved them', async () => {
