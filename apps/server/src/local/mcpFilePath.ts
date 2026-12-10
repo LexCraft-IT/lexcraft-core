@@ -46,19 +46,22 @@ export interface InspectedFile {
 
 /** The longest path a dialog shows whole: past it the end, where the file's name is, may not be seen. */
 export const MAX_PATH = 400;
-/** What a dialog does not show, or shows in another order: controls, formats (direction, zero width), half characters. */
-const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u;
+/**
+ * What a dialog does not show, shows as nothing or shows in another order (controls, direction, zero width, fillers, half
+ * characters), and a run of spaces, which would push the rest of a name to what looks like a line of its own.
+ */
+const UNSHOWABLE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]|\s{4}/u;
 
 const DEVICE_NAME = /^(?:con|prn|aux|nul|clock\$|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])(?:\.|$)/i;
-/** Folders that are the app's or hold credentials, wherever they are (a backup disk holds a copy of a home). */
-const REFUSED_NAMES = new Set(['_lexcraft', 'keychains', 'appdata', '$recycle.bin', 'system volume information']);
+/** Folders that are the app's or hold credentials, wherever they are (a backup holds a copy of a home, or of a system). */
+const REFUSED_NAMES = new Set(['_lexcraft', 'it.lexcraft.app', 'keychains', 'appdata', 'system32', '$recycle.bin', 'system volume information']);
 const WINDOWS_SYSTEM = new Set(['windows', 'program files', 'program files (x86)', 'programdata', 'recovery', 'perflogs', 'windows.old']);
 /** The two places in a Mac's Library where the user's own documents are: iCloud Drive and the other cloud folders. */
 const CLOUD_IN_LIBRARY = new Set(['mobile documents', 'cloudstorage']);
 const KEY_FILE = /(?:\.(?:pem|key|p12|pfx|p8|ppk|jks|keystore|kdbx?|keychain(?:-db)?|gpg|pgp|asc|ovpn|wallet|opvault|1pux|agilekeychain)|^id_(?:rsa|dsa|ecdsa|ed25519)(?:[._-].*)?|^(?:credentials|client_secret[^/\\]*)(?:\.(?:json|csv|ini|txt))?|^wallet\.dat)$/i;
 /** Of a private key, in the first bytes of a file: looked for once the lawyer has said yes. */
 const KEY_TEXT = /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY|PuTTY-User-Key-File-|openssh-key-v1/;
-const KEY_HEAD_BYTES = 4096;
+const KEY_HEAD_BYTES = 64 * 1024;
 
 /** On macOS the same disk is also under this name, and `realpath` leaves it there. */
 const DATA_VOLUME = '/System/Volumes/Data/';
@@ -93,13 +96,16 @@ function allowedPlace(file: string, homes: readonly string[], platform: FilePlat
   if (KEY_FILE.test(low[low.length - 1])) return false;
   if (platform === 'win32') return names.length > 1 && !WINDOWS_SYSTEM.has(low[0]);
 
+  // A `Library` anywhere is a home's, this one's or a copy's: only the cloud folders of this home's are let through.
+  const library = low.indexOf('library');
   for (const home of homes) {
     const folder = home.normalize('NFC').toLowerCase().replace(/\/+$/, '').slice(1).split('/');
     if (low.length <= folder.length || !folder.every((name, at) => name === low[at])) continue;
     const inside = low.slice(folder.length);
-    if (platform === 'darwin' && inside[0] === 'library') return inside.length > 2 && CLOUD_IN_LIBRARY.has(inside[1]);
-    return true;
+    if (library < 0) return true;
+    return platform === 'darwin' && library === folder.length && inside.length > 2 && CLOUD_IN_LIBRARY.has(inside[1]) && !inside.slice(1).includes('library');
   }
+  if (library >= 0) return false;
   if (platform === 'darwin') return (low[0] === 'volumes' && low.length > 2) || (low[0] === 'users' && low[1] === 'shared' && low.length > 2);
   return (low[0] === 'media' || low[0] === 'mnt') && low.length > 2;
 }

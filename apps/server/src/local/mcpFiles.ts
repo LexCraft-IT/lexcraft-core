@@ -22,6 +22,8 @@ export const FILE_REQUEST_MS = 5 * 60 * 1000;
 export const FILE_KEPT_MS = 15 * 60 * 1000;
 export const REFUSALS_IN_A_ROW = 3;
 export const FILE_PAUSE_MS = 10 * 60 * 1000;
+/** Between an answer and the next question: the second click of a double one must not fall on another file. */
+export const FILE_GAP_MS = 3_000;
 
 /** Where the file goes, as the dialog says it: read from Work before anything is asked. */
 export interface FileDestination {
@@ -47,6 +49,7 @@ export interface FileRequestsOptions {
   record: (event: McpEventInput) => Promise<void>;
   live: () => Promise<McpConnectionRow[]>;
   now?: () => number;
+  gapMs?: number;
 }
 
 export interface FileAsk {
@@ -82,15 +85,24 @@ type Entry = {
   refusal: FileRefusal | null;
   settled: boolean;
   confirmed: boolean;
+  /** The shell has answered: until then the dialog may still be open, and a late yes is told to the lawyer. */
+  heard: boolean;
   answer: FileAnswer;
   until: number;
   timer: ReturnType<typeof setTimeout>;
 };
 
 const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64url');
-/** A name of Work for the dialog: on one line, nothing hidden, short. An application may have written it. */
+/**
+ * A name of Work for the dialog, which shows it between «»: on one line, nothing hidden, short, and with no quotation
+ * marks, or it could close them and go on in the app's own voice. An application may have written it.
+ */
 function label(text: string): string {
-  const clean = text.replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const clean = text
+    .replace(/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/gu, ' ')
+    .replace(/[\p{Pi}\p{Pf}"\u201a\u201e\u300a-\u300f\uff02]/gu, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
   const letters = [...clean];
   return letters.length > 100 ? `${letters.slice(0, 99).join('')}…` : clean;
 }
@@ -103,6 +115,7 @@ export class McpFileRequests {
   private asking = false;
   private refusals = 0;
   private pausedUntil = 0;
+  private answeredAt = Number.NEGATIVE_INFINITY;
   private readonly now: () => number;
 
   constructor(private readonly options: FileRequestsOptions) {
@@ -121,7 +134,7 @@ export class McpFileRequests {
   /** Asks the lawyer: the request's id, to read its answer by. Throws what can be said before the disk is looked at. */
   async ask(ask: FileAsk): Promise<string> {
     const now = this.now();
-    for (const [id, entry] of this.entries) if (entry.settled && entry.until + FILE_KEPT_MS < now) this.entries.delete(id);
+    for (const [id, entry] of this.entries) if (entry.settled && entry.heard && entry.until + FILE_KEPT_MS < now) this.entries.delete(id);
     if (now < this.pausedUntil) throw new FileAskRefused(429, 'file_paused', 'Le ultime richieste di importare un file non sono state accolte: per qualche minuto non se ne possono fare altre. L’avvocato può importarlo dall’app.');
     if (this.asking || [...this.entries.values()].some((entry) => !entry.settled)) {
       throw new FileAskRefused(409, 'file_waiting', 'Un’altra richiesta aspetta la risposta dell’avvocato in LexCraft: un file alla volta.');
@@ -139,7 +152,7 @@ export class McpFileRequests {
       const until = this.now() + FILE_REQUEST_MS;
       const timer = setTimeout(() => this.expire(id), FILE_REQUEST_MS);
       timer.unref();
-      entry = { ask: { ...ask, path: null }, destination, file: null, refusal: null, settled: false, confirmed: false, answer: { state: 'waiting' }, until, timer };
+      entry = { ask: { ...ask, path: null }, destination, file: null, refusal: null, settled: false, confirmed: false, heard: false, answer: { state: 'waiting' }, until, timer };
       this.entries.set(id, entry);
     } finally {
       this.asking = false;
@@ -151,6 +164,9 @@ export class McpFileRequests {
   }
 
   private async show(id: string, entry: Entry, path: string): Promise<void> {
+    const wait = this.answeredAt + (this.options.gapMs ?? FILE_GAP_MS) - this.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait).unref());
+    if (entry.settled) return;
     const found = await inspectFile(path, this.options.rules);
     if (entry.settled) return;
     if (typeof found === 'string') {
@@ -200,6 +216,8 @@ export class McpFileRequests {
     const [, id, said] = match;
     const entry = this.entries.get(id);
     if (!entry) return true;
+    entry.heard = true;
+    this.answeredAt = this.now();
     if (!entry.settled && !entry.confirmed && this.now() >= entry.until) this.expire(id);
     if (entry.settled || entry.confirmed) {
       if (said === 'yes' && entry.settled && entry.file && !entry.confirmed) this.notice(id, entry, 'expired');

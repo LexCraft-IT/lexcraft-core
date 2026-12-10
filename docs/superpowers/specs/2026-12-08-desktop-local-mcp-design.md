@@ -260,8 +260,8 @@ AI application shows, is not enough here: **the lawyer answers in the app's own 
 
 1. The MCP process posts `{ action: import|version, id?, path, fields }` to `POST /__lexcraft/mcp/files`. The core judges
    the path on its text alone (`src/local/mcpFilePath.ts`): a full path, under the user's home or on an external disk (on
-   Windows, on a drive), no hidden name, no system's or program's folder, no `Library` but iCloud Drive and the cloud
-   folders, no `AppData`, no key or credentials file, nothing a dialog cannot show (controls, direction marks), at most 400
+   Windows, on a drive), no hidden name, no system's or program's folder, no `Library` (a backup's neither) but the home's
+   iCloud Drive and cloud folders, no `AppData`, no key or credentials file, nothing a dialog cannot show (controls, direction marks, blanks), at most 400
    characters, never a network path (Windows would send the user's credentials there just by looking). It checks the
    practice, or the document and its version. Then it answers 202 with a request's id. **Nothing of the disk has been
    looked at yet.**
@@ -269,18 +269,23 @@ AI application shows, is not enough here: **the lawyer answers in the app's own 
    app's folders (told by device and inode, since a folder has more than one path), not empty, at most 100 MB. It is never
    opened. The shell gets one line (`LEXCRAFT_MCP_FILE`, contract in `src/local/main.ts`) and asks, with the whole real
    path, the name, the size, the practice, for a version the document it goes over, and that the AI will be able to read
-   it. The shell itself refuses a file the system marks as hidden.
+   it. The names of the practice and of the document may be the AI's own writing: they are shown between quotation marks,
+   with none inside, so that they cannot go on in the app's voice. The shell itself refuses a file the system marks as hidden.
 3. A file that cannot be imported gives the lawyer a notice in the dialog's place (`LEXCRAFT_MCP_FILE_REFUSED`), which
    says why. **The AI gets one answer, `not_imported`, for a file that is not there, one that is never imported, a no and a
-   silence**, and only once he has answered: neither the words nor the time tell it whether the file exists.
+   silence**, and only once he has answered. The words tell it nothing; the time is the
+   lawyer's own (a notice may be closed sooner than a question is read, which is a hint and no more).
 4. On his yes, taken once and within five minutes, the connection must still be live; the file must still be the one he
    saw (path, device, inode, size, times), and is opened without following a link and read. A private key found in it stops
    it there. It goes into Work as any import, source `mcp`, under the file's own name: the AI cannot give another.
-5. One request at a time; three refusals in a row stop the asking for ten minutes, so that insisting does not pay.
+5. One request at a time, the next question at least three seconds after an answer, and the shell takes no yes in a
+   dialog's first second: the second click of a double one must not fall on another file. Three refusals in a row stop the asking for ten minutes, so that insisting does not pay.
 
 The MCP process reads the answer at `GET /__lexcraft/mcp/files/<id>` (`waiting`, `imported` with the document,
 `not_imported`, `failed` after a yes), for its own connection only. The events (§8) keep the action, the practice's code
 or the document's id, the step and a reason's name: never the path, the name or the size.
+
+On Windows a file on a mapped network drive is refused for now: its real path is a network one.
 
 What this does not stop: a program already running as the lawyer (an AI application with a shell of its own, or one
 allowed to control the screen) can read his files, or press the button, without LexCraft.

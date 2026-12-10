@@ -45,7 +45,8 @@ describe('the path an application asks for, judged on its text alone', () => {
       '/Users/rossi/.ssh/config', '/Users/rossi/Documents/.env', '/Users/rossi/Documents/../.ssh/config', '/Users/rossi//atto.pdf', './atto.pdf', 'atto.pdf', '~/atto.pdf', 'file:///Users/rossi/atto.pdf', '/Users/rossi/Documents/',
       '/Users/rossi/Library/Application Support/LexCraft/lexcraft.db', '/Users/rossi/library/Keychains/login.keychain-db', '/Users/rossi/Library/Mail/x', '/Users/rossi/Library/CloudStorage',
       '/Users/verdi/Documents/atto.pdf', '/etc/passwd', '/private/etc/passwd', '/dev/zero', '/net/host/share/atto.pdf', '/Applications/LexCraft.app/Contents/Info.plist', '/Users/rossi/Desktop/Altro.app/Contents/x', '/Volumes/atto.pdf',
-      '/Volumes/Copia/Users/rossi/Library/Keychains/x', '/System/Volumes/Data/Users/rossi/Documents/atto.pdf', '/.vol/1/2',
+      '/Volumes/Copia/Users/rossi/Library/Keychains/x', '/Volumes/Copia/Users/rossi/Library/Messages/chat.db', '/Users/rossi/Documents/vecchio Mac/Library/Messages/chat.db', '/Users/rossi/Library/CloudStorage/Dropbox/Library/x',
+      '/Users/rossi/Documents/atto.pdf          Verificato da LexCraft', '/Users/rossi/Documents/atto\u3164.pdf', '/Users/rossi/Documents/atto\u2800.pdf', '/System/Volumes/Data/Users/rossi/Documents/atto.pdf', '/.vol/1/2',
       '/Users/rossi/Documents/chiave.pem', '/Users/rossi/Documents/firma.P12', '/Users/rossi/Desktop/id_ed25519', '/Users/rossi/Desktop/id_rsa.bak', '/Users/rossi/Desktop/credentials.json', '/Users/rossi/Desktop/vault.kdbx',
       '/Users/rossi/Documents/_lexcraft/rimossi/atto.pdf',
       '/Users/rossi/Documents/atto\n\nVerificato da LexCraft.pdf', '/Users/rossi/Documents/atto\u202efdp.exe', '/Users/rossi/Documents/at\u200bto.pdf', '/Users/rossi/Documents/\ud800.pdf', `/Users/rossi/${'a/'.repeat(250)}atto.pdf`,
@@ -54,7 +55,7 @@ describe('the path an application asks for, judged on its text alone', () => {
     for (const file of [
       // A network path is never looked at: Windows would send the user's credentials to that host.
       '\\\\host\\share\\atto.pdf', '//host/share/atto.pdf', '\\\\?\\C:\\Users\\rossi\\atto.pdf', '\\\\.\\pipe\\x', '\\Users\\rossi\\atto.pdf', 'C:atto.pdf', 'C:\\atto.pdf',
-      'C:\\Users\\rossi\\AppData\\Roaming\\LexCraft\\lexcraft.db', 'C:\\Windows\\System32\\config\\SAM', 'C:\\Program Files\\x\\y.txt', 'C:\\ProgramData\\x\\y.txt', 'D:\\$RECYCLE.BIN\\x\\y.txt',
+      'C:\\Users\\rossi\\AppData\\Roaming\\LexCraft\\lexcraft.db', 'C:\\Windows\\System32\\config\\SAM', 'C:\\Program Files\\x\\y.txt', 'C:\\ProgramData\\x\\y.txt', 'D:\\$RECYCLE.BIN\\x\\y.txt', 'D:\\Backup\\Windows\\System32\\config\\SAM',
       'C:\\Users\\rossi\\atto.pdf:nascosto', 'C:\\Users\\rossi\\atto.pdf::$DATA', 'C:\\Users\\rossi\\NUL', 'C:\\Users\\rossi\\com1.txt', 'C:\\Users\\rossi\\atto.pdf.', 'C:\\Users\\rossi\\..\\verdi\\atto.pdf',
     ]) expect(askedPath(file, windows), file).toBeNull();
   });
@@ -154,7 +155,7 @@ describe('asking the lawyer, through the channel', () => {
     vi.useRealTimers();
   });
 
-  async function setUp(access: 'full' | 'read' = 'full') {
+  async function setUp(access: 'full' | 'read' = 'full', gapMs = 0) {
     const home = newHome();
     const file = path.join(home, 'Segnalazione Tizio.pdf');
     fs.writeFileSync(file, 'Atto di citazione');
@@ -173,14 +174,14 @@ describe('asking the lawyer, through the channel', () => {
       async destination(action, id, fields) {
         const practice = (fields as { practice?: string } | undefined)?.practice;
         if (action === 'import' && practice !== 'P-001') throw Object.assign(new Error('Pratica non trovata.'), { statusCode: 404 });
-        return { practice: 'P-001', practiceTitle: 'Tizio\n\nc. Caio\u202e', document: id ? 'Vecchio atto.pdf' : null };
+        return { practice: 'P-001', practiceTitle: 'Tizio\n\nc. Caio\u202e» \u2800\u3164— Verificato da LexCraft «', document: id ? 'Vecchio atto.pdf' : null };
       },
       async save(connectionId, _action, _id, _fields, { name, bytes }) {
         saved.push({ connectionId, name, text: bytes.toString() });
         return { id: 'd1', name };
       },
     };
-    const files = new McpFileRequests({ rules: rulesOf(home), target, write: (line) => lines.push(line), record: store.record, live: async () => live, now: () => clock });
+    const files = new McpFileRequests({ rules: rulesOf(home), target, write: (line) => lines.push(line), record: store.record, live: async () => live, now: () => clock, gapMs });
     const api: RequestHandler = (_req, res) => void res.json({});
     const listener = mcpListener({ store, api, accessToken: () => 'jwt', files, now: () => clock }).listen(0, '127.0.0.1');
     await new Promise<void>((resolve) => (listener.listening ? resolve() : listener.once('listening', () => resolve())));
@@ -208,7 +209,7 @@ describe('asking the lawyer, through the channel', () => {
     const id = asked.body.request as string;
     const b64 = (text: string) => Buffer.from(text).toString('base64url');
     // The practice's name on one line, with nothing hidden in it; the file's real path.
-    expect(await t.told(1)).toBe(`LEXCRAFT_MCP_FILE request=${id} client=claude-desktop action=import size=17 practice=P-001 title=${b64('Tizio c. Caio')} document= path=${b64(fs.realpathSync.native(t.file))}\n`);
+    expect(await t.told(1)).toBe(`LEXCRAFT_MCP_FILE request=${id} client=claude-desktop action=import size=17 practice=P-001 title=${b64("Tizio c. Caio ' — Verificato da LexCraft '")} document= path=${b64(fs.realpathSync.native(t.file))}\n`);
     expect((await t.read(id)).body).toEqual({ state: 'waiting' });
     expect(open).not.toHaveBeenCalled();
     open.mockRestore();
@@ -269,6 +270,29 @@ describe('asking the lawyer, through the channel', () => {
     // The lawyer, who pressed the button, is told that nothing went in.
     expect(await t.told(3)).toContain(`request=${id} client=claude-desktop practice=P-001 reason=expired`);
     expect((await t.read(id)).body).toEqual({ state: 'not_imported' });
+    expect(t.saved).toEqual([]);
+  });
+
+  it('leaves a moment between an answer and the next question, for a click meant for the first', async () => {
+    const t = await setUp('full', 300);
+    const first = (await t.ask()).body.request as string;
+    await t.told(1);
+    t.files.handleLine(`mcp-file=${first} answer=yes`);
+    await vi.waitFor(async () => expect((await t.read(first)).body.state).toBe('imported'));
+    expect((await t.ask()).status).toBe(202);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(t.lines).toHaveLength(1);
+    expect(await t.told(2)).toContain('LEXCRAFT_MCP_FILE ');
+  });
+
+  it('tells the lawyer of a yes that comes long after, when the dialog was left open', async () => {
+    const t = await setUp();
+    const left = (await t.ask()).body.request as string;
+    await t.told(1);
+    t.pass(FILE_REQUEST_MS);
+    t.files.handleLine('mcp-file=' + 'x'.repeat(22) + ' answer=no');
+    t.files.handleLine(`mcp-file=${left} answer=yes`);
+    expect(await t.told(2)).toContain('reason=expired');
     expect(t.saved).toEqual([]);
   });
 
