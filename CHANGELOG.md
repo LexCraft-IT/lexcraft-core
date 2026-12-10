@@ -12,6 +12,17 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.78.1] - 2026-12-10
+
+A hotfix from main: administrative decisions open again after the portal of the giustizia amministrativa changed its
+search page (no p_auth any more). No migration.
+
+Pins: lexcraft-web v1.78.1 (the note), lexcraft-mcp v1.71.0, lexcraft-contracts 711d15d3.
+
+### Fixes
+
+- The giustizia amministrativa source follows the portal's new search page (#862).
+
 ## [1.78.0] - 2026-12-10
 
 Exam traces readable by the user's AI app (switch lingo_traces, after the 70 traces are imported), the privacy
