@@ -83,6 +83,7 @@ def prod(cfg, lan_bind):
     check(networks(services, "ingress") == {"edge", "app"}, "ingress: edge and app")
     check(networks(services, "server") == {"app", "data", "mcp"}, "server: app, data, and the MCP's network")
     check("mcp" not in services, "without the mcp profile there is no MCP container")
+    check("CITEX_ENABLED" not in environment(services, "scrapers"), "without the citex file the Python API has it off")
     check(networks(services, "scrapers") == {"app"}, "scrapers: app and nothing else, so no store is reachable from them")
     check(networks(services, "migrate") == {"data"}, "migrate: data only")
     check(all(networks(services, s) == {"data"} for s in STORES), "every store: data only")
@@ -275,6 +276,34 @@ def prod_mcp(cfg):
     )
 
 
+def prod_citex(cfg):
+    services = cfg["services"]
+    check("citex" in services, "with the citex file the model runs")
+    c = services["citex"]
+    check(networks(services, "citex") == {"citex"}, "citex: its own network")
+    check({n for n in services if "citex" in networks(services, n)} == {"citex", "scrapers"}, "shared with the Python API only")
+    check(cfg["networks"]["citex"].get("internal") is True, "and internal: citex reaches nothing outside")
+    check(networks(services, "scrapers") == {"app", "citex"}, "the scrapers keep the request path, and still see no store")
+    check(not c.get("ports"), "it publishes nothing")
+    check(
+        bool(c.get("mem_limit")) and c.get("memswap_limit") == c.get("mem_limit") and bool(c.get("cpus")) and bool(c.get("pids_limit")),
+        "it has hard ceilings of memory, with no swap, of processor and of processes",
+    )
+    check(
+        c.get("cap_drop") == ["ALL"] and "no-new-privileges:true" in (c.get("security_opt") or []) and c.get("read_only") is True,
+        "it drops every capability, cannot gain privileges, and its root filesystem is read-only",
+    )
+    check(all(v.get("read_only") is True for v in c.get("volumes") or [{}]), "its weights are mounted read-only")
+    check(c.get("restart") == "unless-stopped" and c.get("init") is True, "it restarts unless stopped, with an init")
+    check(c.get("pull_policy") == "never", "its image is never pulled")
+    check(bool((c.get("logging") or {}).get("options", {}).get("max-size")), "its log is rotated")
+    api = environment(services, "scrapers")
+    check(api["CITEX_ENABLED"] == "true" and api["CITEX_URL"] == "http://citex:8765", "the Python API is switched on and knows the address")
+    check(api["CITEX_TOKEN"] == environment(services, "citex")["CITEX_TOKEN"] != "", "the token is the same on both sides, from one place")
+    check(api["TRUSTED_PROXIES"] == "1" and api["REDIS_ENABLED"] == "false", "and its own settings survive the merge")
+    check("citex" not in (services["scrapers"].get("depends_on") or {}), "and it does not wait for citex")
+
+
 SCENARIOS = {
     "dev": dev,
     "dev-merlt": dev_merlt,
@@ -285,6 +314,7 @@ SCENARIOS = {
     "no-scrapers": no_scrapers,
     "scrapers-alone": scrapers_alone,
     "prod-mcp": prod_mcp,
+    "prod-citex": prod_citex,
 }
 
 if __name__ == "__main__":

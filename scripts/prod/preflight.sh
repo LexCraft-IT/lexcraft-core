@@ -152,6 +152,14 @@ check_env() {
     err "ADMIN_PASSWORD in apps/server/.env is a placeholder or shorter than 12 characters"; bad=1
   fi
 
+  # citex, when it is on: Compose would refuse these too, but halfway through the deploy.
+  if [ "$(env_get "$infra" CITEX_ENABLED)" = true ]; then
+    [ -n "$(env_get "$infra" CITEX_IMAGE)" ] || { err "CITEX_ENABLED is true but CITEX_IMAGE is not set in infra/.env: build the image from the citex repository and name it there"; bad=1; }
+    weights="$(env_get "$infra" CITEX_WEIGHTS_DIR)"
+    [ -n "$weights" ] && [ -d "$weights" ] || { err "CITEX_ENABLED is true but CITEX_WEIGHTS_DIR in infra/.env is not a folder of this machine"; bad=1; }
+    check_secret "$infra" CITEX_TOKEN infra/.env || bad=1
+  fi
+
   # The MCP module, when it is on: its addresses are what clients compare tokens against.
   mcp_url="$(env_get "$infra" MCP_PUBLIC_URL)"
   if [ -n "$mcp_url" ]; then
