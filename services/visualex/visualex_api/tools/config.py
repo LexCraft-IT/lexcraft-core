@@ -57,3 +57,15 @@ AKN_CACHE_MAX_ACTS = int(os.getenv("AKN_CACHE_MAX_ACTS", "40"))
 
 FETCH_QUEUE_WORKERS = int(os.getenv("FETCH_QUEUE_WORKERS", 2))
 FETCH_QUEUE_DELAY = float(os.getenv("FETCH_QUEUE_DELAY", 0.3))
+
+# citex, the model that reads the citations of the public texts this service serves
+# (services/citex). Off by default: then no answer changes and nothing is contacted.
+CITEX_ENABLED = os.getenv("CITEX_ENABLED", "false").strip().lower() in {"true", "1", "yes"}
+# The surfaces it is on for, comma separated: «note», the «AGGIORNAMENTO (N)» notes (G-626).
+CITEX_SURFACES = frozenset(s.strip() for s in (os.getenv("CITEX_SURFACES") or "note").split(",") if s.strip())
+CITEX_URL = (os.getenv("CITEX_URL") or "").strip()
+CITEX_TOKEN = os.getenv("CITEX_TOKEN") or ""
+# Over the longest reading: citex does not stop one when its caller goes away.
+CITEX_TIMEOUT = float(os.getenv("CITEX_TIMEOUT") or 90)
+# Code points of one reading; citex has the same ceiling of its own.
+CITEX_MAX_CHARS = int(os.getenv("CITEX_MAX_CHARS") or 30000)

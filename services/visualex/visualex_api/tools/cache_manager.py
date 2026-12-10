@@ -104,6 +104,8 @@ class CacheManager:
             "eu_case_law": _create_cache("eu_case_law", ttl=EU_CASE_LAW_TTL),
             # A found act date never changes: keep it a year (act_dates.py).
             "act_dates": _create_cache("act_dates", ttl=365 * 24 * 3600),
+            # What citex read in a text, keyed by engine and text (services/citex): it never goes stale.
+            "citex": _create_cache("citex", ttl=365 * 24 * 3600),
         }
 
         self._initialized = True
