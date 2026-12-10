@@ -118,7 +118,7 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     // The pass is a typed event of counts (the granularity rule), and a pass that changes nothing is not one.
     const events = await prisma.workActivity.findMany({ where: { registerId: register.id, type: 'folder_written' } });
     expect(events).toHaveLength(1);
-    expect(events[0]).toMatchObject({ schemaVersion: 1, data: expect.objectContaining({ trigger: 'run', names: 'titles', practices: 1, written: files.length - 0, errors: 0, failed: false }) });
+    expect(events[0]).toMatchObject({ schemaVersion: 2, data: expect.objectContaining({ trigger: 'run', names: 'titles', practices: 1, written: files.length - 0, errors: 0, failed: false }) });
     expect(JSON.stringify(events[0].data)).not.toContain(CANARIES[0]);
     running.schedule();
     await running.idle();
@@ -541,14 +541,15 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Fuori rotta', content: 'Scritta nel database, non da /api/work.' } });
     await vi.waitFor(() => expect(fs.existsSync(path.join(root, 'Pratiche/P-001 Timer/Note/Fuori rotta.md'))).toBe(true), { timeout: 5000 });
 
-    // An event in the trash leaves the plan; its file stays until it is removed, then its row goes.
+    // An event in the trash leaves the plan; its file is set aside, and its row goes when the person removes it from there.
     await prisma.workEvent.updateMany({ where: { code: event.code }, data: { deletedAt: new Date() } });
     const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
-    const rowOf = () => prisma.workFolderFile.findFirst({ where: { registerId: register.id, path: `Pratiche/P-001 Timer/Eventi/${event.code}.md` } });
+    const aside = `_lexcraft/rimossi/Pratiche/P-001 Timer/Eventi/${event.code}.md`;
+    const rowOf = () => prisma.workFolderFile.findFirst({ where: { registerId: register.id, entity: 'event', code: event.code } });
     await running.rewrite();
-    expect(fs.existsSync(path.join(root, `Pratiche/P-001 Timer/Eventi/${event.code}.md`))).toBe(true);
-    expect(await rowOf()).not.toBeNull();
-    fs.rmSync(path.join(root, `Pratiche/P-001 Timer/Eventi/${event.code}.md`));
+    expect(fs.existsSync(path.join(root, `Pratiche/P-001 Timer/Eventi/${event.code}.md`))).toBe(false);
+    expect((await rowOf())?.path).toBe(aside);
+    fs.rmSync(path.join(root, aside));
     await running.rewrite();
     expect(await rowOf()).toBeNull();
   });

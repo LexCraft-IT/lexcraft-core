@@ -368,6 +368,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   line ends, Obsidian's own keys), carries `tags`, `aliases` and `cssclasses` over a rewrite, writes no second file for an identity
   whose record sits at another path where a file still is, and, for a path the lawyer settled for the app (`force`), writes the plan
   over whatever is there after keeping that in `_lexcraft/versioni-sostituite/`.
+- **What is in the trash leaves the practices** (G-727, `writer.ts`): the file of a practice, proceeding, event, task, note or
+  source the plan has no more is renamed, never rewritten, to `_lexcraft/rimossi/<the path it had>` (`setAside`;
+  `copia-<n>/` before the path when that name is taken), before the pass writes anything. Its `WorkFolderFile` row follows
+  with its base, so an edit made by hand survives; the read-back does not read it there nor call it deleted. When the
+  identity is live again `moveRecorded` moves the file to its place, edited or not, and a second pass at once reads the
+  edit (applied, or a conflict). A file the app did not write stays where it is, and so does its practice's folder; an
+  empty one goes. Nothing empties `rimossi/`: it is the lawyer's to delete, and plain text like the rest of the folder.
 - **The read-back** (spec §8.2, §8.4, §8.5; `readback.ts`, `merge.ts`, `resolve.ts`, `review.ts`; PR 6). Every run of the folder job
   first scans, then applies, then writes, all under one lock with the answers to it. **Identity is the code in the file, not its
   path**: `codice` (practice, proceeding, event), `id` (task, note), `tipo` + `pratica` (diary, documents); a file moved or renamed,
@@ -578,7 +585,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (~6 s, measured), past what a process manager waits before its SIGKILL (pm2,
   on the old server, waited 1.6 s).
 - `src/middleware/rateLimiter.ts` — tiers: anonymous 100/min (by IP),
-  authenticated 300/min (by userId), writes 200/min. Every limiter comes from
+  authenticated 300/min (by userId), writes 200/min; in the desktop app's local
+  mode 1500 and 1000, since the window and the AI applications share one user's
+  count there (each AI connection keeps its own 120). Every limiter comes from
   `createLimiter`: `RateLimiterRedis` when `REDIS_ENABLED=true`, else in-memory
   with a startup warning. On Redis, a store error (down, not ready; a Redis that hangs without erring is not covered, there is no command timeout) hands the
   count to an in-memory limiter with the same limits (the insurance limiter),

@@ -631,6 +631,151 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: moves, renames an
   });
 });
 
+describe.skipIf(!onLocalFile)('the practice folder: what is in the trash is set aside in _lexcraft/rimossi (G-727)', () => {
+  const ASIDE = `_lexcraft/rimossi/${P}`;
+  const trash = async (api: Lawyer, kind: 'practices' | 'events', code: string) => {
+    const row = kind === 'events' ? await prisma.workEvent.findFirstOrThrow({ where: { code } }) : await prisma.workPractice.findFirstOrThrow({ where: { code } });
+    expect((await api.del(`/${kind}/${code}?version=${row.version}`)).status).toBe(200);
+  };
+  const restore = async (api: Lawyer, kind: 'practices' | 'events', code: string) => {
+    const row = kind === 'events' ? await prisma.workEvent.findFirstOrThrow({ where: { code } }) : await prisma.workPractice.findFirstOrThrow({ where: { code } });
+    expect((await api.post(`/${kind}/${code}/restore`, { version: row.version })).status).toBe(200);
+  };
+
+  it('moves an event’s file with the edit made by hand, and on restore puts it back and applies the edit', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    const event = await handEvent(api, proceeding.code, '2027-03-10', { title: 'Udienza' });
+    await sync(running);
+    const file = `${P}/Eventi/E-0001.md`;
+    const aside = `${ASIDE}/Eventi/E-0001.md`;
+    await trash(api, 'events', event.code);
+    // Edited after it went to the trash and before the app looked: the edit can be applied to nothing, and goes with the file.
+    edit(root, file, setKey('titolo', 'Scritto a mano'));
+    const byHand = read(root, file);
+    await sync(running);
+    expect(fs.existsSync(abs(root, file))).toBe(false);
+    expect(read(root, aside)).toBe(byHand);
+    // The practice is live: its folders stay, empty ones too. Nothing is listed, and a second pass moves nothing.
+    expect(fs.existsSync(abs(root, `${P}/Eventi`))).toBe(true);
+    await sync(running);
+    expect(running.state()).toMatchObject({ lastReport: expect.objectContaining({ setAside: 0, broughtBack: 0, stale: 0 }) });
+    expect(await review(api)).toMatchObject({ conflicts: [], invalid: [], deletions: [] });
+
+    await restore(api, 'events', event.code);
+    await running.idle();
+    expect(fs.existsSync(abs(root, aside))).toBe(false);
+    expect(fs.existsSync(abs(root, '_lexcraft/rimossi'))).toBe(false);
+    expect(read(root, file)).toContain('Scritto a mano');
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: event.code } })).title).toBe('Scritto a mano');
+    expect(await prisma.workFolderFile.count({ where: { entity: 'event', code: event.code } })).toBe(1);
+    const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
+    const passes = (await prisma.workActivity.findMany({ where: { registerId: register.id, type: 'folder_written' } })).map((row) => row.data as { setAside: number; broughtBack: number });
+    expect([passes.reduce((n, p) => n + p.setAside, 0), passes.reduce((n, p) => n + p.broughtBack, 0)]).toEqual([1, 1]);
+  });
+
+  it('makes a conflict, and overwrites neither side, when the app changed the same field after the restore', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10', { title: 'Udienza' });
+    await sync(running);
+    await trash(api, 'events', 'E-0001');
+    await sync(running);
+    edit(root, `${ASIDE}/Eventi/E-0001.md`, setKey('titolo', 'A mano'));
+    await prisma.workEvent.updateMany({ where: { code: 'E-0001' }, data: { title: 'Nell’app' } });
+    await restore(api, 'events', 'E-0001');
+    await running.idle();
+    expect(read(root, `${P}/Eventi/E-0001.md`)).toContain('A mano');
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).title).toBe('Nell’app');
+    expect((await review(api)).conflicts).toEqual([expect.objectContaining({ code: 'E-0001', fields: [{ field: 'titolo', file: 'A mano', database: 'Nell’app' }] })]);
+  });
+
+  it('moves a whole practice, leaves the lawyer’s own file where it is, and brings everything back, byte for byte', async () => {
+    const { api, root, job: running, proceeding, practice } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10');
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'norm', title: 'art. 1453 c.c.', content: { tipo_atto: 'codice civile', numero_articolo: '1453', article_text: ARTICLE } } });
+    await prisma.dossierItem.create({ data: { dossierId: practice.dossierId, itemType: 'note', title: 'Appunto', content: 'Una nota.' } });
+    await sync(running);
+    const before = tree(root).filter((file) => file.startsWith(`${P}/`));
+    const texts = new Map(before.map((file) => [file, read(root, file)]));
+    write(root, `${P}/Mio file.txt`, 'mio');
+
+    await trash(api, 'practices', 'P-001');
+    await running.idle();
+    expect(tree(root).filter((file) => file.startsWith('Pratiche/'))).toEqual([`${P}/Mio file.txt`]);
+    expect(tree(root).filter((file) => file.startsWith('_lexcraft/rimossi/'))).toEqual(before.map((file) => `_lexcraft/rimossi/${file}`));
+    for (const [file, text] of texts) expect(read(root, `_lexcraft/rimossi/${file}`)).toBe(text);
+
+    await restore(api, 'practices', 'P-001');
+    await running.idle();
+    expect(tree(root).filter((file) => file.startsWith(`${P}/`))).toEqual([...before, `${P}/Mio file.txt`].sort());
+    expect(fs.existsSync(abs(root, '_lexcraft/rimossi'))).toBe(false);
+    const source = before.find((file) => file.includes('/Fonti/')) as string;
+    expect(read(root, source)).toBe(ARTICLE);
+    expect(await review(api)).toMatchObject({ conflicts: [], invalid: [], deletions: [] });
+  });
+
+  it('removes the folder of a practice in the trash when nothing of the lawyer’s is in it', async () => {
+    const { api, root, job: running } = await setup();
+    await trash(api, 'practices', 'P-001');
+    await running.idle();
+    expect(fs.existsSync(abs(root, P))).toBe(false);
+    expect(fs.existsSync(abs(root, `${ASIDE}/P-001.md`))).toBe(true);
+  });
+
+  it('never writes over a file with the same name in rimossi, and writes the file anew when the lawyer emptied it', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10');
+    await sync(running);
+    fs.mkdirSync(abs(root, `${ASIDE}/Eventi`), { recursive: true });
+    write(root, `${ASIDE}/Eventi/E-0001.md`, 'di prima');
+    await trash(api, 'events', 'E-0001');
+    await running.idle();
+    const second = `_lexcraft/rimossi/copia-2/${P}/Eventi/E-0001.md`;
+    expect(read(root, `${ASIDE}/Eventi/E-0001.md`)).toBe('di prima');
+    expect(read(root, second)).toContain('E-0001');
+
+    fs.rmSync(abs(root, second));
+    await restore(api, 'events', 'E-0001');
+    await running.idle();
+    expect(read(root, `${P}/Eventi/E-0001.md`)).toContain('E-0001');
+    expect(read(root, `${ASIDE}/Eventi/E-0001.md`)).toBe('di prima');
+    expect((await review(api)).deletions).toEqual([]);
+  });
+
+  it('follows a file the lawyer dragged back by hand, and keeps the edit made in it', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10');
+    await sync(running);
+    const file = `${P}/Eventi/E-0001.md`;
+    const aside = `${ASIDE}/Eventi/E-0001.md`;
+    await trash(api, 'events', 'E-0001');
+    await running.idle();
+    fs.renameSync(abs(root, aside), abs(root, file));
+    edit(root, file, setKey('titolo', 'A mano'));
+    // Still in the trash: set aside again, with the edit.
+    await sync(running);
+    expect(read(root, aside)).toContain('A mano');
+    // A copy left at its place when the event is restored: the copy is the file, and the one in rimossi is kept.
+    write(root, file, read(root, aside).replace('A mano', 'Copia'));
+    await restore(api, 'events', 'E-0001');
+    await running.idle();
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).title).toBe('Copia');
+    expect(read(root, aside)).toContain('A mano');
+  });
+
+  it('moves nothing through a link that leads outside the folder', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    await handEvent(api, proceeding.code, '2027-03-10');
+    await sync(running);
+    const outside = temp();
+    fs.symlinkSync(outside, abs(root, '_lexcraft/rimossi'));
+    await trash(api, 'events', 'E-0001');
+    await running.idle();
+    expect(fs.readdirSync(outside)).toEqual([]);
+    expect(fs.existsSync(abs(root, `${P}/Eventi/E-0001.md`))).toBe(true);
+    expect(running.state()).toMatchObject({ errors: [expect.objectContaining({ code: 'EOUTSIDE' })] });
+  });
+});
+
 describe.skipIf(!onLocalFile)('the practice folder, read back: the diary is append-only', () => {
   const diary = `${P}/Diario.md`;
 

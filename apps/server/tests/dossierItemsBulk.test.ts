@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { app, authHeader, createTestUser, prisma, request, type TestUser } from './helpers';
 import { delegated } from './delegatedHelper';
+import { WRITE_POINTS } from '../src/middleware/rateLimiter';
 
 /**
  * G-595, the owner's words: «Sì: il server riceve tutte le voci in una richiesta, applica i limiti della G-576 in
@@ -134,8 +135,8 @@ describe('the entries of a dossier in one request', () => {
     const id = await dossierWith(user, 0);
     const res = await bulk(user, id, Array.from({ length: 120 }, (_, i) => note(i)));
     expect(res.status).toBe(201);
-    // 200 writes a minute: this request costs 1 + 2 (entries 51-100, 101-120).
-    expect(Number(res.headers['ratelimit-remaining'])).toBe(197);
+    // Of the writes a minute (200 online, 1000 in local mode) this request costs 1 + 2 (entries 51-100, 101-120).
+    expect(Number(res.headers['ratelimit-remaining'])).toBe(WRITE_POINTS - 3);
   });
 
   it('refuses a position that is no whole number on its own, and lets the others in', async () => {
@@ -180,11 +181,12 @@ describe('the entries of a dossier in one request', () => {
     const user = await createTestUser('bulk-refused-points');
     const id = await dossierWith(user, 0);
     const batch = (n: number) => bulk(user, id, Array.from({ length: n }, (_, k) => note(k)));
-    // 200 writes a minute: four full batches cost 4 × 40, one of 500 costs 1 + 9: 170 spent.
-    for (let i = 0; i < 4; i += 1) expect((await batch(2000)).status).not.toBe(429);
+    // A full batch costs 40: all but one of those the minute has room for (4 of 200 online, 24 of 1000 in local mode), and
+    // one of 500, which costs 1 + 9, leave 30 points.
+    for (let i = 0; i < WRITE_POINTS / 40 - 1; i += 1) expect((await batch(2000)).status).not.toBe(429);
     expect((await batch(500)).status).not.toBe(429);
-    // A fifth full batch passes the request's own write (171) but not its size (+39): refused, and given back.
+    // One more full batch passes the request's own write but not its size (+39): refused, and given back.
     expect((await batch(2000)).status).toBe(429);
     expect((await request(app).post(`/api/dossiers/${id}/items`).set(authHeader(user)).send(note(9))).status).not.toBe(429);
-  });
+  }, 60_000);
 });
