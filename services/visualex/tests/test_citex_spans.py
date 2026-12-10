@@ -159,9 +159,10 @@ def test_a_bare_article_goes_to_the_act_being_read(note, fragment):
     "AGGIORNAMENTO (1)\n\n La L. 29 maggio 1982, n. 304, art. 99, ha disposto la modifica.",
 ])
 def test_an_article_another_act_may_own_is_left_to_the_reader(note):
-    kept, _ = keep_readable(note, [raw(note, "art. 99", articles=["99"])])
-    [span], _ = contract_spans(Offsets(note), note, 0, kept, CP)
-    assert (span["status"], span["reason"], span["norm"]) == ("unresolved", "act_named_elsewhere", None)
+    for fragment in ("art. 99", "99"):  # citex leaves «art.» outside the span
+        kept, _ = keep_readable(note, [raw(note, fragment, articles=["99"])])
+        [span], _ = contract_spans(Offsets(note), note, 0, kept, CP)
+        assert (span["status"], span["reason"], span["norm"]) == ("unresolved", "act_named_elsewhere", None)
 
 
 def test_a_quotation_left_open_ends_with_its_note():

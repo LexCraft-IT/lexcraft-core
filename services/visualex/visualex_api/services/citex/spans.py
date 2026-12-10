@@ -73,6 +73,9 @@ _ACT_BEFORE = re.compile(r"(?:\bn\.?\s*\d+|/\s*\d{2,4}|\b(?:19|20)\d{2})\s*[,(]?
 _AGENT_BEFORE = re.compile(r"\b(?:modificat|sostituit|introdott|inserit|aggiunt|abrogat|dispost|prorogat|differit|convertit|soppress)[oaie]"
                            r"\s+(?:dall['’]|dagli|dal|dai|con\s+l['’]|con\s+gli)\s*$", re.I)
 
+# citex leaves «art.» outside the span: what comes before the article is read without it.
+_ARTICLE_WORD = re.compile(r"\bart(?:icol[oi]|t?\.?)\s*$", re.I)
+
 
 def _formulas(text: str) -> list[tuple[int, int]]:
     """The spans of «(con l'art. …)». One whose closing bracket cannot be told runs to the end of
@@ -130,7 +133,7 @@ class ReadingAct:
     def _speaks_for_another_act(self, start: int, end: int) -> bool:
         if any(low < end and start < high for low, high in self._taken[:bisect_right(self._starts, end)]):
             return True
-        before = self.region[max(0, start - 60):start]
+        before = _ARTICLE_WORD.sub("", self.region[max(0, start - 80):start])
         return bool(_OTHER_ACT_AFTER.match(self.region[end:end + 160])
                     or _ACT_BEFORE.search(before) or _AGENT_BEFORE.search(before))
 

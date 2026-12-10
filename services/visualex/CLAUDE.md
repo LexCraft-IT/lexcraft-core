@@ -131,7 +131,8 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     bare article goes to it, never the article of «(con l'art. N)», one inside quotation marks, one
     followed by «del/della …», or the agent of a change. Where it cannot tell, it leaves the reference
     to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
-    never runs the model. Nobody has measured citex on Normattiva's notes (say so beside any figure).
+    never runs the model. On Normattiva's notes there is one small
+    comparison with the web's parser (30 notes, one reader's key, #863), not a blind measure: say so beside its figures.
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves
