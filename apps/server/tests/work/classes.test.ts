@@ -23,6 +23,8 @@ describe('the classes of the Work fields (spec §11.1)', () => {
       'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember', 'WorkUpgrade',
       // Time, expenses and fee documents (spec 2026-12-07).
       'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
+      // The practice folder's base (spec §8.4).
+      'WorkFolderFile', 'WorkActivity',
       // A practice's documents (spec 2026-12-07-work-documents-design).
       'WorkDocument', 'WorkDocumentVersion',
     ]));

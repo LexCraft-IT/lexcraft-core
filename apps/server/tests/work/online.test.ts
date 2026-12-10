@@ -17,6 +17,7 @@ describe('where /api/work answers (spec §7.1)', () => {
       '/api/work/fee-documents', '/api/work/collections', '/api/work/practices/P-001/accounts', '/api/work/views/to-bill', '/api/work/views/fees',
       '/api/work/documents',
       '/api/work/subjects', '/api/work/subjects/duplicates', '/api/work/practices/P-001/parties', '/api/work/members', '/api/work/org', '/api/work/groups',
+      '/api/work/excel',
     ];
     for (const route of routes) {
       const res = await request(app).get(route).set(authHeader(user));
@@ -24,6 +25,7 @@ describe('where /api/work answers (spec §7.1)', () => {
     }
     expect((await request(app).post('/api/work/subjects').set(authHeader(user)).send({ kind: 'person', name: 'Mario Rossi' })).status).toBe(404);
     expect((await request(app).post('/api/work/practices').set(authHeader(user)).send({})).status).toBe(404);
+    expect((await request(app).post('/api/work/excel/export').set(authHeader(user)).send({})).status).toBe(404);
   });
 
   // In both jobs: the mount is conditional on the local mode, by a loose require, and the router is never imported online.
