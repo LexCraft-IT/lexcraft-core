@@ -129,7 +129,7 @@ const recordSave = (userId: string, saved: DocumentTemplateDetail, body: Templat
 export async function firmText(tx: WorkTx, id: string) {
   const row = await liveTemplate(tx, id);
   const current = await currentOf(tx, row.id);
-  return { id: row.id, name: row.name, folder: row.folder, letterhead: row.letterhead, number: current.number, body: bodyOf(current) };
+  return { id: row.id, name: row.name, folder: row.folder, letterhead: row.letterhead, copiedFrom: row.copiedFrom, number: current.number, body: bodyOf(current) };
 }
 
 /** `copy`: the template is a copy, of one of the app's (its key) or of one of the firm's. */

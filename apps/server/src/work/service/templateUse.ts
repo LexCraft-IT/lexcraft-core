@@ -4,7 +4,7 @@ import type { DocumentFromTemplate, DocumentTemplate, DocumentTemplateDetail, Te
 import type { ActivityData } from '../activity';
 import { cleanFileName, cleanFolder } from '../documents/files';
 import { resultOf } from '../documents/refusals';
-import { isWordDocument, wordPreview } from '../documents/wordPreview';
+import { isWordDocument, WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { usesOf, type TemplateBody } from '../templates/body';
 import { BUILTIN_KEY, BUILTIN_TEMPLATES, builtinTemplate, NOT_APPROVED, type BuiltinTemplate } from '../templates/builtin';
 import { writeDocx } from '../templates/docx';
@@ -15,7 +15,7 @@ import { recordTemplate } from '../templates/record';
 import { readValues, type ReadValues } from '../templates/values';
 import * as v from '../validation';
 import { inWork, type WorkTx } from './common';
-import { storeMadeDocument } from './documents';
+import { requireWorkStore, storeMadeDocument } from './documents';
 import { createTemplate, firmText, getTemplate } from './documentTemplates';
 import { currentLetterhead } from './letterhead';
 
@@ -86,13 +86,19 @@ interface Text {
   number: number;
   body: TemplateBody;
   builtin: BuiltinTemplate | null;
+  /** The words nobody approved yet (§7.2): one of the app's, or a copy of it whose text was not touched. */
+  unapproved: boolean;
 }
 
 async function textOf(tx: WorkTx, id: string): Promise<Text> {
-  if (!isBuiltin(id)) return { ...(await firmText(tx, id)), builtin: null };
+  if (!isBuiltin(id)) {
+    const { copiedFrom, ...text } = await firmText(tx, id);
+    const original = copiedFrom === null ? null : builtinTemplate(copiedFrom);
+    return { ...text, builtin: null, unapproved: original !== null && original.approvedOn === null && JSON.stringify(original.body) === JSON.stringify(text.body) };
+  }
   const builtin = builtinTemplate(id);
   if (!builtin) throw new AppError(404, NOT_FOUND);
-  return { id, name: builtin.name, folder: builtin.folder, letterhead: builtin.letterhead, number: builtin.number, body: builtin.body, builtin };
+  return { id, name: builtin.name, folder: builtin.folder, letterhead: builtin.letterhead, number: builtin.number, body: builtin.body, builtin, unapproved: builtin.approvedOn === null };
 }
 
 interface Merged {
@@ -103,8 +109,10 @@ interface Merged {
   fields: string[];
 }
 
-async function merge(tx: WorkTx, registerId: string, id: string, use: Use): Promise<Merged> {
+/** `expected`: the version the page previewed, checked before anything else: its answers are to that version's questions. */
+async function merge(tx: WorkTx, registerId: string, id: string, use: Use, expected?: number): Promise<Merged> {
   const text = await textOf(tx, id);
+  if (expected !== undefined && text.number !== expected) throw new AppError(409, "Il modello è cambiato dopo l'anteprima: rivederla prima di creare il documento.", 'template_changed');
   const read = await readValues(tx, registerId, use);
   const { fields, asks } = usesOf(text.body);
   const labels = asks.map((ask) => ask.label);
@@ -120,11 +128,12 @@ async function merge(tx: WorkTx, registerId: string, id: string, use: Use): Prom
 const proposedName = (text: Text, practice: string): string => cleanFileName(`${[...text.name].slice(0, 200).join('')} ${practice}.docx`) ?? 'documento.docx';
 
 /** What both events say of a use (§11): names of our lists, yes or no, counts. */
-function factsOf(merged: Merged | null, use: Use): Omit<ActivityData<'template_previewed'>, 'result' | 'ms'> {
+function factsOf(id: string, merged: Merged | null, use: Use): Omit<ActivityData<'template_previewed'>, 'result' | 'ms'> {
   const missing = new Set(merged?.filled.missing.fields);
   return {
-    template: merged?.text.builtin?.key ?? 'firm',
-    proceeding: Boolean(merged?.read.place.proceeding),
+    // From the request where the merge did not get that far.
+    template: builtinTemplate(id)?.key ?? 'firm',
+    proceeding: merged ? Boolean(merged.read.place.proceeding) : Boolean(use.proceeding ?? use.event),
     eventType: (merged?.read.eventType ?? null) as 'hearing' | 'deadline' | 'check' | null,
     signer: Boolean(use.signer),
     filled: merged?.fields.filter((name) => !missing.has(name)) ?? [],
@@ -140,7 +149,7 @@ function factsOf(merged: Merged | null, use: Use): Omit<ActivityData<'template_p
 export async function previewTemplate(userId: string, id: string, use: Use): Promise<TemplatePreview> {
   const start = performance.now();
   const told = (merged: Merged | null, error?: unknown) =>
-    recordTemplate(userId, 'template_previewed', { ...factsOf(merged, use), result: error === undefined ? 'done' : resultOf(error), ms: Math.round(performance.now() - start) });
+    recordTemplate(userId, 'template_previewed', { ...factsOf(id, merged, use), result: error === undefined ? 'done' : resultOf(error), ms: Math.round(performance.now() - start) });
   let merged: Merged;
   try {
     merged = await inWork(userId, (tx, registerId) => merge(tx, registerId, id, use));
@@ -159,7 +168,7 @@ export async function previewTemplate(userId: string, id: string, use: Use): Pro
     counterparties: read.counterparties,
     proposedName: proposedName(text, read.practice.code),
     folder: text.folder,
-    approved: text.builtin === null || text.builtin.approvedOn !== null,
+    approved: !text.unapproved,
     body: filled.body,
   };
 }
@@ -170,12 +179,12 @@ export async function makeDocument(userId: string, input: z.infer<typeof fromTem
   let merged: Merged | null = null;
   let changed = { name: false, folder: false };
   const told = (result: ActivityData<'document_generated'>['result'], bytes: number) =>
-    recordTemplate(userId, 'document_generated', { ...factsOf(merged, input), result, bytes, nameChanged: changed.name, folderChanged: changed.folder, ms: Math.round(performance.now() - start) });
+    recordTemplate(userId, 'document_generated', { ...factsOf(input.template, merged, input), result, bytes, nameChanged: changed.name, folderChanged: changed.folder, ms: Math.round(performance.now() - start) });
   try {
-    const found = await inWork(userId, async (tx, registerId) => ({ merged: await merge(tx, registerId, input.template, input), look: await currentLetterhead(tx) }));
+    requireWorkStore();
+    const found = await inWork(userId, async (tx, registerId) => ({ merged: await merge(tx, registerId, input.template, input, input.number), look: await currentLetterhead(tx) }));
     merged = found.merged;
     const { text, read, filled } = merged;
-    if (text.number !== input.number) throw new AppError(409, "Il modello è cambiato dopo l'anteprima: rivederla prima di creare il documento.", 'template_changed');
     const proposed = proposedName(text, read.practice.code);
     const asked = input.name === undefined ? proposed : cleanFileName(input.name.replace(/(?:\.docx)?\s*$/i, '.docx'), Infinity);
     if (asked === null || asked === '.docx') throw new AppError(400, 'Il nome del documento è vuoto.');
@@ -183,10 +192,15 @@ export async function makeDocument(userId: string, input: z.infer<typeof fromTem
     const folder = input.folder === undefined ? text.folder : cleanFolder(input.folder);
     if (folder === null) throw new AppError(400, 'Cartella non valida: al più quattro livelli di 1-60 caratteri, 200 in tutto.');
     changed = { name: asked !== proposed, folder: folder !== text.folder };
-    const file = writeDocx({ body: filled.body, look: found.look.look, letterhead: text.letterhead, logo: found.look.logo, warning: text.builtin !== null && text.builtin.approvedOn === null ? NOT_APPROVED : null });
+    const file = writeDocx({ body: filled.body, look: found.look.look, letterhead: text.letterhead, logo: found.look.logo, warning: text.unapproved ? NOT_APPROVED : null });
     // Read back as a file anybody sent: one that the app's own Word reader refuses is not kept.
     if (!isWordDocument(file)) throw new Error('the document made is not a Word file');
-    wordPreview(file);
+    try {
+      wordPreview(file);
+    } catch (error) {
+      if (error instanceof WordPreviewError) throw new AppError(422, 'Il documento è troppo lungo: accorciare le risposte o il modello.', 'template_too_large');
+      throw error;
+    }
     const document = await storeMadeDocument(
       userId,
       { practice: input.practice, folder, name: asked, proceeding: read.place.proceeding, event: read.place.event, ...(input.date ? { date: input.date } : {}) },

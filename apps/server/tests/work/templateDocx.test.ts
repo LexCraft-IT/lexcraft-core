@@ -6,6 +6,7 @@ import { isWordDocument, wordPreview } from '../../src/work/documents/wordPrevie
 import { readBody, usesOf } from '../../src/work/templates/body';
 import { BUILTIN_KEY, BUILTIN_TEMPLATES, NOT_APPROVED } from '../../src/work/templates/builtin';
 import { writeDocx } from '../../src/work/templates/docx';
+import { onLocalFile } from './support';
 import { dayInWords, euroInWords, fill, namesInWords, timeInWords } from '../../src/work/templates/fill';
 
 /** The values in place, the Word file, the app's own templates (spec 2026-12-10 §5.3, §6, §7). Pure, invented words. */
@@ -36,6 +37,16 @@ describe('a value in words', () => {
     expect([timeInWords('09:30'), timeInWords('11:05')]).toEqual(['9:30', '11:05']);
     expect([euroInWords(123456), euroInWords(5), euroInWords(100000000)]).toEqual(['€ 1.234,56', '€ 0,05', '€ 1.000.000,00']);
     expect([namesInWords([]), namesInWords(['A']), namesInWords(['A', 'B']), namesInWords(['A', 'B', 'C'])]).toEqual([null, 'A', 'A e B', 'A, B e C']);
+  });
+});
+
+// `values.ts` reads the local database's client, which the server job must not load.
+describe.skipIf(!onLocalFile)('a lawyer’s name', () => {
+  it('has the card’s title before it, once, and is as written with none', async () => {
+    const { signingName } = await import('../../src/work/templates/values');
+    for (const name of ['Giulia Sala', 'Avv. Giulia Sala', 'Avv.Giulia Sala', 'Avvocato Giulia Sala', 'Avv.to Giulia Sala', 'Prof. Avv. Giulia Sala', 'Dott.ssa Giulia Sala', 'Dott. Avv. Giulia Sala']) expect(signingName(name, 'Prof. Avv.'), name).toBe('Prof. Avv. Giulia Sala');
+    for (const name of ['Drago Neri', 'Avvenire Bruno', 'Profeta Ugo', 'Dottori Ada']) expect(signingName(name, 'Avv.')).toBe(`Avv. ${name}`);
+    expect(signingName('Avv. Giulia Sala', null)).toBe('Avv. Giulia Sala');
   });
 });
 

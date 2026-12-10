@@ -15,6 +15,7 @@ export const MAX_BLOCKS = 3_000;
 export const MAX_FIELDS = 500;
 export const MAX_ASKS = 50;
 export const MAX_COLUMNS = 20;
+export const MAX_ROWS = 500;
 
 const UNKNOWN = 'Il testo del modello contiene qualcosa che non si può salvare.';
 /** Characters no document carries: the controls (a line break is its own node) and the ones that turn a text around. */
@@ -62,7 +63,7 @@ const listOf = <T extends z.ZodType>(inside: T) => z.object({ type: z.literal('l
 const list = listOf(z.union([paragraph, listOf(z.union([paragraph, listOf(paragraph)], { error: UNKNOWN }))], { error: UNKNOWN }));
 
 const table = z
-  .object({ type: z.literal('table'), headerRow: z.boolean(), rows: z.array(z.array(z.array(paragraph).min(1).max(50)).min(1).max(MAX_COLUMNS, { message: 'Una tabella ha al massimo 20 colonne.' })).min(1).max(500) })
+  .object({ type: z.literal('table'), headerRow: z.boolean(), rows: z.array(z.array(z.array(paragraph).min(1).max(50)).min(1).max(MAX_COLUMNS)).min(1).max(MAX_ROWS) })
   .strict()
   .refine((value) => value.rows.every((row) => row.length === value.rows[0].length), { message: 'Le righe di una tabella hanno lo stesso numero di colonne.' });
 
@@ -101,12 +102,21 @@ export function sizeOf(text: TemplateBody): { blocks: number; tables: number; li
   return { blocks: text.content.length, tables: text.content.filter((block) => block.type === 'table').length, lists: text.content.filter((block) => block.type === 'list').length };
 }
 
+/** The bounds a schema would answer as a malformed text: measured first, so that what is too long is told as too long. */
+function pastBounds(sent: unknown): boolean {
+  const content = (sent as { content?: unknown } | null)?.content;
+  if (!Array.isArray(content)) return false;
+  if (content.length > MAX_BLOCKS) return true;
+  return content.some((block: { type?: unknown; rows?: unknown } | null) => block?.type === 'table' && Array.isArray(block.rows) && (block.rows.length > MAX_ROWS || block.rows.some((row) => Array.isArray(row) && row.length > MAX_COLUMNS)));
+}
+
 const tooLarge = () => new AppError(422, 'Il modello è troppo lungo o troppo complesso.', 'template_too_large');
 
 /** A text as a request sends it: checked, cleaned, within the bounds (422 past one, 400 outside the schema). */
 export function readBody(sent: unknown): TemplateBody {
   // Measured before it is walked: the request's own limit is larger.
   if (Buffer.byteLength(JSON.stringify(sent) ?? '', 'utf8') > MAX_BODY_BYTES) throw tooLarge();
+  if (pastBounds(sent)) throw tooLarge();
   const text = body.parse(sent);
   let paragraphs = 0;
   let fields = 0;

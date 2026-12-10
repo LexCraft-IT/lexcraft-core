@@ -6,7 +6,7 @@ import type { TemplateBody, TemplateInline, TemplateParagraph } from '../body';
  *
  * **Where the words come from.** The powers of attorney and the formal notices are the texts composed by mcp-legal-it 2.17.1
  * (commit 889fdc09, Copyright 2025-2026 capazme, Apache License 2.0: `LICENSE-mcp-legal-it`, beside this file). Changed
- * here: the tools' variables and blanks are fields and questions; what each template changes besides is in its `source`.
+ * here: the tools' variables and blanks are fields and questions, and «Avv.» comes from the lawyer's card; what each template changes besides is in its `source`.
  * The engagement letter and the statement of defence have no text there: they are built on what the cited norms ask, and
  * every choice of merit is a question to the lawyer.
  *
@@ -48,7 +48,7 @@ const body = (...content: TemplateBody['content']): TemplateBody => ({ schemaVer
 
 const APACHE = 'Apache-2.0';
 const FROM = 'mcp-legal-it 2.17.1 (commit 889fdc09)';
-const LAWYER = "l'Avv. {{avvocato.nome}}, C.F. {{avvocato.codice_fiscale}}, del Foro di {{avvocato.foro}}, con studio in {{avvocato.indirizzo}}, PEC: {{avvocato.pec}}";
+const LAWYER = "{{avvocato.nome}}, C.F. {{avvocato.codice_fiscale}}, del Foro di {{avvocato.foro}}, con studio in {{avvocato.indirizzo}}, PEC: {{avvocato.pec}}";
 
 // --- Procura alle liti ---------------------------------------------------------------------------------------------
 
@@ -65,7 +65,7 @@ const procura = (heading: string, powers: string): TemplateBody =>
     p("Dichiara di aver ricevuto l'informativa ai sensi dell'art. 13 del Reg. UE 2016/679."),
     p('Luogo e data _______________', 'text', 'left'),
     p('Firma _______________\n({{cliente.nome}})', 'signature'),
-    p('È vera la firma apposta in mia presenza.\nAvv. {{avvocato.nome}} _______________', 'text', 'left'),
+    p('È vera la firma apposta in mia presenza.\n{{avvocato.nome}} _______________', 'text', 'left'),
   );
 const PROCURA_NORMS = ['artt. 83 e 84 c.p.c.', 'art. 3, comma 4, lett. c), e art. 17 D.Lgs. 231/2007', 'art. 6, par. 1, lett. b), art. 9, par. 2, lett. f), e art. 13 Reg. UE 2016/679'];
 
@@ -148,7 +148,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
       p("L'Avvocato ha informato il Cliente della possibilità di ricorrere alla convenzione di negoziazione assistita (art. 2, comma 7, D.L. 132/2014, convertito dalla L. 162/2014)."),
       p('{{?Luogo della firma}}, {{oggi}}', 'text', 'left'),
       p('Il Cliente _______________\n{{cliente.nome}}', 'signature'),
-      p("L'Avvocato _______________\nAvv. {{avvocato.nome}}", 'signature'),
+      p("L'Avvocato _______________\n{{avvocato.nome}}", 'signature'),
     ),
   },
   {
@@ -192,9 +192,9 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
       head('{{procedimento.ufficio}}'),
       p('Sezione {{procedimento.sezione}} – R.G. {{procedimento.ruolo_generale}} – Giudice {{giudice.nome}}', 'text', 'center'),
       title('Comparsa di costituzione e risposta'),
-      p('Per {{cliente.nome}}, C.F. {{cliente.codice_fiscale}}, con residenza o sede in {{cliente.indirizzo}}, rappresentato/a e difeso/a, in forza di procura {{?Dove si trova la procura}}, dall’Avv. {{avvocato.nome}}, C.F. {{avvocato.codice_fiscale}}, PEC: {{avvocato.pec}},'),
+      p('Per {{cliente.nome}}, C.F. {{cliente.codice_fiscale}}, con residenza o sede in {{cliente.indirizzo}}, rappresentato/a e difeso/a, in forza di procura {{?Dove si trova la procura}}, da {{avvocato.nome}}, C.F. {{avvocato.codice_fiscale}}, PEC: {{avvocato.pec}},'),
       p('convenuto/a', 'signature'),
-      p('contro {{controparte.nome}}, C.F. {{controparte.codice_fiscale}}, rappresentato/a e difeso/a dall’Avv. {{avvocato_controparte.nome}},'),
+      p('contro {{controparte.nome}}, C.F. {{controparte.codice_fiscale}}, rappresentato/a e difeso/a da {{avvocato_controparte.nome}},'),
       p('attore/attrice', 'signature'),
       p('Oggetto: {{procedimento.oggetto}}'),
       ...section('Sui fatti posti a fondamento della domanda', "Posizione su ciascun fatto affermato dall'attore"),
@@ -207,7 +207,7 @@ export const BUILTIN_TEMPLATES: readonly BuiltinTemplate[] = [
       ...section('Documenti offerti in comunicazione', 'Documenti, numerati'),
       ...section('Conclusioni', 'Conclusioni'),
       p('{{?Luogo della firma}}, {{oggi}}', 'text', 'left'),
-      p('Avv. {{avvocato.nome}}', 'signature'),
+      p('{{avvocato.nome}}', 'signature'),
     ),
   },
 ];

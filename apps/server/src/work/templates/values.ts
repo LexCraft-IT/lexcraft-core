@@ -1,4 +1,5 @@
 import { AppError } from '../../middleware/errorHandler';
+import { nameKey, UNNAMED_ORGANISATION, UNNAMED_SELF } from '../names';
 import { placeOf } from '../service/entries';
 import { todayRome, type WorkTx } from '../service/common';
 import { livePractice } from '../service/read';
@@ -26,8 +27,15 @@ export interface ReadValues {
   counterparties: number;
 }
 
-/** A name without the title written in it, which the templates write themselves: «l'Avv. Giulia Sala». */
-const bareName = (name: string): string => name.replace(/^(?:prof\.?(?:ssa)?\s+)?avv\.?(?:to|ssa)?\.?\s+(?=\S)/i, '');
+const TITLES = /^(?:(?:(?:prof|dott|dr)(?:\.?\s?ssa)?|avv(?:ocat[oa]|\.?\s?t[oa]|\.?\s?ssa)?)(?:\.\s*|\s+))+(?=\p{L})/iu;
+/**
+ * How a lawyer is written in a document (§8): the title of the card before the name. A name that has a title written in it
+ * gives way to the card's; with no title on the card it stays as it is written. The templates never write «Avv.» themselves.
+ */
+export const signingName = (name: string, title: string | null): string => (title === null ? name : `${title} ${name.replace(TITLES, '')}`);
+
+/** The names the app gives a firm and a member until the lawyer writes theirs: they name nobody, and are a gap. */
+const named = (name: string | null | undefined, unnamed: string): string | null => (name && nameKey(name) !== nameKey(unnamed) ? name : null);
 
 const SUBJECT = { name: true, taxCode: true, vatNumber: true, address: true, phone: true, email: true, pec: true } as const;
 
@@ -40,7 +48,8 @@ export async function readValues(tx: WorkTx, registerId: string, asked: Template
   const event = place.eventId ? await tx.workEvent.findUnique({ where: { id: place.eventId }, select: { title: true, date: true, time: true, type: true } }) : null;
 
   const signerId = asked.signer ?? practice.responsibleMemberId;
-  const signer = signerId === null ? null : await tx.workMember.findFirst({ where: { id: signerId, deletedAt: null }, include: { organisation: { select: { name: true } } } });
+  // One who left the firm signs nothing: the old practice that still names them shows its gaps.
+  const signer = signerId === null ? null : await tx.workMember.findFirst({ where: { id: signerId, deletedAt: null, state: { not: 'left' } }, include: { organisation: { select: { name: true } } } });
   if (asked.signer && !signer) throw new AppError(400, 'Chi firma non è un membro dello studio.');
   const organisation = signer?.organisation ?? (await tx.workOrganisation.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { name: true } }));
 
@@ -67,10 +76,11 @@ export async function readValues(tx: WorkTx, registerId: string, asked: Template
     for (const [key, value] of Object.entries(all)) if (!only || only.includes(key)) set(`${prefix}.${key}`, value);
   };
 
-  set('studio.nome', organisation?.name);
+  set('studio.nome', named(organisation?.name, UNNAMED_ORGANISATION));
   if (signer) {
-    card('avvocato', { ...signer, name: bareName(signer.name) });
-    set('avvocato.titolo', signer.title);
+    card('avvocato', signer);
+    const name = named(signer.name, UNNAMED_SELF);
+    set('avvocato.nome', name === null ? null : signingName(name, signer.title));
     set('avvocato.foro', signer.bar);
   }
   card('cliente', clients[0]);
@@ -78,10 +88,10 @@ export async function readValues(tx: WorkTx, registerId: string, asked: Template
   card('controparte', others[0]);
   set('controparti.nomi', namesInWords(others.map((other) => other.name)));
   const theirs = of('counterparty_lawyer')[0];
-  card('avvocato_controparte', theirs && { ...theirs, name: bareName(theirs.name) }, ['nome', 'indirizzo', 'email', 'pec']);
+  card('avvocato_controparte', theirs, ['nome', 'indirizzo', 'email', 'pec']);
   set('pratica.codice', practice.code);
   set('pratica.titolo', dossier?.name);
-  set('giudice.nome', of('judge')[0]?.name ?? proceeding?.judge);
+  set('giudice.nome', of('judge')[0]?.name);
   set('ctu.nome', of('expert')[0]?.name);
   if (proceeding) {
     set('procedimento.tipo', proceeding.type);

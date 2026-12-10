@@ -64,6 +64,8 @@ describe('a template’s text', () => {
 
   it('refuses what is past a bound, and does not walk what is too long', () => {
     expect(outcome(doc(...Array.from({ length: 20 }, () => p(text('x'.repeat(19_000))))))).toBe(422);
+    expect(outcome(doc(...Array.from({ length: MAX_BLOCKS + 1 }, () => ({ type: 'pageBreak' }))))).toBe(422);
+    expect(outcome(doc({ type: 'table', headerRow: false, rows: [Array.from({ length: 21 }, () => [p()])] }))).toBe(422);
     const cells = (count: number) => Array.from({ length: count }, () => [p()]);
     expect(outcome(doc(...Array.from({ length: 10 }, () => ({ type: 'table', headerRow: false, rows: Array.from({ length: Math.ceil(MAX_BLOCKS / 190) }, () => cells(20)) }))))).toBe(422);
     expect(outcome(doc(...Array.from({ length: MAX_ASKS + 1 }, (_, i) => p({ type: 'ask', label: `Domanda ${i}` }))))).toBe(422);

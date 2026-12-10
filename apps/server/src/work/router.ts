@@ -629,7 +629,6 @@ router.get('/document-templates/:templateId/export', async (req, res) => {
   res.json(answer.file);
 });
 router.post('/documents/from-template', async (req, res) => {
-  requireWorkStore();
   created(res, await makeDocument(who(req), fromTemplateSchema.parse(req.body)));
 });
 

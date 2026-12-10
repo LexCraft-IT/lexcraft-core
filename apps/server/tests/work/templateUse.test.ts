@@ -72,16 +72,35 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     const { id } = await template(api, body(...names.map(field)));
     const whole = (await preview(api, id, { practice: practice.code })).body;
     expect(valuesOf(whole)).toMatchObject({
-      'avvocato.nome': 'avvocato', 'cliente.nome': 'Anna Bianchi', 'cliente.indirizzo': 'via Roma 1\n20100 Milano', 'cliente.pec': null, 'clienti.nomi': 'Anna Bianchi e Bruno Bianchi', 'controparte.nome': 'Dario Verdi',
-      'avvocato_controparte.nome': 'Elena Neri', 'avvocato_controparte.pec': 'neri@pec.example.invalid', 'pratica.codice': practice.code, 'pratica.titolo': 'Bianchi contro Verdi', 'procedimento.ufficio': null, 'evento.data': null, oggi: '10 dicembre 2026',
+      'studio.nome': 'avvocato', 'avvocato.nome': 'avvocato', 'cliente.nome': 'Anna Bianchi', 'cliente.indirizzo': 'via Roma 1\n20100 Milano', 'cliente.pec': null, 'clienti.nomi': 'Anna Bianchi e Bruno Bianchi', 'controparte.nome': 'Dario Verdi',
+      'avvocato_controparte.nome': 'Avv. Elena Neri', 'avvocato_controparte.pec': 'neri@pec.example.invalid', 'pratica.codice': practice.code, 'pratica.titolo': 'Bianchi contro Verdi', 'procedimento.ufficio': null, 'evento.data': null, oggi: '10 dicembre 2026',
     });
     expect(whole).toMatchObject({ clients: 2, counterparties: 1, number: 1, approved: true, proposedName: `Diffida ${practice.code}.docx` });
     // An event brings its proceeding, whose own parties come first; another member signs.
     const chosen = (await preview(api, id, { practice: practice.code, event: event.code, signer: giulia })).body;
     expect(valuesOf(chosen)).toMatchObject({
-      'avvocato.nome': 'Giulia Sala', 'avvocato.foro': 'Milano', 'controparte.nome': 'Verdi S.r.l.', 'controparti.nomi': 'Verdi S.r.l. e Dario Verdi', 'procedimento.ufficio': 'Tribunale di Roma',
+      'avvocato.nome': 'Avv. Giulia Sala', 'avvocato.foro': 'Milano', 'controparte.nome': 'Verdi S.r.l.', 'controparti.nomi': 'Verdi S.r.l. e Dario Verdi', 'procedimento.ufficio': 'Tribunale di Roma',
       'procedimento.ruolo_generale': '123/2026', 'procedimento.valore': '€ 12.345,67', 'evento.titolo': 'Prima udienza', 'evento.data': '1° marzo 2027', 'evento.ora': '9:30',
     });
+  });
+
+  it('never signs with a lawyer who left, with the name the app gave, or with a judge nobody sees any more', async () => {
+    const api = await lawyer('profilo-locale');
+    const { practice, proceeding } = await made(api);
+    const { id } = await template(api, body(field('avvocato.nome'), field('avvocato.foro'), field('studio.nome'), field('giudice.nome')));
+    const row = await prisma.workPractice.findFirstOrThrow({ where: { code: practice.code, register: { userId: api.user.id } } });
+    const responsible = (memberId: string) => prisma.workPractice.update({ where: { id: row.id }, data: { responsibleMemberId: memberId } });
+    const read = async (use: Record<string, unknown> = {}) => valuesOf((await preview(api, id, { practice: practice.code, proceeding: proceeding.code, ...use })).body);
+    // A file made by the release before may still hold the judge's written name, which no page shows.
+    await prisma.workProceeding.updateMany({ where: { code: proceeding.code, practiceId: row.id }, data: { judge: 'Dott. Vecchio' } });
+    await responsible(await selfMember(api));
+    expect(await read()).toEqual({ 'avvocato.nome': null, 'avvocato.foro': null, 'studio.nome': null, 'giudice.nome': null });
+    const giulia = await addMember(api, 'Giulia Sala', { bar: 'Milano', title: 'Avv.' });
+    await responsible(giulia);
+    expect(await read()).toMatchObject({ 'avvocato.nome': 'Avv. Giulia Sala', 'avvocato.foro': 'Milano' });
+    expect((await api.patch(`/members/${giulia}`, { state: 'left', version: 1 })).status).toBe(200);
+    expect(await read()).toMatchObject({ 'avvocato.nome': null, 'avvocato.foro': null });
+    expect((await preview(api, id, { practice: practice.code, signer: giulia })).status).toBe(400);
   });
 
   it('makes a document with its gaps in yellow, the template named on its version, and an event without a word of it', async () => {
@@ -120,7 +139,8 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     await api.patch(`/document-templates/${id}`, { body: body(ask('Altro')), version: 1 });
     const files = readdirSync(dir).length;
     const send = (extra: Record<string, unknown>) => api.post('/documents/from-template', { practice: practice.code, template: id, number: 2, ...extra });
-    expect((await send({ number: 1 })).body.error).toBe('template_changed');
+    // The answer is to the question the first version asked.
+    expect((await send({ number: 1, answers: [{ ask: 'Somma', value: '10' }] })).body.error).toBe('template_changed');
     const foreign = await send({ answers: [{ ask: CANARY, value: CANARY }] });
     expect([foreign.status, foreign.text.includes(CANARY)]).toEqual([400, false]);
     expect((await send({ proceeding: other.proceeding.code })).status).toBe(400);
@@ -156,11 +176,17 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     const copy = (await api.post(`/document-templates/${key}/copy`, { name: 'La mia diffida' })).body;
     expect(copy).toMatchObject({ origin: 'firm', name: 'La mia diffida', copiedFrom: key, body: own.body, source: null });
     expect(await eventsOf(api, 'template_saved')).toContainEqual(expect.objectContaining({ how: 'copy', copiedFrom: key }));
-    const mine = (await api.post('/documents/from-template', { practice: practice.code, template: copy.id, number: 1 })).body.document;
+    // A copy nobody touched has the same words nobody approved; once changed, they are the firm's.
+    const untouched = (await api.post('/documents/from-template', { practice: practice.code, template: copy.id, number: 1 })).body.document;
+    expect(await words(api, untouched.id)).toContain('da approvare');
+    const changed = (await api.patch(`/document-templates/${copy.id}`, { body: body(ask('Somma')), version: 1 })).body;
+    const mine = (await api.post('/documents/from-template', { practice: practice.code, template: copy.id, number: changed.currentVersion })).body.document;
     expect(await words(api, mine.id)).not.toContain('da approvare');
+    expect((await api.post('/documents/from-template', { practice: 'P-999', template: key, number: 1, proceeding: 'P-999-A' })).status).toBe(404);
+    expect((await eventsOf(api, 'document_generated')).at(-1)).toMatchObject({ result: 'not_found', template: key, proceeding: true });
     // Gone for good, its documents no longer name it.
-    await api.del(`/document-templates/${copy.id}?version=1`);
-    await api.del(`/document-templates/${copy.id}/permanent?version=2`);
+    await api.del(`/document-templates/${copy.id}?version=2`);
+    await api.del(`/document-templates/${copy.id}/permanent?version=3`);
     expect((await api.get(`/documents/${mine.id}`)).body.versions[0].template).toBeNull();
   });
 
@@ -168,6 +194,11 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     const api = await lawyer();
     await addSubject(api, 'Mario Rossi', { taxCode: 'RSSMRA80A01F205X', address: 'via Garibaldi 12, Torino', phone: '011 5550100' });
     await addMember(api, 'Avv. Giulia Sala', { pec: 'sala@pec.example.invalid' });
+    await addSubject(api, 'Mario De Luca');
+    await addSubject(api, 'Maria Grazia Neri');
+    await addSubject(api, 'Alfa S.r.l.', { phone: '+39 02 1234567' });
+    const { hasLogo: _hasLogo, ...look } = (await api.get('/letterhead')).body;
+    await api.put('/letterhead', { ...look, above: [{ text: 'Corso Venezia 9 - tel. 02 7654321', align: 'left', bold: false }] });
     const clean = await template(api, body({ type: 'text', text: 'Gentile ' }, field('cliente.nome'), ask('Somma')), { description: 'Primo sollecito', folder: 'Corrispondenza' });
     const file = await api.get(`/document-templates/${clean.id}/export`);
     expect([file.status, file.body]).toEqual([200, { format: 'lexcraft-template', formatVersion: 1, name: 'Diffida', description: 'Primo sollecito', body: body({ type: 'text', text: 'Gentile ' }, field('cliente.nome'), ask('Somma')) }]);
@@ -179,11 +210,18 @@ describe.skipIf(!onLocalFile)('using a template', () => {
     };
     const one = await found(t('Egr. Sig. ROSSI,  '), t('Mario', ['bold']));
     expect(one).toEqual({ detail: expect.any(String), error: 'template_names_people', places: [{ where: 'text', block: 0, kind: 'name' }] });
-    for (const [text, kind] of [['rssmra80a01f205x', 'code'], ['VRDLGU75C15H501Z', 'code'], ['P.IVA 12345678901', 'code'], ['IT60 X054 2811 1010 0000 0123 456', 'code'], ['in Via Garibaldi 12 Torino', 'address'], ['tel. 011-5550100', 'contact'], ['altri@example.invalid', 'contact'], ["l'Avv. Giulia Sala", 'name']] as const) {
+    for (const [text, kind] of [['rssmra80a01f205x', 'code'], ['VRDLGU75C15H501Z', 'code'], ['P.IVA 12345678901', 'code'], ['IT60 X054 2811 1010 0000 0123 456', 'code'], ['in Via Garibaldi 12 Torino', 'address'], ['tel. 011-5550100', 'contact'], ['altri@example.invalid', 'contact'], ["l'Avv. Giulia Sala", 'name'],
+      ['De Luca Mario', 'name'], ['NERI Maria Grazia', 'name'], ['la Alfa Srl', 'name'], ['RSS MRA 80A01 F205X', 'code'], ['02 1234567', 'contact'], ['021234567', 'contact'], ['DE89 3704 0044 0532 0130 00 presso la banca', 'code'],
+      ['via Garibaldi 12, Roma', 'address'], ['Corso Venezia 9', 'address'], ['0039 02 7654321', 'contact']] as const) {
       expect((await found(t(text)))?.places, text).toEqual([{ where: 'text', block: 0, kind }]);
     }
     expect(await found(ask('Indirizzo di Mario Rossi'))).not.toBeNull();
-    expect(await found(t('La somma di Euro 1.000,00 è dovuta ai sensi dell’art. 1219 c.c.'))).toBeNull();
+    await addMember(api, 'Luca Porta', { shortName: 'Porta' });
+    for (const plain of ['La somma di Euro 1.000,00 è dovuta ai sensi dell’art. 1219 c.c.', 'si apre la porta della sala riunioni', 'D.Lgs. 231/2002 e D.M. 55/2014, R.G. 1234/2026, GU 12 del 2024', "l'Avvocato e il titolare effettivo dello Studio"]) expect(await found(t(plain)), plain).toBeNull();
+    // No spaces for 300 thousand characters: answered at once.
+    const start = performance.now();
+    await found(...Array.from({ length: 14 }, () => t('a.b-c'.repeat(3_900))));
+    expect(performance.now() - start).toBeLessThan(5_000);
     for (const key of ['procura-giudizio', 'comparsa', 'incarico', 'diffida-imprese']) expect((await api.get(`/document-templates/lexcraft.${key}/export`)).status, key).toBe(200);
     expect((await eventsOf(api, 'template_exported'))[0]).toEqual({ result: 'done', template: 'firm', name: 0, code: 0, contact: 0, address: 0 });
     expect(JSON.stringify(await eventsOf(api, 'template_exported'))).not.toMatch(/Rossi|Sala/i);
