@@ -157,12 +157,20 @@ def test_a_bare_article_goes_to_the_act_being_read(note, fragment):
     FORMULA + "che si applica l'art. 99 dell'ordinamento penitenziario.",
     FORMULA + "che il testo modificato dall'art. 99 resta fermo.",
     "AGGIORNAMENTO (1)\n\n La L. 29 maggio 1982, n. 304, art. 99, ha disposto la modifica.",
+    FORMULA + "8con l'art. 99 comma 1) che le pene sono aumentate.",         # the source's own misprint
+    FORMULA + "con l'art. 99, che le pene sono aumentate.",
 ])
 def test_an_article_another_act_may_own_is_left_to_the_reader(note):
     for fragment in ("art. 99", "99"):  # citex leaves «art.» outside the span
         kept, _ = keep_readable(note, [raw(note, fragment, articles=["99"])])
         [span], _ = contract_spans(Offsets(note), note, 0, kept, CP)
         assert (span["status"], span["reason"], span["norm"]) == ("unresolved", "act_named_elsewhere", None)
+
+
+def test_an_act_named_inside_the_span_is_not_the_one_being_read():
+    note = FORMULA + "che si applica l'articolo 33 del suddetto D.Lgs. da oggi."
+    kept, _ = keep_readable(note, [raw(note, "33 del suddetto D.Lgs.", articles=["33"])])
+    assert contract_spans(Offsets(note), note, 0, kept, CP)[0][0]["status"] == "unresolved"
 
 
 def test_a_quotation_left_open_ends_with_its_note():
@@ -363,3 +371,70 @@ async def test_the_route(on):
                   {"contract": "citations/1", "items": [{"sha256": "a" * 64, "context": {"surface": ["segreto"]}}]}):
         refused = await post(wrong)
         assert refused.status_code == 400 and "segreto" not in json.dumps(await refused.get_json())
+
+
+# ── the amending act ────────────────────────────────────────────
+
+ACT = "L. 29 maggio 1982, n. 304"
+ACT_NORM = {"tipo_atto": "legge", "data": "1982-05-29", "numero_atto": "304", "numero_articolo": None, "allegato": None}
+OTHER = "D.L. 1 ottobre 1982, n. 695"
+OTHER_NORM = {**ACT_NORM, "tipo_atto": "decreto legge", "data": "1982-10-01", "numero_atto": "695"}
+
+
+def formula_article(note, article="5"):
+    """What becomes of the article of a note's last formula: `(status, act number, article, source)`."""
+    spans = []
+    for name, norm in ((ACT, ACT_NORM), (OTHER, OTHER_NORM)):
+        at = note.find(name)
+        while at >= 0:
+            spans.append(dict(raw(note, name, "norma", "resolved", None, norm), start=at, end=at + len(name)))
+            at = note.find(name, at + 1)
+    at = note.rindex(f"art. {article}") + 5
+    spans.append(dict(raw(note, article, articles=[article]), start=at, end=at + len(article)))
+    kept, dropped = keep_readable(note, spans)
+    assert dropped == 0
+    answer, _ = contract_spans(Offsets(note), note, 0, kept, CP)
+    span = next(s for s in answer if s["start"] == at)
+    norm = span["norm"] or {}
+    return span["status"], norm.get("numero_atto"), norm.get("numero_articolo"), span["source"]
+
+
+@pytest.mark.parametrize("note, act", [
+    (f"AGGIORNAMENTO (1)\n\n La {ACT}, ha disposto (con l'art. 5, comma 2) che la pena è aumentata.", "304"),
+    (f"La {ACT} ha disposto (con l'art. 5) la modifica.", "304"),
+    (f"Successivamente la {ACT}, ha disposto (con l'art. 5) la modifica.", "304"),
+    (f"Il {OTHER} convertito dalla {ACT}, ha disposto (con l'art. 5) la modifica.", "695"),
+    (f"La {ACT}, come modificata dal {OTHER}, ha disposto (con l'art. 5) la modifica.", "304"),
+    (f"Il {OTHER}, nel modificare l'art. 12 della {ACT}, ha conseguentemente disposto (con l'art. 5) la modifica.", "695"),
+    (f"La {ACT} ha disposto (con l'art. 1) \"una frase. Altra frase\". \n\n Ha inoltre disposto (con l'art. 5) la modifica.", "304"),
+    (f"La {ACT} ha disposto: \n\n - (con l'art. 1) la modifica; \n\n - (con l'art. 5) la pena.", "304"),
+    (f"La {ACT} ha disposto (con l'art. 1) la modifica.\n\n-----\nAGGIORNAMENTO (2)\n\n Il {OTHER} ha disposto (con l'art. 5) altro.", "695"),
+    # A `testo`: its line breaks are collapsed, its notes are not apart.
+    (f"La {ACT} ha disposto (con l'art. 1) \"altro\". ---------- AGGIORNAMENTO (2) Il {OTHER} ha disposto (con l'art. 5) altro.", "695"),
+])
+def test_the_article_of_the_formula_goes_to_the_act_that_amends(note, act):
+    assert formula_article(note) == ("resolved", act, "5", "context")
+
+
+@pytest.mark.parametrize("note", [
+    f"La {ACT} e il {OTHER} hanno disposto (con l'art. 5) la modifica.",
+    f"La Corte costituzionale, vista la {ACT}, ha disposto (con l'art. 5) altro.",
+    f"La {ACT} è abrogata. Il decreto 3 marzo 1990 ha disposto (con l'art. 5) la modifica.",
+    f"La {ACT} ha disposto la modifica. La Corte costituzionale ha dichiarato altro (con l'art. 5).",
+    f"La {ACT} è richiamata (con l'art. 5) qui.",
+    f"Ha inoltre disposto (con l'art. 5) la modifica della {ACT}.",
+    f"La {ACT} ha disposto (con l'art. 1) che \"resta (con l'art. 5) fermo\".",
+    f"La {ACT} ha disposto (con l'art. 5 della stessa legge) la modifica.",
+    f"La {ACT} ha disposto (con l'art. 1) altro.\n\n-----\nAGGIORNAMENTO (2)\n\n Ha disposto (con l'art. 5) la modifica.",
+])
+def test_with_no_certain_act_the_formula_stays_with_the_reader(note):
+    assert formula_article(note)[0] == "unresolved"
+
+
+def test_a_lieutenancy_decree_keeps_its_own_type():
+    name = "D.Lgs. Luogotenenziale 10 maggio 1945, n. 234"
+    note = f"Il {name} ha disposto (con l'art. 4) l'aumento."
+    norm = {**ACT_NORM, "tipo_atto": "decreto legislativo", "data": "1945-05-10", "numero_atto": "234"}
+    kept, _ = keep_readable(note, [raw(note, name, "norma", "resolved", None, norm), raw(note, "4) l", articles=["4"], text="4", end=note.index("4) l") + 1)])
+    spans, _ = contract_spans(Offsets(note), note, 0, kept, CP)
+    assert [s["norm"]["tipo_atto"] for s in spans] == ["decreto legislativo luogotenenziale"] * 2

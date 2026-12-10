@@ -66,6 +66,8 @@ CITEX_SURFACES = frozenset(s.strip() for s in (os.getenv("CITEX_SURFACES") or "n
 CITEX_URL = (os.getenv("CITEX_URL") or "").strip()
 CITEX_TOKEN = os.getenv("CITEX_TOKEN") or ""
 # Over the longest reading: citex does not stop one when its caller goes away.
-CITEX_TIMEOUT = float(os.getenv("CITEX_TIMEOUT") or 90)
-# Code points of one reading; citex has the same ceiling of its own.
-CITEX_MAX_CHARS = int(os.getenv("CITEX_MAX_CHARS") or 30000)
+CITEX_TIMEOUT = float(os.getenv("CITEX_TIMEOUT") or 120)
+# Code points of one reading; past it the web keeps its own links. citex takes 30000, but one
+# reading at a time: that many took 135 s in the container, with 2 processors of a busy machine,
+# and everyone else waited. An article's notes are far shorter.
+CITEX_MAX_CHARS = int(os.getenv("CITEX_MAX_CHARS") or 12000)
