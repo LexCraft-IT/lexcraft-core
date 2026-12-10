@@ -1,83 +1,151 @@
 # Work: document templates (B4), in the desktop app only
 
-Status: contract, 10 December 2026, with five questions still open for the owner (§13), each with a proposal. The text
-below is written on the proposals. Docs only: no code before the answers. Tables, routes and answers come first, so that
-the web can build its screens on fake data with the same shapes (`fakeWorkApi`). Local mode only; nothing changes online.
-It extends `2026-12-07-work-documents-design.md` (the «documents spec»), `2026-12-03-work-soggetti-members-design.md`
-(the «members spec») and `2026-11-28-work-three-levels-design.md` (the «Work spec»).
+Status: contract, 10 December 2026, rewritten the same day on the owner's answers (G-722…G-725; §13). Docs only: the code
+follows in small pull requests (§12). Tables, routes and answers come first, so that the web can build its screens on fake
+data with the same shapes (`fakeWorkApi`). Local mode only; nothing changes online. It extends
+`2026-12-07-work-documents-design.md` (the «documents spec»), `2026-12-03-work-soggetti-members-design.md` (the «members
+spec») and `2026-11-28-work-three-levels-design.md` (the «Work spec»).
 
-**In one sentence:** the lawyer writes a letter or an act once, in Word, with fields such as `{{cliente.nome}}`; from a
-practice he picks it, and the app makes a Word document with the practice's data in place, kept among the practice's
-documents.
+**In one sentence:** the lawyer writes a letter or an act once, in an editor inside the app, with fields such as «Nome del
+cliente»; from a practice he picks it, and the app makes a Word document with the practice's data in place, kept among the
+practice's documents.
 
 The decisions it rests on:
 
-- **G-663**: B4 is the last of the gestionale's backend blocks, after the documents (B2, merged).
+- **G-722**: a template is written in an editor inside the app. LexCraft supplies some, and later the community improves them.
+- **G-723**: a document is made even when data are missing, with the gaps in yellow and the list shown before.
+- **G-724**: the first version already has a power of attorney, an engagement letter, a formal notice and a statement of
+  defence, on the texts of mcp-legal-it.
+- **G-725**: the signing lawyer's data are in each member's card and become fields; always in the encrypted part, with the
+  practices.
 - **G-621, G-644, G-665**: client data and client documents never leave the computer.
-- **G-697, G-698, G-699**: files live only in the app's encrypted store; a deletion for good starts from the trash.
+- **G-697, G-698, G-699**: documents live only in the app's encrypted store; a deletion for good starts from the trash.
 - **G-638, G-639, G-641**: every field has a data class and a mirror rule.
 - **G-715, G-716**: a connected AI application reads all of Work, and a document's content only through a tool of its own.
 - **The granularity rule of 7 December**: the backend records typed events, with no name and no text of a client.
+- **The release** (orchestrator, 10 December): B4 goes in if it is ready; the release does not wait for it.
 
 ## 1. What is in, and what is out
 
-**In:** the firm's templates (Word files with fields), their versions and their trash; the closed list of fields; questions
-a template asks when it is used; a check of what is missing, with a preview; the document made from it.
+**In:** the editor; the firm's templates, their versions and their trash; four kinds of template that come with the app; the
+firm's letterhead; the closed list of fields; questions a template asks when it is used; a check of what is missing, with a
+preview; the Word document made from it; the export of a template with no client's and no firm's data.
 
-**Out:** an editor inside the app; conditions, loops and calculations in a template; PDF output (nothing on the computer
-converts Word to PDF faithfully: the lawyer exports it from Word); e-mail and reminder texts; fee documents as files (G-687:
-fees are records); signatures and filing; making many documents at once; text written by an AI.
+**Out:** bringing a Word file in as a template (its text can be pasted into the editor); conditions, loops and calculations
+in a template; PDF output (nothing on the computer converts Word to PDF faithfully: the lawyer exports it from Word); e-mail
+and reminder texts; fee documents as files (G-687: fees are records); signatures and filing; making many documents at once;
+text written by an AI; sharing templates with the community (§7.4 only makes it possible).
 
 ## 2. How it meets what the web already has
 
-Read on lexcraft-web's `develop` after #79…#92. Nothing here changes what those pages read or write.
+Nothing here changes what the pages of Work read or write, but for the member's card, which gains fields (§8).
 
 - **«Modelli» already means something else.** Impostazioni → Work has «Modelli di compito» (`#work-modelli`,
-  `WorkTemplatesPanel`, `WorkTaskTemplate`, `/task-templates`). B4 takes none of those names: the table is
-  `WorkDocumentTemplate`, the routes `/document-templates`, the types `DocumentTemplate…`, and the screen's label
-  «Modelli di documento», as in the v4.1 prototype. An anchor of its own is proposed: `#work-modelli-documento`.
-- **The practice's page has no «Documenti» tab yet** (`WORK_SECTIONS`: quadro, procedimenti, diario, parti, tempo,
-  addebiti). The prototype puts «Nuovo da modello» in it, beside «Importa». So the tab of B2 comes first, or with it.
-- **Amounts** are whole cents in the contract and euros on the screen (#87). In a document they are written out (§4.3).
-- **Refusals are shown in the server's own words** (#82, #83, #91): every `detail` below is a whole Italian sentence, and
-  every refusal a page acts on has a stable `error` name.
-- **Parties** are ordered by the lawyer in the practice's page (#84). That order is the one §4.2 follows.
-- **Member, firm and address book** have what #80 and #84 show: the firm has a name and nothing else; a member has a name, an
-  e-mail, a role and a rate. No letterhead, no tax code, no PEC, no bar of registration (question 4).
+  `WorkTemplatesPanel`, `/task-templates`). B4 takes none of those names: the table is `WorkDocumentTemplate`, the routes
+  `/document-templates`, the types `DocumentTemplate…`, the screen «Modelli di documento», the anchor
+  `#work-modelli-documento`.
+- **The practice's «Documenti» tab** (lexcraft-web#118) is where «Nuovo da modello» goes, beside «Carica documenti».
+- **Amounts** are whole cents in the contract and euros on the screen. In a document they are written out (§5.3).
+- **Refusals** carry a whole Italian sentence in `detail`, and a stable `error` name where a page acts on it.
+- **Parties** are ordered by the lawyer in the practice's page. That order is the one §5.2 follows.
 
 ## 3. Risks first
 
 - **A wrong name in an act is the worst outcome.** A merge never guesses: it fills a field from one named place, or leaves it
-  visibly empty (§5.2). When a practice has several clients, the answer says so. The proceeding and the event are the ones
+  visibly empty (§6.2). When a practice has several clients, the answer says so. The proceeding and the event are the ones
   the lawyer chose, never «the next one».
-- **A date in a document is not a term.** No field gives a computed or «next» deadline: only the chosen event's own date. A
-  template is no place to learn a term from.
-- **A template may hold a client's data**, because it is often an old act with the names taken out, or almost. So its file is
-  treated as a client's paper: encrypted in a store, never mirrored, never sent, never quoted in a log or a refusal.
-- **A template is a file nobody vetted.** It may come from a colleague or from the internet. The app never runs it; Word will
-  open what is made from it. So the parts that let a Word file act on its own are refused at import (§6.2).
-- **A value is text, never markup.** A name with `<`, `&` or `{{` in it comes out as those characters: values are escaped, and
-  the text they bring is not read again for fields.
-- **The legal text is the lawyer's.** LexCraft answers for no clause of a template. What LexCraft would ship is question 3.
-- **Online**: every route answers 404 and the online schema names neither table, as for all of Work.
+- **A legal text that comes with the app is read as approved by LexCraft.** None is until the owner has read it: until then it
+  says so in the list, in the preview and in the document itself (§7.2).
+- **A date in a document is not a term.** No field gives a computed or «next» deadline: only the chosen event's own date.
+- **Interest is not computed.** A template cannot calculate, and a wrong rate in a formal notice is worse than a gap: amounts
+  of interest are asked of the lawyer.
+- **A template may hold a client's data**, typed in it or pasted from an old act. So it is treated as a client's paper: in the
+  encrypted database, never mirrored, never sent, never quoted in a log or a refusal, and checked before an export (§7.4).
+- **Pasted text is not trusted.** The editor keeps only what its schema knows; the server checks the same schema again and
+  refuses anything else. No HTML is ever stored.
+- **A value is text, never markup.** A name with `<`, `&` or `{{` in it comes out as those characters.
+- **Online**: every route answers 404 and the online schema names none of the tables, as for all of Work.
 
-## 4. The fields
+Writing templates in the app removes the largest risk of the earlier draft: no Word file from outside is opened, rewritten
+or handed on, so there are no macros, remote templates or embedded objects to look for.
 
-### 4.1 How a field is written
+## 4. The editor
 
-- `{{cliente.nome}}`: two braces, a name of the list below, two braces. Spaces inside and upper case are accepted.
-- `{{chiedi: Somma richiesta}}`: a question. The text after the colon (1 to 80 characters) is what the page asks when the
-  template is used. The same question written twice is asked once.
-- A field lies inside one paragraph. It may be in the body, a table, a header, a footer, a note or a text box.
-- The list is closed and lives in the code. A name that is not in it is not an error: the import lists it, so a typing slip is
-  seen at once, and in a document it stays as it was written, marked as missing.
+### 4.1 Which one
 
-### 4.2 The list
+**Proposal: Tiptap 3** (on ProseMirror), with only the extensions named below. Measured on 10 December, bundled and minified,
+React left out, with the same set of functions:
+
+| | Compressed | Licence | Why, or why not |
+| --- | --- | --- | --- |
+| **Tiptap 3.35** | 130 KB | MIT | a document is a tree checked by a schema, and a field is a node of that tree; tables included |
+| Lexical 0.54 | 160 KB | MIT | as capable; larger, and its document has no declared schema to check |
+| `contenteditable` by hand | 0 | — | tables, undo and pasting from Word would all be ours to write and to keep right |
+| An office suite in a frame | not measured | — | a second application to ship, for functions not asked |
+
+It is loaded only when the editor opens. It is a new dependency of lexcraft-web, MIT, with no known vulnerability on that day.
+
+### 4.2 What it does
+
+- Paragraph styles, a closed list: **Testo**, **Titolo**, **Sottotitolo**, **Intestazione dell'atto** (centred, capitals),
+  **Citazione** (indented), **Firma** (on the right). Bold, italic, underline. Alignment: left, centred, right, justified.
+- Numbered and bulleted lists, up to three levels. Line breaks. A page break.
+- **Simple tables**: rows and columns added and removed, a header row, equal widths. No merged cells, no table in a table.
+- **Fields and questions**, inserted from a menu or by typing `{{`, shown as labels («Cliente: nome») that are moved and
+  deleted whole.
+- Undo, paste from Word or a page (only what is in this list is kept), and all of it from the keyboard.
+
+### 4.3 What it will not do
+
+Said on the screen too, in a line with a link to this list: fonts and sizes word by word, colours, pictures in the text,
+footnotes, columns, text boxes, merged cells, a table of contents, cross-references, tracked changes, comments, page numbers
+other than the letterhead's, and a faithful view of the pages. Who needs one of these finishes the document in Word: it is an
+ordinary `.docx`.
+
+### 4.4 The letterhead
+
+One for the firm, in Impostazioni → Work. A logo (PNG or JPEG, at most 1 MB, placed left, centre or right), up to six lines
+above and four below, page numbers or none, the font (Times New Roman, Garamond, Georgia, Arial, Calibri: named in the file,
+not shipped), the text size (10 to 14), the line spacing and the margins. A template says whether it uses it: a letter does, an
+act for a court usually does not. The font, the size, the spacing and the margins hold for every document; until they are
+set they are Times New Roman 12, one and a half lines, margins of 2.5 cm.
+
+### 4.5 What is stored
+
+The document's tree as JSON, under a schema of our own (`schemaVersion: 1`), the same in the editor and on the server:
+
+```ts
+type Mark = 'bold' | 'italic' | 'underline';
+type Inline =
+  | { type: 'text'; text: string; marks?: Mark[] }
+  | { type: 'field'; name: TemplateFieldName; marks?: Mark[] }
+  | { type: 'ask'; label: string; long?: boolean; marks?: Mark[] }
+  | { type: 'break' };
+type ParagraphStyle = 'text' | 'title' | 'subtitle' | 'heading' | 'quote' | 'signature';
+type Align = 'left' | 'center' | 'right' | 'justify';
+type Paragraph = { type: 'paragraph'; style: ParagraphStyle; align?: Align; content: Inline[] };
+type List = { type: 'list'; ordered: boolean; items: Array<{ content: Array<Paragraph | List> }> };
+type Table = { type: 'table'; headerRow: boolean; rows: Paragraph[][][] };
+type TemplateBody = { schemaVersion: 1; content: Array<Paragraph | List | Table | { type: 'pageBreak' }> };
+```
+
+Bounds: 300 KB of JSON, 3,000 blocks, 20 columns, three levels of list, 500 fields, 50 questions. Past one: 422. It is our
+schema and not the editor's own, so the editor can be changed without touching a stored template.
+
+## 5. The fields
+
+### 5.1 What a field is
+
+- A **field** is a name of the list below. The list is closed and lives in the code.
+- A **question** (`ask`) has a label of 1 to 80 characters («Somma richiesta»), which is what the page asks when the template is
+  used. `long` gives it a box of several lines. The same label written twice is asked once.
+
+### 5.2 The list
 
 | Field | Where it is read |
 | --- | --- |
 | `studio.nome` | the firm's name |
-| `avvocato.nome`, `avvocato.email` | the practice's responsible member |
+| `avvocato.nome`, `.email`, `.pec`, `.telefono`, `.indirizzo`, `.codice_fiscale`, `.partita_iva`, `.foro` | the card of the practice's responsible member (§8) |
 | `pratica.codice`, `pratica.titolo` | the practice's code; its dossier's name |
 | `cliente.nome`, `.codice_fiscale`, `.partita_iva`, `.indirizzo`, `.telefono`, `.email`, `.pec` | the first live party with the role `client` |
 | `clienti.nomi` | all of them, in order: «A, B e C» |
@@ -89,76 +157,125 @@ Read on lexcraft-web's `develop` after #79…#92. Nothing here changes what thos
 | `evento.titolo`, `.data`, `.ora` | the event chosen |
 | `oggi` | the day the document is made, in Rome |
 
+- **Which lawyer signs.** The practice's responsible member, unless the request names another member of the firm (`signer`).
 - **Which parties count.** With a proceeding chosen: its own parties first, then those of the whole practice. Without one:
   those of the whole practice only. In the order the lawyer gave them. A trashed party is never read.
 - **With one proceeding in the practice and none chosen**, the page proposes it; the server does not choose.
 - An event brings its proceeding, as in B2.
+- A client's place and date of birth are not in the address book: a template asks them.
 - Notes, outcomes, the diary, quotes, rates and fees are not in the list: they are the firm's own, and a template would be an
   easy way to send them to the other side by mistake.
 
-### 4.3 How a value is written
+### 5.3 How a value is written
 
 A day: «10 dicembre 2026». A time: «9:30». An amount: «€ 1.234,56»; an indeterminable value: «indeterminabile». A value
-with line breaks (an address) keeps them. A value takes the look (font, size, bold) of the field's first character.
+with line breaks (an address) keeps them. A value takes the bold, the italic and the underline of its field.
 
-## 5. Using a template
+## 6. Using a template
 
-### 5.1 The steps
+### 6.1 The steps
 
-1. In the practice, «Nuovo da modello»: the template, and if it applies the proceeding or the event.
+1. In the practice, «Documenti» → «Nuovo da modello»: the template, and if it applies the proceeding or the event.
 2. `POST /document-templates/:id/preview`: what each field will say, what is missing, what is to be asked, and the document as
-   it will look (the HTML of B2's Word preview). Nothing is written.
+   text. Nothing is written.
 3. The lawyer answers the questions and goes on. What is missing he completes in the practice (and previews again) or leaves.
 4. `POST /documents/from-template`: the document, version 1, a `.docx` among the practice's documents. From there on it is a
    document of B2 like any other: opened in Word, taken back as a new version, moved, trashed.
 
 The document is a copy. A later change to the template, or to the practice, never touches it.
 
-### 5.2 What is missing is seen
+### 6.2 What is missing is seen (G-723)
 
-A field with no value is written in the document as `[manca: cliente.codice_fiscale]`, highlighted in yellow; an unanswered
-question as `[manca: Somma richiesta]`; a name that is not in the list as it was written, highlighted. Never an empty space: an
-empty space is found by the judge. Missing data do not stop the document (question 2).
+A field with no value is written in the document as `[manca: codice fiscale del cliente]`, highlighted in yellow; an unanswered
+question as `[manca: Somma richiesta]`. Never an empty space: an empty space is found by the judge. Missing data do not stop the
+document, and the list of them comes before it, in the preview.
 
-### 5.3 Its name and its folder
+### 6.3 Its name and its folder
 
 The name proposed is the template's, the practice's code and `.docx` («Diffida di pagamento P-012.docx»): no client's name
 unless the lawyer writes it. The folder is the template's own; empty: «Da smistare». Both can be changed in the request.
 
-## 6. The files
+### 6.4 How the Word file is made
 
-### 6.1 Where they are
+On the local server, from the tree of §4.5, with code of ours and the zip library already there: the text, the styles, the
+numbering, the letterhead's header and footer, the logo. No Word, no LibreOffice, no Python, no network, no new library. The
+paragraph styles are real Word styles, so the lawyer can change them all at once. Every file made is read back with B2's own
+Word check before it is stored; one that does not pass is not stored.
 
-- A folder of their own in the app's data folder, `work-templates/`: one encrypted file per version, named by its id, exactly
-  as B2's store (AES-256-GCM, a key per file, wrapped). Not in `work-files/`, whose sweep removes every file that no document's
-  version names. The templates' folder has the same sweep, on its own table.
-- A backup must take `work-templates/` with the database, as it must take `work-files/`.
-- At most 10 MB per template. No ceiling on how many.
+## 7. The templates that come with the app (G-724)
 
-### 6.2 What is accepted
+### 7.1 Where they live
 
-Word files with no macros: `.docx`, and `.dotx` (kept as `.docx`). Judged by the content, never by the name.
+In the code, as trees of §4.5, read-only. In the list they stand beside the firm's, marked «LexCraft». «Copia e modifica»
+makes one of the firm's from it; the original changes only with a new version of the app, and a copy never does.
 
-Refused at import, with a sentence that says why: macros; a template or a sub-document attached from an address or a path; an
-embedded program or object; a field of Word that runs a command or reads another file (`DDE`, `DDEAUTO`, `INCLUDETEXT`,
-`INCLUDEPICTURE`, `LINK`); a picture loaded from an address. An ordinary link stays.
+### 7.2 «Da approvare»
 
-Bounds: 2,000 parts in the package, 50 MB for each part read once opened, 100 MB in all, 10 seconds, 500 fields, 50 questions.
+Each carries `approvedOn`, empty until the owner has read its text. While it is empty: the list and the preview say «Da approvare:
+non ancora riletto da un avvocato di LexCraft», and the document made from it opens with the same words, highlighted. The
+words go when the date is written in the code, in a pull request that names the decision.
 
-### 6.3 How the document is made
+### 7.3 What they say, and where it comes from
 
-- On the local server, by code of ours on two pieces already there (the zip library of the Excel export, a linear XML reader
-  as the Word preview's). No Word, no LibreOffice, no Python, no network, no new library.
-- Only the text parts that hold a field are rewritten, and in them only the field's own characters. Every other part is copied
-  byte for byte, so letterhead, styles, numbering and pictures come out as they went in.
-- Word often cuts a word into pieces («{{cli» «ente.nome}}») when it is corrected. A field is found across its pieces.
-- Text under a tracked deletion is not read.
-- Every document made is read back with B2's own Word check before it is stored; one that does not pass is not stored.
+Source: mcp-legal-it 2.17.1 (commit `889fdc09`), licence Apache-2.0: the text composed by the named tool, with its variables
+turned into fields and questions. Each file names the tool, the commit, the licence and what was changed, and the licence's
+text goes with them (Apache-2.0, section 4). The norms were read on Normattiva, in the text in force on 10 December 2026.
 
-## 7. The tables
+| Template | Source | Norms read |
+| --- | --- | --- |
+| **Procura alle liti, per ogni stato e grado** | `procura_alle_liti`, type `generale` | artt. 83 and 84 c.p.c.; art. 3(4)(c) and art. 17 D.Lgs. 231/2007; artt. 6(1)(b) and 9(2)(f) GDPR |
+| **Procura alle liti, per un solo giudizio** | the same tool, type `speciale` | the same |
+| **Diffida di pagamento** | `sollecito_pagamento`, to which the catalogue's `sollecito_formale_mora` leads | art. 1219 c.c.; artt. 1–6 D.Lgs. 231/2002; art. 1284 c.c. |
+| **Lettera di incarico** | **none: to be written** (below) | art. 13 L. 247/2012; art. 4(3) D.Lgs. 28/2010; art. 2(7) D.L. 132/2014 |
+| **Comparsa di costituzione e risposta** | **none: to be written** (below) | artt. 167, 166, 125, 38, 269 and 83 c.p.c. |
 
-Two tables in the local fragment, firm-wide as the lists and the task templates (not per register), and two columns on B2's
-versions. One migration; nothing is rebuilt.
+What the reading found, for the owner to decide when he reads the texts:
+
+- **The engagement letter has no text in the source.** The catalogue's `procura_incarico_professionale` sends to
+  `procura_alle_liti` with the type `incarico_professionale`, which the tool does not know: it answers with the ordinary power of
+  attorney. So the letter is built as the statement of defence is, on what the law asks and nothing more: the parties and the
+  matter; the complexity and the foreseeable charges; the expected cost divided into charges, expenses (flat-rate ones included)
+  and fee, in writing (art. 13(5)); the fee agreed (art. 13(2)); the written information on mediation, which the client
+  signs and which must be attached to the act that opens the case (art. 4(3)); the information on assisted negotiation (art.
+  2(7)); the signatures. Every choice of merit is a question to the lawyer.
+- **The statement of defence** has the parts art. 167 names, each a heading with a question under it: the party's particulars and
+  tax code; the position on each fact the claimant states; the defences; the objections of procedure and merit that the court
+  cannot raise of its own motion, and any counterclaim, under a line that recalls they are lost if not raised here; the
+  objection of jurisdiction, with the court held competent (art. 38); the call of a third party, with the request to move the
+  hearing (art. 269); the evidence and the documents; the conclusions; the signature with the lawyer's tax code (art. 125). It
+  computes no term: art. 166 gives seventy days before the hearing, and Work's own terms are the place for that.
+- **«Generale» is the tool's word, not the code's.** A general power of attorney needs a public deed or an authenticated private
+  one (art. 83(2)); the one at the foot of an act, certified by the lawyer, is special (art. 83(3)), and counts for one degree
+  unless it says otherwise (art. 83(4)). So the two templates are named for what they cover.
+- **The formal notice fits business debts only.** The tool's letter claims interest at the rate of D.Lgs. 231/2002 and the flat
+  40 euros of its art. 6: both are due between businesses (professionals
+  included) or from a public administration (art. 2), not from a consumer. Two
+  versions are shipped: «tra imprese», as composed; and one for any other debtor, without those two claims. The amounts of
+  interest are questions (§3). The tool's letter is signed by the creditor: kept so.
+
+### 7.4 Towards the community
+
+Sharing is a later step with its own design. What B4 owes it is an export that carries nothing of a client or of the firm:
+`GET /document-templates/:id/export` answers a file with the name, the description and the tree, and never the letterhead, the
+folder, a member, an id or a date. Before answering, the server looks in all its text for what this computer knows: the names,
+tax codes, VAT numbers, addresses, phones, e-mails and PECs of the address book, of the members and of the firm, and anything
+shaped like a tax code, a VAT number, an IBAN or an e-mail. If it finds any, it refuses and says where. A name this computer
+does not know cannot be found this way: the page shows the whole text and asks the lawyer to read it before saving the file.
+
+## 8. The member's card (G-725)
+
+`WorkMember` gains seven optional fields: `taxCode`, `vatNumber`, `pec`, `phone`, `address`, `bar` (the Foro) and `title`
+(«Avv.», «Prof. Avv.», written before the name in a document; empty: the name alone). Class `personal`, mirror `never`, as the
+member's name: they are in the encrypted database only, and no route online knows them. `GET /members` answers them and
+`PATCH /members/:id` takes them, with the checks of the address book (tax code, VAT number, e-mail). The change log says which
+changed, with the rules the member's other fields have. A connected AI application, which reads the members (G-715), reads these
+too.
+
+## 9. The tables
+
+Three tables in the local fragment, firm-wide as the lists and the task templates (not per register), the member's columns, and
+three columns on B2's versions. One migration. Everything is in the encrypted database, with the practices: there is no
+second store, so no sweep and nothing more for a backup to take.
 
 **`WorkDocumentTemplate`**
 
@@ -168,108 +285,111 @@ versions. One migration; nothing is rebuilt.
 | `name` | text, 1 to 120 | pseudonymisable; pseudonymise |
 | `description` | text?, ≤ 300 | pseudonymisable; pseudonymise |
 | `folder` | text, ≤ 200, as a document's | pseudonymisable; pseudonymise |
+| `letterhead` | bool | non-personal; yes |
+| `copiedFrom` | the key of the app's template it was copied from? | non-personal; yes |
 | `version`, `createdAt`, `updatedAt`, `deletedAt` | | as every Work row |
 
 **`WorkDocumentTemplateVersion`**, written once
 
 | Field | Type | Class; mirror |
 | --- | --- | --- |
-| `id` (the file's name in the store), `templateId` | uuid | non-personal; yes |
+| `id`, `templateId` | uuid | non-personal; yes |
 | `number` | int, from 1, never given twice | non-personal; yes |
-| `fileName` | text, 1 to 255 | pseudonymisable; pseudonymise |
-| `size` | int | non-personal; yes |
-| `sha256`, `wrappedKey` | | personal; never |
-| `fields` | the list's names it uses | non-personal; yes |
-| `asks`, `unknown` | its questions; the names not in the list | pseudonymisable; pseudonymise |
-| `memberId` | uuid?, who brought it | personal; never |
+| `body` | the tree of §4.5 | personal; never |
+| `memberId` | uuid?, who wrote it | personal; never |
 | `version`, `createdAt`, `updatedAt` | | as every Work row |
 
-**On `WorkDocumentVersion`**: `templateId?` and `templateNumber?` (non-personal; yes): which template, and which version of it,
-a file was made from. Emptied when the template is deleted for good.
+A save that changes the text makes a version; the last fifty are kept.
 
-The answers to a template's questions are stored nowhere but in the document.
+**`WorkLetterhead`**, one row: `above`, `below` (lines, each with its alignment), `logo` (bytes), `logoType`, `logoPlace`: personal,
+never. `pageNumbers`, `font`, `size`, `spacing`, `margins`, `version`: non-personal, yes.
 
-The change log says that a template was added, changed, trashed or deleted, and that a document was made in a practice; never
-a name, a question or a value (the rule of B2's documents).
+**On `WorkDocumentVersion`**: `templateId?`, `templateKey?` (one of the app's) and `templateNumber?` (non-personal; yes): which
+template, and which version of it, a file was made from. Emptied when the template is deleted for good.
 
-## 8. The routes
+The answers to a template's questions are stored nowhere but in the document. The change log says that a template was added,
+changed, trashed or deleted, and that a document was made in a practice; never a name, a question or a value.
 
-Under `/api/work`, with the rules of the members spec, §6: local mode only, zod, a `version` on every write, a uuid guard.
+## 10. The routes
+
+Under `/api/work`, with the rules of the members spec, §6: local mode only, zod, a `version` on every write, a uuid guard. An
+app's template has a key in place of a uuid (`lexcraft.procura-giudizio`) and takes only `GET`, `copy` and `preview`.
 
 | Area | Routes |
 | --- | --- |
-| Templates | `GET /document-templates` (`trashed`), by name, all of them.<br>`POST /document-templates` (multipart: `file`, `name`, `description`, `folder`): 201.<br>`GET /document-templates/:id`. `PATCH /document-templates/:id`: `name`, `description`, `folder`.<br>`DELETE /document-templates/:id?version=`: to the trash. `POST /document-templates/:id/restore`.<br>`DELETE /document-templates/:id/permanent?version=`: from the trash only. 204 |
-| Its file | `POST /document-templates/:id/versions` (multipart: `file`, `version`): 201.<br>`GET /document-templates/:id/content` (`?number=`): always a download, with B2's headers |
-| The list | `GET /document-templates/fields`: every field with its Italian description, for the page «I campi che puoi usare» |
+| Templates | `GET /document-templates` (`trashed`), the app's first, then by name, all of them.<br>`POST /document-templates`: `name`, `description`, `folder`, `letterhead`, `body`: 201.<br>`GET /document-templates/:id` (`?number=`). `PATCH /document-templates/:id`, the same fields.<br>`POST /document-templates/:id/copy`: `name`: 201.<br>`DELETE /document-templates/:id?version=`: to the trash. `POST /document-templates/:id/restore`.<br>`DELETE /document-templates/:id/permanent?version=`: from the trash only. 204 |
+| The list | `GET /document-templates/fields`: every field with its Italian label |
+| Letterhead | `GET /letterhead`. `PUT /letterhead` (multipart: the fields, and `logo`) |
 | Using it | `POST /document-templates/:id/preview`. Writes nothing; a `POST` because a question's answer never travels in an address.<br>`POST /documents/from-template`: 201 |
+| Export | `GET /document-templates/:id/export` (§7.4) |
 
 | Screen | Calls |
 | --- | --- |
-| Impostazioni → Work → «Modelli di documento» | the list, add, change, a new version, the trash, the fields |
+| Impostazioni → Work → «Modelli di documento» | the list, the editor, copy, the trash, the letterhead, the export |
+| Impostazioni → Work → «Studio e persone» | the member's new fields |
 | Practice → «Documenti» → «Nuovo da modello» | the list, the preview, `POST /documents/from-template` |
-| An event's page, «Nuovo da modello» | the same, with the event chosen |
 
 **AI applications.** The channel's list of routes is closed and B4 does not touch it: a connected application reaches no
 template until the local MCP line adds the tools in its own design (G-715, G-716, G-719).
 
-## 9. The types, as the routes answer them
+### 10.1 The types, as the routes answer them
 
-`Day`, `CodeRef`, `MemberRef` and `DocumentDetail` are those of `src/work/contract.ts`.
+`Day`, `MemberRef` and `DocumentDetail` are those of `src/work/contract.ts`; `TemplateBody` is §4.5's.
 
 ```ts
-/** A name of §4.2; `GET /document-templates/fields` answers `{ fields: TemplateFieldInfo[] }`. */
-type TemplateFieldName = string;
+type TemplateFieldName = string; // a name of §5.2; `GET …/fields` answers `{ fields: TemplateFieldInfo[] }`
 interface TemplateFieldInfo { name: TemplateFieldName; label: string; group: string }
 
 interface DocumentTemplate {
+  /** A uuid, or the key of one of the app's. */
   id: string;
+  origin: 'lexcraft' | 'firm';
   version: number;
   name: string;
   description: string | null;
   /** Where its documents go; empty: «Da smistare». */
   folder: string;
-  /** The current version of its file. */
+  letterhead: boolean;
   currentVersion: number;
-  fileName: string;
-  size: number;
-  /** False when its file is not in the store: listed, and not usable. */
-  hasFile: boolean;
   fields: TemplateFieldName[];
-  asks: string[];
-  /** Names in braces that are not in the list: a typing slip, most often. */
-  unknown: string[];
-  createdAt: string;
+  asks: Array<{ label: string; long: boolean }>;
+  /** The app's only: the day the owner approved its text; null: «Da approvare». Always null for the firm's. */
+  approvedOn: Day | null;
+  copiedFrom: string | null;
   updatedAt: string;
   deletedAt: string | null;
 }
-interface DocumentTemplateVersion { number: number; fileName: string; size: number; addedBy: MemberRef | null; createdAt: string }
 /** `GET /document-templates/:id`, and the answer of every write. The newest version first. */
-interface DocumentTemplateDetail extends DocumentTemplate { versions: DocumentTemplateVersion[] }
-/** `GET /document-templates`. */
+interface DocumentTemplateDetail extends DocumentTemplate {
+  body: TemplateBody;
+  versions: Array<{ number: number; addedBy: MemberRef | null; createdAt: string }>;
+  /** The app's only: the source, its licence and the norms its text rests on. */
+  source: { text: string; licence: string | null; norms: string[] } | null;
+}
 interface DocumentTemplateList { templates: DocumentTemplate[] }
 
 /** The body of the preview. */
 interface TemplateUse {
-  /** A practice's code. */
   practice: string;
   proceeding?: string | null;
   event?: string | null;
-  /** By the question's own words; one left out, or empty, is missing. Each up to 4,000 characters. */
+  /** A member's id; left out: the practice's responsible. */
+  signer?: string | null;
+  /** By the question's label; one left out, or empty, is missing. Each up to 4,000 characters. */
   answers?: Array<{ ask: string; value: string }>;
 }
 interface TemplatePreview {
   /** The template's version the preview was made with. */
   number: number;
-  fields: Array<{ name: TemplateFieldName; value: string | null }>;
+  fields: Array<{ name: TemplateFieldName; label: string; value: string | null }>;
   asks: Array<{ ask: string; value: string | null }>;
-  unknown: string[];
-  /** How many clients and counterparties there are to choose from: over one, the page says which was taken. */
+  /** Over one, the page says which was taken. */
   clients: number;
   counterparties: number;
   proposedName: string;
   folder: string;
-  /** The document as it would be, from B2's Word preview; null when it is too large to draw. */
-  html: string | null;
+  /** The tree with the values in place: the page draws it, and marks what is missing. */
+  body: TemplateBody;
 }
 
 /** `POST /documents/from-template`. */
@@ -283,29 +403,28 @@ interface DocumentFromTemplateInput extends TemplateUse {
 }
 interface DocumentFromTemplate {
   document: DocumentDetail;
-  /** What was left marked in the document, as the preview names it. */
-  missing: { fields: TemplateFieldName[]; asks: string[]; unknown: string[] };
+  missing: { fields: TemplateFieldName[]; asks: string[] };
 }
 ```
 
-`DocumentVersion` of B2 gains `template: { id: string; name: string; number: number } | null`. It is an addition: a page that
-does not read it is not affected.
+In the preview's `body` a value is a `text` node, and what is missing stays a `field` or an `ask`. `DocumentVersion` of B2 gains
+`template: { id: string; name: string; number: number } | null`, an addition.
 
-## 10. Refusals
+### 10.2 Refusals
 
 | Status, `error` | When |
 | --- | --- |
-| 413 `template_too_large` | a file over 10 MB |
-| 422 `template_not_word` | not a Word file, or a broken one |
-| 422 `template_unsafe` | something of §6.2; the sentence says what |
-| 422 `template_too_complex` | a bound of §6.2 |
+| 422 `template_too_large` | a bound of §4.5 |
 | 409 `template_changed` | the template has a newer version than the one previewed |
 | 409 `template_live` | a deletion for good of a template that is not in the trash |
+| 409 `template_builtin` | a change of one of the app's: copy it first |
+| 409 `template_names_people` | an export of a template whose text holds known data; `places` says where, by block |
 | 409 `version_conflict` | as everywhere in Work |
-| 503 `document_store_unavailable` | the store cannot be written or read; nothing was written |
+| 503 `document_store_unavailable` | the document cannot be stored; nothing was written |
 
-400 for a proceeding or an event of another practice, and for an answer to a question the template does not ask. 404 for an id
-or a code that is missing, in the trash or of another register. No refusal repeats a name, a question or a value.
+400 for a tree outside the schema, for a proceeding or an event of another practice, and for an answer to a question the template
+does not ask. 404 for an id or a code that is missing, in the trash or of another register. No refusal repeats a name, a
+question or a value.
 
 ## 11. The events
 
@@ -314,45 +433,46 @@ computer, as the others do; sharing them is a separate decision of both owners.
 
 | Type | What it holds |
 | --- | --- |
-| `template_imported` | first or new version; outcome (stored, or the refusal's name); size; the list's fields it uses; how many questions; how many unknown names; milliseconds |
-| `template_previewed` | the template's id and version; whether a proceeding and an event were chosen, and the event's type; for each field of the list: filled or missing; how many questions answered and not; how many unknown names; how many clients and counterparties; milliseconds |
+| `template_saved` | new, copied (and of which of the app's) or a new version; outcome; blocks, tables, lists, questions; the list's fields it uses; with a letterhead or not |
+| `template_previewed` | which of the app's, or «of the firm»; whether a proceeding, an event and a signer were chosen, and the event's type; for each field of the list: filled or missing; how many questions answered and not; how many clients and counterparties; milliseconds |
 | `document_generated` | the same, and: outcome; whether the name and the folder proposed were changed |
 | `template_removed` | trashed, restored or deleted for good |
+| `template_exported` | done or refused; how many places were found, by kind |
+| `letterhead_saved` | with a logo or not; lines above and below; font, size |
 
-A field's name comes from our closed list, so it says nothing about anybody. A question and an unknown name are words the lawyer
-wrote: they are counted, never recorded. `WorkActivity` hangs on a register: a template, which has none, uses the session's main
-one.
+A field's name and an app's template come from our closed lists, so they say nothing about anybody. A question is words the
+lawyer wrote: it is counted, never recorded. A template, which has no register, uses the session's main one.
 
 ## 12. Tests and pull requests
 
 Tests, beyond those every block of Work has (online 404, classes, another account, stable refusals, the change log):
 
-- every field of the list, filled and missing; several clients; a proceeding's party before the practice's; a trashed party;
-- a field cut in pieces, in a table, a header, a footer, a note, a text box, under a tracked deletion, across two paragraphs;
-- values with `<`, `&`, `{{`, line breaks, control characters, right-to-left marks;
-- each thing refused in §6.2, a zip bomb, a deep nesting, a slow file: refused within the bounds, with nothing kept;
-- the parts with no field equal byte for byte; the document opened by hand in Word and in LibreOffice before the pull request;
+- every field of the list, filled and missing; several clients; a proceeding's party before the practice's; a trashed party; a
+  signer other than the responsible;
+- every node and mark of §4.5 in the Word file; values with `<`, `&`, `{{`, line breaks, control characters, right-to-left marks;
+- a tree outside the schema, past each bound, deeply nested: refused, with nothing kept;
+- the Word files opened by hand in Word and in LibreOffice, with and without the letterhead, before the pull request;
+- the app's templates: only fields of the list, a source and a licence, the «Da approvare» words in the document until approved;
+- the export: each kind of known datum found, in a text, a question and a table; none of the firm's data in the file;
 - **the canary**: a client's name, an answer, a question and a template's name are in no event, no log line, no refusal.
 
-Pull requests: (1) this contract; (2) the tables, the store, import with its checks, the list, versions, the trash; (3) the
-merge, the preview, the document, the events. An attack review on (2) and on (3): the first reads a file nobody vetted, the
-second writes one that Word opens.
+Pull requests:
 
-## 13. Questions for the owner
+1. This contract.
+2. Core: the member's fields.
+3. Core: the tables, the tree's schema, the templates' routes, the letterhead.
+4. Core: the merge, the Word file, the preview, `from-template`, the events. Attack review.
+5. Core: the app's templates, with their sources; the export.
+6. Web, «base da rifinire (Luca)»: the editor and «Modelli di documento»; then «Nuovo da modello» and the member's card.
 
-1. **Where is a template written?** *Proposal: in Word*, with the fields in double braces, and then brought into the app. The
-   letterhead and the styles are the firm's own, and there is nothing new to learn. The other way, an editor inside the app,
-   is a project of its own and would look worse than Word.
-2. **If a datum is missing, is the document made all the same?** *Proposal: yes*, with the gap written out and highlighted in
-   yellow, after a preview that lists what is missing. The other way, refusing until everything is there, stops the lawyer for a
-   tax code he will have tomorrow.
-3. **Does the app come with templates of its own?** *Proposal: in the first version, one only*, an example letter with no legal
-   content that shows every field. The prototype's four (procura alle liti, lettera di incarico, diffida di pagamento, comparsa
-   di costituzione) come later, each after the owner has read and approved its text and its norms. The catalogue of 100 acts
-   in mcp-legal-it is no shortcut: it says what each act must hold and its norms, not its text. Some acts are composed by its
-   own tools; for 34 it points to texts that the pinned release does not carry.
-4. **The signing lawyer's data** (tax code, PEC, bar, the firm's address): today the app has none of them. *Proposal: they are
-   written in the template*, once, by the firm. The other way is to add them to the members' card, and to the list of fields:
-   worth it if several lawyers of the firm sign with the same templates.
-5. **Is B4 in the app's first release**, the Work-only one? *Proposal: it goes in if it is ready, and the release does not wait
-   for it*: it also needs the «Documenti» tab, which the web does not have yet.
+## 13. The owner's answers, 10 December 2026
+
+| | Question | Answer, in his words |
+| --- | --- | --- |
+| G-722 | Where is a template written? | «Con un editor dentro l'app». Note: «Poi forniamo noi dei modelli, e la community li migliora!» |
+| G-723 | Is the document made with data missing? | Yes: with the gaps highlighted, and the list before |
+| G-724 | Does the app come with templates? | «Subito anche procura, lettera di incarico, diffida e comparsa di costituzione». Note: «usiamo i modelli di mcp-legal-it» |
+| G-725 | Where are the signing lawyer's data? | «Nella scheda di ogni membro dello studio, e diventano campi». Note: always in the encrypted part, with the practices |
+
+Left for him, when he reads the texts in the trial version: to approve each template (§7.2), with the four remarks of §7.3 in
+front of him. Nothing of them stops the code.
