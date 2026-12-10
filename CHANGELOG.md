@@ -12,6 +12,59 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.78.0] - 2026-12-10
+
+Exam traces readable by the user's AI app (switch lingo_traces, after the 70 traces are imported), the privacy
+fixes (the sources no longer get the session cookie nor log what was searched), the Community feed for the desktop
+app, the MCP server on the 2026-07-28 protocol beside the 2025 one, and the desktop app's practice management (local
+mode only). No online migration.
+
+Pins: lexcraft-web v1.78.0, lexcraft-mcp v1.71.0, lexcraft-contracts 711d15d3.
+
+### Features
+
+- feat(lingo): exam traces, the correction package for a connected application (Learn, part 1a) (#815) (1ce82383)
+- feat(work): the local schema of subjects and the firm's members, its migration, and the two one-time steps, not switched on (G-663…G-668, PR 2) (#827) (37479db9)
+- feat(work): the one-time steps run behind a gate the shell's session opens, in a transaction of their own; none switched on (spec §4, PR 3a) (#829) (8da972f0)
+- feat(desktop): the app reads the Forum's Community feed with community:read, read-only (G-677) (#832) (7f6cabc8)
+- feat(work): the firm's members in use, and the members step switched on — organisation, members, groups, the claim, who writes, «I miei», the contract's types (spec §3, §6, §7, PR 3b) (#830) (d4f42ad9)
+- feat(work): subjects and parties — the address book, a practice's parties, duplicates, merge, the conflict check; the subjects step switched on (spec §2, §6, §7, PR 4) (#836) (33c4845b)
+- feat(work): the impegno — one way in for a task, a hearing, a term, a check, rebuilt on the firm's members and subjects (G-686) (#837) (b1a39fa4)
+- feat(work): time and expenses — the schema of the block, entries, hourly rates, the hours (B3, part A) (#838) (42d49306)
+- feat(work): fee documents, collections and the totals (B3, part B) (#839) (558fc3ca)
+- feat(work): the Excel export — LexCraft's layout, a new .xlsx with values only, the file chosen by the shell's dialog, local mode only (spec §5.1, §5.8, §5.10) (#799) (c30af8be)
+- feat(work): the practice folder written by the app — layout, files, schemas, AGENTS.md, read-only sources, local mode only (G-629, spec §8) (#795) (90162c79)
+- feat(local): a source request without a token waits for the shell's renewal (G-678 §6 #4) (#846) (d7146b89)
+- feat(work): the practice folder read back — safe YAML, applied through the services, conflicts, invalid files, moves, deletions, anchored notes in one folder, local mode only (G-629, spec §8) (#796) (b46a881f)
+- feat(local): the AI applications' channel to Work, with the connections' tokens (T145) (#849) (68f7d825)
+- feat(work): a practice's documents — the encrypted store, import, list, versions, trash and deletion, preview (B2) (#847) (c7b8f2ef)
+
+### Fixes
+
+- fix(oauth): iss on every authorization response, the SDK's own redirects included (#826) (fe4d8639)
+- fix(local): a system-assigned port when the preferred ones are reserved (Windows CI flake) (#831) (2fa6d565)
+- fix(server): a validation refusal no longer repeats the name of a key the schema does not know (#842) (a72cbac1)
+- fix(visualex): the sources service logs the route, the outcome and counts, never what was asked (G-621, G-678) (#833) (be4f1572)
+- fix(work): holidays of more than 999 courts in one write no longer fail (#845) (1da9a7d2)
+- fix(oauth): the sweep forgets spent tokens' dates and deletes dead chains and revoked connections (G-678, G-684) (#844) (489ba79b)
+- fix(visualex): /fetch_rassegne takes POST only (G-678) (#854) (2765b82a)
+- fix(ingress): the session cookie no longer reaches the sources service (G-678 §6 #3) (#855) (e165c549)
+- fix(visualex): the Massimario portal's client names the project, not a person's account (G-678 §6 #18) (#853) (651e1b07)
+- fix(local): the forwarder sends only what each source route reads, answers the health check itself and keeps the alias catalogue a day (G-678 §6 #7) (#852) (ae36fd6f)
+
+### Documentation
+
+- the contract of subjects and the firm's members, B1 + B5, local only (#812) (39a3c471)
+- docs(work): the contract of time, expenses and fee documents (B3), local only — after the owner's answers (G-687…G-690) (#834) (8847322b)
+- docs(spec): MCP protocol 2026-07-28 — iss, lexcraft-mcp on the SDK's v2, CIMD (G-676) (#825) (2c1db720)
+- docs(work): the contract of a practice's documents (B2), local only — with the owner's answers and a preview inside the app (#841) (71b004b9)
+- docs(work): a fee from the forensic parameters — the same tables, read by the app (G-695) (#840) (f0d75d2f)
+- docs(spec): the desktop app's local MCP — the lawyer's AI on his own Work (G-708) (#843) (f56e3ec8)
+
+### Other
+
+- test(work): large registers — more proceedings than a statement takes values, the counts read in parts, ties in the tasks' order (#835) (b9973c39)
+
 ## [1.77.0] - 2026-12-04
 
 The web's UI/UX revision of 4 December: one page per practice, the desktop app's Work screens reworked, Ricerca and
