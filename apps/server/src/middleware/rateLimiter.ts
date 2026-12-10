@@ -15,7 +15,7 @@ import { verifyToken, verifyTokenType } from '../utils/jwt';
 const LOCAL_MODE = process.env.LEXCRAFT_MODE === 'local';
 const ANONYMOUS_POINTS = 100; // requests per window
 const AUTHENTICATED_POINTS = LOCAL_MODE ? 1500 : 300;
-const WRITE_POINTS = LOCAL_MODE ? 1000 : 200;
+export const WRITE_POINTS = LOCAL_MODE ? 1000 : 200;
 // The session check (GET /api/auth/me, G-484) has its own counter, outside the general one: the web asks
 // it at every load, and a page that makes many calls used to spend the quota it needed (#459).
 export const SESSION_CHECK_POINTS = 600;
