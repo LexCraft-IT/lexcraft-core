@@ -53,6 +53,8 @@ model WorkRegister {
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
   collections  WorkCollection[]
+  documents    WorkDocument[]
+  documentVersions WorkDocumentVersion[]
   practices    WorkPractice[]
   proceedings  WorkProceeding[]
   events       WorkEvent[]
@@ -117,6 +119,7 @@ model WorkPractice {
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
   collections  WorkCollection[]
+  documents    WorkDocument[]
   proceedings WorkProceeding[]
   diaryEntries WorkDiaryEntry[]
   parties     WorkParty[]
@@ -166,6 +169,7 @@ model WorkProceeding {
   events   WorkEvent[]
   parties  WorkParty[]
   entries  WorkEntry[]
+  documents WorkDocument[]
 
   @@unique([registerId, code])
   @@index([practiceId])
@@ -229,6 +233,7 @@ model WorkEvent {
   tasks       Task[]
   alertStates WorkAlertState[]
   entries     WorkEntry[]
+  documents   WorkDocument[]
 
   @@unique([registerId, code])
   @@index([proceedingId])
@@ -539,6 +544,7 @@ model WorkMember {
   assignedTasks  Task[]            @relation("TaskWorkAssignee")
   groups         WorkGroupMember[]
   entries        WorkEntry[]
+  documentVersions WorkDocumentVersion[]
 
   @@index([organisationId, position])
   @@map("work_members")
@@ -804,4 +810,65 @@ model WorkMcpEvent {
   @@index([connectionId, at])
   @@index([connectionId, kind, outcome, at])
   @@map("work_mcp_events")
+}
+
+/// A document of a practice (B2, spec 2026-12-07-work-documents-design §2.1): a name, a folder, a date and what it is
+/// linked to. Its files are its versions; the bytes are in the encrypted store outside the database (§4), never here.
+/// A folder is a label: a path of names, the empty one «Da smistare».
+model WorkDocument {
+  id           String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId   String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId   String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  eventId      String?   @map("event_id") /// class: non-personal; mirror: yes
+  name         String /// class: pseudonymisable; mirror: pseudonymise
+  folder       String    @default("") /// class: pseudonymisable; mirror: pseudonymise
+  date         String /// class: personal; mirror: confirm
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice   WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  event      WorkEvent?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  versions   WorkDocumentVersion[]
+
+  @@index([practiceId, date])
+  @@index([registerId, date])
+  @@index([proceedingId])
+  @@index([eventId])
+  @@map("work_documents")
+}
+
+/// One file of a document (§2.2): the first, then each version put over it. Written once, never edited. Its id names
+/// the file in the store; its key is kept wrapped with the store's key. What the preview may draw is read from the
+/// file's first bytes at import (§8.2).
+model WorkDocumentVersion {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId String   @map("register_id") /// class: non-personal; mirror: yes
+  documentId String   @map("document_id") /// class: non-personal; mirror: yes
+  number     Int /// class: non-personal; mirror: yes
+  fileName   String   @map("file_name") /// class: pseudonymisable; mirror: pseudonymise
+  size       Int /// class: non-personal; mirror: yes
+  sha256     String /// class: personal; mirror: never
+  wrappedKey Bytes    @map("wrapped_key") /// class: personal; mirror: never
+  memberId   String?  @map("member_id") /// class: personal; mirror: never
+  note       String? /// class: pseudonymisable; mirror: pseudonymise
+  preview    String? /// class: non-personal; mirror: yes
+  pixels     Int? /// class: non-personal; mirror: yes
+  // Written once: as every Work row it has a version and its dates, and they never move.
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  member   WorkMember?  @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, number])
+  @@index([registerId])
+  @@index([memberId])
+  @@map("work_document_versions")
 }

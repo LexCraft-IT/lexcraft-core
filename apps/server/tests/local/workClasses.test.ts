@@ -116,6 +116,8 @@ describe('the data classes of Work (spec §11.1)', () => {
       'WorkFolderFile', 'WorkActivity',
       // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
       'WorkMcpConnection', 'WorkMcpEvent',
+      // A practice's documents (spec 2026-12-07-work-documents-design §2).
+      'WorkDocument', 'WorkDocumentVersion',
     ]);
     for (const name of SERVER_MODELS) expect(server).toMatch(new RegExp(`^model ${name} \\{`, 'm'));
   });
@@ -207,7 +209,7 @@ describe('subjects, members and every reference to them stay at home', () => {
   it('holds every reference to a subject, a member or the organisation to personal, never, wherever it is', () => {
     const references = all.filter((f) => /(?:^s|S)ubjectId$|(?:^m|M)emberId$|^organisationId$|^mergedIntoId$/.test(f.name));
     expect(references.map((f) => `${f.model}.${f.name}`).sort()).toEqual([
-      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId',
+      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId',
       'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
@@ -236,7 +238,7 @@ describe('subjects, members and every reference to them stay at home', () => {
     }
     // Every reference of the list above is found this way too, and the task's, which is a directive.
     expect(found.sort()).toEqual([
-      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
       'WorkFeeDocument.recipientSubjectId', 'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);

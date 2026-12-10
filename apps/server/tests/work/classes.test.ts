@@ -27,6 +27,8 @@ describe('the classes of the Work fields (spec §11.1)', () => {
       'WorkFolderFile', 'WorkActivity',
       // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
       'WorkMcpConnection', 'WorkMcpEvent',
+      // A practice's documents (spec 2026-12-07-work-documents-design).
+      'WorkDocument', 'WorkDocumentVersion',
     ]));
   });
 
