@@ -354,6 +354,30 @@ async function importFile(userId: string, input: z.infer<typeof importDocumentSc
   }
 }
 
+/**
+ * Where a file an AI application asks to add would go, read before the lawyer is asked (G-726): the practice, and for a
+ * new version the document it goes over. Refuses as the write would, so that nothing is asked for a place that is not there.
+ */
+export function importDestination(userId: string, input: z.infer<typeof importDocumentSchema>): Promise<{ practice: string; practiceTitle: string; document: null }> {
+  requireWorkStore();
+  return inWork(userId, async (tx, registerId) => {
+    const practice = await livePractice(tx, registerId, input.practice);
+    await placeOf(tx, practice.id, input.proceeding, input.event);
+    const { name } = await tx.dossier.findUniqueOrThrow({ where: { id: practice.dossierId }, select: { name: true } });
+    return { practice: practice.code, practiceTitle: name, document: null };
+  });
+}
+
+export function versionDestination(userId: string, id: string, version: number): Promise<{ practice: string; practiceTitle: string; document: string }> {
+  requireWorkStore();
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    assertVersion(row.version, version);
+    const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true, dossier: { select: { name: true } } } });
+    return { practice: practice.code, practiceTitle: practice.dossier.name, document: row.name };
+  });
+}
+
 // --- Changes, the trash ------------------------------------------------------------------------------------------
 
 /** A document's columns that a change may touch, by the name its event gives them. */

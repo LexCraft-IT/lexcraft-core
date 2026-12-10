@@ -35,6 +35,9 @@ export function sourceOfRequest(req: object, _res: unknown, next: () => void): v
   requestSources.run(typeof connectionId === 'string' ? { source: 'mcp', connectionId } : { source: 'app', connectionId: null }, next);
 }
 
+/** Runs `fn` as a write of this AI application's connection: for the one it makes outside a request (a file, G-726). */
+export const asConnection = <T>(connectionId: string, fn: () => Promise<T>): Promise<T> => requestSources.run({ source: 'mcp', connectionId }, fn);
+
 /** From here to the end of the transaction, the changes are this member's: the account has just become its own. */
 export function writeFromNowAs(memberId: string): void {
   const writer = storage.getStore();
