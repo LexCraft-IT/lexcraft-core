@@ -31,7 +31,7 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
   - \`Documenti.md\`: i collegamenti ai documenti del cliente dove si trovano, mai copie.
 - \`Note ancorate/\`: le note su un passaggio di una fonte, un file ciascuna, uguale per tutte le pratiche che hanno quell'articolo (una nota ancorata appartiene all'articolo, non a una pratica). Il file mostra il passaggio, la fonte e le pratiche che la contengono; ogni pratica ha un collegamento alla nota nel blocco «Note ancorate» del suo file.
 - \`Scadenzario/\`: \`Settimana.md\`, \`Mese.md\`, \`Allarmi.md\`, \`Regole.md\`. Sono viste scritte dall'app, in sola lettura: per sapere cosa scade non serve girare ogni pratica.
-- \`_lexcraft/\`: i file dell'app.
+- \`_lexcraft/\`: i file dell'app. In \`_lexcraft/rimossi/\` stanno i file di ciò che è nel cestino (una pratica, un evento…): non sono pratiche in corso e l'app non li rilegge; se la scheda viene ripristinata, il suo file torna al suo posto.
 
 ## Cosa si può modificare
 
