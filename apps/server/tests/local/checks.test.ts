@@ -55,6 +55,9 @@ const VALID: Record<string, Record<string, unknown>> = {
   work_entries: { kind: 'time', minutes: 60 },
   work_fee_documents: { kind: 'proforma', status: 'draft' },
   work_collections: { amount_cents: 100 },
+  // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
+  work_mcp_connections: { client: 'claude-desktop', token_hash: 'a'.repeat(64) },
+  work_mcp_events: { kind: 'delete', outcome: 'confirm_accepted' },
 };
 // One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
 const BREAKS: Record<string, Record<string, unknown>> = {
@@ -132,6 +135,11 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_fee_documents_amount_check: { amount_cents: -1 },
   work_fee_documents_proforma_check: { proforma_id: 'a-proforma-of-a-proforma' },
   work_collections_amount_check: { amount_cents: 0 },
+  work_mcp_connections_client_check: { client: 'chatgpt' },
+  work_mcp_connections_token_hash_check: { token_hash: 'a'.repeat(63) },
+  work_mcp_connections_access_check: { access: 'admin' },
+  work_mcp_events_kind_check: { kind: 'purge' },
+  work_mcp_events_outcome_check: { outcome: 'deleted' },
   work_groups_name_check: { name: '\t' },
 };
 

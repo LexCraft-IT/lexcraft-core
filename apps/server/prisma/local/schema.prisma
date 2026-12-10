@@ -3209,3 +3209,59 @@ model WorkActivity {
   @@index([registerId, type, at])
   @@map("work_activity")
 }
+
+/// An AI application the lawyer connected to his Work (spec 2026-12-08-desktop-local-mcp §5): the token lives in that
+/// application's own configuration, written by the app's shell after its dialog; only its SHA-256 is kept here. A
+/// revoked connection keeps its row (the events name it) and opens nothing. Never mirrored: nothing of it is about
+/// the law, and a connection is the lawyer's own.
+model WorkMcpConnection {
+  id         String    @id @default(uuid()) /// class: personal; mirror: never
+  // claude-desktop, claude-code or other.
+  client     String /// class: personal; mirror: never
+  // full (read and write, as the lawyer) or read (G-715: his choice, per application).
+  access     String    @default("full") /// class: personal; mirror: never
+  tokenHash  String    @unique @map("token_hash") /// class: personal; mirror: never
+  lastUsedAt DateTime? @map("last_used_at") /// class: personal; mirror: never
+  revokedAt  DateTime? @map("revoked_at") /// class: personal; mirror: never
+  version    Int       @default(1) /// class: personal; mirror: never
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([client, revokedAt])
+  @@map("work_mcp_connections")
+}
+
+/// What an AI application did through its connection (spec 2026-12-08-desktop-local-mcp §8, the granularity rule of
+/// 7 December 2026): one row per request and per step of a deletion's confirmation, typed (`v`). The route's pattern,
+/// never its path's values but the one code or id it names; the refusal's stable name, never its sentence; no value
+/// of a body, a query or an answer. Never mirrored, never sent: sharing these is a separate decision of the owners.
+model WorkMcpEvent {
+  id           String   @id @default(uuid()) /// class: personal; mirror: never
+  v            Int      @default(1) /// class: personal; mirror: never
+  at           DateTime /// class: personal; mirror: never
+  connectionId String   @map("connection_id") /// class: personal; mirror: never
+  // The tool the MCP process says it is running, when it says one ([a-z0-9_], up to 64).
+  tool         String? /// class: personal; mirror: never
+  // read, write, delete or confirm.
+  kind         String /// class: personal; mirror: never
+  // ok, refused, failed, rate_limited, or a confirmation's step (confirm_asked, confirm_accepted, confirm_declined,
+  // confirm_expired, confirm_refused).
+  outcome      String /// class: personal; mirror: never
+  // The refusal's stable name (`error` of the answer), when it gave one.
+  error        String? /// class: personal; mirror: never
+  status       Int? /// class: personal; mirror: never
+  method       String? /// class: personal; mirror: never
+  // The allow-list's pattern, as `/practices/:code`.
+  route        String? /// class: personal; mirror: never
+  // The code or id the path names (P-001, E-007, a row's id), made by the app: never a name.
+  target       String? /// class: personal; mirror: never
+  durationMs   Int?     @map("duration_ms") /// class: personal; mirror: never
+  // Rows are never changed: as on every row, a version and the dates all the same.
+  version      Int      @default(1) /// class: personal; mirror: never
+  createdAt    DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt    DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([connectionId, at])
+  @@index([connectionId, kind, outcome, at])
+  @@map("work_mcp_events")
+}

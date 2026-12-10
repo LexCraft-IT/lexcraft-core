@@ -8,6 +8,7 @@ import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, whenReady, win
 import { openWindowSession } from './profile';
 import { localSources, type SourcesForward } from './sources';
 import { onlineStatus } from './onlineStatus';
+import { mcpRoutes, type McpChannel } from './mcp';
 
 /**
  * The page's policy. The window loads http://127.0.0.1, so this header is the page's only policy: the production
@@ -42,6 +43,8 @@ export interface LocalServerOptions {
    * request that reaches the app. Without it nothing is waited for.
    */
   ready?: () => Promise<void>;
+  /** The AI applications' connections (spec 2026-12-08-desktop-local-mcp §5): the page's routes. Null: none. */
+  mcp?: McpChannel | null;
 }
 
 /**
@@ -49,7 +52,7 @@ export interface LocalServerOptions {
  * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
  * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, ready = () => Promise.resolve() }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, ready = () => Promise.resolve(), mcp = null }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -78,6 +81,10 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
 
   // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
   local.use(onlineStatus(online?.access ?? null));
+  // The page's view of the connected AI applications, behind the same guards: it asks, the shell's dialog decides.
+  // They read the file, so they wait for it as the app does.
+  const mcpPage = whenReady(ready, mcpRoutes(mcp));
+  local.use((req, res, next) => (req.path.startsWith('/api/local/mcp/') ? mcpPage(req, res, next) : next()));
   local.use(localSources(version, online));
   // The app answers /api, as online behind the ingress; its own 404 is the last word there. After the exchange above
   // it is the one part that reads the database, so it waits for the file to be ready; the online status and the

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
-import { currentWriter, writingAs, type Writer } from '../author';
+import { currentRequestSource, currentWriter, writingAs, type Writer } from '../author';
 import { workDb } from '../db';
 import { ensureWorkReady } from '../registers';
 import { ensureSelfMember } from '../self';
@@ -23,7 +23,10 @@ export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
  * gets its id too, null on a file the members step has not been through.
  */
 export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>): Promise<T> {
-  const writer: Writer = { memberId: null, source: changeSource.getStore() ?? 'app' };
+  // The folder's read-back says it is the folder, even when the write that woke it came from an AI application's request
+  // (the async context follows the job's timer); every other write is of the request being answered.
+  const named = changeSource.getStore();
+  const writer: Writer = { memberId: null, ...(named ? { source: named, connectionId: null } : currentRequestSource()) };
   return writingAs(writer, () =>
     workDb.$transaction(async (tx) => {
       const register = await ensureWorkReady(tx, userId);
@@ -105,7 +108,9 @@ export async function logChangesOf(
       .map(([field, value]) => ({
         registerId,
         at,
-        author: null,
+        // Which AI application wrote, for a write through its channel (spec 2026-12-08-desktop-local-mcp §3): its
+        // connection's id, never its name.
+        author: writer.source === 'mcp' && writer.connectionId ? `mcp:${writer.connectionId}` : null,
         authorMemberId: writer.memberId,
         entity,
         code,
