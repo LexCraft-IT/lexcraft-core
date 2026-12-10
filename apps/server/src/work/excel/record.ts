@@ -1,6 +1,5 @@
 import { recordActivity, type ActivityData } from '../activity';
 import { workDb } from '../db';
-import { inWork } from '../service/common';
 import type { Op, Plan, Outcome } from './plan';
 import type { SheetId } from './layout';
 
@@ -11,10 +10,14 @@ import type { SheetId } from './layout';
 
 type ExcelEvent = 'excel_exported' | 'excel_import_previewed' | 'excel_imported';
 
-/** Records `data` in the user's register, outside any transaction of the operation; never throws and never changes its outcome. */
+/**
+ * Records `data` in the user's register, outside any transaction of the operation; never throws and never changes its outcome.
+ * The register is looked up, not made (`inWork` would): recording a refusal must not write a register or a member, which
+ * would also make another user's held preview stale.
+ */
 export async function recordExcel<T extends ExcelEvent>(userId: string, type: T, data: ActivityData<T>): Promise<void> {
-  const registerId = await inWork(userId, async (_tx, id) => id).catch(() => null);
-  if (registerId !== null) await recordActivity(workDb, registerId, type, data);
+  const register = await workDb.workRegister.findFirst({ where: { userId, kind: 'main' }, select: { id: true } }).catch(() => null);
+  if (register) await recordActivity(workDb, register.id, type, data);
 }
 
 /** The rows of each sheet by what the plan makes of them, for the sheets the file has. */

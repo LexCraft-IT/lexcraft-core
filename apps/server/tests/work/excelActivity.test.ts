@@ -2,7 +2,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { ACTIVITY } from '../../src/work/activity';
-import { clearHeldPreview } from '../../src/work/excel/import';
 import { SHEETS } from '../../src/work/excel/layout';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { REFUSALS, refusalCode } from '../../src/work/excel/read';
@@ -11,12 +10,16 @@ import { writeWorkbook } from '../../src/work/excel/xlsx';
 import { handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+
 /**
  * The typed events of the workbook (`src/work/excel/record.ts`): one for each export, preview and import, however it ends,
  * with counts and closed names. The values of the file, its name and its folder are never in one.
  */
 
 afterEach(() => {
+  if (!onLocalFile) return;
   detachShellPicker();
   clearHeldPreview();
   cleanFolders();
