@@ -69,6 +69,12 @@ const serialize = (row: WorkLetterhead | null): Letterhead =>
         margins: row.margins as unknown as Letterhead['margins'],
       };
 
+/** The look of a document made now, with the logo's bytes. */
+export async function currentLetterhead(tx: WorkTx): Promise<{ look: Letterhead; logo: Buffer | null }> {
+  const row = await current(tx);
+  return { look: serialize(row), logo: row?.logo ? Buffer.from(row.logo) : null };
+}
+
 export const getLetterhead = (userId: string): Promise<Letterhead> => inWork(userId, async (tx) => serialize(await current(tx)));
 
 type Data = Partial<Pick<WorkLetterhead, 'logo' | 'logoType'>> & Omit<Letterhead, 'version' | 'hasLogo'>;

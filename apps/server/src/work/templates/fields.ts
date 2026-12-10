@@ -23,7 +23,7 @@ const group = (prefix: string, title: string, of: string, rows: ReadonlyArray<re
 
 export const TEMPLATE_FIELDS: readonly TemplateFieldInfo[] = [
   ...group('studio', 'Studio e avvocato', 'dello studio', [['nome', 'nome']]),
-  ...group('avvocato', 'Studio e avvocato', "dell'avvocato", [...CARD, ['foro', 'foro']]),
+  ...group('avvocato', 'Studio e avvocato', "dell'avvocato", [['titolo', 'titolo'], ...CARD, ['foro', 'foro']]),
   ...group('cliente', 'Cliente', 'del cliente', CARD),
   ...group('clienti', 'Cliente', 'di tutti i clienti', [['nomi', 'nomi']]),
   ...group('controparte', 'Controparte', 'della controparte', CARD),

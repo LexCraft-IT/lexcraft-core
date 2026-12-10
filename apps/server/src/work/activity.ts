@@ -41,6 +41,20 @@ const documentPreview = z.enum(['pdf', 'image', 'docx']).nullable();
 
 /** A field of the templates' closed list (`templates/fields.ts`): it says nothing about anybody. */
 const templateField = z.string().refine(isTemplateField);
+/** One of the app's own templates, by its key, or one of the firm's, which is not named. */
+const templateName = z.union([z.literal('firm'), z.string().regex(/^lexcraft\.[a-z-]{1,60}$/)]);
+const templateUse = {
+  template: templateName,
+  proceeding: z.boolean(),
+  eventType: z.enum(['hearing', 'deadline', 'check']).nullable(),
+  signer: z.boolean(),
+  filled: z.array(templateField).max(100),
+  missing: z.array(templateField).max(100),
+  asksAnswered: count,
+  asksLeft: count,
+  clients: count,
+  counterparties: count,
+};
 
 export const ACTIVITY = {
   /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
@@ -221,6 +235,21 @@ export const ACTIVITY = {
       fields: z.array(templateField).max(100),
       letterhead: z.boolean(),
     }).strict(),
+  },
+  /** A template tried on a practice: which of the app's or «firm», what was chosen, which fields of the list had a value. */
+  template_previewed: {
+    version: 1,
+    schema: z.object({ result: documentResult, ...templateUse, ms: count }).strict(),
+  },
+  /** A document made from one, however it ended. */
+  document_generated: {
+    version: 1,
+    schema: z.object({ result: z.enum(['done', 'template_changed', ...DOCUMENT_REFUSALS, 'failed']), ...templateUse, bytes: count, nameChanged: z.boolean(), folderChanged: z.boolean(), ms: count }).strict(),
+  },
+  /** An export, or its refusal: how many places held something known, by kind. */
+  template_exported: {
+    version: 1,
+    schema: z.object({ result: z.enum(['done', 'refused']), template: templateName, name: count, code: count, contact: count, address: count }).strict(),
   },
   template_removed: { version: 1, schema: z.object({ how: z.enum(['trashed', 'restored', 'deleted']) }).strict() },
   letterhead_saved: {

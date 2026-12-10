@@ -320,6 +320,16 @@ export interface MemberView {
 
 /** The stable names of the refusals a page acts on (`error`), beside the Italian sentence (`detail`). */
 export type WorkErrorName =
+  /** The template has a newer version than the one previewed. */
+  | 'template_changed'
+  /** A deletion for good of a template that is not in the trash. */
+  | 'template_live'
+  /** A template past the bounds of its text (422). */
+  | 'template_too_large'
+  /** A change of one of the app's templates: it is copied first. */
+  | 'template_builtin'
+  /** An export of a template that holds known data (the body also carries `places`). */
+  | 'template_names_people'
   | 'version_conflict'
   /** A subject a live party of a live practice names is not trashed. */
   | 'subject_in_use'
@@ -619,6 +629,8 @@ export interface DocumentVersion {
   addedBy: MemberRef | null;
   note: string | null;
   createdAt: string;
+  /** The template it was made from (its uuid, or the key of one of the app's); null: a file brought in, or a template gone for good. */
+  template: { id: string; name: string; number: number } | null;
 }
 
 export interface Document {
@@ -757,7 +769,8 @@ export interface DocumentTemplate {
   /** The app's only: the day its text was approved; null: «Da approvare». Always null for the firm's. */
   approvedOn: Day | null;
   copiedFrom: string | null;
-  updatedAt: Iso;
+  /** Null for the app's: they change with the app. */
+  updatedAt: Iso | null;
   deletedAt: Iso | null;
 }
 /** `GET /document-templates/:id` (`?number=`: that version's text), and the answer of every write. The newest version first. */
@@ -774,6 +787,60 @@ export interface DocumentTemplateInput {
   folder?: string;
   letterhead?: boolean;
   body: TemplateText;
+}
+
+/** The body of `POST /document-templates/:id/preview`. */
+export interface TemplateUse {
+  practice: string;
+  proceeding?: string | null;
+  event?: string | null;
+  /** A member's id; left out: the practice's responsible. */
+  signer?: string | null;
+  /** By the question's label; one left out, or empty, is missing. Each up to 4,000 characters. */
+  answers?: Array<{ ask: string; value: string }>;
+}
+export interface TemplatePreview {
+  /** The template's version the preview was made with. */
+  number: number;
+  /** The fields and the questions the template uses; `value` null: missing. */
+  fields: Array<{ name: string; label: string; value: string | null }>;
+  asks: Array<{ ask: string; value: string | null }>;
+  /** Over one, the page says which was taken: the first. */
+  clients: number;
+  counterparties: number;
+  proposedName: string;
+  folder: string;
+  /** False: one of the app's that nobody approved yet. The document will say so too. */
+  approved: boolean;
+  /** The text with the values in place: what is missing is still a `field` or an `ask`. */
+  body: TemplateText;
+}
+/** `POST /documents/from-template`. */
+export interface DocumentFromTemplateInput extends TemplateUse {
+  template: string;
+  /** The `number` the preview answered; the template changed since: 409 `template_changed`. */
+  number: number;
+  name?: string;
+  folder?: string;
+  date?: Day;
+}
+export interface DocumentFromTemplate {
+  document: DocumentDetail;
+  missing: { fields: string[]; asks: string[] };
+}
+/** `GET /document-templates/:id/export`: nothing of a client or of the firm. */
+export interface TemplateExport {
+  format: 'lexcraft-template';
+  formatVersion: 1;
+  name: string;
+  description: string | null;
+  body: TemplateText;
+}
+/** Each of `places`, in the 409 `template_names_people` of an export: where, by the text's block, never what. */
+export interface TemplatePlaceFound {
+  where: 'name' | 'description' | 'text';
+  block: number | null;
+  kind: 'name' | 'code' | 'contact' | 'address';
 }
 
 export interface LetterheadLine {

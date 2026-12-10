@@ -26,7 +26,7 @@ describe.skipIf(!onLocalFile)('document templates', () => {
     expect(made.versions).toMatchObject([{ number: 1, addedBy: { name: 'avvocato' } }]);
     await make(api, { name: 'Accordo' });
     const list = (await api.get('/document-templates')).body.templates;
-    expect(list.map((row: { name: string }) => row.name)).toEqual(['Accordo', 'Diffida']);
+    expect(list.filter((row: { origin: string }) => row.origin === 'firm').map((row: { name: string }) => row.name)).toEqual(['Accordo', 'Diffida']);
     expect(list[0]).not.toHaveProperty('body');
     expect((await api.get(`/document-templates/${made.id}`)).body).toEqual(made);
     expect((await api.get('/document-templates/fields')).body.fields).toContainEqual({ name: 'avvocato.foro', label: "foro dell'avvocato", group: 'Studio e avvocato' });
@@ -63,7 +63,7 @@ describe.skipIf(!onLocalFile)('document templates', () => {
     expect((await api.del(`/document-templates/${made.id}/permanent?version=1`)).body.error).toBe('template_live');
     expect((await api.del(`/document-templates/${made.id}?version=1`)).body).toEqual({ id: made.id, version: 2 });
     expect((await api.get(`/document-templates/${made.id}`)).status).toBe(404);
-    expect((await api.get('/document-templates')).body.templates).toEqual([]);
+    expect((await api.get('/document-templates')).body.templates.filter((row: { origin: string }) => row.origin === 'firm')).toEqual([]);
     expect((await api.get('/document-templates?trashed=true')).body.templates).toHaveLength(1);
     expect((await api.post(`/document-templates/${made.id}/restore`, { version: 2 })).body).toMatchObject({ version: 3, deletedAt: null });
     await api.del(`/document-templates/${made.id}?version=3`);

@@ -28,9 +28,10 @@ import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hou
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
 import { assigneeSchema, assigneesQuerySchema, createEventTasks, createTasksSchema, listTaskAssignees, listTemplates, putTemplates, putTemplatesSchema, setTaskAssignee, taskProposals } from './service/eventTasks';
 import { completeImpegno, completeImpegnoSchema, createImpegno, createImpegnoSchema, readImpegno, trashImpegno, updateImpegno, updateImpegnoSchema } from './service/impegni';
-import { createTemplate, createTemplateSchema, deleteTemplateForGood, getTemplate, listTemplates as listDocumentTemplates, restoreTemplate, templateQuerySchema, templatesQuerySchema, trashTemplate, updateTemplate, updateTemplateSchema } from './service/documentTemplates';
+import { createTemplate, createTemplateSchema, deleteTemplateForGood, listTemplates as listDocumentTemplates, restoreTemplate, templateQuerySchema, templatesQuerySchema, trashTemplate, updateTemplate, updateTemplateSchema } from './service/documentTemplates';
 import { getLetterhead, getLogo, letterheadSchema, logoQuerySchema, MAX_LOGO_BYTES, putLetterhead, putLogo, removeLogo } from './service/letterhead';
 import { TEMPLATE_FIELDS } from './templates/fields';
+import { builtinSummaries, copySchema, copyTemplate, exportTemplate, fromTemplateSchema, isBuiltin, makeDocument, previewTemplate, readTemplate, TEMPLATE_NAMES_PEOPLE, templateId, templateUseSchema } from './service/templateUse';
 import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
@@ -89,8 +90,15 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId', 'templateId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
+}
+
+// A template's is a uuid, or the key of one that comes with the app.
+router.param('templateId', (_req, _res, next, value: string) => next(templateId(value) ? undefined : new AppError(404, 'Non trovato.')));
+/** One of the app's templates is read, copied and used, never changed. */
+function firmOnly(req: Request, _res: Response, next: NextFunction): void {
+  next(isBuiltin(req.params.templateId) ? new AppError(409, 'Questo modello fa parte di LexCraft e non si modifica: copiarlo, e modificare la copia.', 'template_builtin') : undefined);
 }
 
 /** The session's user: `authenticate` has set it. */
@@ -577,7 +585,10 @@ router.get('/documents/:documentId/content', async (req, res) => {
 // --- Document templates and the letterhead (spec 2026-12-10-work-document-templates-design §10) ---------------------
 
 router.get('/document-templates', async (req, res) => {
-  res.json({ templates: await listDocumentTemplates(who(req), templatesQuerySchema.parse(req.query)) });
+  const query = templatesQuerySchema.parse(req.query);
+  const firm = await listDocumentTemplates(who(req), query);
+  // The app's first, and never in the trash.
+  res.json({ templates: query.trashed === 'true' ? firm : [...builtinSummaries(), ...firm] });
 });
 router.post('/document-templates', async (req, res) => {
   created(res, await createTemplate(who(req), createTemplateSchema.parse(req.body)));
@@ -587,20 +598,39 @@ router.get('/document-templates/fields', (_req, res) => {
   res.json({ fields: TEMPLATE_FIELDS });
 });
 router.get('/document-templates/:templateId', async (req, res) => {
-  res.json(await getTemplate(who(req), req.params.templateId, templateQuerySchema.parse(req.query).number));
+  res.json(await readTemplate(who(req), req.params.templateId, templateQuerySchema.parse(req.query).number));
 });
-router.patch('/document-templates/:templateId', async (req, res) => {
+router.patch('/document-templates/:templateId', firmOnly, async (req, res) => {
   res.json(await updateTemplate(who(req), req.params.templateId, updateTemplateSchema.parse(req.body)));
 });
-router.delete('/document-templates/:templateId', async (req, res) => {
+router.delete('/document-templates/:templateId', firmOnly, async (req, res) => {
   res.json(await trashTemplate(who(req), req.params.templateId, versionOf(req)));
 });
-router.post('/document-templates/:templateId/restore', async (req, res) => {
+router.post('/document-templates/:templateId/restore', firmOnly, async (req, res) => {
   res.json(await restoreTemplate(who(req), req.params.templateId, versionQuerySchema.parse(req.body).version));
 });
-router.delete('/document-templates/:templateId/permanent', async (req, res) => {
+router.delete('/document-templates/:templateId/permanent', firmOnly, async (req, res) => {
   await deleteTemplateForGood(who(req), req.params.templateId, versionOf(req));
   res.status(204).end();
+});
+
+router.post('/document-templates/:templateId/copy', async (req, res) => {
+  created(res, await copyTemplate(who(req), req.params.templateId, copySchema.parse(req.body)));
+});
+/** Writes nothing: a POST because what a question is answered never travels in an address. */
+router.post('/document-templates/:templateId/preview', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json(await previewTemplate(who(req), req.params.templateId, templateUseSchema.parse(req.body)));
+});
+router.get('/document-templates/:templateId/export', async (req, res) => {
+  const answer = await exportTemplate(who(req), req.params.templateId);
+  if ('places' in answer) return void res.status(409).json({ ...TEMPLATE_NAMES_PEOPLE, places: answer.places });
+  res.set('Cache-Control', 'no-store');
+  res.json(answer.file);
+});
+router.post('/documents/from-template', async (req, res) => {
+  requireWorkStore();
+  created(res, await makeDocument(who(req), fromTemplateSchema.parse(req.body)));
 });
 
 const logoUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: MAX_LOGO_BYTES, files: 1, fields: 0, parts: 1 } });

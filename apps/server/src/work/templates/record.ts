@@ -6,7 +6,7 @@ import { workDb } from '../db';
  * no. A template's name, its text and its questions are words the lawyer wrote: counted, never recorded. The register is
  * the session's main one, looked up and never made; outside any transaction; never throws.
  */
-export type TemplateEvent = Extract<ActivityType, `template_${string}` | 'letterhead_saved'>;
+export type TemplateEvent = Extract<ActivityType, `template_${string}` | 'letterhead_saved' | 'document_generated'>;
 
 export async function recordTemplate<T extends TemplateEvent>(userId: string, type: T, data: ActivityData<T>): Promise<void> {
   const register = await workDb.workRegister.findFirst({ where: { userId, kind: 'main' }, select: { id: true } }).catch(() => null);

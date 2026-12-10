@@ -122,19 +122,27 @@ export function getTemplate(userId: string, id: string, number?: number): Promis
   return inWork(userId, async (tx) => detail(tx, await liveTemplate(tx, id), number));
 }
 
-const recordSave = (userId: string, saved: DocumentTemplateDetail, body: TemplateBody, how: 'new' | 'version') =>
-  recordTemplate(userId, 'template_saved', { how, copiedFrom: null, ...sizeOf(body), asks: saved.asks.length, fields: saved.fields, letterhead: saved.letterhead });
+const recordSave = (userId: string, saved: DocumentTemplateDetail, body: TemplateBody, how: 'new' | 'copy' | 'version') =>
+  recordTemplate(userId, 'template_saved', { how, copiedFrom: how === 'copy' ? saved.copiedFrom : null, ...sizeOf(body), asks: saved.asks.length, fields: saved.fields, letterhead: saved.letterhead });
 
-export async function createTemplate(userId: string, input: z.infer<typeof createTemplateSchema>): Promise<DocumentTemplateDetail> {
+/** A live template's current text, for the one that uses it. */
+export async function firmText(tx: WorkTx, id: string) {
+  const row = await liveTemplate(tx, id);
+  const current = await currentOf(tx, row.id);
+  return { id: row.id, name: row.name, folder: row.folder, letterhead: row.letterhead, number: current.number, body: bodyOf(current) };
+}
+
+/** `copy`: the template is a copy, of one of the app's (its key) or of one of the firm's. */
+export async function createTemplate(userId: string, input: z.infer<typeof createTemplateSchema>, copy?: { copiedFrom: string | null }): Promise<DocumentTemplateDetail> {
   const body = readBody(input.body);
   const saved = await inWork(userId, async (tx, registerId, selfMemberId) => {
-    const data = { name: input.name, description: input.description ?? null, folder: input.folder ?? '', letterhead: input.letterhead ?? false };
+    const data = { name: input.name, description: input.description ?? null, folder: input.folder ?? '', letterhead: input.letterhead ?? false, copiedFrom: copy?.copiedFrom ?? null };
     const row = await tx.workDocumentTemplate.create({ data });
     await tx.workDocumentTemplateVersion.create({ data: { templateId: row.id, number: 1, body: body as object, memberId: selfMemberId } });
     await logTemplate(tx, registerId, null, { ...data, textVersion: 1 });
     return detail(tx, row);
   });
-  await recordSave(userId, saved, body, 'new');
+  await recordSave(userId, saved, body, copy ? 'copy' : 'new');
   return saved;
 }
 

@@ -22,7 +22,7 @@ const UNKNOWN = 'Il testo del modello contiene qualcosa che non si può salvare.
 const NOT_TEXT = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f‪-‮⁦-⁩]/g;
 /** Half of a pair, which no file can carry. */
 const LONE = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
-const clean = (value: string): string => value.normalize('NFC').replace(/[\t\n\r]/g, ' ').replace(NOT_TEXT, '').replace(LONE, '\ufffd');
+export const clean = (value: string): string => value.normalize('NFC').replace(/[\t\n\r]/g, ' ').replace(NOT_TEXT, '').replace(LONE, '\ufffd');
 
 const marks = z.array(z.enum(['bold', 'italic', 'underline'], { error: UNKNOWN })).max(3).transform((list) => [...new Set(list)]).optional();
 const inline = z.discriminatedUnion(
