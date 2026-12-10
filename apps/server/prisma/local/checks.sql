@@ -144,6 +144,15 @@ CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR (
 -- table: work_collections
 CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)
 
+-- table: work_mcp_connections
+CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other'))
+CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
+CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
+
+-- table: work_mcp_events
+CONSTRAINT "work_mcp_events_kind_check" CHECK ("kind" IN ('read', 'write', 'delete', 'confirm'))
+CONSTRAINT "work_mcp_events_outcome_check" CHECK ("outcome" IN ('ok', 'refused', 'failed', 'rate_limited', 'confirm_asked', 'confirm_accepted', 'confirm_declined', 'confirm_expired', 'confirm_refused'))
+
 -- table: work_documents
 CONSTRAINT "work_documents_name_check" CHECK (length("name") BETWEEN 1 AND 255 AND instr("name", char(0)) = 0)
 CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)

@@ -8,7 +8,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
  * Outside any `inWork` (a one-time step, a test that writes by hand) nobody is writing: no member, source `app`.
  */
 export type WorkSource = 'app' | 'workbook' | 'import' | 'merge' | 'mcp' | 'folder';
-export type Writer = { memberId: string | null; source: WorkSource };
+/** `connectionId`: the AI application's connection, for a write through its channel (source `mcp`). */
+export type Writer = { memberId: string | null; source: WorkSource; connectionId?: string | null };
 
 const storage = new AsyncLocalStorage<Writer>();
 
@@ -16,6 +17,23 @@ const storage = new AsyncLocalStorage<Writer>();
 export const writingAs = <T>(writer: Writer, fn: () => Promise<T>): Promise<T> => storage.run(writer, fn);
 
 export const currentWriter = (): Writer => storage.getStore() ?? { memberId: null, source: 'app' };
+
+/**
+ * Where the request being answered comes from: `mcp` for one the AI applications' channel let through
+ * (`src/local/mcp.ts`, which marks the request object itself: no header can say it), `app` otherwise. Set by Work's
+ * router for the length of the request; `inWork` gives it to the change log.
+ */
+const requestSources = new AsyncLocalStorage<{ source: WorkSource; connectionId: string | null }>();
+const MCP_REQUEST = Symbol.for('lexcraft.mcp.request');
+
+export const currentRequestSource = (): { source: WorkSource; connectionId: string | null } => requestSources.getStore() ?? { source: 'app', connectionId: null };
+
+/** Work's router's first middleware: the rest of the request runs with its source. */
+export function sourceOfRequest(req: object, _res: unknown, next: () => void): void {
+  const mark = (req as Record<symbol, unknown>)[MCP_REQUEST];
+  const connectionId = typeof mark === 'object' && mark !== null ? (mark as { connectionId?: unknown }).connectionId : undefined;
+  requestSources.run(typeof connectionId === 'string' ? { source: 'mcp', connectionId } : { source: 'app', connectionId: null }, next);
+}
 
 /** From here to the end of the transaction, the changes are this member's: the account has just become its own. */
 export function writeFromNowAs(memberId: string): void {

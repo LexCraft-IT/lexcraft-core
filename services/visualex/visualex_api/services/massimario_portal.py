@@ -31,11 +31,12 @@ from ..tools.exceptions import (
 )
 from .http_client import http_client
 from ..tools.failure_log import failure
+# The project's own User-Agent, as the decision readers send it: never a person's account (G-678 §6 #18).
+from .decisions.http import USER_AGENT
 
 log = structlog.get_logger()
 
 PORTAL_BASE = "https://www.portaledelmassimario.ipzs.it"
-USER_AGENT = "VisuaLex (+https://github.com/capazme/VisuaLexAPI)"
 # The environment can only slow the portal down: 1.5 s is the floor.
 MIN_INTERVAL = max(1.5, float(os.getenv("MASSIMARIO_MIN_INTERVAL", "1.5")))
 INVALID_RETRIES = 3

@@ -130,9 +130,9 @@ export const KEYS: Record<Kind, Record<string, KeyDef>> = {
   },
   'anchored-note': {
     id: text('The id of the note. Its identity: never changed.'),
-    pratica: link('The practice (dossier) the note belongs to.'),
-    fonte: text('The source the note is anchored in, as a link when the source has a file in Fonti.'),
+    fonte: text('Read-only. The article the note is anchored in, as the practices cite it. An edit is rewritten: the anchor lives only in the app.'),
     passaggio: text('Read-only. The passage of the source the note is anchored on. An edit is rewritten: the anchor lives only in the app.'),
+    calcolato_pratiche: list('Computed. The practices that hold the article, as links: each of their files links to this note.'),
   },
   documents: {
     tipo: closed(['documenti'], 'The kind of file.'),

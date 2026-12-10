@@ -78,7 +78,8 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     expect({ status: page.status, html: page.text.includes('<title>LexCraft</title>') }).toEqual({ status: 200, html: true });
     expect(JSON.parse((await call(port, { path: '/api/local/online', headers: window() })).text)).toEqual({ available: false, signedIn: false, glosse: false });
     expect((await call(port, { path: '/version', headers: window() })).status).toBe(200);
-    expect((await call(port, { path: '/health', headers: window() })).status).toBe(503);
+    // The health check is answered here, with or without an online origin (G-678 §6 #7).
+    expect((await call(port, { path: '/health', headers: window() })).status).toBe(200);
     expect(passes).toBe(1);
 
     // The app waits: with the session, and without it (it is the app that asks for the session, after the gate).

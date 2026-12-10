@@ -44,3 +44,8 @@ export function localShellPicker(): (write: (line: string) => void) => { handleL
   return (require('../work/excel/pick') as { attachShellPicker: (write: (line: string) => void) => { handleLine: (line: string) => boolean; close: () => void } })
     .attachShellPicker;
 }
+
+/** The AI applications' connections and events on the local file (`src/work/mcp.ts`), reached the same way. */
+export function localMcpStore(): import('./mcp').McpStore {
+  return (require('../work/mcp') as { mcpStore: () => import('./mcp').McpStore }).mcpStore();
+}
