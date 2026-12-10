@@ -434,7 +434,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The workbook's are `excel_exported`, `excel_import_previewed` and `excel_imported` (`excel/record.ts`): one for each
   operation however it ends, `result` being `done`, `failed` or a name of the closed list `EXCEL_REFUSALS`
   (`excel/refusals.ts`), which the page is answered too, as `error`. A new refusal of the workbook takes its name there.
-  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`.
+  The documents' are `document_imported`, `document_version_added`, `document_updated`, `document_trashed`,
+  `document_restored`, `document_deleted`, `document_opened`, `document_previewed` and `document_text_read`: an action of
+  `service/documents.ts` runs inside `recorded` (`documents/record.ts`), which records it after its transaction, however
+  it ends. `result` is `done`, `failed` or a name of `DOCUMENT_REFUSALS` (`documents/refusals.ts`); no document's id is in
+  one, since a document deleted for good leaves nothing to follow it by. A request whose fields are not valid never
+  reaches the service and is not recorded; nor are the lists.
+  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`, `tests/work/documentActivity.test.ts`.
 - The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
   `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
   (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian
