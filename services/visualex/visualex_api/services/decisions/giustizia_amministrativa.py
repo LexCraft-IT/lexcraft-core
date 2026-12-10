@@ -6,10 +6,11 @@ TAR's seat (design 2026-10-12-administrative-courts §2, D1); the resolver choos
 search lists (§5) and reads the text of the one it chose.
 
 - **The search** is the portal's «Decisioni e pareri» form (a Liferay portlet). A server can post
-  it: one `GET` of the page gives the session cookie and the form, with its anti-forgery token in
-  the action and its fields named after a portlet instance. Both are read from the page every
-  time, never written here: the site can change them, and a page where the form is not found is
-  an error (`fonte_non_raggiungibile` for a route), never «not found».
+  it: one `GET` of the page gives the session cookie and the form, with its action and its fields
+  named after a portlet instance. Both are read from the page every time, never written here: the
+  site can change them (the upgrade of December 2026 moved the page, dropped the anti-forgery token
+  from the action, renamed a field and redrew the results), and a page where the form is not found
+  is an error (`fonte_non_raggiungibile` for a route), never «not found».
 - **The answer** lists every measure with that number and year at that seat: the Consiglio di
   Stato numbers each kind in its own series (n. 2270/2019 is a sentenza, an ordinanza cautelare
   and a parere), so a row carries its kind, section, case number (NRG), ECLI and document link.
@@ -48,15 +49,15 @@ from .http import decisions_http_client, http_headers
 from .model import Decision, FAMIGLIE, Identity
 from .tar_seats import BY_SLUG
 
-SEARCH_PAGE = "https://www.giustizia-amministrativa.it/web/guest/dcsnprr"
+SEARCH_PAGE = "https://www.giustizia-amministrativa.it/it/web/guest/decisione-e-pareri"
 _SEARCH_HOST = "www.giustizia-amministrativa.it"
 _DOCUMENT_HOST = "mdp.giustizia-amministrativa.it"
 _TIMEOUT = 20
 
 _FIELD = re.compile(r'name="(_decisioni_pareri_web_DecisioniPareriWebPortlet_INSTANCE_[A-Za-z0-9]{1,40}_)numeroProvvedimenti"')
 _NUMBER = re.compile(r"^(\d{4})(\d{5})$")
-# «Trovati <strong>3</strong> risultati»
-_COUNT = re.compile(r"Trovati\s*(?:<strong>\s*)?(\d+)\s*(?:</strong>\s*)?risultat", re.IGNORECASE)
+_PAGE_SIZE = 60  # the rows asked for; the portal's own default is 20
+_NO_RESULT = re.compile(r"0 risultati trovati!?")
 _WS = re.compile(r"[ \t\r\n\f\v]+")
 
 
@@ -85,7 +86,7 @@ class Result:
 
 
 def read_search_form(page: str) -> SearchForm:
-    """The form's action (with its token) and its fields' prefix, from the search page."""
+    """The form's action and its fields' prefix, from the search page."""
     soup = BeautifulSoup(page, "lxml")
     form = soup.find("form", class_="form-provvedimenti")
     field = _FIELD.search(page)
@@ -93,7 +94,9 @@ def read_search_form(page: str) -> SearchForm:
         raise SourceChanged("giustizia-amministrativa: modulo di ricerca non trovato")
     action = html.unescape(form["action"])
     parsed = urlparse(action)
-    if parsed.scheme != "https" or parsed.hostname != _SEARCH_HOST or "p_auth=" not in parsed.query:
+    # the action posts to the portal itself, and it is the portlet's search
+    if (parsed.scheme != "https" or parsed.hostname != _SEARCH_HOST
+            or parse_qs(parsed.query).get(f"{field.group(1)}jakarta.portlet.action") != ["search"]):
         raise SourceChanged("giustizia-amministrativa: azione del modulo inattesa")
     select = soup.find("select", attrs={"name": f"{field.group(1)}sedeProvvedimenti"})
     seats = frozenset(o.get("value", "").strip() for o in select.find_all("option")) if select else frozenset()
@@ -113,8 +116,8 @@ def search_fields(form: SearchForm, sede: str, numero: int, anno: int) -> dict[s
         f"{p}DataYearItem": str(int(anno)),
         f"{p}isAdvancedSearch": "false",
         f"{p}asSearchMode": "provv",
-        f"{p}searchModeRadio": "provv",
-        f"{p}pageSize": "60",
+        f"{p}searchMode": "provv",
+        f"{p}pageSize": str(_PAGE_SIZE),
         f"{p}findBtn": "true",
     }
 
@@ -124,44 +127,54 @@ def _bold(text: str, label: str) -> str | None:
     return html.unescape(m.group(1)).strip() if m else None
 
 
+def _line(node: Tag | None) -> str:
+    return " ".join(node.get_text(" ").split()) if node is not None else ""
+
+
+def _count(soup: BeautifulSoup) -> int:
+    """How many measures the answer says it found: «3 risultati trovati», or the banner «0 risultati
+    trovati!». With neither it is not the page the reader knows, and never «nothing found»: the
+    search page itself, served again, has no count."""
+    # under the results' heading: the form has an empty banner of the same class, for its own messages
+    count = _line(soup.select_one(".results__heading .summary__count"))
+    if re.fullmatch(r"[1-9][0-9]{0,8}", count):
+        return int(count)
+    if not count and _NO_RESULT.fullmatch(_line(soup.select_one(".results__heading .banner__noresult"))):
+        return 0
+    raise SourceChanged("giustizia-amministrativa: pagina dei risultati non riconosciuta")
+
+
 def read_results(page: str) -> list[Result]:
     """Every measure the answer lists. A page with no result list at all is a changed source."""
-    # the answer counts what it found («Trovati 3 risultati», «Trovati 0 risultati»): without the
-    # count it is not the page the reader knows, and never «nothing found»
-    count = _COUNT.search(page)
-    if count is None:
-        raise SourceChanged("giustizia-amministrativa: pagina dei risultati non riconosciuta")
-    if count.group(1) == "0":
-        return []
+    soup = BeautifulSoup(page, "lxml")
+    announced = _count(soup)
+    references = soup.select(".service-card .mdp-provvedimento-card__reference")
+    # a page lists at most _PAGE_SIZE rows: any other number than the announced one, under that, is
+    # a page the reader does not read whole (or one that says «0» above a list)
+    if len(references) != min(announced, _PAGE_SIZE):
+        raise SourceChanged("giustizia-amministrativa: risultati diversi da quelli annunciati")
     results = []
-    # a result names its «numero provv.»; the other items (the pager: «Risultati da 1 a 3 di 3
-    # totali») are not results
-    articles = [a for a in BeautifulSoup(page, "lxml").find_all("article", class_="ricerca--item")
-                if "numero provv" in a.get_text(" ")]
-    # a page lists at most pageSize (60) rows: fewer rows than announced, under that, is a page the
-    # reader does not read whole
-    if len(articles) < min(int(count.group(1)), 60):
-        raise SourceChanged("giustizia-amministrativa: meno risultati di quelli annunciati")
-    for article in articles:
-        links = [a["href"] for a in article.find_all("a", href=True) if not a["href"].startswith("javascript:")]
-        link = next((h for h in links if urlparse(h).scheme == "https" and urlparse(h).hostname == _DOCUMENT_HOST), None)
-        markup = str(article)
-        first = article.find("b")
-        number = _bold(markup, "numero provv.:")
-        m = _NUMBER.match(number or "")
+    for reference in references:
+        # «<b>SENTENZA</b> sede di <b>CONSIGLIO DI STATO</b>, sezione <b>SEZIONE 6</b>, numero provv.: <b>201902270</b>»
+        markup = str(reference)
+        first = reference.find("b")
+        m = _NUMBER.match(_bold(markup, "numero provv.:") or "")
+        card = reference.find_parent(class_="service-card")
+        link = next((a["href"] for a in card.select("a.visited-provvedimenti[href]")
+                     if urlparse(a["href"]).scheme == "https" and urlparse(a["href"]).hostname == _DOCUMENT_HOST), None)
         if link is None or first is None or m is None:
             # never dropped in silence: a row the reader cannot read could be the one asked for
             raise SourceChanged("giustizia-amministrativa: una riga dei risultati non è leggibile")
-        ecli = next((b.get_text(strip=True) for b in article.find_all("b")
-                     if b.get_text(strip=True).startswith("ECLI:")), None)
+        metas = [_line(meta) for meta in card.select(".service-card__meta")]
         results.append(Result(
             kind=first.get_text(" ", strip=True),
             sede=_bold(markup, "sede di") or "",
             sezione=_bold(markup, "sezione"),
             anno=int(m.group(1)), numero=int(m.group(2)),
-            nrg=_bold(markup, "Numero ricorso:"),
-            ecli=ecli,
-            url=html.unescape(link),
+            # the portal writes «NGR» for the general register number (NRG)
+            nrg=next((t[4:].strip() for t in metas if t.startswith(("NGR:", "NRG:"))), None) or None,
+            ecli=next((t for t in metas if t.startswith("ECLI:")), None),
+            url=link,
         ))
     return results
 
@@ -324,7 +337,11 @@ class GiustiziaAmministrativaReader:
         answer = await decisions_http_client.request(
             "POST", form.action, source="giustizia_amministrativa", timeout=_TIMEOUT, max_retries=1,
             data=search_fields(form, sede, numero, anno), headers=http_headers())
-        return read_results(answer.text)
+        results = read_results(answer.text)
+        if any((r.numero, r.anno) != (numero, anno) for r in results):
+            # the portal ignored a field it no longer knows: its list is not the answer asked for
+            raise SourceChanged("giustizia-amministrativa: la risposta è di un'altra ricerca")
+        return results
 
     async def text(self, result: Result) -> tuple[dict[str, str], str | None]:
         """The decision's text and its day of publication (`read_document`); ({}, None) for a
