@@ -18,7 +18,7 @@ permissions:
 # A newer push of the same branch replaces the runs of the one before: the queue is shared by the organisation's
 # repositories. Runs on main are never cancelled.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.head_ref || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
