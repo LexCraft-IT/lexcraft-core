@@ -6,6 +6,13 @@
  * - environment: LEXCRAFT_DATA_DIR (the data folder), LEXCRAFT_WEB_DIR (the built web), optionally LEXCRAFT_PORT
  *   (the preferred port, 47310 by default) and LEXCRAFT_SQL_DIR (the local SQL: `sql/` beside the bundle that
  *   `npm run build:local` makes, else prisma/local);
+ * - environment, the practice folder (spec docs/superpowers/specs/2026-11-28-work-three-levels-design.md §8): LEXCRAFT_FOLDER_DIR,
+ *   an absolute path the shell chose with its native dialog, like LEXCRAFT_DATA_DIR (no route ever takes a path, so the page
+ *   never chooses one). Without it the folder is off. With it the server writes the practices there as plain files, at start-up
+ *   and after each write to Work, and tells nothing on stdout. It refuses a folder that is the filesystem root, the data folder,
+ *   inside it, or around it (the encrypted database never sits in a plain-text folder): it logs that on stderr, once, and runs
+ *   without the folder. Optionally LEXCRAFT_FOLDER_NAMES=`codes`: the folders of the practices are named by code alone, so a path
+ *   carries no name (default `titles`: a code and a short title);
  * - stdin, first line: `key=<64 hex> launch=<secret>`. The database key comes from the system's keychain; the launch
  *   secret is made by the shell for this launch. Neither is ever written to a file, a log or the environment;
  * - stdout, once it listens on 127.0.0.1: `LEXCRAFT_READY port=<n> ready_ms=<t>`;
@@ -27,12 +34,23 @@
  * - stdout, when a source route that a lawyer's action calls needs a token it does not have (not the web's
  *   background calls, `/health` and `/fetch_alias_catalog`, which answer the 503 without asking):
  *   `LEXCRAFT_ACCESS_NEEDED reason=<missing|expired|refused>` (none held, the held one is past its time, the online
- *   server answered 401), at most one line per 5 s. The web is then answered 503 `online_sign_in`, never 401.
- *   `src/local/sources.ts` has the whole answer table;
+ *   server answered 401), at most one line per 5 s. The shell renews only when asked (G-678): unless the lawyer signed
+ *   out (`access=`), the request waits up to 8 s (`ACCESS_WAIT_MS`) for the shell's next access line, a token or
+ *   `access=`, and goes on with it; with no line in time it answers 503 `network_needed` (the renewal is stuck on the
+ *   network); otherwise the web is answered 503 `online_sign_in`, never 401. The glosse ask with
+ *   `reason=quiet` (renew with the refresh token held, never open a sign-in; a shell that does not know it ignores it),
+ *   and ask nothing once signed out; their ask has its own 5 s window, so it never swallows a search's. `src/local/sources.ts` has the whole answer table;
  * - stdout, when the lawyer presses «Collega» in the page (`POST /api/local/online/sign-in`, src/local/onlineStatus.ts):
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
+ * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
+ *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
+ *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
+ *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
+ *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
+ *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
+ *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run
@@ -59,7 +77,9 @@
  *     configuration;
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
- * - when stdin closes, however the shell ended, the server closes the database and exits.
+ * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
+ *   line (the access lines, the pick answers and the `mcp-` lines above) is read by the one reader of stdin
+ *   (`readStdin`), which does not change that contract. Any other line on stdin is ignored with a warning that never shows it.
  */
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -73,6 +93,39 @@ import { LAUNCH_SECRET } from './guards';
 const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
 const PORT_TRIES = 5;
+
+/**
+ * Why a folder the shell gave cannot hold the practice folder, or null when it can: it must be absolute, and neither the
+ * filesystem root nor the data folder, nor inside it, nor around it (the encrypted database never sits in a plain-text
+ * folder, and a plain-text folder never holds the database). The words carry no path.
+ */
+export function folderRootProblem(folderDir: string, dataDir: string): string | null {
+  if (!path.isAbsolute(folderDir)) return 'LEXCRAFT_FOLDER_DIR is not absolute: the practice folder is off';
+  // Through links, and in one case where the filesystem ignores it (Windows, macOS's default volumes): a folder given in
+  // other letters, or through a link, is the same folder.
+  const real = (folder: string): string => {
+    const resolved = path.resolve(folder);
+    let probe = resolved;
+    const rest: string[] = [];
+    for (;;) {
+      try {
+        const found = path.join(fs.realpathSync.native(probe), ...rest.reverse());
+        return process.platform === 'win32' || process.platform === 'darwin' ? found.toLowerCase() : found;
+      } catch {
+        const up = path.dirname(probe);
+        if (up === probe) return resolved;
+        rest.push(path.basename(probe));
+        probe = up;
+      }
+    }
+  };
+  const root = real(folderDir);
+  const data = real(dataDir);
+  const within = (inner: string, outer: string) => inner === outer || inner.startsWith(outer.endsWith(path.sep) ? outer : outer + path.sep);
+  if (root === path.parse(root).root) return 'LEXCRAFT_FOLDER_DIR is the filesystem root: the practice folder is off';
+  if (within(root, data) || within(data, root)) return 'LEXCRAFT_FOLDER_DIR is the data folder or holds it: the practice folder is off';
+  return null;
+}
 
 function fail(message: string): never {
   process.stderr.write(`[lexcraft] ${message}\n`);
@@ -101,10 +154,10 @@ export function derivedSecrets(keyHex: string): { jwtSecret: string; filesKey: s
 
 /**
  * Reads stdin line by line for the whole life of the process, with one reader: the first line is the launch line, the
- * ones after it are the account's access lines (`access`). A reader of its own per phase could swallow a line that
- * arrives with the first one.
+ * ones after it are the account's access lines (`access`) and the answers of the pick channel (`pick`, given to
+ * `others`). A reader of its own per phase, or per kind of line, could swallow a line that arrives with another one.
  */
-function readStdin(access: AccessHolder, mcpLine: (line: string) => boolean): Promise<string> {
+function readStdin(access: AccessHolder, others: (line: string) => boolean): Promise<string> {
   return new Promise((resolve) => {
     const lines = readline.createInterface({ input: process.stdin });
     const timer = setTimeout(() => fail('no launch line on stdin within 10 s'), 10_000);
@@ -121,11 +174,7 @@ function readStdin(access: AccessHolder, mcpLine: (line: string) => boolean): Pr
       }
       if (line.trim() === '') return;
       // Nothing of the line in the message: it may hold a token.
-      if (line.trimStart().startsWith('mcp-')) {
-        if (!mcpLine(line)) process.stderr.write('[lexcraft] ignoring an mcp line that is not one\n');
-        return;
-      }
-      if (!access.apply(line)) process.stderr.write('[lexcraft] ignoring a stdin line that is not an access line\n');
+      if (!access.apply(line) && !others(line)) process.stderr.write('[lexcraft] ignoring a stdin line the server does not know\n');
     });
   });
 }
@@ -173,9 +222,8 @@ async function main(): Promise<void> {
   const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
   if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
-  // The AI applications' lines go to the channel once it exists; one before it answers nothing this launch asked.
-  let mcpLine: (line: string) => boolean = () => false;
-  const launch = parseLaunchLine(await readStdin(access, (line) => mcpLine(line)));
+  let onShellLine: (line: string) => boolean = () => false;
+  const launch = parseLaunchLine(await readStdin(access, (line) => onShellLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
@@ -230,7 +278,7 @@ async function main(): Promise<void> {
   const { prisma } = await import('../lib/prisma');
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   let stopping = false;
@@ -277,28 +325,45 @@ async function main(): Promise<void> {
   const channel = socket || process.platform === 'win32'
     ? new McpChannel({ store: mcpStore, write: (line) => process.stdout.write(line), address: mcpAddress, onLiveCount: syncMcp, ready: () => gate.pass().then(() => gate.passed) })
     : null;
-  mcpLine = (line) => {
+  const mcpLine = (line: string): boolean => {
     const parsed = channel ? parseMcpLine(line) : null;
     if (!parsed || !channel) return false;
     void channel.apply(parsed);
     return true;
   };
   server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass, mcp: channel }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => (line.trimStart().startsWith('mcp-') ? mcpLine(line) : shellPicker.handleLine(line));
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
-  // Work's alert job: the shell shows what it writes (the contract above). After READY, so it never delays the window,
-  // and after the steps (at once, when there is none to run). Not at all when a step failed: Work answers 503 until
-  // the next launch, and the job would read a file this build expects otherwise.
+  // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
+  // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
+  // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.
+  // The practice folder (spec §8): on only when the shell gave one. A reason to refuse is told once, with no path.
+  let folderOptions: { root: string; names: 'titles' | 'codes' } | null = null;
+  const folderDir = process.env.LEXCRAFT_FOLDER_DIR;
+  if (folderDir) {
+    const root = path.resolve(folderDir);
+    const problem = folderRootProblem(folderDir, dataDir);
+    if (problem) process.stderr.write(`[lexcraft] ${problem}\n`);
+    else folderOptions = { root, names: process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles' };
+  }
   let noticeJob: { stop: () => void } | null = null;
+  let folderJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {
-    if (ready && !stopping) noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
     workReady = ready;
-    if (ready && !stopping && channel) void mcpStore.countLive().then(syncMcp, () => undefined);
+    if (!ready || stopping) return;
+    noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
+    if (folderOptions) folderJob = localFolderJob()({ userId: profile.id, ...folderOptions });
+    if (channel) void mcpStore.countLive().then(syncMcp, () => undefined);
   });
 
   stop = (why: string) => {
     if (stopping) return;
     stopping = true;
     noticeJob?.stop();
+    folderJob?.stop();
+    shellPicker.close();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);

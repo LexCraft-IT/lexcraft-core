@@ -293,7 +293,7 @@ def client(path, monkeypatch):
 
 
 async def test_route_without_a_store_answers_nothing_to_show(client):
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    response = await client.post("/fetch_rassegne", json={"urn": CC_2043})
     assert response.status_code == 200
     assert (await response.get_json())["total"] == 0
 
@@ -302,7 +302,7 @@ async def test_route_normalises_the_urn(client, path):
     store.write_volumes(path, [(records(), "archivio")])
     # Normattiva's alias form of the code, with a version marker
     spelled = "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:codice.civile:1942-03-16;262~art2043!vig=2024-01-01"
-    response = await client.get("/fetch_rassegne", query_string={"urn": spelled, "limit": "1"})
+    response = await client.post("/fetch_rassegne", json={"urn": spelled, "limit": "1"})
     body = await response.get_json()
     assert response.status_code == 200 and body["urn"] == CC_2043
     assert body["total"] == 2 and len(body["items"]) == 1 and body["next_cursor"] == "1"
@@ -320,16 +320,22 @@ async def test_route_normalises_the_urn(client, path):
     ({"urn": CC_2043, "limit": "0"}, "limit"),
 ])
 async def test_route_validation(client, query, field):
-    response = await client.get("/fetch_rassegne", query_string=query)
+    response = await client.post("/fetch_rassegne", json=query)
     body = await response.get_json()
     assert response.status_code == 400 and body["detail"] == "richiesta_non_valida" and field in body["errori"]
+
+
+async def test_route_takes_no_get_a_norm_never_sits_in_an_address(client):
+    """G-678: the norm read goes in a body, never in a query string that access logs keep."""
+    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    assert response.status_code == 405
 
 
 async def test_route_unknown_schema_is_a_503(client, path):
     store.write_volumes(path, [(records(), "archivio")])
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    response = await client.post("/fetch_rassegne", json={"urn": CC_2043})
     assert response.status_code == 503
     assert (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
 
@@ -444,12 +450,6 @@ async def test_route_post_needs_an_object(client):
     assert response.status_code == 400 and "corpo" in (await response.get_json())["errori"]
     response = await client.post("/fetch_rassegne", data="not json", headers={"Content-Type": "application/json"})
     assert response.status_code == 400
-
-
-async def test_route_refuses_a_keyword_in_the_address(client, path):
-    store.write_volumes(path, [(records(), "archivio")])
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043, "q": "ingiusto"})
-    assert response.status_code == 400 and "q" in (await response.get_json())["errori"]
 
 
 async def test_route_never_logs_the_keywords(client, path, capsys, caplog):

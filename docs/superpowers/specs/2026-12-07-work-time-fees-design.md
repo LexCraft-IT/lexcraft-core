@@ -48,8 +48,9 @@ records. The owner's words:
 - any fiscal numbering. An invoice's number is typed by the lawyer, as his invoicing program gave it;
 - **payment deadlines**: a document has no due date, nothing is «overdue», and no alert is raised on one;
 - the fee agreement beyond the two quote fields a practice already has (`quoteStatus`, `quoteAmountCents`);
-- fees computed from the forensic parameters as part of this block (§12 is the design of how a document may later be
-  prefilled from the calculators that already exist), a table of rates with dates of validity, a rate per kind of work;
+- fees computed from the forensic parameters as part of this block (§12: a document may later be prefilled from the
+  calculators' tables, read by the app with an engine of its own, G-695), a table of rates with dates of validity, a rate per
+  kind of work;
 - a timer kept by the server (the page may keep one and write the entry when it stops);
 - reports beyond the totals below.
 
@@ -599,69 +600,97 @@ past the bound.
 - **The contract**: the serializers are held to these types at compile time, and a test holds the answers' keys at
   run time, as for B5.
 
-## 12. A fee from the forensic parameters: the calculators that exist (design only)
+## 12. A fee from the forensic parameters: the same tables, read by the app (G-695)
 
 The owner's note to G-687: «riagganciamoci ai calcolatori di mcp-legal-it». B3 computes no fee from the parameters, and
-stores no tax. But the calculators exist, in `vendor/mcp-legal-it` (pinned at 2.15), and a fee document can be
-**prefilled** from them. This section is the design; nothing of it is built in B3.
+stores no tax. A fee document may later be **prefilled** from the forensic parameters. Where that calculation runs was
+decided twice: G-691 put it inside the app once the app shipped Python; G-694 then ruled Python out of the app. The
+owner decided again on 8 December:
+
+- **G-695**: the tables of `mcp-legal-it` become **data files** (bands, percentages); the app reads **the same files**,
+  brought up to date by the app's automatic updates, with **a small engine of its own, verified against
+  `mcp-legal-it`**. The community corrects one place.
+
+So:
+
+- **One source of the figures: `mcp-legal-it`.** A table is corrected there, by an issue or a pull request of whoever
+  knows the field best, and nowhere else. The app carries a copy of the file, never an edit of it.
+- **Two engines, one result.** The Python tools stay what they are; the app gets a small engine (TypeScript, in the
+  app's own server) that reads the same file and gives **the same figure to the cent**, proven by the cases
+  `mcp-legal-it` publishes with each release (§12.4).
+- **Nothing is sent online for a fee.** The value of a claim, a phase and a level stay on the computer: the engine runs
+  inside the app, offline. LexCraft's servers never compute a fee for a practice.
+- **No tax.** VAT, the fund contribution and withholding stay out (G-687): the engine computes the fee only.
+
+Nothing of this section is built in B3. It is the design the later work starts from.
 
 ### 12.1 What exists
 
-Tools of the MCP server `mcp-legal-it`, each a pure calculation over numbers, with its source and its date of validity
-in the answer:
+In `mcp-legal-it` (vendored here at `vendor/mcp-legal-it`, Apache-2.0), the tools read one file,
+`src/data/parametri_forensi.json`, with a `_vintage` block (the date it was updated, its source, how it was checked):
 
-| Tool | Takes | Gives |
+| Tool | Table it reads | What the code adds to the table |
 | --- | --- | --- |
-| `parcella_avvocato_civile` | the value of the claim, the phases (`studio`, `introduttiva`, `istruttoria`, `decisionale`), the level (`min`, `medio`, `max`) | the fee by phase and in total, DM 55/2014 as updated by DM 147/2022 |
-| `parcella_avvocato_penale` | the authority, the phases, the level | the same, for criminal proceedings |
-| `parcella_stragiudiziale` | the value of the matter, the level | the fee for out-of-court work |
-| `compenso_orario` | an hourly rate, hours and minutes, a rounding | a fee by time |
-| `fattura_professionista`, `ritenuta_acconto` | an amount, the regime | the lawyers' fund contribution, VAT, withholding |
+| `parcella_avvocato_civile` | `civile.scaglioni`: per band (`fino_a`), per phase (`studio`, `introduttiva`, `istruttoria`, `decisionale`), `min`, `medio`, `max` | above the last closed band, +30% on the previous band for each doubling (art. 6 co. 1), rounded to the euro half up, `min`/`max` = medium ∓ 50% |
+| `parcella_avvocato_penale` | `penale.competenze`, by authority and phase | — |
+| `parcella_stragiudiziale` | `stragiudiziale.scaglioni`, and `percentuali_oltre_520000.fasce` | above 520,000 euro the bracket's percentage on the whole value (art. 22, Tab. 25), medium rounded to the euro, `min`/`max` ∓ 50% |
+| volontaria giurisdizione | `volontaria_giurisdizione.scaglioni` | — |
+| `compenso_orario` | none | rate × time |
 
-None takes a name. The tabular fees are marked as indicative by the tool itself (a court may vary them).
+None takes a name. The tabular fees are indicative by the tool's own words (a court may vary them by up to 50%).
+
+Two things are in the code and not in the file today: the rule above the last band (civil and out-of-court) and the
+rounding (half up, to the euro for the tables, to the cent for a sum). A second engine can only agree with the first
+if both are written down as data or as a short algorithm that both follow (§12.4).
 
 ### 12.2 What a prefill is
 
-- On a draft, «Suggerisci dai parametri»: the lawyer chooses the calculator, checks what it is given (the value of the
-  claim, which the proceeding already has as `valueCents`; the phases; the level) and gets an amount.
+- On a draft, «Suggerisci dai parametri»: the lawyer chooses the kind (civil, criminal, out of court, voluntary), the
+  value (the proceeding already has `valueCents`), the phases and the level, and gets an amount, with the band it
+  fell in.
 - **The amount is a suggestion.** It fills the draft's `amountCents` only when the lawyer confirms it, and he may
-  change it. The document then holds one amount, as every document of B3.
-- **Nothing of the calculation is stored as a tax.** No VAT, no fund contribution, no withholding is kept (G-687). Two
-  things may be kept beside the amount, so that a year later the firm knows where a figure came from: a line in the
-  document's `notes`, written by the page from the tool's answer («DM 55/2014, scaglione …, fasi …, livello medio,
-  calcolato il …»), and nothing else.
-- The tax tools (`fattura_professionista`, `ritenuta_acconto`) are not part of a prefill: what they compute is what
-  G-687 leaves out. They stay available to the lawyer's own AI application, outside the document.
+  change it.
+- **What is kept beside it**: one line in the document's `notes`, written by the page from the engine's answer
+  («DM 55/2014, scaglione …, fasi …, livello medio; tabelle aggiornate al …, versione …»), and nothing else. A year
+  later the firm knows which table gave the figure.
 
-### 12.3 Where the call runs: three places, and what each costs
+### 12.3 How the file reaches the app
 
-The calculators are Python, behind an MCP server. The desktop app's own server is Node, and has no Python.
+- **In the app's build.** Each release of the app carries the file of a pinned release of `mcp-legal-it`, with its
+  version and its SHA-256. The automatic updates bring a newer file with a newer app; the app never downloads a table
+  by itself, and never from a place other than its own update.
+- **Checked at build time.** The build refuses a file whose fingerprint is not the release's, or whose schema
+  version the engine does not know, and runs the release's cases against the engine (§12.4): a disagreement of one
+  cent stops the build.
+- **Shown.** The prefill dialog says the date the tables were updated (`_vintage.aggiornato_al`) and the version, as
+  the note does.
+- **Pinning.** The core already pins `mcp-legal-it` as a submodule; the app pins the same release, so the server's
+  tools and the app's engine read the same figures. Moving it is one pull request in each, as for any pin.
 
-1. **In the lawyer's own AI application.** It has `mcp-legal-it` among its tools, as any MCP server, and the app's
-   local MCP server for Work. The AI computes and proposes the amount on a draft; the lawyer confirms it in the app.
-   - Nothing reaches LexCraft's servers, and nothing new runs in the app.
-   - It serves only who has connected an AI application, and it needs Work's tools on the app's local MCP server,
-     which are not built yet.
-2. **On LexCraft's online server**, which already runs `mcp-legal-it` beside MERL-T. A route of the core, forwarded from
-   the app as the sources' routes are, takes the numbers and answers the amount.
-   - It works for every lawyer, with a button, without an AI application.
-   - The value of a claim leaves the computer. It is a number without a name, but it is `personal; confirm`: it may
-     leave only when the lawyer confirms it, each time, seeing what is sent. And LexCraft's server then knows that
-     this account asked for a fee on a claim of that value, at that time.
-   - The app needs the network for it.
-3. **Inside the app**, if the app comes to ship a Python runtime for another reason (the pseudonymiser's is being
-   decided). The calculators then run on the computer.
-   - Nothing leaves, and it works for everyone, offline.
-   - It ties the feature to that decision, and adds the calculators' package to what the app ships and updates.
+### 12.4 What is needed from `mcp-legal-it`
 
-**Recommended: 1 now, 3 when the runtime is there, 2 not at all.** 1 costs nothing of ours beyond the tools of the
-local MCP server, which are due anyway, and keeps the line of G-621 and G-644 without an exception. 2 is the only one
-that sends case data to LexCraft, for a calculation that can run where the data are. The owner decides.
+For the line that keeps `mcp-legal-it`; nothing here changes its tools.
 
-### 12.4 What B3 leaves ready for it
+1. **The file as a contract.** `parametri_forensi.json` with a `schema_version` and a JSON Schema beside it, published
+   with each release. A change of shape is a new schema version; a corrected figure is a new release with its
+   changelog line («tabella civile, scaglione fino a 26.000, fase istruttoria: …»).
+2. **The rules that are in code, written down.** The rule above the last band (civil: +30% per doubling; out of court:
+   the bracket's percentage on the whole value) and the rounding (to the euro half up for a table's figure, to the
+   cent half up for a sum; `min` and `max` as medium × 0.5 and × 1.5 rounded). Either as data in the file (a `regole`
+   block) or as a short section of the README that both engines cite. The first is better: a change of rule then
+   travels with the file.
+3. **Golden cases with each release.** A file of cases (`parametri_forensi.cases.json`): the inputs (kind, value,
+   phases, level, authority) and the output of the Python tool to the cent, generated by the tools themselves, a few
+   hundred covering every band's edges (just under, on, just over each `fino_a`), every phase, every level, above the
+   last band with one and several doublings, and each criminal authority. The app's engine must reproduce them all.
+4. **A version and a fingerprint** per release, so the app can say which tables it holds.
+5. **The licence travels with it.** Apache-2.0: the app ships the file with its notice and attribution.
+
+### 12.5 What B3 leaves ready for it
 
 Nothing but what it has: `amountCents` set by the lawyer, `notes`, and a proceeding's `valueCents`. No field, no route
-and no table is added for the prefill in B3.
+and no table is added for the prefill in B3. The engine, the dialog and the build check come in their own pull
+requests, after `mcp-legal-it` publishes §12.4.
 
 ## 13. Pull requests
 

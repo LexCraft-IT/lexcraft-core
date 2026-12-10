@@ -1,8 +1,8 @@
 # services/visualex/visualex_api/services/massimario/routes.py
 """The routes over the reviews' store (design 2026-10-30-rassegne-without-merlt §3 (a)).
 
-- `GET /fetch_rassegne?urn=&anno=&archivio=&cursor=&limit=`, or `POST /fetch_rassegne` with the
-  same fields in a JSON body and, there only, `q`: the paragraphs citing a norm, for the reader.
+- `POST /fetch_rassegne` with `{urn, anno?, archivio?, cursor?, limit?, q?}` in a JSON body (POST
+  only since G-678: the norm read never sits in an address): the paragraphs citing a norm, for the reader.
   The answer has the shape the panel reads (`RassegneResponse`); the URN goes through
   `normalize_norm_urn`. `q` keeps the paragraphs holding every one of its words (at most
   `store.MAX_QUERY_CHARS` characters and `store.MAX_TERMS` words of two letters or more). It is

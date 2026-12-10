@@ -112,6 +112,8 @@ describe('the data classes of Work (spec §11.1)', () => {
       'WorkUpgrade',
       // Time, expenses and fee documents (spec 2026-12-07-work-time-fees-design §2, §4, §5).
       'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
+      // The practice folder's base (spec 2026-11-28-work-three-levels-design §8.4).
+      'WorkFolderFile', 'WorkActivity',
       // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
       'WorkMcpConnection', 'WorkMcpEvent',
     ]);
