@@ -35,7 +35,8 @@ _HWS = r"[ \t\xa0]"
 # The web's own pattern (`articleStructure.ts`, TAIL_RE): the two must open the notes at one place.
 _NOTES = re.compile(rf"(?:^|\n){_HWS}*(?:-{{3,}}{_HWS}*\n(?:{_HWS}*\n)*{_HWS}*)?"
                     rf"(AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\))")
-_NOTE_HEAD = re.compile(rf"(?:^|\n){_HWS}*AGGIORNAMENTO{_HWS}*\(")
+# A `testo` has its line breaks collapsed, and may hold two notes on one line, behind their separator.
+_NOTE_HEAD = re.compile(rf"(?:^|\n|-{{3,}}){_HWS}*AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\)\s*")
 
 
 def notes_start(text: str) -> Optional[int]:
@@ -63,13 +64,16 @@ class Offsets:
 # ── the act being read ──────────────────────────────────────────
 
 # «(con l'art. 5, comma 2)»: the formula of Normattiva's notes, where the article is the amending act's.
-_FORMULA = re.compile(r"\(\s*con\s", re.I)
+# The bracket can be missing or mistyped in the source («ha disposto 8con l'art.97 comma 1)»): the verb is enough.
+_FORMULA = re.compile(r"\(\s*con\s|(?<=dispost[oaie])\s{1,3}[^\s\w]?\d?\s?con\s+(?:l['’]|gli\b)", re.I)
 # «lett. a)», «lettere a) e b)», «n. 2)»: a bracket that closes an enumerator and not the formula.
 _ENUMERATOR = re.compile(r"(?:\blett(?:era|ere|\.)?\s*|[,;e]\s+)[a-z]{1,2}(?:-[a-z]+)?$|(?:\bn(?:umer[oi]|\.)|\bpunt[oi])\s*\d+$", re.I)
 # After the article: the rest of its own words, then «del/della …» or «di cui …», which name something else.
 _OWN_WORDS = (r"(?:\s*,?\s*(?:e\s+)?(?:(?:comm[ai]|co\.|lett(?:era|ere|\.)|numer[oi]|n\.|punt[oi]|paragraf[oi]|period[oi]|alinea|cpv\.?)"
               r"(?:\s*[\da-z]{1,4}(?:-[a-z]+)?\)?)?|(?:prim|second|terz|quart|quint|sest|settim|ottav|ultim)[oaie]\b|\d{1,4}\b\)?))*")
 _OTHER_ACT_AFTER = re.compile(_OWN_WORDS + r"\s*,?\s*\(?(?:del(?:l[oae])?\b|dell['’]|degli\b|dei\b|di\s+cui\b|di\s+(?:tale|detta|detto|quest)|ivi\b|cit\b)", re.I)
+# The same words inside the span («33 del suddetto D.Lgs.»): citex took them with the article.
+_OTHER_ACT_INSIDE = re.compile(r"\b(?:del|dello|della|delle|dei|degli|di\s+cui)\b|\bdell['’]", re.I)
 # Before it: the act just named («n. 304, art. 5»), or the agent of a change («modificato dall'art. 5»).
 _ACT_BEFORE = re.compile(r"(?:\bn\.?\s*\d+|/\s*\d{2,4}|\b(?:19|20)\d{2})\s*[,(]?\s*(?:all['’]\s*)?$", re.I)
 _AGENT_BEFORE = re.compile(r"\b(?:modificat|sostituit|introdott|inserit|aggiunt|abrogat|dispost|prorogat|differit|convertit|soppress)[oaie]"
@@ -77,6 +81,11 @@ _AGENT_BEFORE = re.compile(r"\b(?:modificat|sostituit|introdott|inserit|aggiunt|
 
 # citex leaves «art.» outside the span: what comes before the article is read without it.
 _ARTICLE_WORD = re.compile(r"\bart(?:icol[oi]|t?\.?)\s*$", re.I)
+
+
+def _names_another_act(region: str, start: int, end: int) -> bool:
+    """Whether the reference itself says whose article it is, in words citex could not resolve."""
+    return bool(_OTHER_ACT_INSIDE.search(region, start, end) or _OTHER_ACT_AFTER.match(region[end:end + 160]))
 
 
 def _one_article(locators: dict) -> Optional[str]:
@@ -152,8 +161,9 @@ def _amending_acts(region: str, spans: list[dict]) -> list[tuple[int, int, dict]
     costituzionale's, an unread decree's) leaves no act, and the article stays with the reader."""
     quotes = _quotes(region)
     covered = quotes + [(s["start"], s["end"]) for s in spans]
-    heads = [m.start() for m in _NOTE_HEAD.finditer(region)]
-    starts = {0, *heads}
+    starts = {0}
+    for head in _NOTE_HEAD.finditer(region):
+        starts |= {head.start(), head.end()}
     for mark in _SENTENCE.finditer(region):
         if not any(low < mark.end() < high for low, high in covered):
             starts.add(mark.end())
@@ -164,7 +174,7 @@ def _amending_acts(region: str, spans: list[dict]) -> list[tuple[int, int, dict]
         sentence = region[low:high]
         if not sentence.strip():
             continue
-        if _NOTE_HEAD.match(sentence) or sentence.lstrip().startswith(("AGGIORNAMENTO", "---")):
+        if _NOTE_HEAD.match(sentence):
             act, proven = None, False
             continue
         if not _GOES_ON.match(sentence):
@@ -202,7 +212,7 @@ class ReadingAct:
         if any(low < end and start < high for low, high in self._taken[:bisect_right(self._starts, end)]):
             return True
         before = _ARTICLE_WORD.sub("", self.region[max(0, start - 80):start])
-        return bool(_OTHER_ACT_AFTER.match(self.region[end:end + 160])
+        return bool(_names_another_act(self.region, start, end)
                     or _ACT_BEFORE.search(before) or _AGENT_BEFORE.search(before))
 
     def article(self, start: int, end: int, locators: dict) -> Optional[dict]:
@@ -313,7 +323,7 @@ def _identity(span: dict, reading: ReadingAct, amending: list[tuple[int, int, di
         if type(start) is int and type(end) is int and start <= span["start"] and span["end"] <= end:
             act = next((norm for low, high, norm in amending if low <= start and end <= high), None)
             article = _one_article(locators)
-            if act is not None and article is not None and not _OTHER_ACT_AFTER.match(reading.region[end:end + 160]):
+            if act is not None and article is not None and not _names_another_act(reading.region, start, end):
                 # The act is written in the sentence: named, not deduced from what is being read.
                 out.update(status="resolved", source="context", norm={**act, "numero_articolo": article})
                 return out

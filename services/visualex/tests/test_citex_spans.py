@@ -157,12 +157,20 @@ def test_a_bare_article_goes_to_the_act_being_read(note, fragment):
     FORMULA + "che si applica l'art. 99 dell'ordinamento penitenziario.",
     FORMULA + "che il testo modificato dall'art. 99 resta fermo.",
     "AGGIORNAMENTO (1)\n\n La L. 29 maggio 1982, n. 304, art. 99, ha disposto la modifica.",
+    FORMULA + "8con l'art. 99 comma 1) che le pene sono aumentate.",         # the source's own misprint
+    FORMULA + "con l'art. 99, che le pene sono aumentate.",
 ])
 def test_an_article_another_act_may_own_is_left_to_the_reader(note):
     for fragment in ("art. 99", "99"):  # citex leaves «art.» outside the span
         kept, _ = keep_readable(note, [raw(note, fragment, articles=["99"])])
         [span], _ = contract_spans(Offsets(note), note, 0, kept, CP)
         assert (span["status"], span["reason"], span["norm"]) == ("unresolved", "act_named_elsewhere", None)
+
+
+def test_an_act_named_inside_the_span_is_not_the_one_being_read():
+    note = FORMULA + "che si applica l'articolo 33 del suddetto D.Lgs. da oggi."
+    kept, _ = keep_readable(note, [raw(note, "33 del suddetto D.Lgs.", articles=["33"])])
+    assert contract_spans(Offsets(note), note, 0, kept, CP)[0][0]["status"] == "unresolved"
 
 
 def test_a_quotation_left_open_ends_with_its_note():
@@ -401,6 +409,8 @@ def formula_article(note, article="5"):
     (f"La {ACT} ha disposto (con l'art. 1) \"una frase. Altra frase\". \n\n Ha inoltre disposto (con l'art. 5) la modifica.", "304"),
     (f"La {ACT} ha disposto: \n\n - (con l'art. 1) la modifica; \n\n - (con l'art. 5) la pena.", "304"),
     (f"La {ACT} ha disposto (con l'art. 1) la modifica.\n\n-----\nAGGIORNAMENTO (2)\n\n Il {OTHER} ha disposto (con l'art. 5) altro.", "695"),
+    # A `testo`: its line breaks are collapsed, its notes are not apart.
+    (f"La {ACT} ha disposto (con l'art. 1) \"altro\". ---------- AGGIORNAMENTO (2) Il {OTHER} ha disposto (con l'art. 5) altro.", "695"),
 ])
 def test_the_article_of_the_formula_goes_to_the_act_that_amends(note, act):
     assert formula_article(note) == ("resolved", act, "5", "context")
