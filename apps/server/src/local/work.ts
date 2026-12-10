@@ -49,3 +49,8 @@ export function localShellPicker(): (write: (line: string) => void) => { handleL
 export function localMcpStore(): import('./mcp').McpStore {
   return (require('../work/mcp') as { mcpStore: () => import('./mcp').McpStore }).mcpStore();
 }
+
+/** Where a file the lawyer said yes to goes (`src/work/mcp.ts`), reached the same way. */
+export function localMcpFileTarget(userId: string): import('./mcpFiles').FileTarget {
+  return (require('../work/mcp') as { mcpFileTarget: (userId: string) => import('./mcpFiles').FileTarget }).mcpFileTarget(userId);
+}

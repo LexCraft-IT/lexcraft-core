@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
+import { z, ZodError } from 'zod';
+import { AppError, validationDetail } from '../middleware/errorHandler';
+import { asConnection } from './author';
 import { workDb } from './db';
+import { addDocumentVersion, importDestination, importDocument, importDocumentSchema, versionDestination, versionUploadSchema } from './service/documents';
+import type { FileTarget } from '../local/mcpFiles';
 import type { McpAccess, McpClient, McpConnectionRow, McpEventInput, McpStore } from '../local/mcp';
 
 /**
@@ -73,5 +78,32 @@ export function mcpStore(): McpStore {
       const again = await workDb.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = 'mcp_pipe'`;
       return again[0].value;
     },
+  };
+}
+
+/** The fields an AI application may give with a file: not its name, which is the file's own and the one the lawyer sees. */
+const importFields = importDocumentSchema.omit({ name: true });
+const versionFields = versionUploadSchema.omit({ rename: true });
+const documentId = z.uuid({ message: 'Documento non valido.' });
+
+/** A file the lawyer said yes to, written into a practice as any import is (G-726; the asking is `src/local/mcpFiles.ts`). */
+export function mcpFileTarget(userId: string): FileTarget {
+  return {
+    async destination(action, id, fields) {
+      try {
+        if (action === 'import') return await importDestination(userId, importFields.parse(fields));
+        return await versionDestination(userId, documentId.parse(id), versionFields.parse(fields).version);
+      } catch (error) {
+        if (error instanceof ZodError) throw new AppError(400, validationDetail(error));
+        throw error;
+      }
+    },
+    save: (connectionId, action, id, fields, { name, bytes }) =>
+      asConnection(connectionId, async () => {
+        const upload = { buffer: bytes, originalname: name, size: bytes.length };
+        return action === 'import'
+          ? importDocument(userId, importFields.parse(fields), upload)
+          : addDocumentVersion(userId, documentId.parse(id), versionFields.parse(fields), upload);
+      }),
   };
 }

@@ -266,7 +266,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   stopped after 30 s or 512 MB. `build:local` bundles it as `document-text.cjs` beside `main.cjs`; without that bundle
   (`tsx`, the tests) the text is read in place. In a bundle pdf.js cannot import its own worker: `textWorker.ts` hands
   it over. The AI applications' channel (`src/local/mcp.ts`) serves this route, the list and the card, never
-  `/content`, `/preview`, an import or the deletion for good.
+  `/content`, `/preview`, Work's upload routes or the deletion for good. **A file comes in through it only by the
+  lawyer's yes** (G-726; `src/local/mcpFiles.ts`, `mcpFilePath.ts`): the application names a path, the shell asks him in
+  its own dialog with the real path, and only then is the file opened. The application is answered before the disk is
+  looked at, and «not imported» is one answer whatever the reason (not there, never importable, a no, a silence): do
+  not add a reason to it, nor a check of the disk before the 202. The event keeps the action, never the path.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event

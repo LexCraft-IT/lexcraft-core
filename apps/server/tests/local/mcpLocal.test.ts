@@ -76,6 +76,37 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     ]);
   });
 
+  it('puts a file the lawyer said yes to into a practice, then a new version of it, as the connection\'s write', async () => {
+    const { user, connection } = await setUp();
+    const dir = fs.mkdtempSync(path.join(tmpdir(), 'lxf-'));
+    dirs.push(dir);
+    Object.assign(process.env, { WORK_FILES_DIR: dir, WORK_FILES_KEY: Buffer.alloc(32, 7).toString('base64') });
+    try {
+      const { mcpFileTarget } = await import('../../src/work/mcp');
+      const target = mcpFileTarget(user.id);
+      const practice = (await request(app).post('/api/work/practices').set(authHeader(user)).send({})).body.code as string;
+      expect(await target.destination('import', null, { practice })).toMatchObject({ practice, document: null });
+      await expect(target.destination('import', null, { practice: 'P-999' })).rejects.toMatchObject({ statusCode: 404 });
+      // The name is the file's, the one the lawyer saw: the application cannot give another.
+      await expect(target.destination('import', null, { practice, name: 'Altro.pdf' })).rejects.toMatchObject({ statusCode: 400 });
+      await expect(target.destination('version', '../x', { version: 1 })).rejects.toMatchObject({ statusCode: 400 });
+
+      const first = (await target.save(connection.id, 'import', null, { practice, folder: 'Atti' }, { name: 'Atto di Sempronio.pdf', bytes: Buffer.from('uno') })) as { id: string; version: number; name: string };
+      expect(first).toMatchObject({ name: 'Atto di Sempronio.pdf', folder: 'Atti', currentVersion: 1 });
+      expect(await target.destination('version', first.id, { version: first.version })).toMatchObject({ practice, document: 'Atto di Sempronio.pdf' });
+      await expect(target.destination('version', first.id, { version: 99 })).rejects.toMatchObject({ statusCode: 409 });
+      expect(await target.save(connection.id, 'version', first.id, { version: first.version, note: 'corretto' }, { name: 'Atto 2.pdf', bytes: Buffer.from('due') })).toMatchObject({ currentVersion: 2, name: 'Atto di Sempronio.pdf' });
+
+      const changes = await prisma.$queryRaw<Array<Record<string, unknown>>>`SELECT * FROM "work_changes" WHERE "code" = ${practice} AND "entity" = 'document'`;
+      expect(changes.length).toBeGreaterThan(0);
+      expect(new Set(changes.map((row) => `${row.source} ${row.author}`))).toEqual(new Set([`mcp mcp:${connection.id}`]));
+      expect(JSON.stringify(changes, (_k, v: unknown) => (typeof v === 'bigint' ? String(v) : v))).not.toContain('Sempronio');
+    } finally {
+      delete process.env.WORK_FILES_DIR;
+      delete process.env.WORK_FILES_KEY;
+    }
+  });
+
   it('reads through the channel, refuses the claim, asks a yes for a rule, and stops at revocation', async () => {
     const { listener, auth, store, connection } = await setUp();
     expect((await request(listener).get('/api/work/org').set(auth)).status).toBe(200);

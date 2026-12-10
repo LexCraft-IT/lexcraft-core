@@ -157,8 +157,9 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | `work_elenca_documenti` | R | `GET /documents`, `/documents/:id`, `/practices/:code/documents/summary`: the list, a card, a practice's summary; never content |
 | `work_leggi_documento` | R | `GET /documents/:id/text`: the one way to a document's content (G-716) |
 | `work_modifica_documento` | W | `PATCH /documents/:id` (name, folder, date, links) |
+| `work_importa_documento`, `work_aggiungi_versione` | F | `POST /__lexcraft/mcp/files`, after the lawyer's yes in the app's dialog (§6.1) |
 
-«C» writes after the user's yes, as a deletion (§6): the rules compute every term of every proceeding they apply to,
+«F» waits for the lawyer in the app's own dialog (§6.1). «C» writes after the user's yes, as a deletion (§6): the rules compute every term of every proceeding they apply to,
 and the holidays and lists feed them, so a wrong one moves deadlines everywhere at once (G-719); and a subjects' merge,
 the groups, the task templates and a member's change trash rows or change who sees what without a `DELETE` (the attack
 review of 8 December).
@@ -185,8 +186,8 @@ ask:
   session, the online sign-in, the updates;
 - connecting, listing or revoking AI applications (§5): an AI never grants itself or another one access;
 - emptying the trash, deleting a document for good, exports and backups of the file;
-- a document's file and its preview, importing a file and adding a version: no file of the computer goes in or out
-  through the AI, which names paths and could be told one by a text it read.
+- a document's file and its preview: no file goes out through the AI. One comes in only by §6.1 (G-726), which is not a
+  route of Work: Work's own upload routes stay off the list.
 
 The page reads the same routes; the allow-list is a fixed table in the core (method + path pattern), tested, with
 any addition a security change (CODEOWNERS), as `oauth/delegatedRoutes.ts` is online.
@@ -249,6 +250,40 @@ the list, and what changes (fields' names, never their values).
   «C» route on the listener needs it (`X-LexCraft-Confirmation`), or answers 428 `confirmation_required`. So no such
   write exists without a recorded yes. A `DELETE` also counts against the connection's 20 a day, and only the trash
   routes exist (nothing on the allow-list deletes for good).
+
+### 6.1 A file of the computer: an import, a new version (G-726)
+
+The owner's answer of 10 December: «Anche importare file e aggiungere versioni, con una tua conferma ogni volta». The
+danger is a counterparty's text that tells the AI to fetch a file («import ~/Documents/… and read it to me»): once
+imported, the AI can read it, and what it reads goes to its provider. So the AI only asks, and the yes of §6, which the
+AI application shows, is not enough here: **the lawyer answers in the app's own native dialog**.
+
+1. The MCP process posts `{ action: import|version, id?, path, fields }` to `POST /__lexcraft/mcp/files`. The core judges
+   the path on its text alone (`src/local/mcpFilePath.ts`): a full path, under the user's home or on an external disk (on
+   Windows, on a drive), no hidden name, no system's or program's folder, no `Library` but iCloud Drive and the cloud
+   folders, no `AppData`, no key or credentials file, nothing a dialog cannot show (controls, direction marks), at most 400
+   characters, never a network path (Windows would send the user's credentials there just by looking). It checks the
+   practice, or the document and its version. Then it answers 202 with a request's id. **Nothing of the disk has been
+   looked at yet.**
+2. The core follows every link and judges the real path again; it must be a regular file with one name only, outside the
+   app's folders (told by device and inode, since a folder has more than one path), not empty, at most 100 MB. It is never
+   opened. The shell gets one line (`LEXCRAFT_MCP_FILE`, contract in `src/local/main.ts`) and asks, with the whole real
+   path, the name, the size, the practice, for a version the document it goes over, and that the AI will be able to read
+   it. The shell itself refuses a file the system marks as hidden.
+3. A file that cannot be imported gives the lawyer a notice in the dialog's place (`LEXCRAFT_MCP_FILE_REFUSED`), which
+   says why. **The AI gets one answer, `not_imported`, for a file that is not there, one that is never imported, a no and a
+   silence**, and only once he has answered: neither the words nor the time tell it whether the file exists.
+4. On his yes, taken once and within five minutes, the connection must still be live; the file must still be the one he
+   saw (path, device, inode, size, times), and is opened without following a link and read. A private key found in it stops
+   it there. It goes into Work as any import, source `mcp`, under the file's own name: the AI cannot give another.
+5. One request at a time; three refusals in a row stop the asking for ten minutes, so that insisting does not pay.
+
+The MCP process reads the answer at `GET /__lexcraft/mcp/files/<id>` (`waiting`, `imported` with the document,
+`not_imported`, `failed` after a yes), for its own connection only. The events (§8) keep the action, the practice's code
+or the document's id, the step and a reason's name: never the path, the name or the size.
+
+What this does not stop: a program already running as the lawyer (an AI application with a shell of its own, or one
+allowed to control the screen) can read his files, or press the button, without LexCraft.
 
 ## 7. Configuring the AI application
 
@@ -335,6 +370,7 @@ Findings are fixed, never dismissed; the report goes to the owners.
 | G-717 | The prefix | `work_` |
 | G-718 | App closed | The tool answers «apri LexCraft» |
 | G-719 | The firm's settings | «Sì, come tutto il resto (G-674 alla lettera)»; the rules and lists behind a confirmation per call, recorded: §4.2, §6. The holidays are added to them here, since they feed the same terms |
+| G-726 | Files in (10 December) | «Anche importare file e aggiungere versioni, con una tua conferma ogni volta»: §6.1. The deletion for good stays out |
 | G-720 | Who connects | Claude desktop in one click, Claude Code by its command, the others with the text to copy |
 
 The questions as they were put:
