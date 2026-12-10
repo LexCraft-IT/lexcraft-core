@@ -27,6 +27,11 @@ import { MAX_FILE_BYTES, readRegular } from './safeRead';
  * - **What was there before stays.** A file of the app's own (guides, views, schemas) that is already in the folder with
  *   other content, and that the app did not write, is copied to `_lexcraft/preesistenti/` before the first write over it:
  *   the folder may be an Obsidian vault the lawyer already had.
+ * - **What is in the app's trash leaves the practices** (G-727). A file whose practice, proceeding, event, task, note or source
+ *   the plan has no more is moved, as it is, to `_lexcraft/rimossi/` under the path it had (`setAside`): renamed, never
+ *   rewritten, so an edit made by hand goes with it. Its record follows with its base, so when the thing is restored the file
+ *   goes back to its place (`moveRecorded`), and an edit it carries meets the read-back like any other (applied, or a
+ *   conflict). A name already taken, there or here, is never written over. The files the app did not write stay where they are.
  * - **The sources are the app's.** A `source` is the stored text of a norm, read-only on disk (`0o444`: no write permission
  *   on macOS, the read-only attribute on Windows). If one was changed outside (its text is not the last the app wrote) it is
  *   put back from the database and the changed copy is kept in `_lexcraft/fonti-modificate/` (spec §8.5); an update of the
@@ -46,6 +51,12 @@ export const SOURCES_CHANGED_DIR = '_lexcraft/fonti-modificate';
 /** The text of an editable file the lawyer chose to replace with the app's version, kept as it was. */
 export const REPLACED_DIR = '_lexcraft/versioni-sostituite';
 export const PREEXISTING_DIR = '_lexcraft/preesistenti';
+/** The files of what is in the app's trash, each under the path it had (`copia-<n>/` before it when that name is taken). */
+export const REMOVED_DIR = '_lexcraft/rimossi';
+
+const REMOVED_PATH = new RegExp(`^${REMOVED_DIR}/(?:copia-\\d+/)?((?:${PRACTICES_DIR}|${ANCHORED_DIR})/.+)$`);
+/** The path a file set aside had, or null for a file that is not in `REMOVED_DIR`. */
+export const pathBeforeRemoval = (file: string): string | null => REMOVED_PATH.exec(file)?.[1] ?? null;
 
 export type FolderRecord = { path: string; entity: string; code: string | null; fingerprint: string; content: string };
 
@@ -73,6 +84,10 @@ export type WriteReport = {
   restored: number;
   /** Files the app wrote before and the plan no longer has: left in place. */
   stale: number;
+  /** Files of what went to the app's trash, moved to `REMOVED_DIR`. */
+  setAside: number;
+  /** Files of what was restored, moved back to their place. */
+  broughtBack: number;
   /** Failures, by error code and relative path. */
   errors: Array<{ path: string; code: string }>;
 };
@@ -93,12 +108,14 @@ export function pinsFrom(records: readonly FolderRecord[], names: NameStyle): Pi
   const stems = new Map<string, string>();
   for (const record of records) {
     if (!record.code) continue;
+    // A file set aside keeps its name for the day it comes back.
+    const at = pathBeforeRemoval(record.path) ?? record.path;
     if (record.entity === 'practice') {
-      const folder = practiceFolderOf(record.path);
+      const folder = practiceFolderOf(at);
       if (folder !== null && (folder === record.code) === (names === 'codes')) folders.set(record.code, folder);
-    } else if (record.entity === 'note' || record.entity === 'source' || (record.entity === 'anchored-note' && record.path.startsWith(`${ANCHORED_DIR}/`))) {
+    } else if (record.entity === 'note' || record.entity === 'source' || (record.entity === 'anchored-note' && at.startsWith(`${ANCHORED_DIR}/`))) {
       // An anchored note counts only where it lives now (the common folder), not in the per-practice copies of an earlier layout.
-      const stem = stemOf(record.path);
+      const stem = stemOf(at);
       const codeName = record.entity === 'note' ? noteCodeName(record.code) : anchoredCodeName(record.code);
       const codeStyle = record.entity !== 'source' && (stem === codeName || stem.startsWith(`${codeName} `));
       if (record.entity === 'source' || codeStyle === (names === 'codes')) stems.set(`${record.entity}:${record.code}`, stem);
@@ -236,10 +253,12 @@ async function pruneEmpty(dir: string): Promise<void> {
 
 /**
  * The files the app wrote under another name (the style changed, a title or a code did) and nobody touched, moved to their
- * new name. A file edited since, or one whose new name is taken, stays where it is (it is then `stale`). Returns the rows as
- * they are after the moves.
+ * new name. A file edited since, or one whose new name is taken, stays where it is (it is then `stale`). A file set aside
+ * (`REMOVED_DIR`) whose practice or event is live again goes back to its place, edited or not: it is moved, never rewritten.
+ * Updates the rows in place, and returns how many files came back from `REMOVED_DIR`.
  */
-async function moveRecorded(db: WorkDb, registerId: string, root: string, rootReal: string, plan: FolderPlan, rows: Array<FolderRecord & { id: string }>, removed: Set<string>): Promise<void> {
+async function moveRecorded(db: WorkDb, registerId: string, root: string, rootReal: string, plan: FolderPlan, rows: Array<FolderRecord & { id: string }>, removed: Set<string>): Promise<number> {
+  let broughtBack = 0;
   const planned = new Map<string, FolderFile[]>();
   for (const file of plan.files) if (file.code) planned.set(`${file.entity}:${file.code}`, [...(planned.get(`${file.entity}:${file.code}`) ?? []), file]);
   const recorded = new Map<string, Array<FolderRecord & { id: string }>>();
@@ -249,9 +268,13 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
   for (const [key, wanted] of planned) {
     const had = recorded.get(key) ?? [];
     // Only one file and one record of that identity (the copies of an anchored note an earlier layout wrote in each practice are several: the stale step handles them).
-    if (wanted.length !== 1 || had.length !== 1) continue;
+    // A file set aside is the identity's when no other is (those copies do not count).
+    const aside = had.filter((row) => pathBeforeRemoval(row.path) !== null);
+    const others = had.filter((row) => !aside.includes(row) && !(row.entity === 'anchored-note' && row.path.startsWith(`${PRACTICES_DIR}/`)));
+    const returning = aside.length === 1 && others.length === 0;
+    if (wanted.length !== 1 || (had.length !== 1 && !returning)) continue;
     const [file] = wanted;
-    const [row] = had;
+    const [row] = returning ? aside : had;
     if (row.path === file.path || paths.has(row.path)) continue;
     try {
       const from = resolveInside(root, row.path);
@@ -259,7 +282,8 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
       await assertRealInside(rootReal, path.dirname(from));
       await assertParentInside(rootReal, to);
       const [now, there] = [await seen(from), await seen(to)];
-      if (now.kind !== 'file' || there.kind !== 'missing' || fingerprintOf(await readFile(from, 16 * MAX_FILE_BYTES)) !== row.fingerprint) continue;
+      if (now.kind !== 'file' || there.kind !== 'missing') continue;
+      if (!returning && fingerprintOf(await readFile(from, 16 * MAX_FILE_BYTES)) !== row.fingerprint) continue;
       await mkdirInside(rootReal, path.dirname(to));
       await fs.rename(from, to);
       // A row left at the new path by an earlier life of it would make the new one a duplicate.
@@ -268,6 +292,7 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
       for (const twin of twins) removed.add(twin.id);
       await db.workFolderFile.update({ where: { id: row.id }, data: { path: file.path } });
       row.path = file.path;
+      if (returning) broughtBack += 1;
       left.add(practiceFolderOf(from.slice(root.length + 1).split(path.sep).join('/')) ?? '');
     } catch {
       // The file stays where it was; the run goes on.
@@ -275,6 +300,47 @@ async function moveRecorded(db: WorkDb, registerId: string, root: string, rootRe
   }
   // The practice folders the files left: their empty folders go (a folder that still holds a person's file stays).
   for (const folder of left) if (folder !== '') await pruneEmpty(path.join(root, 'Pratiche', folder));
+  if (broughtBack > 0) await pruneRemoved(root, rootReal);
+  return broughtBack;
+}
+
+/** The empty folders under `REMOVED_DIR`, and it: never through a link that leads outside. */
+async function pruneRemoved(root: string, rootReal: string): Promise<void> {
+  const dir = resolveInside(root, REMOVED_DIR);
+  try {
+    await assertRealInside(rootReal, dir);
+  } catch {
+    return;
+  }
+  await pruneEmpty(dir);
+}
+
+/**
+ * Moves the file of something that is in the app's trash to `REMOVED_DIR`, as it is, and its record with it. The record keeps
+ * its base (what the app last wrote), so an edit made by hand is still an edit when the file comes back. Answers false when
+ * there is no file to move.
+ */
+async function setAside(db: WorkDb, root: string, rootReal: string, row: FolderRecord & { id: string }): Promise<boolean> {
+  const had = pathBeforeRemoval(row.path);
+  // Already there; or a person put it back where it was while its practice or event is still in the trash.
+  if (had !== null && (await seen(resolveInside(root, row.path))).kind !== 'missing') return false;
+  const place = had ?? row.path;
+  const from = resolveInside(root, place);
+  await assertParentInside(rootReal, from);
+  const found = await seen(from);
+  if (found.kind === 'missing') return false;
+  if (found.kind === 'other') throw fail('ELINK');
+  let target = `${REMOVED_DIR}/${place}`;
+  for (let n = 2; (await seen(resolveInside(root, target))).kind !== 'missing'; n += 1) {
+    if (n > 1000) throw fail('EEXIST');
+    target = `${REMOVED_DIR}/copia-${n}/${place}`;
+  }
+  const to = resolveInside(root, target);
+  await mkdirInside(rootReal, path.dirname(to));
+  await fs.rename(from, to);
+  await db.workFolderFile.update({ where: { id: row.id }, data: { path: target } });
+  row.path = target;
+  return true;
 }
 
 /** Writes what changed; returns what was done. */
@@ -292,9 +358,29 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
   const plan = layout(pinsFrom(known, names));
   // The rows a move deleted (an earlier life left at the new path) are no record any more.
   const removed = new Set<string>();
-  if (!fresh) await moveRecorded(db, registerId, root, rootReal, plan, known, removed);
+  const broughtBack = fresh ? 0 : await moveRecorded(db, registerId, root, rootReal, plan, known, removed);
+  // What is in the trash leaves the practices before anything is written: its name may be another's now.
+  const live = new Map(plan.files.flatMap((file) => (file.code ? [[`${file.entity}:${file.code}`, file.path] as const] : [])));
+  const asideErrors: WriteReport['errors'] = [];
+  let asideCount = 0;
+  const emptied = new Set<string>();
+  const liveFolders = new Set(plan.files.map((file) => practiceFolderOf(file.path)));
+  for (const row of known) {
+    // (Not the copies of an anchored note in a practice's folder, which an earlier layout wrote: the last step has them.)
+    if (!row.code || removed.has(row.id) || live.has(`${row.entity}:${row.code}`) || (row.entity === 'anchored-note' && row.path.startsWith(`${PRACTICES_DIR}/`))) continue;
+    const folder = practiceFolderOf(pathBeforeRemoval(row.path) ?? row.path);
+    try {
+      if (!(await setAside(db, root, rootReal, row))) continue;
+      asideCount += 1;
+      if (folder !== null && !liveFolders.has(folder)) emptied.add(folder);
+    } catch (error) {
+      asideErrors.push({ path: row.path, code: (error as NodeJS.ErrnoException).code ?? 'EFAIL' });
+    }
+  }
+  // The folder of a practice in the trash goes once it is empty; what the person put in it stays, and the folder with it.
+  for (const folder of emptied) await pruneEmpty(path.join(root, PRACTICES_DIR, folder));
   const records = new Map(rows.filter((row) => !removed.has(row.id)).map((row) => [row.path, row]));
-  const report: WriteReport = { files: plan.files.length, written: 0, unchanged: 0, heldBack: 0, restored: 0, stale: 0, errors: [] };
+  const report: WriteReport = { files: plan.files.length, written: 0, unchanged: 0, heldBack: 0, restored: 0, stale: 0, setAside: asideCount, broughtBack, errors: asideErrors };
 
   const record = async (file: FolderFile, fingerprint: string, content: string = file.content): Promise<void> => {
     const data = { entity: file.entity, code: file.code, fingerprint, content, writtenAt: now() };
@@ -403,13 +489,14 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
     }
   }
 
-  // What the app wrote and the plan no longer has: a row whose file is gone goes with it; a file still there is left alone.
+  // What the app wrote and the plan no longer has: a row whose file is gone goes with it; a file still there is left alone
+  // (what is in the trash was set aside above).
   // (A new folder has no past: the rows of another one are not its to count or to drop.)
   if (!fresh) {
     const planned = new Set(plan.files.map((file) => file.path));
     const [gone, left] = [[] as string[], [] as string[]];
     for (const row of rows) {
-      if (planned.has(row.path)) continue;
+      if (planned.has(row.path) || removed.has(row.id)) continue;
       try {
         const target = resolveInside(root, row.path);
         // An anchored note's copy in a practice's folder (the layout before the common folder): removed when nobody touched it,
@@ -420,7 +507,16 @@ export async function writeFolder(layout: (pins: Pins) => FolderPlan, options: W
           gone.push(row.id);
           continue;
         }
-        ((await exists(target)) ? left : gone).push(row.id);
+        // Live again with a file of its own at its place: the one set aside is only a copy, kept without a record.
+        const aside = pathBeforeRemoval(row.path) !== null;
+        const place = live.get(`${row.entity}:${row.code}`);
+        if (aside && place !== undefined && (await db.workFolderFile.count({ where: { registerId, path: place } })) > 0) {
+          gone.push(row.id);
+          continue;
+        }
+        if (!(await exists(target))) gone.push(row.id);
+        // What was set aside is where it belongs: not left over.
+        else if (!aside || place !== undefined) left.push(row.id);
       } catch {
         left.push(row.id);
       }

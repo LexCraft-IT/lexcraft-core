@@ -31,9 +31,12 @@ const excelRows = z.object({ create: count, update: count, unchanged: count, con
 const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event)\.[A-Za-z]{1,40}$/);
 
 export const ACTIVITY = {
-  /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
+  /**
+   * A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. Version 2 (G-727) adds the
+   * files moved to `_lexcraft/rimossi/` with what went to the trash, and the ones that came back with what was restored.
+   */
   folder_written: {
-    version: 1,
+    version: 2,
     schema: z.object({
       trigger: z.enum(['run', 'rewrite']),
       names: z.enum(['titles', 'codes']),
@@ -44,6 +47,8 @@ export const ACTIVITY = {
       heldBack: count,
       sourcesRestored: count,
       stale: count,
+      setAside: count,
+      broughtBack: count,
       errors: count,
       errorCodes: codes,
       failed: z.boolean(),
