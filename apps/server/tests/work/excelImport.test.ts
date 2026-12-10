@@ -3,16 +3,18 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { zipSync } from 'fflate';
-import { clearHeldPreview, PREVIEW_TTL_MS } from '../../src/work/excel/import';
 import { sheetOf, type SheetId } from '../../src/work/excel/layout';
 import { detachShellPicker } from '../../src/work/excel/pick';
-import { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED } from '../../src/work/excel/plan';
 import { REFUSALS, readWorkbookBytes } from '../../src/work/excel/read';
 import { interpretWorkbook } from '../../src/work/excel/rows';
-import { inWork } from '../../src/work/service/common';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { addMember, addParty, addSubject, app, authHeader, computedEvent, createTestUser, fixClock, handEvent, lawyer, made, onLocalFile, prisma, request, resetClockAfterEach, type Lawyer } from './support';
 import { b64, cleanFolders, craft, fakeShell, readWorkbook, rewrite, tempFolder, textRow, wait } from './support.excel';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const { clearHeldPreview, PREVIEW_TTL_MS } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+const { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
+const { inWork } = onLocalFile ? await import('../../src/work/service/common') : ({} as typeof import('../../src/work/service/common'));
 
 /**
  * The import with its preview (spec §5.10, §7.2) on the encrypted local file, with a fake shell and workbooks built in the

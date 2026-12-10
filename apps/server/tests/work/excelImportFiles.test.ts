@@ -4,12 +4,14 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { zipSync } from 'fflate';
 import { PATH_COPY } from '../../src/work/excel/file';
-import { clearHeldPreview } from '../../src/work/excel/import';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { MAX_ENTRIES, MAX_FILE_BYTES, MAX_INFLATED_BYTES, REFUSALS } from '../../src/work/excel/read';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
 import { b64, cleanFolders, craft, fakeShell, rewrite, tempFolder, textRow, wait } from './support.excel';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 /**
  * What the import refuses before it plans anything (spec §5.2, §5.8, §5.9): the file the shell hands over, as the shell hands it

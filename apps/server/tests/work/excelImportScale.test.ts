@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { clearHeldPreview } from '../../src/work/excel/import';
-import { MAX_OPS } from '../../src/work/excel/plan';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+const { MAX_OPS } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
 
 /**
  * An import of a real register's size (spec §5.10): a few thousand rows must preview and apply in seconds, not minutes. The

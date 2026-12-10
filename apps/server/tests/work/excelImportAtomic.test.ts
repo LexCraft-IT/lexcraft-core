@@ -2,11 +2,13 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../../src/middleware/errorHandler';
-import { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY } from '../../src/work/excel/import';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
+const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 // A write that fails on request, at the last operation of the plan: the diary's. Everything before it has been written by then.
 const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null }));
