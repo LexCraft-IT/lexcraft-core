@@ -77,7 +77,7 @@ router.get('/', async (req, res) => {
 
 /** The user's own study, from the web: a connected application never studies (and never earns XP). */
 function userSession(req: Request): void {
-  if (req.delegation) throw new AppError(403, 'Lo studio di un percorso si fa in VisuaLex.');
+  if (req.delegation) throw new AppError(403, 'Lo studio di un percorso si fa in LexCraft.');
 }
 
 const today = () => romeDay(new Date());
@@ -95,7 +95,7 @@ router.post('/', async (req, res) => {
   if ('richiedeTesto' in outcome) {
     // Nothing written: the web shows the declaration in «Percorsi», and the assistant gives the user the link.
     res.status(409).json({
-      detail: 'Prima di creare un percorso devi accettare la dichiarazione sul materiale di studio, in VisuaLex › Percorsi.',
+      detail: 'Prima di creare un percorso devi accettare la dichiarazione sul materiale di studio, in LexCraft › Learn › Percorsi.',
       richiedeTesto: outcome.richiedeTesto,
       link: '/learn/percorsi',
     });
