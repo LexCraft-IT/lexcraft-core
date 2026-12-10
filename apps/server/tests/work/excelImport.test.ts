@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -1127,5 +1127,88 @@ describe.skipIf(!onLocalFile)('what the attack review found', () => {
     const made6 = await api.post('/events', { proceeding: proceeding.code, type: 'check', title: 'Sesto', date: '2027-09-01' });
     expect(made6.status).toBe(201);
     expect((await own()).at(-1)).toEqual(['E-0006', 5]);
+  });
+});
+
+describe.skipIf(!onLocalFile)('a check that repeats, closed by the file (G-721)', () => {
+  /** A weekly check of 10 March 2027, as the page makes it: its event, and the task that carries the repetition. */
+  async function weekly(api: Api, proceeding: string, extra: Record<string, unknown> = {}) {
+    const res = await api.post('/impegni', { kind: 'check', title: 'Controllo PEC', proceeding, recurrence: 'FREQ=WEEKLY', event: { date: '2027-03-10' }, ...extra });
+    expect(res.status).toBe(201);
+    return { code: res.body.event.code as string, taskId: res.body.task.id as string, event: (await api.get(`/events/${res.body.event.code}`)).body as Record<string, unknown> };
+  }
+  const closedRow = (check: { event: Record<string, unknown> }, changes: Row = {}): Row => rowFrom('events', check.event, { status: 'done', doneDate: '2027-03-10', ...changes });
+  const NONE = { count: 0, text: null, truncated: false, rows: [] };
+
+  it('makes the next one: shown in the preview, counted apart in the result, with a code and a place no row of the file takes', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const check = await weekly(api, proceeding.code);
+    const before = await snapshot();
+    // The file closes the check on its first row, and brings the code that would have been the next one on its second.
+    const bytes = writeWorkbook({ events: [closedRow(check), { code: 'E-0002', proceeding: proceeding.code, type: 'hearing', title: 'Udienza', date: '2027-05-05' }] });
+    const res = await preview(api, fakeShell(), bytes);
+    expect(res.status).toBe(200);
+    expect(res.body).toMatchObject({ canApply: true, blocking: [], totals: { create: 1, update: 1 } });
+    const shown = { count: 1, text: 'Una verifica ricorrente chiusa dal file crea la prossima.', truncated: false, rows: [{ after: check.code, code: 'E-0003', title: 'Controllo PEC', date: '2027-03-17' }] };
+    expect(res.body.nextChecks).toEqual(shown);
+    expect(rowOf(res, 'events', check.code).notes).toEqual(['Verifica ricorrente: chiudendola si crea la prossima, E-0003, per il 17/03/2027.']);
+    expect(await snapshot()).toBe(before);
+
+    const applied = await apply(api, res.body.previewId);
+    expect(applied.status).toBe(200);
+    expect(applied.body).toMatchObject({ applied: true, created: 1, updated: 1, nextChecks: shown });
+    const events = await prisma.workEvent.findMany({ orderBy: { code: 'asc' }, select: { code: true, status: true, date: true } });
+    expect(events).toEqual([{ code: 'E-0001', status: 'done', date: '2027-03-10' }, { code: 'E-0002', status: 'to_do', date: '2027-05-05' }, { code: 'E-0003', status: 'to_do', date: '2027-03-17' }]);
+    const own = await prisma.task.findMany({ where: { isEventTask: true }, orderBy: { workEvent: { code: 'asc' } }, select: { position: true, recurrence: true } });
+    expect(own.map((task) => task.recurrence)).toEqual([null, null, 'FREQ=WEEKLY']);
+    expect(new Set(own.map((task) => task.position)).size).toBe(3);
+    expect((await prisma.workChange.findMany({ where: { entity: 'event', code: 'E-0003' } })).every((row) => row.source === 'import')).toBe(true);
+  });
+
+  it('makes none for a check not due, one already closed, or one that does not repeat', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const notDue = await weekly(api, proceeding.code);
+    const once = await weekly(api, proceeding.code, { recurrence: undefined });
+    const res = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(notDue, { status: 'not_due', doneDate: null }), closedRow(once)] }));
+    expect(res.body).toMatchObject({ canApply: true, totals: { update: 2 }, nextChecks: NONE });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, updated: 2, nextChecks: NONE });
+    // The same file again finds them closed: nothing to do, and no next check either.
+    const again = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(once, { status: 'filed' })] }));
+    expect(again.body).toMatchObject({ canApply: true, totals: { update: 1 }, nextChecks: NONE });
+    expect(await prisma.workEvent.count()).toBe(2);
+  });
+
+  it('writes nothing when what it would make is not what was shown: the repetition changed since', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const check = await weekly(api, proceeding.code, { recurrenceFrom: 'completamento' });
+    const changed = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(check)] }));
+    expect(changed.body.nextChecks.rows[0].date).toBe('2027-03-17');
+    await prisma.task.update({ where: { id: check.taskId }, data: { recurrence: 'FREQ=DAILY' } });
+    const before = await snapshot();
+    const refused = await apply(api, changed.body.previewId);
+    expect(refused.status).toBe(409);
+    expect(JSON.stringify(refused.body)).toContain("rifare l'anteprima");
+    expect(await snapshot()).toBe(before);
+  });
+
+  it('writes nothing when the day a repetition counts from has passed since the preview: no day in the file is today', async () => {
+    // Five to midnight in Rome, then ten minutes later: the preview is still held, the day is another.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2027-03-12T22:55:00Z') });
+    try {
+      const api = await lawyer();
+      const { proceeding } = await made(api);
+      const check = await weekly(api, proceeding.code, { recurrenceFrom: 'completamento', recurrence: 'FREQ=DAILY' });
+      const res = await preview(api, fakeShell(), writeWorkbook({ events: [closedRow(check, { doneDate: null })] }));
+      expect(res.body.nextChecks.rows[0].date).toBe('2027-03-13');
+      const before = await snapshot();
+      vi.setSystemTime(new Date('2027-03-12T23:05:00Z'));
+      expect((await apply(api, res.body.previewId)).status).toBe(409);
+      expect(await snapshot()).toBe(before);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

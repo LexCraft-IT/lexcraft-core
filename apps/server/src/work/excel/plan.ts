@@ -90,7 +90,7 @@ const emptyCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unch
 // --- Showing a value in the layout's words -----------------------------------------------------------------------
 
 const euro = (cents: number): string => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
-const italianDay = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
+export const italianDay = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 /** The key a column's value has among the model's fields: a member column is written as its member's id. */
 const keyOf = (column: Column): string => (column.member ? (column.field as string) : column.key);

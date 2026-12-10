@@ -3,11 +3,11 @@ import { z } from 'zod';
 import { AppError } from '../../middleware/errorHandler';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
-import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint } from './applyOps';
+import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type NextCheck } from './applyOps';
 import { readChosenFile } from './importFile';
 import { SHEETS } from './layout';
 import { requestPick } from './pick';
-import { buildPlan, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
+import { buildPlan, italianDay, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
 import { readWorkbookBytes, WorkbookRefusal } from './read';
 import { interpretWorkbook } from './rows';
 
@@ -24,7 +24,11 @@ import { interpretWorkbook } from './rows';
  * - **The dates the import moves without the file saying so** (a holiday, a rule, a court or a suspension that changes) are
  *   found by the same dry run: the effective day of every live event is read before and after, and `indirectDates` lists the
  *   ones that changed and are not written by the plan (code, day before, day after: nothing else), as «N scadenze cambiano
- *   data». A plan of more than `MAX_OPS` writes is blocked, not cut: the apply is one transaction of 30 seconds.
+ *   data».
+ * - **A check that repeats gives the next one** when the file closes it, as in the app (G-721): the dry run finds it, the
+ *   preview shows it (`nextChecks`, and a note on the row that closes it) and the result counts it apart from the rows of the
+ *   file. The apply makes exactly those: another day, or a repetition changed since, is a 409 as for any other change.
+ * - A plan of more than `MAX_OPS` writes is blocked, not cut: the apply is one transaction of 30 seconds.
  * - **Apply never applies partially.** One transaction, through the services, every change log row `import`: a refusal
  *   anywhere rolls everything back and answers 409 naming the row. Before writing, the register's state is compared with the
  *   one the preview saw (every row of the sheets an import can touch, by id and version); a difference is a 409 and the
@@ -38,7 +42,7 @@ export const PREVIEW_TTL_MS = 15 * 60_000;
 
 export const previewBodySchema = z.object({}).strict();
 
-type Held = { id: string; userId: string; expiresAt: number; fingerprint: string; plan: Plan; canApply: boolean };
+type Held = { id: string; userId: string; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean };
 let held: Held | null = null;
 
 /** Forgets the held preview (a test, or a shutdown). */
@@ -69,8 +73,26 @@ const zeroCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, uncha
 
 /** The preview's DryRunDone: thrown inside the transaction to roll it back, carrying what was found. */
 class DryRunDone extends Error {
-  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[], readonly moved: MovedDate[]) {
+  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[], readonly moved: MovedDate[], readonly nextChecks: NextCheck[]) {
     super('dry run');
+  }
+}
+
+/** The next checks an import makes, as the preview and the result say them. */
+function describeNextChecks(rows: readonly NextCheck[]) {
+  return {
+    count: rows.length,
+    text: rows.length === 0 ? null : rows.length === 1 ? 'Una verifica ricorrente chiusa dal file crea la prossima.' : `${rows.length} verifiche ricorrenti chiuse dal file creano ciascuna la prossima.`,
+    truncated: rows.length > MAX_REPORTED,
+    rows: rows.slice(0, MAX_REPORTED).map(({ after, code, title, date }) => ({ after, code, title, date })),
+  };
+}
+
+/** Says the next check on the row that closes the one before it. */
+function noteNextChecks(plan: Plan, nextChecks: readonly NextCheck[]): void {
+  const rows = new Map((plan.reports.find((report) => report.id === 'events')?.rows ?? []).map((row) => [row.line, row]));
+  for (const next of nextChecks) {
+    rows.get(next.line)?.notes.push(`Verifica ricorrente: chiudendola si crea la prossima, ${next.code}${next.date === null ? '' : `, per il ${italianDay(next.date)}`}.`);
   }
 }
 
@@ -104,10 +126,12 @@ export async function previewImport(userId: string) {
       const plan = await buildPlan(tx, registerId, sheets);
       const blocking = [...plan.blocking];
       let moved: MovedDate[] = [];
+      let nextChecks: NextCheck[] = [];
       if (blocking.length === 0) {
         try {
           const before = await effectiveDays(tx, registerId);
-          await executePlan(tx, userId, registerId, plan);
+          ({ nextChecks } = await executePlan(tx, userId, registerId, plan));
+          noteNextChecks(plan, nextChecks);
           // The dates the import moves without the file saying so: a holiday, a rule, a court or a suspension that changes.
           const named = namedDirectly(plan);
           for (const [code, after] of await effectiveDays(tx, registerId)) {
@@ -121,7 +145,7 @@ export async function previewImport(userId: string) {
         }
       }
       // Always rolled back: the preview writes nothing.
-      throw new DryRunDone(fingerprint, plan, blocking, moved);
+      throw new DryRunDone(fingerprint, plan, blocking, moved, nextChecks);
     });
     throw new Error('the dry run did not roll back');
   } catch (error) {
@@ -133,7 +157,7 @@ export async function previewImport(userId: string) {
   const id = crypto.randomUUID();
   const expiresAt = workNow().getTime() + PREVIEW_TTL_MS;
   const canApply = outcome.blocking.length === 0;
-  held = { id, userId, expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, canApply };
+  held = { id, userId, expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply };
   const totals = zeroCounts();
   for (const report of outcome.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
   return {
@@ -150,6 +174,7 @@ export async function previewImport(userId: string) {
       truncated: outcome.moved.length > MAX_REPORTED,
       rows: outcome.moved.slice(0, MAX_REPORTED),
     },
+    nextChecks: describeNextChecks(outcome.nextChecks),
     sheets: outcome.plan.reports satisfies SheetReport[],
   };
 }
@@ -170,7 +195,11 @@ export async function applyImport(userId: string, previewId: string) {
   try {
     const counts = await inWork(userId, async (tx, registerId) => {
       if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw new AppError(409, STALE_PREVIEW_COPY);
-      return executePlan(tx, userId, registerId, current.plan);
+      const done = await executePlan(tx, userId, registerId, current.plan);
+      // The repetition sits on the check's task, and its next day may count from today: neither is in the fingerprint. What was
+      // not shown is not written.
+      if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw new AppError(409, STALE_PREVIEW_COPY);
+      return done;
     });
     const totals = zeroCounts();
     for (const report of current.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
@@ -178,6 +207,7 @@ export async function applyImport(userId: string, previewId: string) {
       applied: true as const,
       created: counts.created,
       updated: counts.updated,
+      nextChecks: describeNextChecks(counts.nextChecks),
       unchanged: totals.unchanged,
       skipped: { conflict: totals.conflict, invalid: totals.invalid },
       sheets: current.plan.reports.map((report) => ({ id: report.id, name: report.name, ...report.counts })),

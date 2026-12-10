@@ -39,7 +39,14 @@ export class ImportOpError extends Error {
   }
 }
 
-export type Counts = { created: number; updated: number };
+/**
+ * A check the import closed that repeats: closed, it gives the next one (`repeatCheck`), as in the app (G-721, 10 December
+ * 2026). `after` is the check of the file, `code`, `title` and `date` the one the register gets and the file does not name.
+ */
+export type NextCheck = { after: string; line: number; code: string; title: string; date: string | null };
+
+/** What the apply wrote: the rows of the file created and updated, and, counted apart, the checks made by the ones that repeat. */
+export type Counts = { created: number; updated: number; nextChecks: NextCheck[] };
 
 export async function stateFingerprint(tx: WorkTx, registerId: string): Promise<string> {
   const pick = { id: true, version: true, deletedAt: true } as const;
@@ -83,19 +90,26 @@ export function namedDirectly(plan: Plan): Set<string> {
  * A state the file records for an event, written as it is (`writeEvent`, without the hearing's action). A postponed hearing's
  * own task is not closed by that write — it goes on to the new hearing (`postponeHearing`) — and a recorded postponement has no
  * new hearing, so the task is closed here: the impegno of an event the register holds as postponed is not open.
+ * Answers the code of the next check, when the event is a check that repeats and this state closes it.
  */
-async function writeRecordedState(tx: WorkTx, userId: string, registerId: string, code: string, status: string): Promise<void> {
+async function writeRecordedState(tx: WorkTx, userId: string, registerId: string, code: string, status: string): Promise<string | null> {
   const row = await liveEvent(tx, registerId, code);
-  await writeEvent(tx, userId, registerId, row, { status });
+  const out: { nextCheck?: string | null } = {};
+  await writeEvent(tx, userId, registerId, row, { status }, undefined, out);
   if (status === 'postponed') await syncEventTask(tx, row.id, { closed: true });
+  return out.nextCheck ?? null;
 }
 
 const noLive = (what: string) => new AppError(409, `${what} non c'è più: rifare l'anteprima.`);
 
-/** What the operations of one plan share: the courts whose events may move, and the next task position of each dossier. */
-type Scope = { courts: Set<string>; positions: Map<string | null, number> };
+type EventOp = Extract<Op, { kind: 'event' }>;
+/**
+ * What the operations of one plan share: the courts whose events may move, the next task position of each dossier, and the
+ * checks whose state is written last (`executePlan`).
+ */
+type Scope = { courts: Set<string>; positions: Map<string | null, number>; checks: (EventOp & { status: string })[] };
 
-async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { courts, positions }: Scope): Promise<'created' | 'updated'> {
+async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { courts, positions, checks }: Scope): Promise<'created' | 'updated'> {
   switch (op.kind) {
     case 'rule': {
       if (op.mode === 'create') {
@@ -168,11 +182,12 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { cou
         if (op.status) await writeRecordedState(tx, userId, registerId, op.code, op.status);
         return 'created';
       }
-      if (Object.keys(op.input).length > 0) {
-        const row = await liveEvent(tx, registerId, op.code);
-        await updateEventIn(tx, userId, registerId, op.code, { ...op.input, version: row.version } as never);
+      const row = await liveEvent(tx, registerId, op.code);
+      if (Object.keys(op.input).length > 0) await updateEventIn(tx, userId, registerId, op.code, { ...op.input, version: row.version } as never);
+      if (op.status) {
+        if ((op.input.type ?? row.type) === 'check') checks.push({ ...op, status: op.status });
+        else await writeRecordedState(tx, userId, registerId, op.code, op.status);
       }
-      if (op.status) await writeRecordedState(tx, userId, registerId, op.code, op.status);
       return 'updated';
     }
     case 'diary':
@@ -181,18 +196,34 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { cou
   }
 }
 
-/** Runs the plan's operations. A refusal is an `ImportOpError`; the caller rolls the transaction back. */
+/** Runs `work` for `op`: a refusal of the services becomes one that names the row. */
+async function forRow<T>(op: Op, work: () => Promise<T>): Promise<T> {
+  try {
+    return await work();
+  } catch (error) {
+    if (error instanceof AppError) throw new ImportOpError(op.sheet, op.line, 'code' in op ? op.code : null, error.message);
+    throw error;
+  }
+}
+
+/**
+ * Runs the plan's operations. A refusal is an `ImportOpError`; the caller rolls the transaction back.
+ *
+ * The state of a check is written after every other operation: closing one that repeats makes the next check, which takes
+ * the register's next code and the next place in its dossier, and neither may be one that a later row of the file brings.
+ */
 export async function executePlan(tx: WorkTx, userId: string, registerId: string, plan: Plan): Promise<Counts> {
-  const counts: Counts = { created: 0, updated: 0 };
-  const scope: Scope = { courts: new Set<string>(), positions: new Map() };
+  const counts: Counts = { created: 0, updated: 0, nextChecks: [] };
+  const scope: Scope = { courts: new Set<string>(), positions: new Map(), checks: [] };
   await writingFrom('import', async () => {
     for (const op of plan.ops) {
-      try {
-        counts[(await run(tx, userId, registerId, op, scope)) === 'created' ? 'created' : 'updated'] += 1;
-      } catch (error) {
-        if (error instanceof AppError) throw new ImportOpError(op.sheet, op.line, 'code' in op ? op.code : null, error.message);
-        throw error;
-      }
+      counts[await forRow(op, () => run(tx, userId, registerId, op, scope))] += 1;
+    }
+    for (const op of scope.checks) {
+      const code = await forRow(op, () => writeRecordedState(tx, userId, registerId, op.code, op.status));
+      if (code === null) continue;
+      const next = await liveEvent(tx, registerId, code);
+      counts.nextChecks.push({ after: op.code, line: op.line, code, title: next.title, date: next.date });
     }
     // The firm's own holidays move the dates computed for the courts they name (spec §4.6).
     // A filter on a relation, ordered, is one Prisma does not split past 999 values (`../chunks`): the courts go in pieces, and a
