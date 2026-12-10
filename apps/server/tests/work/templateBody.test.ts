@@ -71,7 +71,7 @@ describe('a template’s text', () => {
     expect(outcome(doc(...Array.from({ length: MAX_ASKS + 1 }, (_, i) => p({ type: 'ask', label: `Domanda ${i}` }))))).toBe(422);
     expect(outcome(doc(p(...Array.from({ length: 501 }, () => ({ type: 'field', name: 'oggi' })))))).toBe(422);
     let deep: unknown = p();
-    for (let i = 0; i < 2_000; i += 1) deep = list(deep);
+    for (let i = 0; i < 20_000; i += 1) deep = list(deep);
     expect(outcome(doc(deep))).toBe(400);
   });
 

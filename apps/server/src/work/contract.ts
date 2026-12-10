@@ -16,6 +16,8 @@ import type { createCollection, listCollections, restoreCollection, updateCollec
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
 import type { addDocumentVersion, documentPreview, documentsSummary, documentText, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
 import type { createTemplate, getTemplate, updateTemplate } from './service/documentTemplates';
+import type { getLetterhead } from './service/letterhead';
+import type { makeDocument, previewTemplate } from './service/templateUse';
 import type { TemplateBody } from './templates/body';
 import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
@@ -905,6 +907,9 @@ export type ContractHolds = [
   Holds<Answer<typeof getTemplate>, DocumentTemplateDetail>,
   Holds<Answer<typeof createTemplate>, DocumentTemplateDetail>,
   Holds<Answer<typeof updateTemplate>, DocumentTemplateDetail>,
+  Holds<Answer<typeof previewTemplate>, TemplatePreview>,
+  Holds<Answer<typeof makeDocument>, DocumentFromTemplate>,
+  Holds<Answer<typeof getLetterhead>, Letterhead>,
   Holds<TemplateBody, TemplateText>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
@@ -932,4 +937,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

@@ -102,6 +102,20 @@ export function sizeOf(text: TemplateBody): { blocks: number; tables: number; li
   return { blocks: text.content.length, tables: text.content.filter((block) => block.type === 'table').length, lists: text.content.filter((block) => block.type === 'list').length };
 }
 
+/** Levels of objects and arrays in the deepest text the schema has: a paragraph's mark, in a third list, is under this. */
+const MAX_DEPTH = 40;
+/** Whether what was sent is nested past any text: walked without recursion, which nothing after this could say of itself. */
+function tooDeep(sent: unknown): boolean {
+  let level: unknown[] = [sent];
+  for (let depth = 0; level.length > 0; depth += 1) {
+    if (depth > MAX_DEPTH) return true;
+    const next: unknown[] = [];
+    for (const value of level) if (typeof value === 'object' && value !== null) for (const inside of Object.values(value)) next.push(inside);
+    level = next;
+  }
+  return false;
+}
+
 /** The bounds a schema would answer as a malformed text: measured first, so that what is too long is told as too long. */
 function pastBounds(sent: unknown): boolean {
   const content = (sent as { content?: unknown } | null)?.content;
@@ -114,6 +128,7 @@ const tooLarge = () => new AppError(422, 'Il modello è troppo lungo o troppo co
 
 /** A text as a request sends it: checked, cleaned, within the bounds (422 past one, 400 outside the schema). */
 export function readBody(sent: unknown): TemplateBody {
+  if (tooDeep(sent)) throw new AppError(400, UNKNOWN);
   // Measured before it is walked: the request's own limit is larger.
   if (Buffer.byteLength(JSON.stringify(sent) ?? '', 'utf8') > MAX_BODY_BYTES) throw tooLarge();
   if (pastBounds(sent)) throw tooLarge();
