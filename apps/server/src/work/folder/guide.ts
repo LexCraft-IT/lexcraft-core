@@ -1,5 +1,4 @@
 import * as v from '../validation';
-import { renderDocument } from './frontMatter';
 import { SCHEMA_FILES } from './keys';
 
 /**
@@ -17,7 +16,7 @@ export const AGENTS_MD = `${PLAIN_TEXT}
 
 # Come si lavora in questa cartella
 
-Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo database cifrato e li scrive qui come file di testo: un file per cosa, con i campi in testa (front matter YAML piatto) e il testo sotto. **In questa versione la cartella è una vista in sola lettura: l'app la scrive, ma non rilegge ancora ciò che vi si modifica.** Una modifica fatta qui non arriva nell'app (né le sue scadenze, né i suoi avvisi), e l'app smette di aggiornare il file modificato. Per cambiare un dato, usare l'app.
+Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo database cifrato e li scrive qui come file di testo: un file per cosa, con i campi in testa (front matter YAML piatto) e il testo sotto. Le modifiche fatte qui l'app le rilegge, le controlla con le stesse regole delle sue schermate e le applica; ciò che non è valido non viene applicato e resta elencato in \`_lexcraft/conflitti.md\`.
 
 ## Dove sta cosa
 
@@ -28,23 +27,24 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
   - \`Compiti/<id>.md\`: i compiti della pratica.
   - \`Diario.md\`: il diario, una voce per titolo.
   - \`Note/\`: le note libere, con qualsiasi nome.
-  - \`Note ancorate/<id>.md\`: una nota su un passaggio di una fonte.
   - \`Fonti/\`: i testi delle norme come l'app li ha salvati.
   - \`Documenti.md\`: i collegamenti ai documenti del cliente dove si trovano, mai copie.
+- \`Note ancorate/\`: le note su un passaggio di una fonte, un file ciascuna, uguale per tutte le pratiche che hanno quell'articolo (una nota ancorata appartiene all'articolo, non a una pratica). Il file mostra il passaggio, la fonte e le pratiche che la contengono; ogni pratica ha un collegamento alla nota nel blocco «Note ancorate» del suo file.
 - \`Scadenzario/\`: \`Settimana.md\`, \`Mese.md\`, \`Allarmi.md\`, \`Regole.md\`. Sono viste scritte dall'app, in sola lettura: per sapere cosa scade non serve girare ogni pratica.
 - \`_lexcraft/\`: i file dell'app.
 
-## Cosa si potrà modificare (non ancora: vedi sopra)
+## Cosa si può modificare
 
 - I campi del front matter, **tranne** quelli che iniziano con \`calcolato_\`: sono calcolati dall'app, una modifica viene ignorata e riscritta.
-- Il testo delle note: il corpo di \`Note/*.md\`, il corpo di \`Note ancorate/*.md\`, il testo della pratica, del procedimento e dell'evento sotto il front matter.
-- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`. L'app assegna il codice successivo, rinomina il file e lo registra.
-- Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG …\`. Una voce già scritta non si cambia: il diario è la storia della pratica.
+- Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Anche il corpo di \`Note ancorate/*.md\` è il testo di una nota e si può modificare.
+- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`, con almeno \`procedimento\`, \`tipo\`, \`titolo\` e \`data\`. L'app assegna il codice successivo, rinomina il file e lo registra.
+- Se un file non è valido, o la stessa cosa è cambiata sia qui sia nell'app, l'app non lo applica e non lo tocca: lo elenca in \`_lexcraft/conflitti.md\` e lo si risolve nell'app. Un file cancellato non cancella nulla: l'app propone il cestino e attende conferma.
+- Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG · nota\` (oppure \`· esito\`) e il testo sotto. Una voce già scritta non si cambia né si toglie: sarebbe un conflitto, perché il diario è la storia della pratica.
 
 ## Cosa non si tocca mai
 
 - \`Fonti/\`: i testi delle norme sono dati e il file è in sola lettura. Un testo modificato anche di una virgola sposterebbe ogni evidenziazione e ogni nota ancorata su quell'articolo, per ogni utente, senza modo di accorgersene.
-- La chiave \`passaggio\` di \`Note ancorate/\`: è il passaggio su cui la nota è ancorata, e l'àncora vive solo nell'app. Si modifica il testo della nota, mai il passaggio.
+- Le chiavi \`passaggio\`, \`fonte\` e \`calcolato_pratiche\` di \`Note ancorate/\`: sono il passaggio su cui la nota è ancorata, l'articolo e le pratiche che lo contengono; l'àncora vive solo nell'app. Si modifica il testo della nota, mai l'àncora: una modifica lì viene ignorata e il file riscritto. Una nota ancorata nuova non si crea da un file.
 - \`_lexcraft/\` e \`Scadenzario/\`.
 - I campi \`codice\` e \`id\`: sono l'identità del file, non il nome.
 - Le parti (\`calcolato_parti\`: cliente, controparte, avvocati, giudice…): si cambiano solo nell'app, dove ogni parte è un soggetto della rubrica.
@@ -71,16 +71,14 @@ export const README_MD = `${PLAIN_TEXT}
 
 Questa cartella è tua: la scrive LexCraft e puoi aprirla con un editor di testo o con Obsidian. Ogni pratica ha la sua cartella, con un file per procedimento, per evento e per compito, il diario, le note e i testi delle norme.
 
-- **Per ora è una vista in sola lettura**: l'app non rilegge ancora le modifiche fatte qui, e un file modificato non viene più aggiornato. Per cambiare un dato, usa l'app.
+- Puoi modificare i campi in testa a ogni file e il testo delle note. L'app rilegge le modifiche e le applica con le regole delle sue schermate.
 - I campi che iniziano con \`calcolato_\` li calcola l'app: se li cambi, li riscrive.
 - \`Fonti/\` e \`Scadenzario/\` sono in sola lettura. I testi delle norme non si modificano.
 - \`AGENTS.md\` spiega a un agente come lavorare qui. Se lo apri a un agente, ricorda l'avvertenza in cima.
+- Se un file ha un errore, l'app non lo applica e lo elenca in \`_lexcraft/conflitti.md\`.
 
-Il database cifrato resta l'archivio di riferimento: questa cartella ne è una vista, non una copia di sicurezza.
+Il database cifrato resta l'archivio di riferimento: questa cartella ne è una vista che si può modificare, non una copia di sicurezza.
 `;
-
-/** `_lexcraft/conflitti.md`: the conflicts waiting for the lawyer (§8.4). The read-back fills it; until then it says there is none. */
-export const CONFLICTS_MD = renderDocument({ tipo: 'conflitti' }, '# Conflitti\n\nNessun conflitto in attesa.');
 
 /** `Documenti.md`: written once, never changed by the app; the lawyer's own links to the client's documents. */
 export const DOCUMENTS_BODY = `# Documenti

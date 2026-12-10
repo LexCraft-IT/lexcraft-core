@@ -130,6 +130,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
     const mine = views.filter((view) => view.practice === row.code);
     const eventData = mine.map((view): EventData => ({
       code: view.code,
+      version: view.version,
       proceeding: view.proceeding,
       type: view.type,
       title: view.title,
@@ -180,6 +181,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
 
     return {
       code: row.code,
+      version: row.version,
       title: row.dossier.name,
       parties: parties.get(row.id) ?? [],
       responsible: nameOf(people, row.responsibleMemberId),
@@ -196,7 +198,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
       proceedings: proceedings
         .filter((proceeding) => proceeding.practiceId === row.id)
         .map((p) => ({
-          code: p.code, type: p.type, rite: p.rite, degree: p.degree, subject: p.subject, clientRole: p.clientRole, court: p.court, section: p.section,
+          code: p.code, version: p.version, type: p.type, rite: p.rite, degree: p.degree, subject: p.subject, clientRole: p.clientRole, court: p.court, section: p.section,
           docketNumber: p.docketNumber, decisionNumber: p.decisionNumber, valueCents: p.valueCents, valueIndeterminable: p.valueIndeterminable,
           costsAwardedCents: p.costsAwardedCents, costsCollectedCents: p.costsCollectedCents, status: p.status, outcome: p.outcome, notes: p.notes, summerSuspension: p.summerSuspension,
           parties: parties.get(`${row.id} ${p.id}`) ?? [],
@@ -209,6 +211,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
           plannedDate: dayOf(task.plannedDate), plannedTime: timeOf(task.plannedTime), dueDate: dayOf(task.dueDate), dueTime: timeOf(task.dueTime),
           recurrence: task.recurrence, completedOn: task.completedAt ? romeDay(task.completedAt) : null, eventCode: task.workEvent?.code ?? null,
           responsible: nameOf(people, task.workAssigneeMemberId),
+          responsibleId: task.workAssigneeMemberId,
         })),
       diary: diary.filter((entry) => entry.practiceId === row.id).map((entry) => ({ id: entry.id, date: entry.date, author: nameOf(people, entry.authorMemberId) ?? entry.author, text: entry.text, kind: entry.kind })),
       notesFree: entries
@@ -216,7 +219,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
         .map((item) => ({ id: item.id, title: item.title, text: item.content as string, aboutSourceId: item.aboutItemId && norms.has(item.aboutItemId) ? item.aboutItemId : null })),
       anchoredNotes: annotations
         .filter((note) => sourceByKey.has(note.normaKey))
-        .map((note) => ({ id: note.id, sourceId: sourceByKey.get(note.normaKey) as string, passage: note.textContext as string, text: note.content })),
+        .map((note) => ({ id: note.id, sourceId: sourceByKey.get(note.normaKey) as string, citation: sources.find((source) => source.id === sourceByKey.get(note.normaKey))?.citation ?? '', passage: note.textContext as string, text: note.content })),
       sources,
       highlights: marks
         .filter((mark) => sourceByKey.has(mark.normaKey))

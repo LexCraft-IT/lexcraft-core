@@ -58,6 +58,24 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     expect(JSON.stringify(events)).not.toContain('Sempronio');
   });
 
+  it('leaves the folder\'s read-back its own source, even when an AI application\'s write woke it', async () => {
+    const { user, connection } = await setUp();
+    const { currentWriter, sourceOfRequest } = await import('../../src/work/author');
+    const { inWork, withChangeSource } = await import('../../src/work/service/common');
+    const writer = () => inWork(user.id, async () => ({ ...currentWriter() }));
+    const marked = { [Symbol.for('lexcraft.mcp.request')]: { connectionId: connection.id } };
+    const seen = await new Promise<Array<{ source: string; connectionId?: string | null }>>((resolve, reject) => {
+      sourceOfRequest(marked, null, () => {
+        void (async () => [await writer(), await withChangeSource('folder', writer), await writer()])().then(resolve, reject);
+      });
+    });
+    expect(seen.map(({ source, connectionId }) => ({ source, connectionId }))).toEqual([
+      { source: 'mcp', connectionId: connection.id },
+      { source: 'folder', connectionId: null },
+      { source: 'mcp', connectionId: connection.id },
+    ]);
+  });
+
   it('reads through the channel, refuses the claim, asks a yes for a rule, and stops at revocation', async () => {
     const { listener, auth, store, connection } = await setUp();
     expect((await request(listener).get('/api/work/org').set(auth)).status).toBe(200);
