@@ -60,6 +60,9 @@ const VALID: Record<string, Record<string, unknown>> = {
   work_mcp_events: { kind: 'delete', outcome: 'confirm_accepted' },
   work_documents: { name: 'Atto di citazione.pdf' },
   work_document_versions: { number: 1, size: 1000 },
+  work_document_templates: { name: 'Diffida' },
+  work_document_template_versions: { number: 1 },
+  work_letterheads: { size: 12 },
 };
 // One row per constraint that breaks it alone (the names must cover checks.sql), and below the boundaries.
 const BREAKS: Record<string, Record<string, unknown>> = {
@@ -148,6 +151,11 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_document_versions_size_check: { number: 11, size: 104857601 },
   work_document_versions_preview_check: { number: 12, preview: 'svg' },
   work_document_versions_pixels_check: { number: 13, pixels: 0 },
+  work_document_templates_name_check: { name: 'x'.repeat(121) },
+  work_document_templates_folder_check: { folder: 'x'.repeat(201) },
+  work_document_template_versions_number_check: { number: 0 },
+  work_letterheads_logo_check: { logo: Buffer.from([1]) },
+  work_letterheads_size_check: { size: 15 },
   work_groups_name_check: { name: '\t' },
 };
 
@@ -319,6 +327,13 @@ describe('the local file refuses a row that breaks a CHECK', () => {
     ['a file of no bytes', 'work_document_versions', { number: 14, size: 0 }, 'work_document_versions_size_check'],
     ['a version with a PDF preview', 'work_document_versions', { number: 4, preview: 'pdf' }, null],
     ['an image of one pixel', 'work_document_versions', { number: 5, preview: 'image', pixels: 1 }, null],
+    ['a template named in 120 characters', 'work_document_templates', { name: 'x'.repeat(120) }, null],
+    ['a template without a name', 'work_document_templates', { name: '' }, 'work_document_templates_name_check'],
+    ['a logo with its type', 'work_letterheads', { logo: Buffer.from([1]), logo_type: 'image/png' }, null],
+    ['a type without a logo', 'work_letterheads', { logo_type: 'image/png' }, 'work_letterheads_logo_check'],
+    ['a logo past 1 MB', 'work_letterheads', { logo: Buffer.alloc(1048577), logo_type: 'image/png' }, 'work_letterheads_logo_check'],
+    ['a body of ten points', 'work_letterheads', { size: 10 }, null],
+    ['a body of nine points', 'work_letterheads', { size: 9 }, 'work_letterheads_size_check'],
   ];
   it.each(EDGES)('%s', (_label, table, change, refusedBy) => {
     const row = { ...baseRow(db, table), ...VALID[table], ...change };

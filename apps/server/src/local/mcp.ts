@@ -41,7 +41,7 @@ export const PENDING_MS = 10 * 60 * 1000;
 /** At most one request from the page per this window, whatever the client: the dialog is not a toy for scripts. */
 export const CONNECT_WINDOW_MS = 2_000;
 export const DELETES_PER_DAY = 20;
-/** Below the app's own limits per account (300 requests, 200 writes a minute), which the window shares. */
+/** Below the app's own limits per account in local mode (1500 requests, 1000 writes a minute), which the window shares. */
 export const REQUESTS_PER_MINUTE = 120;
 /** `lastUsedAt` is written at most this often per connection. */
 export const TOUCH_MS = 10 * 60 * 1000;

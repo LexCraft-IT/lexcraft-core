@@ -774,6 +774,9 @@ Why this shape serves an agent:
   - An invalid file (broken YAML, an unknown state, a rule that does not exist) is not applied. It is listed with its
     reason, and the app writes nothing over it until it is fixed, or until the lawyer restores the app's version.
   - A deleted file deletes nothing on its own: the app proposes the trash, as for the workbook.
+  - What goes to the trash in the app leaves the practices: its file is moved, as it is, to `_lexcraft/rimossi/`
+    (the owner's choice, G-727, 10 December 2026) and comes back to its place when it is restored. An edit made by
+    hand goes with it, and is read once the file is back.
   - A file moved or renamed keeps its identity, which is the `codice` in its front matter, not its name. The app puts
     it back in its canonical place and logs the move.
 

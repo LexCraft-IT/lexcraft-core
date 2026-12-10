@@ -4,6 +4,7 @@ import type { WorkTx } from './service/common';
 import { DOCUMENT_TYPES } from './documents/files';
 import { DOCUMENT_REFUSALS } from './documents/refusals';
 import { EXCEL_REFUSALS } from './excel/refusals';
+import { isTemplateField } from './templates/fields';
 
 /**
  * Typed, versioned events of what the app does with the firm's data on its own (the practice folder, the workbook) and of what the lawyer does with a practice's documents:
@@ -38,10 +39,30 @@ const documentResult = z.enum(['done', ...DOCUMENT_REFUSALS, 'failed']);
 const documentType = z.enum(DOCUMENT_TYPES).nullable();
 const documentPreview = z.enum(['pdf', 'image', 'docx']).nullable();
 
+/** A field of the templates' closed list (`templates/fields.ts`): it says nothing about anybody. */
+const templateField = z.string().refine(isTemplateField);
+/** One of the app's own templates, by its key, or one of the firm's, which is not named. */
+const templateName = z.union([z.literal('firm'), z.string().regex(/^lexcraft\.[a-z-]{1,60}$/)]);
+const templateUse = {
+  template: templateName,
+  proceeding: z.boolean(),
+  eventType: z.enum(['hearing', 'deadline', 'check']).nullable(),
+  signer: z.boolean(),
+  filled: z.array(templateField).max(100),
+  missing: z.array(templateField).max(100),
+  asksAnswered: count,
+  asksLeft: count,
+  clients: count,
+  counterparties: count,
+};
+
 export const ACTIVITY = {
-  /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
+  /**
+   * A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. Version 2 (G-727) adds the
+   * files moved to `_lexcraft/rimossi/` with what went to the trash, and the ones that came back with what was restored.
+   */
   folder_written: {
-    version: 1,
+    version: 2,
     schema: z.object({
       trigger: z.enum(['run', 'rewrite']),
       names: z.enum(['titles', 'codes']),
@@ -52,6 +73,8 @@ export const ACTIVITY = {
       heldBack: count,
       sourcesRestored: count,
       stale: count,
+      setAside: count,
+      broughtBack: count,
       errors: count,
       errorCodes: codes,
       failed: z.boolean(),
@@ -202,6 +225,41 @@ export const ACTIVITY = {
   document_text_read: {
     version: 1,
     schema: z.object({ result: documentResult, fileType: documentType, bytes: count, current: z.boolean(), part: count, parts: count, chars: count, hasText: z.boolean(), ms: count }).strict(),
+  },
+  /** A template written or changed in the editor (templates spec §11): how large it is and the list's fields it uses. */
+  template_saved: {
+    version: 1,
+    schema: z.object({
+      how: z.enum(['new', 'copy', 'version']),
+      /** The key of one of the app's own templates, for a copy of it. */
+      copiedFrom: z.string().regex(/^lexcraft\.[a-z-]{1,60}$/).nullable(),
+      blocks: count,
+      tables: count,
+      lists: count,
+      asks: count,
+      fields: z.array(templateField).max(100),
+      letterhead: z.boolean(),
+    }).strict(),
+  },
+  /** A template tried on a practice: which of the app's or «firm», what was chosen, which fields of the list had a value. */
+  template_previewed: {
+    version: 1,
+    schema: z.object({ result: documentResult, ...templateUse, ms: count }).strict(),
+  },
+  /** A document made from one, however it ended. */
+  document_generated: {
+    version: 1,
+    schema: z.object({ result: z.enum(['done', 'template_changed', ...DOCUMENT_REFUSALS, 'failed']), ...templateUse, bytes: count, nameChanged: z.boolean(), folderChanged: z.boolean(), ms: count }).strict(),
+  },
+  /** An export, or its refusal: how many places held something known, by kind. */
+  template_exported: {
+    version: 1,
+    schema: z.object({ result: z.enum(['done', 'refused']), template: templateName, name: count, code: count, contact: count, address: count }).strict(),
+  },
+  template_removed: { version: 1, schema: z.object({ how: z.enum(['trashed', 'restored', 'deleted']) }).strict() },
+  letterhead_saved: {
+    version: 1,
+    schema: z.object({ logo: z.boolean(), above: count, below: count, font: z.enum(['Times New Roman', 'Garamond', 'Georgia', 'Arial', 'Calibri']), size: count, pageNumbers: z.boolean() }).strict(),
   },
 } as const;
 
