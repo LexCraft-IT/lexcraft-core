@@ -125,7 +125,7 @@ has the source `import`, which the local CHECK already allows (`excel` would nee
    another user's or applied: 404. A refusal midway: 409 naming the row, nothing written.
    **Review hardening.** The reader bounds the work as well as the bytes (nesting 64, 32 sheets and no shared part, 50,000
    rows counted empty ones too, 500,000 cells, number formats read linearly, rows and cells in order and once each, no entry
-   named twice); the plan is keyed by row, not by line; a plan of more than 6,000 writes is blocked (one 30 s transaction; measured about 1.4 ms a write, so 8 s here) and a transaction that still expires is a 409 with a fixed text;
+   named twice); the plan is keyed by row, not by line; a plan of more than 3,000 writes (6,000 at first: too slow on a slow machine) is blocked (one 30 s transaction; 1.5 ms a write on a fast laptop, up to 6 ms on a slow machine) and a transaction that still expires is a 409 with a fixed text;
    the dry run lists the dates the import moves without the file naming them (`indirectDates`) and every update of a date,
    origin, rule, override or state; a recorded `postponed` closes the event's own task; a diary entry already there is
    unchanged whoever wrote it; a hidden sheet is a warning.
