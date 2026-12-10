@@ -260,6 +260,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   and blind to its deadline (attack review). Bounds: 20 MB of file, 50 MB inflated
   (`zipEntry` of `src/pratica/docText.ts`, now taking a bound), 5 MB of HTML, a deadline. PDF and images are the
   page's to draw from `/content`.
+  A document's text for the lawyer's AI application (G-716; `GET /documents/:id/text`, 50,000 characters a part) is
+  **read in a worker thread** (`documents/text.ts`, `textWorker.ts`): a counterparty's file may hang a parser, and the
+  server's thread serves the window. The thread gets one file and no environment (the store's key is in it), and is
+  stopped after 30 s or 512 MB. `build:local` bundles it as `document-text.cjs` beside `main.cjs`; without that bundle
+  (`tsx`, the tests) the text is read in place. In a bundle pdf.js cannot import its own worker: `textWorker.ts` hands
+  it over. The AI applications' channel (`src/local/mcp.ts`) serves this route, the list and the card, never
+  `/content`, `/preview`, an import or the deletion for good.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event

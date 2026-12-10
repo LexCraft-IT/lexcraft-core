@@ -70,6 +70,9 @@ const READS = [
   '/subjects', '/subjects/duplicates', '/subjects/:id',
   '/entries', '/fee-documents', '/fee-documents/:id', '/collections',
   '/diary',
+  // A practice's documents (B2): the list, the card and the summary are rows like the others; the content is read only
+  // as text, by a route and a tool of its own (G-716). The file itself (`/content`) and the page's preview are not here.
+  '/documents', '/documents/:id', '/documents/:id/text', '/practices/:code/documents/summary',
 ];
 /** The firm's settings (G-719, «G-674 alla lettera»): all but the member's claim, which says who the account is. */
 const SETTINGS: ReadonlyArray<{ method: Method; route: string }> = [
@@ -98,17 +101,19 @@ const CREATES = [
   '/entries', '/entries/:id/restore',
   '/fee-documents', '/fee-documents/:id/take', '/fee-documents/:id/issue', '/fee-documents/:id/reopen', '/fee-documents/:id/restore',
   '/collections', '/collections/:id/restore',
+  '/documents/:id/restore',
   '/diary',
 ];
 /** The rows the AI may change and send to the trash: the same set. */
 const ROWS = [
   '/practices/:code', '/proceedings/:code', '/events/:code', '/impegni/:id', '/subjects/:id', '/parties/:id', '/entries/:id',
-  '/fee-documents/:id', '/collections/:id',
+  '/fee-documents/:id', '/collections/:id', '/documents/:id',
 ];
 
 /**
  * The routes of `/api/work` the channel serves (spec §4.2), method and pattern. A change here is a security change.
- * Left out on purpose (spec §4.3): a member's claim.
+ * Left out on purpose (spec §4.3): a member's claim; a document's file and preview, its import and new versions (a file
+ * of the computer never enters or leaves through the AI), and its deletion for good.
  */
 export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
   ...READS.map((route) => ({ method: 'GET' as const, route })),

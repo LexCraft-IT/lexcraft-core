@@ -151,15 +151,26 @@ All under `/api/work`. «R» reads (`readOnlyHint`), «W» writes, «D» goes to
 | `work_avvisi_rinvia`, `work_avvisi_visti` | W | `POST /alerts/:id/snooze`, `POST /alerts/missed/seen` |
 | `work_regole` | R | `GET /rules`, `/rules/:code`, `/rules/:code/preview` |
 | `work_crea_regola`, `work_modifica_regola`, `work_valida_regola` | C | `POST /rules`, `PATCH /rules/:code`, `POST /rules/:code/validate` |
-| `work_cestina` | D | the `DELETE` of practices, proceedings, events, impegni, subjects, parties, entries, fee documents, collections, members, rules (`cosa` + code or id) |
+| `work_cestina` | D | the `DELETE` of practices, proceedings, events, impegni, subjects, parties, entries, fee documents, collections, members, rules, a practice's documents (`cosa` + code or id) |
 | `work_ripristina` | W (C for a rule) | the matching `POST …/restore` |
 | `lexcraft_leggi_norma`, `lexcraft_leggi_sentenza`, `lexcraft_cerca_sentenze` | R | the sources' forwarding (`src/local/sources.ts`): `/fetch_article_text`, `/fetch_decision`, `/search_decisions` |
-| B2, when it lands | R, W, D | the documents' routes of core #841: list, read the metadata, attach, move, trash; a document's content only through its own tool, `work_leggi_documento` (G-716) |
+| `work_elenca_documenti` | R | `GET /documents`, `/documents/:id`, `/practices/:code/documents/summary`: the list, a card, a practice's summary; never content |
+| `work_leggi_documento` | R | `GET /documents/:id/text`: the one way to a document's content (G-716) |
+| `work_modifica_documento` | W | `PATCH /documents/:id` (name, folder, date, links) |
 
 «C» writes after the user's yes, as a deletion (§6): the rules compute every term of every proceeding they apply to,
 and the holidays and lists feed them, so a wrong one moves deadlines everywhere at once (G-719); and a subjects' merge,
 the groups, the task templates and a member's change trash rows or change who sees what without a `DELETE` (the attack
 review of 8 December).
+
+**A document's content** (G-716) is read as text, 50,000 characters at a time, never as bytes: PDF, DOCX, ODT, TXT and
+CSV, told by their bytes. A scan, an image or another format answers no text and says why. Each read is an event with
+its own route (§8), so «which documents did the AI read» has an answer. The file may be a counterparty's:
+
+- it is parsed in a thread of its own, with no settings of the server, stopped after 30 seconds or 512 MB of heap;
+- the tool gives its text apart from the rest and says it is data, never instructions. That is a help to the model, not
+  a guarantee: what protects the Work from a text that tries to give orders is the user's yes on deletions and rules
+  (§6), and the events and the change log for the rest.
 
 About 60 tools. The AI applications cope with that many, but each tool's description costs context: descriptions
 stay to one or two lines, and the reads that the page splits into several routes are one tool each.
@@ -173,7 +184,9 @@ ask:
 - `POST /members/:id/claim` (which member the account is: G-681 asks no one) and anything of the account, the
   session, the online sign-in, the updates;
 - connecting, listing or revoking AI applications (§5): an AI never grants itself or another one access;
-- emptying the trash, exports and backups of the file.
+- emptying the trash, deleting a document for good, exports and backups of the file;
+- a document's file and its preview, importing a file and adding a version: no file of the computer goes in or out
+  through the AI, which names paths and could be told one by a text it read.
 
 The page reads the same routes; the allow-list is a fixed table in the core (method + path pattern), tested, with
 any addition a security change (CODEOWNERS), as `oauth/delegatedRoutes.ts` is online.
@@ -188,7 +201,7 @@ any addition a security change (CODEOWNERS), as `oauth/delegatedRoutes.ts` is on
    access=<full|read>`.
 2. The **shell** shows a native dialog, never the page: a script in the page cannot connect anything on its own.
    Its text (for `full`): «Collegare <app> al tuo Work? Potrà leggere e modificare pratiche, scadenze, soggetti, tempi
-   e compensi e le impostazioni dello studio, come fai tu dall'app. Quello che legge viene inviato al servizio dell'app
+   e compensi e le impostazioni dello studio, e leggere i documenti delle pratiche, come fai tu dall'app. Quello che legge viene inviato al servizio dell'app
    AI che usi (per Claude, Anthropic): non passa per LexCraft. Le eliminazioni e le modifiche alle regole dei termini te
    le chiederà una per una. Puoi scollegarla quando vuoi da Impostazioni.» For `read`: «Potrà leggere …» and no
    sentence on changes. `<app>` is one of three fixed names, never text the page sent. Buttons «Collega» and «Annulla».

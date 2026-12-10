@@ -14,7 +14,7 @@ import type { LinkedTask } from './service/linkedTasks';
 import type { feesView, practiceAccounts, toBillView } from './service/accounts';
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
-import type { addDocumentVersion, documentPreview, documentsSummary, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
+import type { addDocumentVersion, documentPreview, documentsSummary, documentText, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
 import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
@@ -662,6 +662,20 @@ export interface DocumentsSummary {
 export interface DocumentPreview {
   html: string;
 }
+/**
+ * `GET /documents/:id/text`: a document's text, a part of 50,000 characters at a time, for the lawyer's AI application
+ * (G-716). `text` is null when the file has none to read, and `reason` says why in Italian.
+ */
+export interface DocumentText {
+  id: string;
+  name: string;
+  /** The version read. */
+  number: number;
+  part: number;
+  parts: number;
+  text: string | null;
+  reason: string | null;
+}
 /** `GET /documents`: 100 a page, the newest date first. */
 export interface DocumentsPage {
   documents: Document[];
@@ -704,6 +718,7 @@ export type ContractHolds = [
   Holds<Answer<typeof addDocumentVersion>, DocumentDetail>,
   Holds<Answer<typeof documentsSummary>, DocumentsSummary>,
   Holds<Answer<typeof documentPreview>, DocumentPreview>,
+  Holds<Answer<typeof documentText>, DocumentText>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -730,4 +745,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

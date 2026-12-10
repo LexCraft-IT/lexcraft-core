@@ -3,8 +3,9 @@ import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentType, DocumentVersion } from '../contract';
+import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
 import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { readDocumentText, TEXT_PART, textPart } from '../documents/text';
 import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
 import * as v from '../validation';
@@ -95,6 +96,8 @@ export const documentQuerySchema = z
   })
   .refine((query) => query.folder === undefined || query.practice !== undefined, { message: 'La cartella si chiede insieme alla pratica.', path: ['folder'] });
 export const contentQuerySchema = z.object({ number: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000).optional() });
+
+export const textQuerySchema = contentQuerySchema.extend({ part: z.coerce.number().int().min(1, { message: 'Parte non valida.' }).max(10_000).default(1) });
 
 /** The documents' page. */
 const PAGE = 100;
@@ -532,4 +535,34 @@ export async function documentPreview(userId: string, id: string, number?: numbe
     if (error instanceof WordPreviewError) throw new AppError(422, "L'anteprima di questo file non si può preparare: aprirlo con il suo programma.", 'document_preview_failed');
     throw error;
   }
+}
+
+// --- A document's text, for the lawyer's AI application (G-716) --------------------------------------------------------
+
+/**
+ * `GET /documents/:id/text`: the text of a document's file (the current version, or `number`), a part at a time, read
+ * from its bytes in a thread that is stopped when it takes too long (`../documents/text.ts`). Never the bytes, and
+ * never kept: a scan, an image or a format without a reader answers `text: null` and says why.
+ */
+export async function documentText(userId: string, id: string, query: z.infer<typeof textQuerySchema>): Promise<DocumentText> {
+  const store = requireWorkStore();
+  const found = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    const version = query.number === undefined
+      ? await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' } })
+      : await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number: query.number } });
+    if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
+    return { name: row.name, version };
+  });
+  let content: Buffer;
+  try {
+    content = await readVersionFile(store, found.version.id, found.version.wrappedKey);
+  } catch (error) {
+    if (error instanceof MissingFile) throw new AppError(503, "Il file di questo documento non è nell'archivio, o non si apre.", 'document_store_unavailable');
+    throw error;
+  }
+  const { text, reason } = await readDocumentText(content, /\.(?:txt|csv)$/i.test(found.version.fileName));
+  const parts = Math.max(1, Math.ceil((text?.length ?? 0) / TEXT_PART));
+  if (query.part > parts) throw new AppError(400, `Il testo ha ${parts} ${parts === 1 ? 'parte' : 'parti'}.`);
+  return { id, name: found.name, number: found.version.number, part: query.part, parts, text: text === null ? null : textPart(text, query.part), reason };
 }
