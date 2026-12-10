@@ -127,9 +127,11 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     it is first asked for, and keeps citex's raw answer in the `citex` cache per engine and region;
     every failure is an item `status` the web answers with its own parser. `spans.py` converts code
     points to UTF-16 and the rule-23 projection, reads each norm again with `identifies_act` and the
-    codes table (not identified: no link), and holds the rule of the act being read (`context_act`): a
-    bare article goes to it, never the article of «(con l'art. N)», one inside quotation marks, one
-    followed by «del/della …», or the agent of a change. Where it cannot tell, it leaves the reference
+    codes table (not identified: no link), and holds the core's two rules. **The amending act**: the
+    article of «La L. … ha disposto (con l'art. N)» goes to that act (`resolved`, `source: context`) when it
+    is the sentence's subject (`_amending_acts`). **The act being read** (`context_act`): a bare article goes
+    to it, never the article of the formula, one inside quotation marks, one whose own words name an act
+    («33 del suddetto D.Lgs.», «del/della …» after it), or the agent of a change. Where it cannot tell, it leaves the reference
     to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
     never runs the model. On Normattiva's notes there is one small
     comparison with the web's parser (30 notes, one reader's key, #863), not a blind measure: say so beside its figures.
