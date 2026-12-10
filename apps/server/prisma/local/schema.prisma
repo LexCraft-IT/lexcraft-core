@@ -2992,13 +2992,14 @@ model WorkMember {
   // What an hour of this member is charged, where nothing else was agreed (spec 2026-12-07 §3).
   hourlyRateCents Int?     @map("hourly_rate_cents") /// class: personal; mirror: never
   // What a lawyer signs with (G-725, spec 2026-12-10 §8): the fields of a document's template, on this computer only.
-  title     String? /// class: personal; mirror: never
-  taxCode   String? @map("tax_code") /// class: personal; mirror: never
-  vatNumber String? @map("vat_number") /// class: personal; mirror: never
-  bar       String? /// class: personal; mirror: never
+  // In the order the migration adds them: a migrated file and a new one have the same columns in the same order.
   address   String? /// class: personal; mirror: never
-  phone     String? /// class: personal; mirror: never
+  bar       String? /// class: personal; mirror: never
   pec       String? /// class: personal; mirror: never
+  phone     String? /// class: personal; mirror: never
+  taxCode   String? @map("tax_code") /// class: personal; mirror: never
+  title     String? /// class: personal; mirror: never
+  vatNumber String? @map("vat_number") /// class: personal; mirror: never
 
   organisation WorkOrganisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user         User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
