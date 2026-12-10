@@ -61,3 +61,14 @@ export function eventAlarm(event: AlarmEvent, practice: { status: string }, toda
   const code: AlarmCode = event.type === 'hearing' ? 'hearing_without_outcome' : 'overdue';
   return { code, text: ALARM_TEXT[code], daysPast: -left };
 }
+
+/**
+ * The order the views show events in: by effective day, undated ones last, the code breaking a tie. The practice's card and
+ * the workbook's computed columns of a practice share it, so the file says what the card says.
+ */
+export function byEffectiveDate(a: { code: string; effectiveDate: string | null }, b: { code: string; effectiveDate: string | null }): number {
+  if (a.effectiveDate === b.effectiveDate) return a.code < b.code ? -1 : 1;
+  if (a.effectiveDate === null) return 1;
+  if (b.effectiveDate === null) return -1;
+  return a.effectiveDate < b.effectiveDate ? -1 : 1;
+}

@@ -114,6 +114,8 @@ test('the scraping handle asks the server before it proxies, and keeps the login
   assert.match(handle[1], /forward_auth\s+\{\$SERVER_UPSTREAM:server:3001\}\s*\{\s*uri \/api\/auth\/verify\b/);
   assert.match(handle[1], /^\s*response_header_timeout \d+s$/m, 'the login check needs a timeout: a server that hangs must fail the request, not hold it');
   assert.match(handle[1], /^\s*header_up -Authorization$/m);
+  // Nor the session cookie (G-678 §6 #3): the login check reads it, the scrapers never.
+  assert.match(handle[1], /^\s*header_up -Cookie$/m);
   assert.match(handle[1], /^\s*flush_interval -1$/m);
 });
 
@@ -121,6 +123,7 @@ test('the open paths never carry the login token to the scrapers, and take no bo
   const handle = caddyfile.match(/handle @open \{([\s\S]*?)\n\t\}/);
   assert.ok(handle, 'the Caddyfile has no "handle @open" block');
   assert.match(handle[1], /^\s*header_up -Authorization$/m);
+  assert.match(handle[1], /^\s*header_up -Cookie$/m);
   assert.match(handle[1], /^\s*max_size 1KB$/m);
 });
 

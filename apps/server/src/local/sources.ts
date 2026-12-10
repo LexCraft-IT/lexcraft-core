@@ -4,7 +4,7 @@ import type { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
-import type { AccessHolder } from './access';
+import { ACCESS_WAIT_MS, type AccessHolder } from './access';
 import { ONLINE_COPY } from './online';
 
 /**
@@ -61,6 +61,8 @@ export interface SourcesForward {
   origin: string;
   access: AccessHolder;
   headersTimeoutMs?: number;
+  /** How long a request without a usable token waits for the shell (`ACCESS_WAIT_MS`); a test shortens it. */
+  accessWaitMs?: number;
   /**
    * Where each forward's timing line goes (2a, «scattoso»): stderr by default, which the shell writes to server.log.
    * The line names the route from SOURCE_ROUTES, the outcome and the times; never the rest of the path, the query or
@@ -241,7 +243,7 @@ export const KEEP_ALIVE = { keepAlive: true, keepAliveMsecs: 30_000, maxSockets:
 /** A public, cheap address on the online server, asked to open a connection ahead (2b): its answer is thrown away. */
 export const WARM_PATH = '/.well-known/oauth-authorization-server';
 
-function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log = stderrLine, warm: warmAhead = true, now = Date.now }: SourcesForward) {
+function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, accessWaitMs = ACCESS_WAIT_MS, log = stderrLine, warm: warmAhead = true, now = Date.now }: SourcesForward) {
   const allowedOrigin = new URL(origin).origin;
   const secure = allowedOrigin.startsWith('https:');
   const agent = secure ? new https.Agent(KEEP_ALIVE) : new http.Agent(KEEP_ALIVE);
@@ -252,7 +254,7 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
     warm.on('timeout', () => warm.destroy());
     warm.on('error', () => undefined);
   });
-  // The alias catalogue of the last good answer, per address (the web asks it bare): served without the network while fresh.
+  // The alias catalogue of the last good answer, by route (one entry): served without the network while fresh.
   const catalogues = new Map<string, { at: number; type: string; body: Buffer }>();
   // One agent and one warm-up for both kinds: the sources and the glosse go to the same origin.
   return (kind: ForwardKind = SOURCES_KIND) => async (req: Request, res: Response): Promise<void> => {
@@ -279,15 +281,35 @@ function forwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS, log 
       logged = true;
       const total = Math.round(performance.now() - started);
       const headers = headersMs === null ? '-' : String(headersMs);
-      log(`[lexcraft] source ${req.method} ${route} ${outcome || res.statusCode} headers_ms=${headers} total_ms=${total} bytes=${bytes}${how === 'close' && !res.writableFinished ? ' aborted' : ''}`);
+      log(`[lexcraft] source ${req.method} ${route} ${outcome || (how === 'close' && !res.headersSent ? 'gone' : res.statusCode)} headers_ms=${headers} total_ms=${total} bytes=${bytes}${how === 'close' && !res.writableFinished ? ' aborted' : ''}`);
     }
-    const held = access.current();
+    let held = access.current();
+    if (!held.ok && !isBackground(req.originalUrl) && !(kind.quiet && !access.renewalMayCome())) {
+      // The shell renews only when asked (G-678 §6 #4): the request waits for its answer, a renewal or signed out, for
+      // ACCESS_WAIT_MS at most, and no longer than the web waits for it. The glosse ask quietly (never a sign-in), and
+      // nothing at all once the lawyer signed out; a source then asks for the sign-in and answers at once.
+      access.needed(kind.quiet ? 'quiet' : held.reason);
+    }
+    if (!held.ok && !isBackground(req.originalUrl) && access.renewalMayCome()) {
+      const gaveUp = new AbortController();
+      const onGone = () => { if (!res.writableFinished) gaveUp.abort(); };
+      res.once('close', onGone);
+      const waited = await access.waitForChange(accessWaitMs, gaveUp.signal);
+      res.off('close', onGone);
+      // The web gave up while waiting: nothing goes upstream (the timing line said `gone`).
+      if (gaveUp.signal.aborted) return;
+      held = waited.access;
+      // No word from the shell in time: its renewal is stuck on the network, the lawyer is still signed in.
+      if (!held.ok && !waited.answered) {
+        outcome = kind.quiet ? '503:online_section(wait)' : '503:network_needed(wait)';
+        return kind.quiet ? onlineSection(res) : networkNeeded(res);
+      }
+    }
     if (!held.ok) {
       if (kind.quiet) {
         outcome = '503:online_section';
         return onlineSection(res);
       }
-      if (!isBackground(req.originalUrl)) access.needed(held.reason);
       outcome = `503:online_sign_in(${held.reason})`;
       return signIn(res);
     }

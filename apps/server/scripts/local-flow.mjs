@@ -5,7 +5,7 @@
 // everything again, one process per data folder. Each check prints one line; any failure exits 1.
 //   npm run local:flow
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import path from 'node:path';
@@ -22,6 +22,7 @@ if (!existsSync(MAIN)) {
 const work = mkdtempSync(path.join(tmpdir(), 'lexcraft-flow-'));
 const dataDir = path.join(work, 'data');
 const webDir = path.join(work, 'web');
+const folderDir = path.join(work, 'cartella');
 mkdirSync(webDir, { recursive: true });
 writeFileSync(path.join(webDir, 'index.html'), '<!doctype html><title>LexCraft</title>');
 const keyHex = randomBytes(32).toString('hex');
@@ -40,7 +41,7 @@ function check(name, ok, detail = '') {
 function start(launchSecret) {
   const child = spawn(process.execPath, [MAIN], {
     cwd: work,
-    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
+    env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LEXCRAFT_DATA_DIR: dataDir, LEXCRAFT_FOLDER_DIR: folderDir, LEXCRAFT_WEB_DIR: webDir, LEXCRAFT_PORT: String(preferredPort) },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   running.add(child);
@@ -192,6 +193,20 @@ async function flow() {
   const term = await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Costituzione', origin: hearing.json?.code, rule: 'COST-CONV-70' } });
   check('a term is computed from a hearing by a catalogue rule', term.status === 201 && term.json?.computedDate === '2026-12-30', `status ${term.status}, ${term.json?.computedDate}`);
 
+  // The practice folder (spec §8, LEXCRAFT_FOLDER_DIR): the job is in the bundle, writes the folder after the write above, and
+  // the routes say so. A rewrite takes no path.
+  const written = () => existsSync(path.join(folderDir, 'Pratiche')) && readdirSync(path.join(folderDir, 'Pratiche')).some((name) => existsSync(path.join(folderDir, 'Pratiche', name, 'Eventi', 'E-0002.md')));
+  for (let tries = 0; tries < 60 && !written(); tries += 1) await new Promise((resolve) => setTimeout(resolve, 250));
+  const folder = await call(port, { path: '/api/work/folder', headers: { cookie: window1.cookie } });
+  const rewritten = await call(port, { method: 'POST', path: '/api/work/folder/rewrite', headers: web, body: { path: path.join(work, 'altrove') } });
+  const practiceFolders = existsSync(path.join(folderDir, 'Pratiche')) ? readdirSync(path.join(folderDir, 'Pratiche')) : [];
+  check(
+    'the practice folder is written: guides, schemas, the practice and its event',
+    folder.status === 200 && folder.json?.enabled === true && existsSync(path.join(folderDir, 'AGENTS.md')) && existsSync(path.join(folderDir, '_lexcraft/schema/evento.json')) && practiceFolders.length === 1 && existsSync(path.join(folderDir, 'Pratiche', practiceFolders[0], 'Eventi', 'E-0002.md')),
+    `status ${folder.status}, ${JSON.stringify(folder.json)}`,
+  );
+  check('a rewrite writes nothing new and takes no path', rewritten.status === 200 && rewritten.json?.lastReport?.written === 0 && !existsSync(path.join(work, 'altrove')), `status ${rewritten.status}`);
+
   // The alert job's line for the shell (spec §6.3, the contract in src/local/main.ts): a deadline due today, written by the
   // web, is told at once, in counts, with no name of the client or of the event.
   const rome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
@@ -207,6 +222,29 @@ async function flow() {
     check('a deadline due today makes the sidecar write a LEXCRAFT_NOTIFY line', Boolean(notice) && notice.count >= 1, `got: ${JSON.stringify(notices())}`);
     check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/Rossi|Bianchi|Memoria|Pratica|Prima udienza|Costituzione/i.test(line.text)), JSON.stringify(notices()));
   }
+
+  // The export through the shell's pick channel (spec §5.8, §5.10; the contract in src/local/main.ts): the sidecar writes a
+  // LEXCRAFT_PICK line, the shell answers on stdin, the file lands where the shell said, and the page never names a path.
+  const picks = () => [...first.stdout().matchAll(/^LEXCRAFT_PICK id=([0-9a-f-]{36}) mode=save name=([A-Za-z0-9+/]+={0,2}) ext=xlsx$/gm)];
+  const exportFile = path.join(work, 'esportazione.xlsx');
+  const exporting = call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: {} });
+  const asked = await waitFor(() => picks()[0], 10_000);
+  const askedName = asked ? Buffer.from(asked[2], 'base64').toString('utf8') : '';
+  check('the export asks the shell for a file with a LEXCRAFT_PICK line that names no client', /^LexCraft-registro-\d{4}-\d{2}-\d{2}\.xlsx$/.test(askedName), `got: ${first.stdout().slice(-300)}`);
+  if (asked) first.child.stdin.write(`pick id=${asked[1]} path=${Buffer.from(exportFile, 'utf8').toString('base64')}\n`);
+  const exported = await exporting;
+  check(
+    "the shell's answer on stdin writes the file it chose, and the page gets its name only",
+    exported.status === 200 && exported.json?.written === true && exported.json?.name === 'esportazione.xlsx' && existsSync(exportFile) && readFileSync(exportFile).subarray(0, 2).toString() === 'PK',
+    `status ${exported.status}, ${exported.text.slice(0, 200)}`,
+  );
+  const refusedPath = await call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: { path: path.join(work, 'dalla-pagina.xlsx') } });
+  check('a path in the body is refused: 400, nothing asked, nothing written', refusedPath.status === 400 && picks().length === 1 && !existsSync(path.join(work, 'dalla-pagina.xlsx')), `status ${refusedPath.status}`);
+  const cancelling = call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: {} });
+  const askedAgain = await waitFor(() => picks()[1], 10_000);
+  if (askedAgain) first.child.stdin.write(`pick id=${askedAgain[1]} cancel\n`);
+  const cancelled = await cancelling;
+  check('a cancel from the shell ends the export with a 409', cancelled.status === 409 && cancelled.json?.detail === 'Esportazione annullata.', `status ${cancelled.status}, ${cancelled.text.slice(0, 200)}`);
 
   // 14-15. What M1 does not do says so.
   const source = await call(port, { method: 'POST', path: '/fetch_article_text', headers: web, body: { act_type: 'codice civile', article: '1453' } });
