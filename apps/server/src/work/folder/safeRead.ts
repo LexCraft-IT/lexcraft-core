@@ -15,7 +15,8 @@ const fail = (code: string): Error => Object.assign(new Error(code), { code });
 // O_NOFOLLOW and O_NONBLOCK do not exist on Windows: there the handle's own stat is compared with the path's below.
 const FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
-export type ReadOptions = { maxBytes?: number; expect?: { dev: number; ino: number } };
+/** `head`: read the first `maxBytes` and stop, instead of refusing a larger file. */
+export type ReadOptions = { maxBytes?: number; expect?: { dev: number; ino: number }; head?: boolean };
 
 /** The text of a regular file of at most `maxBytes` bytes; `ELINK`, `ENOTFILE`, `ETOOBIG` or `ECHANGED` otherwise. */
 export async function readRegular(file: string, options: ReadOptions = {}): Promise<string> {
@@ -36,14 +37,17 @@ export async function readRegular(file: string, options: ReadOptions = {}): Prom
       if (there.isSymbolicLink() || there.ino !== stat.ino || there.dev !== stat.dev) throw fail('ELINK');
     }
     if (options.expect && (options.expect.dev !== stat.dev || options.expect.ino !== stat.ino)) throw fail('ECHANGED');
-    if (stat.size > maxBytes) throw fail('ETOOBIG');
+    if (stat.size > maxBytes && !options.head) throw fail('ETOOBIG');
     const buffer = Buffer.alloc(maxBytes + 1);
     let length = 0;
     for (;;) {
       const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
       if (bytesRead === 0) break;
       length += bytesRead;
-      if (length > maxBytes) throw fail('ETOOBIG');
+      if (length > maxBytes) {
+        if (options.head) return buffer.subarray(0, maxBytes).toString('utf8');
+        throw fail('ETOOBIG');
+      }
     }
     return buffer.subarray(0, length).toString('utf8');
   } finally {

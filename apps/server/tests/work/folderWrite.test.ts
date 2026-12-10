@@ -229,8 +229,14 @@ describe.skipIf(!onLocalFile)('the practice folder, written by the app', () => {
     await running.idle();
 
     expect(read(root, 'Pratiche/P-001 Note/Note/Appunto.md')).toContain('Una nota libera.');
-    const anchored = read(root, `Pratiche/P-001 Note/Note ancorate/${note.id}.md`);
+    // One file in the common folder, and no copy in the practice's own.
+    const anchoredFiles = tree(root).filter((file) => file.includes('Note ancorate/'));
+    expect(anchoredFiles).toHaveLength(1);
+    expect(anchoredFiles[0].startsWith('Note ancorate/')).toBe(true);
+    const anchored = read(root, anchoredFiles[0]);
+    expect(anchored).toContain(`id: ${note.id}`);
     expect(anchored).toContain('passaggio: prestazioni corrispettive');
+    expect(read(root, 'Pratiche/P-001 Note/P-001.md')).toContain(`[[${path.basename(anchoredFiles[0], '.md')}]]`);
     expect(anchored.endsWith('Vedi la sentenza.\n')).toBe(true);
     expect(read(root, 'Pratiche/P-001 Note/P-001.md')).toContain('«prestazioni» (yellow)');
     // The anchor itself is in the database only.
@@ -383,19 +389,22 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     expect(rows.filter((row) => /Rossi|Bozza/.test(row.path))).toEqual([]);
   });
 
-  it('leaves where it is a file a person edited when the style changes', async () => {
+  it('leaves where it is a file a person edited when the style changes, and writes no second file for it', async () => {
     const api = await lawyer();
     await made(api, { name: 'Verdi' });
     const root = temp();
     const titled = start(api, root);
     await titled.job.idle();
-    const edited = 'Pratiche/P-001 Verdi/P-001-A.md';
+    // Documenti.md is the lawyer's own list of links: editable, and never read back by the app.
+    const edited = 'Pratiche/P-001 Verdi/Documenti.md';
     fs.writeFileSync(path.join(root, edited), `${read(root, edited)}\nAppunto mio.\n`);
     titled.job.stop();
     const codes = start(api, root, { names: 'codes' });
     await codes.job.idle();
     expect(read(root, edited)).toContain('Appunto mio.');
+    // The files nobody touched moved to the code names; the edited one has no twin at its new place (one identity, one file).
     expect(tree(root)).toContain('Pratiche/P-001/P-001-A.md');
+    expect(tree(root)).not.toContain('Pratiche/P-001/Documenti.md');
   });
 
   it('never reads, changes or replaces through a link at the file itself', async () => {
@@ -472,12 +481,15 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     expect(after).toHaveLength(2);
     expect(after).toContain(before[0]);
     const links = (text: string) => [...text.matchAll(/\[\[([^\]]+)\]\]/g)].map((match) => match[1]);
-    const anchored = read(root, `Pratiche/P-001 Fonti doppie/Note ancorate/${note.id}.md`);
+    const anchoredFile = tree(root).find((file) => file.startsWith('Note ancorate/')) as string;
+    expect(read(root, anchoredFile)).toContain(`id: ${note.id}`);
     const practiceFile = read(root, 'Pratiche/P-001 Fonti doppie/P-001.md');
-    for (const target of [...links(anchored).filter((name) => name !== 'P-001'), ...links(practiceFile).filter((name) => /art\./.test(name))]) {
+    // Every link to a source names a file of Fonti/; the one to the anchored note names the file of the common folder.
+    for (const target of links(practiceFile).filter((name) => /art\./.test(name) && name !== path.basename(anchoredFile, '.md'))) {
       expect(fs.existsSync(path.join(root, 'Pratiche/P-001 Fonti doppie/Fonti', `${target}.md`)), target).toBe(true);
     }
-    expect(links(anchored)).toContain(path.basename(before[0], '.md'));
+    expect(links(practiceFile)).toContain(path.basename(anchoredFile, '.md'));
+    expect(links(practiceFile)).toContain(path.basename(before[0], '.md'));
   });
 
   it('keeps what was in a chosen folder before: a README of the lawyer’s is copied before the app writes its own', async () => {
