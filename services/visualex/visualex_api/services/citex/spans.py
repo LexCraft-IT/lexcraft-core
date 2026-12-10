@@ -1,12 +1,14 @@
 """citex's answer, turned into the spans the web draws (`conventions/contract/citations.json`).
 
-Three things are the core's and not citex's:
+Four things are the core's and not citex's:
 
 - **the offsets**: citex counts code points of the region it read; the contract counts UTF-16
   units of the whole text as served, with rule 23's projection beside them. A span whose text is
   not the slice is dropped and counted;
 - **the second reading**: a norm is `resolved` here only when VisuaLex identifies the act too.
   Otherwise it is `unresolved`, `not_identified_by_visualex`: no link rather than a wrong one;
+- **the amending act**: in «La L. … ha disposto (con l'art. N)» citex finds the act and the article and
+  does not join them. `_amending_acts` does, when the sentence has that act for its subject;
 - **the act being read** (`context_act`): citex does not know it. A bare article goes to it only
   where nothing in the text says another act is speaking (`_speaks_for_another_act`).
 """
@@ -77,6 +79,15 @@ _AGENT_BEFORE = re.compile(r"\b(?:modificat|sostituit|introdott|inserit|aggiunt|
 _ARTICLE_WORD = re.compile(r"\bart(?:icol[oi]|t?\.?)\s*$", re.I)
 
 
+def _one_article(locators: dict) -> Optional[str]:
+    """The one article a bare reference names, as the convention writes it."""
+    articles = locators.get("articles")
+    if not isinstance(articles, list) or len(articles) != 1:
+        return None
+    article = str(articles[0]).strip().lower()
+    return article if _ARTICLE.fullmatch(article) else None
+
+
 def _formulas(text: str) -> list[tuple[int, int]]:
     """The spans of «(con l'art. …)». One whose closing bracket cannot be told runs to the end of
     its note: silence there, never an article given to the wrong act."""
@@ -121,6 +132,63 @@ def _quotes(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# ── the amending act ────────────────────────────────────────────
+
+# A sentence of a note begins after a full stop (or a closing quotation mark) and a capital letter, or on a new line.
+_SENTENCE = re.compile(r"""(?:(?<=[.;])["”»]?|(?<=["”»]))\s+(?=[A-ZÀ-Ý])|\n\s*""")
+# How the sentence that names the amending act opens: «La », «Successivamente il », nothing else.
+_SUBJECT_OPENING = re.compile(r"(?:(?:successivamente|inoltre|infine|poi)\s*,?\s*)?(?:il|lo|la|l['’])\s*", re.I)
+_PROVIDES = re.compile(r"\bha\b[^.;\n]{0,60}?\bdispost[oaie]\b", re.I)
+# A sentence that goes on about the same act: «Ha inoltre disposto (con …)», «- (con l'art. 7, comma 3) che …».
+_GOES_ON = re.compile(r"(?:ha\b[^.;\n]{0,60}?\bdispost[oaie]\b|-\s*\(\s*con\s|\(\s*con\s)", re.I)
+
+
+def _amending_acts(region: str, spans: list[dict]) -> list[tuple[int, int, dict]]:
+    """`(start, end, norm)` per formula whose amending act the note names: the act that is the grammatical
+    subject of «ha disposto (con l'art. N)».
+
+    Read sentence by sentence, outside quotations and outside the words of a citation. A sentence opening
+    with an act («La L. … ha disposto») sets it; one that goes on keeps it; any other (the Corte
+    costituzionale's, an unread decree's) leaves no act, and the article stays with the reader."""
+    quotes = _quotes(region)
+    covered = quotes + [(s["start"], s["end"]) for s in spans]
+    heads = [m.start() for m in _NOTE_HEAD.finditer(region)]
+    starts = {0, *heads}
+    for mark in _SENTENCE.finditer(region):
+        if not any(low < mark.end() < high for low, high in covered):
+            starts.add(mark.end())
+    edges = sorted(starts) + [len(region)]
+    formulas = _formulas(region)
+    out, act, proven = [], None, False
+    for low, high in zip(edges, edges[1:]):
+        sentence = region[low:high]
+        if not sentence.strip():
+            continue
+        if _NOTE_HEAD.match(sentence) or sentence.lstrip().startswith(("AGGIORNAMENTO", "---")):
+            act, proven = None, False
+            continue
+        if not _GOES_ON.match(sentence):
+            act, proven = None, False
+            opening = _SUBJECT_OPENING.match(sentence)
+            at = low + opening.end() if opening else low
+            subject = next((s for s in spans if s["start"] == at), None)
+            norm = read_norm(subject.get("norm")) if subject and subject["kind"] == "norma" and subject["status"] == "resolved" else None
+            if norm is None or norm["numero_articolo"] or norm["numero_atto"] is None:
+                continue
+            act = read_lieutenancy(norm, subject["text"])
+        if act is None:
+            continue
+        for start, end in formulas:
+            if not low <= start < high or any(a <= start < b for a, b in quotes):
+                continue
+            # The verb comes before the formula, here or in the sentence this one goes on from.
+            proven = proven or bool(_PROVIDES.search(region, low, start))
+            if proven:
+                out.append((start, end, act))
+        proven = proven or bool(_PROVIDES.search(region, low, high))
+    return out
+
+
 class ReadingAct:
     """The rule of the act being read, over one region (spec §3.5)."""
 
@@ -139,13 +207,17 @@ class ReadingAct:
 
     def article(self, start: int, end: int, locators: dict) -> Optional[dict]:
         """The norm a bare reference names in the act being read, or None: left to the reader."""
-        articles = locators.get("articles")
-        if self.norm is None or not isinstance(articles, list) or len(articles) != 1:
-            return None
-        article = str(articles[0]).strip().lower()
-        if not _ARTICLE.fullmatch(article) or self._speaks_for_another_act(start, end):
+        article = _one_article(locators)
+        if self.norm is None or article is None or self._speaks_for_another_act(start, end):
             return None
         return {**self.norm, "numero_articolo": article}
+
+
+def read_lieutenancy(norm: dict, text: str) -> dict:
+    """citex's tables read «D.Lgs. Luogotenenziale» as a decreto legislativo: another act, with that number and date."""
+    if norm["tipo_atto"] == "decreto legislativo" and re.search(r"luogoten|\blgt\b", text, re.I):
+        return {**norm, "tipo_atto": "decreto legislativo luogotenenziale"}
+    return norm
 
 
 def _text_or_none(value: Any, longest: int = 160) -> Optional[str]:
@@ -215,7 +287,7 @@ def keep_readable(region: str, spans: list) -> tuple[list[dict], int]:
     return apart, dropped
 
 
-def _identity(span: dict, reading: ReadingAct) -> dict:
+def _identity(span: dict, reading: ReadingAct, amending: list[tuple[int, int, dict]]) -> dict:
     """What a span refers to: `status`, `reason`, `source`, `norm`, `decision`, `deduced`."""
     out = {"status": span["status"], "reason": None, "source": "citex", "norm": None, "decision": None, "deduced": None}
     kind, status = span["kind"], span["status"]
@@ -232,12 +304,19 @@ def _identity(span: dict, reading: ReadingAct) -> dict:
         if out["norm"] is None:
             out.update(status="unresolved", reason="not_identified_by_visualex")
             return out
+        out["norm"] = read_lieutenancy(out["norm"], (span.get("citation") or span).get("text") or "")
     elif kind == "norma" and status == "identified" and isinstance(span.get("norm"), dict):
         out["norm"] = {name: _text_or_none(span["norm"].get(name)) for name in NORM_FIELDS}
     elif kind == "rinvio" and status == "unresolved" and span.get("reason") == "act_named_elsewhere":
         whole = span.get("citation") if isinstance(span.get("citation"), dict) else span
         start, end = whole.get("start"), whole.get("end")
         if type(start) is int and type(end) is int and start <= span["start"] and span["end"] <= end:
+            act = next((norm for low, high, norm in amending if low <= start and end <= high), None)
+            article = _one_article(locators)
+            if act is not None and article is not None and not _OTHER_ACT_AFTER.match(reading.region[end:end + 160]):
+                # The act is written in the sentence: named, not deduced from what is being read.
+                out.update(status="resolved", source="context", norm={**act, "numero_articolo": article})
+                return out
             norm = reading.article(start, end, locators)
             if norm is not None:
                 out.update(status="deduced", source="context", norm=norm,
@@ -252,12 +331,13 @@ def _identity(span: dict, reading: ReadingAct) -> dict:
 def contract_spans(offsets: Offsets, region: str, region_start: int, spans: list[dict], context: dict) -> tuple[list[dict], dict]:
     """`(spans, counts)` of the contract, from what `keep_readable` kept."""
     reading = ReadingAct(region, context)
+    amending = _amending_acts(region, spans)
     counts = {"resolved": 0, "identified": 0, "deduced": 0, "unresolved": 0, "generic": 0}
     out = []
     for index, span in enumerate(spans, start=1):
         start, end = region_start + span["start"], region_start + span["end"]
         confidence = span.get("confidence")
-        identity = _identity(span, reading)
+        identity = _identity(span, reading, amending)
         out.append({
             "id": f"s{index}",
             "group": str(span.get("group") or f"s{index}"),
