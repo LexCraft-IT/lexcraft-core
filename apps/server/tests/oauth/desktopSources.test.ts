@@ -9,7 +9,7 @@ import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrap
 import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from '../../src/middleware/desktopToken';
 import { forgetRecentRotations } from '../../src/oauth/tokens';
 import expressApp from '../../src/app';
-import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, tokenExchange } from './oauthHelpers';
+import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, startAuthorization, tokenExchange } from './oauthHelpers';
 
 // The route walk sends hundreds of requests with two tokens that are not JWTs, which the general limiter counts as
 // anonymous (100 a minute): it would answer 429 to most of them and compare nothing. In this file the general, the
@@ -88,6 +88,43 @@ describe('the desktop app registers one client per device', () => {
       expect(response.status, uri).toBe(400);
       expect(response.body.error).toBe('invalid_redirect_uri');
     }
+  });
+});
+
+describe("the device's name (G-679, D5)", () => {
+  it("is the one the lawyer gives on the consent page, cleaned; empty keeps the registration's", async () => {
+    const alice = await createTestUser('device-name-alice');
+    const named = await connectDesktop(alice, { deviceName: '  Studio\u0007  —  portatile  ' });
+    const listed = await request(app).get('/api/oauth/grants').set(authHeader(alice));
+    expect(listed.body.map((grant: { clientName: string }) => grant.clientName)).toEqual(['Studio — portatile']);
+    const client = await prisma.oAuthClient.findUniqueOrThrow({ where: { id: named.clientId } });
+    expect(client.clientName).toBe('Studio — portatile');
+    expect((client.metadata as { client_name?: string }).client_name).toBe('Studio — portatile');
+
+    // Another account signing in on the same registration while Alice's connection lives renames nothing.
+    const eve = await createTestUser('device-name-eve');
+    await connectDesktop(eve, { deviceName: 'Rinominato da Eve' }, SOURCES_SCOPE, named.clientId);
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: named.clientId } })).clientName).toBe('Studio — portatile');
+
+    const bob = await createTestUser('device-name-bob');
+    const kept = await connectDesktop(bob, { deviceName: '   ' });
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: kept.clientId } })).clientName).toBe(DEVICE);
+  });
+
+  it('is never changed for an MCP client, and a refusal changes nothing', async () => {
+    const carol = await createTestUser('device-name-carol');
+    const mcp = await startAuthorization();
+    const decided = await request(app).post(`/api/oauth/requests/${mcp.requestId}/decision`).set(authHeader(carol)).send({ approve: true, deviceName: 'Rinominato' });
+    expect(decided.status).toBe(200);
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: mcp.clientId } })).clientName).toBe('Claude Code');
+
+    const dave = await createTestUser('device-name-dave');
+    const clientId = await desktopClientId();
+    const started = await authorize(clientId);
+    const requestId = new URL(started.headers.location).searchParams.get('request')!;
+    await request(app).get(`/api/oauth/requests/${requestId}`).set(authHeader(dave));
+    await request(app).post(`/api/oauth/requests/${requestId}/decision`).set(authHeader(dave)).send({ approve: false, deviceName: 'Mai' });
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: clientId } })).clientName).toBe(DEVICE);
   });
 });
 

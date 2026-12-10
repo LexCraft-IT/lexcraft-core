@@ -677,7 +677,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   with it; a write that commits after its table's DELETE leaves a row for the next test).
 - **The desktop app's sources token** (G-659; spec
   `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
-  (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
+  (RFC 7591, `software_id` `it.lexcraft.app`, a neutral `client_name`, «LexCraft — Mac», with no computer name and no
+  system version: G-679, D5; the lawyer may name the device on the consent page, `deviceName` in the decision, cleaned
+  as a registration's name and ignored for any other client), only with
   `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
   scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
   for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
