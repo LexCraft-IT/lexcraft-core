@@ -73,13 +73,13 @@ export type Plan = { reports: SheetReport[]; ops: Op[]; ignored: string[]; block
 
 export const MAX_REPORTED = 500;
 /**
- * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind. Measured on a
- * laptop, in the shape that costs most (the events of one practice, one in ten computed), a write is about 1.4 ms: the
- * cap is 8 s here, and the transaction's limit 3.5 times that for a slower machine. `tests/work/excelImportScale.test.ts`
+ * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind. In the shape that
+ * costs most (the events of one practice, one in ten computed) a write is about 1.5 ms on a fast laptop and up to 6 ms on a slow
+ * machine (a shared macOS runner of the CI): the cap is 5 s on the first and under 20 s on the second. `tests/work/excelImportScale.test.ts`
  * runs an import at the cap. A plan with more is blocked, not cut; a transaction that expires all the same is a 409
  * (`import.ts`).
  */
-export const MAX_OPS = 6_000;
+export const MAX_OPS = 3_000;
 /** The columns whose change moves a date or a state: an update of one is always in the preview, even past `MAX_REPORTED`. */
 const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data scritta a mano', 'Stato']);
 /** The highest «Posizione» of a list value. */
