@@ -50,3 +50,14 @@ export function readDocumentText(file: Buffer, plainText: boolean, { worker = TE
   last = turn.catch(() => undefined);
   return turn;
 }
+
+/** Characters of a part: an AI application reads a long document a part at a time. */
+export const TEXT_PART = 50_000;
+
+/** Whether the unit at `at` is the second half of a pair: a part never ends inside a character. */
+const splitsAPair = (text: string, at: number): boolean => at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]) && /[\ud800-\udbff]/.test(text[at - 1]);
+
+export function textPart(text: string, part: number): string {
+  const edge = (at: number) => (splitsAPair(text, at) ? at - 1 : at);
+  return text.slice(edge((part - 1) * TEXT_PART), edge(part * TEXT_PART));
+}

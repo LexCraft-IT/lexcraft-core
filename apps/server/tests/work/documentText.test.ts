@@ -5,9 +5,8 @@ import path from 'node:path';
 import { build } from 'esbuild';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { textToDocx } from '../../src/pratica/docText';
-import { readDocumentText } from '../../src/work/documents/text';
+import { readDocumentText, TEXT_PART, textPart } from '../../src/work/documents/text';
 import { parseDocumentText } from '../../src/work/documents/textParse';
-import { TEXT_PART, textPart } from '../../src/work/service/documents';
 import { app, authHeader, lawyer, made, onLocalFile, request } from './support';
 
 /**
