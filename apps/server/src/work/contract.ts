@@ -80,6 +80,8 @@ export interface SubjectList {
  * `against.practice` the same subject, or one with the same tax code, stands on the other. A warning, never a refusal.
  */
 export interface Conflict {
+  /** Who stands in `practice`, by its id in the address book: two parties of one role are told apart by it. */
+  subjectId: string;
   practice: string;
   role: PartyRole;
   side: PartySide;

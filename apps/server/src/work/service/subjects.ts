@@ -194,7 +194,7 @@ export async function conflictsOf(tx: WorkTx, registerId: string, subjectIds: re
     for (const here of of.get(subject.id) ?? []) {
       if (inPracticeId !== undefined && here.practiceId !== inPracticeId) continue;
       for (const { standing: there, by } of across[here.side] ?? []) {
-        out.push({ practice: here.practice, role: here.role, side: here.side, against: { practice: there.practice, role: there.role, side: there.side }, by });
+        out.push({ subjectId: subject.id, practice: here.practice, role: here.role, side: here.side, against: { practice: there.practice, role: there.role, side: there.side }, by });
         if (out.length >= MAX_CONFLICTS) return out;
       }
     }

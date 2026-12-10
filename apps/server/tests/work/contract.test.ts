@@ -54,7 +54,7 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     const card = (await api.get(`/subjects/${rossi}`)).body;
     expect(keys(card)).toEqual(CARD);
     expect(keys(card.roles[0])).toEqual(['practice', 'proceeding', 'role', 'side']);
-    expect(keys(card.conflicts[0])).toEqual(['against', 'by', 'practice', 'role', 'side']);
+    expect(keys(card.conflicts[0])).toEqual(['against', 'by', 'practice', 'role', 'side', 'subjectId']);
     expect(keys(card.conflicts[0].against)).toEqual(['practice', 'role', 'side']);
     expect(keys((await api.patch(`/subjects/${rossi}`, { version: card.version, phone: '06 555 0101' })).body)).toEqual(CARD);
     const list = (await api.get('/subjects')).body;

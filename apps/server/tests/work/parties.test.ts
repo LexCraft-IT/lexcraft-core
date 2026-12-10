@@ -49,8 +49,8 @@ describe.skipIf(!onLocalFile)('the parties of a practice', () => {
     ]);
     // The lawyer of the other side who is also our domiciliary: said, as the same subject on both sides of one practice.
     expect(list.body.conflicts).toEqual([
-      { practice: practice.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: practice.code, role: 'domiciliary', side: 'ours' }, by: 'same_subject' },
-      { practice: practice.code, role: 'domiciliary', side: 'ours', against: { practice: practice.code, role: 'counterparty_lawyer', side: 'theirs' }, by: 'same_subject' },
+      { subjectId: ferri, practice: practice.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: practice.code, role: 'domiciliary', side: 'ours' }, by: 'same_subject' },
+      { subjectId: ferri, practice: practice.code, role: 'domiciliary', side: 'ours', against: { practice: practice.code, role: 'counterparty_lawyer', side: 'theirs' }, by: 'same_subject' },
     ]);
     // The log names the party by its practice's code; the subject's id is a value, its name is nowhere.
     const log = await changesOf('party', practice.code);

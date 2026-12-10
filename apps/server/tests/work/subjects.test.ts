@@ -359,19 +359,19 @@ describe.skipIf(!onLocalFile)('«Da controllare, compare anche dall\'altra parte
 
     const mine = (await card(api, rossi)).conflicts;
     expect(mine).toEqual([
-      { practice: p1.code, role: 'client', side: 'ours', against: { practice: p2.code, role: 'counterparty', side: 'theirs' }, by: 'same_subject' },
-      { practice: p1.code, role: 'client', side: 'ours', against: { practice: p3.code, role: 'counterparty_lawyer', side: 'theirs' }, by: 'same_tax_code' },
-      { practice: p2.code, role: 'counterparty', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_subject' },
+      { subjectId: rossi, practice: p1.code, role: 'client', side: 'ours', against: { practice: p2.code, role: 'counterparty', side: 'theirs' }, by: 'same_subject' },
+      { subjectId: rossi, practice: p1.code, role: 'client', side: 'ours', against: { practice: p3.code, role: 'counterparty_lawyer', side: 'theirs' }, by: 'same_tax_code' },
+      { subjectId: rossi, practice: p2.code, role: 'counterparty', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_subject' },
     ]);
     expect((await card(api, namesake)).conflicts).toEqual([
-      { practice: p3.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_tax_code' },
+      { subjectId: namesake, practice: p3.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_tax_code' },
     ]);
     expect((await card(api, bianchi)).conflicts).toEqual([]);
     // A practice's parties say the same of what its subjects do in it, and only that.
     expect((await api.get(`/practices/${p1.code}/parties`)).body.conflicts).toEqual(mine.slice(0, 2));
     expect((await api.get(`/practices/${p2.code}/parties`)).body.conflicts).toEqual(mine.slice(2));
     expect((await api.get(`/practices/${p3.code}/parties`)).body.conflicts).toEqual([
-      { practice: p3.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_tax_code' },
+      { subjectId: namesake, practice: p3.code, role: 'counterparty_lawyer', side: 'theirs', against: { practice: p1.code, role: 'client', side: 'ours' }, by: 'same_tax_code' },
     ]);
     // The lawyer marks the counterparty of the second practice as ours (he assists both): no conflict is left between them.
     const theirs = (await api.get(`/practices/${p2.code}/parties`)).body.items[0];
