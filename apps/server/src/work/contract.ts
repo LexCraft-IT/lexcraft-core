@@ -14,6 +14,7 @@ import type { LinkedTask } from './service/linkedTasks';
 import type { feesView, practiceAccounts, toBillView } from './service/accounts';
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
+import type { addDocumentVersion, documentPreview, documentsSummary, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
 import type { createFeeDocument, getFeeDocument, issueFeeDocument, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, updateFeeDocument } from './service/feeDocuments';
 import type { createParty, listParties, orderParties, updateParty } from './service/parties';
 import type { createSubject, getSubject, listDuplicates, listSubjects, mergeSubject, restoreSubject, updateSubject } from './service/subjects';
@@ -580,6 +581,91 @@ export interface Hours {
   totalMinutes: number;
 }
 
+// --- A practice's documents (spec 2026-12-07-work-documents-design §9) ---------------------------------------------
+
+/** What kind of file a document is, from its current file's extension: a label for the page's chips. */
+export type DocumentType = 'pdf' | 'word' | 'sheet' | 'image' | 'email' | 'archive' | 'other';
+/** What the preview may draw, read from the file's bytes at import (§8.2). */
+export type DocumentPreviewKind = 'pdf' | 'image' | 'docx';
+
+/** One file of a document. */
+export interface DocumentVersion {
+  number: number;
+  /** The name the file came with. */
+  fileName: string;
+  /** Bytes. */
+  size: number;
+  addedBy: MemberRef | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface Document {
+  id: string;
+  version: number;
+  practice: CodeRef;
+  proceeding: CodeRef | null;
+  event: CodeRef | null;
+  name: string;
+  /** A path of names separated by `/`; empty: «Da smistare». */
+  folder: string;
+  type: DocumentType;
+  date: Day;
+  /** The current version's number and its size in bytes. */
+  currentVersion: number;
+  size: number;
+  /** False when the current version's file is not in the store: listed, and not downloadable. */
+  hasFile: boolean;
+  /** What the preview may draw of the current version; null: none. */
+  preview: DocumentPreviewKind | null;
+  createdAt: string;
+  updatedAt: string;
+}
+/** `GET /documents/:id` and the answer of every write on a document. The newest version first. */
+export interface DocumentDetail extends Document {
+  versions: DocumentVersion[];
+}
+/** The fields of `POST /documents` (multipart text, beside the part `file`). */
+export interface DocumentInput {
+  /** On creation only: a practice's code. */
+  practice: string;
+  folder?: string;
+  proceeding?: string | null;
+  event?: string | null;
+  /** Omitted on creation: the file's own name. */
+  name?: string;
+  /** Omitted on creation: today, in Rome. */
+  date?: Day;
+}
+/** `PATCH /documents/:id`. */
+export type DocumentPatch = Partial<Omit<DocumentInput, 'practice'>> & { version: number };
+/** The fields of `POST /documents/:id/versions` (multipart text, beside the part `file`). */
+export interface DocumentVersionInput {
+  version: number;
+  note?: string | null;
+  /** True: the document takes the new file's name. */
+  rename?: boolean;
+}
+/** `GET /practices/:code/documents/summary`. */
+export interface DocumentsSummary {
+  practice: CodeRef;
+  count: number;
+  /** Bytes of every version of every live document. */
+  bytes: number;
+  byType: Array<{ type: DocumentType; count: number; bytes: number }>;
+  /** Each folder that holds a document itself, by path; the empty path is «Da smistare». */
+  folders: Array<{ folder: string; count: number }>;
+}
+/** `GET /documents/:id/preview`: a Word file as HTML from the converter's own tags (spec §8.3). */
+export interface DocumentPreview {
+  html: string;
+}
+/** `GET /documents`: 100 a page, the newest date first. */
+export interface DocumentsPage {
+  documents: Document[];
+  nextCursor: string | null;
+}
+
 // --- The serializers are held to the contract, at compile time -----------------------------------------------------
 
 // In brackets, so that an answer that is a union is held whole: every variant must satisfy the shape, not one.
@@ -608,6 +694,14 @@ export type ContractHolds = [
   Holds<Answer<typeof practiceAccounts>, PracticeAccounts>,
   Holds<Answer<typeof toBillView>, ToBill>,
   Holds<Answer<typeof feesView>, Fees>,
+  Holds<Answer<typeof listDocuments>, DocumentsPage>,
+  Holds<Answer<typeof getDocument>, DocumentDetail>,
+  Holds<Answer<typeof importDocument>, DocumentDetail>,
+  Holds<Answer<typeof updateDocument>, DocumentDetail>,
+  Holds<Answer<typeof restoreDocument>, DocumentDetail>,
+  Holds<Answer<typeof addDocumentVersion>, DocumentDetail>,
+  Holds<Answer<typeof documentsSummary>, DocumentsSummary>,
+  Holds<Answer<typeof documentPreview>, DocumentPreview>,
   Holds<Answer<typeof listSubjects>, SubjectList>,
   Holds<Answer<typeof getSubject>, SubjectCard>,
   Holds<Answer<typeof createSubject>, SubjectCard>,
@@ -634,4 +728,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

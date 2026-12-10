@@ -590,8 +590,8 @@ POST unless noted, JSON bodies.
 - `GET /fetch_alias_catalog` — `act_names` (the names that name an act on their own, no bare
   type word: what «Analizza documento» looks for in the browser), the presets we ship plus the act names the
   resolver already understands. A GET, like `/fetch_massimario`; a POST answers 405
-- `GET /fetch_rassegne?urn=&anno=&archivio=&cursor=&limit=`, or `POST /fetch_rassegne` with the same
-  fields in a JSON body plus `q` — the Massimario's review paragraphs
+- `POST /fetch_rassegne` with `{urn, anno?, archivio?, cursor?, limit?, q?}` in a JSON body (POST only,
+  G-678: a norm read never sits in an address; a GET is 405) — the Massimario's review paragraphs
   citing a norm, from the store (`massimario/store.py`), for the article page: `urn` up to 500
   characters, put through `normalize_norm_urn`; `anno` 1900–2100; `archivio` civile | penale; `cursor`
   up to six digits; `limit` 1–50 (10). 200 `{urn, total, anni: [{anno, passi}], archivi, anno, items,

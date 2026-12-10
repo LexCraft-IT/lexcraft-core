@@ -21,10 +21,11 @@ const MAX_XML_BYTES = 64 * 1024 * 1024;
 // ─── Reading ─────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * One entry of a ZIP, read through the central directory (its sizes are the reliable ones), or null. Stored and
+ * One entry of a ZIP, read through the central directory (its sizes are the reliable ones), or null; past `maxBytes`
+ * inflated, a throw. Also read by Work's document preview (`src/work/documents/wordPreview.ts`). Stored and
  * deflated entries only; no ZIP64 (a file under 25 MB needs none).
  */
-function zipEntry(zip: Buffer, name: string): Buffer | null {
+export function zipEntry(zip: Buffer, name: string, maxBytes = MAX_XML_BYTES): Buffer | null {
   const end = zip.lastIndexOf(Buffer.from([0x50, 0x4b, 0x05, 0x06]));
   if (end < 0 || end + 22 > zip.length) return null;
   const count = zip.readUInt16LE(end + 10);
@@ -41,9 +42,9 @@ function zipEntry(zip: Buffer, name: string): Buffer | null {
       const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28);
       const body = zip.subarray(start, start + size);
       if (body.length !== size) return null;
-      if (method === 0) return body.length <= MAX_XML_BYTES ? body : null;
+      if (method === 0) return body.length <= maxBytes ? body : null;
       // Throws past the ceiling: the caller reads it as an unreadable file.
-      if (method === 8) return inflateRawSync(body, { maxOutputLength: MAX_XML_BYTES });
+      if (method === 8) return inflateRawSync(body, { maxOutputLength: maxBytes });
       return null;
     }
     at = next;

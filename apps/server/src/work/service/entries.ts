@@ -198,7 +198,7 @@ async function touchDraft(tx: WorkTx, document: OnDocument | null): Promise<void
  * The proceeding and the event an entry names: live, and of the entry's practice. An event brings its proceeding; a
  * proceeding named beside an event is that one, or the two disagree (400).
  */
-async function placeOf(tx: WorkTx, practiceId: string, proceeding: string | null | undefined, event: string | null | undefined) {
+export async function placeOf(tx: WorkTx, practiceId: string, proceeding: string | null | undefined, event: string | null | undefined) {
   let proceedingId: string | null | undefined = proceeding === null ? null : undefined;
   let proceedingCode: string | null | undefined = proceeding === null ? null : undefined;
   if (proceeding) {

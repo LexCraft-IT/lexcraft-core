@@ -107,6 +107,7 @@
 		}
 		reverse_proxy {$SCRAPERS_UPSTREAM:scrapers:5000} {
 			header_up -Authorization
+			header_up -Cookie
 		}
 	}
 	@legal {
@@ -126,10 +127,12 @@
 			}
 		}
 		# /stream_article_text answers NDJSON, one line per article: no buffering.
-		# The scrapers never see the login token.
+		# The scrapers never see the login token, nor the session cookie (G-678 §6 #3): the
+		# server's login check above reads it; the sources have no use for who asks.
 		reverse_proxy {$SCRAPERS_UPSTREAM:scrapers:5000} {
 			flush_interval -1
 			header_up -Authorization
+			header_up -Cookie
 		}
 	}
 
