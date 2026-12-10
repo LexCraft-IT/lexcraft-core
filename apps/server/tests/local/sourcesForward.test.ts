@@ -4,7 +4,7 @@ import net, { type AddressInfo } from 'node:net';
 import zlib from 'node:zlib';
 import express from 'express';
 import { AccessHolder, NEEDED_WINDOW_MS, USABLE_MARGIN_MS, onlineFromEnv, parseAccessLine, parseOnlineOrigin } from '../../src/local/access';
-import { WARM_PATH, NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
+import { ALIAS_CATALOG_TTL_MS, WARM_PATH, NETWORK_COPY, ONLINE_SIGN_IN_COPY, SOURCE_ROUTES, localSources } from '../../src/local/sources';
 import { call } from './http';
 
 /**
@@ -73,6 +73,7 @@ beforeAll(async () => {
     if (path === '/fetch_decision_pdf') return void res.writeHead(429, { 'retry-after': '3', 'content-type': 'application/json' }).end('{"detail":"slow down"}');
     if (path === '/fetch_recitals') return; // never answers
     if (path === '/health') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"status":"ok"}');
+    if (path === '/fetch_alias_catalog') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"act_names":["codice civile"]}');
     if (path.startsWith('/api/article-discussions')) return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":[]}');
     res.writeHead(404).end('upstream 404');
   });
@@ -119,7 +120,7 @@ async function startLocal(origin: string | null, headersTimeoutMs?: number): Pro
   access = holder();
   const local = express();
   local.disable('x-powered-by');
-  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, accessWaitMs: WAIT_MS, log: (line) => { timings.push(line); }, warm: false } : null));
+  local.use(localSources('test', origin ? { origin, access, headersTimeoutMs, accessWaitMs: WAIT_MS, log: (line) => { timings.push(line); }, warm: false, now: () => clock } : null));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -161,17 +162,18 @@ describe('with an online origin', () => {
   });
   afterEach(() => stopLocal());
 
-  it('forwards a GET with its path, query and the Bearer header', async () => {
+  it('forwards a GET with its path and the Bearer header, and never its query (G-678: only named fields)', async () => {
     const answer = await call(port, { path: '/fetch_tree?urn=urn%3Anir%3Astato%3Aregio.decreto%3A1942-03-16%3B262&x=a%20b', headers: { accept: 'application/json', 'accept-language': 'it-IT' } });
     expect(answer.status).toBe(200);
     expect(JSON.parse(answer.text)).toEqual({ ok: true });
     expect(seen).toHaveLength(1);
     expect(seen[0].method).toBe('GET');
-    // The query is rebuilt from its pairs (URLSearchParams): the same values, written canonically (a space is `+`).
-    expect(seen[0].url).toBe('/fetch_tree?urn=urn%3Anir%3Astato%3Aregio.decreto%3A1942-03-16%3B262&x=a+b');
+    // The sources read their body, never a query: none goes up.
+    expect(seen[0].url).toBe('/fetch_tree');
     expect(seen[0].headers.authorization).toBe(`Bearer ${TOKEN}`);
     expect(seen[0].headers.accept).toBe('application/json');
-    expect(seen[0].headers['accept-language']).toBe('it-IT');
+    // Not the computer's language (G-678 §6 #7): only content-type and accept go up.
+    expect(seen[0].headers['accept-language']).toBeUndefined();
     expect(lines).toEqual([]);
   });
 
@@ -204,10 +206,66 @@ describe('with an online origin', () => {
     expect(JSON.parse(JSON.parse(answer.text).echoed)).toEqual({ query: 'art. 1453 c.c.' });
   });
 
-  it('forwards a path below a route, and /health', async () => {
-    expect((await call(port, { path: '/health' })).status).toBe(200);
+  it('sends only the fields each route reads: a label, a practice or any other key stays on the computer (G-678, G-621)', async () => {
+    const norm = { act_type: 'codice civile', act_number: '', date: '', article: '1453', version: 'vigente', annex: '' };
+    await call(port, { method: 'POST', path: '/parse_query', body: { query: 'art. 1453 c.c.', tabLabel: 'Rossi c. Bianchi', targetPracticeId: 'p-1' } });
+    expect(JSON.parse(seen[0].body)).toEqual({ query: 'art. 1453 c.c.' });
+    await call(port, { method: 'POST', path: '/fetch_tree', body: { urn: 'urn:nir:x', link: true, besideId: 'b-1', cliente: 'Rossi' } });
+    expect(JSON.parse(seen[1].body)).toEqual({ urn: 'urn:nir:x', link: true });
+    await call(port, { method: 'POST', path: '/search_decisions', body: { norma: { tipo_atto: 'codice civile', numero_articolo: '1453', nota: 'Rossi' }, tema: 'risoluzione', pratica: 'P-001' } });
+    expect(JSON.parse(seen[2].body)).toEqual({ norma: { tipo_atto: 'codice civile', numero_articolo: '1453' }, tema: 'risoluzione' });
+    await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: [{ ...norm, label: 'Rossi' }], pin_day: '2026-12-08', dossier: 'd-1' } });
+    expect(JSON.parse(seen[3].body)).toEqual({ norms: [{ act_type: 'codice civile', act_number: '', date: '', article: '1453', annex: '' }], pin_day: '2026-12-08' });
+    await call(port, { method: 'POST', path: '/fetch_brocardi_info', body: { ...norm, tabLabel: 'Rossi' } });
+    expect(JSON.parse(seen[4].body)).toEqual({});
+    // The length upstream is the rebuilt body's.
+    expect(Number(seen[0].headers['content-length'])).toBe(Buffer.byteLength(seen[0].body));
+  });
+
+  it('a named field of the wrong shape goes up as null, never as it came; a list with an item that is not an object is refused', async () => {
+    await call(port, { method: 'POST', path: '/search_decisions', body: { norma: 'Rossi c. Bianchi', tema: 't' } });
+    expect(JSON.parse(seen[0].body)).toEqual({ norma: null, tema: 't' });
+    await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: { label: 'Rossi' } } });
+    expect(JSON.parse(seen[1].body)).toEqual({ norms: null });
+    const refused = await call(port, { method: 'POST', path: '/fetch_norm_links', body: { norms: [{ act_type: 'c.c.' }, 'Rossi'] } });
+    expect(refused.status).toBe(400);
+    expect(seen).toHaveLength(2);
+  });
+
+  it('refuses a source body that is not a JSON object, with nothing sent upstream', async () => {
+    for (const body of ['text', [1, 2], 5, null]) {
+      const answer = await call(port, { method: 'POST', path: '/parse_query', body });
+      expect({ body, status: answer.status }).toEqual({ body, status: 400 });
+    }
+    expect(seen).toEqual([]);
+  });
+
+  it('forwards a path below a route; the health check is answered here, never forwarded (G-678 §6 #7)', async () => {
+    for (const path of ['/health', '/health/detailed']) {
+      const answer = await call(port, { path });
+      expect({ path, status: answer.status, body: JSON.parse(answer.text) }).toEqual({ path, status: 200, body: { status: 'ok', local: true } });
+    }
     expect((await call(port, { path: '/fetch_tree/sub/path' })).status).toBe(404);
-    expect(seen.map((s) => s.url)).toEqual(['/health', '/fetch_tree/sub/path']);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree/sub/path']);
+  });
+
+  it('keeps the alias catalogue for a day: asked once, then served without the network, then asked again', async () => {
+    const first = await call(port, { path: '/fetch_alias_catalog' });
+    expect(first.status).toBe(200);
+    expect(JSON.parse(first.text)).toEqual({ act_names: ['codice civile'] });
+    const second = await call(port, { path: '/fetch_alias_catalog' });
+    expect(second.text).toBe(first.text);
+    expect(second.headers['content-type']).toMatch(/^application\/json/);
+    expect(second.headers['x-content-type-options']).toBe('nosniff');
+    expect(seen.filter((s) => s.url === '/fetch_alias_catalog')).toHaveLength(1);
+    // Kept without a token too: nothing goes online.
+    access.clear();
+    expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(200);
+    access.set(TOKEN, clock / 1000 + 600);
+    clock += ALIAS_CATALOG_TTL_MS + 1;
+    access.set(TOKEN, clock / 1000 + 600);
+    expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(200);
+    expect(seen.filter((s) => s.url === '/fetch_alias_catalog')).toHaveLength(2);
   });
 
   it('sends no cookie, no X-VisuaLex-Client and no forwarding header', async () => {
@@ -294,23 +352,23 @@ describe('with an online origin', () => {
   it('refuses an encoded separator or dot in the path, in any case: the ingress would decode it into /api', async () => {
     const paths = [
       '/fetch_tree/..%2fapi%2fauth%2fme', '/fetch_tree/..%2Fapi', '/fetch_tree/%5c..%5capi', '/fetch_tree/%5C..%5Capi',
-      '/fetch_tree/a%2fb', '/fetch_tree/%2e', '/fetch_tree/%2E%2E', '/health/%2e%2e%2fapi', '/fetch_tree/.%2e/api',
+      '/fetch_tree/a%2fb', '/fetch_tree/%2e', '/fetch_tree/%2E%2E', '/fetch_decision/%2e%2e%2fapi', '/fetch_tree/.%2e/api',
     ];
     for (const path of paths) {
       const answer = await call(port, { path });
       expect({ path, status: answer.status }).toEqual({ path, status: 400 });
     }
     expect(seen).toEqual([]);
-    // The query is the web's own data: an encoded dot or slash there is no path.
+    // An encoded dot or slash in the query is no path (and the query does not go up).
     expect((await call(port, { path: '/fetch_tree?urn=a%2fb%2e' })).status).toBe(200);
-    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree?urn=a%2Fb.']);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree']);
   });
 
   it('builds the upstream address from the route list and the checked rest: canonical route, clean segments, rebuilt query', async () => {
     expect((await call(port, { path: '/FETCH_TREE/' })).status).toBe(200);
     expect((await call(port, { path: '/fetch_tree/a-b_c.d~e/f' })).status).toBe(404);
     expect((await call(port, { path: '/fetch_tree?a=1&a=2&b=%C3%A8&c=x%26y&d' })).status).toBe(200);
-    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree', '/fetch_tree/a-b_c.d~e/f', '/fetch_tree?a=1&a=2&b=%C3%A8&c=x%26y&d=']);
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_tree', '/fetch_tree/a-b_c.d~e/f', '/fetch_tree']);
     for (const path of ['/fetch_tree/a%20b', '/fetch_tree/a;b', '/fetch_tree/a:b', '/fetch_tree/a@b', '/fetch_tree//x', '/fetch_tree/./x', '/fetch_tree/a/..', '/fetch_tree/%41', '/fetch_tree/a,b']) {
       const answer = await call(port, { path });
       expect({ path, status: answer.status }).toEqual({ path, status: 400 });
@@ -332,7 +390,7 @@ describe('with an online origin', () => {
     const answer = await call(port, { path: '/fetch_tree' });
     expect(answer.headers['x-content-type-options']).toBe('nosniff');
     expect(answer.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
-    const stream = await call(port, { path: '/health' });
+    const stream = await call(port, { path: '/fetch_rubriche' });
     expect(stream.headers['x-content-type-options']).toBe('nosniff');
     expect(stream.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
   });
@@ -388,14 +446,14 @@ describe('with an online origin', () => {
       expect(seen[0].headers.authorization).toBe('Bearer tok_new');
     });
 
-    it('the web background calls (/health, /fetch_alias_catalog) answer the sign-in 503 without a token but never ask for one', async () => {
+    it('the web background call (/fetch_alias_catalog) answers the sign-in 503 without a token but never asks for one', async () => {
       access.clear();
-      for (const path of ['/health', '/health/deep', '/HEALTH', '/fetch_alias_catalog', '/fetch_alias_catalog?x=1']) {
+      for (const path of ['/fetch_alias_catalog', '/FETCH_ALIAS_CATALOG', '/fetch_alias_catalog?x=1']) {
         const answer = await call(port, { path });
         expect({ path, status: answer.status, code: JSON.parse(answer.text).code }).toEqual({ path, status: 503, code: 'online_sign_in' });
       }
       access.set(TOKEN, clock / 1000 + 5);
-      expect((await call(port, { path: '/health' })).status).toBe(503);
+      expect((await call(port, { path: '/fetch_alias_catalog' })).status).toBe(503);
       expect(lines).toEqual([]);
       expect(seen).toEqual([]);
       // A lawyer's action does ask.
@@ -422,6 +480,17 @@ describe('with an online origin', () => {
       const answer = await pending;
       expect(answer.status).toBe(200);
       expect(seen[0].headers.authorization).toBe('Bearer tok_renewed');
+    });
+
+    it('a POST that waited for the renewal still goes up whole, with its named fields only', async () => {
+      access.set(TOKEN, clock / 1000 + 10);
+      const pending = call(port, { method: 'POST', path: '/parse_query', body: { query: 'art. 1453 c.c.', tabLabel: 'Rossi c. Bianchi' } });
+      expect(await waitFor(() => lines.length === 1)).toBe(true);
+      expect(seen).toEqual([]);
+      access.set('tok_renewed', clock / 1000 + 600);
+      expect((await pending).status).toBe(201);
+      expect(seen[0].headers.authorization).toBe('Bearer tok_renewed');
+      expect(JSON.parse(seen[0].body)).toEqual({ query: 'art. 1453 c.c.' });
     });
 
     it('a search with an expired token waits for the renewal it asked for', async () => {
