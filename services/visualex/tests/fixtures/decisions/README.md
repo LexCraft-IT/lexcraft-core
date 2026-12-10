@@ -65,7 +65,8 @@ it is the index's own coordinate fields, nothing else.
 ## The administrative courts (giustizia-amministrativa.it)
 
 `ga_search_page.html`, `ga_results.html`, `ga_document.xml` and `ga_document_rendered.html` are
-written for the tests in the portal's shapes: no real decision, no real name.
+written for the tests in the portal's shapes: no real decision, no real name. The search page and the
+result list have the shape the portal took with its upgrade of December 2026.
 `ga_document_rendered.html` is the page the portal has rendered from the court's XML since
 November 2026, the text the reader keeps (G-650). `ga_document.xml` is the court's former XML, which
 now gives the day of publication only. The golden keeps the XML's projections

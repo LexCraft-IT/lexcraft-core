@@ -434,7 +434,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The workbook's are `excel_exported`, `excel_import_previewed` and `excel_imported` (`excel/record.ts`): one for each
   operation however it ends, `result` being `done`, `failed` or a name of the closed list `EXCEL_REFUSALS`
   (`excel/refusals.ts`), which the page is answered too, as `error`. A new refusal of the workbook takes its name there.
-  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`.
+  The documents' are `document_imported`, `document_version_added`, `document_updated`, `document_trashed`,
+  `document_restored`, `document_deleted`, `document_opened`, `document_previewed` and `document_text_read`: an action of
+  `service/documents.ts` runs inside `recorded` (`documents/record.ts`), which records it after its transaction, however
+  it ends. `result` is `done`, `failed` or a name of `DOCUMENT_REFUSALS` (`documents/refusals.ts`); no document's id is in
+  one, since a document deleted for good leaves nothing to follow it by. A request whose fields are not valid never
+  reaches the service and is not recorded; nor are the lists.
+  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`, `tests/work/documentActivity.test.ts`.
 - The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
   `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
   (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian
@@ -677,7 +683,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   with it; a write that commits after its table's DELETE leaves a row for the next test).
 - **The desktop app's sources token** (G-659; spec
   `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
-  (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
+  (RFC 7591, `software_id` `it.lexcraft.app`, a neutral `client_name`, «LexCraft — Mac», with no computer name and no
+  system version: G-679, D5; the lawyer may name the device on the consent page, `deviceName` in the decision, cleaned
+  as a registration's name and ignored for any other client), only with
   `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
   scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
   for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
@@ -778,8 +786,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
   side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
-  gloss written while the web's side is off is one the user could neither see nor remove), and `assistant_glosses` is
-  switched on only once the web shows glosses: today's web draws an unknown colour as yellow. `article_parts` (G-387 (a),
+  gloss written while the web's side is off is one the user could neither see nor remove). The web shows
+  glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
   spec 2026-10-29): a part of an article Normattiva splits as an entry of its own; on, a reference's comma reaches the
   API and the part that holds it is stored (`parte`, below); off, the article is stored as before. Switched on only once
   the web opens parts (3c).

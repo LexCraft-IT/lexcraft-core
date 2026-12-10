@@ -55,7 +55,8 @@ fi
 
 # The Compose files of the production stack, in order; compose.prod.yml always last.
 # compose.scrapers.yml stays out when the scrapers live on another machine (SCRAPERS_ADDR
-# names a host other than `scrapers`); MERL-T is in unless MERLT_ENABLED is false.
+# names a host other than `scrapers`); MERL-T is in unless MERLT_ENABLED is false;
+# compose.citex.yml is in only when CITEX_ENABLED is true.
 compose_files() {
   FILES="-f infra/compose.yml -f infra/compose.app.yml"
   REMOTE_SCRAPERS=""
@@ -64,12 +65,29 @@ compose_files() {
     scrapers|scrapers:*) FILES="$FILES -f infra/compose.scrapers.yml" ;;
     *)                   REMOTE_SCRAPERS="$scrapers_addr" ;;
   esac
+  CITEX=0
+  if [ "$(env_get infra/.env CITEX_ENABLED)" = true ]; then
+    # compose.citex.yml changes the scrapers too: with them elsewhere, it is that machine's to add.
+    if [ -n "$REMOTE_SCRAPERS" ]; then
+      warn "CITEX_ENABLED is true but the scrapers run elsewhere: citex is left out"
+    else
+      CITEX=1
+      FILES="$FILES -f infra/compose.citex.yml"
+    fi
+  fi
   FILES="$FILES -f infra/compose.prod.yml"
   if [ "$(env_get infra/.env MERLT_ENABLED)" != false ]; then FILES="$FILES --profile merlt"; fi
   if [ -n "$(env_get infra/.env MCP_PUBLIC_URL)" ]; then FILES="$FILES --profile mcp"; fi
 }
 # FILES is unquoted on purpose: paths relative to the checkout, no spaces.
 dc() { docker compose $FILES "$@"; }
+# A citex an earlier deploy started, when this one leaves it out: Compose no longer knows it, and it
+# would keep its memory. It holds no data. `rm -f` after a deploy, `stop` with the rest of the stack.
+leave_citex_out() { # leave_citex_out <docker command...>
+  [ "$CITEX" = 0 ] || return 0
+  _stack="$(env_get infra/.env VISUALEX_STACK)"
+  docker "$@" "${_stack:-visualex}-citex" >/dev/null 2>&1 || true
+}
 
 if [ "$stop" = 1 ]; then
   if [ ! -f infra/.env ]; then
@@ -81,6 +99,7 @@ if [ "$stop" = 1 ]; then
   case "$FILES" in *"--profile merlt"*) ;; *) FILES="$FILES --profile merlt" ;; esac
   case "$FILES" in *"--profile mcp"*) ;; *) FILES="$FILES --profile mcp" ;; esac
   dc stop
+  leave_citex_out stop
   say "stopped; the containers and the volumes stay. ./start.sh --prod starts them again."
   exit 0
 fi
@@ -158,6 +177,7 @@ if ! dc up -d --build --wait; then
   err "the logs of a module: docker compose $FILES logs <module>"
   exit 1
 fi
+leave_citex_out rm -f
 
 # 5. The first admin. The seed is idempotent: with the admin already there it changes nothing.
 if [ -n "$(env_get apps/server/.env ADMIN_PASSWORD)" ]; then

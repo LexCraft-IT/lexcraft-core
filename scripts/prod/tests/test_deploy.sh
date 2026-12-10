@@ -28,7 +28,7 @@ mkrepo() { # mkrepo <name>: prints its path
   cp "$root/infra/.env.example" "$d/infra/.env.example"
   sed "s/^INGRESS_PORT=.*/INGRESS_PORT=$FREE_PORT/" "$d/infra/.env.example" >"$d/infra/.env.example.t" && mv "$d/infra/.env.example.t" "$d/infra/.env.example"
   cp "$root/apps/server/.env.example" "$d/apps/server/.env.example"
-  for f in compose.yml compose.app.yml compose.scrapers.yml compose.prod.yml; do : >"$d/infra/$f"; done
+  for f in compose.yml compose.app.yml compose.scrapers.yml compose.citex.yml compose.prod.yml; do : >"$d/infra/$f"; done
   : >"$d/vendor/mcp-legal-it/Dockerfile"
   echo readme >"$d/README.md"
   printf '.env\n.env.*\n!.env.example\nbin/\n*.log\nvolume-exists\n' >"$d/.gitignore"
@@ -386,6 +386,29 @@ outcome "$d" scripts/prod/deploy.sh
 expect_status 0 "a deploy with MERLT_ENABLED=false runs to the end"
 expect_log "$d" "up -d --build --wait" "and builds the stack"
 expect_no_log "$d" "--profile merlt" "with MERL-T left out"
+
+# citex: in only when CITEX_ENABLED is true, and never left running by a deploy that leaves it out.
+d="$(mkrepo citex)"
+run "$d" scripts/prod/init-env.sh >/dev/null 2>&1
+outcome "$d" scripts/prod/deploy.sh
+expect_no_log "$d" "compose.citex.yml" "citex is out of a deploy that does not ask for it"
+expect_log "$d" "docker rm -f visualex-citex" "and one an earlier deploy started is removed"
+printf 'CITEX_ENABLED=true\n' >>"$d/infra/.env"
+outcome "$d" scripts/prod/preflight.sh env
+expect_status nonzero "CITEX_ENABLED without an image and weights is refused"
+expect_out "CITEX_IMAGE" "naming the image"; expect_out "CITEX_WEIGHTS_DIR" "and the weights"
+mkdir -p "$d/bin/weights"
+printf 'CITEX_IMAGE=citex:test\nCITEX_WEIGHTS_DIR=%s\n' "$d/bin/weights" >>"$d/infra/.env"
+: >"$d/docker.log"
+outcome "$d" scripts/prod/deploy.sh --no-backup
+expect_status 0 "a deploy with citex on runs to the end"
+expect_log "$d" "-f infra/compose.scrapers.yml -f infra/compose.citex.yml -f infra/compose.prod.yml" "with its file between the scrapers' and the production one"
+expect_no_log "$d" "docker rm -f visualex-citex" "and removes nothing"
+printf 'SCRAPERS_ADDR=192.0.2.20:5000\n' >>"$d/infra/.env"
+: >"$d/docker.log"
+outcome "$d" scripts/prod/deploy.sh --no-backup
+expect_no_log "$d" "compose.citex.yml" "with the scrapers on another machine citex is left out"
+expect_out "citex is left out" "and the deploy says so"
 
 d="$(mkrepo samehost)"
 run "$d" scripts/prod/init-env.sh >/dev/null 2>&1

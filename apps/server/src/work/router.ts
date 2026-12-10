@@ -22,6 +22,7 @@ import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
 import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
+import { recordTooLarge } from './documents/record';
 import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, documentText, textQuerySchema, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
@@ -500,14 +501,16 @@ function beforeUpload(req: Request, res: Response, next: NextFunction): void {
     return next(error);
   }
   const declared = Number(req.headers['content-length']);
+  // Answered after its event is recorded, which never throws.
+  const tooLarge = () => void recordTooLarge(who(req), req.params.documentId !== undefined, declared).then(() => res.status(413).json(TOO_LARGE));
   if (Number.isFinite(declared) && declared > MAX_DOCUMENT_BYTES + 64 * 1024) {
     res.set('Connection', 'close');
-    res.status(413).json(TOO_LARGE);
+    tooLarge();
     return;
   }
   documentUpload.single('file')(req, res, (err: unknown) => {
     if (!err) return next();
-    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return void res.status(413).json(TOO_LARGE);
+    if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') return tooLarge();
     // Never the field's name nor its text: a multipart part is the caller's.
     res.status(400).json({ detail: 'Caricamento non valido: un solo file, nel campo «file», e i campi del documento.' });
   });

@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import type { WorkDb } from './db';
 import type { WorkTx } from './service/common';
+import { DOCUMENT_TYPES } from './documents/files';
+import { DOCUMENT_REFUSALS } from './documents/refusals';
 import { EXCEL_REFUSALS } from './excel/refusals';
 
 /**
- * Typed, versioned events of what the app does with the firm's data on its own (the practice folder, the workbook):
+ * Typed, versioned events of what the app does with the firm's data on its own (the practice folder, the workbook) and of what the lawyer does with a practice's documents:
  * the granularity rule of 7 December 2026. Each type has a schema of counts, codes and closed values, and nothing else:
  * no name, no title, no path, no client's text, ever (professional secrecy; the change log is where values live). A
  * schema is strict, so a field that is not in it is refused rather than stored.
@@ -29,6 +31,12 @@ const excelSheets = <T extends z.ZodType>(value: T) =>
 const excelRows = z.object({ create: count, update: count, unchanged: count, conflict: count, invalid: count }).strict();
 /** A field of a Work model, as the code names it (`event.status`). */
 const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event)\.[A-Za-z]{1,40}$/);
+
+/** How an action on a document ended: done, one of its refusals (`documents/refusals.ts`), or `failed`. */
+const documentResult = z.enum(['done', ...DOCUMENT_REFUSALS, 'failed']);
+/** Null when the action ended before the file was known, and for a file of which nothing is drawn (`preview`). */
+const documentType = z.enum(DOCUMENT_TYPES).nullable();
+const documentPreview = z.enum(['pdf', 'image', 'docx']).nullable();
 
 export const ACTIVITY = {
   /** A pass of the practice folder's writer (spec §8): what it wrote, what it left, what it put back. */
@@ -125,6 +133,75 @@ export const ACTIVITY = {
       heldMs: count,
       ms: count,
     }).strict(),
+  },
+  /** A file brought into a practice (documents spec §6), or why it was not. `named`: the lawyer gave a name of their own. */
+  document_imported: {
+    version: 1,
+    schema: z.object({
+      result: documentResult,
+      fileType: documentType,
+      preview: documentPreview,
+      bytes: count,
+      named: z.boolean(),
+      folderDepth: count,
+      proceeding: z.boolean(),
+      event: z.boolean(),
+      ms: count,
+    }).strict(),
+  },
+  /** A new file over a document: the number it took, whether it is of another type, has a note, gave its name to the document. */
+  document_version_added: {
+    version: 1,
+    schema: z.object({
+      result: documentResult,
+      fileType: documentType,
+      typeChanged: z.boolean(),
+      preview: documentPreview,
+      bytes: count,
+      number: count,
+      note: z.boolean(),
+      renamed: z.boolean(),
+      ms: count,
+    }).strict(),
+  },
+  /** A document renamed, moved, dated or linked: which fields changed, never their values. `sorted`: it left «Da smistare». */
+  document_updated: {
+    version: 1,
+    schema: z.object({
+      result: documentResult,
+      fields: z.array(z.enum(['name', 'folder', 'date', 'proceeding', 'event'])).max(5),
+      folderDepth: count,
+      sorted: z.boolean(),
+      ms: count,
+    }).strict(),
+  },
+  document_trashed: {
+    version: 1,
+    schema: z.object({ result: documentResult, versions: count, ageDays: count, ms: count }).strict(),
+  },
+  document_restored: {
+    version: 1,
+    schema: z.object({ result: documentResult, versions: count, trashedDays: count, ms: count }).strict(),
+  },
+  /** A document deleted for good (G-699): how much went with it, nothing of what it was. */
+  document_deleted: {
+    version: 1,
+    schema: z.object({ result: documentResult, versions: count, bytes: count, trashedDays: count, ms: count }).strict(),
+  },
+  /** A version's file asked whole: a download, or a PDF or an image the page draws (the server cannot tell them apart). */
+  document_opened: {
+    version: 1,
+    schema: z.object({ result: documentResult, fileType: documentType, preview: documentPreview, bytes: count, current: z.boolean(), ms: count }).strict(),
+  },
+  /** A Word file prepared as a preview. */
+  document_previewed: {
+    version: 1,
+    schema: z.object({ result: documentResult, bytes: count, current: z.boolean(), ms: count }).strict(),
+  },
+  /** A document's text asked, a part at a time (G-716): how much was given, or that there was none. */
+  document_text_read: {
+    version: 1,
+    schema: z.object({ result: documentResult, fileType: documentType, bytes: count, current: z.boolean(), part: count, parts: count, chars: count, hasText: z.boolean(), ms: count }).strict(),
   },
 } as const;
 

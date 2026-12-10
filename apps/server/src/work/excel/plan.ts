@@ -130,6 +130,14 @@ function createdChanges(sheet: SheetLayout, input: Record<string, unknown>, incl
   return sheet.columns.filter((column) => column.kind === 'input' && include(column) && input[keyOf(column)] != null).map((column) => ({ field: column.header, before: null, after: show(column, input[keyOf(column)], book) }));
 }
 
+/**
+ * What names a new row of a sheet whose rows have no code (a holiday's day and court, a list and its value, a diary entry's
+ * practice and day), in the layout's words: without it the preview would say only the line of the file.
+ */
+function namedBy(sheet: SheetLayout, values: Record<string, unknown>): Change[] {
+  return createdChanges(sheet, values, (column) => column.key in values);
+}
+
 /** The reasons a schema gives for a refusal, with the header of the column each is about. The messages are fixed text. */
 function reasonsOf(sheet: SheetLayout, error: z.ZodError): string[] {
   const out = error.issues.map((issue) => {
@@ -477,7 +485,7 @@ function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: O
     const app = state.holidays.get(key);
     const label = layout.columns.find((column) => column.key === 'label') as Column;
     if (!app) {
-      reporter.add(row, 'create', [], [{ field: label.header, before: null, after: parsed.data.label }]);
+      reporter.add(row, 'create', [], namedBy(layout, { date: parsed.data.date, label: parsed.data.label, court: court === '' ? null : court }));
       ops.push({ sheet: 'holidays', line: row.line, kind: 'holiday', mode: 'create', date: parsed.data.date, court, label: parsed.data.label });
     } else if (app.label !== parsed.data.label) {
       reporter.add(row, 'update', [], [{ field: label.header, before: app.label, after: parsed.data.label }]);
@@ -527,7 +535,7 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     }
     const app = state.lists.get(`${list}|${value}`);
     if (!app) {
-      const changes: Change[] = [];
+      const changes = namedBy(layout, { list, value });
       if (wantedPosition != null) changes.push({ field: position.header, before: null, after: String(wantedPosition) });
       if (wantedArea) changes.push({ field: areaColumn.header, before: null, after: show(areaColumn, wantedArea) });
       reporter.add(row, 'create', [], changes);
@@ -961,7 +969,7 @@ function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     }
     const author = typeof row.values.authorMemberId === 'string' ? row.values.authorMemberId : null;
     seen.add(key);
-    const changes: Change[] = [{ field: 'Testo', before: null, after: show(layout.columns.find((column) => column.key === 'text') as Column, text) }];
+    const changes = namedBy(layout, { practice, date, text });
     if (author !== null) changes.push({ field: 'Autore', before: null, after: state.members.nameOf(author) });
     reporter.add(row, 'create', [], changes);
     ops.push({ sheet: 'diary', line: row.line, kind: 'diary', practice, input: { ...parsed.data, authorMemberId: author } });
