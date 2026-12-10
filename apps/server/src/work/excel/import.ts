@@ -104,8 +104,9 @@ function describeOpError(error: ImportOpError): string {
 }
 
 export async function previewImport(userId: string) {
-  // The wait for the dialog is not the operation's time: the clock starts again once a file is chosen.
-  const seen = { started: performance.now(), bytes: 0 };
+  // The wait for the dialog is not the operation's time: the clock starts once a file is chosen.
+  const seen: Seen = { chosenAt: null, bytes: 0 };
+  const ms = () => (seen.chosenAt === null ? 0 : Math.round(performance.now() - seen.chosenAt));
   try {
     const { answer, plan } = await previewChosen(userId, seen);
     await recordExcel(userId, 'excel_import_previewed', {
@@ -121,18 +122,20 @@ export async function previewImport(userId: string) {
       fieldsChanged: fieldsChanged(plan.ops),
       indirectDates: answer.indirectDates.count,
       nextChecks: answer.nextChecks.count,
-      ms: Math.round(performance.now() - seen.started),
+      ms: ms(),
     });
     return answer;
   } catch (error) {
-    await recordExcel(userId, 'excel_import_previewed', { result: resultOf(error), preview: null, canApply: false, bytes: seen.bytes, sheets: {}, unreadableSheets: 0, ignoredSheets: 0, warnings: 0, blocking: 0, fieldsChanged: {}, indirectDates: 0, nextChecks: 0, ms: Math.round(performance.now() - seen.started) });
+    await recordExcel(userId, 'excel_import_previewed', { result: resultOf(error), preview: null, canApply: false, bytes: seen.bytes, sheets: {}, unreadableSheets: 0, ignoredSheets: 0, warnings: 0, blocking: 0, fieldsChanged: {}, indirectDates: 0, nextChecks: 0, ms: ms() });
     throw error;
   }
 }
 
-async function previewChosen(userId: string, seen: { started: number; bytes: number }) {
+type Seen = { chosenAt: number | null; bytes: number };
+
+async function previewChosen(userId: string, seen: Seen) {
   const target = await requestPick({ mode: 'open', name: 'LexCraft-registro.xlsx', ext: 'xlsx', cancelled: 'Importazione annullata.' });
-  seen.started = performance.now();
+  seen.chosenAt = performance.now();
   const bytes = readChosenFile(target);
   seen.bytes = bytes.length;
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
@@ -217,7 +220,7 @@ export async function applyImport(userId: string, previewId: string) {
   const started = performance.now();
   // The preview of this id and this user, if it is the one held: what the event can say of it, whatever the apply answers.
   const shown = held && held.id === previewId && held.userId === userId ? held : null;
-  const heldMs = shown ? Math.max(0, workNow().getTime() - shown.shownAt) : 0;
+  const heldMs = shown ? Math.min(Math.max(0, workNow().getTime() - shown.shownAt), 86_400_000) : 0;
   const record = (data: Omit<ActivityData<'excel_imported'>, 'preview' | 'heldMs' | 'ms'>) =>
     recordExcel(userId, 'excel_imported', { ...data, preview: shown?.id ?? null, heldMs, ms: Math.round(performance.now() - started) });
   try {

@@ -7,7 +7,7 @@ import { detachShellPicker } from '../../src/work/excel/pick';
 import { REFUSALS, refusalCode } from '../../src/work/excel/read';
 import { EXCEL_REFUSALS } from '../../src/work/excel/refusals';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
-import { handEvent, lawyer, made, onLocalFile, prisma, type Lawyer } from './support';
+import { fixClock, handEvent, lawyer, made, onLocalFile, prisma, resetClockAfterEach, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
@@ -18,6 +18,7 @@ const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/im
  * with counts and closed names. The values of the file, its name and its folder are never in one.
  */
 
+resetClockAfterEach();
 afterEach(() => {
   if (!onLocalFile) return;
   detachShellPicker();
@@ -72,7 +73,7 @@ describe.skipIf(!onLocalFile)('the typed events of the workbook', () => {
     expect(recorded.map((data) => data.result)).toEqual(['done', 'excel_cancelled', 'excel_missing']);
     expect(recorded[0]).toMatchObject({ includeLog: true, rows: { practices: 1, proceedings: 1, events: 1, diary: 0 } });
     expect(recorded[0].bytes).toBeGreaterThan(0);
-    expect(recorded[1]).toMatchObject({ includeLog: false, rows: {}, bytes: 0 });
+    expect(recorded[1]).toMatchObject({ includeLog: false, rows: {}, bytes: 0, ms: 0 });
     expect(JSON.stringify(recorded)).not.toContain(CANARY);
   });
 
@@ -104,6 +105,15 @@ describe.skipIf(!onLocalFile)('the typed events of the workbook', () => {
     expect(again.body.error).toBe('excel_preview_gone');
     expect((await events('excel_imported'))[1]).toMatchObject({ result: 'excel_preview_gone', preview: null, created: 0 });
     expect(JSON.stringify(await prisma.workActivity.findMany())).not.toContain(CANARY);
+  });
+
+  it('records the apply of a preview left for weeks', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const res = await ask(api, fakeShell(), '/excel/import/preview', {}, fileOf(writeWorkbook({ practices: [{ code: practice.code, notes: CANARY }] })));
+    fixClock(new Date(Date.now() + 30 * 86_400_000).toISOString());
+    expect((await api.post(`/excel/import/${res.body.previewId}/apply`, {})).status).toBe(404);
+    expect(await events('excel_imported')).toEqual([expect.objectContaining({ result: 'excel_preview_gone', preview: res.body.previewId, heldMs: 86_400_000 })]);
   });
 
   it('records a file that is refused, a dialog closed, and an import the register has moved past', async () => {

@@ -82,7 +82,7 @@ export const ACTIVITY = {
       entity: z.enum(['practice', 'proceeding', 'event', 'task', 'diary', 'note', 'anchored-note', 'documents', 'other']),
     }).strict(),
   },
-  /** An export to a workbook (spec §5.10), however it ended. `ms` is the work after the dialog, not the wait for a choice. */
+  /** An export to a workbook (spec §5.10), however it ended. `ms` is the work after the dialog, not the wait for a choice: 0 when no file was chosen. */
   excel_exported: {
     version: 1,
     schema: z.object({ result: excelResult, includeLog: z.boolean(), rows: excelSheets(count), bytes: count, ms: count }).strict(),
@@ -121,7 +121,7 @@ export const ACTIVITY = {
       conflict: count,
       invalid: count,
       nextChecks: count,
-      /** From the preview shown to the apply asked. */
+      /** From the preview shown to the apply asked, a day at most. */
       heldMs: count,
       ms: count,
     }).strict(),

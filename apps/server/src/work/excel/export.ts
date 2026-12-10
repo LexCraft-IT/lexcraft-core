@@ -24,17 +24,17 @@ export const noBodySchema = z.object({}).strict();
 export const suggestedName = (today: string): string => `LexCraft-registro-${today}.xlsx`;
 
 export async function exportWorkbook(userId: string, input: z.infer<typeof exportSchema>): Promise<{ written: true; name: string }> {
-  // Work answers before the dialog opens: a file not ready (its one-time steps) is said before the lawyer picks a file.
-  await inWork(userId, async () => undefined);
   const includeLog = input.includeLog === true;
-  let started = performance.now();
+  let chosenAt: number | null = null;
   let counted: Partial<Record<SheetId, number>> = {};
   let size = 0;
   const record = (result: ActivityData<'excel_exported'>['result']) =>
-    recordExcel(userId, 'excel_exported', { result, includeLog, rows: counted, bytes: size, ms: Math.round(performance.now() - started) });
+    recordExcel(userId, 'excel_exported', { result, includeLog, rows: counted, bytes: size, ms: chosenAt === null ? 0 : Math.round(performance.now() - chosenAt) });
   try {
+    // Work answers before the dialog opens: a file not ready (its one-time steps) is said before the lawyer picks a file.
+    await inWork(userId, async () => undefined);
     const target = await requestPick({ mode: 'save', name: suggestedName(todayRome()), ext: 'xlsx', cancelled: 'Esportazione annullata.' });
-    started = performance.now();
+    chosenAt = performance.now();
     const today = todayRome();
     const rows = await inWork(userId, (tx, registerId) => collectWorkbookRows(tx, registerId, today, includeLog));
     counted = Object.fromEntries(Object.entries(rows).map(([id, list]) => [id, list.length]));
