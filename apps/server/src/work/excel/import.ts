@@ -1,0 +1,220 @@
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { AppError } from '../../middleware/errorHandler';
+import { workNow } from '../clock';
+import { inWork } from '../service/common';
+import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type NextCheck } from './applyOps';
+import { readChosenFile } from './importFile';
+import { SHEETS } from './layout';
+import { requestPick } from './pick';
+import { buildPlan, italianDay, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
+import { readWorkbookBytes, WorkbookRefusal } from './read';
+import { interpretWorkbook } from './rows';
+
+/**
+ * The import with its preview (spec §5.10, §7.2). `POST /excel/import/preview` asks the shell for the file (`mode=open`,
+ * never a path from the page), reads it once under the limits (`read.ts`), plans it against the register (`plan.ts`) and
+ * holds the plan for fifteen minutes; `POST /excel/import/:previewId/apply` runs it in one transaction.
+ *
+ * - **One preview is held at a time**: a new preview replaces the old, whose id then answers 404, as does an expired or an
+ *   unknown one, and an id that was applied (it is taken out of the store before anything is written).
+ * - **The preview is a dry run.** After planning, the same operations are run in the same transaction and the transaction
+ *   is rolled back: a refusal of the services (a computed date the engine cannot give, a rule that cannot compute) is found
+ *   now and listed in `blocking`, and nothing is written. `canApply` is false while anything blocks.
+ * - **The dates the import moves without the file saying so** (a holiday, a rule, a court or a suspension that changes) are
+ *   found by the same dry run: the effective day of every live event is read before and after, and `indirectDates` lists the
+ *   ones that changed and are not written by the plan (code, day before, day after: nothing else), as «N scadenze cambiano
+ *   data».
+ * - **A check that repeats gives the next one** when the file closes it, as in the app (G-721): the dry run finds it, the
+ *   preview shows it (`nextChecks`, and a note on the row that closes it) and the result counts it apart from the rows of the
+ *   file. The apply makes exactly those: another day, or a repetition changed since, is a 409 as for any other change.
+ * - A plan of more than `MAX_OPS` writes is blocked, not cut: the apply is one transaction of 30 seconds.
+ * - **Apply never applies partially.** One transaction, through the services, every change log row `import`: a refusal
+ *   anywhere rolls everything back and answers 409 naming the row. Before writing, the register's state is compared with the
+ *   one the preview saw (every row of the sheets an import can touch, by id and version); a difference is a 409 and the
+ *   preview is gone.
+ * - **Nothing is deleted**: a row the file lacks is left alone. Conflicts and invalid rows are skipped and counted.
+ * - The file itself is not read again at apply: the plan held is what the lawyer confirmed. The preview carries the
+ *   SHA-256 of the file's bytes, so the page can show which file it was.
+ */
+
+export const PREVIEW_TTL_MS = 15 * 60_000;
+
+export const previewBodySchema = z.object({}).strict();
+
+type Held = { id: string; userId: string; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean };
+let held: Held | null = null;
+
+/** Forgets the held preview (a test, or a shutdown). */
+export function clearHeldPreview(): void {
+  held = null;
+}
+
+export const TOO_BIG_COPY = "Il file è troppo grande per un'importazione sola: dividerlo in più file.";
+
+/**
+ * Whether an error is the transaction running out of its 30 seconds (Prisma's P2028, «expired transaction»): the import was
+ * too much work for one. Not the other P2028, the wait to start one: that one is not the file's. Nothing was written: the
+ * transaction is rolled back.
+ */
+export function isTransactionExpired(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return code === 'P2028' && typeof message === 'string' && /expired transaction|already closed|timeout for this transaction/i.test(message);
+}
+
+export const BLOCKED_COPY = "L'anteprima segnala problemi che impediscono l'importazione: correggere il file e rifare l'anteprima.";
+export const STALE_PREVIEW_COPY = "I dati sono cambiati dopo l'anteprima: rifare l'anteprima.";
+
+/** An event the import moves without the file naming its date: its code and the day it counts on, before and after. Nothing else. */
+export type MovedDate = { code: string; before: string | null; after: string | null };
+
+const zeroCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
+
+/** The preview's DryRunDone: thrown inside the transaction to roll it back, carrying what was found. */
+class DryRunDone extends Error {
+  constructor(readonly fingerprint: string, readonly plan: Plan, readonly blocking: string[], readonly moved: MovedDate[], readonly nextChecks: NextCheck[]) {
+    super('dry run');
+  }
+}
+
+/** The next checks an import makes, as the preview and the result say them. */
+function describeNextChecks(rows: readonly NextCheck[]) {
+  return {
+    count: rows.length,
+    text: rows.length === 0 ? null : rows.length === 1 ? 'Una verifica ricorrente chiusa dal file crea la prossima.' : `${rows.length} verifiche ricorrenti chiuse dal file creano ciascuna la prossima.`,
+    truncated: rows.length > MAX_REPORTED,
+    rows: rows.slice(0, MAX_REPORTED).map(({ after, code, title, date }) => ({ after, code, title, date })),
+  };
+}
+
+/** Says the next check on the row that closes the one before it. */
+function noteNextChecks(plan: Plan, nextChecks: readonly NextCheck[]): void {
+  const rows = new Map((plan.reports.find((report) => report.id === 'events')?.rows ?? []).map((row) => [row.line, row]));
+  for (const next of nextChecks) {
+    rows.get(next.line)?.notes.push(`Verifica ricorrente: chiudendola si crea la prossima, ${next.code}${next.date === null ? '' : `, per il ${italianDay(next.date)}`}.`);
+  }
+}
+
+function describeOpError(error: ImportOpError): string {
+  const sheet = SHEETS.find((candidate) => candidate.id === error.sheet)?.name ?? error.sheet;
+  return `${sheet}, riga ${error.line}${error.code ? ` (${error.code})` : ''}: ${error.reason}`;
+}
+
+export async function previewImport(userId: string) {
+  const target = await requestPick({ mode: 'open', name: 'LexCraft-registro.xlsx', ext: 'xlsx', cancelled: 'Importazione annullata.' });
+  const bytes = readChosenFile(target);
+  const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
+  let sheets;
+  try {
+    sheets = interpretWorkbook(readWorkbookBytes(bytes));
+  } catch (error) {
+    if (error instanceof WorkbookRefusal) throw new AppError(409, error.message);
+    throw error;
+  }
+  if (Object.keys(sheets.sheets).length === 0) {
+    throw new AppError(409, `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
+  }
+
+  // The register and the catalogue are made at first use, committed (as every request of Work does), so that the dry run below,
+  // which is rolled back, does not make rows with ids of their own that the apply would then find different.
+  await inWork(userId, async () => undefined);
+  let outcome: DryRunDone;
+  try {
+    await inWork(userId, async (tx, registerId) => {
+      const fingerprint = await stateFingerprint(tx, registerId);
+      const plan = await buildPlan(tx, registerId, sheets);
+      const blocking = [...plan.blocking];
+      let moved: MovedDate[] = [];
+      let nextChecks: NextCheck[] = [];
+      if (blocking.length === 0) {
+        try {
+          const before = await effectiveDays(tx, registerId);
+          ({ nextChecks } = await executePlan(tx, userId, registerId, plan));
+          noteNextChecks(plan, nextChecks);
+          // The dates the import moves without the file saying so: a holiday, a rule, a court or a suspension that changes.
+          const named = namedDirectly(plan);
+          for (const [code, after] of await effectiveDays(tx, registerId)) {
+            if (named.has(code) || !before.has(code) || before.get(code) === after) continue;
+            moved.push({ code, before: before.get(code) ?? null, after });
+          }
+          moved = moved.sort((a, b) => (a.code < b.code ? -1 : 1));
+        } catch (error) {
+          if (error instanceof ImportOpError) blocking.push(describeOpError(error));
+          else throw error;
+        }
+      }
+      // Always rolled back: the preview writes nothing.
+      throw new DryRunDone(fingerprint, plan, blocking, moved, nextChecks);
+    });
+    throw new Error('the dry run did not roll back');
+  } catch (error) {
+    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
+    if (!(error instanceof DryRunDone)) throw error;
+    outcome = error;
+  }
+
+  const id = crypto.randomUUID();
+  const expiresAt = workNow().getTime() + PREVIEW_TTL_MS;
+  const canApply = outcome.blocking.length === 0;
+  held = { id, userId, expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply };
+  const totals = zeroCounts();
+  for (const report of outcome.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
+  return {
+    previewId: id,
+    expiresAt: new Date(expiresAt).toISOString(),
+    file: { sha256, bytes: bytes.length },
+    canApply,
+    blocking: outcome.blocking,
+    ignoredSheets: outcome.plan.ignored,
+    totals,
+    indirectDates: {
+      count: outcome.moved.length,
+      text: outcome.moved.length === 0 ? null : `${outcome.moved.length} ${outcome.moved.length === 1 ? 'scadenza cambia data' : 'scadenze cambiano data'} per effetto dell'importazione.`,
+      truncated: outcome.moved.length > MAX_REPORTED,
+      rows: outcome.moved.slice(0, MAX_REPORTED),
+    },
+    nextChecks: describeNextChecks(outcome.nextChecks),
+    sheets: outcome.plan.reports satisfies SheetReport[],
+  };
+}
+
+const NOT_FOUND = 'Anteprima non trovata o scaduta: rifarla.';
+
+export async function applyImport(userId: string, previewId: string) {
+  const current = held;
+  // Not the preview of this id and this user: nothing is touched, the owner's preview stays.
+  if (!current || current.id !== previewId || current.userId !== userId) throw new AppError(404, NOT_FOUND);
+  if (current.expiresAt <= workNow().getTime()) {
+    held = null;
+    throw new AppError(404, NOT_FOUND);
+  }
+  // Taken out of the store first: a second apply of the same preview, however fast, finds nothing.
+  held = null;
+  if (!current.canApply) throw new AppError(409, BLOCKED_COPY);
+  try {
+    const counts = await inWork(userId, async (tx, registerId) => {
+      if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw new AppError(409, STALE_PREVIEW_COPY);
+      const done = await executePlan(tx, userId, registerId, current.plan);
+      // The repetition sits on the check's task, and its next day may count from today: neither is in the fingerprint. What was
+      // not shown is not written.
+      if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw new AppError(409, STALE_PREVIEW_COPY);
+      return done;
+    });
+    const totals = zeroCounts();
+    for (const report of current.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
+    return {
+      applied: true as const,
+      created: counts.created,
+      updated: counts.updated,
+      nextChecks: describeNextChecks(counts.nextChecks),
+      unchanged: totals.unchanged,
+      skipped: { conflict: totals.conflict, invalid: totals.invalid },
+      sheets: current.plan.reports.map((report) => ({ id: report.id, name: report.name, ...report.counts })),
+    };
+  } catch (error) {
+    if (error instanceof ImportOpError) throw new AppError(409, `Importazione annullata, non è stato scritto nulla. ${describeOpError(error)}`);
+    if (isTransactionExpired(error)) throw new AppError(409, TOO_BIG_COPY);
+    throw error;
+  }
+}

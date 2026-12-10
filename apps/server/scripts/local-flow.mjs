@@ -225,7 +225,7 @@ async function flow() {
 
   // The export through the shell's pick channel (spec §5.8, §5.10; the contract in src/local/main.ts): the sidecar writes a
   // LEXCRAFT_PICK line, the shell answers on stdin, the file lands where the shell said, and the page never names a path.
-  const picks = () => [...first.stdout().matchAll(/^LEXCRAFT_PICK id=([0-9a-f-]{36}) mode=save name=([A-Za-z0-9+/]+={0,2}) ext=xlsx$/gm)];
+  const picks = () => [...first.stdout().matchAll(/^LEXCRAFT_PICK id=([0-9a-f-]{36}) mode=(?:save|open) name=([A-Za-z0-9+/]+={0,2}) ext=xlsx$/gm)];
   const exportFile = path.join(work, 'esportazione.xlsx');
   const exporting = call(port, { method: 'POST', path: '/api/work/excel/export', headers: web, body: {} });
   const asked = await waitFor(() => picks()[0], 10_000);
@@ -245,6 +245,29 @@ async function flow() {
   if (askedAgain) first.child.stdin.write(`pick id=${askedAgain[1]} cancel\n`);
   const cancelled = await cancelling;
   check('a cancel from the shell ends the export with a 409', cancelled.status === 409 && cancelled.json?.detail === 'Esportazione annullata.', `status ${cancelled.status}, ${cancelled.text.slice(0, 200)}`);
+
+  // The import of that same file, through the same channel with mode=open: the preview finds nothing to change, nothing is
+  // written, and a file of no bytes is refused as not available.
+  const importing = call(port, { method: 'POST', path: '/api/work/excel/import/preview', headers: web, body: {} });
+  const opened = await waitFor(() => picks()[2], 10_000);
+  const openLine = opened ? first.stdout().split('\n').find((line) => line.startsWith(`LEXCRAFT_PICK id=${opened[1]} `)) : '';
+  check('the import asks the shell for an existing file with mode=open', Boolean(opened) && / mode=open /.test(openLine ?? '') && !/Rossi|Bianchi/.test(openLine ?? ''), `got: ${openLine}`);
+  if (opened) first.child.stdin.write(`pick id=${opened[1]} path=${Buffer.from(exportFile, 'utf8').toString('base64')}\n`);
+  const previewed = await importing;
+  check(
+    "the preview of the export finds nothing to create, update or skip, and holds a plan the page can apply",
+    previewed.status === 200 && previewed.json?.canApply === true && previewed.json?.totals?.create === 0 && previewed.json?.totals?.update === 0 && previewed.json?.totals?.invalid === 0 && previewed.json?.totals?.conflict === 0 && previewed.json?.totals?.unchanged > 0,
+    `status ${previewed.status}, ${previewed.text.slice(0, 300)}`,
+  );
+  const appliedImport = await call(port, { method: 'POST', path: `/api/work/excel/import/${previewed.json?.previewId}/apply`, headers: web, body: {} });
+  check('the import is applied, and changes nothing', appliedImport.status === 200 && appliedImport.json?.applied === true && appliedImport.json?.created === 0 && appliedImport.json?.updated === 0, `status ${appliedImport.status}, ${appliedImport.text.slice(0, 200)}`);
+  const emptyFile = path.join(work, 'vuoto.xlsx');
+  writeFileSync(emptyFile, '');
+  const emptyImport = call(port, { method: 'POST', path: '/api/work/excel/import/preview', headers: web, body: {} });
+  const emptyAsked = await waitFor(() => picks()[3], 10_000);
+  if (emptyAsked) first.child.stdin.write(`pick id=${emptyAsked[1]} path=${Buffer.from(emptyFile, 'utf8').toString('base64')}\n`);
+  const emptied = await emptyImport;
+  check('a file of no bytes is refused as not available, never read as an empty workbook', emptied.status === 409 && /non è disponibile/.test(emptied.json?.detail ?? ''), `status ${emptied.status}, ${emptied.text.slice(0, 200)}`);
 
   // 14-15. What M1 does not do says so.
   const source = await call(port, { method: 'POST', path: '/fetch_article_text', headers: web, body: { act_type: 'codice civile', article: '1453' } });

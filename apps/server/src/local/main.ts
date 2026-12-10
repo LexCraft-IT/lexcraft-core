@@ -44,13 +44,16 @@
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
- * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
- *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
- *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
- *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
- *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
- *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
- *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
+ * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
+ *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
+ *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
+ *   for an existing file (the import); either proposes `name` (a hint the «Open» dialog may ignore) and offers `.xlsx` only,
+ *   and answers with ONE line on stdin, after the launch line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or
+ *   `pick id=<uuid> cancel`. Base64 is the standard alphabet with padding; `<uuid>` is the one in the request, lowercase. Only
+ *   one request is pending at a time, whichever its mode; an unanswered one ends after five minutes and a late answer is
+ *   ignored; a path that is not absolute, has a `..` segment or does not end in `.xlsx` is refused (for `open`, a macro or
+ *   binary workbook, `.xlsm`, `.xlsb`, `.xls`, with its reason). The name never holds a client's name, and the page never
+ *   sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run

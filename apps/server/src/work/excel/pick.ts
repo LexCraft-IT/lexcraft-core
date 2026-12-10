@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
-import { assertWorkbookPath, PATH_COPY } from './file';
+import { assertOpenPath, assertWorkbookPath, PATH_COPY } from './file';
 
 /**
  * The shell's pick channel (spec §5.8): the page never chooses a path. A route asks, the server writes ONE line on its
@@ -11,13 +11,15 @@ import { assertWorkbookPath, PATH_COPY } from './file';
  *
  * - stdout, the request:
  *   `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`
- *   `<uuid>` is lowercase, `mode` is `save` (a native «Save as» dialog; later stages add the modes they need), `name` is
- *   the file name the dialog proposes (it never holds a client's name), `ext` is the extension the dialog asks for.
+ *   `<uuid>` is lowercase; `mode` is `save` (a native «Save as» dialog) or `open` (a native «Open» dialog, for the import:
+ *   the file must exist); `name` is the file name the dialog proposes (it never holds a client's name; for `open` the shell
+ *   may preselect it or ignore it); `ext` is the extension the dialog asks for, offering that one only.
  * - stdin, the answer, exactly one line per request:
  *   `pick id=<uuid> path=<base64 of the UTF-8 absolute path>`  the lawyer chose a file;
  *   `pick id=<uuid> cancel`                                    the lawyer closed the dialog.
  *   Base64 is the standard alphabet with padding. An answer for an id that is not pending (late, or invented) is ignored.
- *   An answer whose path is empty, not absolute, has a `..` segment or does not end in `.xlsx` is refused with a 409 and the
+ *   An answer whose path is empty, not absolute, has a `..` segment or does not end in `.xlsx` (for `open`, a macro or binary
+ *   workbook, `.xlsm`, `.xlsb`, `.xls`, is refused with its own reason) is refused with a 409 and the
  *   request ends: the shell's dialog should only offer `.xlsx`. A line that is not one of the two forms is not an answer
  *   and the request keeps waiting.
  *
@@ -29,8 +31,9 @@ import { assertWorkbookPath, PATH_COPY } from './file';
 export const PICK_TIMEOUT_MS = 5 * 60_000;
 
 export type PickRequest = {
-  mode: 'save';
-  /** The file name the dialog proposes. */
+  /** `save`: a native «Save as» dialog; `open`: a native «Open» dialog for an existing file. */
+  mode: 'save' | 'open';
+  /** The file name the dialog proposes (for `open`, a name the shell may preselect or ignore). Never holds a client's name. */
   name: string;
   ext: 'xlsx';
   /** What a cancel answers with, by the operation it belongs to. */
@@ -113,7 +116,7 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
       const chosen = decodeUtf8(match[3]);
       try {
         if (chosen === null) throw new AppError(409, PATH_COPY);
-        finish({ path: assertWorkbookPath(chosen) });
+        finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen) });
       } catch (error) {
         finish({ error: error instanceof AppError ? error : new AppError(409, PATH_COPY) });
       }

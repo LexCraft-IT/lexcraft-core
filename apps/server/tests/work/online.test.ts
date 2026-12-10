@@ -26,6 +26,9 @@ describe('where /api/work answers (spec §7.1)', () => {
     expect((await request(app).post('/api/work/subjects').set(authHeader(user)).send({ kind: 'person', name: 'Mario Rossi' })).status).toBe(404);
     expect((await request(app).post('/api/work/practices').set(authHeader(user)).send({})).status).toBe(404);
     expect((await request(app).post('/api/work/excel/export').set(authHeader(user)).send({})).status).toBe(404);
+    for (const route of ['/api/work/excel/import/preview', '/api/work/excel/import/00000000-0000-4000-8000-000000000000/apply']) {
+      expect({ route, status: (await request(app).post(route).set(authHeader(user)).send({})).status }).toEqual({ route, status: 404 });
+    }
   });
 
   // In both jobs: the mount is conditional on the local mode, by a loose require, and the router is never imported online.
