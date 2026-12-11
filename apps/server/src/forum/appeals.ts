@@ -18,15 +18,39 @@ export async function closeAppealsShown(tx: Pick<Prisma.TransactionClient, 'foru
   });
 }
 
-/** The appeal's state an author reads on their hidden item: the latest since it was last hidden. */
+/** What a page reads of an appeal. */
+export type AppealRow = { targetKind: string; targetId: string; status: string; createdAt: Date; decisionNote: string | null };
+
+/**
+ * What a hidden item's notice says of the author's appeal, the latest since it was last hidden: its state and, to
+ * the author alone (`own`), the reason the owners gave for rejecting it.
+ */
 export function appealStateOf(
-  appeals: { targetKind: string; targetId: string; status: string; createdAt: Date }[],
+  appeals: AppealRow[],
   kind: 'thread' | 'comment',
   item: { id: string; isHidden: boolean; hiddenAt: Date | null },
-): 'pending' | 'rejected' | null {
-  if (!item.isHidden) return null;
+  own: boolean,
+): { appeal: 'pending' | 'rejected' | null; appealReason?: string | null } {
+  if (!item.isHidden) return { appeal: null };
   const latest = appeals
     .filter(appeal => appeal.targetKind === kind && appeal.targetId === item.id && (!item.hiddenAt || appeal.createdAt >= item.hiddenAt))
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
-  return latest && (latest.status === 'pending' || latest.status === 'rejected') ? latest.status : null;
+  if (latest?.status === 'rejected') return { appeal: 'rejected', ...(own ? { appealReason: latest.decisionNote } : {}) };
+  return { appeal: latest?.status === 'pending' ? 'pending' : null };
+}
+
+type Decided = { targetKind: string; targetId: string; status: string; decidedAt: Date | null; decisionNote: string | null };
+
+/**
+ * The decision an `appeal` notification tells of: of the person's decided appeals on that item, the one decided
+ * nearest to it (the two are written in one transaction, and an item may be hidden and appealed again).
+ */
+export function decisionToldBy(decided: Decided[], notification: { threadId: string; commentId: string | null; createdAt: Date }) {
+  const kind = notification.commentId === null ? 'thread' : 'comment';
+  const targetId = notification.commentId ?? notification.threadId;
+  const distance = (appeal: Decided) => Math.abs(appeal.decidedAt!.getTime() - notification.createdAt.getTime());
+  const nearest = decided
+    .filter(appeal => appeal.targetKind === kind && appeal.targetId === targetId && appeal.decidedAt !== null)
+    .sort((a, b) => distance(a) - distance(b))[0];
+  return nearest ? { status: nearest.status, reason: nearest.decisionNote } : null;
 }

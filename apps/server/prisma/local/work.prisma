@@ -531,6 +531,15 @@ model WorkMember {
   deletedAt      DateTime? @map("deleted_at") /// class: personal; mirror: confirm
   // What an hour of this member is charged, where nothing else was agreed (spec 2026-12-07 §3).
   hourlyRateCents Int?     @map("hourly_rate_cents") /// class: personal; mirror: never
+  // What a lawyer signs with (G-725, spec 2026-12-10 §8): the fields of a document's template, on this computer only.
+  // In the order the migration adds them: a migrated file and a new one have the same columns in the same order.
+  address   String? /// class: personal; mirror: never
+  bar       String? /// class: personal; mirror: never
+  pec       String? /// class: personal; mirror: never
+  phone     String? /// class: personal; mirror: never
+  taxCode   String? @map("tax_code") /// class: personal; mirror: never
+  title     String? /// class: personal; mirror: never
+  vatNumber String? @map("vat_number") /// class: personal; mirror: never
 
   organisation WorkOrganisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
   user         User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -545,6 +554,7 @@ model WorkMember {
   groups         WorkGroupMember[]
   entries        WorkEntry[]
   documentVersions WorkDocumentVersion[]
+  templateVersions WorkDocumentTemplateVersion[]
 
   @@index([organisationId, position])
   @@map("work_members")
@@ -862,13 +872,81 @@ model WorkDocumentVersion {
   version    Int      @default(1) /// class: non-personal; mirror: yes
   createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  // Which template the file was made from (spec 2026-12-10 §9): one of the firm's, or the key of one of the app's, and its
+  // version. Null for a file that was brought in, and once the template is deleted for good (the service empties them). Not a
+  // relation: SQLite would rebuild the table that holds every file's key to add one.
+  templateId     String? @map("template_id") /// class: non-personal; mirror: yes
+  templateKey    String? @map("template_key") /// class: non-personal; mirror: yes
+  templateNumber Int?    @map("template_number") /// class: non-personal; mirror: yes
 
   register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
   document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
   member   WorkMember?  @relation(fields: [memberId], references: [id], onDelete: SetNull)
 
   @@unique([documentId, number])
+  @@index([templateId])
   @@index([registerId])
   @@index([memberId])
   @@map("work_document_versions")
+}
+
+/// A document template of the firm (B4, spec 2026-12-10-work-document-templates-design §9): firm-wide, as the lists. Its
+/// text is its versions'; the ones that come with the app are in the code, not here.
+model WorkDocumentTemplate {
+  id          String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  name        String /// class: pseudonymisable; mirror: pseudonymise
+  description String? /// class: pseudonymisable; mirror: pseudonymise
+  folder      String    @default("") /// class: pseudonymisable; mirror: pseudonymise
+  letterhead  Boolean   @default(false) /// class: non-personal; mirror: yes
+  // The key of the app's template it was copied from.
+  copiedFrom  String?   @map("copied_from") /// class: non-personal; mirror: yes
+  version     Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt   DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  versions WorkDocumentTemplateVersion[]
+
+  @@map("work_document_templates")
+}
+
+/// A template's text as it was saved, written once (§4.5): a tree checked by `src/work/templates/body.ts`. It may be an old
+/// act with the names taken out, or almost: it stays home.
+model WorkDocumentTemplateVersion {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  templateId String   @map("template_id") /// class: non-personal; mirror: yes
+  number     Int /// class: non-personal; mirror: yes
+  body       Json /// class: personal; mirror: never
+  memberId   String?  @map("member_id") /// class: personal; mirror: never
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  template WorkDocumentTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  member   WorkMember?          @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@unique([templateId, number])
+  @@index([memberId])
+  @@map("work_document_template_versions")
+}
+
+/// The firm's letterhead and the look of the documents made from a template (§4.4): one row per file.
+model WorkLetterhead {
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  above       Json     @default("[]") /// class: personal; mirror: never
+  below       Json     @default("[]") /// class: personal; mirror: never
+  logo        Bytes? /// class: personal; mirror: never
+  logoType    String?  @map("logo_type") /// class: non-personal; mirror: yes
+  logoPlace   String   @default("left") @map("logo_place") /// class: non-personal; mirror: yes
+  pageNumbers Boolean  @default(false) @map("page_numbers") /// class: non-personal; mirror: yes
+  font        String /// class: non-personal; mirror: yes
+  size        Int /// class: non-personal; mirror: yes
+  spacing     String /// class: non-personal; mirror: yes
+  // Millimetres: top, right, bottom, left.
+  margins     Json /// class: non-personal; mirror: yes
+  version     Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  @@map("work_letterheads")
 }

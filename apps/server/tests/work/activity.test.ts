@@ -6,7 +6,7 @@ import { lawyer, onLocalFile, prisma } from './support';
  * field that is not counts, codes or closed values is refused rather than stored, and recording never throws.
  */
 describe.skipIf(!onLocalFile)('activity events', () => {
-  const data = { trigger: 'run', names: 'codes', practices: 2, files: 10, written: 3, unchanged: 7, heldBack: 0, sourcesRestored: 0, stale: 0, errors: 0, errorCodes: [], failed: false, ms: 12 } as const;
+  const data = { trigger: 'run', names: 'codes', practices: 2, files: 10, written: 3, unchanged: 7, heldBack: 0, sourcesRestored: 0, stale: 0, setAside: 0, broughtBack: 0, errors: 0, errorCodes: [], failed: false, ms: 12 } as const;
 
   it('stores an event of its type with the schema version', async () => {
     const { recordActivity } = await import('../../src/work/activity');
@@ -16,7 +16,7 @@ describe.skipIf(!onLocalFile)('activity events', () => {
     const register = await prisma.workRegister.findFirstOrThrow({ where: { userId: api.user.id, kind: 'main' } });
     expect(await recordActivity(workDb, register.id, 'folder_written', data)).toBe(true);
     const row = await prisma.workActivity.findFirstOrThrow({ where: { registerId: register.id } });
-    expect(row).toMatchObject({ type: 'folder_written', schemaVersion: 1, data });
+    expect(row).toMatchObject({ type: 'folder_written', schemaVersion: 2, data });
   });
 
   it('refuses a field outside the schema and an error code that is a message, and does not throw', async () => {

@@ -281,7 +281,8 @@ what votes and validation judge.
 - An author whose contribution was hidden may **appeal to the owners once per hiding**: while it is hidden and no
   appeal of theirs was made since it was last hidden (`hidden_at`). The owners uphold it (the contribution is shown
   again, logged as `unhide`) or reject it (logged as `appeal_rejected`), with a reason of 3–1,000 characters; the
-  author is told either way. Showing the item again by any route closes its pending appeal as upheld; the author's
+  author is told either way, and reads the reason: on the hidden contribution after a rejection, and with the
+  notification of the decision. Showing the item again by any route closes its pending appeal as upheld; the author's
   deletion of the item deletes its appeals.
 
 ### Validation and the order of a thread

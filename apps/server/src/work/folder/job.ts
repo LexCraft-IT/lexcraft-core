@@ -226,6 +226,8 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
       status.failure = null;
       errorCount = errors.length;
       errorCodes = [...new Set(errors.map((e) => e.code))];
+      // A file that came back may carry an edit made by hand: it is read now, not at the next interval.
+      if (written.broughtBack > 0) again = true;
       if (written.written > 0) status.lastWrittenAt = now().toISOString();
     } catch (error) {
       for (const target of force) pendingForce.add(target);
@@ -241,7 +243,7 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
     // What the pass did, as counts and codes (src/work/activity.ts): never a path or a name. A periodic pass that found
     // nothing to write or put back, and no trouble other than the last one's, is not an event (a file held back stays held
     // back, and a folder that cannot be written stays so, pass after pass).
-    const quiet = !recreateMissing && !newTrouble && (counts === null || (counts.written === 0 && counts.restored === 0));
+    const quiet = !recreateMissing && !newTrouble && (counts === null || (counts.written === 0 && counts.restored === 0 && counts.setAside === 0 && counts.broughtBack === 0));
     if (registerId !== null && !quiet) {
       await recordActivity(workDb, registerId, 'folder_written', {
         trigger: recreateMissing ? 'rewrite' : 'run',
@@ -253,6 +255,8 @@ export function startFolderJob(options: FolderJobOptions): FolderJob {
         heldBack: counts?.heldBack ?? 0,
         sourcesRestored: counts?.restored ?? 0,
         stale: counts?.stale ?? 0,
+        setAside: counts?.setAside ?? 0,
+        broughtBack: counts?.broughtBack ?? 0,
         errors: errorCount,
         errorCodes: errorCodes.filter((c) => /^[A-Za-z0-9_]{1,40}$/.test(c)).slice(0, 20),
         failed: status.failure !== null,

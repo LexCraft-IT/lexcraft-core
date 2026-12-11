@@ -117,7 +117,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
   code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
   side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
-  self member; `claimPending` marks the one a step made up), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
+  self member; `claimPending` marks the one a step made up; `title`, `taxCode`, `vatNumber`, `bar`, `address`, `phone` and
+  `pec` are what a lawyer signs with, G-725, checked as a subject's), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
   to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
   log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
   and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a
@@ -260,6 +261,17 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   and blind to its deadline (attack review). Bounds: 20 MB of file, 50 MB inflated
   (`zipEntry` of `src/pratica/docText.ts`, now taking a bound), 5 MB of HTML, a deadline. PDF and images are the
   page's to draw from `/content`.
+  A document's text for the lawyer's AI application (G-716; `GET /documents/:id/text`, 50,000 characters a part) is
+  **read in a worker thread** (`documents/text.ts`, `textWorker.ts`): a counterparty's file may hang a parser, and the
+  server's thread serves the window. The thread gets one file and no environment (the store's key is in it), and is
+  stopped after 30 s or 512 MB. `build:local` bundles it as `document-text.cjs` beside `main.cjs`; without that bundle
+  (`tsx`, the tests) the text is read in place. In a bundle pdf.js cannot import its own worker: `textWorker.ts` hands
+  it over. The AI applications' channel (`src/local/mcp.ts`) serves this route, the list and the card, never
+  `/content`, `/preview`, Work's upload routes or the deletion for good. **A file comes in through it only by the
+  lawyer's yes** (G-726; `src/local/mcpFiles.ts`, `mcpFilePath.ts`): the application names a path, the shell asks him in
+  its own dialog with the real path, and only then is the file opened. The application is answered before the disk is
+  looked at, and «not imported» is one answer whatever the reason (not there, never importable, a no, a silence): do
+  not add a reason to it, nor a check of the disk before the 202. The event keeps the action, never the path.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
@@ -360,6 +372,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   line ends, Obsidian's own keys), carries `tags`, `aliases` and `cssclasses` over a rewrite, writes no second file for an identity
   whose record sits at another path where a file still is, and, for a path the lawyer settled for the app (`force`), writes the plan
   over whatever is there after keeping that in `_lexcraft/versioni-sostituite/`.
+- **What is in the trash leaves the practices** (G-727, `writer.ts`): the file of a practice, proceeding, event, task, note or
+  source the plan has no more is renamed, never rewritten, to `_lexcraft/rimossi/<the path it had>` (`setAside`;
+  `copia-<n>/` before the path when that name is taken), before the pass writes anything. Its `WorkFolderFile` row follows
+  with its base, so an edit made by hand survives; the read-back does not read it there nor call it deleted. When the
+  identity is live again `moveRecorded` moves the file to its place, edited or not, and a second pass at once reads the
+  edit (applied, or a conflict). A file the app did not write stays where it is, and so does its practice's folder; an
+  empty one goes. Nothing empties `rimossi/`: it is the lawyer's to delete, and plain text like the rest of the folder.
 - **The read-back** (spec §8.2, §8.4, §8.5; `readback.ts`, `merge.ts`, `resolve.ts`, `review.ts`; PR 6). Every run of the folder job
   first scans, then applies, then writes, all under one lock with the answers to it. **Identity is the code in the file, not its
   path**: `codice` (practice, proceeding, event), `id` (task, note), `tipo` + `pratica` (diary, documents); a file moved or renamed,
@@ -419,12 +438,34 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   earlier ones written and the file listed as invalid (its «restore» rewrites it from the database). A task's member
   is written first, checked in the impegno's transaction against the member the plan was written with, by id. A
   member named by short name or in other letters is the same member, not a change nor a conflict.
+- Document templates (B4, spec `docs/superpowers/specs/2026-12-10-work-document-templates-design.md`):
+  `service/documentTemplates.ts` (the firm's), `service/templateUse.ts` (the app's, preview, document, copy, export),
+  `service/letterhead.ts`, `src/work/templates/`. A template's text is a tree of our own (`templates/body.ts`): every node,
+  mark and key is checked on the way in, and what is beyond them is refused, never dropped in silence nor stored. A new
+  node goes in that schema, in `contract.ts`, in the Word writer (`templates/docx.ts`) and in the editor together. The
+  fields are the closed list of `templates/fields.ts`, each read from one named place (`templates/values.ts`): no note,
+  outcome, rate, fee or computed term is ever in it. A value goes in as text and is not read again (`templates/fill.ts`);
+  what is missing is written «[manca: …]», in yellow. The app's own templates are `templates/builtin/`, each with its
+  source, licence and norms; `approvedOn` is set only on the owner's words, and until then the document says so.
+  `WorkDocumentVersion`'s `templateId`, `templateKey` and `templateNumber` are plain columns, emptied by the service: a
+  relation would rebuild the table that holds every file's key. An export looks for what this computer knows
+  (`templates/known.ts`). `tests/work/templateBody.test.ts` and `templateDocx.test.ts` (pure),
+  `documentTemplates.test.ts` and `templateUse.test.ts`.
 - Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
   app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
   `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's
   text is refused rather than stored; `data` and `at` are `personal; confirm`. Recording never throws and never fails
   the work it describes. A new type is a new entry of `ACTIVITY`; a change of its fields bumps its version.
-  `tests/work/activity.test.ts`.
+  The workbook's are `excel_exported`, `excel_import_previewed` and `excel_imported` (`excel/record.ts`): one for each
+  operation however it ends, `result` being `done`, `failed` or a name of the closed list `EXCEL_REFUSALS`
+  (`excel/refusals.ts`), which the page is answered too, as `error`. A new refusal of the workbook takes its name there.
+  The documents' are `document_imported`, `document_version_added`, `document_updated`, `document_trashed`,
+  `document_restored`, `document_deleted`, `document_opened`, `document_previewed` and `document_text_read`: an action of
+  `service/documents.ts` runs inside `recorded` (`documents/record.ts`), which records it after its transaction, however
+  it ends. `result` is `done`, `failed` or a name of `DOCUMENT_REFUSALS` (`documents/refusals.ts`); no document's id is in
+  one, since a document deleted for good leaves nothing to follow it by. A request whose fields are not valid never
+  reaches the service and is not recorded; nor are the lists.
+  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`, `tests/work/documentActivity.test.ts`.
 - The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
   `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
   (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian
@@ -451,10 +492,38 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `src/local/main.ts`'s header); one request at a time (409), five minutes (409 «Nessun file scelto.»), a cancel is a
   409 «Esportazione annullata.»; `file.ts` writes only that file, absolute and `.xlsx`, through a temporary sibling
   that is flushed and renamed, never through a symbolic link, with fixed messages that name no path. Routes:
-  `GET /api/work/excel` (`{ linked: false, export: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
+  `GET /api/work/excel` (`{ linked: false, export: true, import: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
   strict body: a path or any other key is a 400; answers `{ written: true, name }`, the base name only).
+  The import (spec §5.2, §5.10; `POST /api/work/excel/import/preview`, then `.../:previewId/apply`, both with an empty strict
+  body): `read.ts` reads the bytes of an `.xlsx` under limits enforced while inflating (20 MB, 2,000 entries, no entry named twice, 200 MB
+  inflated, counted from what comes out of fflate's streaming `Unzip` fed 16 KB at a time, never from a header), refuses a
+  macro or binary workbook and any part that holds `<!DOCTYPE` or `<!ENTITY` (checked as text before `saxes`, ISC, parses it;
+  its `doctype` event is an error too), bounds the work as well as the bytes (elements nested at most 64 deep, at most 32 sheets and
+  none sharing a part, 50,000 rows counted even when empty and 500,000 cells, a number format code read in one linear pass up
+  to 255 characters, rows and cells in order and once each or the file is refused), reads values only (a formula's cached value is kept apart, never taken for an input);
+  `rows.ts` finds the sheets and columns by name and header text and types each cell (dates only under a date number format,
+  Italian list texts back to their values, a cell that cannot be read is a problem of its row); `plan.ts` classifies each
+  row against the register (create, update with field-level before and after, unchanged, conflict, invalid) and runs the pane's
+  checks to a fixpoint; `applyOps.ts` writes the plan through the services' `…In(tx)` variants in one transaction, every
+  change log row `import` (`writingFrom` of `author.ts`, whoever the session's member is), after comparing a fingerprint of every row it can touch (id and version) with
+  the preview's (409); `import.ts` holds one preview for 15 minutes (`workNow`), runs the plan once as a dry run that is
+  rolled back (a refusal of the services is a `blocking` entry and `canApply` false), and takes the preview out of the store
+  before applying. The file is chosen by the shell (`mode=open`), read once through `importFile.ts` (no symbolic link, a
+  zero-byte file is «non disponibile»). Never deleted, a rule imported is `imported` and unvalidated, a computed column is
+  never input, a diary entry is added only when the practice has no entry with the same day and text (one in the trash is a
+  conflict). People are names: a member column (a practice's responsible and collaborator, an event's responsible, a diary
+  entry's author) is matched in `plan.ts` to a live member of the firm by `nameKey` (the same name, case ignored) or the
+  member's short name; an unknown or ambiguous name, or a member who left the firm (unless the row already has them),
+  refuses that row with its reason, an empty cell is none (a diary entry the file gives no author has none, not the
+  member who runs the import), and an import never makes a member. The parties are the app's: the old columns Cliente,
+  Controparte, Avvocato controparte, PEC avvocato controparte and Giudice are ignored with a `warnings` entry on the sheet's
+  report (`RETIRED_COLUMNS` of `rows.ts`) and «Parti (calcolato)» is a computed column; no subject and no party is written.
+  An event is made through `createEventRowIn` (the page's own door without the page's answer, five queries an event the import has no use for), so it has the task that IS it as any event does, its position in the practice's list counted once per dossier (`positions` of `createEventTask`) instead of one `max` over the dossier's tasks per event; a computed event whose origin the app's own events (not in the file) compute from is refused as a row; the
+  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), the next checks it makes (`nextChecks`, G-721: a check that repeats, closed by the file, gives the next one as in the app; the states of the checks are written after every other operation, and its code is past every one the file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply that would make another one is a 409), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (3,000: about 5 s on a fast laptop and under 20 s on a slow machine, in the shape that costs most) writes is blocked and a transaction that runs out of its 30 s is a 409 with a fixed text (`isTransactionExpired`), and a hidden sheet is a warning. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
+  the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
+  indexed lookups).
   `src/local/work.ts` reaches the picker with a loose `require`; `src/local/main.ts`'s one reader of stdin hands it the
-  `pick` lines the access holder does not take. Runtime dependency: `fflate` 0.8.3 (MIT); development only: `exceljs`
+  `pick` lines the access holder does not take. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
   `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
@@ -511,7 +580,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `npm run build:local` bundles the local server into `dist-local/` (esbuild:
   `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
   native addon for this platform); `npm run local:flow` drives that bundle as the
-  app's shell would (32 checks, the export's pick exchange among them). The CI job «local» runs both after the tests.
+  app's shell would (36 checks, the export's and the import's pick exchanges among them). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
@@ -520,7 +589,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (~6 s, measured), past what a process manager waits before its SIGKILL (pm2,
   on the old server, waited 1.6 s).
 - `src/middleware/rateLimiter.ts` — tiers: anonymous 100/min (by IP),
-  authenticated 300/min (by userId), writes 200/min. Every limiter comes from
+  authenticated 300/min (by userId), writes 200/min; in the desktop app's local
+  mode 1500 and 1000, since the window and the AI applications share one user's
+  count there (each AI connection keeps its own 120). Every limiter comes from
   `createLimiter`: `RateLimiterRedis` when `REDIS_ENABLED=true`, else in-memory
   with a startup warning. On Redis, a store error (down, not ready; a Redis that hangs without erring is not covered, there is no command timeout) hands the
   count to an in-memory limiter with the same limits (the insurance limiter),
@@ -639,7 +710,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   with it; a write that commits after its table's DELETE leaves a row for the next test).
 - **The desktop app's sources token** (G-659; spec
   `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
-  (RFC 7591, `software_id` `it.lexcraft.app`, a readable `client_name` with the device and its system), only with
+  (RFC 7591, `software_id` `it.lexcraft.app`, a neutral `client_name`, «LexCraft — Mac», with no computer name and no
+  system version: G-679, D5; the lawyer may name the device on the consent page, `deviceName` in the decision, cleaned
+  as a registration's name and ignored for any other client), only with
   `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
   scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
   for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
@@ -740,8 +813,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
   side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
-  gloss written while the web's side is off is one the user could neither see nor remove), and `assistant_glosses` is
-  switched on only once the web shows glosses: today's web draws an unknown colour as yellow. `article_parts` (G-387 (a),
+  gloss written while the web's side is off is one the user could neither see nor remove). The web shows
+  glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
   spec 2026-10-29): a part of an article Normattiva splits as an entry of its own; on, a reference's comma reaches the
   API and the part that holds it is stored (`parte`, below); off, the article is stored as before. Switched on only once
   the web opens parts (3c).
@@ -1249,7 +1322,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `appeal_rejected`; the author told, `appeal`; the queue's `hidingReason` is the log's, so after 12 months
   it reads «(tolto dopo 12 mesi)» and only the category is left, G-550); showing an item by any route closes its pending appeal as
   upheld with a fixed note, never the moderator's free reason (it may name who reported); the author's deletion of the item deletes its appeals; the hidden notice carries `appeal`
-  (`pending` | `rejected` | null). The profiles carry `roles` (public) and `validatedCount`; `GET
+  (`pending` | `rejected` | null) and, to the author alone after a rejection, `appealReason`; an `appeal` notification carries
+  `appeal: { status, reason } | null`, the decision it tells of (`forum/appeals.ts` `decisionToldBy`). The profiles carry `roles` (public) and `validatedCount`; `GET
   /forum/profiles/:profileId/validated` lists the visible contributions at the threshold. The export
   carries the roles, the validations given and the appeals, never who appointed or decided.
 - **LingoLex trace bank** (first slice of the study layer; plan in

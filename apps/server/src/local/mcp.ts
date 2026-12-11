@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
+import { FileAskRefused, type McpFileRequests } from './mcpFiles';
 
 /**
  * The private channel between the lawyer's AI application and his Work (spec
@@ -17,6 +18,8 @@ import express, { Router, type Request, type RequestHandler, type Response } fro
  *   everything outside `/api/work` answer 404; a connection made «Solo leggere» is let through for `GET` only;
  * - every `DELETE` and every write of the rules, the holidays and the lists (`CONFIRMED`) carries a ticket of the
  *   user's yes, which the MCP process records first (`EVENTS_PATH`): without one, 428;
+ * - a file of the computer comes in only by `FILES_PATH`: the application names it, the lawyer says yes in the app's
+ *   own dialog, and only then is it read (`mcpFiles.ts`, G-726). Work's own upload routes are not on the list;
  * - per connection, 20 deletions a day and 120 requests a minute: the app's own limits count per account, and the
  *   window must keep its share of them;
  * - the request runs as the local profile, with the change log's source `mcp`, and leaves one typed event
@@ -41,7 +44,7 @@ export const PENDING_MS = 10 * 60 * 1000;
 /** At most one request from the page per this window, whatever the client: the dialog is not a toy for scripts. */
 export const CONNECT_WINDOW_MS = 2_000;
 export const DELETES_PER_DAY = 20;
-/** Below the app's own limits per account (300 requests, 200 writes a minute), which the window shares. */
+/** Below the app's own limits per account in local mode (1500 requests, 1000 writes a minute), which the window shares. */
 export const REQUESTS_PER_MINUTE = 120;
 /** `lastUsedAt` is written at most this often per connection. */
 export const TOUCH_MS = 10 * 60 * 1000;
@@ -70,6 +73,9 @@ const READS = [
   '/subjects', '/subjects/duplicates', '/subjects/:id',
   '/entries', '/fee-documents', '/fee-documents/:id', '/collections',
   '/diary',
+  // A practice's documents (B2): the list, the card and the summary are rows like the others; the content is read only
+  // as text, by a route and a tool of its own (G-716). The file itself (`/content`) and the page's preview are not here.
+  '/documents', '/documents/:id', '/documents/:id/text', '/practices/:code/documents/summary',
 ];
 /** The firm's settings (G-719, «G-674 alla lettera»): all but the member's claim, which says who the account is. */
 const SETTINGS: ReadonlyArray<{ method: Method; route: string }> = [
@@ -98,17 +104,19 @@ const CREATES = [
   '/entries', '/entries/:id/restore',
   '/fee-documents', '/fee-documents/:id/take', '/fee-documents/:id/issue', '/fee-documents/:id/reopen', '/fee-documents/:id/restore',
   '/collections', '/collections/:id/restore',
+  '/documents/:id/restore',
   '/diary',
 ];
 /** The rows the AI may change and send to the trash: the same set. */
 const ROWS = [
   '/practices/:code', '/proceedings/:code', '/events/:code', '/impegni/:id', '/subjects/:id', '/parties/:id', '/entries/:id',
-  '/fee-documents/:id', '/collections/:id',
+  '/fee-documents/:id', '/collections/:id', '/documents/:id',
 ];
 
 /**
  * The routes of `/api/work` the channel serves (spec §4.2), method and pattern. A change here is a security change.
- * Left out on purpose (spec §4.3): a member's claim.
+ * Left out on purpose (spec §4.3): a member's claim; a document's file and preview, its import and new versions
+ * (they have a door of their own, `FILES_PATH`, behind the lawyer's yes), and its deletion for good.
  */
 export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
   ...READS.map((route) => ({ method: 'GET' as const, route })),
@@ -424,6 +432,8 @@ const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
 export const EVENTS_PATH = '/__lexcraft/mcp/events';
 export const CONNECTION_PATH = '/__lexcraft/mcp/connection';
 export const HELLO_PATH = '/__lexcraft/mcp/hello';
+/** `POST` asks the lawyer for a file, `GET …/<id>` reads what came of it (`mcpFiles.ts`). */
+export const FILES_PATH = '/__lexcraft/mcp/files';
 export const CONFIRMATION_HEADER = 'x-lexcraft-confirmation';
 const TICKET = /^[A-Za-z0-9_-]{32}$/;
 
@@ -433,6 +443,8 @@ export interface McpListenerOptions {
   api: RequestHandler;
   /** A short-lived access token for the local profile, made per request: the app's own `authenticate` reads it. */
   accessToken: () => string;
+  /** The files an application asks for; without it there is no such door (404). */
+  files?: McpFileRequests;
   now?: () => number;
 }
 
@@ -442,7 +454,7 @@ const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
 const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
 
 /** The handler of the channel's listener (spec §3). */
-export function mcpListener({ store, api, accessToken, now = Date.now }: McpListenerOptions): express.Express {
+export function mcpListener({ store, api, accessToken, files, now = Date.now }: McpListenerOptions): express.Express {
   const listener = express();
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
@@ -454,6 +466,13 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     for (const [ticket, entry] of tickets) if (entry.until < at) tickets.delete(ticket);
   };
   const minute = new Map<string, { start: number; count: number }>();
+  /** Counts a request of this connection: whether it is past the minute's bound. */
+  const overMinute = (connectionId: string, at: number): boolean => {
+    const window = minute.get(connectionId);
+    if (window && window.start + 60_000 > at) return ++window.count > REQUESTS_PER_MINUTE;
+    minute.set(connectionId, { start: at, count: 1 });
+    return false;
+  };
   /** Deletions let through and not yet answered: counted with the recorded ones, so twenty sent at once are twenty. */
   const deleting = new Map<string, number>();
 
@@ -487,6 +506,7 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
       if (!found) return refuse(res, 401, { detail: 'Collegamento non valido: ricollega l’app AI da LexCraft.' });
       res.locals.connectionId = found.id;
       res.locals.access = found.access;
+      res.locals.client = found.client;
       const at = now();
       if ((touched.get(found.id) ?? Number.NEGATIVE_INFINITY) + TOUCH_MS <= at) {
         touched.set(found.id, at);
@@ -533,6 +553,42 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     }).catch(next);
   });
 
+  if (files) {
+    // `{ action, id?, path, fields }`: answered 202 with the request's id before the disk is looked at.
+    listener.post(FILES_PATH, express.json({ limit: '16kb' }), (req, res, next) => {
+      const connectionId = res.locals.connectionId as string;
+      const said = req.headers['x-lexcraft-tool'];
+      const tool = typeof said === 'string' && TOOL.test(said) ? said : null;
+      const body = (req.body ?? {}) as { action?: unknown; id?: unknown; path?: unknown; fields?: unknown };
+      const { action } = body;
+      const at = now();
+      const refused = (status: number, error: string | null, detail: string) => {
+        const event: McpEventInput = { at: new Date(at), connectionId, tool, kind: 'write', outcome: status === 429 ? 'rate_limited' : 'refused', status, error, method: 'POST', route: action === 'version' ? '/documents/:id/versions' : '/documents' };
+        void store.record(event).catch(() => undefined);
+        refuse(res, status, error ? { detail, error } : { detail });
+      };
+      if (res.locals.access !== 'full') return refused(403, 'mcp_read_only', 'Questa app AI è collegata in sola lettura.');
+      if (overMinute(connectionId, at)) return refused(429, 'mcp_rate_limited', 'Troppe richieste: riprova tra un minuto.');
+      if (action !== 'import' && action !== 'version') return refused(400, null, 'Richiesta non valida.');
+      const id = action === 'version' && typeof body.id === 'string' ? body.id : null;
+      files.ask({ connectionId, client: res.locals.client as McpClient, tool, action, id, path: body.path, fields: body.fields }).then(
+        (request) => void res.status(202).set('Cache-Control', 'no-store').json({ request }),
+        (error: unknown) => {
+          if (error instanceof FileAskRefused) return refused(error.status, error.code, error.detail);
+          // Work's own refusal of the destination (a practice or a document that is not there): said as Work says it.
+          const { statusCode, message, code } = error as { statusCode?: unknown; message?: unknown; code?: unknown };
+          if (typeof statusCode !== 'number' || typeof message !== 'string') return next(error);
+          refused(statusCode, typeof code === 'string' && ERROR_NAME.test(code) ? code : null, message);
+        },
+      );
+    });
+    listener.get(`${FILES_PATH}/:request`, (req, res) => {
+      const answer = files.read(String(req.params.request), res.locals.connectionId as string);
+      if (!answer) return refuse(res, 404, { detail: 'Richiesta non trovata.' });
+      res.set('Cache-Control', 'no-store').json(answer);
+    });
+  }
+
   listener.use((req, res, next) => {
     const connectionId = res.locals.connectionId as string;
     const tool = typeof req.headers['x-lexcraft-tool'] === 'string' && TOOL.test(req.headers['x-lexcraft-tool']) ? req.headers['x-lexcraft-tool'] : null;
@@ -550,9 +606,7 @@ export function mcpListener({ store, api, accessToken, now = Date.now }: McpList
     const recordAs = (outcome: McpOutcome, extra: Partial<McpEventInput> = {}): Promise<void> =>
       store.record({ at: new Date(started), ...base, outcome, ...extra }).catch(() => undefined);
 
-    const window = minute.get(connectionId);
-    if (!window || window.start + 60_000 <= started) minute.set(connectionId, { start: started, count: 1 });
-    else if (++window.count > REQUESTS_PER_MINUTE) {
+    if (overMinute(connectionId, started)) {
       void recordAs('rate_limited', { status: 429 });
       return void res.status(429).set('Retry-After', '60').json({ detail: 'Troppe richieste: riprova tra un minuto.', error: 'mcp_rate_limited' });
     }

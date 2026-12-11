@@ -77,8 +77,18 @@ const memberFields = {
   state: v.closed(v.MEMBER_STATES, 'Stato non previsto.'),
   // What an hour of this member is charged where nothing else was agreed (spec 2026-12-07 §3); null: no rate.
   hourlyRateCents: v.hourlyRate.nullable(),
+  // What a lawyer signs with (G-725): read by a document's template, with the checks of the address book.
+  title: v.optionalText(40),
+  taxCode: v.blankIsNull(v.taxCode),
+  vatNumber: v.blankIsNull(v.vatNumber),
+  bar: v.optionalText(100),
+  address: v.optionalText(300),
+  phone: v.optionalText(100),
+  pec: v.optionalText(320),
 };
-export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true, hourlyRateCents: true }).strict();
+/** The card's fields that go in an act: each may be left out, and an empty one is no value. */
+const SIGNING = ['title', 'taxCode', 'vatNumber', 'bar', 'address', 'phone', 'pec'] as const;
+export const createMemberSchema = z.object(memberFields).partial({ shortName: true, email: true, state: true, hourlyRateCents: true, title: true, taxCode: true, vatNumber: true, bar: true, address: true, phone: true, pec: true }).strict();
 export const updateMemberSchema = z.object({ ...memberFields, version: v.version }).partial().required({ version: true }).strict();
 export const memberQuerySchema = z.object({ state: v.closed(v.MEMBER_STATES, 'Stato non previsto.').optional() });
 export const claimSchema = z.object({ version: v.version }).strict();
@@ -104,6 +114,13 @@ const serializeMember = (row: WorkMember, selfMemberId: string, groups: Readonly
   role: row.role as MemberRole,
   state: row.state as MemberState,
   hourlyRateCents: row.hourlyRateCents,
+  title: row.title,
+  taxCode: row.taxCode,
+  vatNumber: row.vatNumber,
+  bar: row.bar,
+  address: row.address,
+  phone: row.phone,
+  pec: row.pec,
   position: row.position,
   isSelf: row.id === selfMemberId,
   groups: groups.get(row.id) ?? [],
@@ -128,7 +145,7 @@ export function createMember(userId: string, input: z.infer<typeof createMemberS
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const organisation = await organisationOf(tx);
     const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null };
+    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null, ...Object.fromEntries(SIGNING.map((field) => [field, input[field] ?? null])) };
     const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
     await logChanges(tx, registerId, 'member', '', null, data);
     return serializeMember(row, selfOf(selfMemberId), new Map());

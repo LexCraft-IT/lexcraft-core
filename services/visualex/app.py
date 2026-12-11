@@ -30,6 +30,7 @@ from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
+from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
 from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
@@ -453,6 +454,7 @@ class NormaController:
         self.app = cors(self.app, allow_origin=ALLOWED_ORIGINS)
         self.fetch_queue = RateLimitedTaskQueue(FETCH_QUEUE_WORKERS, FETCH_QUEUE_DELAY)
         self._cache_sweep: asyncio.Task | None = None
+        self.citex = CitexService()
 
         # Middleware per registrare il tempo di inizio della richiesta
         self.app.before_request(self.record_start_time)
@@ -476,6 +478,7 @@ class NormaController:
 
     async def stop_background_services(self):
         await self.fetch_queue.stop()
+        await self.citex.close()
         if self._cache_sweep is not None:
             self._cache_sweep.cancel()
             await asyncio.gather(self._cache_sweep, return_exceptions=True)
@@ -559,6 +562,7 @@ class NormaController:
                 result['validity'] = validity
             result.update(extra)
             result.update(await self._page_extras_for(scraper, nv, url, article_text))
+            self.citex.mark(result)
             return result
 
         async def result_generator():
@@ -688,6 +692,8 @@ class NormaController:
         # natural-language question. Mirrors /api/extract_citations on the prefixed
         # server so MERL-T (which targets :5000) can reach it without the /api prefix.
         self.app.add_url_rule('/extract_citations', view_func=self.extract_citations_endpoint, methods=['POST'])
+        # The spans citex finds in a text this service served, asked for by its fingerprint.
+        self.app.add_url_rule('/extract_citations_spans', view_func=self.extract_citations_spans, methods=['POST'])
         self.app.add_url_rule('/fetch_article_text', view_func=self.fetch_article_text, methods=['POST'])
         self.app.add_url_rule('/stream_article_text', view_func=self.stream_article_text, methods=['POST'])
         self.app.add_url_rule('/fetch_brocardi_info', view_func=self.fetch_brocardi_info, methods=['POST'])
@@ -1850,6 +1856,16 @@ class NormaController:
             log.error("Error in extract_citations", **failure(e))
             return jsonify({"error": str(e)}), 500
 
+    async def extract_citations_spans(self):
+        """The citation spans of texts this service served, by fingerprint (G-623: a text never
+        comes in here). The shape: conventions/contract/citations.json. 200 whatever citex does:
+        an item's `status` says when the reader keeps its own links."""
+        data = await request.get_json(silent=True)
+        error = spans_request_error(data)
+        if error:
+            return jsonify({'error': error}), 400
+        return jsonify({'contract': CITATIONS_CONTRACT, 'items': await self.citex.answer(data['items'])})
+
     async def fetch_article_text(self):
         try:
             data = await request.get_json()
@@ -1879,6 +1895,7 @@ class NormaController:
                         result['validity'] = validity
                     result.update(extra)
                     result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    self.citex.mark(result)
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))
@@ -2366,6 +2383,7 @@ class NormaController:
                         result['validity'] = validity
                     result.update(extra)
                     result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    self.citex.mark(result)
                     return result
                 except Exception as exc:
                     log.error("Error fetching all data", **failure(exc))

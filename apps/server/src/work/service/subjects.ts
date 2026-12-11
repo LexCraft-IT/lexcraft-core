@@ -37,22 +37,11 @@ export async function liveSubject(tx: WorkTx, id: string): Promise<WorkSubject> 
 
 // --- What a request may say --------------------------------------------------------------------------------------
 
-/** A box sent back empty clears its field: nothing but spaces is no value. */
-const blankIsNull = <T extends z.ZodType>(schema: T) => z.preprocess((value) => (typeof value === 'string' && value.trim() === '' ? null : value), schema.nullable());
-
-/** A codice fiscale: 16 letters and digits (a person's, a sole trader's) or 11 digits (a company's). Its shape only. */
-const taxCode = z
-  .string()
-  .trim()
-  .transform((value) => value.toUpperCase())
-  .refine((value) => /^(?:[A-Z0-9]{16}|[0-9]{11})$/.test(value), { message: 'Un codice fiscale ha 16 lettere e cifre, oppure 11 cifre.' });
-const vatNumber = z.string().trim().regex(/^[0-9]{11}$/, { message: 'Una partita IVA ha 11 cifre.' });
-
 const fields = {
   kind: v.closed(v.SUBJECT_KINDS, 'Tipo di soggetto non previsto.'),
   name: v.personName,
-  taxCode: blankIsNull(taxCode),
-  vatNumber: blankIsNull(vatNumber),
+  taxCode: v.blankIsNull(v.taxCode),
+  vatNumber: v.blankIsNull(v.vatNumber),
   address: v.optionalText(300),
   phone: v.optionalText(100),
   email: v.optionalText(320),
@@ -194,7 +183,7 @@ export async function conflictsOf(tx: WorkTx, registerId: string, subjectIds: re
     for (const here of of.get(subject.id) ?? []) {
       if (inPracticeId !== undefined && here.practiceId !== inPracticeId) continue;
       for (const { standing: there, by } of across[here.side] ?? []) {
-        out.push({ practice: here.practice, role: here.role, side: here.side, against: { practice: there.practice, role: there.role, side: there.side }, by });
+        out.push({ subjectId: subject.id, practice: here.practice, role: here.role, side: here.side, against: { practice: there.practice, role: there.role, side: there.side }, by });
         if (out.length >= MAX_CONFLICTS) return out;
       }
     }

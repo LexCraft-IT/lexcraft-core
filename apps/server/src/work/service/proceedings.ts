@@ -2,9 +2,9 @@ import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import { nextProceedingCode } from '../codes';
+import { codeWasGiven, nextProceedingCode } from '../codes';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { ensureOwnTasks } from '../ownTasks';
 import { syncEventTasksOf } from './linkedTasks';
@@ -69,29 +69,42 @@ export function getProceeding(userId: string, code: string) {
 }
 
 export function createProceeding(userId: string, input: z.infer<typeof createProceedingSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const { practice: practiceCode, ...rest } = input;
-    const practice = await livePractice(tx, registerId, practiceCode);
-    const code = await nextProceedingCode(tx, registerId, practice.code);
-    const row = await tx.workProceeding.create({ data: { ...rest, registerId, practiceId: practice.id, code } });
-    await logChanges(tx, registerId, 'proceeding', code, null, { ...rest, code });
-    return serializeProceeding(row, practice.code);
-  });
+  return inWork(userId, (tx, registerId) => createProceedingIn(tx, registerId, input));
+}
+
+/**
+ * `createProceeding` inside the caller's transaction. `wantedCode` is a code the caller brings (the import: the one in the
+ * workbook): it must be the practice's code, a dash and letters, and never one that was given before.
+ */
+export async function createProceedingIn(tx: WorkTx, registerId: string, input: z.infer<typeof createProceedingSchema>, wantedCode?: string) {
+  const { practice: practiceCode, ...rest } = input;
+  const practice = await livePractice(tx, registerId, practiceCode);
+  if (wantedCode !== undefined) {
+    if (!wantedCode.startsWith(`${practice.code}-`) || !v.PROCEEDING_CODE.test(wantedCode)) throw new AppError(400, 'Il codice del procedimento non è quello della sua pratica.');
+    if (await codeWasGiven(tx, registerId, 'proceeding', wantedCode)) throw new AppError(409, 'Questo codice è già stato usato.');
+  }
+  const code = wantedCode ?? (await nextProceedingCode(tx, registerId, practice.code));
+  const row = await tx.workProceeding.create({ data: { ...rest, registerId, practiceId: practice.id, code } });
+  await logChanges(tx, registerId, 'proceeding', code, null, { ...rest, code });
+  return serializeProceeding(row, practice.code);
 }
 
 export function updateProceeding(userId: string, code: string, input: z.infer<typeof updateProceedingSchema>) {
-  return inWork(userId, async (tx, registerId) => {
-    const row = await liveProceeding(tx, registerId, code);
-    assertVersion(row.version, input.version);
-    const { version: _version, ...patch } = input;
-    const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return serializeProceeding(row, row.practice.code);
-    assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'proceeding', code, row, diff);
-    // The suspension and the court decide the dates of its computed events (spec §4.4, §4.3).
-    if ('summerSuspension' in diff || 'court' in diff) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
-    return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
-  });
+  return inWork(userId, (tx, registerId) => updateProceedingIn(tx, userId, registerId, code, input));
+}
+
+/** `updateProceeding` inside the caller's transaction. */
+export async function updateProceedingIn(tx: WorkTx, userId: string, registerId: string, code: string, input: z.infer<typeof updateProceedingSchema>) {
+  const row = await liveProceeding(tx, registerId, code);
+  assertVersion(row.version, input.version);
+  const { version: _version, ...patch } = input;
+  const diff = changedFields(row, patch);
+  if (Object.keys(diff).length === 0) return serializeProceeding(row, row.practice.code);
+  assertUpdated((await tx.workProceeding.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
+  await logChanges(tx, registerId, 'proceeding', code, row, diff);
+  // The suspension and the court decide the dates of its computed events (spec §4.4, §4.3).
+  if ('summerSuspension' in diff || 'court' in diff) await recomputeEvents(tx, await computedEventsWhere(tx, userId, { proceedingId: row.id }));
+  return serializeProceeding(await tx.workProceeding.findUniqueOrThrow({ where: { id: row.id } }), row.practice.code);
 }
 
 /** A proceeding goes to the trash with its events, unless an event of another proceeding is computed from one of them. */

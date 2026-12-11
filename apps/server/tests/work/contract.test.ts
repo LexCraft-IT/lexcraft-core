@@ -24,7 +24,8 @@ describe('the contract file', () => {
       'listEntries', 'createEntry', 'updateEntry', 'restoreEntry', 'hoursView',
       'listFeeDocuments', 'getFeeDocument', 'createFeeDocument', 'updateFeeDocument', 'takeEntries', 'issueFeeDocument', 'reopenFeeDocument', 'restoreFeeDocument',
       'listCollections', 'createCollection', 'updateCollection', 'restoreCollection', 'practiceAccounts', 'toBillView', 'feesView',
-      'listDocuments', 'getDocument', 'importDocument', 'updateDocument', 'restoreDocument', 'addDocumentVersion', 'documentsSummary', 'documentPreview',
+      'listDocuments', 'getDocument', 'importDocument', 'updateDocument', 'restoreDocument', 'addDocumentVersion', 'documentsSummary', 'documentPreview', 'documentText',
+      'getTemplate', 'createTemplate', 'updateTemplate', 'previewTemplate', 'makeDocument', 'getLetterhead', 'TemplateBody',
       'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',
       'taskProposals', 'createEventTasks', 'LinkedTask', 'setTaskAssignee', 'listTaskAssignees',
@@ -54,7 +55,7 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     const card = (await api.get(`/subjects/${rossi}`)).body;
     expect(keys(card)).toEqual(CARD);
     expect(keys(card.roles[0])).toEqual(['practice', 'proceeding', 'role', 'side']);
-    expect(keys(card.conflicts[0])).toEqual(['against', 'by', 'practice', 'role', 'side']);
+    expect(keys(card.conflicts[0])).toEqual(['against', 'by', 'practice', 'role', 'side', 'subjectId']);
     expect(keys(card.conflicts[0].against)).toEqual(['practice', 'role', 'side']);
     expect(keys((await api.patch(`/subjects/${rossi}`, { version: card.version, phone: '06 555 0101' })).body)).toEqual(CARD);
     const list = (await api.get('/subjects')).body;
@@ -87,7 +88,7 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
     expect(keys((await api.get('/org')).body)).toEqual(['id', 'name', 'self', 'selfUnclaimed', 'version']);
     const members = (await api.get('/members')).body;
     expect(keys(members)).toEqual(['members']);
-    for (const member of members.members) expect(keys(member)).toEqual(['createdAt', 'deletedAt', 'email', 'groups', 'hourlyRateCents', 'id', 'isSelf', 'name', 'position', 'role', 'shortName', 'state', 'updatedAt', 'version']);
+    for (const member of members.members) expect(keys(member)).toEqual(['address', 'bar', 'createdAt', 'deletedAt', 'email', 'groups', 'hourlyRateCents', 'id', 'isSelf', 'name', 'pec', 'phone', 'position', 'role', 'shortName', 'state', 'taxCode', 'title', 'updatedAt', 'vatNumber', 'version']);
     const groups = (await api.put('/groups', { groups: [{ name: 'Contenzioso', members: [other] }] })).body;
     expect(keys(groups)).toEqual(['groups']);
     expect(keys(groups.groups[0])).toEqual(['id', 'members', 'name', 'version']);

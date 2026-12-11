@@ -12,7 +12,7 @@ import { crc32, inflateRawSync } from 'node:zlib';
  */
 
 export const DOCX_MIME = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-const ODT_MIME = 'application/vnd.oasis.opendocument.text';
+export const ODT_MIME = 'application/vnd.oasis.opendocument.text';
 export const EXTRACTABLE = new Set([DOCX_MIME, ODT_MIME, 'text/plain']);
 
 /** An XML part inflated past this is refused: a 25 MB upload must not become gigabytes in memory. */

@@ -4,7 +4,7 @@ import { dateToDay } from '../../lingo/studyDays';
 import type { Prisma, WorkEvent, WorkProceeding } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { isClosingState } from '../alarms';
-import { nextEventCode } from '../codes';
+import { codeWasGiven, nextEventCode } from '../codes';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { computeEventDate, dependentsOf, loadHolidays, recomputeEvents } from './computation';
@@ -107,10 +107,14 @@ function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: 
   return { day: result.day, computedBy: result.computedBy };
 }
 
-/** Writes a new event of the proceeding, hand-dated or computed, and logs it. */
-export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput): Promise<LoadedEvent> {
+/** Writes a new event of the proceeding, hand-dated or computed, and logs it. `wantedCode` is a code the caller brings (the import). */
+export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput, wantedCode?: string): Promise<LoadedEvent> {
   const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
-  const code = await nextEventCode(tx, registerId);
+  if (wantedCode !== undefined) {
+    if (!v.EVENT_CODE.test(wantedCode)) throw new AppError(400, 'Codice evento non valido (esempio: E-0001).');
+    if (await codeWasGiven(tx, registerId, 'event', wantedCode)) throw new AppError(409, 'Questo codice è già stato usato.');
+  }
+  const code = wantedCode ?? (await nextEventCode(tx, registerId));
   const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
   if (date !== undefined) {
     data.date = date;
@@ -126,14 +130,29 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
 }
 
 export function createEvent(userId: string, input: CreateEventInput) {
-  return inWork(userId, async (tx, registerId) => {
-    const proceeding = await liveProceeding(tx, registerId, input.proceeding);
-      await assertAssignable(tx, input.responsibleMemberId, null);
-      const row = await insertEvent(tx, registerId, proceeding, input);
-      // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
-      await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null });
-      return viewEvent(tx, row, todayRome());
-  });
+  return inWork(userId, (tx, registerId) => createEventIn(tx, userId, registerId, input));
+}
+
+/**
+ * `createEvent` inside the caller's transaction, answering the event as the page reads it. `wantedCode` is a code the caller
+ * brings: it must be an event code and never one that was given before.
+ */
+export async function createEventIn(tx: WorkTx, userId: string, registerId: string, input: CreateEventInput, wantedCode?: string) {
+  return viewEvent(tx, await createEventRowIn(tx, userId, registerId, input, wantedCode), todayRome());
+}
+
+/**
+ * The write of `createEventIn` without the answer: the event made, with its own task (the impegno) as for any event. The import
+ * makes thousands in one transaction and answers none of them, so it does not pay for the page's view of each (five queries
+ * an event). `positions` is the caller's own count of the next task position of each dossier (`createEventTask`).
+ */
+export async function createEventRowIn(tx: WorkTx, userId: string, registerId: string, input: CreateEventInput, wantedCode?: string, positions?: Map<string | null, number>) {
+  const proceeding = await liveProceeding(tx, registerId, input.proceeding);
+  await assertAssignable(tx, input.responsibleMemberId, null);
+  const row = await insertEvent(tx, registerId, proceeding, input, wantedCode);
+  // Whichever door an event comes through, it has the task that IS it (the impegno): old and new events behave alike.
+  await createEventTask(tx, userId, row, proceeding.practice.dossierId, { title: row.title, description: null, priority: startingPriority(row.type, row.peremptory), labels: [], assigneeId: null }, positions);
+  return row;
 }
 
 export function listEvents(userId: string, query: z.infer<typeof eventQuerySchema>) {
@@ -151,12 +170,18 @@ export function getEvent(userId: string, code: string) {
 }
 
 /**
+ * What a write of an event says of the next check it made, and, for a caller that closes many checks in one transaction (the
+ * import), where that check takes its code and its place from: `nextCode` gives a code never given before.
+ */
+export type NextCheckOut = { nextCheck?: string | null; nextCode?: () => Promise<string>; positions?: Map<string | null, number> };
+
+/**
  * The one way an existing event is written: the fields that changed (version + 1, refused as 409 when the row moved), one
  * change log row each, and, when its date, channel or receipt time changed, the events that start from it recomputed; when
  * its effective date may have changed, the tasks it generated take the new due date, in the same transaction.
  * `origin` is the origin's code when `originEventId` is among the fields: the log names the code, not the id.
  */
-export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null, out?: { nextCheck?: string | null }): Promise<LoadedEvent> {
+export async function writeEvent(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, data: Record<string, unknown>, origin?: string | null, out?: NextCheckOut): Promise<LoadedEvent> {
   const diff = changedFields(row, data);
   if (Object.keys(diff).length === 0) return row;
   assertUpdated((await tx.workEvent.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } as Prisma.WorkEventUpdateManyMutationInput })).count);
@@ -173,7 +198,7 @@ export async function writeEvent(tx: WorkTx, userId: string, registerId: string,
     if (!closing) await ensureOwnTasks(tx, [row.id]);
     // A check that repeats gives the next one however it is closed (the route «done», a recheck, an edit of its state).
     if (closing && diff.status !== 'not_due' && !isClosingState(row.status)) {
-      const next = await repeatCheck(tx, userId, registerId, row, typeof diff.doneDate === 'string' ? diff.doneDate : (row.doneDate ?? todayRome()));
+      const next = await repeatCheck(tx, userId, registerId, row, typeof diff.doneDate === 'string' ? diff.doneDate : (row.doneDate ?? todayRome()), out);
       if (out) out.nextCheck = next;
     }
   }
@@ -304,7 +329,7 @@ export async function markDoneIn(tx: WorkTx, userId: string, registerId: string,
  * (`Task.recurrence`), the next date is the planner's (`nextOccurrence`), and the rule moves to the new check's task, so the
  * series has one open check at a time. Returns the new check's code.
  */
-async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string): Promise<string | null> {
+async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: LoadedEvent, doneOn: string, from: NextCheckOut = {}): Promise<string | null> {
   if (row.type !== 'check') return null;
   const own = await tx.task.findFirst({ where: { workEventId: row.id, isEventTask: true, deletedAt: null } });
   if (!own?.recurrence || !own.plannedDate) return null;
@@ -317,7 +342,7 @@ async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: 
     ...(row.time === null ? {} : { time: row.time }),
     responsibleMemberId: row.responsibleMemberId,
     noticeDays: row.noticeDays,
-  });
+  }, await from.nextCode?.());
   await createEventTask(tx, userId, created, row.proceeding.practice.dossierId, {
     title: created.title,
     description: own.description,
@@ -328,7 +353,7 @@ async function repeatCheck(tx: WorkTx, userId: string, registerId: string, row: 
     recurrence: own.recurrence,
     recurrenceFrom: own.recurrenceFrom,
     recurrenceDay: own.recurrenceDay,
-  });
+  }, from.positions);
   // The series goes on in the new check: this one, closed, no longer repeats (reopened, it would double the series).
   await tx.task.update({ where: { id: own.id }, data: { recurrence: null } });
   return created.code;

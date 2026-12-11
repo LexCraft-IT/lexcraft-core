@@ -44,13 +44,16 @@
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
- * - stdout, when a route needs a file the lawyer must choose (spec §5.8; today the Excel export, `src/work/excel/pick.ts`),
- *   one line: `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`. The shell opens its
- *   native «Save as» dialog (proposing `name`, offering `.xlsx` only) and answers with ONE line on stdin, after the launch
- *   line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or `pick id=<uuid> cancel`. Base64 is the standard
- *   alphabet with padding; `<uuid>` is the one in the request, lowercase. Only one request is pending at a time; an
- *   unanswered one ends after five minutes and a late answer is ignored; a path that is not absolute, has a `..` segment
- *   or does not end in `.xlsx` is refused. The name never holds a client's name, and the page never sees the path;
+ * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
+ *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
+ *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
+ *   for an existing file (the import); either proposes `name` (a hint the «Open» dialog may ignore) and offers `.xlsx` only,
+ *   and answers with ONE line on stdin, after the launch line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or
+ *   `pick id=<uuid> cancel`. Base64 is the standard alphabet with padding; `<uuid>` is the one in the request, lowercase. Only
+ *   one request is pending at a time, whichever its mode; an unanswered one ends after five minutes and a late answer is
+ *   ignored; a path that is not absolute, has a `..` segment or does not end in `.xlsx` is refused (for `open`, a macro or
+ *   binary workbook, `.xlsm`, `.xlsb`, `.xls`, with its reason). The name never holds a client's name, and the page never
+ *   sees the path;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run
@@ -75,6 +78,17 @@
  *   - stdout, when a connection is revoked (in the page, or by the shell's `mcp-revoke=`):
  *     `LEXCRAFT_MCP_REVOKED connection=<uuid> client=<client>`, for the shell to take the entry out of the application's
  *     configuration;
+ *   - a file an application asks to put into a practice (G-726, `src/local/mcpFiles.ts`), on stdout:
+ *     `LEXCRAFT_MCP_FILE request=<id> client=<client> action=<import|version> size=<bytes> practice=<code>
+ *     title=<base64url> document=<base64url> path=<base64url>` (the practice's name; the document a version goes over,
+ *     empty for an import; the file's real path, links followed: UTF-8, either of the first two may be empty). The shell
+ *     asks the lawyer in its own dialog, with the whole path, the name, the size and the practice, and answers on stdin
+ *     `mcp-file=<id> answer=<yes|no>`. A yes is taken once and within five minutes; nothing of the file is read before;
+ *   - stdout, `LEXCRAFT_MCP_FILE_REFUSED request=<id> client=<client> practice=<code>
+ *     reason=<missing|blocked|empty|too_large|failed|expired>`: there is nothing to ask, and the shell tells the lawyer why
+ *     in a dialog. For the first four it answers `mcp-file=<id> answer=no` once he has closed it (the application must
+ *     not learn from the time taken that the file was not there); `failed` (he said yes and the file could not go in) and
+ *     `expired` (he said yes too late) wait for no answer;
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
@@ -85,6 +99,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import { AccessHolder, onlineFromEnv } from './access';
@@ -289,8 +304,9 @@ async function main(): Promise<void> {
   const gate = localUpgradeGate()(profile.id);
   let stopping = false;
   // The AI applications' channel (the contract above): its socket or pipe opens once the steps are done.
-  const { localMcpStore } = await import('./work');
+  const { localMcpFileTarget, localMcpStore } = await import('./work');
   const { McpChannel, listenMcp, mcpListener, parseMcpLine, socketPath } = await import('./mcp');
+  const { McpFileRequests } = await import('./mcpFiles');
   const { whenReady } = await import('./guards');
   const { generateAccessToken } = await import('../utils/jwt');
   const { LOCAL_PROFILE } = await import('./profile');
@@ -298,8 +314,22 @@ async function main(): Promise<void> {
   const mcpStore = localMcpStore();
   const socket = process.platform === 'win32' ? null : socketPath(dataDir);
   if (process.platform !== 'win32' && !socket) process.stderr.write('[lexcraft] the data folder\'s path is too long for a socket: no AI application can connect\n');
+  // A file of the computer, asked by an AI application and allowed by the lawyer in the shell's dialog (G-726).
+  const mcpFiles = new McpFileRequests({
+    rules: {
+      platform: process.platform === 'win32' || process.platform === 'darwin' ? process.platform : 'linux',
+      home: os.homedir(),
+      appFolders: [dataDir, webDir, __dirname, path.dirname(process.execPath)],
+      maxBytes: 100 * 1024 * 1024,
+    },
+    target: localMcpFileTarget(profile.id),
+    write: (line) => process.stdout.write(line),
+    record: (event) => mcpStore.record(event),
+    live: () => mcpStore.listLive(),
+  });
   const mcpServer = http.createServer(mcpListener({
     store: mcpStore,
+    files: mcpFiles,
     api: whenReady(gate.pass, app),
     accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email),
   }));
@@ -332,6 +362,7 @@ async function main(): Promise<void> {
     ? new McpChannel({ store: mcpStore, write: (line) => process.stdout.write(line), address: mcpAddress, onLiveCount: syncMcp, ready: () => gate.pass().then(() => gate.passed) })
     : null;
   const mcpLine = (line: string): boolean => {
+    if (mcpFiles.handleLine(line)) return true;
     const parsed = channel ? parseMcpLine(line) : null;
     if (!parsed || !channel) return false;
     void channel.apply(parsed);
@@ -372,6 +403,7 @@ async function main(): Promise<void> {
     noticeJob?.stop();
     folderJob?.stop();
     shellPicker.close();
+    mcpFiles.close();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);

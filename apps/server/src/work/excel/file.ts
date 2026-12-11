@@ -2,6 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '../../middleware/errorHandler';
+import { extensionRefusal, refusalCode } from './read';
+import { excelRefusal } from './refusals';
 
 /**
  * The only way Work writes a file the lawyer chose (spec §5.7, §5.8, §5.10). The path comes from the shell's native
@@ -19,16 +21,28 @@ import { AppError } from '../../middleware/errorHandler';
  *   so none of it is repeated or logged.
  */
 
-const refuse = (message: string) => new AppError(409, message);
-
 export const PATH_COPY = 'Il file scelto non è utilizzabile: serve un percorso assoluto che termina con .xlsx.';
 
 /** The path the shell chose, checked: absolute, no `..`, a name that ends in `.xlsx`. Anything else is a 409. */
 export function assertWorkbookPath(target: unknown): string {
-  if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw refuse(PATH_COPY);
-  if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw refuse(PATH_COPY);
+  if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw excelRefusal('excel_path', PATH_COPY);
+  if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw excelRefusal('excel_path', PATH_COPY);
   const base = path.basename(target);
-  if (base.length <= '.xlsx'.length || !base.toLowerCase().endsWith('.xlsx')) throw refuse(PATH_COPY);
+  if (base.length <= '.xlsx'.length || !base.toLowerCase().endsWith('.xlsx')) throw excelRefusal('excel_path', PATH_COPY);
+  return target;
+}
+
+/**
+ * The path the shell chose to read, checked: absolute, no `..`, a name that ends in `.xlsx`. A macro or binary format
+ * (`.xlsm`, `.xlsb`, `.xls`) is refused with its reason, which is what the lawyer needs to hear.
+ */
+export function assertOpenPath(target: unknown): string {
+  if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw excelRefusal('excel_path', PATH_COPY);
+  if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw excelRefusal('excel_path', PATH_COPY);
+  const base = path.basename(target);
+  const reason = extensionRefusal(base);
+  if (reason) throw excelRefusal(refusalCode(reason), reason);
+  if (base.length <= '.xlsx'.length || !base.toLowerCase().endsWith('.xlsx')) throw excelRefusal('excel_path', PATH_COPY);
   return target;
 }
 
@@ -41,8 +55,8 @@ function checkTarget(target: string): fs.Stats | null {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
     throw error;
   }
-  if (stat.isSymbolicLink()) throw refuse('Il file scelto è un collegamento: sceglierne uno vero.');
-  if (!stat.isFile()) throw refuse(PATH_COPY);
+  if (stat.isSymbolicLink()) throw excelRefusal('excel_link', 'Il file scelto è un collegamento: sceglierne uno vero.');
+  if (!stat.isFile()) throw excelRefusal('excel_path', PATH_COPY);
   return stat;
 }
 
@@ -52,17 +66,17 @@ function explain(error: unknown): AppError {
   switch ((error as NodeJS.ErrnoException).code) {
     case 'ENOENT':
     case 'ENOTDIR':
-      return refuse('La cartella scelta non esiste.');
+      return excelRefusal('excel_missing', 'La cartella scelta non esiste.');
     case 'EACCES':
     case 'EPERM':
     case 'EROFS':
-      return refuse('Non è possibile scrivere nella cartella o nel file scelto.');
+      return excelRefusal('excel_denied', 'Non è possibile scrivere nella cartella o nel file scelto.');
     case 'EBUSY':
-      return refuse('Il file è aperto in un altro programma: chiuderlo e riprovare.');
+      return excelRefusal('excel_in_use', 'Il file è aperto in un altro programma: chiuderlo e riprovare.');
     case 'ENOSPC':
-      return refuse("Non c'è spazio sufficiente sul disco.");
+      return excelRefusal('excel_no_space', "Non c'è spazio sufficiente sul disco.");
     default:
-      return new AppError(500, 'Scrittura del file non riuscita.');
+      return excelRefusal('excel_write_failed', 'Scrittura del file non riuscita.', 500);
   }
 }
 
@@ -74,7 +88,7 @@ export function writeFileAtomic(target: string, data: Uint8Array): void {
   const dir = path.dirname(target);
   let temp: string | null = null;
   try {
-    if (!fs.statSync(dir).isDirectory()) throw refuse('La cartella scelta non esiste.');
+    if (!fs.statSync(dir).isDirectory()) throw excelRefusal('excel_missing', 'La cartella scelta non esiste.');
     const existing = checkTarget(target);
     temp = path.join(dir, `.lexcraft-${crypto.randomBytes(8).toString('hex')}.tmp`);
     // `wx`: created exclusively, so nothing already there (not even a link) is opened. Private until it is complete (0600).

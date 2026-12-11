@@ -24,7 +24,7 @@ import { mergeDocs, normBody, parseDiary, practiceNotes, entryKey, sameValue, ty
 import type { FolderModel } from './model';
 import { resolveInside } from './names';
 import { reviewId, shown, type Conflict, type ConflictValue, type DeletedFile, type FolderReview, type IgnoredEdit, type InvalidFile } from './review';
-import { fingerprintOf } from './writer';
+import { fingerprintOf, pathBeforeRemoval } from './writer';
 import { MAX_FILE_BYTES, readRegular } from './safeRead';
 
 export { MAX_FILE_BYTES };
@@ -46,6 +46,7 @@ export { MAX_FILE_BYTES };
  *   field changed on both sides differently is a conflict and applied nowhere (`merge.ts`). The diary is append-only: a new
  *   entry is created, a changed or removed earlier one is a conflict.
  * - **A deleted file deletes nothing.** It is proposed for the trash; the page answers by id (`resolve.ts`).
+ * - **In the trash:** a file moved to `_lexcraft/rimossi/` (`writer.ts`) is not read until it is back in its place.
  * - **Not read back at all:** `Fonti/` (rule 23: the texts are data, the writer restores them), `Scadenzario/`, the guides and
  *   `_lexcraft/` and `Documenti.md`. Their files are neither read nor accepted, so the writer keeps them as they are.
  * - **Anchored notes** (the owner chose one common folder, 2 December): `Note ancorate/` at the root holds one file per note; its
@@ -798,6 +799,9 @@ export async function scanFolder(input: ReadbackInput, prefer: ReadonlySet<strin
   const missing: WorkFolderFile[] = [];
   for (const row of input.rows) {
     if (!row.code) continue;
+    // Set aside with what is in the trash (`_lexcraft/rimossi/`): not read there, and never «deleted» from there. Once its
+    // practice or event is restored the writer brings it back, and the next pass reads it in its place.
+    if (pathBeforeRemoval(row.path) !== null) continue;
     if (isLegacyAnchored(row)) {
       // A copy in a practice's folder, as an earlier layout wrote them: the writer removes it when nobody touched it. One that was
       // edited is told, and never applied: which of the copies would be the note's text?

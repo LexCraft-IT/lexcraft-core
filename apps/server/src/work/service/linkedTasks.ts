@@ -129,6 +129,10 @@ export async function syncEventTasksOf(tx: WorkTx, eventIds: readonly string[], 
 /**
  * Makes the task that IS this event (`Task.isEventTask`): in the practice's dossier, dated by the event's effective day, at
  * the end of that dossier's tasks. A hearing is born at P1 and a peremptory term too (`priority` says otherwise).
+ *
+ * `positions` is for a caller that makes many in one transaction (the import): the next position of each dossier is read
+ * once and counted up from there, instead of one `max` over all the dossier's tasks per event, which costs the square of the
+ * number of events of one practice. Without it (every route) the position is read each time, as it always was.
  */
 export async function createEventTask(
   tx: WorkTx,
@@ -146,14 +150,20 @@ export async function createEventTask(
     recurrenceFrom?: 'pianificata' | 'completamento';
     recurrenceDay?: number | null;
   },
+  positions?: Map<string | null, number>,
 ) {
   const due = effectiveDay(event);
-  const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });
+  let position = positions?.get(dossierId);
+  if (position === undefined) {
+    const last = await tx.task.aggregate({ where: { userId, dossierId, parentId: null, deletedAt: null }, _max: { position: true } });
+    position = (last._max.position ?? -1) + 1;
+  }
+  positions?.set(dossierId, position + 1);
   return tx.task.create({
     data: {
       userId,
       dossierId,
-      position: (last._max.position ?? -1) + 1,
+      position,
       ...own,
       plannedDate: due === null ? null : dayToDate(due),
       dueDate: due === null ? null : dayToDate(due),
