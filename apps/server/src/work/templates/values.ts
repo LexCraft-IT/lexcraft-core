@@ -1,7 +1,8 @@
 import { AppError } from '../../middleware/errorHandler';
 import { nameKey, UNNAMED_ORGANISATION, UNNAMED_SELF } from '../names';
+import { romeDay, workNow } from '../clock';
 import { placeOf } from '../service/entries';
-import { todayRome, type WorkTx } from '../service/common';
+import { type WorkTx } from '../service/common';
 import { livePractice } from '../service/read';
 import { TEMPLATE_FIELDS } from './fields';
 import { dayInWords, euroInWords, namesInWords, timeInWords, type Values } from './fill';
@@ -110,7 +111,7 @@ export async function readValues(tx: WorkTx, registerId: string, asked: Template
     set('evento.data', event.date === null ? null : dayInWords(event.date));
     set('evento.ora', event.time === null ? null : timeInWords(event.time));
   }
-  set('oggi', dayInWords(todayRome()));
+  set('oggi', dayInWords(romeDay(workNow())));
 
   return {
     values,
