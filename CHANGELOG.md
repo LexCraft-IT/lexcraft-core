@@ -12,6 +12,47 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.79.0] - 2026-12-11
+
+The written-exam simulation on a real trace and the traces' own pages, the Forum's moderation pages, articles
+opened part by part, «Dispositivi e sessioni», and for the desktop app (local mode only) the Excel import, a practice's
+documents and document templates. Citex and the citation spans ship behind switches that are off. One local
+migration (document templates); no online migration.
+
+Pins: lexcraft-web v1.79.0 (the note), lexcraft-mcp v1.72.0, lexcraft-contracts b7dfe5b5.
+
+### Features
+
+- feat(work): the Excel import with its preview — reading with limits, no DTD, one transaction through the services, local mode only (spec §5.2, §5.10) (#801) (72bfb763)
+- feat(work): typed events of the workbook — an export, a preview and an import, counts and closed names only (#860) (d7f52988)
+- feat(work): a conflict names the subject it is about (#861) (a8c6dc84)
+- feat(local): the AI applications read a practice's documents, the content as text by a route of its own (T145, G-716) (#858) (4d77cd50)
+- feat(oauth): the lawyer names the desktop app's device on the consent page (G-679, D5) (#848) (f7a76d5f)
+- feat(infra): the citex container, behind a switch that is off (#864) (7b0a2c74)
+- feat(work): typed events of a practice's documents — counts and closed names only (#867) (0c282d50)
+- feat(api): the citation spans of the served notes, read by citex, switched off (#863) (9d1e9c30)
+- feat(work): the file of what is in the trash moves to _lexcraft/rimossi and comes back on restore (G-727) (#865) (46390008)
+- feat(work): document templates, the server side (B4) (#872) (bdecd6e3)
+- feat(forum): the author of an appeal reads why it was decided (#877) (56e87f21)
+- feat(api): the article of «ha disposto (con l'art. N)» goes to the act that amends (#876) (0588f092)
+- feat(local): an AI application asks for a file, the lawyer says yes in the app's own dialog (T145, G-726) (#870) (6ea06121)
+
+### Fixes
+
+- fix(work): the Excel preview says which holiday, list value or diary entry a new row is (#868) (4426bec1)
+- fix(local): wider request limits in the desktop app's local mode, online unchanged (#866) (62ac9260)
+- fix(courses): the words an AI app reads name LexCraft › Learn › Percorsi (#878) (3d245e25)
+
+### Documentation
+
+- docs(server): the web shows an application's glosses, it no longer draws them yellow (#869) (f8d53c8d)
+- docs(work): the contract of document templates (B4) — an editor in the app, Word out (#856) (41033e09)
+
+### Maintenance
+
+- ci: a newer push replaces the runs of the one before; macOS and Windows only when local mode is touched (#873) (bfbc45ae)
+
+
 ## [1.78.1] - 2026-12-10
 
 A hotfix from main: administrative decisions open again after the portal of the giustizia amministrativa changed its
