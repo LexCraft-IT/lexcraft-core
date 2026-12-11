@@ -4,7 +4,6 @@ from datetime import timedelta
 import warnings
 from typing import Tuple, Optional, Union, Dict, Any
 
-import aiohttp
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
 from aiocache import cached, Cache
 from aiocache.serializers import JsonSerializer
@@ -13,16 +12,15 @@ import structlog
 from ..tools.norma import NormaVisitata
 from ..tools.sys_op import BaseScraper
 from ..tools.cache_manager import get_cache_manager
-from ..tools.config import HTTP_TIMEOUT
 from ..tools.exceptions import DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError
 from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
 from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
-from .http_client import http_client, new_session
+from .http_client import http_client
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
-from .normattiva_fragments import ActSessions, act_of, fragment_link, fragment_meta_key
+from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
 
 # Configure structured logger
@@ -306,28 +304,85 @@ class NormattivaScraper(BaseScraper):
     async def _read_part(self, nv: NormaVisitata) -> Tuple[str, str]:
         """`(page, text)` of a part, read from Normattiva; the page stored under its key.
 
-        The page (`/atto/caricaArticolo?…&art.progressivo=k`) opens only with the cookies of
-        the article's page (without them Normattiva answers 500), so both are read in a
-        session of their own, with its own cookie jar: the shared client's session has one
-        jar for every request, and two parts of two acts read at once would share it. The rate
-        limit, the host check and the retry budget are the shared client's. The part's address
-        is the one the article page's tree gives; the article page is the request's own (its
-        date, its version), stored as `get_document` stores it when the cache lacks it. A page
-        that is not the part asked for is never stored.
+        The page (`/atto/caricaArticolo?…&art.progressivo=k`) opens only with the cookies of a
+        page of its act (without them Normattiva answers 500). When the act is open
+        (`ActSessions`, G-652: its article has just been read, or another of its parts), the
+        part is the one request, in that session (`_read_part_in_open_act`): Normattiva takes
+        about 18 s to make the page of an article of fourteen parts, and 2 s for a part.
+
+        Otherwise both are read in a session of their own, with its own cookie jar: the shared
+        client's session has one jar for every request, and two parts of two acts read at once
+        would share it. For the text in force that session is then kept as the act's, so the
+        next part costs one request. The rate limit, the host check and the retry budget are the
+        shared client's. The part's address is the one the article page's tree gives; the article
+        page is the request's own (its date, its version), stored as `get_document` stores it
+        when the cache lacks it. A page that is not the part asked for is never stored.
         """
-        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT)
-        async with new_session(cookie_jar=aiohttp.CookieJar(), timeout=timeout) as session:
+        read = await self._read_part_in_open_act(nv)
+        if read is None:
+            read = await self._read_part_after_its_article(nv)
+        page, text = read
+        await store_page(self.cache, part_cache_key(nv.urn, nv.parte), page, nv.urn)
+        log.info("Read a part of a split article")
+        log.debug("Read a part of a split article", norma=str(nv))
+        return page, text
+
+    async def _read_part_in_open_act(self, nv: NormaVisitata) -> Optional[Tuple[str, str]]:
+        """`(page, text)` of a part of an act already open, in one request; None on any doubt —
+        a past text, no open act, its article page gone from the cache, a refused or unreadable
+        answer, another part's page — and the article page is read first, as before."""
+        act = act_of(nv.urn)
+        if not act or not _reads_text_in_force(nv) or self.sessions.paused():
+            return None
+        entry = self.sessions.get(act)
+        # The article's own page is what the answer reads its list of parts from.
+        if entry is None or not await self.cache.get(nv.urn):
+            return None
+        index_page = await self.cache.get(entry.index_key)
+        try:
+            parts = await asyncio.to_thread(extract_parts, index_page or "", article=nv.numero_articolo)
+            part = self._listed_part(nv, parts)
+        except (IndexUnavailableError, ResourceNotFoundError):
+            return None  # the article's page of now says whether the part is there
+        try:
+            page = (await http_client.request("GET", part["url"], source="normattiva", session=entry.session,
+                                              max_retries=0)).text
+            text = await self._part_text(page, nv)
+        except Exception as exc:  # noqa: BLE001 - the article page first, as before
+            log.info("Part not read in the open act, its article first", error_type=type(exc).__name__)
+            self.sessions.drop(act, entry.session)
+            self.sessions.failed()
+            return None
+        self.sessions.succeeded()
+        return page, text
+
+    async def _read_part_after_its_article(self, nv: NormaVisitata) -> Tuple[str, str]:
+        """`(page, text)` of a part, its article's page read first, in one session: kept as the
+        act's once the part is read, for a request of the text in force."""
+        act = act_of(nv.urn)
+        session = self.sessions.new()
+        kept = False
+        try:
             article_page = (await http_client.request("GET", nv.urn, source="normattiva", session=session)).text
-            if article_page and not await self.cache.get(nv.urn):
+            index_key = nv.urn
+            if article_page and await self.cache.get(nv.urn):
+                # The stored page stays. An open act's addresses come from the page that opened
+                # it, never an older one: kept beside, under a key of its own.
+                index_key = f"{nv.urn}{INDEX_MARK}"
+            elif article_page:
                 await self.cache.set(nv.urn, article_page)
             parts = await asyncio.to_thread(extract_parts, article_page or "", article=nv.numero_articolo)
             part = self._listed_part(nv, parts)
             page = (await http_client.request("GET", part["url"], source="normattiva", session=session)).text
-        text = await self._part_text(page, nv)
-        await store_page(self.cache, part_cache_key(nv.urn, nv.parte), page, nv.urn)
-        log.info("Read a part of a split article")
-        log.debug("Read a part of a split article", norma=str(nv), progressivo=part["progressivo"])
-        return page, text
+            text = await self._part_text(page, nv)
+            if act and _reads_text_in_force(nv):
+                if index_key != nv.urn:
+                    await self.cache.set(index_key, article_page)
+                kept = self.sessions.keep(act, session, index_key)
+            return page, text
+        finally:
+            if not kept:
+                await session.close()
 
     @staticmethod
     def _listed_part(nv: NormaVisitata, parts) -> Dict[str, Any]:

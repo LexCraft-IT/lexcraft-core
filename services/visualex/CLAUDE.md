@@ -171,8 +171,10 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     articles have no parts). `NormattivaScraper.get_document` reads a part with `_get_part`:
     the page kept under its key, else `read_part_page`, which reads the article page (the request's URN, its date)
     and then the part's `caricaArticolo` page in one aiohttp session with its own cookie jar (Normattiva answers
-    500 without the article page's cookies; the shared session's single jar would mix two parts read at once), the
-    address from the article page's tree, the shared client's rate limit and retries. A range the page no longer
+    500 without the article page's cookies; the shared session's single jar would mix two parts read at once) — or,
+    while its act is open (`ActSessions`, G-652), the part's page alone in that session (`_read_part_in_open_act`:
+    Normattiva takes about 18 s for the page of an article of fourteen parts and 2 s for a part; never for a past text,
+    and any doubt reads the article page first) —, the address from the article page's tree, the shared client's rate limit and retries. A range the page no longer
     lists is refused with today's parts (Q3), never another range served; part 1 asked as a part (a tree the request
     could not read) is refused, never kept under a second key. The text is the same extractor's on the
     part's page, checked to open on the part's first comma; never the AKN export (the whole article). The answer's
