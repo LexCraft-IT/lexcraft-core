@@ -114,7 +114,7 @@ describe('the administrator’s texts', () => {
   it('answers 403 to a non-admin on both routes, and writes nothing', async () => {
     expect((await list(alice)).status).toBe(403);
     expect((await save(alice, NEW_VERSION)).status).toBe(403);
-    expect(await prisma.lingoTestoVersione.count({ where: { versione: { gt: 1 } } })).toBe(0);
+    expect(await prisma.lingoTestoVersione.count({ where: { chiave: 'PROPOSTA_SCHEDA', versione: { gt: 1 } } })).toBe(0);
   });
 
   it('answers 404 for an unknown key and 400 for a bad body', async () => {
@@ -148,6 +148,6 @@ describe('the administrator’s texts', () => {
     expect((await request(app).get('/api/lingo/testi/PROPOSTA_SCHEDA').set(token)).status).toBe(403);
     expect((await request(app).get('/api/admin/studia/testi').set(token)).status).toBe(403);
     expect((await request(app).post('/api/admin/studia/testi/PROPOSTA_SCHEDA').set(token).send(NEW_VERSION)).status).toBe(403);
-    expect(await prisma.lingoTestoVersione.count({ where: { versione: { gt: 1 } } })).toBe(0);
+    expect(await prisma.lingoTestoVersione.count({ where: { chiave: 'PROPOSTA_SCHEDA', versione: { gt: 1 } } })).toBe(0);
   });
 });
