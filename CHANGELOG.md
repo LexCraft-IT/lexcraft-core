@@ -12,6 +12,13 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.80.1] - 2026-12-11
+
+Articles in parts: moving between parts is faster, and the search's «Aggiungi a una pratica» saves only the part being
+read. No migration.
+
+Pins: lexcraft-web v1.80.1 (the note), lexcraft-mcp v1.72.0, lexcraft-contracts b7dfe5b5.
+
 ## [1.80.0] - 2026-12-11
 
 The EU acts' recitals, opened from the act and searched by number or word; a searched paragraph of an article
