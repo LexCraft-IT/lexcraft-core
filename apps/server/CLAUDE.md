@@ -332,6 +332,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
   rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
   second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
+- Deleting a bookmark never deletes the notes and highlights linked to it (`bookmarkId`, `onDelete: SetNull` on both):
+  they stay, unlinked. Deleting a folder deletes its subfolders, and leaves every bookmark in them without a folder
+  (`tests/bookmarkDelete.test.ts`).
 - The practice folder (spec §8, G-629; `src/work/folder/`), written by the app and read back (see «The read-back» below). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
   (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
   filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
@@ -1556,7 +1559,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - **Gymnasium's courses, «Percorsi»** (A1; spec `docs/superpowers/specs/2026-10-23-gymnasium-courses-design.md`
   §10; migrations `20261029100000_lingo_courses`, the thirteen tables, the two columns on `lingo_cards` and the
   CHECKs, and `20261029100001_lingo_courses_declaration`, the ledger's `periodo` CHECK for `MODULO` (`M:<uuid>`)
-  and `PERCORSO` (`C:<uuid>`) and version 1 of `MATERIALE_STUDIO`). S1 holds the content side; S2 (no migration)
+  and `PERCORSO` (`C:<uuid>`) and version 1 of `MATERIALE_STUDIO`; version 2,
+  `20261211100000_lingo_courses_declaration_v2`, says «LexCraft» and is skipped where an administrator saved one first). S1 holds the content side; S2 (no migration)
   the study, mastery, the exam's attempts, the missions, the course page and `/oggi`, below. Content
   (`LingoCorso` and the tables under it, the author's) is apart from progress (`LingoCorsoIscrizione` and under
   it, one person's): content rows are never updated but for a course's title and `moduliPrevisti`, and a
@@ -1880,8 +1884,8 @@ ones no run is using. Nothing drops them automatically, since two runs on one se
 orphan from a live one. Before every test
 `tests/setup.ts` empties every table of `public` but `_prisma_migrations` and puts back the text
 versions the migrations insert (`lingo_testi_versioni`, read once right after the migrations):
-every test starts from empty tables plus version 1 of each text to accept, as a fresh database
-has. The seeded `lingo_impostazioni` rows are not put back: a missing row reads as the
+every test starts from empty tables plus the versions of each text to accept that a fresh
+database has. The seeded `lingo_impostazioni` rows are not put back: a missing row reads as the
 default, as it always has in the suite. The tables come from the catalog, so a new table is
 emptied with no change to the setup; one statement deletes them, each table after those that
 reference it (`tests/testDatabase.ts` `deletionOrder`; the two cycles among the keys, a dossier

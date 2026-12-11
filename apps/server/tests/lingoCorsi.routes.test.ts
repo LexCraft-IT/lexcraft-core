@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { authHeader, createTestUser, type TestUser } from './helpers';
 import {
@@ -46,10 +48,10 @@ describe('the switch lingo_courses', () => {
 });
 
 describe('the declaration MATERIALE_STUDIO', () => {
-  it('is version 1 with the words of §12, and the course waits for it (409 with the text and the link)', async () => {
+  it('is version 2, and the course waits for it (409 with the text and the link)', async () => {
     const read = await request(app).get('/api/lingo/testi/MATERIALE_STUDIO').set(authHeader(bob));
-    expect(read.body).toMatchObject({ chiave: 'MATERIALE_STUDIO', versione: 1, titolo: 'Il tuo materiale di studio', azione: 'Accetto', accettata: false });
-    expect(read.body.corpo).toContain('I file che dai al tuo assistente non arrivano a VisuaLex');
+    expect(read.body).toMatchObject({ chiave: 'MATERIALE_STUDIO', versione: 2, titolo: 'Il tuo materiale di studio', azione: 'Accetto', accettata: false });
+    expect(read.body.corpo).toContain('I file che dai al tuo assistente non arrivano a LexCraft');
 
     const bobToken = await delegatedAs(bob);
     const dossier = await studyDossier(bob);
@@ -68,6 +70,37 @@ describe('the declaration MATERIALE_STUDIO', () => {
     // Twice is harmless.
     expect((await request(app).post('/api/lingo/testi/MATERIALE_STUDIO/accetta').set(authHeader(bob)).send({ testoId: read.body.id })).status).toBe(200);
     expect((await request(app).post(CORSI).set(bobToken).send(courseBody(dossier.id))).status).toBe(201);
+  });
+
+  it('version 2 is version 1 word for word, with «LexCraft» for «VisuaLex» twice', async () => {
+    const versions = await prisma.lingoTestoVersione.findMany({ where: { chiave: 'MATERIALE_STUDIO' }, orderBy: { versione: 'asc' } });
+    expect(versions.map((v) => v.versione)).toEqual([1, 2]);
+    const [one, two] = versions;
+    expect(one.corpo.split('VisuaLex')).toHaveLength(3);
+    expect(two.corpo).toBe(one.corpo.replaceAll('VisuaLex', 'LexCraft'));
+    expect([two.titolo, two.conferma, two.azione, two.autoreId]).toEqual([one.titolo, one.conferma, one.azione, null]);
+  });
+
+  it('the migration of version 2 writes nothing where an administrator saved a later version first', async () => {
+    const sql = readFileSync(join(__dirname, '../prisma/migrations/20261211100000_lingo_courses_declaration_v2/migration.sql'), 'utf8');
+    const all = () => prisma.lingoTestoVersione.findMany({ where: { chiave: 'MATERIALE_STUDIO' }, orderBy: { versione: 'asc' } });
+    const seeded = await all();
+    await prisma.lingoAccettazioneTesto.deleteMany({ where: { testoId: seeded[1].id } });
+    await prisma.lingoTestoVersione.delete({ where: { id: seeded[1].id } });
+    expect(await prisma.$executeRawUnsafe(sql)).toBe(1);
+    expect((await all()).map((v) => v.corpo)).toEqual(seeded.map((v) => v.corpo));
+    await prisma.lingoTestoVersione.delete({ where: { id: seeded[1].id } });
+    const saved = { titolo: 'Salvata a mano', corpo: 'Corpo', conferma: 'Ok', azione: 'Vai' };
+    await prisma.lingoTestoVersione.create({ data: { chiave: 'MATERIALE_STUDIO', versione: 2, ...saved } });
+    const before = await all();
+    expect(await prisma.$executeRawUnsafe(sql)).toBe(0);
+    expect(await all()).toEqual(before);
+  });
+
+  it('whoever accepted version 1 is asked again for version 2', async () => {
+    const one = await prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'MATERIALE_STUDIO', versione: 1 } });
+    await prisma.lingoAccettazioneTesto.create({ data: { utenteId: bob.id, testoId: one.id } });
+    expect((await request(app).get('/api/lingo/testi/MATERIALE_STUDIO').set(authHeader(bob))).body).toMatchObject({ versione: 2, accettata: false });
   });
 
   it('is accepted by the session only', async () => {
