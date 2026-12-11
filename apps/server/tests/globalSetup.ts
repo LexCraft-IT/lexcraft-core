@@ -78,10 +78,10 @@ export default async function setup(project: TestProject): Promise<() => Promise
         WHERE fk.contype = 'f'
           AND child.relnamespace = 'public'::regnamespace
           AND parent.relnamespace = 'public'::regnamespace`;
-      // The text versions the migrations insert (version 1 of each notice to accept). Emptying
+      // The text versions the migrations insert (the notices to accept, each with its versions). Emptying
       // the tables takes them too, so each test puts them back from this copy: the migration
-      // stays the one place that holds their wording and every test starts from "one version,
-      // number 1". Read once here, before any test can add a version.
+      // stays the one place that holds their wording and every test starts from the versions
+      // a fresh database has. Read once here, before any test can add a version.
       const [texts] = await prisma.$queryRaw<{ rows: string; count: number }[]>`
         SELECT coalesce(json_agg(t ORDER BY t.chiave, t.versione), '[]')::text AS rows, count(*)::int AS count
         FROM lingo_testi_versioni t`;
