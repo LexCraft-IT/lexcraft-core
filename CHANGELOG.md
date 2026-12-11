@@ -12,6 +12,25 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.80.0] - 2026-12-11
+
+The EU acts' recitals, opened from the act and searched by number or word; a searched paragraph of an article
+in parts opens the right part; the bookmarks page with folders; and the features switched on today (the courses, the AI
+app's proposals, notes and glosses in a practice, the Forum profile, articles in parts). Two online migrations:
+version 2 of the courses' declaration (nothing written when an administrator saved it already) and the bookmarks'
+notes and highlights kept when a bookmark is deleted.
+
+Pins: lexcraft-web v1.80.0 (the note), lexcraft-mcp v1.72.0, lexcraft-contracts b7dfe5b5.
+
+### Features
+
+- feat(server): version 2 of the courses' declaration says LexCraft (#882) (ec27b285)
+
+### Fixes
+
+- fix(work): the template's «oggi» reads Work's clock, so its test holds on any day (#881) (1e4a6169)
+- fix(server): deleting a bookmark keeps the notes and highlights linked to it (#883) (6e2459e0)
+
 ## [1.79.0] - 2026-12-11
 
 The written-exam simulation on a real trace and the traces' own pages, the Forum's moderation pages, articles
