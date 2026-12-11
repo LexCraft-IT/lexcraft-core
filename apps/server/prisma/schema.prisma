@@ -466,7 +466,7 @@ model Annotation {
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bookmark         Bookmark?              @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+  bookmark         Bookmark?              @relation(fields: [bookmarkId], references: [id], onDelete: SetNull)
   sourceSuggestion EnvironmentSuggestion? @relation("SuggestionSourcedAnnotations", fields: [sourceSuggestionId], references: [id], onDelete: SetNull)
   originalAuthor   User?                  @relation("OriginalAuthorOfAnnotations", fields: [originalAuthorId], references: [id], onDelete: SetNull)
 
@@ -524,7 +524,7 @@ model Highlight {
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  bookmark         Bookmark?              @relation(fields: [bookmarkId], references: [id], onDelete: Cascade)
+  bookmark         Bookmark?              @relation(fields: [bookmarkId], references: [id], onDelete: SetNull)
   sourceSuggestion EnvironmentSuggestion? @relation("SuggestionSourcedHighlights", fields: [sourceSuggestionId], references: [id], onDelete: SetNull)
   originalAuthor   User?                  @relation("OriginalAuthorOfHighlights", fields: [originalAuthorId], references: [id], onDelete: SetNull)
 

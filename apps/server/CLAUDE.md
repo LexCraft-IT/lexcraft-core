@@ -332,6 +332,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
   rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
   second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
+- Deleting a bookmark never deletes the notes and highlights linked to it (`bookmarkId`, `onDelete: SetNull` on both):
+  they stay, unlinked. Deleting a folder deletes its subfolders, and leaves every bookmark in them without a folder
+  (`tests/bookmarkDelete.test.ts`).
 - The practice folder (spec §8, G-629; `src/work/folder/`), written by the app and read back (see «The read-back» below). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
   (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
   filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:

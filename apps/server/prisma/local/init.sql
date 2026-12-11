@@ -206,7 +206,7 @@ CREATE TABLE "annotations" (
     "source_suggestion_id" TEXT,
     "original_author_id" TEXT,
     CONSTRAINT "annotations_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "annotations_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "annotations_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "annotations_source_suggestion_id_fkey" FOREIGN KEY ("source_suggestion_id") REFERENCES "environment_suggestions" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "annotations_original_author_id_fkey" FOREIGN KEY ("original_author_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
@@ -240,7 +240,7 @@ CREATE TABLE "highlights" (
     "note_edited_by" TEXT,
     "kind" TEXT NOT NULL DEFAULT 'mark',
     CONSTRAINT "highlights_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
-    CONSTRAINT "highlights_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "highlights_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "highlights_source_suggestion_id_fkey" FOREIGN KEY ("source_suggestion_id") REFERENCES "environment_suggestions" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "highlights_original_author_id_fkey" FOREIGN KEY ("original_author_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "highlights_assistant_mark_check" CHECK ("created_by_client_id" IS NULL OR ("dossier_item_id" IS NOT NULL AND "assistant_text" IS NOT NULL AND "assistant_start_offset" IS NOT NULL)),

@@ -532,3 +532,40 @@ describe('the links the migration gives the file', () => {
     expect(db.pragma('foreign_key_check')).toEqual([]);
   });
 });
+
+describe('the migration that keeps the notes and highlights of a deleted bookmark', () => {
+  const NAME = SHIPPED.find((name) => name.endsWith('_bookmark_delete_keeps_notes')) ?? 'no bookmark_delete_keeps_notes migration';
+
+  it('keeps every row it rebuilds, value by value, and then deleting the bookmark only unlinks them', () => {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    shipInto(sqlDir, SHIPPED.slice(0, SHIPPED.indexOf(NAME)));
+    migrateLocal(local);
+    seed(local);
+    const db = open(local);
+    insert(db, 'bookmarks', { id: 'b-1', norma_key: 'codice-civile--art-1', norma_data: '{}', user_id: 'u-1', updated_at: NOW });
+    insert(db, 'annotations', { id: 'a-1', norma_key: 'codice-civile--art-1', content: 'Nota\r\ncon «segni»', position: 3, bookmark_id: 'b-1', user_id: 'u-1', updated_at: NOW });
+    insert(db, 'annotations', { id: 'a-2', norma_key: 'codice-civile--art-2', content: 'Senza segnalibro', user_id: 'u-1', updated_at: NOW });
+    insert(db, 'highlights', { id: 'h-1', norma_key: 'codice-civile--art-1', text: 'La capacità', start_offset: 4, end_offset: 15, note: 'a margine', bookmark_id: 'b-1', user_id: 'u-1' });
+    insert(db, 'highlights', {
+      id: 'h-2', norma_key: 'codice-civile--art-1', text: 'glossa', color: null, start_offset: 0, end_offset: 6, note: 'x', bookmark_id: 'b-1', user_id: 'u-1', kind: 'gloss',
+      created_by_client_id: 'c', dossier_item_id: 'i-1', assistant_text: 'glossa', assistant_start_offset: 0, assistant_note: 'x', note_state: 'proposed',
+    });
+    const read = (from: Database.Database) => ['annotations', 'highlights'].map((table) => from.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[]);
+    const before = read(db);
+    db.close();
+
+    shipInto(sqlDir, [NAME]);
+    expect(migrateLocal(local).applied).toEqual([NAME]);
+
+    const after = open(local);
+    expect(read(after)).toEqual(before);
+    expect(before.map((rows) => rows.length)).toEqual([2, 2]);
+    after.prepare(`DELETE FROM bookmarks WHERE id = 'b-1'`).run();
+    expect(read(after)).toEqual(before.map((rows) => rows.map((row) => ({ ...row, bookmark_id: null }))));
+    expect(after.pragma('foreign_key_check')).toEqual([]);
+    after.close();
+  });
+});
