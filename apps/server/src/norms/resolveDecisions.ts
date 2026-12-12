@@ -4,17 +4,25 @@
  * docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2): `/parse_decision`
  * reads the words, `/fetch_decision` confirms the decision at its source. A decision that cannot
  * be confirmed is reported, never stored; a source that cannot answer is never "does not exist".
+ *
+ * The same words may name a measure of an authority (the Garante privacy, CONSOB; design
+ * docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md §7): `/parse_decision` reads it
+ * first, as `provvedimento`, and `/fetch_measure` confirms it. One tool and one route store both
+ * (the owner, 13 October 2026).
  */
 import { mapLimited, postLegalApi, SourceUnavailable } from './resolveReference';
 import { citeDecision, shortDecision, type CitableDecision } from './decisionCitation';
 import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent } from '../schemas/decisionItem';
 import { EU_CASE, EU_SECTION, isEuCourt } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, SEATS, isAdminCourt, isSeat, kindFamily } from './adminCourts';
+import { BOLLETTINO_PAGE, MAX_DOCWEB, citeMeasure, isAuthority, isConsobKind, measureKeyOf } from './measures';
+import { measureItemContentSchema, withMeasureLabel, type MeasureItemContent } from '../schemas/measureItem';
 
 export type DecisionOutcome =
   | 'resolved'
   | 'not_recognised'
   | 'court_not_supported'
+  | 'not_storable'
   | 'ambiguous'
   | 'does_not_exist'
   | 'unavailable';
@@ -23,6 +31,8 @@ export interface DecisionResolution {
   outcome: DecisionOutcome;
   /** The item content to store, labelled by the server (`resolved` only). */
   decision?: DecisionItemContent;
+  /** A measure of an authority to store in place of a decision (`resolved` only): a `provvedimento` item. */
+  measure?: MeasureItemContent;
   /** Its key, `cassazione:civile:31310:2024` (`resolved` only): duplicates are told by it. */
   key?: string;
   /** The court the words name when VisuaLex has no reader for it (`court_not_supported`). */
@@ -201,6 +211,72 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
   return { outcome: 'unavailable', detail: UNAVAILABLE };
 }
 
+const MEASURE_NOT_KNOWN = 'La fonte non conosce questo provvedimento.';
+const MEASURE_NOT_SHOWN =
+  'Il sito dell\'autorità non mostra questo documento (numero inesistente, o pubblicato solo come file): non verificabile, quindi non aggiunto.';
+const MEASURE_NOT_VERIFIABLE = 'L\'elenco della fonte è troppo lungo per verificarlo: aggiungi la data del provvedimento.';
+const MEASURE_NOT_STORABLE =
+  'È un documento senza numero di registro: VisuaLex lo legge, ma non lo conserva ancora in una pratica.';
+
+/** The item a measure found becomes: its identity and what opens it at the source, read from
+ *  closed values only and labelled by the server; null when the answer names none. */
+function measureFrom(identityRaw: unknown, attributesRaw: unknown): MeasureItemContent | null {
+  if (!isObject(identityRaw)) return null;
+  const { autorita, tipo, numero, data } = identityRaw;
+  if (!isAuthority(autorita) || typeof numero !== 'string' || typeof data !== 'string') return null;
+  const attrs = isObject(attributesRaw) ? attributesRaw : {};
+  const { docweb, pagina, data_pubblicazione: published } = attrs;
+  const consob = autorita === 'consob';
+  const parsed = measureItemContentSchema.safeParse({
+    autorita, numero, data,
+    ...(consob && isConsobKind(tipo) ? { tipo } : {}),
+    ...(!consob && typeof docweb === 'number' && Number.isInteger(docweb) && docweb >= 1 && docweb <= MAX_DOCWEB ? { docweb } : {}),
+    ...(consob && typeof pagina === 'string' && pagina.length <= 200 && BOLLETTINO_PAGE.test(pagina) ? { pagina } : {}),
+    ...(consob && typeof published === 'string' && ISO_DAY.test(published) && published >= data ? { data_pubblicazione: published } : {}),
+    etichetta: '-',
+  });
+  return parsed.success ? withMeasureLabel(parsed.data) : null;
+}
+
+/** A measure the words name, confirmed at its source by `/fetch_measure`. */
+async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<DecisionResolution> {
+  let answer: { status: number; data: Json };
+  try {
+    answer = await postLegalApi('/fetch_measure', reference, { signal });
+  } catch (error) {
+    if (!(error instanceof SourceUnavailable)) throw error;
+    return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : UNAVAILABLE };
+  }
+  const { status, data } = answer;
+  if (status === 200 && data.esito === 'trovata') {
+    // read and without an identity (an FAQ, a measure from before the register, an «Avviso»)
+    if (data.identita === null) return { outcome: 'not_storable', detail: MEASURE_NOT_STORABLE };
+    const measure = measureFrom(data.identita, data.attributi);
+    if (!measure) return { outcome: 'unavailable', detail: UNAVAILABLE };
+    return { outcome: 'resolved', measure, key: measureKeyOf(measure) };
+  }
+  if (status === 200 && data.esito === 'ambigua' && Array.isArray(data.candidati)) {
+    const cited = data.candidati
+      .map((c) => (isObject(c) ? measureFrom(c.identita, c.attributi) : null))
+      .filter((c): c is MeasureItemContent => c !== null)
+      .map((c) => citeMeasure(c));
+    return {
+      outcome: 'ambiguous',
+      detail: `Più provvedimenti con questo numero: ${cited.join('; ')}. Indica la data.`,
+      ...(cited.length ? { candidates: cited } : {}),
+    };
+  }
+  if (status === 404 && data.esito === 'non_trovata') {
+    if (data.motivo === 'inesistente') return { outcome: 'does_not_exist', detail: MEASURE_NOT_KNOWN };
+    // The source did not say it is missing: never "does not exist".
+    if (data.motivo === 'non_disponibile') return { outcome: 'unavailable', detail: MEASURE_NOT_SHOWN };
+    if (data.motivo === 'non_verificabile') return { outcome: 'unavailable', detail: MEASURE_NOT_VERIFIABLE };
+    return { outcome: 'unavailable', detail: UNAVAILABLE };
+  }
+  if (status === 400 && data.esito === 'richiesta_non_valida') return { outcome: 'not_recognised', detail: NOT_RECOGNISED };
+  return { outcome: 'unavailable', detail: UNAVAILABLE };
+}
+
 /**
  * One resolution per reference, in order; one that fails never stops the others. The words are
  * read in one call, then each decision is looked up, at most `concurrency` at a time, within the
@@ -222,6 +298,12 @@ export async function resolveDecisionReferences(references: string[]): Promise<D
 
   return mapLimited(readings, decisionLookup.concurrency, async (reading): Promise<DecisionResolution> => {
     if (!isObject(reading)) return { outcome: 'unavailable', detail: UNAVAILABLE };
+    // A measure of an authority: read before a court's name, which the API of the release before
+    // this one sent beside it.
+    if (isObject(reading.provvedimento)) {
+      if (deadline.aborted) return { outcome: 'unavailable', detail: TOO_SLOW };
+      return lookUpMeasure(reading.provvedimento, deadline);
+    }
     if (typeof reading.corte_non_supportata === 'string') {
       const court = reading.corte_non_supportata.slice(0, 100);
       return {

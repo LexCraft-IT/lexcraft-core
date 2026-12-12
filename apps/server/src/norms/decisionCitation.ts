@@ -9,6 +9,8 @@
  */
 import { citationDate, citeStoredNorm } from './citation';
 import { citeRecital } from './recital';
+import { citeMeasure } from './measures';
+import { rebuildMeasureEntry } from '../schemas/measureItem';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { EU_CASE, EU_COURT_NAME, EU_SECTION, euCaseLabel, euSectionLabel, isEuCourt, joinCases } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, adminCourtName, adminSectionLabel, isAdminCourt, isSeat, kindAbbreviation } from './adminCourts';
@@ -186,10 +188,23 @@ export function citeStoredRecital(itemType: string, content: unknown): string | 
 
 /**
  * How a stored dossier item is cited, whatever its kind: a norm by its article or, a recital, by
- * its own citation; a decision by its citation; null for a note or a section. What every dossier
+ * its own citation; a decision and an authority's measure by theirs; null for a note or a section. What every dossier
  * answer and the trash carry as `citation`, and what the MCP tools pass on.
  */
 export function citeStoredItem(itemType: string, content: unknown): string | null {
   if (itemType === 'norm' && isRecitalContent(content)) return citeStoredRecital(itemType, content);
+  if (itemType === 'provvedimento') return citeStoredMeasure(itemType, content);
   return citeStoredNorm(itemType, content) ?? citeStoredDecision(itemType, content);
+}
+
+/**
+ * A stored `provvedimento` entry by its citation («Garante privacy, provv. 30 marzo 2023, n. 112
+ * [doc. web n. 9870832]»); null for anything else, and for a content the item schema refuses:
+ * only closed values are written, since the citation reaches the MCP client's dialogs.
+ */
+export function citeStoredMeasure(itemType: string, content: unknown): string | null {
+  if (itemType !== 'provvedimento') return null;
+  const measure = rebuildMeasureEntry(content && typeof content === 'object' && !Array.isArray(content)
+    ? Object.fromEntries(Object.entries(content).filter(([name]) => name !== '_dossierMeta')) : content);
+  return measure.ok ? citeMeasure(measure.entry) : null;
 }

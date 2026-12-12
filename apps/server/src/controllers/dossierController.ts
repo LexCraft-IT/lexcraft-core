@@ -14,6 +14,8 @@ import { decisionKeyOf, resolveDecisionReferences, type DecisionOutcome } from '
 import { citeStoredAct } from '../norms/citation';
 import { citeDecision, citeStoredItem } from '../norms/decisionCitation';
 import { decisionItemContentSchema, parseDecisionItemContent } from '../schemas/decisionItem';
+import { measureItemContentSchema, parseMeasureItemContent } from '../schemas/measureItem';
+import { citeMeasure, measureKeyOf } from '../norms/measures';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { citeRecital } from '../norms/recital';
 import { BY_THE_USER, trashDossier, trashDossierItems } from '../trash/trash';
@@ -206,7 +208,7 @@ const updateDossierSchema = z.object({
 const itemPosition = z.number().int().min(-2_147_483_648).max(2_147_483_647);
 
 const createDossierItemSchema = z.object({
-  itemType: z.enum(['norm', 'note', 'section', 'sentenza']),
+  itemType: z.enum(['norm', 'note', 'section', 'sentenza', 'provvedimento']),
   title: boundedText(1_000, 'titolo').min(1),
   content: z.any().optional(),
   position: itemPosition.optional(),
@@ -379,7 +381,9 @@ function recitalItem(content: unknown): { content: Prisma.InputJsonObject; title
  */
 function prepareItem(body: unknown) {
   const data = parseBody(createDossierItemSchema, body);
-  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(data.content) : null;
+  // A decision and an authority's measure are checked by their item schemas, and titled by their labels.
+  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(data.content)
+    : data.itemType === 'provvedimento' ? parseMeasureItemContent(data.content) : null;
   const recital = data.itemType === 'norm' && isRecitalContent(data.content) ? recitalItem(data.content) : null;
   return {
     itemType: data.itemType as DossierItemType,
@@ -622,9 +626,10 @@ export const updateDossierItem = async (req: Request, res: Response) => {
     // which keeps the original and stamps the edit: here its content stays as stored. The web sends the whole
     // content back with a change of star or position, and that must never make the note «modificata da te».
     if (existing?.noteState) delete data.content;
-    if (existing?.itemType === 'sentenza') {
+    if (existing?.itemType === 'sentenza' || existing?.itemType === 'provvedimento') {
       if (data.content !== undefined) {
-        const decision = parseDecisionItemContent(data.content);
+        const decision = existing.itemType === 'sentenza'
+          ? parseDecisionItemContent(data.content) : parseMeasureItemContent(data.content);
         data.content = decision;
         data.title = decision.etichetta;
       } else {
@@ -943,6 +948,20 @@ const addDecisionsSchema = z.object({
 
 type DecisionResultOutcome = Exclude<DecisionOutcome, 'resolved'> | 'added' | 'already_present';
 
+/** The item types a key tells apart in a dossier: a decision's and a measure's keys never meet (a
+ *  court's name opens one, an authority's the other). */
+const KEYED_TYPES: DossierItemType[] = ['sentenza', 'provvedimento'];
+
+/** The key of a stored decision or measure; none for a content its schema refuses. */
+function storedKey(item: { itemType: DossierItemType; content: unknown }): string[] {
+  if (item.itemType === 'provvedimento') {
+    const measure = measureItemContentSchema.safeParse(item.content);
+    return measure.success ? [measureKeyOf(measure.data)] : [];
+  }
+  const decision = decisionItemContentSchema.safeParse(item.content);
+  return decision.success ? [decisionKeyOf(decision.data)] : [];
+}
+
 /**
  * Adds court decisions to a dossier from references in words («Cass. civ., sez. un., n.
  * 31310/2024»), 1 to 10 per call (design 2026-10-12 §2.2). The Python API reads the words and
@@ -951,23 +970,22 @@ type DecisionResultOutcome = Exclude<DecisionOutcome, 'resolved'> | 'added' | 'a
  * stop the others. The confirmed ones are created in one transaction as `sentenza` items, after
  * the dossier's last item, with the label the server computes; a decision already in the dossier
  * (by its key) or twice in the call is added once. Nothing is updated, moved or deleted.
+ *
+ * The words may name a measure of an authority instead (the Garante privacy, CONSOB; design
+ * 2026-12-12 §7): it is confirmed at its source and stored the same way, as a `provvedimento`
+ * item. A document the authority publishes without a number is read and not stored (`not_storable`).
  */
 export const addDossierDecisions = async (req: Request, res: Response) => {
   const { references } = addDecisionsSchema.parse(req.body);
   const dossier = await prisma.dossier.findFirst({
     where: { id: req.params.id, userId: req.user!.id },
-    include: { items: { where: { itemType: 'sentenza' }, select: { content: true } } },
+    include: { items: { where: { itemType: { in: KEYED_TYPES } }, select: { itemType: true, content: true } } },
   });
   if (!dossier) throw new AppError(404, 'Dossier not found');
 
   const resolutions = await resolveDecisionReferences(references);
-  // The decisions already kept, by key; a stored content the schema refuses names none.
-  const present = new Set(
-    dossier.items.flatMap((item) => {
-      const parsed = decisionItemContentSchema.safeParse(item.content);
-      return parsed.success ? [decisionKeyOf(parsed.data)] : [];
-    }),
-  );
+  // The decisions and the measures already kept, by key; a stored content the schema refuses names none.
+  const present = new Set(dossier.items.flatMap(storedKey));
 
   type DecisionResult = {
     reference: string; outcome: DecisionResultOutcome; citation?: string; court?: string; candidates?: string[]; detail?: string; itemId?: string;
@@ -982,8 +1000,7 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
         ...(resolution.candidates ? { candidates: resolution.candidates } : {}),
       };
     }
-    const decision = resolution.decision!;
-    const citation = citeDecision(decision);
+    const citation = resolution.measure ? citeMeasure(resolution.measure) : citeDecision(resolution.decision!);
     if (present.has(resolution.key!)) return { ...base, outcome: 'already_present', citation };
     present.add(resolution.key!);
     toCreate.push(index);
@@ -996,13 +1013,10 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
       // now (another call may have added the same decision, or the dossier may be gone).
       const current = await tx.dossier.findFirst({
         where: { id: dossier.id, userId: req.user!.id },
-        include: { items: { where: { itemType: 'sentenza' }, select: { content: true } } },
+        include: { items: { where: { itemType: { in: KEYED_TYPES } }, select: { itemType: true, content: true } } },
       });
       if (!current) throw new AppError(404, 'Dossier not found');
-      const kept = new Set(current.items.flatMap((item) => {
-        const parsed = decisionItemContentSchema.safeParse(item.content);
-        return parsed.success ? [decisionKeyOf(parsed.data)] : [];
-      }));
+      const kept = new Set(current.items.flatMap(storedKey));
       // The caps, on what this call will add: a decision already present adds nothing. The reads above take no lock,
       // so the account's row is still the first lock of this transaction.
       const adding = toCreate.filter((index) => !kept.has(resolutions[index].key!)).length;
@@ -1016,12 +1030,13 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
           continue;
         }
         // Checked by the item schema like any other write, the label recomputed (D9).
-        const decision = parseDecisionItemContent(resolutions[index].decision);
+        const measure = resolutions[index].measure;
+        const decision = measure ? parseMeasureItemContent(measure) : parseDecisionItemContent(resolutions[index].decision);
         rows.push(
           await tx.dossierItem.create({
             data: {
               dossierId: dossier.id,
-              itemType: 'sentenza',
+              itemType: measure ? 'provvedimento' : 'sentenza',
               title: decision.etichetta,
               content: decision as unknown as Prisma.InputJsonValue,
               position: position++,
