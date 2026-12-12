@@ -24,6 +24,7 @@ const READINGS: Record<string, unknown> = {
   'Consob, comunicazione n. 0117520': consob({ tipo: 'comunicazione', numero: '0117520' }),
   'Garante privacy, provv. n. 77/2023': garante({ numero: '77', anno: 2023 }),
   'Garante privacy, provv. n. 55/2023': garante({ numero: '55', anno: 2023 }),
+  'delibera Consob n. 24000': consob({ tipo: 'delibera', numero: '24000' }),
   'Cass. civ., sez. un., n. 31310/2024': { riferimento: { corte: 'cassazione', archivio: 'civile', sezione: 'U', numero: 31310, anno: 2024 } },
   // words the measures' reader refuses (no year) reach the decisions' reader, which names the authority
   'Garante privacy, provv. n. 112': { corte_non_supportata: GARANTE },
@@ -66,6 +67,11 @@ function stubPythonApi() {
     if (autorita === 'consob' && numero === '23623') {
       return found({ autorita, tipo: 'delibera', numero: '23623', data: '2025-07-02' },
         { titolo: 'Delibera n. 23623', data: '2025-07-02', pagina: 'delibera-n-23623', data_pubblicazione: '2025-07-05' });
+    }
+    if (autorita === 'consob' && numero === '24000') {
+      // a publication date in the future: the field is dropped, the measure kept
+      return found({ autorita, tipo: 'delibera', numero: '24000', data: '2025-07-02' },
+        { data: '2025-07-02', pagina: 'delibera-n-24000', data_pubblicazione: '2999-01-01' });
     }
     // a document read and without a number: no identity
     if (docweb === 1712680) return found(null, { titolo: 'Provvedimento in materia di videosorveglianza - 8 aprile 2010', data: '2010-04-08', docweb });
@@ -160,6 +166,12 @@ describe('the measures of the authorities in a dossier', () => {
     ]);
   });
 
+  it('drops a publication date in the future and keeps the measure', async () => {
+    expect(outcomes(await add(alice, dossierId, ['delibera Consob n. 24000']))).toEqual(['added']);
+    const [item] = await prisma.dossierItem.findMany({ where: { dossierId } });
+    expect(item.content).not.toHaveProperty('data_pubblicazione');
+  });
+
   it('reads a document with no number and does not store it', async () => {
     const response = await add(alice, dossierId, ['doc. web n. 1712680']);
     expect(response.body.results).toEqual([expect.objectContaining({
@@ -175,6 +187,7 @@ describe('the measures of the authorities in a dossier', () => {
     expect(response.body.results[0].detail).toBe('La fonte non conosce questo provvedimento.');
     expect(response.body.results[1].detail).toContain('non mostra questo documento');
     expect(response.body.results[2].detail).toContain('aggiungi la data');
+    expect(response.body.results[4].detail).toContain('non sa ancora conservare');
     expect(await prisma.dossierItem.count({ where: { dossierId } })).toBe(0);
   });
 
