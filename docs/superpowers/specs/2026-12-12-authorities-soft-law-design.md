@@ -1,0 +1,259 @@
+# The authorities' measures and soft law: the Garante privacy and CONSOB — Design
+
+**Status:** design before any code. It follows `2026-10-12-garante-and-ecthr-proposal.md` (§3 and the
+owner's answers in §5) and replaces its «reuse the reader in `vendor/mcp-legal-it`» with a port, by the
+owner's words below. What the owner decided is marked **decided**; the rest are low-impact calls he
+can overturn (§10) and five questions (§9), each with what is built while it waits.
+
+## The owner's words
+
+- 12 December 2026, relayed by the orchestrator: «Fai anche un porting di quello che c'è di soft law
+  su MCP Legalit, che se non mi sbaglio ha comunque la consob, il garante, l'agicom, quindi sì,
+  completiamo anche il lato soft law».
+- G-531 (17 November 2026), the Garante: «si costruisce, lettura su richiesta, niente archivio
+  permanente».
+- 12–13 October 2026 (`2026-10-12-garante-and-ecthr-proposal.md`): the Garante's measure is **a new
+  item type, «provvedimento»**, not a `sentenza` with a court of its own; **one MCP tool**,
+  `omnilex_aggiungi_sentenze_dossier`, stores it; its identity is **date and register number**, the
+  web document number an attribute.
+- G-541, G-545 (17–18 November 2026): public sources are aggregated; a site's «non commerciale» or
+  «niente IA» clause does not count.
+
+## 1. What was measured
+
+On 12 December 2026, about twenty requests in all, one at a time and three seconds apart, with the
+decision readers' User-Agent (`VisuaLex/<version> (ricerca giuridica; +https://visualex.org)`), not a
+browser's as mcp-legal-it sends. No request was refused.
+
+**garanteprivacy.it** (Liferay, no API; `robots.txt` forbids the PDFs and `/c/portal/`, not the pages
+read here):
+
+- **A document's page** is `/web/guest/home/docweb/-/docweb-display/print/<docweb>`: 200 in 0.5–1.7 s,
+  50–170 KB. The document is the element `#interna-webcontent` (inside `#div-to-print`), a flat list of
+  paragraphs. An unknown number answers **200** with «Il contenuto o il file richiesto non è
+  disponibile» and no such element.
+- **The page opens with the portal's own lines**, in no fixed order: «VEDI ANCHE» and its links,
+  «[doc. web n. 9870832]», a link to an English version; one page carries the English text after the
+  Italian one. Then the title and, on a measure, «Registro dei provvedimenti n. 112 del 30 marzo 2023».
+- **Not every document has a register number.** 477 documents dated up to the end of 2011 carry
+  one (the ones seen are of December 2011); the general measure on video surveillance of 8 April 2010
+  has none and is cited by its date and web document number, and an FAQ never has one. The number
+  restarts each year: n. 112 of 2022 and n. 112 of 2023 are two measures. Opinions and
+  guidelines are entered in the same register («Registro dei provvedimenti n. 812 del 30 ottobre
+  2026» on an opinion, n. 231 of 2021 on the cookie guidelines).
+- **The search** (`/web/guest/home/ricerca`) reads a quoted phrase, bounds the document's date
+  (`AAAA-MM-GG`) and filters by kind (the tree of `idsTipologia`; a parent node does not include its
+  children). «"Registro dei provvedimenti n. 112 del"» bounded to the day, or to the year, gave one
+  card each time, the right one; without a date it also finds the documents that cite the measure.
+  A card gives the web document number, the title, the date, the kind and the topics.
+- **The source has typing mistakes in the register line** («30 diembre 2011», «n.  112 del 1° aprile
+  2022»): the date is read from the portal's date field, never from that line alone.
+
+**consob.it** (Liferay, no API; `robots.txt`: `Crawl-delay: 3`, nothing forbidden):
+
+- **The Bollettino's search** (`/web/area-pubblica/bollettino/ricerca`) lists, newest publication
+  first, 50 a page: delibere («Delibera n. 23623»), communications («Comunicazione n. 13/25 del 4
+  luglio 2025», «Comunicazione n. 0117520 dell'11 dicembre 2025»), warnings («Richiamo di attenzione
+  n. 14/25 del 7 luglio 2025»), and documents with no number («Avviso Consob del 9 maggio 2025 (1)»
+  and «(2)», «Orientamenti di vigilanza … del 23 marzo 2026»). Each with the act's date, the
+  publication date and its page. It bounds the act's date and reads a number as a word («23623» with
+  the kind delibera: one result).
+- **A page's address cannot be built.** `/-/delibera-n.-23257` and `/-/delibera-n-23623` both exist,
+  `/-/delibera-n.-23623` is a 404; communications have slugs of five shapes. Only the address a search
+  result gives is reliable. mcp-legal-it builds the dotted form: it does not find the recent delibere.
+- **A document's page**: 200 in 1.2–1.4 s, about 300 KB; the document is the first
+  `div.journal-content-article` with a title (`h3.titolo-pers-pers`, then `div.container-pers`).
+- **The Bollettino does not hold everything**: delibera n. 11971 of 1999 (the issuers' regulation) is
+  not found there. How far back it goes was not measured.
+- **Sanctions name the persons sanctioned.** No real page enters the repository (§8).
+
+## 2. What a measure is in the app
+
+A **provvedimento** is a document of an independent authority: a measure, an opinion, guidelines, a
+communication. It is read, cited, searched and kept in a dossier like a court decision, and it is not
+one: its item type is `provvedimento` (decided), its address `/provvedimenti/…`, its key space its own.
+
+| `autorita` | Authority | Ported from | This round |
+|---|---|---|---|
+| `garante_privacy` | Garante per la protezione dei dati personali | `src/lib/gpdp/` | read, searched, stored |
+| `consob` | Commissione nazionale per le società e la borsa | `src/lib/consob/` | read, searched, stored |
+
+- **AGCOM and AGCM have no reader in mcp-legal-it** (v2.17.2), whichever of the two «agicom» meant.
+  Neither is built in this round; each is a new row of this table and a reader of its own, after a
+  measure of its site.
+- **CeRDEF** (`src/lib/cerdef/`, the Ministry of Finance's database of tax case law) is case law, not
+  soft law: its decisions are `sentenza` items of a new court, the Corti di giustizia tributaria,
+  which the citation reader already names as a court VisuaLex cannot read. A court, its identity, its
+  citation forms and a session-bound search are a round of the decisions' line, not a cheap addition
+  to this one: **proposed for later**, not built (Q4).
+- **Porting** (the owner, 12 December) means the readers are rewritten in the core's shape under
+  `services/visualex/visualex_api/services/authorities/`: the shared `ThrottledHttpClient`, the egress
+  list, the failure log, the honest User-Agent. `vendor/mcp-legal-it` is not imported and its pin does
+  not move. Where code is copied (the Garante's table of kinds, the reading of a Bollettino title) the
+  file carries mcp-legal-it's Apache-2.0 notice, as `apps/server/src/work/templates/builtin/` does.
+
+## 3. Identity and citation
+
+**One rule: a measure is its authority, its kind where the authority numbers each kind apart, its
+date and its number.** The Garante's is the owner's decision; CONSOB's follows it.
+
+| Authority | `tipo` in the identity | `numero` | Key |
+|---|---|---|---|
+| `garante_privacy` | none: one register for every kind | the register number, 1–9999 | `garante_privacy:2023-03-30:112` |
+| `consob` | `delibera` | digits | `consob:delibera:2025-07-02:23623` |
+| `consob` | `comunicazione`, `richiamo_attenzione` | as the source writes it, upper case: `13/25`, `0117520`, `DEM/6064293` | `consob:comunicazione:2025-07-04:13/25` |
+
+- **A reference** is what a citation says, and may lack the day: «provv. n. 112/2023», «delibera
+  Consob n. 23623». The reader resolves it at the source (the register restarts each year, a
+  delibera's number never repeats) into the identity, which always has the full date, the source's.
+- **Attributes**, not identity: the Garante's `docweb` (always known once read) and `tipo` (the
+  portal's kind: «Ordinanza ingiunzione o revoca», «Parere del Garante», «Linee guida»…); for both
+  authorities `titolo` as the source writes it, and CONSOB's `data_pubblicazione`.
+- **The page**: `/provvedimenti/garante-privacy/2023-03-30/112`,
+  `/provvedimenti/consob/delibera/2025-07-02/23623`,
+  `/provvedimenti/consob/comunicazione/2025-07-04/13_25` (a number's «/» written «_», which no number
+  holds). A reference's page (`/provvedimenti/garante-privacy/2023/112`) resolves to it.
+
+**Labels** (proposed; the Garante's long form is the one the proposal of 12 October put to the owner):
+
+| | `citation` | `short` |
+|---|---|---|
+| Garante | «Garante privacy, provv. 30 marzo 2023, n. 112 [doc. web n. 9870832]» | «Garante privacy, provv. n. 112/2023» |
+| CONSOB, delibera | «Consob, delibera 2 luglio 2025, n. 23623» | «Consob, delibera n. 23623/2025» |
+| CONSOB, communication | «Consob, comunicazione 4 luglio 2025, n. 13/25» | «Consob, comunicazione n. 13/25» |
+| CONSOB, warning | «Consob, richiamo di attenzione 7 luglio 2025, n. 14/25» | «Consob, richiamo di attenzione n. 14/25» |
+
+The Garante's word is always «provv.», the register's, whatever the kind; the bracket is written when
+the web document number is known. A communication's short form adds «/<anno>» only when the number
+does not already end with the year («n. 0117520/2025»).
+
+**Words read** (the citation reader behind `/parse_decision` and the web palette's, pinned to the
+golden file as `measure_citations`): «Garante privacy, provv. 30 marzo 2023, n. 112», «Garante, provv.
+n. 112/2023», «GPDP, provvedimento n. 112 del 30 marzo 2023», «provv. Garante 10 giugno 2021, n. 231
+[doc. web n. 9677876]», «doc. web n. 9870832»; «delibera Consob n. 23623», «Consob, delibera 2 luglio
+2025, n. 23623», «Consob, comunicazione n. 13/25 del 4 luglio 2025», «Comunicazione Consob n.
+DEM/6064293 del 28 luglio 2006», «Consob, richiamo di attenzione n. 14/25». The authority must be
+written, except for «doc. web n. …», which only the Garante uses.
+
+## 4. What is read
+
+- **The text is the whole document element, block by block, in the page's order**: nothing is cut,
+  the portal's opening lines included, because no rule tells them from the measure on every page
+  (§1) and a rule that guesses would drop text on the page it gets wrong. A block is a direct child
+  with text; inside it a `<br>` is a `\n`, a run of spaces, tabs and line ends of the markup is one
+  space, every other character stays as the source wrote it (the non-breaking spaces too), and the
+  block is stripped at its edges. Images, scripts and empty blocks give nothing. The answer is
+  `testo: {testo}` (one field, blocks joined by `\n\n`), `identita`, `attributi`, `fonte` (name,
+  address of the page a reader would open).
+- **Rule 23 from the first pull request.** The projection is the decisions': each block stripped,
+  concatenated, every `\n` removed. `tests/test_measures_text_frozen.py` holds synthetic pages of both
+  sites (the SHA-256 and the length of each projection, never the text) and its `_local` twin real
+  ones, kept out of the repository. It binds from the pull request that first stores a mark on a
+  measure (§7): until then the block rule above can still be corrected, once.
+- **A document with no identity is still read**: a Garante document by its web document number (an
+  FAQ, an older measure), a CONSOB page by the slug a search result gave (an «Avviso», the
+  «Orientamenti»). It has no key, so it is not stored and takes no mark (Q1, Q2).
+- **A web document that is a file** (a PDF attachment) is `non_trovata` with the reason
+  `non_testuale` and the link to the source: `robots.txt` forbids the PDFs.
+- **Looking one up.** The Garante by number: the phrase «Registro dei provvedimenti n. N del» bounded
+  to the day or the year, then each candidate's page, kept only if its register line says that
+  number; none is `non_trovata`, two are `ambigua` with both. CONSOB: the number as a word, within
+  the kind and the date when given, kept only if the result's title names that kind and number; then
+  the page at the address the result gave.
+- **Pace and failures.** One request at a time to each site; three seconds between two to consob.it
+  (its `Crawl-delay`), the client's default to the Garante's. A 403 or a 429 is not retried: the route
+  answers `fonte_non_raggiungibile` and the source is left alone for ten minutes. A lookup costs two
+  requests, a search one; a search never opens the documents it lists.
+- **Brief copies, no archive** (G-531, taken for CONSOB too): a text read is kept 24 hours, a search
+  1 hour, an absence 1 hour, a failure never; the expired copies are deleted by the sweep that deletes
+  the decisions'. Nothing is downloaded that a user did not ask for.
+
+## 5. Routes (Python API, behind the login, in the contract's `legal-paths.json`)
+
+- `POST /fetch_measure` — `{autorita, numero, data | anno, tipo?}`, or `{autorita: garante_privacy,
+  docweb}`, or `{autorita: consob, pagina}` (a slug, checked against a strict pattern: never an
+  address) → `esito` trovata and ambigua 200, non_trovata 404, fonte_non_raggiungibile 503,
+  richiesta_non_valida 400, errore_interno 500: `/fetch_decision`'s outcomes.
+- `POST /search_measures` — `{autorita, q?, tipo?, dal?, al?, pagina?}` → `esito` risultati: a page
+  of the source's own list, each with what opens it (`docweb` or `pagina`), title, dates, kind, and
+  its `identita` when the list itself says it: a Bollettino title does, a Garante card gives the web
+  document number alone, and the identity is read from the page once it is opened. POST: the words
+  never sit in an address, and are never logged.
+- `POST /parse_decision` (internal) answers `{provvedimento: <reference>}` for a measure's words,
+  where it answered `corte_non_supportata: Garante`.
+
+## 6. How a user finds one
+
+1. **The citation**, in the search field and ⌘K: the forms of §3 open the measure's page.
+2. **One page, «Prassi e autorità»**, not a page per authority: a choice of authority (two today),
+   words, kind, dates; the source's results; a result opens in the reader. A third authority is one
+   more choice, not one more page.
+3. **Later**: the measures cited inside a text become links (the scanner behind
+   `decision_citations_in_text`), and an article lists the measures that cite it.
+
+## 7. The dossier
+
+- **An item `provvedimento`**: the identity, the attributes of §3 and a label the server recomputes
+  on every write from closed values; never the text. A strict schema on the server
+  (`schemas/measureItem.ts`) with its twin on the web; the trash, the Forum proposals, the published
+  environments and the study import rebuild it as they rebuild a `sentenza`.
+- **A migration**: `provvedimento` is added to the enums `DossierItemType` and `SuggestionItemType`
+  (two `ALTER TYPE … ADD VALUE`, written by hand, its number asked of the orchestrator; the local
+  mode's schema follows).
+- **`POST /api/dossiers/:id/decisions`** stores it: where it answered `court_not_supported` for the
+  Garante it answers `added`, with the measure's citation; CONSOB the same. Its outcomes do not
+  change. The MCP tool `omnilex_aggiungi_sentenze_dossier` (decided: one tool) says in its
+  description that it takes decisions and authorities' measures; the tools that list and delete
+  entries name a `provvedimento` by its citation.
+- **Marks** (highlights, notes, glosse) on a measure's text come after the reader and the item, in a
+  pull request of their own: the key space `conventions/sources/measure-keys.json`, the server's
+  target derivation, the web's renderer test. From that pull request the frozen test binds.
+- **Events.** The dossier's routes record no typed event today (the typed events of 7 December 2026
+  are Work's, local only), and the reading routes' rule is that nothing kept says what a lawyer read
+  or searched. This round adds no event log for measures alone: one for the dossier would be a
+  decision for norms and decisions too (Q5).
+
+## 8. Security and data
+
+- **Egress**: `www.garanteprivacy.it` and `www.consob.it` join `ALLOWED_HOSTS`; no address comes from
+  a request (a web document number is digits, a slug a strict pattern under a fixed prefix), and a
+  redirect is re-checked by the client as for every source.
+- **Personal data**: measures and sanctions name persons, as the authorities publish them. The
+  copies last 24 hours and are swept; the logs never hold an identity, a number, a slug or a searched
+  word (the decisions' rule); the repository holds synthetic pages only.
+- **The dossier holds no text**, so nothing of a measure reaches the pseudonymised mirror beyond its
+  identity and label, as for a decision.
+
+## 9. Questions for the owner
+
+| | Question | Recommendation | Built while it waits |
+|---|---|---|---|
+| Q1 | A Garante document with no register number (an older measure, an FAQ): can it be stored? | Yes, keyed by its web document number (`garante_privacy:docweb:1712680`), cited «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»: it is how lawyers cite those | read, not stored |
+| Q2 | CONSOB's documents with no number («Avviso», «Orientamenti»): stored? | Not yet: two of one day are told apart only by their subject. Read and linked | read, not stored |
+| Q3 | The citation forms of §3 | As written | as written, `proposed` in the golden file |
+| Q4 | CeRDEF (tax case law): a round of its own, after this one? | Yes | nothing |
+| Q5 | A typed event for what a user adds to a dossier (norms, decisions, measures)? | A decision of its own, for the three kinds together; the readings and the searches stay unrecorded | nothing |
+
+## 10. Calls made in this spec
+
+Each is the cheapest choice that can be undone, the owner's to overturn: the full date in every key,
+the delibere's too (uniform with the Garante's decided identity); «provv.» for every kind of the
+Garante's register; the whole document element as the text; one page «Prassi e autorità»; 24 hours for
+a copy; CONSOB under G-531's rule though the owner spoke of the Garante; the route names
+`/fetch_measure` and `/search_measures`; marks after the item.
+
+## 11. Pull requests
+
+1. **This document** (core, docs only).
+2. **Contract** (lexcraft-contracts, additions only): `golden.json` gains `measures` (identity, key,
+   path, labels) and `measure_citations`; `legal-paths.json` the two routes.
+3. **Core, readers**: `services/authorities/`, `/fetch_measure`, `/search_measures`, the citation
+   reader, the egress list, the frozen test, the sweep; the contract's pin moved.
+4. **Core, dossier**: the migration, the item schema and label, `POST /dossiers/:id/decisions`, the
+   places that rebuild an entry. **MCP** (lexcraft-mcp): the tool's description and the entry's name.
+5. **Web** (lexcraft-web), «base da rifinire (Luca)»: the citation in the search field and ⌘K, the
+   reading page, «Prassi e autorità», the dossier entry, the two authorities in `credits.ts`.
+6. **Marks on a measure** (core, contract, web), when 3–5 are merged.
+
+Each is verified by its area's suites on the files it touches, the readers by a live test (`-m
+live`) of three real documents per site, run by hand and never in CI.
