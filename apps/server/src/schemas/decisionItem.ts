@@ -83,8 +83,13 @@ export const decisionItemContentSchema = z
       if (value.parti !== undefined && eduLabelName(value.parti) !== value.parti) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parti'], message: 'il nome della causa non è un nome semplice' });
       }
-    } else if (value.data !== undefined || value.parti !== undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'la data e il nome della sentenza solo per la Corte EDU' });
+    } else {
+      if (value.data !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'la data della sentenza solo per la Corte EDU' });
+      }
+      if (value.parti !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parti'], message: 'il nome della causa solo per la Corte EDU' });
+      }
     }
     if (isAdminCourt(value.corte)) {
       if (value.archivio) {

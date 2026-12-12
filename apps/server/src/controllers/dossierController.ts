@@ -420,6 +420,12 @@ export const addDossierItem = async (req: Request, res: Response) => {
   // Outside the transaction: a decision of the ECtHR asks its source for the case's name.
   const prepared = await withSourceNameOf(checked);
   const item = await prisma.$transaction(async (tx) => {
+    // The lookup above can take seconds: read again, in the transaction, that the dossier is still there (it may
+    // have gone to the trash meanwhile), as `/decisions` does. A read with no lock, so the account's row is still
+    // the first lock `assertDossierRoom` takes.
+    if (prepared !== checked && !(await tx.dossier.findFirst({ where: { id, userId: req.user!.id }, select: { id: true } }))) {
+      throw new AppError(404, 'Dossier not found');
+    }
     await assertDossierRoom(tx, req.user!.id, { items: 1, into: { dossierId: id, items: 1 } });
     const maxPos = await tx.dossierItem.aggregate({
       where: { dossierId: id },

@@ -12,13 +12,19 @@ import { decisionKeyOf } from './resolveDecisions';
 import { eduLabelName, isEduCourt } from './eduCourt';
 import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent } from '../schemas/decisionItem';
 
+/**
+ * How long a write waits for the name: the name is optional and a later write of the item takes it again, so a
+ * source slow to answer does not hold the user's add (the reader's own lookups allow 30 seconds).
+ */
+export const NAME_TIMEOUT_MS = 8_000;
+
 /** The name the reader gives for exactly this judgment, passed through the gate; null when it gives none. */
 export async function eduNameFromSource(decision: Pick<DecisionItemContent, 'corte' | 'numero' | 'anno' | 'data'>): Promise<string | null> {
   if (!isEduCourt(decision.corte) || !decision.data) return null;
   try {
     const { status, data } = await postLegalApi('/fetch_decision', {
       corte: decision.corte, numero: decision.numero, anno: decision.anno, data: decision.data,
-    });
+    }, { signal: AbortSignal.timeout(NAME_TIMEOUT_MS) });
     if (status !== 200 || data.esito !== 'trovata') return null;
     const identity = data.identita as Record<string, unknown> | undefined;
     const attributes = data.attributi as Record<string, unknown> | undefined;

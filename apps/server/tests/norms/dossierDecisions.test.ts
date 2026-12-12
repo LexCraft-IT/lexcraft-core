@@ -467,6 +467,12 @@ describe('the ECtHR case\'s name, on the routes that take content from a request
     expect(starred.status).toBe(200);
     expect(starred.body.content).toMatchObject({ parti: 'Torreggiani e altri c. Italia', etichetta: NAMED, _dossierMeta: { important: true } });
     expect(fetchBodies).toEqual([]);
+    // rewritten as another judgment, the stored name goes: the source is asked, and its answer is for 43517, not 43519
+    const moved = await request(app).put(url).set(authHeader(alice)).send({ content: { ...starred.body.content, numero: 43519 } });
+    expect(moved.status).toBe(200);
+    expect(moved.body.content.numero).toBe(43519);
+    expect(moved.body.content.parti).toBeUndefined();
+    expect(fetchBodies.length).toBeGreaterThan(0);
     // an item written with no name takes the source's at its next write
     nock.cleanAll();
     const down = await add({ itemType: 'sentenza', title: 'x', content: content(43517, { data: '2013-01-08' }) });
