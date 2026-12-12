@@ -94,6 +94,12 @@ describe('the content of a `provvedimento` item', () => {
     ['a page that climbs', { ...consob, pagina: 'a/../b' }],
     ['a publication before the act', { ...consob, data_pubblicazione: '2025-07-03' }],
     ['no label at all', { ...garante, etichetta: undefined }],
+    ['a Garante document with neither number nor web document', { ...garante, numero: undefined, docweb: undefined }],
+    ['a CONSOB document with no number and no page', { autorita: 'consob', genere: 'avviso', data: '2025-05-09', etichetta: '-' }],
+    ['a CONSOB document with no number and no genre', { autorita: 'consob', pagina: 'avviso-1', data: '2025-05-09', etichetta: '-' }],
+    ['a genre the list does not have', { autorita: 'consob', pagina: 'avviso-1', genere: 'circolare', data: '2025-05-09', etichetta: '-' }],
+    ['a genre on a numbered measure', { ...consob, genere: 'avviso' }],
+    ['a kind on a document with no number', { autorita: 'consob', tipo: 'delibera', pagina: 'avviso-1', genere: 'avviso', data: '2025-05-09', etichetta: '-' }],
   ])('refuses %s', (_what, content) => {
     expect(refused(content)).toBe(true);
   });

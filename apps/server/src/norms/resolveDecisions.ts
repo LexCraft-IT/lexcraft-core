@@ -15,7 +15,7 @@ import { citeDecision, shortDecision, type CitableDecision } from './decisionCit
 import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent } from '../schemas/decisionItem';
 import { EU_CASE, EU_SECTION, isEuCourt } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, SEATS, isAdminCourt, isSeat, kindFamily } from './adminCourts';
-import { BOLLETTINO_PAGE, MAX_DOCWEB, citeMeasure, isAuthority, isConsobKind, measureKeyOf } from './measures';
+import { BOLLETTINO_PAGE, MAX_DOCWEB, citeMeasure, isAuthority, isConsobGenre, isConsobKind, measureKeyOf } from './measures';
 import { measureItemContentSchema, withMeasureLabel, type MeasureItemContent } from '../schemas/measureItem';
 
 export type DecisionOutcome =
@@ -217,7 +217,7 @@ const MEASURE_NOT_SHOWN =
 const MEASURE_NOT_VERIFIABLE = 'L\'elenco della fonte è troppo lungo per verificarlo: aggiungi la data del provvedimento.';
 const MEASURE_UNREADABLE = 'La fonte descrive questo provvedimento in un modo che VisuaLex non sa ancora conservare: non aggiunto.';
 const MEASURE_NOT_STORABLE =
-  'È un documento senza numero di registro: VisuaLex lo legge, ma non lo conserva ancora in una pratica.';
+  'È un documento senza numero né data (per esempio una FAQ): VisuaLex lo legge, ma non lo conserva in una pratica.';
 
 const romeToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 
@@ -225,14 +225,21 @@ const romeToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Eu
  *  closed values only and labelled by the server; null when the answer names none. */
 function measureFrom(identityRaw: unknown, attributesRaw: unknown): MeasureItemContent | null {
   if (!isObject(identityRaw)) return null;
-  const { autorita, tipo, numero, data } = identityRaw;
-  if (!isAuthority(autorita) || typeof numero !== 'string' || typeof data !== 'string') return null;
+  const { autorita, tipo, numero, data, genere } = identityRaw;
+  if (!isAuthority(autorita) || typeof data !== 'string') return null;
+  if (numero !== undefined && typeof numero !== 'string') return null;
   const attrs = isObject(attributesRaw) ? attributesRaw : {};
-  const { docweb, pagina, data_pubblicazione: published } = attrs;
   const consob = autorita === 'consob';
+  // A document with no number is identified by what opens it (G-752, G-753): read it from the identity.
+  const numbered = typeof numero === 'string';
+  const docweb = numbered ? attrs.docweb : identityRaw.docweb;
+  const pagina = numbered ? attrs.pagina : identityRaw.pagina;
+  const { data_pubblicazione: published } = attrs;
   const parsed = measureItemContentSchema.safeParse({
-    autorita, numero, data,
-    ...(consob && isConsobKind(tipo) ? { tipo } : {}),
+    autorita, data,
+    ...(numbered ? { numero } : {}),
+    ...(consob && numbered && isConsobKind(tipo) ? { tipo } : {}),
+    ...(consob && !numbered && isConsobGenre(genere) ? { genere } : {}),
     ...(!consob && typeof docweb === 'number' && Number.isInteger(docweb) && docweb >= 1 && docweb <= MAX_DOCWEB ? { docweb } : {}),
     ...(consob && typeof pagina === 'string' && pagina.length <= 200 && BOLLETTINO_PAGE.test(pagina) ? { pagina } : {}),
     // a publication date the schema would refuse (in the future, before the act) is dropped, never the measure
@@ -254,7 +261,7 @@ async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<Deci
   }
   const { status, data } = answer;
   if (status === 200 && data.esito === 'trovata') {
-    // read and without an identity (an FAQ, a measure from before the register, an «Avviso»)
+    // read and without an identity: a document that bears no day (an FAQ)
     if (data.identita === null) return { outcome: 'not_storable', detail: MEASURE_NOT_STORABLE };
     const measure = measureFrom(data.identita, data.attributi);
     // the source answered, with an identity the item schema refuses: retrying would not help
