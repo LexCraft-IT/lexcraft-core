@@ -1,6 +1,6 @@
 # The desktop app reads the sources itself: self-hosted, or hosted by LexCraft
 
-Status: draft, 12 December 2026. Not decided yet: the questions in «Decisions for the owners».
+Status: decided, 12 December 2026 (the owners' answers on the plancia, G-761…G-769, are in «Decisions for the owners»).
 
 ## The owner's words
 
@@ -30,7 +30,7 @@ option for those who subscribe.
 
 ## Two modes
 
-| | Self-hosted (the default) | Hosted by LexCraft (subscription) |
+| | Self-hosted | Hosted by LexCraft (subscription) |
 | --- | --- | --- |
 | Who asks the sources | the lawyer's computer, through the scrapers in the app | the association's servers |
 | What leaves the computer | the requests to the public sources (Normattiva, EUR-Lex/CELLAR, Italgiure, the Corte costituzionale's open data, giustizia-amministrativa.it, HUDOC…), from the lawyer's own address | the search words and the norms read, to LexCraft (as on the web: G-659's consent words) |
@@ -52,7 +52,7 @@ the fields each source route reads, and that filter stays in front of both upstr
 - **online**: as today (G-659), with the account's token.
 
 The mode is the lawyer's setting («Fonti: sul computer / con LexCraft online»), kept in the local database's settings.
-Self-hosted is the default. When the hosted mode is chosen but the account cannot be used (signed out, no
+The app asks it at its first start (G-764), saying what each mode sends where; it can be changed in the settings. When the hosted mode is chosen but the account cannot be used (signed out, no
 subscription, the server down), the local server says so in words and offers the local mode; it never switches by
 itself, so the lawyer always knows where the words go.
 
@@ -69,7 +69,7 @@ Nothing in the web changes: it still calls the same relative routes.
   `tests/test_dependency_lock.py`). Redis is not shipped: the cache is the filesystem, as in the container.
 - **Not shipped:** MERL-T, the Massimario's build from the portal, the timing and replay harnesses, the tests.
 - **Chromium.** Two things need a browser: EUR-Lex's site when CELLAR does not have the act (an AWS WAF challenge
-  answers a plain client) and `/export_pdf`. Chromium is about 150 MB more. Proposed: not in the installer; downloaded
+  answers a plain client) and `/export_pdf`. Chromium is about 150 MB more. Not in the installer (G-765): downloaded
   on request like a heavy base (§5), the first time one of the two is needed, with the size said. Until then an EU act
   is read from CELLAR only and the PDF export says it needs the component.
 - **Size.** To be measured on the first build (Python and the wheels on both platforms); the estimate is 60–100 MB
@@ -86,6 +86,12 @@ Nothing in the web changes: it still calls the same relative routes.
 - **Its data** under the app's data folder: `download/` (the caches, the decision bundles, the indices), and nothing
   else. The persistent cache keeps its prune (2 GB ceiling for Normattiva's pages, the six-hour sweep): on a laptop the
   ceiling may need to be lower, a setting of the shell.
+- **Citex** (G-761, «al massimo della sua capacità», with the deduced references on): its weights ship with the
+  scrapers' process (263 MB, the 1.1.0 package), so the citations between norms are read on the computer too; on
+  request like a heavy base if the installer's weight asks it.
+- **PseudoCraft** (G-769: Python in the app, the weight accepted; it replaces G-694's Rust-only plan for the first
+  release): it runs in the same bundled Python, its models a heavy base on request. Its own spec covers the practice's
+  pseudonymised counterpart (G-771, G-772).
 - **Logs** at INFO, in the app's log folder, with the rules of `services/visualex/CLAUDE.md` «What the log holds»: no
   norm, no decision key, no searched word.
 - **Egress** unchanged: `tools/egress.py`'s allow-list, the shared client's per-host queues and pauses, the honest
@@ -113,13 +119,21 @@ A source changes its page and the reader breaks: the fix must reach the lawyers 
 | Base | What | Size | How it arrives |
 | --- | --- | --- | --- |
 | Corte costituzionale | the open-data bundles (1956 to today) and the word index built from them (`corte_cost_search.py`) | ~450 MB of index, measured 12 December 2026 | the first search of that court: the bundles are downloaded from the court's site and the index built on the computer (21 s measured), with the size said first |
-| Massimario's reviews | the store `rassegne-v2.sqlite3` | ~295 MB | **to decide** (question 3): the prose is the Office's (rassegne design §7) |
+| Massimario's reviews | the store `rassegne-v2.sqlite3` | ~295 MB | built on the computer from the portal, slowly (G-766): the build's `--portal` mode, paced (≥ 1.5 s a request, a 403 or 429 a stop and a later retry), volume by volume in the background, the panel showing what is built so far. Nothing of the Office's prose is distributed by us |
 | Chromium | the browser for EUR-Lex's fallback and the PDF export | ~150 MB | the first time either is needed |
 
 Each one: a question before the download, with the size; the progress; a place in the settings to see what is on the
 computer and to remove it.
 
-### 6. Hosted by LexCraft
+### 6. Learn and the personal data's synchronisation (G-763, G-773)
+
+Learn is the same in the web and the app. The lawyer's personal study (cards, own traces, progress) and the official
+traces (from the database, shipped with the app's releases) live in the app; the web holds the shared part (corrections
+shared, discussions on traces, shared cards and traces). The personal part moves between devices three ways, the same
+as the sources: automatically with the lawyer's own LexCraft server (self-hosted), with the subscription (the
+association's cloud), or by hand with a JSON file (export and import).
+
+### 7. Hosted by LexCraft
 
 The path of G-659, unchanged: the account, `sources:read`, the token in the shell. What the subscription adds
 (faster loading, shared caches, nothing to download) is a property of the server, not of the app. The subscription's
@@ -149,17 +163,15 @@ check (a scope, or a claim the gate reads) belongs to the billing design, not he
    the reviews if question 3 allows it.
 5. **Hosted**: when the online server exists.
 
-## Decisions for the owners
+## Decisions for the owners (answered on the plancia, 12 December 2026)
 
-1. **The mode when the app starts the first time.** Proposed: self-hosted, with one line saying that LexCraft online is
-   faster for subscribers.
-2. **Chromium on request** (§2) rather than in the installer. Proposed: on request.
-3. **The Massimario's reviews in self-hosted.** The prose is the Office's: distributing a store built by us may need
-   the Office's leave; building it on the computer means asking the portal from every lawyer's address (paced, behind a
-   firewall that refuses bursts). Options: (a) hosted only; (b) built on the computer from the portal, slowly; (c) ask
-   the Office.
-4. **The disk ceiling** of the caches on a laptop (2 GB today on the server).
-5. **Intel Macs** (10.9 of the local-mode spec): a third Python build.
+- G-764 the mode at the first start: asked to the lawyer. G-765 Chromium: downloaded when needed, its size said.
+- G-766 the Massimario's reviews: built on the computer from the portal, slowly. G-767 the caches' ceiling on a
+  laptop: 1 GB, changeable in the settings. G-768 Intel Macs: not before the first release.
+- G-761 citex in the self-hosted app with its weights («ABbiamo già chiuso quel tema, non siamo in conflitto con
+  anthropic»). G-769 PseudoCraft in Python in the app, the weight accepted.
+- G-762 the order: these sources first; the small defects of the owners' memo of 19:44 in parallel; then a spec each for
+  the single Quadro and for the accounting.
 
 ## Not in this change
 
