@@ -92,13 +92,16 @@ const future = () => Math.floor(Date.now() / 1000) + 600;
 const source = (r: Running) => call(r.port, { method: 'POST', path: '/fetch_article_text', headers: { cookie: r.cookie }, body: { act_type: 'codice civile', article: '1453' } });
 
 afterEach(async () => {
-  for (const r of running.splice(0)) {
+  // Every process first, then the folders: two launches may share one (the next launch of the same data), and Windows
+  // refuses to remove a folder a running process holds.
+  const done = running.splice(0);
+  for (const r of done) {
     if (r.child.exitCode === null) {
       r.child.stdin!.end();
       await r.exited;
     }
-    rmSync(r.root, { recursive: true, force: true });
   }
+  for (const root of new Set(done.map((r) => r.root))) rmSync(root, { recursive: true, force: true });
 });
 
 describe('the entry point with an online origin', () => {
