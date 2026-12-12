@@ -1,6 +1,6 @@
 # The Garante and the European Court of Human Rights in a dossier — proposal
 
-**Status:** proposal answered, nothing built. It is what is left of `2026-10-08-mcp-decisions-design.md` (pull request #112) after `2026-10-12-decisions-mcp-and-eu-courts-design.md` and `2026-10-12-administrative-courts-design.md` built the rest. The owner answered §5 on 13 October 2026; a design for both can now be written.
+**Status:** proposal answered. The European Court of Human Rights was measured on 12 December 2026 and has its design in `2026-12-12-ecthr-reader-design.md`; of the Garante nothing is built here. It is what is left of `2026-10-08-mcp-decisions-design.md` (pull request #112) after `2026-10-12-decisions-mcp-and-eu-courts-design.md` and `2026-10-12-administrative-courts-design.md` built the rest. The owner answered §5 on 13 October 2026; a design for both can now be written.
 **Decided already** (the owner's answers to #112 §7, 12 October 2026, as recorded in `2026-10-12-decisions-mcp-and-eu-courts-design.md` §1):
 
 - Q5 — the Garante is **a new item type, «provvedimento»**, with a small design of its own; not a `sentenza` with a court of its own.
