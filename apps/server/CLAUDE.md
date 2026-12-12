@@ -626,7 +626,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   10 minutes; dead rows swept at most daily on a sign-in.
   `middleware/webSession.ts`, mounted on `/api` before the ingress's login check
   and the limiters, sets `req.user` and `req.webSessionId`; a Bearer token takes
-  precedence until the web has moved. Sign-in opens a session only for a request
+  precedence until the web has moved. Its `forgetDeadSession`, at `GET /api/auth/me`,
+  clears in the 401 a session cookie that opens no session (over, revoked), so the
+  browser stops sending it: the ingress never reads a request carrying one as
+  anonymous (G-774). Sign-in opens a session only for a request
   with `X-VisuaLex-Client: web` (answering the user, no tokens), otherwise the
   tokens as before. Routes: `POST /auth/logout`, `GET /auth/sessions`,
   `DELETE /auth/sessions/:id`, `POST /auth/logout-all`. What ends sessions
