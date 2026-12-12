@@ -118,16 +118,26 @@ Justice. They become **one list** with one set of controls:
 The palette's look (point 7): a proposal with a mockup for the web owner, no restyle. Merit courts. Cassazione before
 2021 (not public). EU courts by words.
 
-## Questions for the owners
+## The owners' answers (12 December 2026, on Guglielmo's plancia)
 
-| # | Question | Proposal (the cheapest reversible choice, built unless you say otherwise) |
+| # | Question | Answer, verbatim |
 |---|---|---|
-| Q1 | The selector: automatic by default with a lock on press (A), or always chosen first (empty until pressed)? | Automatic with lock. |
-| Q2 | Does «Prassi» (Garante, CONSOB, T157) become a fourth choice of the selector, or a court under «Sentenza»? | Under «Sentenza» as «Autorità» until T157 lands, then your call. |
-| Q3 | The topic list across courts: one list newest first with a court column, or grouped by court? | One list, newest first, the court as the row's first word, a toggle per court. |
-| Q4 | Measuring the administrative portal's advanced search needs a few requests to the portal from the development stack: may the session make them? | Yes, a handful, from the API as the reader does today. |
-| Q5 | «Maschere»: the three rows (all these words, this phrase, none of these) as a small form, or also a query syntax (`+parola -parola "frase"`) for the expert? | The form only; the syntax later if asked. |
-| Q6 | The article's panel asks the Cassazione on opening (one request per article opened with the panel), instead of behind a button: acceptable for the archive's quota? | Yes, with the session cache as today; behind the button again if the quota complains. |
+| Q1 (G-734) | The selector: automatic with a lock on press, or always chosen first? | «Automatico, bloccato quando lo premi» |
+| Q2 (G-735) | Garante and CONSOB in the selector | «Sotto «Sentenza», come «Autorità»» |
+| Q3 (G-736) | The topic list across courts | «Raggruppati per corte» — not the single list this design proposed: §B is amended below |
+| Q4 (G-737) | Measuring the administrative portal's advanced search | «Sì, poche richieste» |
+| Q5 (G-738) | «Maschere»: the form only, or also an expert syntax? | «Anche la sintassi per esperti» — §C is amended below |
+| Q6 (G-739) | The article's panel asks the Cassazione on opening | «Sì, con la cache della sessione» |
+| (G-740) | Two windows beside on a laptop: the panel gives way | «Il pannello lascia il posto e le sezioni vanno sotto il testo» · nota «Vede Luca» |
+
+**Amendments.**
+- §B: the topic window lists **one group per court** (Cassazione, Corte costituzionale, giustizia amministrativa…),
+  each with its own count, limits line and «Altri risultati»; the courts' toggles stay at the head, and the word
+  filter and the years narrow every group.
+- §C: beside the form, the field takes an **expert syntax**: `+parola` (must be there), `-parola` (must not),
+  `"frase esatta"`, plain words all required. It is read in the browser into the same three lists the form fills, so
+  the source still receives words only (each quoted and escaped, never a field or an operator of its own); a syntax
+  error is said in words and nothing is sent.
 
 ## Build order (a working base for the web owner to refine)
 
