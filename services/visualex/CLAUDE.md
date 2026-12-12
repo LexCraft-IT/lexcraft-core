@@ -713,9 +713,10 @@ POST unless noted, JSON bodies.
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the
   authority; a refusal, a closed gate, a timeout, a page the reader does not know),
   richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
-  a search and a page; what was read is kept a day. **Not routed by the ingress nor proxied by Vite
-  yet**: the contract's `legal-paths.json`, the Caddyfile and the gate's price come with the pull
-  request that opens it to the browser. Design:
+  at worst a search and up to four documents (Garante) or up to three pages of the Bollettino and the
+  document (CONSOB); what was read is kept a day. Routed by the ingress's `@legal` behind the login,
+  priced 2 points by the scrape gate, forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`);
+  Vite's proxy is lexcraft-web's. Design:
   docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md
 - `/search_measures` — a page of an authority's own list, newest first: `{autorita, q?, tipo?, dal?,
   al?, pagina?}` (`q` at most 200 characters, sent to the source as typed: the Garante's portal
@@ -729,7 +730,8 @@ POST unless noted, JSON bodies.
   `identita` only where the title names a kind and a number; `tipi`), richiesta_non_valida 400,
   fonte_non_raggiungibile 503 (never an empty list), errore_interno 500. One request to the source,
   none to the documents listed; a page is kept an hour under a hash of the request. POST only, the
-  words never logged. Not routed by the ingress yet, as `/fetch_measure`
+  words never logged. Routed by the ingress's `@legal` behind the login at the default price (1
+  point), forwarded by the local mode, as `/fetch_measure`
 - `/fetch_decision_pdf` — `{corte: cassazione, archivio, numero, anno}` → the court's original
   PDF of a decision as `application/pdf` bytes (an attachment), the ones a lookup cached or
   fetched once; `non_disponibile` 404, fonte_non_raggiungibile 503, richiesta_non_valida 400.
