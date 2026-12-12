@@ -40,6 +40,18 @@ export async function viewEvent(tx: WorkTx, row: LoadedEvent, today: string) {
   return (await viewEvents(tx, [row], today))[0];
 }
 
+/**
+ * The name of each practice: its dossier's, as the lawyer wrote it when the practice was opened or renamed (spec §8.1).
+ * The dossier is the user's own; one the practice no longer finds gives no name.
+ */
+export async function practiceNames(tx: WorkTx, practices: ReadonlyArray<{ dossierId: string }>): Promise<Map<string, string>> {
+  const names = new Map<string, string>();
+  for (const part of chunks([...new Set(practices.map((practice) => practice.dossierId))])) {
+    for (const dossier of await tx.dossier.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) names.set(dossier.id, dossier.name);
+  }
+  return names;
+}
+
 /** The practice of a code, live (404 otherwise). */
 export async function livePractice(tx: WorkTx, registerId: string, code: string) {
   const row = await tx.workPractice.findFirst({ where: { registerId, code, deletedAt: null } });
