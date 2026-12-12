@@ -128,7 +128,7 @@ date and its number.** The Garante's is the owner's decision; CONSOB's follows i
   `/provvedimenti/consob/comunicazione/2025-07-04/13_25`. A reference's page resolves to it:
   `/provvedimenti/garante-privacy/2023/112`, `/provvedimenti/consob/delibera/23623`.
 
-**Labels** (proposed; the Garante's long form is the one the proposal of 12 October put to the owner):
+**Labels** (decided: the owner approved these forms on 12 December 2026, G-754, «Sì, vanno bene»):
 
 | | `citation` | `short` |
 |---|---|---|
@@ -183,7 +183,7 @@ disagrees with the year written beside the number makes the words unreadable.
   8 aprile 2010 [doc. web n. 1712680]» (decided); a CONSOB document with no number («Avviso»,
   «Orientamenti») by its page of the Bollettino and what it is (`genere`, a closed list read from the
   start of its title), key `consob:pagina:<page>`, cited «Consob, avviso 9 maggio 2025»
-  (proposed: two of one day share a label, the key tells them apart). One that bears no day (an
+  (decided, G-753: two of one day share a label, the key tells them apart). One that bears no day (an
   FAQ) has no identity: read, never stored. Marks on one wait for a rule on where its text begins.
 - **A web document the portal does not show** is `non_trovata` with the reason `non_disponibile`:
   its page says the same words for a number that does not exist and for one published as a file (a
@@ -287,8 +287,8 @@ Answered on 12 December 2026 (the owner's decisions page, relayed): Q1 = G-752, 
 doc. web, citato «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»»; Q2 = G-753, «Sì»
 (stored, against the recommendation); Q4 = G-755, «Sì»: CeRDEF in a round of its own, after this
 one; Q5 = G-756, «Sì, come decisione a sé per i tre tipi insieme»: a design of its own for the typed
-events of norms, decisions and measures, not this round's. Q3 = G-754 is open, rewritten with
-examples: the labels stay `proposed`. G-735 (the ⌘K's selector, T158's): «Sotto «Sentenza», come
+events of norms, decisions and measures, not this round's. Q3 = G-754, «Sì, vanno bene»: the citation forms
+of §3 are decided, and the golden file's labels are no longer `proposed`. G-735 (the ⌘K's selector, T158's): «Sotto «Sentenza», come
 «Autorità»».
 
 | | Question | Recommendation | Built while it waits |
