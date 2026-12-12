@@ -22,7 +22,7 @@ import {
 const ISO_DAY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 
 /** A real day of the calendar, not after today in Rome: the citation spells the date. */
-function realDay(iso: string): boolean {
+export function realDay(iso: string): boolean {
   if (!ISO_DAY.test(iso)) return false;
   const [year, month, day] = iso.split('-').map(Number);
   const date = new Date(Date.UTC(year, month - 1, day));

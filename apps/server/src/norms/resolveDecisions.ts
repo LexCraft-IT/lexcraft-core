@@ -16,7 +16,7 @@ import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent 
 import { EU_CASE, EU_SECTION, isEuCourt } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, SEATS, isAdminCourt, isSeat, kindFamily } from './adminCourts';
 import { BOLLETTINO_PAGE, MAX_DOCWEB, citeMeasure, isAuthority, isConsobGenre, isConsobKind, measureKeyOf } from './measures';
-import { measureItemContentSchema, withMeasureLabel, type MeasureItemContent } from '../schemas/measureItem';
+import { measureItemContentSchema, realDay, withMeasureLabel, type MeasureItemContent } from '../schemas/measureItem';
 
 export type DecisionOutcome =
   | 'resolved'
@@ -225,7 +225,8 @@ const romeToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Eu
  *  closed values only and labelled by the server; null when the answer names none. */
 function measureFrom(identityRaw: unknown, attributesRaw: unknown): MeasureItemContent | null {
   if (!isObject(identityRaw)) return null;
-  const { autorita, tipo, numero, data, genere } = identityRaw;
+  const { autorita, tipo, data, genere } = identityRaw;
+  const numero = identityRaw.numero ?? undefined; // a null number is an absent one
   if (!isAuthority(autorita) || typeof data !== 'string') return null;
   if (numero !== undefined && typeof numero !== 'string') return null;
   const attrs = isObject(attributesRaw) ? attributesRaw : {};
@@ -243,7 +244,7 @@ function measureFrom(identityRaw: unknown, attributesRaw: unknown): MeasureItemC
     ...(!consob && typeof docweb === 'number' && Number.isInteger(docweb) && docweb >= 1 && docweb <= MAX_DOCWEB ? { docweb } : {}),
     ...(consob && typeof pagina === 'string' && pagina.length <= 200 && BOLLETTINO_PAGE.test(pagina) ? { pagina } : {}),
     // a publication date the schema would refuse (in the future, before the act) is dropped, never the measure
-    ...(consob && typeof published === 'string' && ISO_DAY.test(published) && published >= data && published <= romeToday()
+    ...(consob && typeof published === 'string' && realDay(published) && published >= data && published <= romeToday()
       ? { data_pubblicazione: published } : {}),
     etichetta: '-',
   });
@@ -275,7 +276,7 @@ async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<Deci
       .map((c) => citeMeasure(c));
     return {
       outcome: 'ambiguous',
-      detail: `Più provvedimenti con questo numero: ${cited.join('; ')}. Indica la data.`,
+      detail: cited.length ? `Più provvedimenti con questo numero: ${cited.join('; ')}. Indica la data.` : 'Più provvedimenti con questo numero. Indica la data.',
       ...(cited.length ? { candidates: cited } : {}),
     };
   }
