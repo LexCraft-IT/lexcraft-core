@@ -1,6 +1,6 @@
 # The European Court of Human Rights as a source — measure and design
 
-**Status:** measured on 12 December 2026; design proposed and, the same day, amended where building it
+**Status:** measured on 12 December 2026; answered by the owner the same evening (§5) except the case's name in a dossier's row; design proposed and, the same day, amended where building it
 and its independent review showed a better choice (the address, the labels, the list numbers, the citation
 with no court: each is marked «amended»). It closes §4 of
 `2026-10-12-garante-and-ecthr-proposal.md` («To be measured on HUDOC before choosing»).
@@ -402,6 +402,18 @@ nowhere to live; the search is one function away in the reader when it does.
 - A fourth block for the separate opinions (§3.3).
 
 ## 5. Questions for the owner
+
+**Answered on 12 December 2026** (the owner's decisions page, relayed by a work session):
+
+- Q1 and Q3 (G-744): «Confermo entrambe» — the identity of §3.1 and the language of §3.3.
+  The identity and the address are now `decided` in the golden file; the labels stay `proposed`.
+- Q4 (G-743): «Sì, con i numeri», with the note «calcola che si può anche migrare, le note sono
+  tutte di test»: the reader writes the numbers of an ordered list as a browser draws them.
+- Q5 (G-746): «Sì, in un giro dopo» — the Convention as an act, in a later round.
+- Q6 (G-747): «Sì» — decisions on admissibility, in a second round.
+- Q2 (G-745, the case's name in a dossier's row): rewritten on the decisions page, still open.
+
+The questions as they were asked:
 
 None blocks the work; each has the cheapest reversible choice taken above.
 
