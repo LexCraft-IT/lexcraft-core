@@ -42,7 +42,8 @@ export async function viewEvent(tx: WorkTx, row: LoadedEvent, today: string) {
 
 /**
  * The name of each practice: its dossier's, as the lawyer wrote it when the practice was opened or renamed (spec §8.1).
- * The dossier is the user's own; one the practice no longer finds gives no name.
+ * Read by id alone: the caller passes practices of the user's own register, whose dossiers were checked as the user's
+ * when the practice was made (`createPracticeIn`). A dossier no longer there gives no name.
  */
 export async function practiceNames(tx: WorkTx, practices: ReadonlyArray<{ dossierId: string }>): Promise<Map<string, string>> {
   const names = new Map<string, string>();
