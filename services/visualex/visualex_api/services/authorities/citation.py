@@ -64,26 +64,45 @@ def _day(match: re.Match[str]) -> str | None:
         return None
 
 
-def _dated(rest: str, autorita: str, today: date) -> tuple[str | None, bool]:
-    """The first date written, when it is a day the authority existed on; the flag says a date
-    was written and cannot be one."""
-    match = _DATE.search(rest)
-    if not match:
-        return None, False
-    day = _day(match)
-    if day is None or not f"{FIRST_YEAR[autorita]}-01-01" <= day <= today.isoformat():
-        return None, True
-    return day, False
+#: how far after a number its own date may begin («n. 112 del 30 marzo 2023», «n. 5 dell'8 maggio 2014»)
+_NEAR = 12
 
 
-def _number_and_year(rest: str) -> tuple[str | None, str | None]:
-    """A number of digits and the year written with it («n. 112/2023», «n. 112 del 2023»)."""
-    pair = _NUMBER_YEAR.search(rest)
+def _own_date(text: str, number: tuple[int, int], autorita: str, today: date) -> tuple[str | None, bool]:
+    """The measure's own day: the first date written before its number, or right after it. A date
+    written further on is another act's («n. 112 del 2023, confermato dal Tribunale il 5 maggio
+    2024») and is not read. The flag says the measure's date was written and cannot be one."""
+    number_start, number_end = number
+    for match in _DATE.finditer(text):
+        if match.start() >= number_start and match.start() - number_end > _NEAR:
+            break
+        day = _day(match)
+        if day is None or not f"{FIRST_YEAR[autorita]}-01-01" <= day <= today.isoformat():
+            return None, True
+        return day, False
+    return None, False
+
+
+def _digits(text: str, pos: int = 0) -> tuple[str, str | None, tuple[int, int]] | None:
+    """The first number of digits written from `pos` on, the year written with it («n. 112/2023»,
+    «n. 112 del 2023») and where the two are."""
+    pair = _NUMBER_YEAR.search(text, pos)
     if pair:
         return (pair.group(1) or pair.group(5),
-                pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6))
-    only = _NUMBER_ONLY.search(rest)
-    return (only.group(1) if only else None), None
+                pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6), pair.span())
+    only = _NUMBER_ONLY.search(text, pos)
+    return (only.group(1), None, only.span()) if only else None
+
+
+def _year(raw: str | None, data: str | None, autorita: str, today: date) -> tuple[int | None, bool]:
+    """The year written beside a number, when the authority existed in it; the flag says the
+    words cannot be read: a year out of range, or another year than the measure's own date."""
+    if raw is None:
+        return None, False
+    anno = expand_two_digit_year(raw)
+    if not FIRST_YEAR[autorita] <= anno <= today.year or (data is not None and int(data[:4]) != anno):
+        return None, True
+    return anno, False
 
 
 def _garante(scanned: str, named: bool, today: date) -> dict[str, Any] | None:
@@ -93,62 +112,61 @@ def _garante(scanned: str, named: bool, today: date) -> dict[str, Any] | None:
         return None
     if not named and docweb is None:
         return None  # a bare «Garante» with no web document: it could be another authority
-    rest = _DOCWEB.sub(" ", scanned)
-    numero_raw, year_raw = _number_and_year(rest)
-    data, bad_date = _dated(rest, GARANTE, today)
-    if bad_date:
-        return None
+    rest = _DOCWEB.sub(lambda found: " " * len(found.group(0)), scanned)
     ref: dict[str, Any] = {"autorita": GARANTE}
-    numero = str(int(numero_raw)) if numero_raw else None
-    if numero is not None and NUMERO_REGISTRO.fullmatch(numero):
+    written = _digits(rest)
+    if written is not None:
+        numero_raw, year_raw, span = written
+        numero = str(int(numero_raw))
+        if not NUMERO_REGISTRO.fullmatch(numero):
+            return None
+        data, bad_date = _own_date(rest, span, GARANTE, today)
+        anno, bad_year = _year(year_raw, data, GARANTE, today)
+        if bad_date or bad_year:
+            return None
         if data is not None:
             ref.update(numero=numero, data=data)
-        elif year_raw is not None:
-            anno = expand_two_digit_year(year_raw)
-            if not FIRST_YEAR[GARANTE] <= anno <= today.year:
-                return None
+        elif anno is not None:
             ref.update(numero=numero, anno=anno)
         elif docweb is None:
             return None  # a number with no year: the register restarts each year
-    elif numero is not None:
-        return None
     if docweb is not None:
         ref["docweb"] = docweb
     return ref if len(ref) > 1 else None
 
 
 def _consob(scanned: str, today: date) -> dict[str, Any] | None:
-    if _RICHIAMO.search(scanned):
-        tipo = "richiamo_attenzione"
-    elif _DELIBERA.search(scanned):
-        tipo = "delibera"
-    elif _COMUNICAZIONE.search(scanned):
-        tipo = "comunicazione"
-    else:
+    # the kind written first is the measure's: one written later is of an act it cites
+    kinds = [(found.start(), tipo) for tipo, pattern in (
+        ("richiamo_attenzione", _RICHIAMO), ("delibera", _DELIBERA), ("comunicazione", _COMUNICAZIONE))
+        if (found := pattern.search(scanned))]
+    if not kinds:
         return None
-    data, bad_date = _dated(scanned, CONSOB, today)
-    if bad_date:
-        return None
+    start, tipo = min(kinds)
     ref: dict[str, Any] = {"autorita": CONSOB, "tipo": tipo}
     if tipo == "delibera":
-        numero_raw, year_raw = _number_and_year(scanned)
-        numero = str(int(numero_raw)) if numero_raw else None
-        if numero is None or not NUMERO_DELIBERA.fullmatch(numero):
+        written = _digits(scanned, start)
+        if written is None:
             return None
-        ref["numero"] = numero
-        if data is None and year_raw is not None:
-            anno = expand_two_digit_year(year_raw)
-            if not FIRST_YEAR[CONSOB] <= anno <= today.year:
-                return None
-            ref["anno"] = anno
+        numero_raw, year_raw, span = written
+        numero = str(int(numero_raw))
+        if not NUMERO_DELIBERA.fullmatch(numero):
+            return None
     else:
-        written = _PROTOCOL.search(scanned)
-        numero = written.group(1).upper() if written else None
+        protocol = _PROTOCOL.search(scanned, start)
+        numero = protocol.group(1).upper() if protocol else None
         if numero is None or not NUMERO_PROTOCOLLO.fullmatch(numero) or not any(c.isdigit() for c in numero):
             return None
-        ref["numero"] = numero
+        year_raw, span = None, protocol.span()
+    data, bad_date = _own_date(scanned, span, CONSOB, today)
+    anno, bad_year = _year(year_raw, data, CONSOB, today)
+    if bad_date or bad_year:
+        return None
+    ref["numero"] = numero
     if data is not None:
         ref["data"] = data
+    elif anno is not None:
+        ref["anno"] = anno
     return ref
 
 

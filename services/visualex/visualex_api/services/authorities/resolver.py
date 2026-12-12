@@ -171,27 +171,36 @@ class MeasureResolver:
         key = reference_key(ref)
         known = await self.found.get(key)
         hints = [known["docweb"]] if known else ([ref.docweb] if ref.docweb else [])
-        if not known and await self.absent.get(key) is not None:
+        # the key does not hold the web document a citation names: an absence remembered for the
+        # number never hides the page the citation itself points to
+        absent = not known and await self.absent.get(key) is not None
+        if absent and not hints:
             return Outcome("non_trovata", motivo="inesistente")
 
-        async def lookup() -> list[Measure]:
+        async def lookup() -> tuple[list[Measure], bool]:
+            """The pages that are the measure, and whether every candidate was read."""
             # the page a citation names, or the one found before, is read first: one request
             for docweb in hints:
                 measure = await self._garante_document(docweb)
                 if measure is not None and _matches(measure.identita, ref):
-                    return [measure]
+                    return [measure], True
+            if absent:
+                return [], True  # the search found none a little while ago
             dal, al = _year_bounds(ref)
-            cards = await self.garante.candidates(ref.numero, dal, al)
+            page = await self.garante.candidates(ref.numero, dal, al)
             # the documents the portal dates to the day asked for are opened first
-            cards.sort(key=lambda card: card.data != ref.data)
+            cards = sorted(page.risultati, key=lambda card: card.data != ref.data)
             matching: list[Measure] = []
             for card in cards[:MAX_CANDIDATES]:
                 measure = await self._garante_document(card.docweb, card.tipologia)
                 if measure is not None and _matches(measure.identita, ref):
                     matching.append(measure)
-            return matching
+            return matching, len(cards) <= MAX_CANDIDATES and page.totale <= len(cards)
 
-        matching = await self._source(GARANTE, GARANTE_TIMEOUT, lookup)
+        matching, whole = await self._source(GARANTE, GARANTE_TIMEOUT, lookup)
+        if not matching and not whole:
+            # more documents hold that line than were opened: the source did not say
+            return Outcome("non_trovata", motivo="non_verificabile")
         if not matching:
             await self.absent.set(key, True)
             return Outcome("non_trovata", motivo="inesistente")
@@ -226,9 +235,12 @@ class MeasureResolver:
         return measure
 
     async def remember_listed(self, results: list[consob_site.Result]) -> None:
-        """What a search listed, so that opening one of its measures costs the page alone."""
-        for result in results:
-            if result.identita is not None and result.pagina:
+        """What a search listed, so that opening one of its measures costs the page alone. A kind,
+        number and day the list gives to two pages is not remembered: a lookup must say `ambigua`."""
+        named = [result for result in results if result.identita is not None and result.pagina]
+        keys = [result.identita.key() for result in named]
+        for result in named:
+            if keys.count(result.identita.key()) == 1:
                 await self.found.set(identity_key(result.identita), {"listed": _listed(result)})
 
     async def _consob(self, ref: Reference) -> Outcome:
@@ -244,7 +256,7 @@ class MeasureResolver:
 
         async def lookup() -> tuple[list[consob_site.Result], bool]:
             """The results that are the measure, and whether the whole list was read."""
-            if known:
+            if known and _matches(_unlisted(known["listed"]).identita, ref):
                 return [_unlisted(known["listed"])], True
             dal, al = _publication_bounds(ref, self.today())
             matching: list[consob_site.Result] = []
@@ -255,7 +267,10 @@ class MeasureResolver:
                 matching += [r for r in page.risultati if r.pagina and _matches(r.identita, ref)
                              and r.pagina not in {m.pagina for m in matching}]
                 read += consob_site.RESULTS_PER_PAGE
-                if not page.risultati or read >= page.totale:
+                # a list that does not state its total is whole only when its page is not full
+                last = (read >= page.totale if page.totale is not None
+                        else len(page.risultati) < consob_site.RESULTS_PER_PAGE)
+                if not page.risultati or last:
                     return matching, True
             return matching, False
 

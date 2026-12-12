@@ -117,7 +117,7 @@ def test_a_date_makes_the_year_redundant():
     ({"autorita": "garante_privacy", "docweb": 100_000_000}, "docweb"),
     ({"autorita": "garante_privacy", "docweb": True}, "docweb"),
     ({"autorita": "garante_privacy", "docweb": 9870832, "anno": 2023}, "anno"),
-    ({"autorita": "garante_privacy", "numero": "112", "anno": 2023, "testo": "x"}, "testo"),
+    ({"autorita": "garante_privacy", "numero": "112", "anno": 2023, "testo": "x"}, "body"),
     # CONSOB: a number needs its kind; a page stands alone
     ({"autorita": "consob"}, "numero"),
     ({"autorita": "consob", "numero": "23623"}, "tipo"),
@@ -139,6 +139,14 @@ def test_what_a_request_may_not_carry_is_named(body, field):
     with pytest.raises(InvalidReference) as refused:
         parse_reference(body, TODAY)
     assert field in refused.value.errors
+
+
+def test_an_unknown_key_is_refused_without_repeating_its_name():
+    """A key's name is the caller's own words: the refusal does not carry them back."""
+    with pytest.raises(InvalidReference) as refused:
+        parse_reference({"autorita": "consob", "pagina": "delibera-n-1", "nome-del-cliente": 1}, TODAY)
+    assert refused.value.errors == {"body": "campi non previsti"}
+    assert "cliente" not in str(refused.value)
 
 
 @pytest.mark.parametrize("slug", [

@@ -62,7 +62,8 @@ def _search_errors(body: Any) -> dict[str, str]:
     autorita = body.get("autorita")
     if autorita not in AUTORITA:
         return {"autorita": "attesa un'autorità tra " + ", ".join(AUTORITA)}
-    errors: dict[str, str] = {name: "campo non previsto" for name in body if name not in _FIELDS}
+    # an unknown key is refused without repeating its name, which is the caller's own words
+    errors: dict[str, str] = {"body": "campi non previsti"} if set(body) - _FIELDS else {}
     q = body.get("q")
     if q is not None and (not isinstance(q, str) or len(q) > MAX_WORDS or _CONTROL.search(q)):
         errors["q"] = f"attese parole di al massimo {MAX_WORDS} caratteri"
@@ -101,6 +102,7 @@ async def search_measures(body: Any) -> tuple[dict, int]:
     if cached is not None:
         return cached, 200
     resolver = get_measure_resolver()
+    listed: list = []
     try:
         if autorita == GARANTE:
             page = await asyncio.wait_for(
@@ -113,16 +115,21 @@ async def search_measures(body: Any) -> tuple[dict, int]:
         else:
             page = await asyncio.wait_for(
                 resolver.consob.search(q, tipo or "tutti", dal, al, pagina), CONSOB_TIMEOUT)
-            await resolver.remember_listed(page.risultati)
+            listed = page.risultati
             results = [result.to_dict() for result in page.risultati]
             per_page, kinds = consob_site.RESULTS_PER_PAGE, consob_site.kinds()
     except _SOURCE_ERRORS as exc:
         # The class and the place only: a source's error carries the query it was sent.
         log.warning("Measure search failed", fonte=autorita, **failure(exc))
         return {"esito": "fonte_non_raggiungibile", "fonte": autorita}, 503
-    answer = {"esito": "risultati", "autorita": autorita, "totale": page.totale, "pagina": pagina,
+    # `totale` is absent when the list did not state it
+    answer = {"esito": "risultati", "autorita": autorita, "pagina": pagina,
               "per_pagina": per_page, "risultati": results, "tipi": kinds}
+    if page.totale is not None:
+        answer["totale"] = page.totale
     try:
+        # what the Bollettino listed opens with its page alone; a cache that fails costs a request
+        await resolver.remember_listed(listed)
         await cache.set(key, answer)
     except Exception as exc:  # noqa: BLE001
         log.warning("Measure search page not cached", error_type=type(exc).__name__)

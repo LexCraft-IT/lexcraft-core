@@ -108,7 +108,7 @@ class Result:
 
 @dataclass(frozen=True)
 class SearchPage:
-    totale: int
+    totale: int | None          # None: the list shows results and does not state how many it holds
     risultati: list[Result] = field(default_factory=list)
 
 
@@ -204,7 +204,9 @@ def read_results(page: str) -> SearchPage:
             seen.add(mark)
             results.append(Result(titolo, slug, url, data, pubblicazione, identita))
     total = _TOTAL.search(box.get_text(" ", strip=True))
-    return SearchPage(int(total.group(1).replace(".", "")) if total else len(results), results)
+    if total:
+        return SearchPage(int(total.group(1).replace(".", "")), results)
+    return SearchPage(None if results else 0, results)
 
 
 def read_document(page: str, slug: str) -> Measure | None:

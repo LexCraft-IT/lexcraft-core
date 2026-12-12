@@ -48,7 +48,8 @@ class Garante:
     async def candidates(self, numero, dal, al):
         if self.error:
             raise self.error
-        return [garante.Card(9870832, "Provvedimento del 30 marzo 2023", "2023-03-30", "Prescrizioni del Garante")]
+        return garante.SearchPage(1, [garante.Card(9870832, "Provvedimento del 30 marzo 2023", "2023-03-30",
+                                                   "Prescrizioni del Garante")])
 
     async def search(self, text, kind, dal, al, pagina=1, every_kind=False):
         self.searches.append((text, kind, dal, al, pagina, every_kind))
@@ -191,6 +192,14 @@ async def test_the_bollettino_s_list_names_the_measures_it_can(client, sources):
     assert len(sources.consob.searches) == 1 and sources.consob.pages == ["delibera-n-23623"]
 
 
+async def test_a_cache_that_fails_costs_a_request_not_the_answer(client, sources, monkeypatch):
+    async def broken(results):
+        raise OSError("disk full")
+    monkeypatch.setattr(sources, "remember_listed", broken)
+    resp = await client.post("/search_measures", json={"autorita": "consob", "q": "offerta"})
+    assert resp.status_code == 200 and (await resp.get_json())["esito"] == "risultati"
+
+
 async def test_a_page_of_a_search_is_asked_once(client, sources):
     body = {"autorita": "consob", "q": "offerta"}
     first = await (await client.post("/search_measures", json=body)).get_json()
@@ -212,12 +221,13 @@ async def test_a_page_of_a_search_is_asked_once(client, sources):
     ({"autorita": "consob", "dal": "2025-02-01", "al": "2025-01-01"}, "dal"),
     ({"autorita": "consob", "pagina": 0}, "pagina"), ({"autorita": "consob", "pagina": 11}, "pagina"),
     ({"autorita": "consob", "pagina": "2"}, "pagina"), ({"autorita": "consob", "pagina": True}, "pagina"),
-    ({"autorita": "consob", "urn": "x"}, "urn"),
+    ({"autorita": "consob", "nome-del-cliente": "x"}, "body"),
 ])
 async def test_what_a_search_may_not_carry_is_named(client, sources, body, field):
     resp = await client.post("/search_measures", json=body)
     answer = await resp.get_json()
     assert resp.status_code == 400 and answer["esito"] == "richiesta_non_valida" and field in answer["errori"]
+    assert "cliente" not in str(answer)  # an unknown key's name is not repeated
     assert sources.garante.searches == [] and sources.consob.searches == []
 
 

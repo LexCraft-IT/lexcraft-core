@@ -133,6 +133,15 @@ def test_the_day_is_the_register_line_s_or_the_title_s(line, expected):
     assert garante.read_document(text, 9990001, TODAY).identita.data == expected
 
 
+def test_a_paragraph_that_opens_by_quoting_another_measure_s_line_is_not_the_register_line():
+    text = page("garante_old_document.html").replace(
+        "<p>Come indicato nel Registro dei provvedimenti n. 5 del 2008, il titolare",
+        "<p>Registro dei provvedimenti n. 5 del 3 marzo 2008: così era indicato il provvedimento con cui il titolare")
+    measure = garante.read_document(text, 1990001, TODAY)
+    assert measure.identita is None and measure.intestazione is None
+    assert measure.testo.startswith("[doc. web n. 1990001]")
+
+
 def test_a_measure_whose_day_cannot_be_read_has_no_identity_and_keeps_its_text():
     text = (page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", "n. 301 del 30 diembre 2011</p>")
             .replace("Provvedimento del 14 maggio 2024 [9990001]", "Provvedimento [9990001]"))
@@ -223,6 +232,12 @@ def test_the_results_of_the_bollettino():
 
 def test_no_result_is_a_search_page_with_no_list():
     assert consob.read_results(page("consob_no_results.html")) == consob.SearchPage(0, [])
+
+
+def test_a_list_that_does_not_state_its_total_says_so():
+    untold = page("consob_results.html").replace("5 Risultati trovati - Visualizzati: 1-50", "Documenti")
+    found = consob.read_results(untold)
+    assert found.totale is None and len(found.risultati) == 6
 
 
 def test_a_search_page_the_reader_does_not_know_is_an_error():
