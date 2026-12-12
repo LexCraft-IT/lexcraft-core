@@ -1,6 +1,8 @@
 # The European Court of Human Rights as a source — measure and design
 
-**Status:** measured on 12 December 2026; design proposed, nothing built. It closes §4 of
+**Status:** measured on 12 December 2026; design proposed and, the same day, amended where building it
+and its independent review showed a better choice (the address, the labels, the list numbers, the citation
+with no court: each is marked «amended»). It closes §4 of
 `2026-10-12-garante-and-ecthr-proposal.md` («To be measured on HUDOC before choosing»).
 
 **The owner's words.** 12 December 2026: «aggiungiamo […] la corte edu». 13 October 2026, on the
@@ -176,15 +178,20 @@ A court of its own, `corte_edu`, beside the courts of the Union: it stays a `sen
 ```jsonc
 { "corte": "corte_edu", "numero": 43517, "anno": 2009, "data": "2013-01-08" }
 // key             corte_edu:43517:2009:2013-01-08
-// path            /sentenze/corte-edu/43517/2009/2013-01-08
+// path            /sentenze/corte-edu/43517/2009?data=2013-01-08
 // reference path  /sentenze/corte-edu/43517/2009          (no date: resolved, or the choice offered)
 ```
+
+(Amended: the day is a query of the address, as an administrative court's kind is, `?provvedimento=ocau`.
+The web's route is `/sentenze/:corte/:numero/:anno` and the paths are a contract with LibreLex and the
+graph: a fourth segment would be a new shape of address, a query is not.)
 
 - `numero` and `anno` are the application's: «43517/09» is 43517 and 2009. The year is written with
   two digits: 55 to 99 are 1955–1999 (the first applications are of 1955), 00 to 54 are 2000–2054.
   A number has at most six digits.
-- `data` is the day of the judgment, the one new field of an identity. It is required for
-  `corte_edu` and refused for every other court.
+- `data` is the day of the judgment, the one new field of an identity. It is required in an identity
+  of `corte_edu`; a reference may lack it (§3.4). The Python route ignores it for every other court;
+  the dossier item's schema refuses it there.
 - A judgment on joined applications has the first application's identity, as a judgment on joined
   cases of the Court of Justice has the first case's. A reference to another of them resolves to it
   and says so (the notice `causa_riunita`, which exists).
@@ -202,11 +209,20 @@ answer can correct without breaking anything):
 
 | Use | Form |
 | --- | --- |
-| citation | «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri» |
-| citation, Grand Chamber | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, De Tommaso c. Italia, ric. n. 43395/09» |
-| short | «Corte EDU, De Tommaso c. Italia» |
-| short, name unknown | «Corte EDU, ric. n. 43395/09» |
+| citation | «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri» |
+| citation, Grand Chamber | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, ric. n. 43395/09» |
+| short | «Corte EDU, ric. n. 43395/09» |
+| identity line of the decision's page | «Corte europea dei diritti dell'uomo · Grande Camera · Sentenza · pronunciata il 23 febbraio 2017 · de Tommaso c. Italia · ricorso n. 43395/09 · ECLI:…» |
+| «Copia citazione» on the decision's page | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, de Tommaso c. Italia, ric. n. 43395/09» |
 
+- **Amended: the labels carry no case name.** A stored decision is cited from closed values only (a
+  court, numbers, a real date, a section among a few): its label reaches the confirmation dialogs of
+  an MCP client and the dossiers other people import, where no free text may speak, and a name is
+  free text. The courts of the Union are cited with no parties for the same reason. So the name is
+  an attribute (`parti`) the reader gives and the decision's own page shows, in its identity line and
+  in what «Copia citazione» writes, both from the source's answer; the dossier item does not store
+  it. A lawyer knows a judgment of this Court by its name: whether a dossier's row should carry it,
+  and how the server would trust it, is question 2 of §5.
 - The case name is the Court's, put in the form Italian lawyers cite it: «v.» becomes «c.», «and
   Others» / «et autres» becomes «e altri», «and» / «et» between two applicants «e», «(no. 2)» «(n.
   2)», and the State takes its Italian name from HUDOC's `respondent` code (a table of the
@@ -223,8 +239,11 @@ What the parsers read (`decision_citations`, additions only):
 - «Corte EDU, 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09», with the court
   written as «Corte EDU», «C. edu», «Corte europea dei diritti dell'uomo», «Corte eur. dir. uomo»
   or «CEDU», and anything between the court and the number;
-- the same with no court, when the words hold both a case name («… c. …») and «ric. n.»:
-  «Torreggiani e altri c. Italia, 8 gennaio 2013, ric. n. 43517/09»;
+- the same with no court, when the words open with a case against a State of the Council of
+  Europe and hold «ric. n.»: «Torreggiani e altri c. Italia, 8 gennaio 2013, ric. n. 43517/09».
+  (Amended after the review: any «… c. …» was too wide. «Trib. Milano, Rossi c. Bianchi, ric. n.
+  1234/2019» is another court's case, and reading it here could open a real judgment that is not
+  the one cited.)
 - the date as «8 gennaio 2013» or «8.1.2013»; without a date the reference has none and the
   route resolves it (§3.4);
 - **«ric.», «ricorso» or «ricc.» before the number is required.** The golden file already holds, as
@@ -242,8 +261,9 @@ written in it, as for every other court.
 
 **Find.** One query for the application number (§2.2), built from integers and fixed words only.
 The reader keeps the rows whose `appno` holds the exact number and whose `doctype` is `HEJUD` or
-`HFJUD`, and groups them by day: one group, one judgment. An answer that says it holds more rows
-than it gave is refused, never read as complete.
+`HFJUD`, and groups them by day: one group, one judgment. The search being loose, a short number
+can answer more rows than a page holds: the reader asks up to five pages of fifty, and an answer
+that still holds more rows than it gave is refused, never read as complete.
 
 **Read.** Of a judgment's versions that are not placeholders, the one with the lowest `itemid`: the
 one first published (§2.5). One correction: if that text's closing formula says the judgment was
@@ -256,16 +276,23 @@ the other when the Registry publishes one. The other official version is one cli
 **The text**, in the reader's own words so that a test can hold it:
 
 - `<style>` and `<script>` are not text;
-- each `<p>`, each list item and each stray run of text is a paragraph; a `<br>` breaks it into
-  lines; table cells give their paragraphs in document order;
+- each block-level element that holds words (a `<p>`, a list item, a table cell) is a paragraph,
+  and so is a run of words beside them; a `<br>` breaks a paragraph into lines; table cells give
+  their paragraphs in document order. The list of block-level elements is HTML's own and is part
+  of the frozen rule: a line is stripped at its edges, so an element that started breaking a line
+  later would drop the space beside it;
 - in a line, runs of ASCII whitespace become one space and the edges are stripped (no-break spaces
   too); an empty line is dropped. No other character is added, dropped or changed: the no-break
   spaces inside a line, the non-breaking hyphens, the superscripts as plain letters, the footnote
   calls «[1]» and the footnotes at the end all stay;
 - **the one thing the reader writes itself**: an item of an ordered list opens with the number the
   browser draws for it («3.» and a space; «c.», «iii.» for lettered and roman lists), because a
-  paragraph of a separate opinion is cited by that number and the bytes do not hold it. A list of
-  a kind the reader does not know gets no number and a warning in the log;
+  paragraph of a separate opinion is cited by that number and the bytes do not hold it. (Amended
+  after the review: the number is the browser's in every case, from `type`, `start`, `reversed` and
+  an item's own `value` and `type`, read as HTML reads them; a kind no browser knows is numbered in
+  figures; an item with no words of its own, as the row numbers of a table of joined applications,
+  is its number alone.) A bullet is a sign and is not written; no stylesheet is applied, so a
+  heading typed in mixed case and shown in capitals keeps its letters;
 - a body with no «JUDGMENT» or «ARRÊT» on its cover is not a judgment (an error page, a challenge):
   refused, never read as the Court's reasons.
 
@@ -329,8 +356,8 @@ The keys carry a version (`hudoc:v1:…`) raised for a change of shape only.
   `decision_citations_in_text`, the keys in `decision-keys.json`.
 - **Python API**: the reader, `corte_edu` in `model.py` (`data` in `Identity` and `Reference`), the
   resolver, the citation parser, `/fetch_decision` and `/parse_decision` unchanged in shape.
-- **Server**: `corte_edu` and `data` in the `sentenza` item schema, the key reader and the
-  citation, so that `POST /dossiers/:id/decisions`, and through it `omnilex_aggiungi_sentenze_dossier`,
+- **Server**: `corte_edu` and `data` in the `sentenza` item schema (no case name: §3.2), the key
+  reader and the citation, so that `POST /dossiers/:id/decisions`, and through it `omnilex_aggiungi_sentenze_dossier`,
   stores it; the places that rebuild an entry from closed values (trash, Forum proposals, published
   environments) learn it in the same change. No migration: the item's content is JSON.
 - **MCP server**: a change only if it holds a list of courts of its own; checked in its pull request.
@@ -380,12 +407,17 @@ None blocks the work; each has the cheapest reversible choice taken above.
 
 1. **The identity**: application number and date of the judgment, the ECLI as an attribute (§3.1).
    It is what a citation carries; the ECLI encodes the same two things.
-2. **The citation** of §3.2, «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c.
-   Italia, ric. n. 43517/09 e altri», and the short form by name.
+2. **The citation** of §3.2, «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri»:
+   from closed values, with no case name, as the stored label of every decision is. The name is on
+   the decision's page and in «Copia citazione». Should a dossier's row carry it too? Then the
+   server must take the name from the source itself when the item is written, never from the
+   client: a small design of its own.
 3. **The language**: the version first published, which is the language the judgment was delivered
    in; the Registry's later English or French version is never shown in its place (§3.3).
-4. **The numbers of an ordered list** written by the reader (§3.3), the one place where it adds
-   characters. The alternative is paragraphs of a separate opinion with no number.
+4. **The numbers of an ordered list** written by the reader as a browser draws them (§3.3), the
+   one place where it adds characters. The alternative is paragraphs of a separate opinion, and
+   points of an operative part, with no number. To be said before the core's pull request merges:
+   from then on the text is frozen.
 5. **The Convention as an act**, and with it the block of §4.2: wanted, and from which text?
 6. **Decisions** (§4.1): in a second round?
 
