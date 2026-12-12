@@ -571,8 +571,25 @@ POST unless noted, JSON bodies.
   instead of the PDF 24 hours too (notice `testo_da_archivio`), errors never. Expired entries are swept at
   start and every six hours (`sweep_decision_caches`). Design:
   docs/superpowers/specs/2026-10-01-sentenze-design.md
-- `/search_decisions` — the Cassazione decisions that mention an article or a topic:
-  `{norma?, tema?, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`
+- `/search_decisions` — the decisions that mention an article or a topic:
+  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
+  `maschera` (G-738) is `{tutte?, frase?, nessuna?}`, each at most 200 characters: every word, these words in
+  order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
+  a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
+  (words only; a `norma` is a 400) answers from a local index of the court's open data, 1956 to today
+  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves, built from the range bundles
+  on disk into `download/cache/corte_cost/index-v1.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
+  decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build writes year by year, one year's rows
+  in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
+  a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
+  `_search` once the OS cache is warm (the first query after a cold read takes 0.3–0.5 s); `snippet()` runs on the
+  page's 20 ids only (it ran on every match before and a common word took 0.5–3.4 s). Each mask field is at most 80
+  characters and 12 words (a word at most 40 characters), for every court: more is a 400 `richiesta_non_valida` on
+  `maschera`, because the sources would cut it unseen (the topic is still cut). While the first build runs past 25 s
+  the route answers 503 `fonte_non_raggiungibile` with `in_preparazione: true`; a build that fails is logged
+  (`failure(exc)`) and not retried for an hour, the old index serving meanwhile, and with none the 503 has no
+  `in_preparazione`. The rest of this entry is the
+  Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
   whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a
