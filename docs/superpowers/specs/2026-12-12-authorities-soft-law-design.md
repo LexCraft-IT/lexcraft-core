@@ -177,9 +177,14 @@ disagrees with the year written beside the number makes the words unreadable.
   synthetic pages of both sites (the SHA-256 and the length of each projection, never the text) and
   its `_local` twin real ones, kept out of the repository. It binds from the pull request that first
   stores a mark on a measure (§7): until then the block rule above can still be corrected, once.
-- **A document with no identity is still read**: a Garante document by its web document number (an
-  FAQ, an older measure), a CONSOB page by the slug a search result gave (an «Avviso», the
-  «Orientamenti»). It has no key, so it is not stored and takes no mark (Q1, Q2).
+- **A document with no number is identified by what opens it and the day it bears** (the owner,
+  12 December 2026, G-752 and G-753): a Garante document with no register line by its web document
+  number and its title's day, key `garante_privacy:docweb:1712680`, cited «Garante privacy, provv.
+  8 aprile 2010 [doc. web n. 1712680]» (decided); a CONSOB document with no number («Avviso»,
+  «Orientamenti») by its page of the Bollettino and what it is (`genere`, a closed list read from the
+  start of its title), key `consob:pagina:<page>`, cited «Consob, avviso 9 maggio 2025»
+  (proposed: two of one day share a label, the key tells them apart). One that bears no day (an
+  FAQ) has no identity: read, never stored. Marks on one wait for a rule on where its text begins.
 - **A web document the portal does not show** is `non_trovata` with the reason `non_disponibile`:
   its page says the same words for a number that does not exist and for one published as a file (a
   PDF attachment, which `robots.txt` forbids and the reader never asks for).
@@ -253,7 +258,7 @@ ingress's list behind the login and the gate's price come in one step, with the 
   orchestrator; the local mode's schema follows).
 - **`POST /api/dossiers/:id/decisions`** stores it: where it answered `court_not_supported` for the
   Garante it answers `added`, with the measure's citation; CONSOB the same. One outcome is new,
-  `not_storable`: a document that was read and has no identity («doc. web n. 1712680», Q1). The MCP
+  `not_storable`: a document that was read and bears neither a number nor a day (an FAQ). The MCP
   tool `omnilex_aggiungi_sentenze_dossier` (decided: one tool) says in its description that it takes
   decisions and authorities' measures; the tools that list and delete entries name a
   `provvedimento` by its citation.
@@ -277,6 +282,14 @@ ingress's list behind the login and the gate's price come in one step, with the 
   identity and label, as for a decision.
 
 ## 9. Questions for the owner
+
+Answered on 12 December 2026 (the owner's decisions page, relayed): Q1 = G-752, «Sì, col numero del
+doc. web, citato «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»»; Q2 = G-753, «Sì»
+(stored, against the recommendation); Q4 = G-755, «Sì»: CeRDEF in a round of its own, after this
+one; Q5 = G-756, «Sì, come decisione a sé per i tre tipi insieme»: a design of its own for the typed
+events of norms, decisions and measures, not this round's. Q3 = G-754 is open, rewritten with
+examples: the labels stay `proposed`. G-735 (the ⌘K's selector, T158's): «Sotto «Sentenza», come
+«Autorità»».
 
 | | Question | Recommendation | Built while it waits |
 |---|---|---|---|
