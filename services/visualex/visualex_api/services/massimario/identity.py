@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Optional
 
 # The kind of an administrative measure: the ECLI's suffix in lower case (sent, ocau, …).
@@ -28,6 +29,21 @@ ARCHIVI = ("civile", "penale")
 EU_COURTS = {"corte_giustizia_ue": 1953, "tribunale_ue": 1989}
 #: the administrative courts, keyed by kind (and a TAR by seat)
 ADMIN_COURTS = ("consiglio_di_stato", "cgars", "tar")
+#: the European Court of Human Rights, keyed by its first application and the day of the judgment
+#: (design 2026-12-12-ecthr-reader §3.1); the first applications are of 1955
+EDU_COURT = "corte_edu"
+_ISO_DAY = re.compile(r"\d{4}-\d{2}-\d{2}", re.ASCII)
+
+
+def _is_day(value: Optional[str]) -> bool:
+    """Whether the value is a real day written «2013-01-08»."""
+    if not isinstance(value, str) or not _ISO_DAY.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 @dataclass(frozen=True)
@@ -38,6 +54,7 @@ class DecisionIdentity:
     archivio: Optional[str] = None  # Cassazione only
     sede: Optional[str] = None  # a TAR's seat (services/decisions/tar_seats.py)
     provvedimento: Optional[str] = None  # the kind, for the administrative courts (sent, ocau, …)
+    data: Optional[str] = None  # the day of the judgment (ISO), for the European Court of Human Rights
 
     def __post_init__(self) -> None:
         if self.corte == CASSAZIONE:
@@ -58,6 +75,11 @@ class DecisionIdentity:
             # named by the case (convention, design 2026-10-12 §3.1): a number of four digits
             if self.archivio is not None or self.numero > 9999 or self.anno < EU_COURTS[self.corte]:
                 raise ValueError(f"causa non valida per {self.corte}: {self.numero}/{self.anno}")
+        elif self.corte == EDU_COURT:
+            # by the application and the day of the judgment: without a day it is a reference, not an identity
+            if (self.archivio is not None or self.numero > 999_999 or self.anno < 1955
+                    or not _is_day(self.data) or int(str(self.data)[:4]) < self.anno):
+                raise ValueError(f"sentenza non valida per {self.corte}: {self.numero}/{self.anno}")
         else:
             raise ValueError(f"corte non valida: {self.corte!r}")
         if self.numero <= 0 or not 1900 <= self.anno <= 2100:
@@ -71,6 +93,8 @@ class DecisionIdentity:
             return f"tar:{self.sede}:{self.provvedimento}:{self.numero}:{self.anno}"
         if self.corte in ADMIN_COURTS:
             return f"{self.corte}:{self.provvedimento}:{self.numero}:{self.anno}"
+        if self.corte == EDU_COURT:
+            return f"{self.corte}:{self.numero}:{self.anno}:{self.data}"
         return f"{self.corte}:{self.numero}:{self.anno}"
 
 

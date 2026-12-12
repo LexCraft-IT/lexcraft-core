@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from .model import FIRST_YEAR, MAX_NUMERO, MAX_NUMERO_AMMINISTRATIVO, MAX_NUMERO_CAUSA
+from .edu_states import CITED_NAMES
+from .model import EDU_COURT, FIRST_YEAR, MAX_NUMERO, MAX_NUMERO_AMMINISTRATIVO, MAX_NUMERO_CAUSA
 from .tar_seats import REGIONS, SEATS, fold, seats_of
 
 MAX_SCANNED = 600
@@ -55,8 +56,6 @@ _UNSUPPORTED: tuple[tuple[re.Pattern[str], str], ...] = tuple(
     (re.compile(r"^\s*(?:" + pattern + r")(?=[\s,.;:(]|$)", _F), name) for pattern, name in (
         (r"garante\s+(?:della\s+)?privacy|garante\s+per\s+la\s+protezione\s+dei\s+dati(?:\s+personali)?",
          "Garante per la protezione dei dati personali"),
-        (r"corte\s+edu|c\.\s*edu|corte\s+europea\s+dei\s+diritti\s+dell['’]\s*uomo|cedu(?!\s*,?\s*art)",
-         "Corte europea dei diritti dell'uomo"),
         (r"(?:corte|c\.)\s*(?:di\s+)?giust(?:izia)?\.?\s*trib\w*\.?",
          "Corte di giustizia tributaria"),
     ))
@@ -171,6 +170,71 @@ def _admin_reference(scanned: str, today: date) -> dict[str, Any] | str | None |
     return ref
 
 
+# The European Court of Human Rights (design 2026-12-12-ecthr-reader §3.2): the court's name, or,
+# with no court, words that open with a case against a State («Torreggiani e altri c. Italia, …»),
+# and always «ric. n. 43517/09». The application number is what the reader looks for: a bare
+# «n. 30562/04» after the Court's name stays unread, as the golden file has it. With no court the
+# respondent must be a State of the Council of Europe and the name must open the words: «Trib.
+# Milano, Rossi c. Bianchi, ric. n. 1234/2019» is another court's case and opens no judgment of
+# this one. «CEDU, art. 8» is the Convention, not the Court.
+_EDU_COURT = re.compile(
+    r"^\s*(?:corte\s+edu|c\.\s*edu|corte\s+europea\s+dei\s+diritti\s+dell['’]\s*uomo"
+    r"|corte\s+eur\.?\s*dir\.?\s*uomo|corte\s+di\s+strasburgo|cedu(?!\s*,?\s*art))(?=[\s,.;:(]|$)", _F)
+_EDU_APPLICATION = re.compile(
+    r"\bric(?:c|orso|orsi)?\.?\s*(?:n(?:n|um(?:ero|eri)?)?\.?|n[°ºo]\.?)?\s*(\d{1,6})\s*/\s*(\d{4}|\d{2})(?![\d/])", _F)
+# «Torreggiani e altri c. Italia»: an applicant (no comma, no figure, not another court's name), «c.», a State.
+_EDU_CASE_NAME = re.compile(
+    r"^\s*(?!(?:trib|app|corte|c\.\s*app|g\.?\s*d\.?\s*p|giudice|tar|t\.\s*a\.\s*r|cons|cass|garante|comm|ctp|ctr)(?![a-z]))"
+    r"[^,;:\d]{1,80}?\s+c\.\s+(?:" + "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in CITED_NAMES)
+    + r")(?=[\s,.;:(]|$)", _F)
+_MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
+           "ottobre", "novembre", "dicembre")
+_FULL_DATE = re.compile(
+    r"\b(\d{1,2})[°º]?\s+(" + "|".join(_MONTHS) + r")\s+(\d{4})\b"
+    r"|(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?![\d/.-])", _F)
+
+
+def _full_date(scanned: str) -> date | None | bool:
+    """The first day the words write in full; None when they write one that is not a day; False
+    when they write none."""
+    match = _FULL_DATE.search(scanned)
+    if not match:
+        return False
+    if match.group(2):
+        day, month, year = int(match.group(1)), _MONTHS.index(match.group(2).lower()) + 1, int(match.group(3))
+    else:
+        day, month, year = int(match.group(4)), int(match.group(5)), int(match.group(6))
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def _edu_reference(scanned: str, today: date) -> dict[str, Any] | None | bool:
+    """The reference to the European Court of Human Rights the words name: the application's
+    number and year, and the day of the judgment when they write it. None when they name the Court
+    but no application they can read (or a day that cannot be the judgment's); False when they
+    name neither the Court nor a case with its application."""
+    application = _EDU_APPLICATION.search(scanned)
+    named = _EDU_COURT.match(scanned) is not None
+    if not named and not (application and _EDU_CASE_NAME.match(scanned)):
+        return False
+    if application is None:
+        return None
+    numero, raw = int(application.group(1)), application.group(2)
+    # the first applications are of 1955: «76» is 1976, «09» is 2009
+    anno = int(raw) if len(raw) == 4 else (1900 + int(raw) if int(raw) >= 55 else 2000 + int(raw))
+    if not 1 <= numero <= MAX_NUMERO or not FIRST_YEAR[EDU_COURT] <= anno <= today.year:
+        return None
+    ref: dict[str, Any] = {"corte": EDU_COURT, "numero": numero, "anno": anno}
+    day = _full_date(scanned)
+    if day is None or (day is not False and (day > today or day.year < anno)):
+        return None
+    if day is not False:
+        ref["data"] = day.isoformat()
+    return ref
+
+
 def expand_two_digit_year(raw: str) -> int:
     """The one pivot the web's expandTwoDigitYear uses: "30" → 2030, "31" → 1931."""
     if len(raw) == 2:
@@ -222,6 +286,9 @@ def read_decision_citation(text: object, today: date | None = None) -> Reading:
                 return Reading(corte_non_supportata=admin)
             if admin is not False:
                 return Reading(riferimento=admin) if admin else Reading()
+            edu = _edu_reference(scanned, today)
+            if edu is not False:
+                return Reading(riferimento=edu) if edu else Reading()
         for pattern, name in _UNSUPPORTED:
             if pattern.search(scanned):
                 return Reading(corte_non_supportata=name)

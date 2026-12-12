@@ -17,11 +17,17 @@ EU_COURTS: tuple[str, ...] = ("corte_giustizia_ue", "tribunale_ue")
 # The administrative courts (design 2026-10-12-administrative-courts §2, D1): each kind of measure
 # numbered in its own series, so the kind is part of the identity, and a TAR's seat too.
 ADMIN_COURTS: tuple[str, ...] = ("consiglio_di_stato", "cgars", "tar")
-CORTI: tuple[str, ...] = ("cassazione", "corte_costituzionale", *EU_COURTS, *ADMIN_COURTS)
+# The European Court of Human Rights (design 2026-12-12-ecthr-reader §3.1): named by the first
+# application's number and year and by the day of the judgment, since one application can have a
+# Chamber and a Grand Chamber judgment, or one on the merits and one on just satisfaction.
+EDU_COURT = "corte_edu"
+CORTI: tuple[str, ...] = ("cassazione", "corte_costituzionale", *EU_COURTS, *ADMIN_COURTS, EDU_COURT)
 ARCHIVI: tuple[str, ...] = ("civile", "penale")
 FIRST_YEAR: dict[str, int] = {"cassazione": 1900, "corte_costituzionale": 1956,
                               "corte_giustizia_ue": 1953, "tribunale_ue": 1989,
-                              "consiglio_di_stato": 1990, "cgars": 1990, "tar": 1990}
+                              "consiglio_di_stato": 1990, "cgars": 1990, "tar": 1990,
+                              # the year of the application: the first are of 1955
+                              EDU_COURT: 1955}
 MAX_NUMERO = 999_999
 #: a case number of the Union's courts: four digits, as the CELEX writes it
 MAX_NUMERO_CAUSA = 9_999
@@ -44,7 +50,7 @@ _NAMED = {"SU": "U", "U": "U", "UNITE": "U", "SEZIONIUNITE": "U", "SSUU": "U",
 _TRIBUTARIA = {"T", "TRIB", "TRIBUTARIA"}
 _ATTRIBUTES = ("sezione", "tipo", "data_deposito", "data_decisione", "ecli", "relatore",
                "presidente", "materia", "testo_assente", "testo_origine",
-               "parti", "cause_riunite", "lingua_processuale")
+               "parti", "cause_riunite", "lingua_processuale", "lingua_testo")
 
 
 @dataclass(frozen=True)
@@ -79,8 +85,11 @@ class Identity:
     archivio: str | None = None  # always set for the Cassazione
     sede: str | None = None  # a TAR's seat (tar_seats.py), always set for a TAR
     provvedimento: str | None = None  # the kind, always set for the administrative courts
+    data: str | None = None  # the day of the judgment (ISO), always set for the ECtHR
 
     def key(self) -> str:
+        if self.corte == EDU_COURT:
+            return f"{EDU_COURT}:{self.numero}:{self.anno}:{self.data}"
         if self.corte == "cassazione":
             return f"cassazione:{self.archivio}:{self.numero}:{self.anno}"
         if self.corte == "tar":
@@ -97,6 +106,8 @@ class Identity:
             out["sede"] = self.sede
         if self.provvedimento:
             out["provvedimento"] = self.provvedimento
+        if self.data:
+            out["data"] = self.data
         return out
 
 
@@ -113,6 +124,8 @@ class Reference:
     regione: str | None = None
     provvedimento: str | None = None
     tipo: str | None = None
+    # the ECtHR: the day of the judgment, when the citation writes it (ISO)
+    data: str | None = None
 
 
 @dataclass
@@ -136,6 +149,8 @@ class Decision:
     parti: str | None = None
     cause_riunite: list[str] | None = None
     lingua_processuale: str | None = None
+    # the ECtHR: the language of the text shown, `en` or `fr` (the Court's two official languages)
+    lingua_testo: str | None = None
     testo: dict[str, str] = field(default_factory=dict)  # epigrafe?, motivazione, dispositivo?
     fonte: dict[str, str] = field(default_factory=dict)  # nome, licenza?, url?
 
@@ -154,7 +169,8 @@ class Decision:
         attrs = data.get("attributi", {})
         return cls(
             identita=Identity(ident["corte"], int(ident["numero"]), int(ident["anno"]),
-                              ident.get("archivio"), ident.get("sede"), ident.get("provvedimento")),
+                              ident.get("archivio"), ident.get("sede"), ident.get("provvedimento"),
+                              ident.get("data")),
             testo=dict(data.get("testo", {})),
             fonte=dict(data.get("fonte", {})),
             **{name: attrs.get(name) for name in _ATTRIBUTES},
@@ -175,6 +191,16 @@ def _int_field(value: object) -> int | None:
     if isinstance(value, str) and re.fullmatch(r"\d{1,7}", value.strip(), re.ASCII):
         return int(value.strip())
     return None
+
+
+def _iso_day(value: object) -> str | None:
+    """«2013-01-08» when the value is a real day written so; None otherwise."""
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value, re.ASCII):
+        return None
+    try:
+        return date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
 
 
 def parse_reference(body: object, today: date | None = None) -> Reference:
@@ -200,8 +226,16 @@ def parse_reference(body: object, today: date | None = None) -> Reference:
         errors["archivio"] = "atteso civile o penale"
     if corte in ADMIN_COURTS:
         return _admin_reference(body, corte, numero, anno, errors)
+    data = None
+    if corte == EDU_COURT and body.get("data") is not None:
+        # the day of the judgment: a real day, not after today and not before the application's year
+        data = _iso_day(body.get("data"))
+        if data is None or data > today.isoformat() or (anno is not None and int(data[:4]) < anno):
+            errors["data"] = "attesa la data della sentenza (AAAA-MM-GG)"
     if errors:
         raise InvalidReference(errors)
+    if corte == EDU_COURT:
+        return Reference(corte, numero, anno, data=data)
     if corte == "corte_costituzionale" or corte in EU_COURTS:
         return Reference(corte, numero, anno)
     sezione = normalize_section(body.get("sezione"))

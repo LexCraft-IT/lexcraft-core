@@ -10,6 +10,7 @@ import { citeDecision, shortDecision, type CitableDecision } from './decisionCit
 import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent } from '../schemas/decisionItem';
 import { EU_CASE, EU_SECTION, isEuCourt } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, SEATS, isAdminCourt, isSeat, kindFamily } from './adminCourts';
+import { EDU_APPLICATION, EDU_SECTION, isEduCourt, isoDay } from './eduCourt';
 
 export type DecisionOutcome =
   | 'resolved'
@@ -44,7 +45,7 @@ export const decisionLookup = { budgetMs: 100_000, concurrency: 2 };
 const SEZIONI = new Set(['1', '2', '3', '4', '5', '6', '7', 'L', 'U', 'F']);
 const TIPI = new Set(['sentenza', 'ordinanza', 'ordinanza interlocutoria', 'decreto']);
 const ISO_DAY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
-const COURTS = new Set(['cassazione', 'corte_costituzionale', 'corte_giustizia_ue', 'tribunale_ue', 'consiglio_di_stato', 'cgars', 'tar']);
+const COURTS = new Set(['cassazione', 'corte_costituzionale', 'corte_giustizia_ue', 'tribunale_ue', 'consiglio_di_stato', 'cgars', 'tar', 'corte_edu']);
 const ARCHIVES = new Set(['civile', 'penale']);
 
 const NOT_RECOGNISED =
@@ -58,7 +59,9 @@ const isObject = (value: unknown): value is Json => typeof value === 'object' &&
 /** The decision's key, as the web's `decisionKey` writes it. */
 export function decisionKeyOf(d: {
   corte: string; numero: number; anno: number; archivio?: string | null; sede?: string | null; provvedimento?: string | null;
+  data?: string | null;
 }): string {
+  if (isEduCourt(d.corte)) return `${d.corte}:${d.numero}:${d.anno}:${d.data}`;
   if (d.corte === 'cassazione') return `cassazione:${d.archivio}:${d.numero}:${d.anno}`;
   if (d.corte === 'tar') return `tar:${d.sede}:${d.provvedimento}:${d.numero}:${d.anno}`;
   if (isAdminCourt(d.corte)) return `${d.corte}:${d.provvedimento}:${d.numero}:${d.anno}`;
@@ -81,6 +84,11 @@ function identityFrom(raw: unknown): CitableDecision & { corte: string; numero: 
     if (corte === 'tar' && !isSeat(sede)) return null;
     return { corte, numero, anno, provvedimento, ...(corte === 'tar' ? { sede: sede as string } : {}) };
   }
+  if (isEduCourt(corte)) {
+    // the day of the judgment is part of the identity: without a real one this is not an identity
+    const data = isoDay(raw.data);
+    return data ? { corte, numero, anno, data } : null;
+  }
   return { corte, numero, anno };
 }
 
@@ -102,6 +110,19 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
       etichetta: '-',
     });
     return admin.success ? withDecisionLabel(admin.data) : null;
+  }
+  if (isEduCourt(identity.corte)) {
+    const { cause_riunite: joined } = attrs;
+    const applications = Array.isArray(joined) ? joined.filter((c): c is string => typeof c === 'string' && EDU_APPLICATION.test(c)) : [];
+    const edu = decisionItemContentSchema.safeParse({
+      corte: identity.corte, numero: identity.numero, anno: identity.anno, data: identity.data,
+      ...(typeof sezione === 'string' && EDU_SECTION.test(sezione) ? { sezione } : {}),
+      ...(typeof tipo === 'string' && TIPI.has(tipo) ? { tipo } : {}),
+      // the citation only says «e altri»: of a judgment on more than 30 applications the first 30 are kept
+      ...(applications.length > 1 ? { cause_riunite: applications.slice(0, 30) } : {}),
+      etichetta: '-',
+    });
+    return edu.success ? withDecisionLabel(edu.data) : null;
   }
   if (isEuCourt(identity.corte)) {
     const { data_decisione: delivered, cause_riunite: joined } = attrs;
@@ -136,6 +157,7 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
 /** What the reader should add to the words to name one of the candidates; `corte` is the court the
  *  reference named, so a list the reader could not read still gets that court's advice. */
 function tellApart(corte: unknown, candidates: DecisionItemContent[]): string {
+  if (isEduCourt(corte)) return 'Indica la data della sentenza.';
   if (!isAdminCourt(corte)) return 'Indica l\'archivio (civ. o pen.).';
   if (new Set(candidates.map((c) => c.sede)).size > 1) return 'Indica la sede del TAR.';
   const families = new Set(candidates.map((c) => kindFamily(c.provvedimento)));
@@ -151,7 +173,10 @@ const archiveStart = (iso: unknown): string => (typeof iso === 'string' && /^\d{
 
 function notFound(data: Json): DecisionResolution {
   const suggestion = identityFrom(data.suggerimento);
-  const hint = suggestion ? ` Forse è ${shortDecision(suggestion)}: la Cassazione penale numera per anno di deposito.` : '';
+  const hint = !suggestion ? ''
+    // the ECtHR: the application has one judgment, of another day than the one cited
+    : isEduCourt(suggestion.corte) ? ` Su questo ricorso la fonte conosce una sola sentenza: ${citeDecision(suggestion)}.`
+    : ` Forse è ${shortDecision(suggestion)}: la Cassazione penale numera per anno di deposito.`;
   if (data.motivo === 'fuori_archivio' || data.motivo === 'anno_parziale') {
     // The source cannot say: never "does not exist".
     const what = data.motivo === 'fuori_archivio'

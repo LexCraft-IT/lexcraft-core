@@ -52,7 +52,7 @@ def test_current_norm_identity_is_what_generate_urn_builds(case):
 def test_current_decision_key_is_what_the_model_builds(case):
     ref = case["input"]["reference"]
     identity = Identity(ref["corte"], ref["numero"], ref["anno"], ref.get("archivio"),
-                        ref.get("sede"), ref.get("provvedimento"))
+                        ref.get("sede"), ref.get("provvedimento"), ref.get("data"))
     assert identity.key() == case["identity"]["key"]["value"]
 
 

@@ -214,7 +214,13 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     Consiglio di Stato, the C.G.A.R.S. and the TAR from giustizia-amministrativa.it: the portal's
     search form, read from the page each time, then the page the portal renders for the measure
     (G-650; the court's former XML gives the day only); the 29 seats, a copy
-    of `conventions/sources/tar-seats.json`; design 2026-10-12-administrative-courts), `resolver.py` (one outcome, lookups
+    of `conventions/sources/tar-seats.json`; design 2026-10-12-administrative-courts), `hudoc.py` (the
+    European Court of Human Rights from HUDOC, the Court's own database with no official API: one search by
+    application number, exact rows of the two official kinds of document only, `HEJUD` and `HFJUD`, never a
+    translation; then the text of the version first published, the other one only when that text says the
+    judgment was done in the other language; one request at a time, one attempt, and after a 403 or a 429
+    none for thirty minutes, `SourceRefused`; the identity is the first application's number and year with
+    the day of the judgment, `Identity.data`; design 2026-12-12-ecthr-reader), `resolver.py` (one outcome, lookups
     cached per archive), `http.py` (the readers' own `ThrottledHttpClient` and honest
     User-Agent); behind `POST /search_decisions` and `POST /fetch_decision_pdf`: `search.py`
     (an article or a topic as one Solr query), `search_route.py`, `pdf_route.py`; behind
@@ -1177,6 +1183,21 @@ Breaking one of these breaks the product. Read before editing.
     day only, and the texts cached from it (`ga:v1:…`) are not served: the key is `ga:v2:…`. Its
     search never drops a result row in silence: a row it cannot read, fewer rows than the portal's count, a
     seat the form does not offer or an answer for another seat is `fonte_non_raggiungibile`.
+    The ECtHR reader is in it too (`hudoc_synthetic_fr`, the layout until about 2019, and
+    `hudoc_synthetic_en`, the one since; real bodies as `private/hudoc_<number>_<year>_<day>_<en|fr>.html`
+    in the `_local` twin, keys `corte_edu_…`). A body is HTML converted from the Court's Word file: each
+    block-level element that holds words (a `<p>`, a list item, a cell) is a paragraph, a `<br>` a line, a
+    line feed of the markup a space; ASCII whitespace runs become one space and a line is stripped at its
+    edges; `<style>`, comments and the `<script>` the site's delivery network appends are not text. The list
+    of block-level elements (`_BLOCK`) is frozen with the characters: a line is stripped at its edges, so an
+    element that started breaking a line would drop the space beside it. The one thing the reader writes
+    that the bytes do not hold is the number of an ordered list's item («3.», «c.», «iii.» and a space), as
+    a browser draws it from `type`, `start`, `reversed` and an item's own `value` and `type`, since a
+    separate opinion is cited by it; an item with no words of its own is its number alone; a bullet is not
+    written. CSS is not applied (a heading typed in mixed case and shown in capitals keeps its letters). A
+    body with no «JUDGMENT» or «ARRÊT» on its cover is refused. A citation with no court is the Court's
+    only when it opens with a case against a State (`edu_states.py`) and holds «ric. n.». The cache keys are `hudoc:v1:list:…` (what an
+    application lists, a day) and `hudoc:v1:<key>` (the judgment with its text).
     The freeze binds now that notes and highlights on decisions are stored (PR 4): a change to a
     reader that moves the projection's hash is a bug in the reader, never a reason to re-record the
     golden. The web app reads the same projection (`decisionProjection` in

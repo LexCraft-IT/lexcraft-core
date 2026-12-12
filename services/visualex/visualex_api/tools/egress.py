@@ -42,6 +42,10 @@ ALLOWED_HOSTS: dict[str, str] = {
     # The administrative courts: the decisions search and the documents (CdS/TAR design note, 2026-10-12).
     "www.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (ricerca dei provvedimenti)",
     "mdp.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (testi dei provvedimenti)",
+    # --- Council of Europe ---
+    # The European Court of Human Rights' own database: the search by application number and the
+    # judgment's text, in English or French only (design 2026-12-12-ecthr-reader).
+    "hudoc.echr.coe.int": "Corte europea dei diritti dell'uomo — HUDOC (Consiglio d'Europa)",
 }
 
 #: Strings that look like hosts but are never fetched.

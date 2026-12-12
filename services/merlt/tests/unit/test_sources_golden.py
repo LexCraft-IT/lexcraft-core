@@ -110,7 +110,7 @@ def test_a_decision_key_is_the_massimarios(case):
             DecisionIdentity(ref["corte"], ref["numero"], ref.get("anno") or 0, ref.get("archivio"))
     else:
         assert DecisionIdentity(ref["corte"], ref["numero"], ref["anno"], ref.get("archivio"),
-                                ref.get("sede"), ref.get("provvedimento")).key == key
+                                ref.get("sede"), ref.get("provvedimento"), ref.get("data")).key == key
 
 
 # --- labels of norms ----------------------------------------------------------------------
