@@ -2,6 +2,11 @@ import os
 from pathlib import Path
 
 BASE_PATH = Path(__file__).resolve().parents[2]
+# Where this process writes what it keeps (the caches, the indices, the decision bundles, the reviews'
+# store): the service's own folder by default, as in the container; the desktop app's scrapers'
+# process names the app's data folder instead (`local_app.py`), since the bundle it runs from may be
+# read-only. Read once, at import: `local_app.py` sets it before it imports anything of the package.
+DATA_PATH = Path(os.environ["VISUALEX_DATA_DIR"]).resolve() if os.getenv("VISUALEX_DATA_DIR") else BASE_PATH
 
 MAX_CACHE_SIZE = 10000
 # How many articles one request may expand to (a range, a comma list, the whole act), counted
@@ -19,7 +24,7 @@ RATE_LIMIT_WINDOW = int(os.getenv("RATE_LIMIT_WINDOW", 600))  # Window size in s
 # X-Forwarded-For header is not believed at all — see tools/client_ip.py.
 TRUSTED_PROXIES = int(os.getenv("TRUSTED_PROXIES") or 0)  # unset or empty = 0
 
-PERSISTENT_CACHE_DIR = BASE_PATH / "download" / "cache"
+PERSISTENT_CACHE_DIR = DATA_PATH / "download" / "cache"
 PERSISTENT_CACHE_TTL = int(os.getenv("PERSISTENT_CACHE_TTL", 86400))
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
