@@ -41,14 +41,26 @@ def test_the_identity_and_its_key_are_the_golden_file_s(case):
 
 @pytest.mark.parametrize("case", MEASURES, ids=[m["id"] for m in MEASURES])
 def test_an_identity_is_a_reference_the_route_takes(case):
-    reference = parse_reference(case["input"]["reference"], TODAY)
+    given = case["input"]["reference"]
+    if "numero" not in given:
+        # a document with no number is asked for by what opens it, never by its day
+        body = {k: given[k] for k in ("autorita", "docweb", "pagina") if k in given}
+        reference = parse_reference(body, TODAY)
+        assert (reference.docweb, reference.pagina) == (given.get("docweb"), given.get("pagina"))
+        return
+    reference = parse_reference(given, TODAY)
     assert (reference.autorita, reference.numero, reference.data, reference.tipo) == tuple(
-        case["input"]["reference"].get(name) for name in ("autorita", "numero", "data", "tipo"))
+        given.get(name) for name in ("autorita", "numero", "data", "tipo"))
 
 
 def test_a_key_never_holds_what_parts_it():
     for case in MEASURES:
         identita = Identity.from_dict(case["input"]["reference"])
+        if identita.numero is None:
+            # what opens it, after the authority: the page of the Bollettino may hold «/», never «:»
+            opener = ["docweb", str(identita.docweb)] if identita.docweb else ["pagina", identita.pagina]
+            assert identita.key().split(":") == [identita.autorita, *opener]
+            continue
         parts = [identita.autorita, identita.tipo, identita.data, identita.numero]
         assert identita.key().split(":") == [p for p in parts if p]
 

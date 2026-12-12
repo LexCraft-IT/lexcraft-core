@@ -6,8 +6,11 @@ kind apart, the date and the number. The identity and its key are shared by the 
 the dossier item and the remote MCP server: their fields must not drift
 (`conventions/sources/golden.json`, `measures`).
 
-A document the authority publishes without a number (an FAQ, an «Avviso») has no identity: it is
-read by what opens it, a web document number of the Garante or a page of the Bollettino.
+A document the authority publishes without a number is identified by what opens it, with the day
+it bears (the owner, G-752 and G-753, 12 December 2026): a Garante document by its web document
+number («Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»), a CONSOB document by its
+page of the Bollettino («Avviso Consob del 9 maggio 2025»). One with no day it bears (an FAQ) has
+no identity: it is read, never stored.
 """
 from __future__ import annotations
 
@@ -20,6 +23,9 @@ GARANTE, CONSOB = "garante_privacy", "consob"
 AUTORITA: tuple[str, ...] = (GARANTE, CONSOB)
 #: the kinds CONSOB numbers apart; the Garante has one register for every kind
 TIPI_CONSOB: tuple[str, ...] = ("delibera", "comunicazione", "richiamo_attenzione")
+#: what a CONSOB document with no number is, read from the start of its title (a closed list: the
+#: label is written from it, never from the title)
+GENERI_CONSOB: tuple[str, ...] = ("avviso", "orientamenti", "comunicazione_congiunta", "documento")
 #: the Garante began in 1997, CONSOB in 1974
 FIRST_YEAR: dict[str, int] = {GARANTE: 1997, CONSOB: 1974}
 NOMI: dict[str, str] = {
@@ -72,16 +78,33 @@ def iso_date(value: object, first_year: int, today: date) -> str | None:
 
 @dataclass(frozen=True)
 class Identity:
+    """A numbered measure: the authority, CONSOB's kind, the date and the number. A document with
+    no number: the Garante's web document number, or CONSOB's page with what it is (`genere`), and
+    the day it bears; its key holds what opens it alone, the day being an attribute of it."""
     autorita: str
-    numero: str
+    numero: str | None
     data: str                  # ISO, the source's
-    tipo: str | None = None    # always set for CONSOB, never for the Garante
+    tipo: str | None = None    # set for a numbered CONSOB measure, never for the Garante
+    docweb: int | None = None  # a Garante document with no register number
+    pagina: str | None = None  # a CONSOB document with no number
+    genere: str | None = None  # what that CONSOB document is (GENERI_CONSOB)
 
     def key(self) -> str:
+        if self.numero is None and self.docweb is not None:
+            return f"{self.autorita}:docweb:{self.docweb}"
+        if self.numero is None and self.pagina is not None:
+            return f"{self.autorita}:pagina:{self.pagina}"
         return ":".join(part for part in (self.autorita, self.tipo, self.data, self.numero) if part)
 
     def to_dict(self) -> dict[str, Any]:
         out: dict[str, Any] = {"autorita": self.autorita}
+        if self.numero is None:
+            if self.docweb is not None:
+                out["docweb"] = self.docweb
+            if self.pagina is not None:
+                out.update(pagina=self.pagina, genere=self.genere)
+            out["data"] = self.data
+            return out
         if self.tipo:
             out["tipo"] = self.tipo
         out.update(numero=self.numero, data=self.data)
@@ -89,7 +112,9 @@ class Identity:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Identity:
-        return cls(data["autorita"], str(data["numero"]), data["data"], data.get("tipo"))
+        numero = data.get("numero")
+        return cls(data["autorita"], str(numero) if numero is not None else None, data["data"], data.get("tipo"),
+                   data.get("docweb"), data.get("pagina"), data.get("genere"))
 
 
 @dataclass(frozen=True)

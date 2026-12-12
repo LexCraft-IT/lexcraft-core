@@ -302,6 +302,9 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
         fonte={"nome": NOMI[GARANTE], "url": PAGE_URL.format(docweb=docweb)})
     register = _register(parts)
     if register is None:
+        # no register number: identified by its web document and the day its title bears (G-752)
+        if title_day is not None and "1997-01-01" <= title_day <= today.isoformat():
+            measure.identita = Identity(GARANTE, None, title_day, docweb=docweb)
         return measure
     index, raw_number, line_day = register
     measure.intestazione = join(parts[:index]) or None
