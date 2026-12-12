@@ -30,8 +30,8 @@ const authenticated: RequestHandler = (req, res, next) =>
  * reading costs 1 (design 2026-10-29-document-analysis §4.4); a batch of link addresses
  * reaches Normattiva (a date lookup and an index per new act, both cached) for up to 200
  * norms of 30 acts (design 2026-10-31-document-hyperlinks §3.1). A measure of an authority may
- * read a few pages of the site's own list before its document, as a decision may read two
- * archives (design 2026-12-12-authorities-soft-law §5).
+ * cost a search and up to four documents (Garante) or up to three pages of the Bollettino
+ * (CONSOB), as a decision may read two archives (design 2026-12-12-authorities-soft-law §5).
  */
 export const DEFAULT_SCRAPE_COSTS: Record<string, number> = {
   '/export_pdf': 20,

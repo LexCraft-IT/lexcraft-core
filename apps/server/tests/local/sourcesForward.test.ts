@@ -227,6 +227,16 @@ describe('with an online origin', () => {
     expect(JSON.parse(seen[0].body)).toEqual({ corte: 'giustizia_amministrativa', maschera: { tutte: 'appalto', frase: 'in house', nessuna: 'penale' } });
   });
 
+  it('forwards the authorities\' measures with their own fields, and nothing of the practice', async () => {
+    await call(port, { method: 'POST', path: '/fetch_measure', body: { autorita: 'consob', tipo: 'delibera', numero: '1', anno: 2024, pratica: 'P-001' } });
+    await call(port, { method: 'POST', path: '/search_measures', body: { autorita: 'garante_privacy', q: 'x', dal: '2024-01-01', cliente: 'Rossi' } });
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_measure', '/search_measures']);
+    expect(seen.map((s) => JSON.parse(s.body))).toEqual([
+      { autorita: 'consob', tipo: 'delibera', numero: '1', anno: 2024 },
+      { autorita: 'garante_privacy', q: 'x', dal: '2024-01-01' },
+    ]);
+  });
+
   it('forwards the reviews\' volumes, each route by its own name and with its own fields', async () => {
     // '/fetch_rassegne' matches whole segments here, so it does not cover them as the ingress's prefix does online.
     await call(port, { method: 'POST', path: '/fetch_rassegne_volumi', body: { pratica: 'P-001' } });
