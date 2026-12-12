@@ -20,6 +20,7 @@ const READINGS: Record<string, unknown> = {
   'doc. web n. 1712680': garante({ docweb: 1712680 }),
   'Garante privacy, provv. n. 9999/2023': garante({ numero: '9999', anno: 2023 }),
   'Garante privacy, doc. web 42': garante({ docweb: 42 }),
+  'Garante privacy, doc. web n. 1990002': garante({ docweb: 1990002 }),
   'Consob, comunicazione n. 1/25': consob({ tipo: 'comunicazione', numero: '1/25' }),
   'Consob, comunicazione n. 0117520': consob({ tipo: 'comunicazione', numero: '0117520' }),
   'Garante privacy, provv. n. 77/2023': garante({ numero: '77', anno: 2023 }),
@@ -54,7 +55,7 @@ function stubPythonApi() {
   nock(API).post('/fetch_measure').times(100).reply((_uri: string, body: Record<string, unknown>) => {
     count('/fetch_measure');
     measureBodies.push(body);
-    const { autorita, numero, docweb } = body;
+    const { autorita, numero, docweb, pagina } = body;
     if (autorita === 'garante_privacy' && numero === '112') {
       // the source's own title names a person: it must never be stored
       return found({ autorita, numero: '112', data: '2023-03-30' },
@@ -74,7 +75,14 @@ function stubPythonApi() {
         { data: '2025-07-02', pagina: 'delibera-n-24000', data_pubblicazione: '2999-01-01' });
     }
     // a document read and without a number: no identity
-    if (docweb === 1712680) return found(null, { titolo: 'Provvedimento in materia di videosorveglianza - 8 aprile 2010', data: '2010-04-08', docweb });
+    // G-752: a document with no register number, identified by its web document and its day
+    if (docweb === 1712680) return found({ autorita, docweb, data: '2010-04-08' }, { titolo: 'Provvedimento in materia di videosorveglianza - 8 aprile 2010', data: '2010-04-08', docweb });
+    // a document that bears no day (an FAQ): read, no identity
+    if (docweb === 1990002) return found(null, { titolo: 'FAQ', docweb });
+    // G-753: a CONSOB document with no number, by its page
+    if (pagina === 'avviso-consob-del-9-maggio-2025-1') {
+      return found({ autorita, pagina, genere: 'avviso', data: '2025-05-09' }, { titolo: 'Avviso Consob del 9 maggio 2025 …', data: '2025-05-09', pagina, data_pubblicazione: '2025-05-09' });
+    }
     if (docweb === 42) return [404, { esito: 'non_trovata', motivo: 'non_disponibile' }];
     if (numero === '9999') return [404, { esito: 'non_trovata', motivo: 'inesistente' }];
     if (numero === '1/25') return [404, { esito: 'non_trovata', motivo: 'non_verificabile' }];
@@ -172,10 +180,29 @@ describe('the measures of the authorities in a dossier', () => {
     expect(item.content).not.toHaveProperty('data_pubblicazione');
   });
 
-  it('reads a document with no number and does not store it', async () => {
+  it('stores a Garante document with no register number by its web document (G-752)', async () => {
     const response = await add(alice, dossierId, ['doc. web n. 1712680']);
     expect(response.body.results).toEqual([expect.objectContaining({
-      outcome: 'not_storable', detail: expect.stringContaining('senza numero di registro') })]);
+      outcome: 'added', citation: 'Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]' })]);
+    const [item] = await prisma.dossierItem.findMany({ where: { dossierId } });
+    expect(item.content).toEqual({ autorita: 'garante_privacy', docweb: 1712680, data: '2010-04-08',
+      etichetta: 'Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]' });
+    expect(outcomes(await add(alice, dossierId, ['doc. web n. 1712680']))).toEqual(['already_present']);
+  });
+
+  it('keeps a CONSOB document with no number added from a search result, by its page (G-753)', async () => {
+    const added = await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send({
+      itemType: 'provvedimento', title: 'x',
+      content: { autorita: 'consob', pagina: 'avviso-consob-del-9-maggio-2025-1', genere: 'avviso', data: '2025-05-09', etichetta: '-' } });
+    expect(added.status).toBe(201);
+    const [item] = await prisma.dossierItem.findMany({ where: { dossierId } });
+    expect(item.title).toBe('Consob, avviso 9 maggio 2025');
+  });
+
+  it('reads a document that bears no day and does not store it', async () => {
+    const response = await add(alice, dossierId, ['Garante privacy, doc. web n. 1990002']);
+    expect(response.body.results).toEqual([expect.objectContaining({
+      outcome: 'not_storable', detail: expect.stringContaining('senza numero né data') })]);
     expect(await prisma.dossierItem.count({ where: { dossierId } })).toBe(0);
   });
 

@@ -2,7 +2,9 @@
  * A measure of an independent authority (the Garante privacy, CONSOB) as the server names it:
  * its identity, its key and its two labels (design
  * docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md §3). A measure is its
- * authority, its kind where the authority numbers each kind apart, its date and its number.
+ * authority, its kind where the authority numbers each kind apart, its date and its number. A
+ * document with no number is what opens it and the day it bears (the owner, G-752 and G-753): a
+ * Garante document by its web document number, a CONSOB document by its page and what it is.
  *
  * The values and the wording are the convention's (`conventions/sources/golden.json`, `measures`),
  * which `tests/norms/measures.test.ts` asserts: the Python API holds the same identity
@@ -16,6 +18,13 @@ export type Authority = (typeof AUTHORITIES)[number];
 /** The kinds CONSOB numbers apart; the Garante has one register for every kind. */
 export const CONSOB_KINDS = ['delibera', 'comunicazione', 'richiamo_attenzione'] as const;
 export type ConsobKind = (typeof CONSOB_KINDS)[number];
+/** What a CONSOB document with no number is, read by the API from the start of its title. */
+export const CONSOB_GENRES = ['avviso', 'orientamenti', 'comunicazione_congiunta', 'documento'] as const;
+export type ConsobGenre = (typeof CONSOB_GENRES)[number];
+const GENRE_WORDS: Record<ConsobGenre, string> = {
+  avviso: 'avviso', orientamenti: 'orientamenti', comunicazione_congiunta: 'comunicazione congiunta', documento: 'documento',
+};
+export const isConsobGenre = (value: unknown): value is ConsobGenre => (CONSOB_GENRES as readonly unknown[]).includes(value);
 
 /** The Garante began in 1997, CONSOB in 1974. */
 export const FIRST_YEAR: Record<Authority, number> = { garante_privacy: 1997, consob: 1974 };
@@ -42,15 +51,22 @@ export function numberPattern(autorita: Authority, tipo?: string | null): RegExp
 export interface CitableMeasure {
   autorita: string;
   tipo?: string | null;
-  numero: string;
+  /** Absent for a document with no number. */
+  numero?: string | null;
+  /** A CONSOB document with no number: its page and what it is. */
+  pagina?: string | null;
+  genere?: string | null;
   /** ISO day, the source's. */
   data: string;
   /** The Garante's web document number, when the source gave it. */
   docweb?: number | null;
 }
 
-/** `garante_privacy:2023-03-30:112`, `consob:delibera:2025-07-02:23623`. */
-export function measureKeyOf(measure: Pick<CitableMeasure, 'autorita' | 'tipo' | 'numero' | 'data'>): string {
+/** `garante_privacy:2023-03-30:112`, `consob:delibera:2025-07-02:23623`; a document with no number
+ *  by what opens it, its day an attribute: `garante_privacy:docweb:1712680`, `consob:pagina:<page>`. */
+export function measureKeyOf(measure: Pick<CitableMeasure, 'autorita' | 'tipo' | 'numero' | 'data' | 'docweb' | 'pagina'>): string {
+  if (!measure.numero && typeof measure.docweb === 'number') return `${measure.autorita}:docweb:${measure.docweb}`;
+  if (!measure.numero && measure.pagina) return `${measure.autorita}:pagina:${measure.pagina}`;
   return [measure.autorita, measure.tipo, measure.data, measure.numero].filter(Boolean).join(':');
 }
 
@@ -70,6 +86,11 @@ function head(measure: CitableMeasure): string {
  *  luglio 2025, n. 23623». The bracket is written only when the web document number is known. */
 export function citeMeasure(measure: CitableMeasure): string {
   const date = citationDate(measure.data);
+  if (!measure.numero) {
+    // G-752: «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»; a CONSOB document by what it is and its day
+    if (measure.autorita === 'consob') return `Consob, ${isConsobGenre(measure.genere) ? GENRE_WORDS[measure.genere] : 'documento'}${date ? ` ${date}` : ''}`;
+    return `Garante privacy, provv.${date ? ` ${date}` : ''}${typeof measure.docweb === 'number' ? ` [doc. web n. ${measure.docweb}]` : ''}`;
+  }
   const docweb = measure.autorita === 'garante_privacy' && typeof measure.docweb === 'number'
     ? ` [doc. web n. ${measure.docweb}]` : '';
   return `${head(measure)}${date ? ` ${date}` : ''}, n. ${measure.numero}${docweb}`;
@@ -78,6 +99,10 @@ export function citeMeasure(measure: CitableMeasure): string {
 /** «Garante privacy, provv. n. 112/2023», «Consob, delibera n. 23623/2025», «Consob,
  *  comunicazione n. 13/25»: the year is added unless the number already ends with it. */
 export function shortMeasure(measure: CitableMeasure): string {
+  if (!measure.numero) {
+    if (measure.autorita === 'garante_privacy' && typeof measure.docweb === 'number') return `Garante privacy, doc. web n. ${measure.docweb}`;
+    return citeMeasure(measure);
+  }
   const year = measure.data.slice(0, 4);
   const ending = /\/(\d{4}|\d{2})$/.exec(measure.numero)?.[1];
   const saysItsYear = measure.autorita === 'consob' && measure.tipo !== 'delibera'

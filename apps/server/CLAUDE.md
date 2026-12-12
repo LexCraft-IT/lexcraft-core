@@ -931,8 +931,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md` §7): an item may be
   `provvedimento`, a measure of the Garante privacy or of CONSOB: its identity and a label, never
   its text. `norms/measures.ts` holds the identity (the authority, CONSOB's kind, the date, the
-  number as a string), the key (`garante_privacy:2023-03-30:112`,
-  `consob:delibera:2025-07-02:23623`) and the two labels, pinned to the golden file's `measures` by
+  number as a string; a document with no number by what opens it and its day, G-752 and G-753: a
+  Garante document by its web document number, a CONSOB one by its page and `genere`), the key
+  (`garante_privacy:2023-03-30:112`, `consob:delibera:2025-07-02:23623`,
+  `garante_privacy:docweb:1712680`, `consob:pagina:<page>`) and the two labels, pinned to the golden file's `measures` by
   `tests/norms/measures.test.ts`; the Python API holds the same identity
   (`services/authorities/model.py`). Its content is checked by `schemas/measureItem.ts` (unknown keys
   refused) when an item is added and when its content is updated: the identity, the Garante's
@@ -1021,8 +1023,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   decision of 13 October 2026): `/parse_decision` answers `provvedimento` for it, read before the
   authority's name that travels beside it, `/fetch_measure` confirms it at its source, and it is
   stored as a `provvedimento` item, told from the ones already kept by its key. One outcome is
-  the measures' alone, `not_storable`: a document the authority publishes without a number, read
-  and not kept. A measure the source does not show (`non_disponibile`) or could not check
+  the measures' alone, `not_storable`: a document that bears neither a number nor a day (an FAQ),
+  read and not kept. A measure the source does not show (`non_disponibile`) or could not check
   (`non_verificabile`) is `unavailable`, never `does_not_exist`. In the delegated
   table with `dossier:write`, two points per reference, the unverified ones given back.
 - **`norms/citation.ts`** and **`norms/decisionCitation.ts`** — how the server names a
