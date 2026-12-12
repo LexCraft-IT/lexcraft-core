@@ -128,7 +128,7 @@ date and its number.** The Garante's is the owner's decision; CONSOB's follows i
   `/provvedimenti/consob/comunicazione/2025-07-04/13_25`. A reference's page resolves to it:
   `/provvedimenti/garante-privacy/2023/112`, `/provvedimenti/consob/delibera/23623`.
 
-**Labels** (decided: the owner approved these forms on 12 December 2026, G-754, «Sì, vanno bene»):
+**Labels** (the Garante's, a delibera's and a communication's forms are decided, G-754 of 12 December 2026, «Sì, vanno bene»; a warning's is proposed, of the same pattern):
 
 | | `citation` | `short` |
 |---|---|---|
@@ -288,16 +288,17 @@ doc. web, citato «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»
 (stored, against the recommendation); Q4 = G-755, «Sì»: CeRDEF in a round of its own, after this
 one; Q5 = G-756, «Sì, come decisione a sé per i tre tipi insieme»: a design of its own for the typed
 events of norms, decisions and measures, not this round's. Q3 = G-754, «Sì, vanno bene»: the citation forms
-of §3 are decided, and the golden file's labels are no longer `proposed`. G-735 (the ⌘K's selector, T158's): «Sotto «Sentenza», come
+of §3 the owner saw (the Garante's, a delibera's, a communication's) are decided and no longer `proposed` in the golden
+file; a warning's and a numberless CONSOB document's follow the same pattern and stay `proposed`. G-735 (the ⌘K's selector, T158's): «Sotto «Sentenza», come
 «Autorità»».
 
-| | Question | Recommendation | Built while it waits |
+| | Question | Recommendation | Answer |
 |---|---|---|---|
-| Q1 | A Garante document with no register number (an older measure, an FAQ): can it be stored? | Yes, keyed by its web document number (`garante_privacy:docweb:1712680`), cited «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»: it is how lawyers cite those. Marks on one only after a rule for where its text begins (§4) | read, not stored (`not_storable`) |
-| Q2 | CONSOB's documents with no number («Avviso», «Orientamenti»): stored? | Not yet: two of one day are told apart only by their subject. Read and linked | read, not stored |
-| Q3 | The citation forms of §3 | As written | as written, `proposed` in the golden file |
-| Q4 | CeRDEF (tax case law): a round of its own, after this one? | Yes | nothing |
-| Q5 | A typed event for what a user adds to a dossier (norms, decisions, measures)? | A decision of its own, for the three kinds together; the readings and the searches stay unrecorded | nothing |
+| Q1 | A Garante document with no register number (an older measure, an FAQ): can it be stored? | Yes, keyed by its web document number (`garante_privacy:docweb:1712680`), cited «Garante privacy, provv. 8 aprile 2010 [doc. web n. 1712680]»: it is how lawyers cite those. Marks on one only after a rule for where its text begins (§4) | G-752: yes, as recommended |
+| Q2 | CONSOB's documents with no number («Avviso», «Orientamenti»): stored? | Not yet: two of one day are told apart only by their subject. Read and linked | G-753: yes, stored (against the recommendation), key `consob:pagina:<page>` |
+| Q3 | The citation forms of §3 | As written | G-754: «Sì, vanno bene»: decided for the Garante's, a delibera's and a communication's forms |
+| Q4 | CeRDEF (tax case law): a round of its own, after this one? | Yes | G-755: yes |
+| Q5 | A typed event for what a user adds to a dossier (norms, decisions, measures)? | A decision of its own, for the three kinds together; the readings and the searches stay unrecorded | G-756: yes, a design of its own |
 
 ## 10. Calls made in this spec
 
