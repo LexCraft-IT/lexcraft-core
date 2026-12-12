@@ -838,3 +838,18 @@ async def test_route_volumes_unknown_schema_is_a_503_and_never_logs_what_is_read
     out = capsys.readouterr()
     assert "918273645" not in out.out + out.err + caplog.text
     assert "564738291" not in out.out + out.err + caplog.text
+
+
+
+@pytest.mark.parametrize("route", ["/fetch_rassegne_volumi", "/fetch_rassegne_indice", "/fetch_rassegne_capitolo"])
+async def test_route_volumes_unexpected_failure_is_a_500_that_names_the_route_only(client, path, route, monkeypatch, capsys, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("918273645 564738291")
+    for reading in ("catalogue", "volume_index", "chapter"):
+        monkeypatch.setattr(store, reading, broken)
+    response = await client.post(route, json={"volume": 918273645, "sezione": 564738291})
+    assert response.status_code == 500 and (await response.get_json()) == {"detail": "errore_interno"}
+    out = capsys.readouterr()
+    logged = out.out + out.err + caplog.text
+    assert "Rassegne volumes read failed unexpectedly" in logged and route in logged and "RuntimeError" in logged
+    assert "918273645" not in logged and "564738291" not in logged

@@ -2239,33 +2239,34 @@ class NormaController:
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
 
-    async def _rassegne_volumes(self, read, what):
+    async def _rassegne_volumes(self, read, route):
         """One of the three routes that read the volumes as books (`rassegne_routes`): 200, 400
         `richiesta_non_valida`, 404 for a volume or a section the store does not hold, 503
-        `rassegne_non_disponibili`. Reads a local file only; what is read is never logged."""
+        `rassegne_non_disponibili`. Reads a local file only; what is read is never logged: a
+        failure names its route (a constant, given by the caller), never the request."""
         try:
             args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.VOLUME_FIELDS)
             if error:
                 return jsonify(error[0]), error[1]
             answer, status = await read(args)
         except Exception as exc:
-            log.error(f"Rassegne {what} failed unexpectedly", **failure(exc))
+            log.error("Rassegne volumes read failed unexpectedly", route=route, **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
 
     async def fetch_rassegne_volumi(self):
         """The volumes of the Massimario's reviews the store holds, newest review first:
         `{volumi: [{id, anno, archivio, numero, titolo, passi}]}`, empty when no store is built."""
-        return await self._rassegne_volumes(rassegne_routes.rassegne_volumi, "volumes")
+        return await self._rassegne_volumes(rassegne_routes.rassegne_volumi, "/fetch_rassegne_volumi")
 
     async def fetch_rassegne_indice(self):
         """A volume's index, `{volume}` → its parts, chapters and sections with their counts."""
-        return await self._rassegne_volumes(rassegne_routes.rassegne_indice, "index")
+        return await self._rassegne_volumes(rassegne_routes.rassegne_indice, "/fetch_rassegne_indice")
 
     async def fetch_rassegne_capitolo(self):
         """The chapter that holds a section, whole, `{volume, sezione}` → its sections and their
         paragraphs, with the units before and after it."""
-        return await self._rassegne_volumes(rassegne_routes.rassegne_capitolo, "chapter")
+        return await self._rassegne_volumes(rassegne_routes.rassegne_capitolo, "/fetch_rassegne_capitolo")
 
     async def massimario_volume_records(self, volume_id):
         """A volume's paragraph records and parse report from the store. Internal route
