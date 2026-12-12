@@ -266,6 +266,11 @@ export interface PracticeMembersAndVisibility {
    * now, and answer 400 in a body; so does a proceeding's `judge`.
    */
   parties: { client: string | null; counterparty: string | null };
+  /**
+   * The practice's name: its dossier's, as the lawyer wrote it (or the code it was named after). Pseudonymisable, as the
+   * dossier's name is: the mirror never takes it from here.
+   */
+  name: string | null;
 }
 
 /** In an event's answer. A write takes `responsibleMemberId`. */

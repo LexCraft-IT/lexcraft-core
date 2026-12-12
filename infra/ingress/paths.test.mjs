@@ -88,6 +88,18 @@ test('the page «Rassegne» searches every volume behind the login, by its own p
   assert.ok(!caddyLegalTokens().some((t) => t !== '/search_rassegne*' && '/search_rassegne'.startsWith(t.replace(/\*$/, ''))));
 });
 
+test('the reviews\' volumes are read behind the login, under the reviews\' own prefix', () => {
+  // /fetch_rassegne_volumi, _indice and _capitolo (design 2026-12-12-massimario-volumes) have no entry of
+  // their own: /fetch_rassegne* routes them, as /parse_query* routes /parse_query_batch, so they pass the
+  // same login check and are never open. The internal /massimario/volume/<id>/records stays out (above).
+  const legal = caddyLegalTokens().map((token) => token.replace(/\*$/, ''));
+  for (const path of ['/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo']) {
+    assert.deepEqual(legal.filter((prefix) => path.startsWith(prefix)), ['/fetch_rassegne'], `${path} is routed by /fetch_rassegne* alone`);
+    assert.ok(!caddyOpenPaths().some((token) => path.startsWith(token)), `${path} must not be open`);
+    assert.ok(contractPaths().some((prefix) => path.startsWith(prefix)), `${path} is under a prefix the web proxies`);
+  }
+});
+
 test('the links of «Analizza documento» go to the scrapers behind the login, by their own path', () => {
   // /fetch_norm_links matches no other prefix (not /fetch_norma_data*): it needs its own entry
   // on both sides (design 2026-10-31-document-hyperlinks §3.1).
