@@ -19,23 +19,30 @@ is contentless (it keeps no copy of the text) and is written whole at the end of
 the paragraphs the new file holds. A query is a list of words, each read as the start of a word
 (`terms`): never the user's text as FTS syntax.
 
+A volume is also read as a book (design 2026-12-12-massimario-volumes): the volumes the store
+holds (`catalogue`), a volume's index (`volume_index`) and a chapter whole (`chapter`). Nothing new
+is stored for it: where a paragraph sits is in its record, and a volume's skeleton is read from
+the first paragraph of each of its sections.
+
 The store is derived: deleting it costs one rebuild, and it is not in `scripts/datakit`.
 """
 from __future__ import annotations
 
 import contextlib
 import fcntl
+import html
 import json
 import os
 import re
 import sqlite3
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
 from ...tools.config import BASE_PATH
-from .records import VolumeRecords, volume_dict
+from .records import FONTE, VolumeRecords, volume_dict
 
 # 2: the full-text index `paragraphs_fts` (31 October 2026).
 SCHEMA_VERSION = 2
@@ -171,21 +178,51 @@ def _empty(urn: str) -> dict:
 _PRONUNCIA_FIELDS = ("key", "corte", "archivio", "numero", "anno", "sezione", "rv")
 
 
+# A whole entity, with its semicolon. `html.unescape` alone also reads the old names without one
+# (`&parte` → «¶rte»), which would spoil a title that holds a plain «&».
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+
+def _label(text):
+    """A title as it reads. The portal writes its titles with HTML entities (`L&apos;ordine
+    pubblico`) and the records keep them as they came; a paragraph's text never has any (it comes
+    out of the HTML parser). Titles and names only: a paragraph's text is served as stored. On the
+    63 volumes (12 December 2026): `&apos;`, `&quot;`, `&laquo;`, `&raquo;`, `&lt;`, `&gt;`, `&amp;`."""
+    return _ENTITY.sub(lambda found: html.unescape(found[0]), text) if isinstance(text, str) else text
+
+
+def _part(parte: Optional[dict]) -> Optional[dict]:
+    return {"nome": _label(parte["nome"]), "titolo": _label(parte["titolo"])} if parte else None
+
+
+def _section(sezione: dict) -> dict:
+    return {"id": sezione["id"], "numero": _label(sezione["numero"]), "titolo": _label(sezione["titolo"])}
+
+
+def _authors(capitolo: Optional[dict]) -> list[str]:
+    return [_label(name) for name in capitolo["autori"]] if capitolo else []
+
+
+def _decisions(record: dict) -> list[dict]:
+    return [{k: d.get(k) for k in _PRONUNCIA_FIELDS} for d in record.get("decisioni", [])]
+
+
 def _item(record: dict, urn: str) -> dict:
     """A record as the panel reads it (`RassegnePasso`); no `label` on a decision: the web
     writes it from the fields (design §5)."""
     capitolo = record.get("capitolo")
+    volume = record["volume"]
     return {
         "id": record["paragraph_key"], "anno": record["anno"], "archivio": record["archivio"],
-        "volume": record["volume"], "parte": record.get("parte"),
-        "capitolo": {"nome": capitolo["nome"], "titolo": capitolo["titolo"]} if capitolo else None,
-        "sezione": record["sezione"], "autori": capitolo["autori"] if capitolo else [],
+        "volume": {**volume, "titolo": _label(volume["titolo"])}, "parte": _part(record.get("parte")),
+        "capitolo": {"nome": _label(capitolo["nome"]), "titolo": _label(capitolo["titolo"])} if capitolo else None,
+        "sezione": _section(record["sezione"]), "autori": _authors(capitolo),
         "url": record["url"], "testo": record["text"],
         "evidenziazioni": [
             {"start": n["start"], "end": n["end"], "citazione": n["citazione"], "comma": n.get("comma")}
             for n in record.get("norme", []) if n["urn"] == urn
         ],
-        "pronunce": [{k: d.get(k) for k in _PRONUNCIA_FIELDS} for d in record.get("decisioni", [])],
+        "pronunce": _decisions(record),
         "fonte": record["fonte"],
     }
 
@@ -328,6 +365,162 @@ def list_volumes(path: Path) -> list[dict]:
                 "SELECT v.id, v.titolo, v.anno, v.archivio, v.numero, v.parser_version, v.built_at, v.source, "
                 "(SELECT COUNT(*) FROM paragraphs p WHERE p.volume_id = v.id) FROM volumes v ORDER BY v.id")
         ]
+
+
+# --- The volumes, read as books (design 2026-12-12-massimario-volumes) ------------------------
+
+_ARCHIVES = {"civile": 0, "penale": 1}  # then the volume of both
+
+# A volume's sections in reading order, each with its first and last paragraph, how many it holds
+# and where it sits, read from its first paragraph's record alone: one JSON read a section, never
+# one a paragraph (the largest volume has 4,047 paragraphs in 365 sections). `CROSS JOIN` is
+# SQLite's way to fix the order of a join: the sections first, then one indexed read each. Left to
+# itself the planner walks the volume's paragraphs once per section (3.7 s on that volume, not 6 ms).
+_SKELETON = """
+WITH runs AS MATERIALIZED (
+  SELECT section_id, MIN(ordine) AS primo, MAX(ordine) AS ultimo, COUNT(*) AS passi
+  FROM paragraphs WHERE volume_id = ?1 GROUP BY section_id
+)
+SELECT r.primo, r.ultimo, r.passi, json_extract(p.record, '$.parte'),
+  json_extract(p.record, '$.capitolo'), json_extract(p.record, '$.sezione')
+FROM runs r CROSS JOIN paragraphs p ON p.volume_id = ?1 AND p.ordine = r.primo
+ORDER BY r.primo
+"""
+
+
+@dataclass
+class _Unit:
+    """What is read in one go: a chapter, or a section outside any chapter alone."""
+    parte: Optional[dict]
+    capitolo: Optional[dict]
+    sezioni: list[dict]
+    primo: int
+    ultimo: int
+
+    @property
+    def passi(self) -> int:
+        return sum(s["passi"] for s in self.sezioni)
+
+    def chapter(self) -> Optional[dict]:
+        c = self.capitolo
+        return {"id": c["id"], "nome": _label(c["nome"]), "titolo": _label(c["titolo"]),
+                "autori": _authors(c)} if c else None
+
+    def ref(self) -> dict:
+        """The unit as a link to it: its first section, which `chapter` reads it by, what it is
+        (a chapter, or a section outside any) and its name (a section's is its number and title)."""
+        first = self.sezioni[0]
+        named = self.chapter()
+        if named is None:
+            return {"sezione": first["id"], "tipo": "sezione", "nome": first["numero"], "titolo": first["titolo"]}
+        return {"sezione": first["id"], "tipo": "capitolo", "nome": named["nome"], "titolo": named["titolo"]}
+
+
+def _volume(conn: sqlite3.Connection, volume_id: int) -> Optional[dict]:
+    row = conn.execute("SELECT id, titolo, anno, archivio, numero FROM volumes WHERE id = ?", (volume_id,)).fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "anno": row[2], "archivio": row[3], "numero": row[4], "titolo": _label(row[1])}
+
+
+def _units(conn: sqlite3.Connection, volume_id: int) -> list[_Unit]:
+    """A volume's units in reading order. A chapter is the run of sections that name it; a section
+    that names none is a unit of its own."""
+    units: list[_Unit] = []
+    for primo, ultimo, passi, parte, capitolo, sezione in conn.execute(_SKELETON, (volume_id,)):
+        parte = _record(parte) if parte is not None else None
+        capitolo = _record(capitolo) if capitolo is not None else None
+        section = {**_section(_record(sezione)), "passi": passi}
+        last = units[-1] if units else None
+        if capitolo is not None and last is not None and last.capitolo is not None \
+                and last.capitolo["id"] == capitolo["id"]:
+            last.sezioni.append(section)
+            last.ultimo = ultimo
+        else:
+            units.append(_Unit(parte, capitolo, [section], primo, ultimo))
+    return units
+
+
+def catalogue(path: Path) -> list[dict]:
+    """The volumes the store holds, as a reader lists them: newest review first, a year's civil
+    volumes before its penal ones, then by number. [] when there is no store."""
+    with _read(path) as conn:
+        if conn is None:
+            return []
+        rows = conn.execute(
+            "SELECT v.id, v.titolo, v.anno, v.archivio, v.numero, "
+            "(SELECT COUNT(*) FROM paragraphs p WHERE p.volume_id = v.id) FROM volumes v").fetchall()
+    rows.sort(key=lambda r: (-r[2], _ARCHIVES.get(r[3], len(_ARCHIVES)), r[4] or 0, r[0]))
+    return [{"id": r[0], "anno": r[2], "archivio": r[3], "numero": r[4], "titolo": _label(r[1]), "passi": r[5]}
+            for r in rows]
+
+
+def volume_index(path: Path, volume_id: int) -> Optional[dict]:
+    """A volume's index: its parts in reading order, each with its chapters and their sections,
+    and how many paragraphs each holds. A section outside any chapter comes as an entry with no
+    chapter (`id` null, no name) holding that section alone; what sits outside any part comes
+    under a part with no name. None when the store does not hold the volume (or there is no store)."""
+    with _read(path) as conn:
+        if conn is None:
+            return None
+        volume = _volume(conn, volume_id)
+        if volume is None:
+            return None
+        units = _units(conn, volume_id)
+    parts: list[dict] = []
+    current: Optional[dict] = None
+    for unit in units:
+        if not parts or unit.parte != current:
+            current = unit.parte
+            parts.append({**(_part(current) or {"nome": None, "titolo": None}), "capitoli": []})
+        chapter = unit.chapter() or {"id": None, "nome": "", "titolo": "", "autori": []}
+        parts[-1]["capitoli"].append({**chapter, "passi": unit.passi, "sezioni": unit.sezioni})
+    return {"volume": {**volume, "passi": sum(u.passi for u in units)}, "parti": parts}
+
+
+def chapter(path: Path, volume_id: int, section_id: int) -> Optional[dict]:
+    """The chapter that holds a section, whole and in reading order: its sections, each with its
+    paragraphs (the text as the other readers serve it, the articles and the decisions it cites),
+    and the units before and after it in the volume. A section outside any chapter is read alone.
+    None when the store does not hold the volume or the section (or there is no store)."""
+    with _read(path) as conn:
+        if conn is None:
+            return None
+        volume = _volume(conn, volume_id)
+        if volume is None:
+            return None
+        units = _units(conn, volume_id)
+        at = next((i for i, u in enumerate(units) if any(s["id"] == section_id for s in u.sezioni)), None)
+        if at is None:
+            return None
+        unit = units[at]
+        rows = conn.execute(
+            "SELECT section_id, record FROM paragraphs WHERE volume_id = ? AND ordine BETWEEN ? AND ? ORDER BY ordine",
+            (volume_id, unit.primo, unit.ultimo)).fetchall()
+    items: dict[int, list[dict]] = {}
+    urls: dict[int, str] = {}
+    archivio = volume["archivio"]
+    for section, text in rows:
+        record = _record(text)
+        # in the volume of both archives a chapter is civil or penal by its titles
+        archivio = record["archivio"]
+        urls.setdefault(section, record["url"])
+        items.setdefault(section, []).append({
+            "id": record["paragraph_key"], "testo": record["text"],
+            "articoli": _articles(record), "pronunce": _decisions(record),
+        })
+    return {
+        "volume": volume,
+        "archivio": archivio,
+        "parte": _part(unit.parte),
+        "capitolo": unit.chapter(),
+        "sezioni": [{"id": s["id"], "numero": s["numero"], "titolo": s["titolo"], "url": urls[s["id"]],
+                     "items": items[s["id"]]} for s in unit.sezioni],
+        "passi": unit.passi,
+        "precedente": units[at - 1].ref() if at > 0 else None,
+        "successivo": units[at + 1].ref() if at + 1 < len(units) else None,
+        "fonte": FONTE,
+    }
 
 
 def known_resolutions(path: Path) -> dict[str, str]:
