@@ -101,9 +101,12 @@ def test_a_link_added_above_the_measure_moves_no_character_of_its_text():
     assert after.testo == before.testo
 
 
-def test_a_document_with_no_register_line_is_read_whole_and_has_no_identity():
+def test_a_document_with_no_register_line_is_read_whole_and_identified_by_its_web_document():
     measure = garante.read_document(page("garante_old_document.html"), 1990001, TODAY)
-    assert measure.identita is None and measure.intestazione is None
+    # G-752: the web document number and the day its title bears
+    assert measure.identita == Identity("garante_privacy", None, "2009-03-03", docweb=1990001)
+    assert measure.identita.key() == "garante_privacy:docweb:1990001"
+    assert measure.intestazione is None
     assert measure.titolo == "Provvedimento generale sugli archivi di prova - 3 marzo 2009"
     assert measure.data == "2009-03-03"
     assert measure.testo.startswith("[doc. web n. 1990001]\n\nvedi anche [comunicato stampa]\n\n"
@@ -138,8 +141,14 @@ def test_a_paragraph_that_opens_by_quoting_another_measure_s_line_is_not_the_reg
         "<p>Come indicato nel Registro dei provvedimenti n. 5 del 2008, il titolare",
         "<p>Registro dei provvedimenti n. 5 del 3 marzo 2008: così era indicato il provvedimento con cui il titolare")
     measure = garante.read_document(text, 1990001, TODAY)
-    assert measure.identita is None and measure.intestazione is None
+    assert measure.identita.key() == "garante_privacy:docweb:1990001" and measure.intestazione is None
     assert measure.testo.startswith("[doc. web n. 1990001]")
+
+
+def test_a_document_whose_title_bears_no_day_has_no_identity():
+    text = page("garante_old_document.html").replace(" - 3 marzo 2009 [1990001]", " [1990001]")
+    measure = garante.read_document(text, 1990001, TODAY)
+    assert measure.identita is None and measure.testo.startswith("[doc. web n. 1990001]")
 
 
 def test_a_measure_whose_day_cannot_be_read_has_no_identity_and_keeps_its_text():
@@ -220,8 +229,12 @@ def test_the_results_of_the_bollettino():
         "richiamo-di-attenzione-n-2-26-del-9-giugno-2026", "comunicazione-comunicazione-cg-n.-0-41", None]
     assert [r.identita and r.identita.key() for r in found.risultati] == [
         "consob:delibera:2026-06-03:29001", "consob:comunicazione:2026-06-04:7/26",
-        "consob:comunicazione:2026-06-08:0045001", "consob:richiamo_attenzione:2026-06-09:2/26", None,
+        "consob:comunicazione:2026-06-08:0045001", "consob:richiamo_attenzione:2026-06-09:2/26",
+        # G-753: a document with no number, by its page; what it is from the start of its title
+        "consob:pagina:comunicazione-comunicazione-cg-n.-0-41",
         "consob:delibera:2026-06-03:29002"]
+    avviso = found.risultati[4].identita
+    assert (avviso.genere, avviso.data, avviso.numero) == ("avviso", "2026-06-10", None)
     first = found.risultati[0]
     assert first.titolo.startswith("Delibera n. 29001, approvazione") and "Nota" not in first.titolo
     assert first.data == "2026-06-03" and first.data_pubblicazione == "2026-06-05"
@@ -294,6 +307,32 @@ def test_a_document_of_the_bollettino_is_its_element_whole():
     assert measure.testo.endswith("IL PRESIDENTE\n\n1 Si veda il principio contabile applicabile.")
     assert "Indietro" not in measure.testo and "Bollettino" not in measure.testo and "Footer" not in measure.testo
     assert measure.fonte["url"] == "https://www.consob.it/web/area-pubblica/-/comunicazione-n.-7/26-del-4-giugno-2026"
+
+
+def test_a_document_with_no_number_read_alone_is_identified_by_its_page_and_the_day_it_bears():
+    avviso = (page("consob_document.html")
+              .replace('data-analytics-asset-title="Comunicazione n. 7/26 del 4 giugno 2026"',
+                       'data-analytics-asset-title="Avviso Consob del 10 giugno 2026"'))
+    measure = consob.read_document(avviso, "avviso-consob-del-10-giugno-2026")
+    assert measure.identita == Identity("consob", None, "2026-06-10", pagina="avviso-consob-del-10-giugno-2026", genere="avviso")
+    assert measure.data == "2026-06-10"
+
+
+@pytest.mark.parametrize("title,genere", [
+    ("Avviso Consob del 9 maggio 2025 in merito", "avviso"),
+    ("Orientamenti di vigilanza Consob-Banca d'Italia del 23 marzo 2026", "orientamenti"),
+    ("Comunicazione congiunta Banca d'Italia/Consob del 6 marzo 2025", "comunicazione_congiunta"),
+    ("Documento di consultazione del 1° luglio 2025", "documento"),
+])
+def test_what_a_document_with_no_number_is_comes_from_a_closed_list(title, genere):
+    assert consob.genere_of(title) == genere
+
+
+def test_the_day_a_title_bears():
+    assert consob.day_in_title("Avviso Consob del 1° luglio 2025") == "2025-07-01"
+    assert consob.day_in_title("Comunicazione n. 0076896 dell'8 agosto 2025") == "2025-08-08"
+    assert consob.day_in_title("Avviso Consob del 31 febbraio 2025") is None
+    assert consob.day_in_title("Orientamenti ESMA") is None
 
 
 def test_a_page_with_no_document_element_is_an_error():

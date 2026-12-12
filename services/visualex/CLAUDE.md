@@ -251,8 +251,13 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
       line's is not a day: the source has typing mistakes there). CONSOB's is read from the
       Bollettino's list (the kind and the number a title opens with, the act's date the list gives:
       a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
-      through the list. A document with no number (an FAQ, a measure before the register, an
-      «Avviso») is read by what opens it, a web document number or a page, and has no identity.
+      through the list. A document with no number is identified by what opens it and the day it
+      bears (the owner, G-752 and G-753): a Garante document with no register line by its web
+      document number and its title's day (key `garante_privacy:docweb:1712680`), a CONSOB document
+      with no number by its page and what it is (`genere`, from the start of its title, a closed
+      list: avviso, orientamenti, comunicazione_congiunta, documento), the day from the list or its
+      title (key `consob:pagina:<page>`). One that bears no day (an FAQ) has no identity: read, never
+      stored.
     - **Looking one up.** The Garante: the portal's search for the phrase «Registro dei
       provvedimenti n. N del», bounded to the year (its date field is the document's own date), the
       documents dated to the day asked for opened first, at most four, each kept only if its own

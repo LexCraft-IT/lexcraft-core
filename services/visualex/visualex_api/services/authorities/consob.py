@@ -144,6 +144,40 @@ def designation(title: str) -> tuple[str, str] | None:
     return tipo, numero
 
 
+_GENERE = (("avviso", re.compile(r"Avviso\b", re.IGNORECASE)),
+           ("orientamenti", re.compile(r"Orientamenti\b", re.IGNORECASE)),
+           ("comunicazione_congiunta", re.compile(r"Comunicazione\s+congiunta\b", re.IGNORECASE)))
+_WRITTEN_DAY = re.compile(r"\bdel(?:l['’])?\s*(\d{1,2})[°º]?\s+([a-zà-ù]+)\s+(\d{4})\b", re.IGNORECASE)
+_MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto",
+           "settembre", "ottobre", "novembre", "dicembre")
+
+
+def genere_of(title: str) -> str:
+    """What a document with no number is, from the start of its title; «documento» otherwise."""
+    for genere, pattern in _GENERE:
+        if pattern.match(title.strip()):
+            return genere
+    return "documento"
+
+
+def day_in_title(title: str) -> str | None:
+    """The day a title bears («Avviso Consob del 24 marzo 2026»), ISO; None when it bears none."""
+    found = _WRITTEN_DAY.search(title)
+    if not found or found.group(2).lower() not in _MONTHS:
+        return None
+    try:
+        return date(int(found.group(3)), _MONTHS.index(found.group(2).lower()) + 1, int(found.group(1))).isoformat()
+    except ValueError:
+        return None
+
+
+def unnumbered_identity(titolo: str, slug: str | None, data: str | None) -> Identity | None:
+    """A document with no number, by its page and the day it bears (G-753); None without either."""
+    if not slug or not data or designation(titolo) is not None:
+        return None
+    return Identity(CONSOB, None, data, pagina=slug, genere=genere_of(titolo))
+
+
 def _iso(text: str) -> str | None:
     found = _DAY.search(text)
     if not found:
@@ -196,7 +230,8 @@ def read_results(page: str) -> SearchPage:
                 else:
                     data = _iso(words) or data
             named = designation(titolo) or designation(_asset_title(article))
-            identita = Identity(CONSOB, named[1], data, named[0]) if named and data else None
+            identita = (Identity(CONSOB, named[1], data, named[0]) if named and data
+                        else None if named else unnumbered_identity(titolo, slug, data))
             # one line per document: the page, or what the list says of it when it has none
             mark = slug or f"{titolo}|{data}"
             if not titolo or mark in seen:
@@ -222,7 +257,9 @@ def read_document(page: str, slug: str) -> Measure | None:
     if not parts:
         return None
     titolo = _asset_title(article) or parts[0].split("\n")[0][:300]
-    return Measure(autorita=CONSOB, testo=join(parts), titolo=titolo, pagina=slug,
+    day = day_in_title(titolo)
+    return Measure(autorita=CONSOB, testo=join(parts), titolo=titolo, pagina=slug, data=day,
+                   identita=unnumbered_identity(titolo, slug, day),
                    fonte={"nome": NOMI[CONSOB], "url": _BASE + PAGE_PREFIX + slug})
 
 

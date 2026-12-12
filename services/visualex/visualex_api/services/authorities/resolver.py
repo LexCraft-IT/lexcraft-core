@@ -237,7 +237,9 @@ class MeasureResolver:
     async def remember_listed(self, results: list[consob_site.Result]) -> None:
         """What a search listed, so that opening one of its measures costs the page alone. A kind,
         number and day the list gives to two pages is not remembered: a lookup must say `ambigua`."""
-        named = [result for result in results if result.identita is not None and result.pagina]
+        # a numbered measure only: a document with no number is opened by its page, which needs no lookup
+        named = [result for result in results
+                 if result.identita is not None and result.identita.numero is not None and result.pagina]
         keys = [result.identita.key() for result in named]
         for result in named:
             if keys.count(result.identita.key()) == 1:
