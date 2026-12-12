@@ -48,6 +48,12 @@ export const config = {
     userPoints: parseInt(process.env.SCRAPE_QUOTA_POINTS || '300', 10),
     windowSeconds: parseInt(process.env.SCRAPE_QUOTA_WINDOW_SECONDS || '60', 10),
     ipPoints: parseInt(process.env.SCRAPE_IP_POINTS || '1200', 10),
+    // The norms without a login (G-774): 60 readings every 10 minutes and 300 a day per address. 0 shuts it.
+    anonymous: (process.env.SCRAPE_ANON_SHORT_POINTS ?? '60') === '0' ? undefined : {
+      shortPoints: parseInt(process.env.SCRAPE_ANON_SHORT_POINTS || '60', 10),
+      shortWindowSeconds: parseInt(process.env.SCRAPE_ANON_SHORT_WINDOW_SECONDS || '600', 10),
+      dayPoints: parseInt(process.env.SCRAPE_ANON_DAY_POINTS || '300', 10),
+    },
   },
 
   merlt: {

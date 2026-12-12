@@ -45,6 +45,35 @@ export const DEFAULT_SCRAPE_COSTS: Record<string, number> = {
 };
 
 /**
+ * The routes a reader who has not signed in may ask for (G-774): the norms alone — reading the search field, an act and
+ * its articles, its tree and headings, an EU act's recitals, the aliases' catalogue. Not the decisions, the PDF export,
+ * the document analysis, Brocardi or MERL-T: those stay behind the login. Matched on the path as the scrapers read it
+ * (`normalisedPath`), so an escape or a doubled slash cannot reach another route under one of these names.
+ */
+export const ANONYMOUS_NORM_ROUTES: ReadonlySet<string> = new Set([
+  '/parse_query',
+  '/fetch_norma_data',
+  '/fetch_article_text',
+  '/stream_article_text',
+  '/fetch_tree',
+  '/fetch_rubriche',
+  '/fetch_recitals',
+  '/fetch_alias_catalog',
+]);
+
+/** The path of a forwarded URI as the scrapers' router reads it: no query, escapes decoded, slashes and dots resolved. */
+export function normalisedPath(uri: string | undefined): string {
+  let path = (uri ?? '').split('?')[0];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // A malformed escape: the scrapers will not route it either. Read as it stands.
+  }
+  // posix.normalize merges runs of slashes and resolves `.` and `..`; '' becomes '.', in no table.
+  return posix.normalize(path);
+}
+
+/**
  * The cost of the request the ingress is asking about, from the URI it forwards. Caddy matches
  * the decoded, cleaned path but forwards the URI as the client wrote it, and the scrapers'
  * router decodes the path and accepts a doubled slash, so the price is looked up under a
@@ -55,14 +84,7 @@ export function scrapeCost(
   uri: string | undefined,
   costs: Record<string, number> = DEFAULT_SCRAPE_COSTS,
 ): number {
-  let path = (uri ?? '').split('?')[0];
-  try {
-    path = decodeURIComponent(path);
-  } catch {
-    // A malformed escape: the scrapers will not route it either. Price it as it stands.
-  }
-  // posix.normalize merges runs of slashes and resolves `.` and `..`; '' becomes '.', in no table.
-  return costs[posix.normalize(path)] ?? 1;
+  return costs[normalisedPath(uri)] ?? 1;
 }
 
 export interface ScrapeGateOptions {
@@ -74,6 +96,11 @@ export interface ScrapeGateOptions {
   costs?: Record<string, number>;
   /** The desktop app's resource (G-659); the authorization server's, unless a test builds the gate with another. */
   sourcesResource?: string;
+  /**
+   * The norms' reading without a login (G-774), per address: `shortPoints` readings in `shortWindowSeconds` and
+   * `dayPoints` in a day, a request costing one. Absent, nothing is read without a login.
+   */
+  anonymous?: { shortPoints: number; shortWindowSeconds: number; dayPoints: number };
 }
 
 /**
@@ -141,6 +168,37 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
     res.status(204).end();
   };
 
+  // The norms without a login (G-774). Only a request that carries no credential at all — no Authorization header, no
+  // session the cookie resolved — and asks for a norm route: anything else goes on to `authenticated`, which answers
+  // 401 as before. A credential that fails is never read as «not signed in». Both windows are charged per address; the
+  // answer over either is a 429 with `anonymous_limit`, so the web can say the limit and invite to sign in.
+  const anonymous = options.anonymous;
+  const shortLimiter = anonymous ? createLimiter('rl:scrape-anon-short', anonymous.shortPoints, anonymous.shortWindowSeconds) : null;
+  const dayLimiter = anonymous ? createLimiter('rl:scrape-anon-day', anonymous.dayPoints, 24 * 60 * 60) : null;
+  const anonymousNorms: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+    const unsigned = !req.user && !req.header('authorization') && !req.webSessionId && !req.sessionUnavailable;
+    if (!shortLimiter || !dayLimiter || !unsigned || !ANONYMOUS_NORM_ROUTES.has(normalisedPath(req.header('x-forwarded-uri')))) {
+      next();
+      return;
+    }
+    const address = getClientIp(req);
+    try {
+      await shortLimiter.consume(address);
+      await dayLimiter.consume(address);
+    } catch (err) {
+      if (err instanceof RateLimiterRes) {
+        res.set('Retry-After', String(Math.ceil(err.msBeforeNext / 1000)));
+        res.status(429).json({ detail: 'Too many readings without signing in', code: 'anonymous_limit' });
+        return;
+      }
+      // Fail closed: a reader with no account has no right to a reading the limiter could not count.
+      console.error('[scrapeGate] anonymous limiter error (closed):', err);
+      res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
+      return;
+    }
+    res.status(204).end();
+  };
+
   // `webSession` again: in the app it has already run (and passes at once, the user set); the gate does not rely on it.
-  return [perAddress, webSession, desktopSourcesToken(options.sourcesResource), authenticated, sameOrigin, perUser, allow];
+  return [perAddress, webSession, desktopSourcesToken(options.sourcesResource), anonymousNorms, authenticated, sameOrigin, perUser, allow];
 }

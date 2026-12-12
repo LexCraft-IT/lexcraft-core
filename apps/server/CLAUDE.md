@@ -651,7 +651,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
   the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), `authenticate`, the user's quota
+  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), the norms without a
+  login (G-774: a request with no credential at all — no Authorization header, no session the cookie resolved —
+  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone, read on the path as the scrapers read it, `normalisedPath`;
+  charged one per request per address against `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS`
+  600 and `SCRAPE_ANON_DAY_POINTS` 300 a day; over either a `429` with `code: 'anonymous_limit'`; a limiter that
+  fails shuts it, `503`; `SCRAPE_ANON_SHORT_POINTS=0` turns it off; a credential that fails is never read as «not
+  signed in»; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the login), `authenticate`, the user's quota
   (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
   the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
   detailed health page 5, a decision lookup 2, a batch of norm readings
@@ -1982,7 +1988,9 @@ volume and the root filesystem is read-only.
 `NORMA_WATCH_ENABLED` / `NORMA_WATCH_INTERVAL_MS` / `LEGAL_API_URL` drive the
 saved-norm watcher (see the Node backend section); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
-300, 60, 1200) size the quota behind `GET /api/auth/verify`.
+300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
+`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (60, 600, 300; 0 points turns it off) the norms read
+without a login (G-774).
 `PRATICA_FILES_KEY` (32 bytes, base64; `openssl rand -base64 32`) and `PRATICA_FILES_DIR` drive a
 case's act files (no default for either: without them the file routes answer 503).
 `OAUTH_*` configure the authorization server (see `.env.example`);
