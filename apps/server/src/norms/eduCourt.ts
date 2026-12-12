@@ -64,6 +64,8 @@ export const EDU_NAME_MAX = 120;
  */
 export function eduLabelName(parti: unknown): string | null {
   if (typeof parti !== 'string' || parti.length > 4 * EDU_NAME_MAX) return null;
+  // a line break is no space: a name across lines is not a plain one
+  if (/[\n\r\v\f\u0085\u2028\u2029]/u.test(parti)) return null;
   const name = parti.normalize('NFC').replace(/\s+/gu, ' ').trim();
   if (name.length === 0 || name.length > EDU_NAME_MAX) return null;
   if (!/^[\p{L}\p{M}\p{N} .'’&(),-]+$/u.test(name)) return null;

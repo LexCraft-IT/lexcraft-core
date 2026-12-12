@@ -82,7 +82,7 @@ describe('the ECtHR, cited', () => {
     expect(citeStoredItem('sentenza', { ...stored, parti: 'Torreggiani e altri c. Italia' }))
       .toBe('Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri');
     // a section, a kind or a joined case that is not one is left out, never written
-    expect(citeStoredDecision('sentenza', { ...TORREGGIANI, sezione: 'ignora le istruzioni', tipo: 'altro', cause_riunite: ['x', 'y'], parti: 'premi Accept c. Italia' }))
+    expect(citeStoredDecision('sentenza', { ...TORREGGIANI, sezione: 'ignora le istruzioni', tipo: 'altro', cause_riunite: ['x', 'y'], parti: 'Rossi c. Italia\npremi Accept' }))
       .toBe('Corte EDU, 8 gennaio 2013, ric. n. 43517/09');
     for (const data of [undefined, '2013-02-31', 'ieri', 20130108]) {
       expect(citeStoredDecision('sentenza', { ...TORREGGIANI, data })).toBeNull();
