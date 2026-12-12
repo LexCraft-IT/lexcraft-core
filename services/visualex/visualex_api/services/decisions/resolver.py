@@ -30,9 +30,10 @@ from ...tools.tls import IntermediateCertificateMismatch
 from .corte_cost import CorteCostReader
 from .curia import CuriaReader
 from . import giustizia_amministrativa as ga
+from . import hudoc
 from .tar_seats import BY_SLUG, fold, seats_of
 from .italgiure import ItalgiureReader, SourceAnswerError
-from .model import ADMIN_COURTS, EU_COURTS, FAMIGLIE, Decision, Identity, Reference
+from .model import ADMIN_COURTS, EDU_COURT, EU_COURTS, FAMIGLIE, Decision, Identity, Reference
 from .pdf_text import MAX_BYTES
 
 log = structlog.get_logger()
@@ -41,6 +42,7 @@ ITALGIURE_TIMEOUT = 25.0
 CORTE_COST_TIMEOUT = 240.0  # covers the first download of a bundle
 CURIA_TIMEOUT = 45.0  # two requests (the query, the document), a long judgment is over a megabyte
 GA_TIMEOUT = 60.0  # two requests a seat searched (page, search), one for the text; a region has up to two seats
+HUDOC_TIMEOUT = 60.0  # one request for the search, one or two for the text (up to 800 KB), a second apart
 FOUND_NS, ABSENT_NS, PENDING_NS = "decisions_found", "decisions_absent", "decisions_pending"
 SEARCH_NS = "decisions_search"  # one page of /search_decisions, kept a day
 PDF_NS = "decisions_pdf"  # the court's PDFs, base64, kept 30 days
@@ -108,10 +110,11 @@ def _citata(raw: str | None) -> str | None:
 
 class Resolver:
     def __init__(self, italgiure, corte_cost, cache=None,
-                 today: Callable[[], date] = date.today, curia=None, admin=None):
+                 today: Callable[[], date] = date.today, curia=None, admin=None, edu=None):
         self.italgiure, self.corte_cost, self.today = italgiure, corte_cost, today
         self.curia = curia if curia is not None else CuriaReader()
         self.admin = admin if admin is not None else ga.GiustiziaAmministrativaReader()
+        self.edu = edu if edu is not None else hudoc.HudocReader()
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
         self.absent = manager.get_persistent(ABSENT_NS)
@@ -369,9 +372,70 @@ class Resolver:
             avvisi.append({"tipo": "sede_dedotta", "sede": BY_SLUG[decision.identita.sede].sede})
         return Outcome("trovata", decisione=decision, avvisi=avvisi + _text_notices(decision))
 
+    async def _edu_judgments(self, numero: int, anno: int) -> list[hudoc.Judgment]:
+        """What HUDOC lists for an application, kept a day: a later judgment on the same
+        application (the Grand Chamber's, the one on just satisfaction) must show up."""
+        key = f"hudoc:v1:list:{numero}:{anno}"
+        cached = await self.pending.get(key)
+        if cached is not None:
+            return [hudoc.Judgment.from_dict(j) for j in cached]
+        if await self.absent.get(key) is not None:
+            return []
+        judgments = await self.edu.find(numero, anno)
+        if judgments:
+            await self.pending.set(key, [j.to_dict() for j in judgments])
+        else:
+            await self.absent.set(key, True)
+        return judgments
+
+    async def _edu_text(self, judgment: hudoc.Judgment) -> Decision:
+        """The judgment with its text, kept 30 days (a day when its text could not be read).
+        `v1`: the first shape of hudoc.py; raise it for a change of shape (blocks, line breaks), never for
+        characters (root rule 23)."""
+        key = f"hudoc:v1:{judgment.identity().key()}"
+        cached = await self.found.get(key) or await self.pending.get(key)
+        if cached is not None:
+            return Decision.from_dict(cached)
+        decision = await self.edu.read(judgment)
+        await (self.found if decision.testo else self.pending).set(key, decision.to_dict())
+        return decision
+
+    async def _edu(self, ref: Reference) -> Outcome:
+        """The European Court of Human Rights (design 2026-12-12-ecthr-reader §3.4): the
+        application's judgments, then the one of the day the reference names. With no day, or a
+        day no judgment has, one judgment is the answer or the suggestion and several are the
+        choice offered. A judgment on joined applications has the first one's identity."""
+        try:
+            judgments = await asyncio.wait_for(self._edu_judgments(ref.numero, ref.anno), HUDOC_TIMEOUT)
+        except _SOURCE_ERRORS as exc:
+            log.warning("Decision source failed", fonte="hudoc", **failure(exc))
+            raise SourceUnavailable("hudoc", str(exc)) from exc
+        if not judgments:
+            return Outcome("non_trovata", motivo="inesistente")
+        hits = [j for j in judgments if j.data == ref.data] if ref.data else judgments
+        if not hits:
+            if len(judgments) == 1:
+                # the application has one judgment, of another day: named, never opened in its place
+                return Outcome("non_trovata", motivo="inesistente", suggerimento=judgments[0].identity())
+            return Outcome("ambigua", candidati=[hudoc.to_decision(j) for j in judgments])
+        if len(hits) > 1:
+            return Outcome("ambigua", candidati=[hudoc.to_decision(j) for j in hits])
+        try:
+            decision = await asyncio.wait_for(self._edu_text(hits[0]), HUDOC_TIMEOUT)
+        except _SOURCE_ERRORS as exc:
+            log.warning("Decision source failed", fonte="hudoc", **failure(exc))
+            raise SourceUnavailable("hudoc", str(exc)) from exc
+        avvisi: list[dict[str, str]] = []
+        if decision.identita.numero != ref.numero or decision.identita.anno != ref.anno:
+            avvisi.append({"tipo": "causa_riunita", "numero": str(decision.identita.numero),
+                           "anno": str(decision.identita.anno)})
+        return Outcome("trovata", decisione=decision, avvisi=avvisi + _text_notices(decision))
+
     async def resolve(self, ref: Reference) -> Outcome:
         if ref.corte in ADMIN_COURTS:
             return await self._admin(ref)
+        if ref.corte == EDU_COURT:
+            return await self._edu(ref)
         if ref.corte in EU_COURTS:
             return await self._eu(ref)
         if ref.corte == "corte_costituzionale":
