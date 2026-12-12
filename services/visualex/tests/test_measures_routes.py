@@ -254,7 +254,12 @@ async def test_the_log_never_says_what_was_read_or_searched(client, sources, cap
     await client.post("/fetch_measure", json={"autorita": "garante_privacy", "numero": "7777", "anno": 2024})
     sources.garante.error = RuntimeError(f"bug while reading {WORDS} n. 7777")
     await client.post("/fetch_measure", json={"autorita": "garante_privacy", "docweb": 7777})
-    written = " ".join(f"{record.getMessage()} {record.__dict__}" for record in caplog.records).lower()
+    # The message and every field a call added; not the record's own clock, thread and process numbers, whose digits
+    # can spell «7777» by chance (CI, 12 December 2026: `relativeCreated` 48877.855777…).
+    own = set(logging.LogRecord("", 0, "", 0, "", (), None).__dict__) - {"msg", "args"}
+    written = " ".join(
+        f"{record.getMessage()} {[v for k, v in record.__dict__.items() if k not in own]}" for record in caplog.records
+    ).lower()
     assert "measure" in written  # the failures were logged
     for secret in (WORDS, "7777", "delibera-n-23623", "9870832", "2023-03-30"):
         assert secret not in written
