@@ -113,9 +113,11 @@ A volume's skeleton is read from the first passage of each of its sections, neve
 passage; the join's order is fixed in the statement, since SQLite's planner, left to itself, took
 3.7 s on the largest volume.
 
-## 6. Decided here, for the owners to confirm
+## 6. Decided here, confirmed by the owner
 
-Each is the cheapest choice to undo, and none changes stored data.
+Each is the cheapest choice to undo, and none changes stored data. The owner answered on 12 December
+2026: items 1 to 4 confirmed (G-750, «Confermo»); item 5, no reading event (G-748, «No»); item 6, the
+MCP tool, «Subito» (G-749), now §8.
 
 1. **No entry of their own in the contract.** The three routes ride the `/fetch_rassegne` prefix.
    Giving each its own line (as `/fetch_decision_pdf` has beside `/fetch_decision`) is a minor of
@@ -130,8 +132,9 @@ Each is the cheapest choice to undo, and none changes stored data.
 5. **No reading event is recorded.** The scrapers do not know who asks (the ingress keeps the login
    from them), and the other two routes record none. A record of what a person reads in the reviews
    would be the server's, with its own table and consent: a decision for both owners, not a default.
-6. **No tool in the MCP server.** The reviews are read there by norm and by word today; the volumes
-   can follow when asked.
+6. **No tool in the MCP server** in the first pull request. The MCP server had no tool reading the
+   reviews at all, by norm or by word (this line said otherwise before; it was wrong). Answered
+   «Subito»: §8.
 
 ## 7. Verification
 
@@ -144,3 +147,23 @@ Each is the cheapest choice to undo, and none changes stored data.
 - Local mode: each route forwarded by its own name with its own fields.
 - Web: the three views' states, the way from a passage to its place, the keyboard and a phone width;
   vitest, build, lint; a browser pass against a store built from the local archive.
+
+## 8. The MCP tool (G-749)
+
+The MCP server never reaches the Python API (D-037): it calls the server, with a token exchanged for
+each call. So the server gets three routes that pass the Python API's readings on, and the MCP server
+one tool over them.
+
+- **Server:** `POST /api/rassegne/volumi` `{}`, `/api/rassegne/indice` `{volume}`,
+  `/api/rassegne/capitolo` `{volume, sezione}` (`apps/server/src/routes/rassegneVolumi.ts`), behind
+  the login, a JSON object holding only those numbers (anything else is a 400 and never goes up), the
+  Python API's answer as it gives it, its 404 with its own reason, 503 when the store or the API cannot
+  answer. In the delegated table under `dossier:read`, one point a call: every connection holds that
+  scope, so no consent changes; a scope of their own is a later choice. Adding them is a security
+  decision (the table's rule): what they give is the passages any signed-in user reads in the web, and
+  nothing of the user's.
+- **MCP:** `omnilex_leggi_volumi_massimario` (lexcraft-mcp): no argument, the volumes; `volume`, its
+  index; `volume` and `sezione`, the chapter that holds that section, a page of passages at a time
+  (`pagina`), so that a chapter of 356 passages does not fill a client's context at once. The text of a
+  passage is given as the store holds it.
+- **No reading event** (G-748), here as in the web.
