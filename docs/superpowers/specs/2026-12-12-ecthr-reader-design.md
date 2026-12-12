@@ -1,8 +1,8 @@
 # The European Court of Human Rights as a source — measure and design
 
-**Status:** measured on 12 December 2026; answered by the owner the same evening (§5) except the case's name in a dossier's row; design proposed and, the same day, amended where building it
+**Status:** measured on 12 December 2026; answered by the owner the same evening (§5), the case's name in the label included (G-745); design proposed and, the same day, amended where building it
 and its independent review showed a better choice (the address, the labels, the list numbers, the citation
-with no court: each is marked «amended»). It closes §4 of
+with no court, the case's name: each is marked «amended»). It closes §4 of
 `2026-10-12-garante-and-ecthr-proposal.md` («To be measured on HUDOC before choosing»).
 
 **The owner's words.** 12 December 2026: «aggiungiamo […] la corte edu». 13 October 2026, on the
@@ -209,20 +209,44 @@ answer can correct without breaking anything):
 
 | Use | Form |
 | --- | --- |
-| citation | «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri» |
-| citation, Grand Chamber | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, ric. n. 43395/09» |
+| citation | «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri» |
+| citation, Grand Chamber | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, de Tommaso c. Italia, ric. n. 43395/09» |
+| citation, the name unknown | «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri» |
 | short | «Corte EDU, ric. n. 43395/09» |
 | identity line of the decision's page | «Corte europea dei diritti dell'uomo · Grande Camera · Sentenza · pronunciata il 23 febbraio 2017 · de Tommaso c. Italia · ricorso n. 43395/09 · ECLI:…» |
-| «Copia citazione» on the decision's page | «Corte EDU, Grande Camera, sent. 23 febbraio 2017, de Tommaso c. Italia, ric. n. 43395/09» |
+| «Copia citazione» on the decision's page | the citation, which already carries the name |
 
-- **Amended: the labels carry no case name.** A stored decision is cited from closed values only (a
-  court, numbers, a real date, a section among a few): its label reaches the confirmation dialogs of
-  an MCP client and the dossiers other people import, where no free text may speak, and a name is
-  free text. The courts of the Union are cited with no parties for the same reason. So the name is
-  an attribute (`parti`) the reader gives and the decision's own page shows, in its identity line and
-  in what «Copia citazione» writes, both from the source's answer; the dossier item does not store
-  it. A lawyer knows a judgment of this Court by its name: whether a dossier's row should carry it,
-  and how the server would trust it, is question 2 of §5.
+- **Amended (G-745, the owner, 12 December 2026: «Sì, aggiungi il nome della causa»): the citation
+  carries the case's name, between the date and the application.** The first draft left it out: a
+  stored decision is cited from closed values only (a court, numbers, a real date, a section among a
+  few), its label reaches the confirmation dialogs of an MCP client and the dossiers other people
+  import, and a name is free text. The owner wants it, so the name enters under four rules that keep
+  it from being what a client wrote:
+  1. **The server reads it from the source, never from a client.** The name is the `parti` attribute
+     the reader gives (`/fetch_decision`), taken by the server when it writes the item: on
+     `POST /dossiers/:id/decisions` from the answer it has just read; on the single and the bulk
+     add, and on an update that changes the judgment, by asking the reader again (the lookup is
+     cached by the reader, a day for the application's list). A `parti` in what a browser or an MCP
+     client sends is dropped and never read. An update that leaves the judgment as it is keeps the
+     name already stored.
+  2. **It is sanitised before it is stored**: Unicode letters and combining marks, digits, the space,
+     and `.` `'` `’` `-` `,` `&` `(` `)` only; at most 120 characters; one run of spaces; the shape
+     «X c. Y» with a «c.» between two words. A name that does not hold is not trimmed (half a name
+     is another name): it is left out, and the label is the one with no name.
+  3. **A name another person wrote is never taken.** An entry rebuilt from a published environment,
+     a Forum proposal or an imported course loses its `parti`: the label is the one with no name.
+     (The name can be read again from the source when the item is next written by a route of rule
+     1.) The item schema accepts `parti` only so that what the server itself wrote reads back.
+  4. **The label is a function of the identity and of that one attribute**, as before (D9): every
+     write recomputes it, and a dossier that is only read writes nothing. A stored `parti` that does
+     not pass rule 2 is ignored when the label is made.
+
+  The name is put **verbatim** in the label, as the reader gives it, «e altri» included: «Torreggiani e
+  altri c. Italia», and after the application the « e altri» of the joined applications stays,
+  «ric. n. 43517/09 e altri». It is the form the parsers already read (§3.2 below) and the one
+  «Copia citazione» wrote, so the label, the copy and what a lawyer types are the same words. The
+  **short label** (chips, lists, the graph) stays without it: little room is what it is for. The
+  courts of the Union are still cited with no parties.
 - The case name is the Court's, put in the form Italian lawyers cite it: «v.» becomes «c.», «and
   Others» / «et autres» becomes «e altri», «and» / «et» between two applicants «e», «(no. 2)» «(n.
   2)», and the State takes its Italian name from HUDOC's `respondent` code (a table of the
@@ -356,7 +380,7 @@ The keys carry a version (`hudoc:v1:…`) raised for a change of shape only.
   `decision_citations_in_text`, the keys in `decision-keys.json`.
 - **Python API**: the reader, `corte_edu` in `model.py` (`data` in `Identity` and `Reference`), the
   resolver, the citation parser, `/fetch_decision` and `/parse_decision` unchanged in shape.
-- **Server**: `corte_edu` and `data` in the `sentenza` item schema (no case name: §3.2), the key
+- **Server**: `corte_edu`, `data` and the sanitised `parti` in the `sentenza` item schema (the name's four rules: §3.2), the key
   reader and the citation, so that `POST /dossiers/:id/decisions`, and through it `omnilex_aggiungi_sentenze_dossier`,
   stores it; the places that rebuild an entry from closed values (trash, Forum proposals, published
   environments) learn it in the same change. No migration: the item's content is JSON.
@@ -408,10 +432,12 @@ nowhere to live; the search is one function away in the reader when it does.
 - Q1 and Q3 (G-744): «Confermo entrambe» — the identity of §3.1 and the language of §3.3.
   The identity and the address are now `decided` in the golden file; the labels stay `proposed`.
 - Q4 (G-743): «Sì, con i numeri», with the note «calcola che si può anche migrare, le note sono
-  tutte di test»: the reader writes the numbers of an ordered list as a browser draws them.
+  tutte di test»: the reader writes the numbers of an ordered list as a browser draws them (§3.3);
+  the frozen projections hold them from the reader's first pull request, and no note had to move.
 - Q5 (G-746): «Sì, in un giro dopo» — the Convention as an act, in a later round.
 - Q6 (G-747): «Sì» — decisions on admissibility, in a second round.
-- Q2 (G-745, the case's name in a dossier's row): rewritten on the decisions page, still open.
+- Q2 (G-745, the case's name in a dossier's row): «Sì, aggiungi il nome della causa» — §3.2, with
+  the four rules that keep the name the source's.
 
 The questions as they were asked:
 
@@ -419,11 +445,9 @@ None blocks the work; each has the cheapest reversible choice taken above.
 
 1. **The identity**: application number and date of the judgment, the ECLI as an attribute (§3.1).
    It is what a citation carries; the ECLI encodes the same two things.
-2. **The citation** of §3.2, «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri»:
-   from closed values, with no case name, as the stored label of every decision is. The name is on
-   the decision's page and in «Copia citazione». Should a dossier's row carry it too? Then the
-   server must take the name from the source itself when the item is written, never from the
-   client: a small design of its own.
+2. **The citation** of §3.2, «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c.
+   Italia, ric. n. 43517/09 e altri»: with the case's name, which the server takes from the source
+   (answered, G-745).
 3. **The language**: the version first published, which is the language the judgment was delivered
    in; the Registry's later English or French version is never shown in its place (§3.3).
 4. **The numbers of an ordered list** written by the reader as a browser draws them (§3.3), the
