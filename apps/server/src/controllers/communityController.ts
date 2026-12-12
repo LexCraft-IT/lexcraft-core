@@ -30,7 +30,7 @@ const FEED_SORTS = ['recent', 'popular', 'active', 'unanswered'] as const;
 
 // The decision key space (`norms/decisionKey.ts`), then up to two more segments: the archive, or a
 // TAR's seat and kind. No number or year: the filter names a court, `normaKey` names one decision.
-const COURT_PREFIX = /^(?:cassazione|corte_costituzionale|corte_giustizia_ue|tribunale_ue|consiglio_di_stato|cgars|tar)(?::[a-z-]{1,20}){0,2}$/;
+const COURT_PREFIX = /^(?:cassazione|corte_costituzionale|corte_giustizia_ue|tribunale_ue|consiglio_di_stato|cgars|tar|corte_edu)(?::[a-z-]{1,20}){0,2}$/;
 
 /** A LIKE prefix as Prisma sends it: `_` is a wildcard there, so it is escaped. */
 const likePrefix = (prefix: string) => prefix.replace(/_/g, '\\_');

@@ -13,7 +13,8 @@ import { resolveReferences } from '../norms/resolveReference';
 import { decisionKeyOf, resolveDecisionReferences, type DecisionOutcome } from '../norms/resolveDecisions';
 import { citeStoredAct } from '../norms/citation';
 import { citeDecision, citeStoredItem } from '../norms/decisionCitation';
-import { decisionItemContentSchema, parseDecisionItemContent } from '../schemas/decisionItem';
+import { decisionItemContentSchema, parseDecisionItemContent, withoutClientName, type DecisionItemContent } from '../schemas/decisionItem';
+import { withSourceName } from '../norms/eduSourceName';
 import { measureItemContentSchema, parseMeasureItemContent } from '../schemas/measureItem';
 import { citeMeasure, measureKeyOf } from '../norms/measures';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
@@ -381,8 +382,10 @@ function recitalItem(content: unknown): { content: Prisma.InputJsonObject; title
  */
 function prepareItem(body: unknown) {
   const data = parseBody(createDossierItemSchema, body);
-  // A decision and an authority's measure are checked by their item schemas, and titled by their labels.
-  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(data.content)
+  // A decision and an authority's measure are checked by their item schemas, and titled by their labels. A case's
+  // name (the ECtHR's) is the source's: whatever the request holds is dropped here, and the routes that can ask the
+  // source set it after (`withSourceNameOf`); the bulk, which asks nothing, writes none.
+  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(withoutClientName(data.content))
     : data.itemType === 'provvedimento' ? parseMeasureItemContent(data.content) : null;
   const recital = data.itemType === 'norm' && isRecitalContent(data.content) ? recitalItem(data.content) : null;
   return {
@@ -395,12 +398,19 @@ function prepareItem(body: unknown) {
   };
 }
 
+/** A prepared decision with the case's name the source gives for it (G-745), its title following its label. */
+async function withSourceNameOf(prepared: ReturnType<typeof prepareItem>): Promise<ReturnType<typeof prepareItem>> {
+  if (prepared.itemType !== 'sentenza') return prepared;
+  const decision = await withSourceName(prepared.content as unknown as DecisionItemContent);
+  return { ...prepared, title: decision.etichetta, content: decision as unknown as Prisma.InputJsonValue };
+}
+
 /**
  * Add item to dossier
  */
 export const addDossierItem = async (req: Request, res: Response) => {
   const { id } = req.params;
-  const prepared = prepareItem(req.body);
+  const checked = prepareItem(req.body);
 
   // Check ownership
   const dossier = await prisma.dossier.findFirst({
@@ -411,7 +421,15 @@ export const addDossierItem = async (req: Request, res: Response) => {
     throw new AppError(404, 'Dossier not found');
   }
 
+  // Outside the transaction: a decision of the ECtHR asks its source for the case's name.
+  const prepared = await withSourceNameOf(checked);
   const item = await prisma.$transaction(async (tx) => {
+    // The lookup above can take seconds: read again, in the transaction, that the dossier is still there (it may
+    // have gone to the trash meanwhile), as `/decisions` does. A read with no lock, so the account's row is still
+    // the first lock `assertDossierRoom` takes.
+    if (prepared !== checked && !(await tx.dossier.findFirst({ where: { id, userId: req.user!.id }, select: { id: true } }))) {
+      throw new AppError(404, 'Dossier not found');
+    }
     await assertDossierRoom(tx, req.user!.id, { items: 1, into: { dossierId: id, items: 1 } });
     const maxPos = await tx.dossierItem.aggregate({
       where: { dossierId: id },
@@ -628,8 +646,10 @@ export const updateDossierItem = async (req: Request, res: Response) => {
     if (existing?.noteState) delete data.content;
     if (existing?.itemType === 'sentenza' || existing?.itemType === 'provvedimento') {
       if (data.content !== undefined) {
+        // A decision's name is the source's: kept when the item still names the same judgment, else asked of the source.
         const decision = existing.itemType === 'sentenza'
-          ? parseDecisionItemContent(data.content) : parseMeasureItemContent(data.content);
+          ? await withSourceName(parseDecisionItemContent(withoutClientName(data.content)), existing.content)
+          : parseMeasureItemContent(data.content);
         data.content = decision;
         data.title = decision.etichetta;
       } else {

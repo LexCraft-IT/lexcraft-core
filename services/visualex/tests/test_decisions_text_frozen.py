@@ -23,7 +23,7 @@ import pathlib
 import pytest
 
 from tests.decisions_pdf_synth import Text, make_pdf
-from visualex_api.services.decisions import corte_cost, curia, giustizia_amministrativa
+from visualex_api.services.decisions import corte_cost, curia, giustizia_amministrativa, hudoc
 from visualex_api.services.decisions.italgiure import to_decision
 from visualex_api.services.decisions.pdf_text import text_from_pdf
 
@@ -175,6 +175,10 @@ def synthetic_cases() -> dict:
     # The administrative courts' reader (design 2026-10-12-administrative-courts; since G-650 the
     # page the portal renders): a page written for the test in the portal's shape.
     cases["ga_synthetic_page"] = giustizia_amministrativa.read_document((FIX / "ga_document_rendered.html").read_bytes())[0]
+    # The ECtHR reader (design 2026-12-12-ecthr-reader §3.7): bodies written for the test in HUDOC's
+    # shapes, the old layout in French and the one since 2020 in English.
+    for name in ("hudoc_synthetic_fr", "hudoc_synthetic_en"):
+        cases[name] = hudoc.text_from_body((FIX / f"{name}.html").read_text(encoding="utf-8"))[0]
     return cases
 
 
@@ -207,3 +211,10 @@ def test_the_cases_exercise_what_they_claim():
     assert "del rinvio ha deciso" in pdf and "cid:" not in pdf
     assert "dell'ASSESSORATO" not in pdf and "dell' ASSESSORATO COMPETENTE" in pdf
     assert "(A," not in pdf and "Pag. 2 di 3" not in pdf and "Pag." not in pdf
+    french, english = projection(CASES["hudoc_synthetic_fr"]), projection(CASES["hudoc_synthetic_en"])
+    # the numbers the reader writes before the items of an ordered list, and nothing of the script
+    assert "2. Je m’écarte du raisonnement." in french and "3. Voilà pourquoi." in french
+    assert "ii. EUR 2 (two euros)" in english and "II. APPLICATION OF ARTICLE 98" in english
+    assert "remainder.8.9. A last item" in english  # an empty item's number, alone
+    assert "[1], tel" in french and french.endswith("[1].\xa0\xa0Une note d’essai.")
+    assert "__CF" not in french + english and set(CASES["hudoc_synthetic_en"]) == set(BLOCKS)

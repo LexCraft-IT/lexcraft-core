@@ -78,11 +78,30 @@ def test_the_courts_of_the_union_are_read_by_their_case():
     ("C. giust. trib. 5/2023", "Corte di giustizia tributaria"),
     ("Corte giust. trib. Lombardia, n. 5/2023", "Corte di giustizia tributaria"),
     ("Garante della privacy, provv. n. 5/2021", "Garante per la protezione dei dati personali"),
-    ("Corte EDU, ric. n. 30562/04", "Corte europea dei diritti dell'uomo"),
-    ("CEDU, 4 dicembre 2008", "Corte europea dei diritti dell'uomo"),
 ])
 def test_a_court_without_a_reader_is_named(words, court):
     assert read_decision_citation(words, TODAY).corte_non_supportata == court
+
+
+def test_the_ecthr_is_read_by_its_application_and_no_longer_named_as_a_court_without_a_reader():
+    """Design 2026-12-12-ecthr-reader §3.2: the application number, after «ric.», is what the reader
+    looks for; the Court named without one is not recognised, never another court."""
+    read = lambda words: read_decision_citation(words, TODAY).to_dict()  # noqa: E731
+    assert read("Corte EDU, ric. n. 30562/04") == {"riferimento": {"corte": "corte_edu", "numero": 30562, "anno": 2004}}
+    assert read("CEDU, 4 dicembre 2008") == {"non_riconosciuta": True}
+    assert read("Corte EDU, 4 dicembre 2008, S. e Marper c. Regno Unito, n. 30562/04") == {"non_riconosciuta": True}
+    # with no court, a case name before the application: both are needed
+    assert read("S. e Marper c. Regno Unito, ricorsi nn. 30562/04 e 30566/04")["riferimento"]["numero"] == 30562
+    assert read("ricorso n. 30562/04, S. e Marper c. Regno Unito") == {"non_riconosciuta": True}
+    # another court named first keeps its own reading: the words «ric. n.» do not make it the ECtHR's
+    assert read("Cons. Stato, sez. VI, n. 2270/2019, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "consiglio_di_stato"
+    assert read("Cass. civ., n. 99999/2024, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "cassazione"
+    assert read("C-634/21, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "corte_giustizia_ue"
+    # the day is the first one written, wherever it stands; two-digit years from 1955
+    assert read("Corte EDU, Guzzardi c. Italia, ric. n. 7367/76, 6.11.1980")["riferimento"] == {
+        "corte": "corte_edu", "numero": 7367, "anno": 1976, "data": "1980-11-06"}
+    assert read("Corte EDU, X c. Italia, ric. n. 12/55")["riferimento"]["anno"] == 1955
+    assert read("Corte EDU, X c. Italia, ric. n. 12/54") == {"non_riconosciuta": True}  # 2054: not yet
 
 
 @pytest.mark.parametrize("words", ["Garante del contribuente, n. 5/2021", "Garante della concorrenza, provv. 5/2021",

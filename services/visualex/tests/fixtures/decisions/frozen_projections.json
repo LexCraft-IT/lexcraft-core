@@ -150,5 +150,85 @@
   "tar_napoli_sent_3158_2020_pagina": {
     "sha256": "9040c857e7319caa74d80d4e85d6235ad4b93a644e8a84e01a298d9a72df6504",
     "length": 19956
+  },
+  "hudoc_synthetic_fr": {
+    "sha256": "e1779b451c5300390a21126bf261077790621e28ab891a7054e2c575e85da0c3",
+    "length": 1541
+  },
+  "hudoc_synthetic_en": {
+    "sha256": "c3ce747145b120c4e355b4c33439cbdf37b27b0af24b62b77ecbca37be8aa878",
+    "length": 1140
+  },
+  "corte_edu_10249_2003_2009-09-17_en": {
+    "sha256": "8937d5027dc3dada585aabfc9641a93543cfb4862580dd044cd77dd84afd79e4",
+    "length": 124146
+  },
+  "corte_edu_16483_2012_2015-09-01_en": {
+    "sha256": "18736b5eab54a6a12dd21b098b503a9db00b4254e8a3f86182535cbc183e98ea",
+    "length": 158944
+  },
+  "corte_edu_16483_2012_2016-12-15_fr": {
+    "sha256": "5aafa39f108d383b6e86aead4a6c5a6b42dfe6ce896dc157191625e754af410d",
+    "length": 380239
+  },
+  "corte_edu_1828_2006_2018-06-28_en": {
+    "sha256": "6ef39e7767e6b5c756e4d409c2a8f08072199f3b551d65279eed87e52dc253ee",
+    "length": 464245
+  },
+  "corte_edu_18640_2010_2014-03-04_en": {
+    "sha256": "809c1c48d7de07d55dac18fa5f24f43791b0f80f9c5d3fa6661e3ac34a5762f8",
+    "length": 152699
+  },
+  "corte_edu_18640_2010_2014-03-04_fr": {
+    "sha256": "996b1768aa0c6393908cd76541ec2594203f3149a39187709e8e78486188a026",
+    "length": 208448
+  },
+  "corte_edu_27850_2023_2026-12-10_en": {
+    "sha256": "8ffa294f0711eb162dca47007e2d789927c2a0d2aeabac1c19c895a7d799e5eb",
+    "length": 20705
+  },
+  "corte_edu_30814_2006_2009-11-03_fr": {
+    "sha256": "14c1665e30669677ca9d7ca08fcf85c596fe0934788b322500800f03f5dc4128",
+    "length": 40545
+  },
+  "corte_edu_30814_2006_2011-03-18_en": {
+    "sha256": "e67c4d1eeceb9cb1f65e16179efd2d3094598c5f7dccf4293e165c7a3e07d9ff",
+    "length": 138325
+  },
+  "corte_edu_40660_2008_2012-02-07_en": {
+    "sha256": "87bcfcf87227836888233cb769dc5bf57ad03aae972f7f99d726a90558d797bb",
+    "length": 109488
+  },
+  "corte_edu_43395_2009_2017-02-23_en": {
+    "sha256": "a8f3c14dc316b20040baed2c65bc268ef0c8726ca823bdd96f0fa5f1b0a9ba2a",
+    "length": 213582
+  },
+  "corte_edu_43517_2009_2013-01-08_fr": {
+    "sha256": "1aa3bb864aaae1812ae36022094d4d94bfbc74409c6b8f839253b36ff2aad811",
+    "length": 78939
+  },
+  "corte_edu_5797_2017_2022-07-21_en": {
+    "sha256": "5f6eee18edc0ccf6f1fcd433cbddd3dde334cfc80027a43b39a656d4b5ad3c3b",
+    "length": 152734
+  },
+  "corte_edu_61496_2008_2017-09-05_en": {
+    "sha256": "45b11cbe7cf99027f45e64a502f9bb8cc5329c459b75d70b9648ccf3f0acfcf6",
+    "length": 146922
+  },
+  "corte_edu_6884_2011_2015-04-07_en": {
+    "sha256": "94a720f08344d974a0d5b68c99e41a914470553094e5610da65ad09842a1bb6a",
+    "length": 171804
+  },
+  "corte_edu_6884_2011_2015-04-07_fr": {
+    "sha256": "0f66cddc11020963dc6830c258ab5d81fb0281511c37c35f502cab1214ce6471",
+    "length": 178795
+  },
+  "corte_edu_7367_1976_1980-11-06_en": {
+    "sha256": "b90f569a73a8f8bb7e9e0d472e7216f307f18fd5b7825e9a1d611a01f3641dfb",
+    "length": 159683
+  },
+  "corte_edu_75909_2001_2012-05-10_fr": {
+    "sha256": "8789efc1089f83e58e24a4b46585866ec2b26e9c49a5e8210419818bbb7ab7ea",
+    "length": 47338
   }
 }

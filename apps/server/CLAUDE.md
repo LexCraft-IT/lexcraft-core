@@ -920,7 +920,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Consiglio di Stato, the C.G.A.R.S. and the TAR (`norms/adminCourts.ts`: `provvedimento`, the kind,
   required and part of the key; a TAR's `sede`, one of the 29 of `conventions/sources/tar-seats.json`,
   of which `SEATS` is a copy pinned by `tests/norms/adminCourts.test.ts`; numbers to 99999, years from
-  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`). Its content is checked by
+  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`), and the European
+  Court of Human Rights (`norms/eduCourt.ts`: `corte_edu`, `numero` and `anno` the first application's,
+  `data` the day of the judgment, required and part of the key `corte_edu:43517:2009:2013-01-08`; the
+  formation, the joined applications as «43517/09»; and the case's name `parti` (G-745), which is the
+  source's and never a client's: `withoutClientName` drops it from every request and from every entry
+  rebuilt from someone else's data, `norms/eduSourceName.ts` reads it from the reader's answer when the
+  single add or an update writes (an update keeps the stored one for the same judgment; the bulk asks
+  nothing and writes none), `/decisions` takes it from the answer it has already read, and
+  `eduLabelName` is the one gate: letters, digits, spaces and `. ' ’ - , & ( )`, at most 120
+  characters, a «c.» between two words, else the name is left out. The label is
+  «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri», the
+  short one has no name; design `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md` §3.2). Its content is checked by
   `schemas/decisionItem.ts` (unknown keys refused) when an item is added and
   when a decision's content is updated; it must stay aligned with the web's
   `parseSentenzaContent`, so change both together. The item's `title` follows
