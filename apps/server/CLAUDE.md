@@ -927,6 +927,23 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   sources' addresses kept only when they are Normattiva's or EUR-Lex's; unknown keys dropped),
   a decision through the item schema with its label recomputed. One refused entry refuses the
   proposal whole, with an Italian 400 naming the entry, the field and why; nothing applied.
+- **Measures of the authorities in a dossier** (design
+  `docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md` §7): an item may be
+  `provvedimento`, a measure of the Garante privacy or of CONSOB: its identity and a label, never
+  its text. `norms/measures.ts` holds the identity (the authority, CONSOB's kind, the date, the
+  number as a string), the key (`garante_privacy:2023-03-30:112`,
+  `consob:delibera:2025-07-02:23623`) and the two labels, pinned to the golden file's `measures` by
+  `tests/norms/measures.test.ts`; the Python API holds the same identity
+  (`services/authorities/model.py`). Its content is checked by `schemas/measureItem.ts` (unknown keys
+  refused) when an item is added and when its content is updated: the identity, the Garante's
+  `docweb` or CONSOB's `pagina` and `data_pubblicazione`, `etichetta`. **The source's own title is
+  never stored** (it names the persons a measure concerns, and a dossier's content reaches the
+  mirror and the MCP dialogs), nor the portal's kind (an open list). `title` follows `etichetta`,
+  recomputed on every write (`withMeasureLabel`), and `citeStoredItem` cites a stored one from its
+  identity (`citeStoredMeasure`). The published environments, the Forum proposals, the study
+  import and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
+  unknown kind of entry), and the assistant's text routes read norms and decisions only. The web
+  must know the type before this is released: until then it shows the entry as an empty note.
 - **Deleting through a connected application, and the trash** (second-round
   spec §4.2–4.3). Scope `content:delete`: the consent page offers it apart and
   unticked, `PATCH /api/oauth/grants/:id {canDelete}` switches it, and
@@ -999,7 +1016,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   or `anno_parziale`, which the source cannot verify). Each stored decision is what the item
   schema admits, labelled by the server; `citation` names it in the answer, and a TAR read at a
   seat deduced from its region (D3) says which in `detail` («Sede dedotta dalla regione: Roma.»,
-  the seat named from the identity, never from the notice's words). In the delegated
+  the seat named from the identity, never from the notice's words). The same words may name a
+  measure of an authority (design 2026-12-12 §7; one route and one MCP tool for both, the owner's
+  decision of 13 October 2026): `/parse_decision` answers `provvedimento` for it, read before the
+  authority's name that travels beside it, `/fetch_measure` confirms it at its source, and it is
+  stored as a `provvedimento` item, told from the ones already kept by its key. One outcome is
+  the measures' alone, `not_storable`: a document the authority publishes without a number, read
+  and not kept. A measure the source does not show (`non_disponibile`) or could not check
+  (`non_verificabile`) is `unavailable`, never `does_not_exist`. In the delegated
   table with `dossier:write`, two points per reference, the unverified ones given back.
 - **`norms/citation.ts`** and **`norms/decisionCitation.ts`** — how the server names a
   source, in the source convention (spec

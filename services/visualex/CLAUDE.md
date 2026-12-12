@@ -753,9 +753,8 @@ POST unless noted, JSON bodies.
   Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
   A measure of an authority is read first, by `authorities/citation.py`, and answered as
   `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
-  «delibera Consob n. 23623»), with the authority's name as `corte_non_supportata` beside it until
-  the server stores measures (a server that does not read `provvedimento` yet keeps answering
-  `court_not_supported`); the decisions' reader is unchanged and still names the Garante as a
+  «delibera Consob n. 23623»), which the server confirms with `/fetch_measure` and stores as a
+  `provvedimento` item; the decisions' reader is unchanged and still names the Garante as a
   court it does not read, which only words the measures' reader refuses now reach («Garante privacy,
   provv. n. 112», with no year).
   The Consiglio di Stato, the C.G.A.R.S. and a TAR are read with the section, the family the words

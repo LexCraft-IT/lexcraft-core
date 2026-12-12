@@ -56,7 +56,6 @@ from types import SimpleNamespace
 from visualex_api.services.akn_fetch import fetch_act_index
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
-from visualex_api.services.authorities.model import NOMI as AUTHORITY_NAMES
 from visualex_api.services.authorities.resolver import sweep_measure_caches
 from visualex_api.services.authorities.routes import fetch_measure as fetch_measure_route
 from visualex_api.services.authorities.routes import search_measures as search_measures_route
@@ -2295,10 +2294,8 @@ class NormaController:
         strings of at most 300 characters]}` → `{risultati: [...]}`, one per string, in order:
         `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`; a measure of an
         authority (the Garante privacy, CONSOB) is read first, as `{provvedimento}`: the
-        reference /fetch_measure takes (design 2026-12-12 §5), with the authority's name as
-        `corte_non_supportata` beside it until the server stores measures: a server that does not
-        read `provvedimento` yet keeps answering which authority it recognised. No request leaves:
-        it reads words only."""
+        reference /fetch_measure takes (design 2026-12-12 §5), which the server confirms and
+        stores as a `provvedimento` item. No request leaves: it reads words only."""
         try:
             body = await request.get_json(silent=True)
         except (RecursionError, UnicodeDecodeError):
@@ -2311,11 +2308,8 @@ class NormaController:
         risultati = []
         for citazione in citazioni:
             provvedimento = read_measure_citation(citazione)
-            if provvedimento is not None:
-                risultati.append({'provvedimento': provvedimento,
-                                  'corte_non_supportata': AUTHORITY_NAMES[provvedimento['autorita']]})
-            else:
-                risultati.append(read_decision_citation(citazione).to_dict())
+            risultati.append({'provvedimento': provvedimento} if provvedimento is not None
+                             else read_decision_citation(citazione).to_dict())
         return jsonify({'risultati': risultati})
 
     async def resolve_act_dates(self):

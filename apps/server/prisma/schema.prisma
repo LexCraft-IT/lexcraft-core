@@ -607,6 +607,8 @@ enum DossierItemType {
   note
   section
   sentenza
+  // a measure of an independent authority (the Garante privacy, CONSOB): schemas/measureItem.ts
+  provvedimento
 }
 
 enum DossierItemStatus {
