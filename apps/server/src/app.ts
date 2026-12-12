@@ -51,7 +51,7 @@ import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
 import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
-import { webSession } from './middleware/webSession';
+import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
 import { localSections } from './local/online';
 import { localWork } from './local/work';
@@ -124,7 +124,7 @@ app.use('/api', csrfGuard);
 
 // The session check, which the web asks at every load: its own limit, wider than the general one and outside
 // it (G-484), so that a page making many calls does not make the check fail and look like a lost session (#459).
-app.get('/api/auth/me', sessionCheckRateLimiter, authenticate, getCurrentUser);
+app.get('/api/auth/me', sessionCheckRateLimiter, forgetDeadSession, authenticate, getCurrentUser);
 
 // Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min (local mode: 1500 and 1000)
 // Uses Redis if REDIS_ENABLED=true, otherwise in-memory
