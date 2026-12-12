@@ -38,6 +38,25 @@ _NUMBER_YEAR = re.compile(
     r"|(?<![\d/.-])\b(\d{1,6})\s*/\s*(\d{4}|\d{2})(?![/.-]?\d)\b",
     _F)
 _NUMBER_ONLY = re.compile(r"\bn(?:\.|um(?:ero)?\.?)?\s*(\d{1,6})\b", _F)
+# A number and a four-digit year a space apart («n. 42 2026», «10787 2024»), read only where a court is written and no
+# pair is (the owners' walkthrough of 12 December 2026). The palette's NUMBER_SPACE_YEAR.
+# A section and its number, blanked (same length) before a spaced pair is looked for: «sez. 3 2024» is no decision 3.
+_SECTION_WORDS = re.compile(r"\bsez(?:ione|ioni)?\.?\s*[^\s,]+", _F)
+_CITATION_FILLER = re.compile(
+    r"(?:sent(?:enza|enze)?|ord(?:inanza)?|decr(?:eto)?|n|num(?:ero)?|del|civ(?:ile)?|pen(?:ale)?|sez(?:ione)?|un(?:ite)?|[ivx]{1,4}|\d{1,6})",
+    _F)
+
+
+def _blank_sections(rest: str) -> str:
+    return _SECTION_WORDS.sub(lambda m: " " * len(m.group(0)), rest)
+
+
+def _citation_pieces_only(words: str) -> bool:
+    """Only the pieces of a citation (a kind, «n.», «del», numbers): a norm before a court is the norm's."""
+    return all(_CITATION_FILLER.fullmatch(w) for w in re.split(r"[\s.,;:/]+", words) if w)
+
+
+_NUMBER_SPACE_YEAR = re.compile(r"(?:\bn(?:\.|um(?:ero)?\.?)?\s*)?(?<![\d/.-])\b(\d{1,6})\s+(\d{4})\b(?![/.-]?\d)", _F)
 # The Cassazione numbers a decision when it is deposited: "dep." with a full date or a bare year.
 _DEPOSIT_YEAR = re.compile(
     r"\bdep(?:\.|osit(?:ata|ato|o))?\s*(?:il\s+)?(?:\d{1,2}[°º]?\s+[a-zà-ù]{3,9}\s+(\d{4})|\d{1,2}[/.-]\d{1,2}[/.-](\d{4})|(\d{4}))\b",
@@ -148,11 +167,12 @@ def _admin_reference(scanned: str, today: date) -> dict[str, Any] | str | None |
     family = next((name for prefix, name in _KIND_FAMILY if word.startswith(prefix)), None)
     if family == "parere":
         return "Consiglio di Stato (pareri)" if corte == "consiglio_di_stato" else None
-    pair = _NUMBER_YEAR.search(rest)
+    spaced = _NUMBER_SPACE_YEAR.search(_blank_sections(rest)) if not _NUMBER_YEAR.search(rest) else None
+    pair = None if spaced else _NUMBER_YEAR.search(rest)
     dated = _DATE_YEAR.search(rest)
-    only = _NUMBER_ONLY.search(rest) if pair is None else None
-    numero_raw = (pair.group(1) or pair.group(5)) if pair else (only.group(1) if only else None)
-    year_raw = (pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6)) if pair else None
+    only = _NUMBER_ONLY.search(rest) if pair is None and spaced is None else None
+    numero_raw = spaced.group(1) if spaced else (pair.group(1) or pair.group(5)) if pair else (only.group(1) if only else None)
+    year_raw = spaced.group(2) if spaced else (pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6)) if pair else None
     year_raw = year_raw or (dated.group(1) or dated.group(2) if dated else None)
     if numero_raw is None or year_raw is None:
         return None
@@ -204,13 +224,39 @@ def _section_code(raw: str) -> str:
     return s.upper()
 
 
+# Any court's head, wherever it stands, for words written in another order («sent n. 42 2026 corte costituzionale»,
+# «10787/2024 Cass. civ.»): the palette's COURT_ANYWHERE.
+_COURT_ANYWHERE = re.compile(
+    r"(?<![A-Za-z0-9])(?:corte\s+cost(?:ituzionale)?\.?|c\.\s*cost\.?|cass(?:azione)?\.?|"
+    + _ADMIN_COURT.pattern.removeprefix(r"^\s*(?:").removesuffix(r")(?=[\s,.;:(]|$)") + "|"
+    + _EU_COURT.pattern.removeprefix(r"^\s*(?:").removesuffix(r")(?=[\s,.;:(]|$)")
+    + r")(?=[\s,.;:(]|$)", _F)
+
+
 def read_decision_citation(text: object, today: date | None = None) -> Reading:
+    """The words read as a decision. The court leads; when it does not, a court written after a number is put first and
+    the words read again (the owners' walkthrough of 12 December 2026: «Dobbiamo assolutamente migliorare la logica di
+    parsing delle sentenze»). A court alone, or a number with no court, is no reference."""
     if not isinstance(text, str):
         return Reading()
     today = today or date.today()
     # Every Unicode space as a plain one: Word and PDFs put a no-break space after «n.» and «sez.»,
     # which the palette's \s reads (JavaScript) and re.ASCII's would not.
     scanned = re.sub(r"\s", " ", text.strip()[:MAX_SCANNED])
+    direct = _read(scanned, today)
+    if direct.riferimento or direct.corte_non_supportata:
+        return direct
+    for head in _COURT_ANYWHERE.finditer(scanned):
+        before = scanned[: head.start()]
+        if head.start() == 0 or not re.search(r"\d", before) or not _citation_pieces_only(before):
+            continue
+        rotated = _read(f"{scanned[head.start():]} {before}", today)
+        if rotated.riferimento:
+            return rotated
+    return direct
+
+
+def _read(scanned: str, today: date) -> Reading:
     court = _COURT.search(scanned)
     if not court:
         if not _TAX_COURT.match(scanned):
@@ -229,13 +275,16 @@ def read_decision_citation(text: object, today: date | None = None) -> Reading:
     corte = "corte_costituzionale" if court.group(1) else "cassazione"
     rest = scanned[court.end():]
 
-    pair = _NUMBER_YEAR.search(rest)
-    if pair:
+    spaced = _NUMBER_SPACE_YEAR.search(_blank_sections(rest)) if not _NUMBER_YEAR.search(rest) else None
+    pair = None if spaced else _NUMBER_YEAR.search(rest)
+    if spaced:
+        numero_raw = spaced.group(1)
+    elif pair:
         numero_raw = pair.group(1) or pair.group(5)
     else:
         only = _NUMBER_ONLY.search(rest)
         numero_raw = only.group(1) if only else None
-    pair_year = (pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6)) if pair else None
+    pair_year = spaced.group(2) if spaced else (pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6)) if pair else None
     dep = _DEPOSIT_YEAR.search(rest) if corte == "cassazione" else None
     dated = _DATE_YEAR.search(rest)
     if dep:
