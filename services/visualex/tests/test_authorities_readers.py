@@ -1,0 +1,286 @@
+"""The authorities' readers on synthetic pages (design 2026-12-12 §1, §4): the text rule, the
+Garante's documents and search, the Bollettino's list and documents. No request leaves."""
+import pathlib
+from datetime import date
+
+import pytest
+from bs4 import BeautifulSoup
+
+from visualex_api.services.authorities import consob, garante
+from visualex_api.services.authorities.html_text import blocks, join, projection
+from visualex_api.services.authorities.model import Identity
+
+FIX = pathlib.Path(__file__).parent / "fixtures" / "measures"
+TODAY = date(2026, 12, 12)
+
+
+def page(name: str) -> str:
+    return (FIX / name).read_text(encoding="utf-8")
+
+
+def element(markup: str):
+    return BeautifulSoup(f"<div id='x'>{markup}</div>", "lxml").find(id="x")
+
+
+# --- the text rule ------------------------------------------------------------------------
+
+def test_a_block_is_a_run_of_text_between_block_boundaries():
+    parts = blocks(element("<p>Uno</p><p>Due <strong>e</strong> <em>tre</em></p>testo sciolto<div><p>Quattro</p></div>"))
+    assert parts == ["Uno", "Due e tre", "testo sciolto", "Quattro"]
+
+
+def test_a_br_is_a_line_end_inside_its_block():
+    assert blocks(element("<p>Registro dei provvedimenti<br/>\n n. 301 del 14 maggio 2024</p>")) == [
+        "Registro dei provvedimenti\nn. 301 del 14 maggio 2024"]
+    # two in a row leave no empty line
+    assert blocks(element("<p>A<br><br>B</p>")) == ["A\nB"]
+
+
+def test_the_markup_s_whitespace_is_one_space_and_the_edges_are_stripped():
+    assert blocks(element("<p>  NELLA riunione\n     odierna,\talla   quale </p>")) == ["NELLA riunione odierna, alla quale"]
+
+
+def test_a_non_breaking_space_stays_inside_a_line_and_goes_at_its_edge():
+    assert blocks(element("<p> euro 10.000 </p>")) == ["euro 10.000"]
+    # a paragraph of non-breaking spaces alone is no block
+    assert blocks(element("<p> </p><p>   </p><p>A</p>")) == ["A"]
+
+
+def test_list_items_and_table_cells_are_blocks_of_their_own():
+    parts = blocks(element("<ul><li>uno;</li><li>due.</li></ul><table><tr><th>A</th><td>B</td></tr></table>"))
+    assert parts == ["uno;", "due.", "A", "B"]
+
+
+def test_scripts_styles_comments_and_images_give_no_text():
+    parts = blocks(element("<p>A<!-- nota --><script>x()</script><style>p{}</style><img alt='figura' src='x'/>B</p>"))
+    assert parts == ["AB"]
+
+
+def test_an_inline_element_never_breaks_a_word():
+    assert blocks(element("<p>informativa<sup>(1)</sup>, in <a href='#'>violazione</a></p>")) == ["informativa(1), in violazione"]
+
+
+def test_the_projection_removes_every_line_end_and_nothing_else():
+    assert projection(join(["Registro\nn. 1", "IL GARANTE"])) == "Registron. 1IL GARANTE"
+
+
+# --- the Garante: a document --------------------------------------------------------------
+
+def test_a_measure_is_its_text_from_the_register_line():
+    measure = garante.read_document(page("garante_measure.html"), 9990001, TODAY)
+    assert measure.identita == Identity("garante_privacy", "301", "2024-05-14")
+    assert measure.identita.key() == "garante_privacy:2024-05-14:301"
+    assert measure.titolo == "Provvedimento del 14 maggio 2024"
+    assert measure.docweb == 9990001 and measure.data == "2024-05-14"
+    assert measure.testo.startswith("Registro dei provvedimenti\nn. 301 del 14 maggio 2024\n\nIL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI\n\n")
+    assert measure.testo.endswith("IL PRESIDENTE\nIL RELATORE\n\n(1) Si veda il considerando 39 del Regolamento.")
+    assert "informativa(1), in violazione" in measure.testo
+    assert "\n\ningiunge alla società di conformare i trattamenti entro trenta giorni;\n\ndispone la pubblicazione" in measure.testo
+    assert "Violazione\n\nSanzione\n\nart. 13\n\neuro 10.000" in measure.testo
+    assert "window.print" not in measure.testo and "a comment" not in measure.testo
+    assert measure.fonte == {"nome": "Garante per la protezione dei dati personali",
+                             "url": "https://www.garanteprivacy.it/web/guest/home/docweb/-/docweb-display/docweb/9990001"}
+
+
+def test_the_portal_s_lines_above_a_measure_are_served_apart():
+    measure = garante.read_document(page("garante_measure.html"), 9990001, TODAY)
+    assert measure.intestazione == ("VEDI ANCHE\n\n- Comunicato del 16 maggio 2024\n\n- English version\n\n"
+                                    "[doc. web n. 9990001]\n\nProvvedimento del 14 maggio 2024")
+    assert "VEDI ANCHE" not in measure.testo and "Comunicato" not in measure.testo
+
+
+def test_a_link_added_above_the_measure_moves_no_character_of_its_text():
+    """Root rule 23: the portal adds links to that list over time."""
+    before = garante.read_document(page("garante_measure.html"), 9990001, TODAY)
+    grown = page("garante_measure.html").replace(
+        '<p style="text-align: right;">[doc. web n. 9990001]</p>',
+        '<p style="text-align: right;">- <a href="/garante/doc.jsp?ID=9990009">Comunicato del 2 dicembre 2026</a></p>'
+        '<p style="text-align: right;">[doc. web n. 9990001]</p>')
+    after = garante.read_document(grown, 9990001, TODAY)
+    assert after.intestazione != before.intestazione
+    assert after.testo == before.testo
+
+
+def test_a_document_with_no_register_line_is_read_whole_and_has_no_identity():
+    measure = garante.read_document(page("garante_old_document.html"), 1990001, TODAY)
+    assert measure.identita is None and measure.intestazione is None
+    assert measure.titolo == "Provvedimento generale sugli archivi di prova - 3 marzo 2009"
+    assert measure.data == "2009-03-03"
+    assert measure.testo.startswith("[doc. web n. 1990001]\n\nvedi anche [comunicato stampa]\n\n"
+                                    "Provvedimento generale sugli archivi di prova - 3 marzo 2009\n(Gazzetta Ufficiale n. 60 del 13 marzo 2009)")
+    # a register number quoted inside a paragraph is not the document's register line
+    assert "Registro dei provvedimenti n. 5 del 2008" in measure.testo
+
+
+def test_the_register_line_may_be_two_paragraphs():
+    split = page("garante_measure.html").replace(
+        "Registro dei provvedimenti<br/>\nn. 301 del 14 maggio 2024</p>",
+        'Registro dei provvedimenti</p><p style="text-align: right;">n.  301 del 14 maggio 2024</p>')
+    measure = garante.read_document(split, 9990001, TODAY)
+    assert measure.identita == Identity("garante_privacy", "301", "2024-05-14")
+    assert measure.testo.startswith("Registro dei provvedimenti\n\nn. 301 del 14 maggio 2024\n\nIL GARANTE")
+
+
+@pytest.mark.parametrize("line,expected", [
+    ("n. 301 del 1° aprile 2022", "2022-04-01"),
+    ("n. 301 dell'8 maggio 2014", "2014-05-08"),
+    ("n.  301 del 30/12/2011", "2011-12-30"),
+    # a typing mistake of the source: the title's day stands in
+    ("n. 301 del 30 diembre 2011", "2024-05-14"),
+])
+def test_the_day_is_the_register_line_s_or_the_title_s(line, expected):
+    text = page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", line + "</p>")
+    assert garante.read_document(text, 9990001, TODAY).identita.data == expected
+
+
+def test_a_measure_whose_day_cannot_be_read_has_no_identity_and_keeps_its_text():
+    text = (page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", "n. 301 del 30 diembre 2011</p>")
+            .replace("Provvedimento del 14 maggio 2024 [9990001]", "Provvedimento [9990001]"))
+    measure = garante.read_document(text, 9990001, TODAY)
+    assert measure.identita is None
+    assert measure.testo.startswith("Registro dei provvedimenti\nn. 301 del 30 diembre 2011")
+
+
+def test_a_number_the_register_cannot_hold_gives_no_identity():
+    text = page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", "n. 30100 del 14 maggio 2024</p>")
+    assert garante.read_document(text, 9990001, TODAY).identita is None
+
+
+def test_the_portal_s_own_no_content_page_is_no_document():
+    assert garante.read_document(page("garante_unavailable.html"), 99999999, TODAY) is None
+
+
+def test_a_page_the_reader_does_not_know_is_an_error_never_no_document():
+    with pytest.raises(garante.SourceChanged):
+        garante.read_document("<html><body><h1>Manutenzione</h1></body></html>", 9990001, TODAY)
+
+
+# --- the Garante: the search --------------------------------------------------------------
+
+def test_the_cards_of_a_results_page():
+    found = garante.read_results(page("garante_results.html"))
+    assert found.totale == 2
+    assert [c.docweb for c in found.risultati] == [9990001, 9990010]
+    first = found.risultati[0]
+    assert first.titolo == "Provvedimento del 14 maggio 2024" and first.data == "2024-05-14"
+    assert first.tipologia == "Ordinanza ingiunzione o revoca" and first.argomenti == ("Informativa", "Marketing")
+    assert first.estratto.startswith("o del 14 maggio 2024 Registro dei provvedimenti n. 301")
+    assert found.risultati[1].to_dict() == {
+        "docweb": 9990010, "titolo": "Parere su uno schema di decreto di prova - 2 febbraio 2024",
+        "data": "2024-02-02", "tipologia": "Parere del Garante",
+        "estratto": "[doc. web n. 9990010] Parere su uno schema di decreto di prova"}
+
+
+def test_nothing_found_is_said_by_the_portal_in_words():
+    assert garante.read_results(page("garante_no_results.html")) == garante.SearchPage(0, [])
+
+
+def test_a_results_page_the_reader_does_not_know_is_an_error():
+    with pytest.raises(garante.SourceChanged):
+        garante.read_results("<html><body><div class='risultati'></div></body></html>")
+
+
+def test_the_search_sends_a_family_whole_and_the_dates_as_the_form_reads_them():
+    ids = garante.kind_ids(None)
+    assert ids[0] == "10533" and "10527" in ids and "2024563" in ids and "10490" not in ids
+    assert garante.kind_ids("10527") == ["10527"]
+    params = garante.search_params('"Registro dei provvedimenti n. 301 del"', [], "2024-05-14", "2024-05-14", 1)
+    prefix = "_g_gpdp5_search_GGpdp5SearchPortlet_"
+    assert params[prefix + "text"] == '"Registro dei provvedimenti n. 301 del"'
+    assert params[prefix + "dataInizio"] == params[prefix + "dataFine"] == "2024-05-14"
+    assert params[prefix + "idsTipologia"] == "" and params[prefix + "cur"] == "1"
+
+
+def test_the_kinds_offered_are_the_measures_and_the_other_soft_law():
+    offered = garante.kinds()
+    assert offered[0] == {"id": "10533", "nome": "Provvedimenti (tutti i tipi)"}
+    names = {kind["nome"] for kind in offered}
+    assert {"Linee guida", "Parere del Garante", "Ordinanza ingiunzione o revoca", "FAQ", "Regole deontologiche"} <= names
+    assert not names & {"Comunicato stampa", "Newsletter", "Rassegna stampa"}
+    assert garante.OFFERED == {kind["id"] for kind in offered}
+
+
+# --- CONSOB: the list ---------------------------------------------------------------------
+
+def test_the_results_of_the_bollettino():
+    found = consob.read_results(page("consob_results.html"))
+    assert found.totale == 5
+    # one line per page: the delibera listed twice is one, and so is the address outside the Bollettino
+    assert [r.pagina for r in found.risultati] == [
+        "delibera-n-29001", "comunicazione-n.-7/26-del-4-giugno-2026", "comunicazione-quesito-n.-0045001",
+        "richiamo-di-attenzione-n-2-26-del-9-giugno-2026", "comunicazione-comunicazione-cg-n.-0-41", None]
+    assert [r.identita and r.identita.key() for r in found.risultati] == [
+        "consob:delibera:2026-06-03:29001", "consob:comunicazione:2026-06-04:7/26",
+        "consob:comunicazione:2026-06-08:0045001", "consob:richiamo_attenzione:2026-06-09:2/26", None,
+        "consob:delibera:2026-06-03:29002"]
+    first = found.risultati[0]
+    assert first.titolo.startswith("Delibera n. 29001, approvazione") and "Nota" not in first.titolo
+    assert first.data == "2026-06-03" and first.data_pubblicazione == "2026-06-05"
+    assert first.url == "https://www.consob.it/web/area-pubblica/-/delibera-n-29001"
+    # an address that is not the Bollettino's is never passed on
+    assert found.risultati[-1].url is None
+
+
+def test_no_result_is_a_search_page_with_no_list():
+    assert consob.read_results(page("consob_no_results.html")) == consob.SearchPage(0, [])
+
+
+def test_a_search_page_the_reader_does_not_know_is_an_error():
+    with pytest.raises(consob.SourceChanged):
+        consob.read_results("<html><body><h1>Sito in manutenzione</h1></body></html>")
+
+
+@pytest.mark.parametrize("title,expected", [
+    ("Delibera n. 23623, approvazione del documento", ("delibera", "23623")),
+    ("Comunicazione n.  0104578/24 del 14 novembre 2024", ("comunicazione", "0104578/24")),
+    ("Comunicazione n. dem/6064293 del 28-7-2006", ("comunicazione", "DEM/6064293")),
+    ("Richiamo di attenzione n. 1/25 dell'11 febbraio 2025", ("richiamo_attenzione", "1/25")),
+    ("Avviso Consob del 9 maggio 2025 (1)", None),
+    ("Comunicazione congiunta Banca d'Italia/Consob del 6 marzo 2025", None),
+    ("Delibera n. 23256-1", None),          # not a number a delibera has
+    ("Delibera n. 0123", None),
+    ("Comunicazione n. DEM", None),         # no digit: not a number
+    ("Orientamenti: Delibera n. 5", None),  # the title must open with it
+])
+def test_a_title_names_a_kind_and_a_number_or_no_identity(title, expected):
+    assert consob.designation(title) == expected
+
+
+@pytest.mark.parametrize("href", [
+    "http://www.consob.it/web/area-pubblica/-/delibera-n-1",
+    "https://www.consob.it.evil.example/web/area-pubblica/-/delibera-n-1",
+    "https://www.consob.it/web/consob/-/delibera-n-1",
+    "https://www.consob.it/web/area-pubblica/-/../../login",
+    "https://www.consob.it/web/area-pubblica/-/Delibera%20n-1",
+    "https://www.consob.it/web/area-pubblica/-/",
+    "javascript:alert(1)",
+])
+def test_only_a_page_of_the_bollettino_is_one(href):
+    assert consob.page_of(href) == (None, None)
+
+
+def test_the_search_asks_fifty_a_page_of_one_kind():
+    params = consob.search_params("23623", "delibere", None, None, 2)
+    prefix = "_it_consob_BollettinoRicercaPortlet_"
+    assert params[prefix + "keywords"] == "23623" and params[prefix + "tipologia"] == "delibera"
+    assert params[prefix + "startDate"] == "" and params[prefix + "delta"] == "50" and params[prefix + "cur"] == "2"
+    assert set(consob.LIST_OF.values()) <= set(consob.TIPOLOGIE)
+    assert [kind["id"] for kind in consob.kinds()] == list(consob._KIND_NAMES)
+
+
+# --- CONSOB: a document -------------------------------------------------------------------
+
+def test_a_document_of_the_bollettino_is_its_element_whole():
+    measure = consob.read_document(page("consob_document.html"), "comunicazione-n.-7/26-del-4-giugno-2026")
+    assert measure.identita is None and measure.intestazione is None  # the list says who it is, not the page
+    assert measure.titolo == "Comunicazione n. 7/26 del 4 giugno 2026"
+    assert measure.testo.startswith("Comunicazione n. 7/26 del 4 giugno 2026\n\nOggetto: Informativa sulle operazioni di prova")
+    assert "ATTENZIONE: la Consob evidenzia che l’operazione può comportare effetti diluitivi1.\n\nPremessa\n\nRichieste di informazioni:\n\nla descrizione dell’operazione;\n\ni rischi connessi." in measure.testo
+    assert measure.testo.endswith("IL PRESIDENTE\n\n1 Si veda il principio contabile applicabile.")
+    assert "Indietro" not in measure.testo and "Bollettino" not in measure.testo and "Footer" not in measure.testo
+    assert measure.fonte["url"] == "https://www.consob.it/web/area-pubblica/-/comunicazione-n.-7/26-del-4-giugno-2026"
+
+
+def test_a_page_with_no_document_element_is_an_error():
+    with pytest.raises(consob.SourceChanged):
+        consob.read_document("<html><body><div class='journal-content-article' data-analytics-asset-title='Footer'>x</div></body></html>", "x")
