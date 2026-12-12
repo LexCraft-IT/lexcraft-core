@@ -16,6 +16,8 @@ is actually enforced today:
 | `www.giustizia-amministrativa.it` | Giustizia amministrativa — Consiglio di Stato e TAR (ricerca dei provvedimenti) |
 | `mdp.giustizia-amministrativa.it` | Giustizia amministrativa — Consiglio di Stato e TAR (testi dei provvedimenti) |
 | `hudoc.echr.coe.int` | Corte europea dei diritti dell'uomo — HUDOC (Consiglio d'Europa): sentenze nelle due lingue ufficiali della Corte |
+| `www.garanteprivacy.it` | Garante per la protezione dei dati personali — provvedimenti e documenti, letti su richiesta |
+| `www.consob.it` | Consob — Bollettino (delibere, comunicazioni, richiami di attenzione), letto su richiesta |
 | `www.portaledelmassimario.ipzs.it` | Portale del Massimario — Corte di cassazione (realizzazione Istituto Poligrafico e Zecca dello Stato) |
 
 The list lives as data in `visualex_api/tools/egress.py`.

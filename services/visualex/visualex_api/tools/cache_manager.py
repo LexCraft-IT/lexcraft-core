@@ -100,6 +100,12 @@ class CacheManager:
             "decisions_pending": _create_cache("decisions_pending", ttl=24 * 3600),
             # One page of /search_decisions, per query: a day.
             "decisions_search": _create_cache("decisions_search", ttl=24 * 3600),
+            # The authorities' measures (services/authorities, design 2026-12-12 §4): read on
+            # request and kept briefly, never an archive (the owner, G-531). A document a day,
+            # an absence and a page of a search an hour.
+            "measures_found": _create_cache("measures_found", ttl=24 * 3600),
+            "measures_absent": _create_cache("measures_absent", ttl=3600),
+            "measures_search": _create_cache("measures_search", ttl=3600),
             # The Union's courts' decisions that cite an article (decisions/eu_case_law.py).
             "eu_case_law": _create_cache("eu_case_law", ttl=EU_CASE_LAW_TTL),
             # A found act date never changes: keep it a year (act_dates.py).
