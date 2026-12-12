@@ -215,8 +215,11 @@ const MEASURE_NOT_KNOWN = 'La fonte non conosce questo provvedimento.';
 const MEASURE_NOT_SHOWN =
   'Il sito dell\'autorità non mostra questo documento (numero inesistente, o pubblicato solo come file): non verificabile, quindi non aggiunto.';
 const MEASURE_NOT_VERIFIABLE = 'L\'elenco della fonte è troppo lungo per verificarlo: aggiungi la data del provvedimento.';
+const MEASURE_UNREADABLE = 'La fonte descrive questo provvedimento in un modo che VisuaLex non sa ancora conservare: non aggiunto.';
 const MEASURE_NOT_STORABLE =
   'È un documento senza numero di registro: VisuaLex lo legge, ma non lo conserva ancora in una pratica.';
+
+const romeToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 
 /** The item a measure found becomes: its identity and what opens it at the source, read from
  *  closed values only and labelled by the server; null when the answer names none. */
@@ -232,7 +235,9 @@ function measureFrom(identityRaw: unknown, attributesRaw: unknown): MeasureItemC
     ...(consob && isConsobKind(tipo) ? { tipo } : {}),
     ...(!consob && typeof docweb === 'number' && Number.isInteger(docweb) && docweb >= 1 && docweb <= MAX_DOCWEB ? { docweb } : {}),
     ...(consob && typeof pagina === 'string' && pagina.length <= 200 && BOLLETTINO_PAGE.test(pagina) ? { pagina } : {}),
-    ...(consob && typeof published === 'string' && ISO_DAY.test(published) && published >= data ? { data_pubblicazione: published } : {}),
+    // a publication date the schema would refuse (in the future, before the act) is dropped, never the measure
+    ...(consob && typeof published === 'string' && ISO_DAY.test(published) && published >= data && published <= romeToday()
+      ? { data_pubblicazione: published } : {}),
     etichetta: '-',
   });
   return parsed.success ? withMeasureLabel(parsed.data) : null;
@@ -252,7 +257,8 @@ async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<Deci
     // read and without an identity (an FAQ, a measure from before the register, an «Avviso»)
     if (data.identita === null) return { outcome: 'not_storable', detail: MEASURE_NOT_STORABLE };
     const measure = measureFrom(data.identita, data.attributi);
-    if (!measure) return { outcome: 'unavailable', detail: UNAVAILABLE };
+    // the source answered, with an identity the item schema refuses: retrying would not help
+    if (!measure) return { outcome: 'unavailable', detail: MEASURE_UNREADABLE };
     return { outcome: 'resolved', measure, key: measureKeyOf(measure) };
   }
   if (status === 200 && data.esito === 'ambigua' && Array.isArray(data.candidati)) {
