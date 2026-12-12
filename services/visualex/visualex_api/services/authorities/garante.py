@@ -188,9 +188,11 @@ _NONE = re.compile(r"Nessun\s+risultato\s+trovato", re.IGNORECASE)
 _ELLIPSIS = re.compile(r"\[\s*(?:…|\.{3})\s*\]")
 _UNAVAILABLE = "Il contenuto o il file richiesto non è disponibile"
 #: the register line, a block of its own («Registro dei provvedimenti n. 112 del 30 marzo 2023»)
-_REGISTER = re.compile(r"Registro\s+dei\s+provvedimenti\s*n\.?\s*(\d{1,5})\s+del(.*)", re.IGNORECASE | re.DOTALL)
+# and nothing more: a paragraph of prose that opens by quoting another measure's line is not one.
+# After «del» come a day and no more than a few words (the source's own typing mistakes included).
+_REGISTER = re.compile(r"Registro\s+dei\s+provvedimenti\s*n\.?\s*(\d{1,5})\s+del([^\n]{0,40})", re.IGNORECASE)
 _REGISTER_ALONE = re.compile(r"Registro\s+dei\s+provvedimenti", re.IGNORECASE)
-_NUMBER_LINE = re.compile(r"n\.?\s*(\d{1,5})\s+del(.*)", re.IGNORECASE | re.DOTALL)
+_NUMBER_LINE = re.compile(r"n\.?\s*(\d{1,5})\s+del([^\n]{0,40})", re.IGNORECASE)
 
 
 def search_params(text: str, kinds_ids: list[str], dal: str | None, al: str | None, pagina: int) -> dict[str, str]:
@@ -328,8 +330,8 @@ class GaranteReader:
         ids = [] if every_kind else kind_ids(kind)
         return read_results(await self.gate.get(SEARCH_URL, search_params(text, ids, dal, al, pagina)))
 
-    async def candidates(self, numero: str, dal: str, al: str) -> list[Card]:
+    async def candidates(self, numero: str, dal: str, al: str) -> SearchPage:
         """The documents whose text holds that register number's line, dated between two days: the
         measure, when the portal has it. The phrase is the portal's own search syntax."""
         phrase = f'"Registro dei provvedimenti n. {int(numero)} del"'
-        return (await self.search(phrase, None, dal, al, every_kind=True)).risultati
+        return await self.search(phrase, None, dal, al, every_kind=True)

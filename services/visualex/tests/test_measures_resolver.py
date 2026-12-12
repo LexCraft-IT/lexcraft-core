@@ -42,9 +42,10 @@ def card(docweb, tipologia="Linee guida", data=None):
 
 
 class FakeGarante:
-    def __init__(self, documents=(), cards=(), down=False):
+    def __init__(self, documents=(), cards=(), down=False, total=None):
         self.documents = {m.docweb: m for m in documents}
         self.cards, self.down, self.calls = list(cards), down, []
+        self.total = total  # what the search says it found, when more than the page shown
 
     async def document(self, docweb):
         self.calls.append(("document", docweb))
@@ -57,7 +58,7 @@ class FakeGarante:
         self.calls.append(("candidates", numero, dal, al))
         if self.down:
             raise NetworkError("refused", status_code=403)
-        return list(self.cards)
+        return garante.SearchPage(self.total if self.total is not None else len(self.cards), list(self.cards))
 
 
 def listed(tipo, numero, data, slug, titolo=None):
@@ -190,11 +191,37 @@ async def test_an_absence_is_remembered_and_a_failure_never():
     assert not cache.get_persistent("measures_absent") and not cache.get_persistent("measures_found")
 
 
-async def test_only_a_few_candidates_are_opened():
+async def test_only_a_few_candidates_are_opened_and_then_the_source_did_not_say():
     cards = [card(n) for n in range(1, 20)]
-    source = FakeGarante([measure(n, "7", "2020-01-01") for n in range(1, 20)], cards)
-    await resolver(source).resolve(g(numero="112", anno=2023))
+    source, cache = FakeGarante([measure(n, "7", "2020-01-01") for n in range(1, 20)], cards), FakeCache()
+    out = await resolver(source, cache=cache).resolve(g(numero="112", anno=2023))
     assert len([call for call in source.calls if call[0] == "document"]) == 4
+    # more documents hold that line than were opened: not «it does not exist», and nothing remembered
+    assert out.esito == "non_trovata" and out.motivo == "non_verificabile"
+    assert not cache.get_persistent("measures_absent")
+    # the same when the search found more than its first page shows
+    source = FakeGarante([measure(1, "7", "2020-01-01")], [card(1)], total=12)
+    assert (await resolver(source).resolve(g(numero="112", anno=2023))).motivo == "non_verificabile"
+
+
+async def test_an_absence_remembered_never_hides_the_web_document_a_citation_names():
+    source, cache = FakeGarante([measure(9870832, "112", "2023-03-30")]), FakeCache()
+    one = resolver(source, cache=cache)
+    # the search finds nothing (the portal files the page under another year, say): remembered
+    assert (await one.resolve(g(numero="112", anno=2023))).motivo == "inesistente"
+    source.calls.clear()
+    out = await one.resolve(g(numero="112", anno=2023, docweb=9870832))
+    assert out.esito == "trovata" and source.calls == [("document", 9870832)]
+    # found once, it is known: the absence no longer answers for that number
+    source.calls.clear()
+    assert (await one.resolve(g(numero="112", anno=2023))).esito == "trovata" and source.calls == []
+    # a web document that is not the measure does not start the search again within the hour
+    source, cache = FakeGarante([measure(5, "9", "2023-01-10")]), FakeCache()
+    other = resolver(source, cache=cache)
+    assert (await other.resolve(g(numero="112", anno=2023))).motivo == "inesistente"
+    source.calls.clear()
+    assert (await other.resolve(g(numero="112", anno=2023, docweb=5))).motivo == "inesistente"
+    assert source.calls == [("document", 5)]
 
 
 # --- CONSOB -------------------------------------------------------------------------------
@@ -299,6 +326,30 @@ async def test_what_a_search_listed_opens_with_the_page_alone():
     source.calls.clear()
     assert (await one.resolve(c(tipo="delibera", numero="23623", data="2025-07-02"))).esito == "trovata"
     assert source.calls == []
+
+
+async def test_what_a_search_listed_twice_is_not_remembered_as_one():
+    twin = listed("delibera", "23623", "2025-07-02", "delibera-n-23623-rettifica")
+    source, cache = FakeConsob([DELIBERA, twin], {"delibera-n-23623": "Delibera n. 23623"}), FakeCache()
+    one = resolver(consob_reader=source, cache=cache)
+    await one.remember_listed([DELIBERA, twin])
+    out = await one.resolve(c(tipo="delibera", numero="23623", data="2025-07-02"))
+    assert out.esito == "ambigua" and [call[0] for call in source.calls] == ["search"]
+
+
+async def test_a_full_page_of_a_list_that_states_no_total_is_not_the_whole_list():
+    filler = [listed("comunicazione", f"{n}/24", "2024-01-10", f"c-{n}-24") for n in range(1, 151)]
+
+    class Untold(FakeConsob):
+        async def search(self, keywords, kind, dal, al, pagina=1):
+            page = await super().search(keywords, kind, dal, al, pagina)
+            return consob.SearchPage(None, page.risultati)
+
+    out = await resolver(consob_reader=Untold(filler)).resolve(c(tipo="comunicazione", numero="1/25"))
+    assert out.motivo == "non_verificabile"
+    # a page that is not full ends the list
+    out = await resolver(consob_reader=Untold(filler[:20])).resolve(c(tipo="comunicazione", numero="1/25"))
+    assert out.motivo == "inesistente"
 
 
 async def test_a_page_read_alone_gains_its_identity_when_the_list_names_it():

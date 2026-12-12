@@ -180,7 +180,8 @@ def parse_reference(body: object, today: date | None = None) -> Reference:
     if autorita not in AUTORITA:
         raise InvalidReference({"autorita": "attesa un'autorità tra " + ", ".join(AUTORITA)})
     known = {"autorita", "numero", "data", "anno", "tipo", "docweb", "pagina"}
-    errors: dict[str, str] = {name: "campo non previsto" for name in body if name not in known}
+    # an unknown key is refused without repeating its name, which is the caller's own words
+    errors: dict[str, str] = {"body": "campi non previsti"} if set(body) - known else {}
     first = FIRST_YEAR[autorita]
     numero, tipo = body.get("numero"), body.get("tipo")
     docweb, pagina = body.get("docweb"), body.get("pagina")

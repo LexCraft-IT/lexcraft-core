@@ -228,7 +228,10 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     string; the reference a request carries; a number's closed alphabet, with no «:» and no «_»),
     `citation.py` (a measure cited in words → its reference, pinned to the golden file's
     `measure_citations`: the authority must be written by a name that is its alone, a bare «Garante»
-    counts only beside a «doc. web»), `http.py` (the readers' gate, below), `html_text.py` (the text
+    counts only beside a «doc. web»; of two kinds written the first is the measure's, the other an
+    act it cites; the measure's own date is the one written before its number or within a few
+    characters after it, a date further on is another act's, and one that disagrees with the year
+    beside the number makes the words unreadable), `http.py` (the readers' gate, below), `html_text.py` (the text
     rule), `garante.py` (the portal's search and a document's print page), `consob.py` (the
     Bollettino's search and a document's page), `resolver.py` (one outcome; the copies),
     `routes.py`.
@@ -242,8 +245,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
       address a search result gave (`page_of`: https, `www.consob.it`, under `/web/area-pubblica/-/`,
       a slug `is_slug` accepts), and a request names a page by that slug, never by an address.
     - **Identity.** The Garante's is read from the document's own page, so that it is the same
-      however the document was reached: the register line, a paragraph of its own («Registro dei
-      provvedimenti n. 112 del 30 marzo 2023»; the day from that line, or from the title when the
+      however the document was reached: the register line, a paragraph of its own and nothing more
+      («Registro dei provvedimenti n. 112 del 30 marzo 2023»: a paragraph of prose that opens by
+      quoting another measure's line is not one; the day from that line, or from the title when the
       line's is not a day: the source has typing mistakes there). CONSOB's is read from the
       Bollettino's list (the kind and the number a title opens with, the act's date the list gives:
       a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
@@ -252,13 +256,17 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     - **Looking one up.** The Garante: the portal's search for the phrase «Registro dei
       provvedimenti n. N del», bounded to the year (its date field is the document's own date), the
       documents dated to the day asked for opened first, at most four, each kept only if its own
-      register line says that number and that day; a web document number in the citation, or
-      found before, is read first and alone. CONSOB: the number as a word in the list of its kind;
+      register line says that number and that day; more candidates than were opened, and none the
+      measure, is `non_verificabile`. A web document number in the citation, or found before, is
+      read first and alone, and an absence remembered for the number never hides it (the copies'
+      key does not hold it). CONSOB: the number as a word in the list of its kind;
       **the Bollettino bounds the day of publication, not the act's** (measured on 12 December 2026:
       a communication of 4 July published on the 7th is listed under the 7th, and only there), so
       a lookup asks from the act's day, or its year's first, to a year later. At most three pages
       of the list are read: a longer one that names no such measure is `non_verificabile`, never
-      `inesistente`, and is not remembered.
+      `inesistente`, and is not remembered; a list that states no total is whole only when its page
+      is not full. What a search listed opens with its page alone (`remember_listed`), unless the
+      list gave that kind, number and day to two pages.
     - **The text** (root rule 23): blocks between block-level boundaries, a `<br>` a line end, the
       markup's ASCII whitespace one space, each line stripped at its edges, nothing else changed
       (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
@@ -659,7 +667,8 @@ POST unless noted, JSON bodies.
   digits, with its day or its year; a web document number beside it is the page read first), a
   CONSOB one `{autorita: consob, tipo: delibera | comunicazione | richiamo_attenzione, numero, data?,
   anno?}`, or a document with no number: `{autorita: garante_privacy, docweb}`, `{autorita: consob,
-  pagina}` (a slug of the Bollettino, never an address). Unknown fields are refused. → `esito`
+  pagina}` (a slug of the Bollettino, never an address). Unknown fields are refused, their names
+  never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
   lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
@@ -679,7 +688,7 @@ POST unless noted, JSON bodies.
   `delibere`, `comunicazioni`, …, none being the whole Bollettino; `dal` and `al` days `AAAA-MM-GG`:
   the document's own date for the Garante, the day of publication for CONSOB, as each site's
   search reads them; `pagina` 1 to 10) → `esito` risultati 200 (`totale`, `pagina`, `per_pagina`: 10
-  for the Garante, 50 for CONSOB; `risultati`: for the Garante `{docweb, titolo, data, tipologia,
+  for the Garante, 50 for CONSOB; `totale` absent when the list did not state it; `risultati`: for the Garante `{docweb, titolo, data, tipologia,
   argomenti, estratto, url}`, for CONSOB `{titolo, pagina, url, data, data_pubblicazione, identita}`,
   `identita` only where the title names a kind and a number; `tipi`), richiesta_non_valida 400,
   fonte_non_raggiungibile 503 (never an empty list), errore_interno 500. One request to the source,
