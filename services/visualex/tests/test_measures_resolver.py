@@ -276,7 +276,7 @@ async def test_a_long_list_is_read_a_few_pages_and_never_says_it_does_not_exist(
     assert len(source.calls) == 3 and not cache.get_persistent("measures_absent")
     # the whole list read and none is the measure: it is not there
     source = FakeConsob(filler[:120])
-    out = await resolver(consob_reader=source).resolve(c(tipo="comunicazione", numero="1/25"))
+    out = await resolver(consob_reader=source).resolve(c(tipo="comunicazione", numero="1/25", anno=2025))
     assert out.motivo == "inesistente" and len(source.calls) == 3
 
 
@@ -348,8 +348,24 @@ async def test_a_full_page_of_a_list_that_states_no_total_is_not_the_whole_list(
     out = await resolver(consob_reader=Untold(filler)).resolve(c(tipo="comunicazione", numero="1/25"))
     assert out.motivo == "non_verificabile"
     # a page that is not full ends the list
-    out = await resolver(consob_reader=Untold(filler[:20])).resolve(c(tipo="comunicazione", numero="1/25"))
+    out = await resolver(consob_reader=Untold(filler[:20])).resolve(c(tipo="comunicazione", numero="1/25", anno=2025))
     assert out.motivo == "inesistente"
+
+
+async def test_an_absence_is_claimed_only_where_the_source_is_known_to_be_whole():
+    # the Bollettino's depth was not measured (the issuers' regulation of 1999 is not in it): an act
+    # of an earlier year, or of no year the request names, that the list does not show is unverified
+    for ref in (c(tipo="delibera", numero="11971", anno=1999), c(tipo="delibera", numero="11971")):
+        out = await resolver(consob_reader=FakeConsob([])).resolve(ref)
+        assert out.to_dict() == {"esito": "non_trovata", "motivo": "non_verificabile"}
+    assert (await resolver(consob_reader=FakeConsob([])).resolve(
+        c(tipo="delibera", numero="23623", anno=2025))).motivo == "inesistente"
+    # the Garante's register starts at the end of 2011: before it a missing number says nothing
+    cache = FakeCache()
+    old = await resolver(FakeGarante([], []), cache=cache).resolve(g(numero="112", anno=2009))
+    assert old.to_dict() == {"esito": "non_trovata", "motivo": "non_verificabile"}
+    assert not cache.get_persistent("measures_absent")
+    assert (await resolver(FakeGarante([], [])).resolve(g(numero="112", anno=2023))).motivo == "inesistente"
 
 
 async def test_a_page_read_alone_gains_its_identity_when_the_list_names_it():

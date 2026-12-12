@@ -232,7 +232,7 @@ def read_results(page: str) -> SearchPage:
     cards: list[Card] = []
     for box in soup.find_all("div", class_="card-risultato"):
         link = box.find("a", class_="titolo-risultato")
-        number = re.search(r"/docweb/(\d{1,9})(?:\D|$)", link.get("href", "")) if link else None
+        number = re.search(r"/docweb/(\d{1,8})(?:\D|$)", link.get("href", "")) if link else None
         if not number:
             continue
         day_box = box.find("div", class_="data-risultato")

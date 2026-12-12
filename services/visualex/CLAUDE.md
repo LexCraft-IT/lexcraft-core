@@ -239,7 +239,8 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     - **The gate** (`SiteGate`): one request at a time to each site, at least a second after the last
       one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
       (`max_retries=0`: a timeout is not retried either). A 403 or a 429 closes the gate to that site
-      for ten minutes, and every request fails at once without leaving (`GateClosed`). Never send
+      for ten minutes, and every request fails at once without leaving (`GateClosed`); the client's own
+      403 for an address the egress list does not hold is not the site's and does not close it. Never send
       these sites a request outside the gate, and never lower its intervals.
     - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
       `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
@@ -271,7 +272,10 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
       a lookup asks from the act's day, or its year's first, to a year later. At most three pages
       of the list are read: a longer one that names no such measure is `non_verificabile`, never
       `inesistente`, and is not remembered; a list that states no total is whole only when its page
-      is not full. What a search listed opens with its page alone (`remember_listed`), unless the
+      is not full. **`inesistente` is claimed only where the source is known to be whole**: a Garante
+      number of a year before 2012 (the register starts at the end of 2011) and a CONSOB act of a year
+      before 2020 or of no year the request names (the Bollettino's depth is not measured: the issuers'
+      regulation of 1999 is not in it) are `non_verificabile`. What a search listed opens with its page alone (`remember_listed`), unless the
       list gave that kind, number and day to two pages.
     - **The text** (root rule 23): blocks between block-level boundaries, a `<br>` a line end, the
       markup's ASCII whitespace one space, each line stripped at its edges, nothing else changed

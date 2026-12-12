@@ -27,6 +27,9 @@ authorities_http_client = ThrottledHttpClient()
 
 CLOSED_SECONDS = 600.0
 REFUSALS = (403, 429)
+# The client's own 403s (an address the egress list does not hold, a redirect to one) are not a site
+# saying no: they say nothing of the site, and closing the gate for them would silence it for ten minutes.
+OWN_REFUSALS = ("Host non consentito", "Rinvio verso un host non consentito")
 
 
 class GateClosed(NetworkError):
@@ -65,7 +68,7 @@ class SiteGate:
                     headers=http_headers({"Accept": "text/html", "Accept-Language": "it-IT,it;q=0.9"}),
                     **kwargs)
             except NetworkError as exc:
-                if getattr(exc, "status_code", None) in REFUSALS:
+                if getattr(exc, "status_code", None) in REFUSALS and not str(exc).startswith(OWN_REFUSALS):
                     self._closed_until = self._clock() + CLOSED_SECONDS
                 raise
             finally:

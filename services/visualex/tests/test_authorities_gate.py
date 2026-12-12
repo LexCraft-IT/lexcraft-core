@@ -132,6 +132,18 @@ async def test_a_refusal_is_sent_once_and_closes_the_gate(client, status):
     assert site.hits == 2
 
 
+@pytest.mark.parametrize("message", ["Host non consentito: https://example.org/", "Rinvio verso un host non consentito: example.org"])
+async def test_the_client_s_own_refusal_of_an_address_leaves_the_gate_open(message):
+    class Refusing:
+        async def request(self, *args, **kwargs):
+            raise NetworkError(message, status_code=403)
+
+    gate = gate_on(Refusing(), Clock())
+    with pytest.raises(NetworkError):
+        await gate.get("https://example.org/")
+    assert not gate.closed()
+
+
 async def test_another_failure_is_sent_once_and_leaves_the_gate_open(client):
     clock = Clock()
     async with Site([500, 200]) as site:

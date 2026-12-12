@@ -31,6 +31,7 @@ import structlog
 from ...tools.cache_manager import get_cache_manager
 from ...tools.exceptions import DocumentNotFoundError, NetworkError
 from ...tools.failure_log import failure
+from ..normattiva_validity import _today_in_rome
 from . import consob as consob_site
 from . import garante as garante_site
 from .model import CONSOB, GARANTE, Identity, Measure, Reference
@@ -48,6 +49,13 @@ CONSOB_TIMEOUT = 60.0
 MAX_CANDIDATES = 4
 #: the pages of the Bollettino's list a lookup reads at most (50 results each)
 MAX_LIST_PAGES = 3
+#: «does not exist» is said only where the source is known to be whole. The Garante enters a
+#: measure in its register from the end of 2011 (the older documents carry no register line); the
+#: Bollettino's depth was not measured (the issuers' regulation, delibera n. 11971 of 1999, is not
+#: in it), so only the years seen are claimed. An act of an earlier year, or of no year the
+#: request names, that the source does not show is `non_verificabile`, never `inesistente`.
+GARANTE_REGISTER_FROM = 2012
+BOLLETTINO_SEEN_FROM = 2020
 _SOURCE_ERRORS = (NetworkError, DocumentNotFoundError, asyncio.TimeoutError, ValueError, OSError)
 
 
@@ -118,7 +126,7 @@ def identity_key(identita: Identity) -> str:
 
 class MeasureResolver:
     def __init__(self, garante=None, consob=None, cache=None,
-                 today: Callable[[], date] = date.today) -> None:
+                 today: Callable[[], date] = _today_in_rome) -> None:
         self.garante = garante if garante is not None else garante_site.GaranteReader()
         self.consob = consob if consob is not None else consob_site.ConsobReader()
         self.today = today
@@ -202,6 +210,8 @@ class MeasureResolver:
             # more documents hold that line than were opened: the source did not say
             return Outcome("non_trovata", motivo="non_verificabile")
         if not matching:
+            if (ref.year() or 0) < GARANTE_REGISTER_FROM:
+                return Outcome("non_trovata", motivo="non_verificabile")
             await self.absent.set(key, True)
             return Outcome("non_trovata", motivo="inesistente")
         if len(matching) > 1:
@@ -280,6 +290,8 @@ class MeasureResolver:
         if not listed and not whole:
             return Outcome("non_trovata", motivo="non_verificabile")
         if not listed:
+            if (ref.year() or 0) < BOLLETTINO_SEEN_FROM:
+                return Outcome("non_trovata", motivo="non_verificabile")
             await self.absent.set(key, True)
             return Outcome("non_trovata", motivo="inesistente")
         if len(listed) > 1:
