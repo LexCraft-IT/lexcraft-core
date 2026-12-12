@@ -11,7 +11,7 @@ import { inWork, todayRome, type WorkTx, STALE_COPY } from './common';
 import { createEventSchema, doneSchema, heldSchema, insertEvent, markDoneIn, markHeldIn, trashEventIn, updateEventIn, updateEventSchema } from './events';
 import { createEventTask } from './linkedTasks';
 import { assertAssignable, loadPeople, memberRef } from './people';
-import { liveEvent, liveProceeding, viewEvent, reloadEvent } from './read';
+import { liveEvent, livePractice, liveProceeding, viewEvent, reloadEvent } from './read';
 import { dateToDay } from '../../lingo/studyDays';
 import { effectiveDay } from '../alarms';
 
@@ -49,7 +49,12 @@ const recurrence = closed(RECURRENCE_RULE_VALUES, 'Ripetizione non prevista.').n
 const recurrenceFrom = z.nativeEnum(TaskRecurrenceFrom, { error: 'Valore non previsto.' });
 
 // A plain task is validated by the very fields `POST /api/tasks` uses (`tasks/fields.ts`): one task model, two doors.
-const taskImpegnoSchema = z.object({ kind: z.literal('task'), ...taskFields, responsibleMemberId }).partial().required({ kind: true, title: true }).strict();
+// `practice` names the practice by its code, as an event impegno does: the task goes to its dossier (`dossierId`).
+const taskImpegnoSchema = z
+  .object({ kind: z.literal('task'), ...taskFields, responsibleMemberId, practice: v.practiceCode })
+  .partial()
+  .required({ kind: true, title: true })
+  .strict();
 const eventImpegnoSchema = z
   .object({
     kind: z.enum(EVENT_KINDS, { error: 'Tipo di impegno non previsto.' }),
@@ -100,9 +105,12 @@ function assertRepeats(kind: string, rule: string | null | undefined): void {
 /** The task of a plain impegno, or the pair of an event impegno: either way one transaction. */
 export async function createImpegno(userId: string, input: CreateImpegnoInput) {
   if (input.kind !== 'task') return createEventImpegno(userId, input);
-  const { kind: _kind, responsibleMemberId: who, ...rest } = input;
-  return inWork(userId, async (tx) => {
-    const task = await createTaskIn(tx as never, userId, rest as never);
+  const { kind: _kind, responsibleMemberId: who, practice, ...rest } = input;
+  if (practice !== undefined && rest.dossierId !== undefined) throw new AppError(400, 'Indicare la pratica o il dossier, non entrambi.');
+  return inWork(userId, async (tx, registerId) => {
+    // A task of a practice is a task of its dossier, as the practice's page writes it.
+    const dossierId = practice === undefined ? rest.dossierId : (await livePractice(tx, registerId, practice)).dossierId;
+    const task = await createTaskIn(tx as never, userId, { ...rest, ...(dossierId === undefined ? {} : { dossierId }) } as never);
     return answer(tx, who ? await assign(tx, task.id, who, null) : task, null);
   });
 }

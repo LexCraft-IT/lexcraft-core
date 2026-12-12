@@ -10,8 +10,8 @@ import { groupRef, memberRef, type People } from './people';
  * The answers of the routes: a row as the page reads it. Ids of other rows are replaced by their codes (the identity a
  * workbook and a lawyer use), the register is left out, dates of rows travel as ISO instants and civil days as written.
  * A member is answered as a `MemberRef` (`people.ts`): who answers for a practice or an event, who wrote a diary entry,
- * who validated a rule. A practice carries the names of its first client and counterparty, which are parties now
- * (`parties.ts`). These answers carry names for the app's own pages: the mirror never reuses them (spec 2026-12-03 §5).
+ * who validated a rule. A practice carries its own name (its dossier's) and the names of its first client and
+ * counterparty, which are parties now (`parties.ts`). These answers carry names for the app's own pages: the mirror never reuses them (spec 2026-12-03 §5).
  */
 
 const iso = (date: Date | null): string | null => (date ? date.toISOString() : null);
@@ -20,9 +20,11 @@ export function serializeRegister(row: WorkRegister) {
   return { id: row.id, name: row.name, kind: row.kind, state: row.state, parentId: row.parentId, forkedAt: iso(row.forkedAt), version: row.version, createdAt: iso(row.createdAt), updatedAt: iso(row.updatedAt) };
 }
 
-export function serializePractice(row: WorkPractice, people: People, parties: PartyNames) {
+export function serializePractice(row: WorkPractice, people: People, parties: PartyNames, name: string | null) {
   return {
     code: row.code,
+    // Its dossier's name: what the lawyer calls the practice (`read.ts`, `practiceNames`).
+    name,
     dossierId: row.dossierId,
     // The first client and the first counterparty, by name: the rest is in the practice's parties.
     parties,
