@@ -1,6 +1,9 @@
 """POST /search_decisions: the decisions whose text mentions an article or a topic (design
-2026-10-05 §5). Italgiure only, the last five years; a page is cached for a day. The deposit
-years can be bounded (`anno_dal`, `anno_al`) and the answer counts the matches per year."""
+2026-10-05 §5). The Cassazione from Italgiure, the last five years, a page cached for a day; the
+Corte costituzionale (`corte: "corte_costituzionale"`, by words only) from a local index of its open
+data, 1956 to today (`corte_cost_search.py`; design 2026-12-12-case-law-search §B). Words come as a
+topic (one phrase) or as a mask (`maschera`: «tutte», «frase», «nessuna»; §C). The deposit years can
+be bounded (`anno_dal`, `anno_al`) and the answer counts the matches per year."""
 from __future__ import annotations
 
 import asyncio
@@ -14,7 +17,8 @@ from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from .resolver import _SOURCE_ERRORS, ITALGIURE_TIMEOUT, SEARCH_NS, get_resolver
-from .search import UnsupportedAct, article_clause, build_query, index_clause, topic_clause
+from .corte_cost_search import mask_of, search_corte_cost
+from .search import UnsupportedAct, article_clause, build_query, index_clause, mask_clause, topic_clause
 
 log = structlog.get_logger()
 MAX_PAGE = 10
@@ -23,7 +27,7 @@ ARCHIVES = ("civile", "penale")
 NORMA_FIELDS = ("tipo_atto", "numero_articolo", "numero_atto", "data")
 # Prefix of the cache key: bump it whenever the shape of the answer changes, so pages cached
 # before are not served again.
-CACHE_VERSION = "v2"
+CACHE_VERSION = "v3"
 FIRST_YEAR = 1900
 
 
@@ -75,9 +79,19 @@ def _errors(body: Any) -> dict[str, str]:
     if not isinstance(body, dict):
         return {"norma": "Serve un articolo o un tema"}
     errors: dict[str, str] = {}
-    norma, tema = body.get("norma"), body.get("tema")
-    if norma is None and tema is None:
+    norma, tema, maschera = body.get("norma"), body.get("tema"), body.get("maschera")
+    if norma is None and tema is None and maschera is None:
         errors["norma"] = "Serve un articolo o un tema"
+    if tema is not None and maschera is not None:
+        errors["maschera"] = "Un tema o una maschera, non entrambi"
+    if maschera is not None and (not isinstance(maschera, dict) or set(maschera) - {"tutte", "frase", "nessuna"}
+                                 or any(not isinstance(v, (str, type(None))) or (isinstance(v, str) and len(v) > 200)
+                                        for v in maschera.values())):
+        errors["maschera"] = "La maschera non è leggibile"
+    if body.get("corte") not in (None, "cassazione", "corte_costituzionale"):
+        errors["corte"] = "Corte non riconosciuta"
+    if body.get("corte") == "corte_costituzionale" and norma is not None:
+        errors["norma"] = "Per la Corte costituzionale si cerca per parole"
     if norma is not None and (not isinstance(norma, dict) or any(
             not isinstance(norma.get(f), (str, int, type(None))) or isinstance(norma.get(f), bool)
             for f in NORMA_FIELDS)):
@@ -99,6 +113,12 @@ async def search_decisions(body: Any) -> tuple[dict, int]:
     errors = _errors(body)
     if errors:
         return {"esito": "richiesta_non_valida", "errori": errors}, 400
+    if body.get("corte") == "corte_costituzionale":
+        mask = mask_of(body.get("tema"), body.get("maschera"))
+        if not mask.positive:
+            return {"esito": "richiesta_non_valida", "errori": {"maschera": "Servono parole da cercare"}}, 400
+        pagina = 1 if body.get("pagina") is None else body["pagina"]
+        return await search_corte_cost(mask, body.get("anno_dal"), body.get("anno_al"), pagina)
     article, archivio_default, coords, hl_query = None, None, None, None
     modo = "testo"
     if body.get("norma") is not None:
@@ -124,6 +144,12 @@ async def search_decisions(body: Any) -> tuple[dict, int]:
         except ValueError:
             return {"esito": "richiesta_non_valida",
                     "errori": {"tema": "Il tema non contiene parole"}}, 400
+    if body.get("maschera") is not None:
+        try:
+            topic = mask_clause(body["maschera"])
+        except ValueError:
+            return {"esito": "richiesta_non_valida",
+                    "errori": {"maschera": "Servono parole da cercare"}}, 400
     archivio = body.get("archivio") or archivio_default
     pagina = 1 if body.get("pagina") is None else body["pagina"]
     q = build_query(article, topic, archivio)
