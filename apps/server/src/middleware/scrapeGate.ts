@@ -29,7 +29,9 @@ const authenticated: RequestHandler = (req, res, next) =>
  * costituzionale bundle; a batch of norm readings reads up to 200 strings, for which one
  * reading costs 1 (design 2026-10-29-document-analysis §4.4); a batch of link addresses
  * reaches Normattiva (a date lookup and an index per new act, both cached) for up to 200
- * norms of 30 acts (design 2026-10-31-document-hyperlinks §3.1).
+ * norms of 30 acts (design 2026-10-31-document-hyperlinks §3.1). A measure of an authority may
+ * read a few pages of the site's own list before its document, as a decision may read two
+ * archives (design 2026-12-12-authorities-soft-law §5).
  */
 export const DEFAULT_SCRAPE_COSTS: Record<string, number> = {
   '/export_pdf': 20,
@@ -37,6 +39,7 @@ export const DEFAULT_SCRAPE_COSTS: Record<string, number> = {
   '/fetch_all_data': 5,
   '/health/detailed': 5,
   '/fetch_decision': 2,
+  '/fetch_measure': 2,
   '/parse_query_batch': 3,
   '/fetch_norm_links': 5,
 };
