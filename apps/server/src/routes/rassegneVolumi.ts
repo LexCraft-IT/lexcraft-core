@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { postLegalApi, SourceUnavailable } from '../norms/resolveReference';
@@ -19,6 +20,12 @@ import { postLegalApi, SourceUnavailable } from '../norms/resolveReference';
  * event is recorded (G-748, «No»).
  */
 const router = Router();
+// A backstop in the router itself, besides the app's write limiter and the delegated quota (which CodeQL cannot see):
+// a hundred and twenty readings a minute from one address is far past any reader, and well under what would load the API.
+router.use(rateLimit({
+  windowMs: 60_000, limit: 120, standardHeaders: true, legacyHeaders: false,
+  message: { detail: 'Troppe richieste alle rassegne: riprova tra un minuto', error: 'troppe_richieste' },
+}));
 router.use(authenticate);
 
 const NUMBER = /^[0-9]{1,9}$/;
