@@ -55,6 +55,11 @@ from types import SimpleNamespace
 
 from visualex_api.services.akn_fetch import fetch_act_index
 from visualex_api.services.akn_parser import presentable_title
+from visualex_api.services.authorities.citation import read_measure_citation
+from visualex_api.services.authorities.model import NOMI as AUTHORITY_NAMES
+from visualex_api.services.authorities.resolver import sweep_measure_caches
+from visualex_api.services.authorities.routes import fetch_measure as fetch_measure_route
+from visualex_api.services.authorities.routes import search_measures as search_measures_route
 from visualex_api.services.decisions.citation import read_decision_citation
 from visualex_api.services.decisions.eu_case_law import search_eu_case_law as search_eu_case_law_route
 from visualex_api.services.decisions.model import InvalidReference, parse_reference
@@ -499,6 +504,10 @@ class NormaController:
             except Exception as exc:
                 log.error("Decision cache sweep failed", **failure(exc))
             try:
+                await sweep_measure_caches()
+            except Exception as exc:
+                log.error("Measure cache sweep failed", **failure(exc))
+            try:
                 await prune_normattiva_cache()
             except Exception as exc:
                 log.error("Normattiva cache prune failed", **failure(exc))
@@ -706,6 +715,11 @@ class NormaController:
         self.app.add_url_rule('/fetch_decision_pdf', view_func=self.fetch_decision_pdf, methods=['POST'])
         self.app.add_url_rule('/search_decisions', view_func=self.search_decisions, methods=['POST'])
         self.app.add_url_rule('/search_eu_case_law', view_func=self.search_eu_case_law, methods=['POST'])
+        # The measures of the authorities, Garante privacy and CONSOB (design 2026-12-12 §5). Not
+        # routed by the ingress nor proxied by Vite yet: the contract's list of paths, the ingress
+        # and the gate's price come in the pull request that opens them to the browser.
+        self.app.add_url_rule('/fetch_measure', view_func=self.fetch_measure, methods=['POST'])
+        self.app.add_url_rule('/search_measures', view_func=self.search_measures, methods=['POST'])
         self.app.add_url_rule('/fetch_alias_catalog', view_func=self.fetch_alias_catalog, methods=['GET'])
         # Internal: MERL-T's MassimarioAdapter only. Not routed by the ingress
         # (infra/ingress/Caddyfile routes an allowlist of prefixes) nor proxied by Vite.
@@ -2190,6 +2204,39 @@ class NormaController:
         status = 404 if outcome.esito == 'non_trovata' else 200
         return jsonify(payload), status
 
+    async def fetch_measure(self):
+        """One measure of an authority by its reference, or one of its documents by what opens it
+        (design 2026-12-12 §5). JSON with `esito`: trovata and ambigua 200, non_trovata 404,
+        fonte_non_raggiungibile 503, richiesta_non_valida 400, errore_interno 500 (a bug: a fixed
+        body). A source that cannot be reached is never "non trovata"."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await fetch_measure_route(body)
+        except Exception as exc:
+            # a bug: a fixed body, the class and the place in the log, never the measure asked for
+            log.error("Measure lookup failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def search_measures(self):
+        """A page of an authority's own list of documents (design 2026-12-12 §5). JSON with `esito`:
+        risultati 200, richiesta_non_valida 400, fonte_non_raggiungibile 503, errore_interno 500
+        (a bug: a fixed body). The words are never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await search_measures_route(body)
+        except Exception as exc:
+            # No traceback: it ends with the message, which may quote the words searched.
+            log.error("Measure search failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
+
     async def fetch_massimario(self):
         """One element of the Massimario portal, raw. Internal route (MERL-T only)."""
         try:
@@ -2246,8 +2293,12 @@ class NormaController:
         """Decisions as a lawyer writes them → the references /fetch_decision takes (design
         2026-10-12 §2.1). Internal route (the server's decisions route). `{citazioni: [1-10
         strings of at most 300 characters]}` → `{risultati: [...]}`, one per string, in order:
-        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`. No request
-        leaves: it reads words only."""
+        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`; a measure of an
+        authority (the Garante privacy, CONSOB) is read first, as `{provvedimento}`: the
+        reference /fetch_measure takes (design 2026-12-12 §5), with the authority's name as
+        `corte_non_supportata` beside it until the server stores measures: a server that does not
+        read `provvedimento` yet keeps answering which authority it recognised. No request leaves:
+        it reads words only."""
         try:
             body = await request.get_json(silent=True)
         except (RecursionError, UnicodeDecodeError):
@@ -2257,7 +2308,15 @@ class NormaController:
                 or not all(isinstance(c, str) and 0 < len(c) <= 300 for c in citazioni)):
             return jsonify({'esito': 'richiesta_non_valida',
                             'errori': {'citazioni': 'attese da 1 a 10 citazioni di al massimo 300 caratteri'}}), 400
-        return jsonify({'risultati': [read_decision_citation(c).to_dict() for c in citazioni]})
+        risultati = []
+        for citazione in citazioni:
+            provvedimento = read_measure_citation(citazione)
+            if provvedimento is not None:
+                risultati.append({'provvedimento': provvedimento,
+                                  'corte_non_supportata': AUTHORITY_NAMES[provvedimento['autorita']]})
+            else:
+                risultati.append(read_decision_citation(citazione).to_dict())
+        return jsonify({'risultati': risultati})
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""

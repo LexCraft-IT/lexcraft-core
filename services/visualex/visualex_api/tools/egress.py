@@ -42,6 +42,9 @@ ALLOWED_HOSTS: dict[str, str] = {
     # The administrative courts: the decisions search and the documents (CdS/TAR design note, 2026-10-12).
     "www.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (ricerca dei provvedimenti)",
     "mdp.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (testi dei provvedimenti)",
+    # --- Italian independent authorities (measures and soft law, design 2026-12-12) ---
+    "www.garanteprivacy.it": "Garante per la protezione dei dati personali — provvedimenti e documenti",
+    "www.consob.it": "Consob — Bollettino (delibere, comunicazioni, richiami di attenzione)",
 }
 
 #: Strings that look like hosts but are never fetched.

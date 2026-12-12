@@ -163,12 +163,13 @@ def client():
 
 async def test_the_route_answers_one_reading_per_citation_in_order(client):
     resp = await client.post("/parse_decision", json={"citazioni": [
-        "Cass. civ., sez. un., n. 31310/2024", "Garante privacy, provv. n. 5/2021", "art. 2043 c.c."]})
+        "Cass. civ., sez. un., n. 31310/2024", "C. giust. trib. 5/2023", "art. 2043 c.c."]})
     assert resp.status_code == 200
     assert (await resp.get_json()) == {"risultati": [
         {"riferimento": {"corte": "cassazione", "archivio": "civile", "sezione": "U",
                          "numero": 31310, "anno": 2024}},
-        {"corte_non_supportata": "Garante per la protezione dei dati personali"},
+        # a measure of an authority is read first, by the measures' reader: test_measure_citation.py
+        {"corte_non_supportata": "Corte di giustizia tributaria"},
         {"non_riconosciuta": True},
     ]}
 

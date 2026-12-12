@@ -5,6 +5,7 @@ __pycache__
 *.pdf
 # real decisions: local only, the repository is public
 services/visualex/tests/fixtures/decisions/private/
+services/visualex/tests/fixtures/measures/private/
 download
 .vscode/*
 .DS_Store

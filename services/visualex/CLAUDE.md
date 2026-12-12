@@ -220,6 +220,59 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     (an article or a topic as one Solr query), `search_route.py`, `pdf_route.py`; behind
     `POST /search_eu_case_law`: `eu_case_law.py` (the Union's courts' decisions that cite an article,
     from CELLAR).
+  - `authorities/` (in `services/`) — the measures and soft law of the independent authorities, the
+    Garante privacy and CONSOB, behind `POST /fetch_measure` and `POST /search_measures` (design
+    2026-12-12-authorities-soft-law; ported from mcp-legal-it's readers, whose Apache-2.0 notice the
+    two site modules carry, with `LICENSE-mcp-legal-it` beside them). `model.py` (the identity: the
+    authority, the kind where the authority numbers each kind apart, the date and the number, a
+    string; the reference a request carries; a number's closed alphabet, with no «:» and no «_»),
+    `citation.py` (a measure cited in words → its reference, pinned to the golden file's
+    `measure_citations`: the authority must be written by a name that is its alone, a bare «Garante»
+    counts only beside a «doc. web»), `http.py` (the readers' gate, below), `html_text.py` (the text
+    rule), `garante.py` (the portal's search and a document's print page), `consob.py` (the
+    Bollettino's search and a document's page), `resolver.py` (one outcome; the copies),
+    `routes.py`.
+    - **The gate** (`SiteGate`): one request at a time to each site, at least a second after the last
+      one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
+      (`max_retries=0`: a timeout is not retried either). A 403 or a 429 closes the gate to that site
+      for ten minutes, and every request fails at once without leaving (`GateClosed`). Never send
+      these sites a request outside the gate, and never lower its intervals.
+    - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
+      `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
+      address a search result gave (`page_of`: https, `www.consob.it`, under `/web/area-pubblica/-/`,
+      a slug `is_slug` accepts), and a request names a page by that slug, never by an address.
+    - **Identity.** The Garante's is read from the document's own page, so that it is the same
+      however the document was reached: the register line, a paragraph of its own («Registro dei
+      provvedimenti n. 112 del 30 marzo 2023»; the day from that line, or from the title when the
+      line's is not a day: the source has typing mistakes there). CONSOB's is read from the
+      Bollettino's list (the kind and the number a title opens with, the act's date the list gives:
+      a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
+      through the list. A document with no number (an FAQ, a measure before the register, an
+      «Avviso») is read by what opens it, a web document number or a page, and has no identity.
+    - **Looking one up.** The Garante: the portal's search for the phrase «Registro dei
+      provvedimenti n. N del», bounded to the year (its date field is the document's own date), the
+      documents dated to the day asked for opened first, at most four, each kept only if its own
+      register line says that number and that day; a web document number in the citation, or
+      found before, is read first and alone. CONSOB: the number as a word in the list of its kind;
+      **the Bollettino bounds the day of publication, not the act's** (measured on 12 December 2026:
+      a communication of 4 July published on the 7th is listed under the 7th, and only there), so
+      a lookup asks from the act's day, or its year's first, to a year later. At most three pages
+      of the list are read: a longer one that names no such measure is `non_verificabile`, never
+      `inesistente`, and is not remembered.
+    - **The text** (root rule 23): blocks between block-level boundaries, a `<br>` a line end, the
+      markup's ASCII whitespace one space, each line stripped at its edges, nothing else changed
+      (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
+      line: the lines above it are the portal's (links to press releases, which grow over time, the
+      web document number, the title) and are served apart as `intestazione`, outside the
+      projection, or every mark would move the day a link is added. A document with no register
+      line, and a CONSOB document, is its whole element. `tests/test_measures_text_frozen.py`
+      (synthetic pages) and its `_local` twin (real pages in the git-ignored
+      `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; the freeze binds
+      from the pull request that first stores a mark on a measure.
+    - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
+      (`measures_found`), an absence and a page of a search an hour, a failure never;
+      `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
+      what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
 - **`tools/`**:
   - `norma.py` — core models `Norma` / `NormaVisitata` (both with
     `to_dict()`/`from_dict()`; `NormaVisitata` implements hash/equality and is
@@ -601,6 +654,37 @@ POST unless noted, JSON bodies.
   an order or an Advocate General's opinion opens on EUR-Lex by its `celex` (decided 13 October 2026).
   Measured on 13 October 2026 for a regulation or a directive: 0.06 to 0.8 s, 35 to 114 decisions
   (5 to 25 KB with `identita`). Design: docs/superpowers/specs/2026-10-12-case-law-section-design.md
+- `/fetch_measure` — one measure of an authority, or one of its documents: a Garante reference
+  `{autorita: garante_privacy, numero, data | anno, docweb?}` (the register number, a string of
+  digits, with its day or its year; a web document number beside it is the page read first), a
+  CONSOB one `{autorita: consob, tipo: delibera | comunicazione | richiamo_attenzione, numero, data?,
+  anno?}`, or a document with no number: `{autorita: garante_privacy, docweb}`, `{autorita: consob,
+  pagina}` (a slug of the Bollettino, never an address). Unknown fields are refused. → `esito`
+  trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
+  `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
+  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
+  not tell an unknown number from one published as a file; `non_verificabile` when the
+  Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the
+  authority; a refusal, a closed gate, a timeout, a page the reader does not know),
+  richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
+  a search and a page; what was read is kept a day. **Not routed by the ingress nor proxied by Vite
+  yet**: the contract's `legal-paths.json`, the Caddyfile and the gate's price come with the pull
+  request that opens it to the browser. Design:
+  docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md
+- `/search_measures` — a page of an authority's own list, newest first: `{autorita, q?, tipo?, dal?,
+  al?, pagina?}` (`q` at most 200 characters, sent to the source as typed: the Garante's portal
+  reads a quoted phrase; `tipo` one of the answer's `tipi`: for the Garante a kind's id, none being
+  the family of the measures, opinions and guidelines, `tutto` the whole portal; for CONSOB
+  `delibere`, `comunicazioni`, …, none being the whole Bollettino; `dal` and `al` days `AAAA-MM-GG`:
+  the document's own date for the Garante, the day of publication for CONSOB, as each site's
+  search reads them; `pagina` 1 to 10) → `esito` risultati 200 (`totale`, `pagina`, `per_pagina`: 10
+  for the Garante, 50 for CONSOB; `risultati`: for the Garante `{docweb, titolo, data, tipologia,
+  argomenti, estratto, url}`, for CONSOB `{titolo, pagina, url, data, data_pubblicazione, identita}`,
+  `identita` only where the title names a kind and a number; `tipi`), richiesta_non_valida 400,
+  fonte_non_raggiungibile 503 (never an empty list), errore_interno 500. One request to the source,
+  none to the documents listed; a page is kept an hour under a hash of the request. POST only, the
+  words never logged. Not routed by the ingress yet, as `/fetch_measure`
 - `/fetch_decision_pdf` — `{corte: cassazione, archivio, numero, anno}` → the court's original
   PDF of a decision as `application/pdf` bytes (an attachment), the ones a lookup cached or
   fetched once; `non_disponibile` 404, fonte_non_raggiungibile 503, richiesta_non_valida 400.
@@ -652,7 +736,14 @@ POST unless noted, JSON bodies.
   not routed by the ingress, not proxied by Vite): 1–10 decisions cited in words (at most 300
   characters each) → one reading each, in order: `{riferimento}` (what `/fetch_decision` takes),
   `{corte_non_supportata: "<court>"}` (a court recognised that VisuaLex cannot read: the Consiglio di
-  Stato's pareri, the Garante, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
+  Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
+  A measure of an authority is read first, by `authorities/citation.py`, and answered as
+  `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
+  «delibera Consob n. 23623»), with the authority's name as `corte_non_supportata` beside it until
+  the server stores measures (a server that does not read `provvedimento` yet keeps answering
+  `court_not_supported`); the decisions' reader is unchanged and still names the Garante as a
+  court it does not read, which only words the measures' reader refuses now reach («Garante privacy,
+  provv. n. 112», with no year).
   The Consiglio di Stato, the C.G.A.R.S. and a TAR are read with the section, the family the words
   name (`tipo`) and, for a TAR, the seat or the region (a region with one seat gives its seat; a
   T.R.G.A. needs its seat): design 2026-10-12-administrative-courts §4.
