@@ -1,8 +1,9 @@
 import express from 'express';
 import type { Server } from 'node:http';
+import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
-import { app, authHeader, bearerHeader, createTestUser, prisma, request } from './helpers';
-import { ANONYMOUS_NORM_ROUTES, createScrapeGate, normalisedPath, scrapeCost, type ScrapeGateOptions } from '../src/middleware/scrapeGate';
+import { app, authHeader, bearerHeader, cookieOnly, createTestUser, prisma, request } from './helpers';
+import { ANONYMOUS_NORM_ROUTES, addressKey, anonymousPath, createScrapeGate, scrapeCost, type ScrapeGateOptions } from '../src/middleware/scrapeGate';
 
 // A small app around the gate alone, with the limits a test needs. One persistent listening
 // server, for the reason tests/helpers.ts gives for the real app.
@@ -139,33 +140,40 @@ describe('GET /api/auth/verify on the real app', () => {
 });
 
 describe('the norms without a login (G-774)', () => {
-  const open: ScrapeGateOptions = { ...roomy, anonymous: { shortPoints: 3, shortWindowSeconds: 600, dayPoints: 5 } };
+  const open: ScrapeGateOptions = { ...roomy, anonymous: { shortPoints: 3, shortWindowSeconds: 600, dayPoints: 5, globalPoints: 1000 } };
   // Each test its own address: the limiters count per address (`trust proxy` 1 reads the last hop's).
+  // A gate in its own listening server, waited for: a request sent before it listens would race it.
+  const openGate = async (options: ScrapeGateOptions): Promise<Server> => {
+    const server = gateApp(options);
+    if (!server.listening) await once(server, 'listening');
+    return server;
+  };
   const from = (server: Server, address: string, uri: string) =>
     request(server).get('/verify').set('X-Forwarded-For', address).set('X-Forwarded-Uri', uri).set('X-Forwarded-Method', 'POST');
 
   it('lets a reader with no credential read the norms, and nothing else', async () => {
-    const server = gateApp(open);
+    const server = await openGate(open);
     for (const route of ANONYMOUS_NORM_ROUTES) {
       // A fresh gate per route: the quota is not what this test is about.
-      expect((await from(gateApp(open), '198.51.100.1', route)).status, route).toBe(204);
+      const answer = await from(await openGate(open), '198.51.100.1', route);
+      expect(answer.status, `${route} ${JSON.stringify(answer.body)}`).toBe(204);
     }
-    for (const route of ['/fetch_decision', '/search_decisions', '/search_eu_case_law', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
+    for (const route of ['/fetch_tree', '/fetch_rubriche', '/fetch_decision', '/search_decisions', '/search_eu_case_law', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
       expect((await from(server, '198.51.100.2', route)).status, route).toBe(401);
     }
   });
 
-  it('reads the route as the scrapers do: no escape, query or dots leads from a norm route to another', async () => {
-    const server = gateApp(open);
-    expect(normalisedPath('/fetch%5Fnorma_data?x=/fetch_decision')).toBe('/fetch_norma_data');
-    for (const uri of ['/fetch_norma_data/../fetch_decision', '/fetch_decision?/fetch_norma_data', '/%2e%2e/fetch_decision', '//fetch_decision', '/fetch_norma_data%2F..%2Ffetch_decision', '/export%5Fpdf']) {
+  it('reads the route exactly as written: no escape, query, slash or dots reaches anything without a login', async () => {
+    const server = await openGate(open);
+    expect(anonymousPath('/fetch_norma_data?x=/fetch_decision')).toBe('/fetch_norma_data');
+    for (const uri of ['/fetch_norma_data/../fetch_decision', '/fetch_decision/..%2Ffetch_norma_data', '/fetch_decision?/fetch_norma_data', '/%2e%2e/fetch_decision', '//fetch_decision', '//fetch_norma_data', '/fetch%5Fnorma_data', '/fetch_norma_data/', '/FETCH_NORMA_DATA', '/fetch_norma_data%2F..%2Ffetch_decision', '/export%5Fpdf']) {
       expect((await from(server, '198.51.100.3', uri)).status, uri).toBe(401);
     }
-    expect((await from(server, '198.51.100.3', '//fetch_norma_data')).status).toBe(204);
+    expect((await from(server, '198.51.100.3', '/fetch_norma_data?x=1')).status).toBe(204);
   });
 
   it('answers 429 «anonymous_limit» past the short window, and past the day', async () => {
-    const short = gateApp(open);
+    const short = await openGate(open);
     for (let i = 0; i < 3; i += 1) expect((await from(short, '198.51.100.4', '/fetch_article_text')).status).toBe(204);
     const over = await from(short, '198.51.100.4', '/fetch_article_text');
     expect(over.status).toBe(429);
@@ -174,21 +182,50 @@ describe('the norms without a login (G-774)', () => {
     // Another address has its own.
     expect((await from(short, '198.51.100.5', '/fetch_article_text')).status).toBe(204);
 
-    const day = gateApp({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 2 } });
+    const day = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 2, globalPoints: 1000 } });
     for (let i = 0; i < 2; i += 1) expect((await from(day, '198.51.100.6', '/parse_query')).status).toBe(204);
     const tired = await from(day, '198.51.100.6', '/parse_query');
     expect(tired.status).toBe(429);
     expect(tired.body.code).toBe('anonymous_limit');
   });
 
-  it('never reads a credential that fails as «not signed in»', async () => {
-    const server = gateApp(open);
+  it('never reads a credential that fails as «not signed in»: a wrong token, a session cookie that is over', async () => {
+    const server = await openGate(open);
     expect((await from(server, '198.51.100.7', '/fetch_norma_data').set('Authorization', 'Bearer nonsense')).status).toBe(401);
+    const user = await createTestUser('gate-anon-ended');
+    await prisma.webSession.deleteMany({ where: { userId: user.id } });
+    expect((await from(server, '198.51.100.7', '/fetch_norma_data').set(cookieOnly(user))).status).toBe(401);
+  });
+
+  it('charges a route what it costs a user: a stream three', async () => {
+    const server = await openGate(open);
+    expect((await from(server, '198.51.100.10', '/stream_article_text')).status).toBe(204);
+    expect((await from(server, '198.51.100.10', '/fetch_article_text')).status).toBe(429);
+  });
+
+  it('counts an IPv6 address by its /64, so walking through one subscriber\'s addresses multiplies nothing', async () => {
+    expect(addressKey('2001:db8:1:2::1')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd')).toBe('2001:db8:1:2::/64');
+    expect(addressKey('2001:db8::1')).toBe('2001:db8:0:0::/64');
+    expect(addressKey('::ffff:198.51.100.1')).toBe('198.51.100.1');
+    expect(addressKey('198.51.100.1')).toBe('198.51.100.1');
+    const server = await openGate(open);
+    for (const suffix of ['1', '2', '3']) expect((await from(server, `2001:db8:9:9::${suffix}`, '/parse_query')).status).toBe(204);
+    expect((await from(server, '2001:db8:9:9::4', '/parse_query')).status).toBe(429);
+  });
+
+  it('caps every reader without a login together, whatever their addresses', async () => {
+    const server = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 100, globalPoints: 2 } });
+    expect((await from(server, '198.51.100.11', '/parse_query')).status).toBe(204);
+    expect((await from(server, '198.51.100.12', '/parse_query')).status).toBe(204);
+    const capped = await from(server, '198.51.100.13', '/parse_query');
+    expect(capped.status).toBe(429);
+    expect(capped.body.code).toBe('anonymous_limit');
   });
 
   it('keeps a signed-in reader on their own quota, not the address\'s', async () => {
     const user = await createTestUser('gate-anon-user');
-    const server = gateApp({ ...roomy, anonymous: { shortPoints: 1, shortWindowSeconds: 600, dayPoints: 1 } });
+    const server = await openGate({ ...roomy, anonymous: { shortPoints: 1, shortWindowSeconds: 600, dayPoints: 1, globalPoints: 1 } });
     for (let i = 0; i < 3; i += 1) {
       expect((await from(server, '198.51.100.8', '/fetch_norma_data').set(authHeader(user))).status).toBe(204);
       expect((await from(server, '198.51.100.8', '/fetch_decision').set(bearerHeader(user))).status).toBe(204);
@@ -196,6 +233,6 @@ describe('the norms without a login (G-774)', () => {
   });
 
   it('reads nothing without a login when the reading is shut (no `anonymous`)', async () => {
-    expect((await from(gateApp(roomy), '198.51.100.9', '/fetch_norma_data')).status).toBe(401);
+    expect((await from(await openGate(roomy), '198.51.100.9', '/fetch_norma_data')).status).toBe(401);
   });
 });

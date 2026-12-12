@@ -4,6 +4,7 @@ import { RateLimiterRes } from 'rate-limiter-flexible';
 import { authenticate } from './auth';
 import { provesWebOrigin, refuseCrossSite } from './csrfGuard';
 import { webSession } from './webSession';
+import { readSessionCookie } from '../auth/webSession';
 import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
 import { SOURCES_SCOPE, oauthConfig } from '../oauth/config';
 import { desktopToken } from './desktopToken';
@@ -46,20 +47,39 @@ export const DEFAULT_SCRAPE_COSTS: Record<string, number> = {
 
 /**
  * The routes a reader who has not signed in may ask for (G-774): the norms alone — reading the search field, an act and
- * its articles, its tree and headings, an EU act's recitals, the aliases' catalogue. Not the decisions, the PDF export,
- * the document analysis, Brocardi or MERL-T: those stay behind the login. Matched on the path as the scrapers read it
- * (`normalisedPath`), so an escape or a doubled slash cannot reach another route under one of these names.
+ * its articles, an EU act's recitals, the aliases' catalogue. Not the decisions, the PDF export, the document analysis,
+ * Brocardi or MERL-T; not an act's tree or headings either, whose address the client writes and which may start a
+ * browser (EUR-Lex) or reach any allowed host (the attack review of #905): those stay behind the login. Matched on the
+ * path exactly as the client wrote it (`anonymousPath`), so nothing but these very strings is read without a login.
  */
 export const ANONYMOUS_NORM_ROUTES: ReadonlySet<string> = new Set([
   '/parse_query',
   '/fetch_norma_data',
   '/fetch_article_text',
   '/stream_article_text',
-  '/fetch_tree',
-  '/fetch_rubriche',
   '/fetch_recitals',
   '/fetch_alias_catalog',
 ]);
+
+/** The forwarded URI's path as written, its query aside: no decoding, no normalising (closed by construction). */
+export function anonymousPath(uri: string | undefined): string {
+  return (uri ?? '').split('?')[0];
+}
+
+/**
+ * The key of an address for the anonymous limits: an IPv4 address as it is; an IPv6 one by its /64, which one subscriber
+ * holds whole and could otherwise walk through to multiply the quota.
+ */
+export function addressKey(ip: string): string {
+  const plain = ip.replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/i, '');
+  if (!plain.includes(':')) return plain;
+  // Expand `::` to read the first four groups.
+  const [head, tail = ''] = plain.split('::');
+  const left = head ? head.split(':') : [];
+  const right = plain.includes('::') && tail ? tail.split(':') : [];
+  const groups = plain.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+  return `${groups.slice(0, 4).map((group) => group.toLowerCase().replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
 
 /** The path of a forwarded URI as the scrapers' router reads it: no query, escapes decoded, slashes and dots resolved. */
 export function normalisedPath(uri: string | undefined): string {
@@ -98,9 +118,11 @@ export interface ScrapeGateOptions {
   sourcesResource?: string;
   /**
    * The norms' reading without a login (G-774), per address: `shortPoints` readings in `shortWindowSeconds` and
-   * `dayPoints` in a day, a request costing one. Absent, nothing is read without a login.
+   * `dayPoints` in a day, a request costing what it costs a user (`scrapeCost`); and `globalPoints` in
+   * `shortWindowSeconds` for every reader without a login together, whatever their addresses. Absent, nothing is read
+   * without a login.
    */
-  anonymous?: { shortPoints: number; shortWindowSeconds: number; dayPoints: number };
+  anonymous?: { shortPoints: number; shortWindowSeconds: number; dayPoints: number; globalPoints: number };
 }
 
 /**
@@ -169,22 +191,28 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
   };
 
   // The norms without a login (G-774). Only a request that carries no credential at all — no Authorization header, no
-  // session the cookie resolved — and asks for a norm route: anything else goes on to `authenticated`, which answers
-  // 401 as before. A credential that fails is never read as «not signed in». Both windows are charged per address; the
-  // answer over either is a 429 with `anonymous_limit`, so the web can say the limit and invite to sign in.
+  // session cookie, valid or not — and asks for a norm route: anything else goes on to `authenticated`, which answers
+  // 401 as before. A credential that fails, a session cookie that is over included, is never read as «not signed in».
+  // Charged per address (an IPv6 one by its /64) on two windows and, all readers together, on a global cap; the answer
+  // over any is a 429 with `anonymous_limit`, so the web can say the limit and invite to sign in.
   const anonymous = options.anonymous;
   const shortLimiter = anonymous ? createLimiter('rl:scrape-anon-short', anonymous.shortPoints, anonymous.shortWindowSeconds) : null;
   const dayLimiter = anonymous ? createLimiter('rl:scrape-anon-day', anonymous.dayPoints, 24 * 60 * 60) : null;
+  const globalLimiter = anonymous ? createLimiter('rl:scrape-anon-all', anonymous.globalPoints, anonymous.shortWindowSeconds) : null;
   const anonymousNorms: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
-    const unsigned = !req.user && !req.header('authorization') && !req.webSessionId && !req.sessionUnavailable;
-    if (!shortLimiter || !dayLimiter || !unsigned || !ANONYMOUS_NORM_ROUTES.has(normalisedPath(req.header('x-forwarded-uri')))) {
+    const unsigned = !req.user && !req.header('authorization') && !readSessionCookie(req) && !req.webSessionId && !req.sessionUnavailable;
+    const uri = req.header('x-forwarded-uri');
+    if (!shortLimiter || !dayLimiter || !globalLimiter || !unsigned || !ANONYMOUS_NORM_ROUTES.has(anonymousPath(uri))) {
       next();
       return;
     }
-    const address = getClientIp(req);
+    const address = addressKey(getClientIp(req));
+    const cost = scrapeCost(uri, options.costs);
     try {
-      await shortLimiter.consume(address);
-      await dayLimiter.consume(address);
+      // The address's own windows first: an address already over them never drains the global cap for everyone.
+      await shortLimiter.consume(address, cost);
+      await dayLimiter.consume(address, cost);
+      await globalLimiter.consume('all', cost);
     } catch (err) {
       if (err instanceof RateLimiterRes) {
         res.set('Retry-After', String(Math.ceil(err.msBeforeNext / 1000)));
