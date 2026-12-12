@@ -754,6 +754,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
+  `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
+  `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings
+  on (`postLegalApi`), since the MCP server never reaches the Python API (D-037). Behind `authenticate`; the body a JSON
+  object holding only those whole numbers (else 400 `richiesta_non_valida`, nothing sent up); the API's answer as it
+  gives it, its 404 with its reason as `error`, 503 `rassegne_non_disponibili` for the store or the API down (and in
+  the desktop's local mode, which reaches no source). Delegated under `dossier:read`, one point a call, no counter.
+  Nothing of what is read is logged, no event recorded (G-748). Tests: `tests/rassegne/volumiRoutes.test.ts`.
 - **Provenance and notes** (MCP second round; spec
   `docs/superpowers/specs/2026-10-04-mcp-second-round-design.md` §5). Dossiers
   and items carry `created_by_client_id`/`_name`: the connected application
