@@ -210,8 +210,11 @@ async def serve(app: App, sock: socket.socket, stopped: asyncio.Event, ready: Ca
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    out = sys.stdout
-    # The shell's channel is stdout: whatever a library prints goes to stderr instead.
+    # The shell's channel is stdout, kept on a descriptor of its own: whatever a library prints, and whatever a
+    # subprocess writes to the descriptor it inherits, goes to stderr instead.
+    sys.stdout.flush()
+    out = os.fdopen(os.dup(1), "w", encoding="ascii", newline="\n")
+    os.dup2(2, 1)
     sys.stdout = sys.stderr
 
     secret = read_secret(sys.stdin)

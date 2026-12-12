@@ -45,7 +45,9 @@
  *   - stdout, right after READY and after each change: `LEXCRAFT_SOURCES_MODE mode=<unset|local|online>`, the lawyer's
  *     choice of where the sources are read, kept in the local file. `unset` until he chose: the shell asks him at the
  *     first start (G-764) and offers the choice in its menu;
- *   - stdin, his choice: `sources-mode=<local|online>`. It is kept, then used, then announced; never changed here;
+ *   - stdin, his choice: `sources-mode=<local|online>`, at any time after the launch line (one that comes before READY
+ *     is applied after it). It is kept, then used, then announced; never changed here. With `local` the glosse are
+ *     not read online either (503 «sezione online»): nothing but the sources' requests leaves the computer;
  *   - stdin, once the scrapers' process the shell started (`services/visualex/local_app.py`) says READY:
  *     `scrapers port=<n> secret=<s>`, its port on 127.0.0.1 and the launch secret the shell wrote to its stdin
  *     (32 to 128 of `[A-Za-z0-9_-]`); `scrapers=` when it stopped. Held in memory only, never logged; sent on every
@@ -103,7 +105,7 @@
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
- *   line (the access lines, the pick answers and the `mcp-` lines above) is read by the one reader of stdin
+ *   line (the access lines, the scrapers' and the sources-mode lines, the pick answers and the `mcp-` lines above) is read by the one reader of stdin
  *   (`readStdin`), which does not change that contract. Any other line on stdin is ignored with a warning that never shows it.
  */
 import crypto from 'node:crypto';
@@ -253,7 +255,13 @@ async function main(): Promise<void> {
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
   // The scrapers' process may be ready before this server is: its line is taken from the start, as the access lines.
   const scrapers = new ScrapersHolder();
-  let onShellLine: (line: string) => boolean = () => false;
+  // The lawyer's choice may come before the file is open: kept, and applied once it is.
+  const earlyModes: string[] = [];
+  let onShellLine: (line: string) => boolean = (line) => {
+    if (!line.trimStart().startsWith('sources-mode=')) return false;
+    earlyModes.push(line);
+    return true;
+  };
   const launch = parseLaunchLine(await readStdin(access, (line) => scrapers.apply(line) || onShellLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
@@ -398,6 +406,7 @@ async function main(): Promise<void> {
   };
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
   sourcesMode.announce();
+  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
   // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
   // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.

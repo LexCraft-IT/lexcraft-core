@@ -22,6 +22,7 @@ import { SCRAPERS_SECRET_HEADER, type ScrapersHolder, type SourcesMode } from '.
 export const NETWORK_COPY = 'Per questo testo serve la rete.';
 export const ONLINE_SIGN_IN_COPY = 'Per cercare, accedi a LexCraft online: menu Impostazioni → Accedi a LexCraft online…';
 export const BAD_GATEWAY_COPY = 'Risposta inattesa da LexCraft online.';
+export const LOCAL_BAD_GATEWAY_COPY = 'Risposta inattesa dalle fonti sul computer.';
 export const BAD_REQUEST_COPY = 'Richiesta non valida.';
 /** Online chosen, and the account not usable, when the computer is an option too: both ways said (spec §1). */
 export const ONLINE_SIGN_IN_OR_LOCAL_COPY = 'Per cercare, accedi a LexCraft online (menu Impostazioni → Accedi a LexCraft online…) oppure scegli di leggere le fonti sul computer (menu Impostazioni → Fonti).';
@@ -308,8 +309,13 @@ interface Upstream {
    * session): the outcome for the timing line once it has answered, or null when the status is no refusal.
    */
   refused: (status: number, res: Response) => string | null;
-  /** The answer when the upstream cannot be reached or does not answer in time; the timing line's outcome. */
-  unreachable: (res: Response) => string;
+  /**
+   * The answer when the upstream cannot be reached (`timedOut` false) or did not send its headers in time (true); the
+   * timing line's outcome.
+   */
+  unreachable: (res: Response, timedOut: boolean) => string;
+  /** The words of a 502 (a redirect, an encoding not known here). */
+  badGatewayCopy: string;
 }
 
 interface Exchange {
@@ -365,7 +371,8 @@ async function relay({ req, res, kind, route, catalogues, now, outcome, headersA
   }
 
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), upstream.headersTimeoutMs);
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; abort.abort(); }, upstream.headersTimeoutMs);
   // The web gave up: so does the upstream request (a closed response with nothing written back is that case).
   const onClose = () => { if (!res.writableFinished) abort.abort(); };
   res.once('close', onClose);
@@ -385,7 +392,7 @@ async function relay({ req, res, kind, route, catalogues, now, outcome, headersA
   } catch {
     clearTimeout(timer);
     res.off('close', onClose);
-    if (!res.destroyed && !res.headersSent) outcome(upstream.unreachable(res));
+    if (!res.destroyed && !res.headersSent) outcome(upstream.unreachable(res, timedOut));
     return;
   }
   clearTimeout(timer);
@@ -401,7 +408,7 @@ async function relay({ req, res, kind, route, catalogues, now, outcome, headersA
   if (status >= 300 && status < 400) {
     answer.resume();
     res.off('close', onClose);
-    return void res.status(502).json({ detail: BAD_GATEWAY_COPY, code: 'bad_gateway' });
+    return void res.status(502).json({ detail: upstream.badGatewayCopy, code: 'bad_gateway' });
   }
   // A compressed body is handed over decoded, as fetch used to (the web reads it as the type says); an encoding not
   // known here is not passed on as if it were plain.
@@ -414,7 +421,7 @@ async function relay({ req, res, kind, route, catalogues, now, outcome, headersA
   if (encoding !== '' && encoding !== 'identity' && decoder === null) {
     answer.resume();
     res.off('close', onClose);
-    return void res.status(502).json({ detail: BAD_GATEWAY_COPY, code: 'bad_gateway' });
+    return void res.status(502).json({ detail: upstream.badGatewayCopy, code: 'bad_gateway' });
   }
 
   res.status(status);
@@ -552,6 +559,7 @@ function onlineForwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS
       agent,
       credential: { authorization: `Bearer ${held.token}` },
       headersTimeoutMs,
+      badGatewayCopy: BAD_GATEWAY_COPY,
       unreachable: (answerRes) => {
         networkNeeded(answerRes);
         return '503:network_needed';
@@ -594,8 +602,14 @@ function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS,
       agent,
       credential: { [SCRAPERS_SECRET_HEADER]: held.secret },
       headersTimeoutMs,
-      // The process is not there (stopped, or restarting): the shell starts it again and says so.
-      unreachable: (answerRes) => {
+      badGatewayCopy: LOCAL_BAD_GATEWAY_COPY,
+      // The process is not there (stopped, or restarting): the shell starts it again and says so. A process that is
+      // there and kept a reading past the time waited for its source: the source is what did not answer.
+      unreachable: (answerRes, timedOut) => {
+        if (timedOut) {
+          networkNeeded(answerRes);
+          return '503:network_needed(timeout)';
+        }
         sourcesStarting(answerRes);
         return '503:sources_starting(unreachable)';
       },
@@ -626,11 +640,15 @@ export function localSources(version: string, forward?: SourcesForward | null, l
     if (sources) return void sources(req, res);
     return void networkNeeded(res);
   });
-  // The community's readings, GET only (`:threadId` covers the feed), online whatever the sources' mode: every write
-  // falls through to the app's 503 «sezione online».
+  // The community's readings, GET only (`:threadId` covers the feed): every write falls through to the app's 503
+  // «sezione online». Not with the computer chosen: there nothing but the requests to the public sources leaves it
+  // (spec §1's table), and a glossa's request names the article read; the web shows its quiet «sezione online».
   if (online) {
     const glosse = online(GLOSSE_KIND);
-    router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => void glosse(req, res));
+    router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
+      if (local?.mode() === 'local') return void onlineSection(res);
+      return void glosse(req, res);
+    });
   }
   return router;
 }

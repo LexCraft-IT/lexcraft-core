@@ -220,6 +220,11 @@ describe('the sources on the computer, at the entry point (spec 2026-12-12 §1, 
       await waitUntil(async () => JSON.parse((await source(r)).text).code === 'sources_starting');
       expect(r.stdout() + r.stderr()).not.toContain(SECRET);
 
+      // A choice written with the launch line, before READY, is not lost: it is applied once the file is open.
+      const early = await start({}, 'sources-mode=online\n');
+      await waitUntil(() => early.stdout().includes('LEXCRAFT_SOURCES_MODE mode=online'));
+      expect(early.stdout().indexOf('mode=unset')).toBeLessThan(early.stdout().indexOf('mode=online'));
+
       // The choice is kept in the file: the next launch announces it without being told.
       r.child.stdin!.end();
       await r.exited;

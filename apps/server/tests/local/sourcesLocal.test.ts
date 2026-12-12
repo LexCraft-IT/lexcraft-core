@@ -4,7 +4,7 @@ import net, { type AddressInfo } from 'node:net';
 import express from 'express';
 import { AccessHolder } from '../../src/local/access';
 import {
-  NETWORK_COPY, ONLINE_SIGN_IN_OR_LOCAL_COPY, ONLINE_UNAVAILABLE_COPY, SOURCES_STARTING_COPY, SOURCE_ROUTES, localSources,
+  LOCAL_BAD_GATEWAY_COPY, NETWORK_COPY, ONLINE_SIGN_IN_OR_LOCAL_COPY, ONLINE_UNAVAILABLE_COPY, SOURCES_STARTING_COPY, SOURCE_ROUTES, localSources,
 } from '../../src/local/sources';
 import {
   SCRAPERS_SECRET_HEADER, ScrapersHolder, SourcesModeSetting, modeOf, parseModeLine, parseScrapersLine, type SourcesMode,
@@ -54,6 +54,7 @@ beforeAll(async () => {
       }).end('{"ok":true}');
     }
     if (path === '/search_decisions') return void res.writeHead(302, { location: 'https://evil.example/' }).end();
+    if (path === '/fetch_recitals') return; // never answers
     if (path === '/fetch_alias_catalog') return void res.writeHead(200, { 'content-type': 'application/json' }).end('{"act_names":[]}');
     res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ echoed: body }));
   });
@@ -82,7 +83,7 @@ let mode: SourcesMode | null;
 let timings: string[];
 let access: AccessHolder;
 
-async function startLocal({ online = false }: { online?: boolean } = {}): Promise<void> {
+async function startLocal({ online = false, headersTimeoutMs }: { online?: boolean; headersTimeoutMs?: number } = {}): Promise<void> {
   scrapers = new ScrapersHolder();
   access = new AccessHolder({ write: () => undefined });
   const local = express();
@@ -90,7 +91,7 @@ async function startLocal({ online = false }: { online?: boolean } = {}): Promis
   local.use(localSources(
     'test',
     online ? { origin: onlineOrigin, access, accessWaitMs: 50, warm: false, log: () => undefined } : null,
-    { scrapers, mode: () => mode, log: (line) => { timings.push(line); } },
+    { scrapers, mode: () => mode, headersTimeoutMs, log: (line) => { timings.push(line); } },
   ));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
@@ -185,7 +186,7 @@ describe('the sources on the computer', () => {
   it('applies BODY_FIELDS to every source route', async () => {
     await startLocal();
     ready();
-    for (const route of SOURCE_ROUTES.filter((r) => r !== '/fetch_tree' && r !== '/fetch_alias_catalog' && r !== '/search_decisions')) {
+    for (const route of SOURCE_ROUTES.filter((r) => !['/fetch_tree', '/fetch_alias_catalog', '/search_decisions', '/fetch_recitals'].includes(r))) {
       seen = [];
       await call(port, { method: 'POST', path: route, body: { cliente: 'Rossi', note: 'riservato' } });
       expect(seen, route).toHaveLength(1);
@@ -204,6 +205,7 @@ describe('the sources on the computer', () => {
     expect(tree.headers['content-security-policy']).toBe("default-src 'none'; sandbox");
     const moved = await call(port, { method: 'POST', path: '/search_decisions', body: {} });
     expect(moved.status).toBe(502);
+    expect(JSON.parse(moved.text)).toEqual({ detail: LOCAL_BAD_GATEWAY_COPY, code: 'bad_gateway' });
   });
 
   it('refuses a path that is no route of ours', async () => {
@@ -241,6 +243,28 @@ describe('the sources on the computer', () => {
     expect(unreachable.status).toBe(503);
     expect(JSON.parse(unreachable.text).code).toBe('sources_starting');
     expect(onlineSeen).toHaveLength(0);
+  });
+
+  it('a source that keeps the process past the wait is the network, not «starting»', async () => {
+    await startLocal({ headersTimeoutMs: 200 });
+    ready();
+    const answer = await call(port, { method: 'POST', path: '/fetch_recitals', body: {} });
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toEqual({ detail: NETWORK_COPY, code: 'network_needed' });
+    expect(timings.at(-1)).toContain('503:network_needed(timeout)');
+  });
+
+  it('with the computer chosen, the glosse are not read online either', async () => {
+    await startLocal({ online: true });
+    access.set(TOKEN, Date.now() / 1000 + 600, ['sources:read', 'community:read']);
+    ready();
+    const local = await call(port, { path: '/api/article-discussions?urn=x' });
+    expect(local.status).toBe(503);
+    expect(JSON.parse(local.text).code).toBe('online_section');
+    expect(onlineSeen).toHaveLength(0);
+    mode = 'online';
+    expect((await call(port, { path: '/api/article-discussions?urn=x' })).status).toBe(200);
+    expect(onlineSeen).toHaveLength(1);
   });
 
   it('keeps the health check and the glosse off the scrapers', async () => {
