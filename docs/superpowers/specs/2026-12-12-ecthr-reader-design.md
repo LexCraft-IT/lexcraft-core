@@ -224,13 +224,14 @@ answer can correct without breaking anything):
   it from being what a client wrote:
   1. **The server reads it from the source, never from a client.** The name is the `parti` attribute
      the reader gives (`/fetch_decision`), taken by the server when it writes the item: on
-     `POST /dossiers/:id/decisions` from the answer it has just read; on the single and the bulk
-     add, and on an update that changes the judgment, by asking the reader again (the lookup is
-     cached by the reader, a day for the application's list). A `parti` in what a browser or an MCP
-     client sends is dropped and never read. An update that leaves the judgment as it is keeps the
-     name already stored.
+     `POST /dossiers/:id/decisions` from the answer it has just read; on the single add, and on an
+     update that changes the judgment, by asking the reader again (the lookup is cached by the
+     reader, a day for the application's list). The bulk add of items asks nothing and writes no
+     name. A `parti` in what a browser or an MCP client sends is dropped and never read. An update
+     that leaves the judgment as it is keeps the name already stored. A source that does not answer
+     leaves the name out; the write goes on.
   2. **It is sanitised before it is stored**: Unicode letters and combining marks, digits, the space,
-     and `.` `'` `’` `-` `,` `&` `(` `)` only; at most 120 characters; one run of spaces; the shape
+     and `.` `'` `’` `-` `,` `&` `(` `)` only, no line break; at most 120 characters; one run of spaces; the shape
      «X c. Y» with a «c.» between two words. A name that does not hold is not trimmed (half a name
      is another name): it is left out, and the label is the one with no name.
   3. **A name another person wrote is never taken.** An entry rebuilt from a published environment,
