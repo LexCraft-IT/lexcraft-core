@@ -17,8 +17,9 @@ from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from .resolver import _SOURCE_ERRORS, ITALGIURE_TIMEOUT, SEARCH_NS, get_resolver
-from .corte_cost_search import mask_of, search_corte_cost
-from .search import UnsupportedAct, article_clause, build_query, index_clause, mask_clause, topic_clause
+from .corte_cost_search import mask_of, search_corte_cost, words_fit
+from .search import (UnsupportedAct, article_clause, build_query, index_clause, mask_clause, mask_field_fits,
+                     topic_clause)
 
 log = structlog.get_logger()
 MAX_PAGE = 10
@@ -88,6 +89,9 @@ def _errors(body: Any) -> dict[str, str]:
                                  or any(not isinstance(v, (str, type(None))) or (isinstance(v, str) and len(v) > 200)
                                         for v in maschera.values())):
         errors["maschera"] = "La maschera non è leggibile"
+    elif isinstance(maschera, dict) and not all(mask_field_fits(v) and words_fit(v) for v in maschera.values()):
+        # the sources keep 80 characters and 12 words of a field and would cut the rest unseen
+        errors["maschera"] = "Al massimo 12 parole e 80 caratteri per campo"
     if body.get("corte") not in (None, "cassazione", "corte_costituzionale"):
         errors["corte"] = "Corte non riconosciuta"
     if body.get("corte") == "corte_costituzionale" and norma is not None:

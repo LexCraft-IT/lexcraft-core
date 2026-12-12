@@ -152,11 +152,21 @@ def topic_clause(raw: str) -> str:
     return f'ocr:"{words}"'
 
 
+def _cleaned(raw: str) -> str:
+    return " ".join(_TOPIC_KEEP.sub(" ", raw.translate(_APOSTROPHES)).replace("_", " ").split())
+
+
+def mask_field_fits(raw: object) -> bool:
+    """Whether a mask's field survives `_clean_words` whole: it keeps at most `_TOPIC_MAX` characters
+    and cuts the rest, mid-word. The route refuses a longer field instead."""
+    return not isinstance(raw, str) or len(_cleaned(raw)) <= _TOPIC_MAX
+
+
 def _clean_words(raw: object) -> list[str]:
     """The words of a mask's field, as the topic keeps them: letters, digits, apostrophes, hyphens."""
     if not isinstance(raw, str):
         return []
-    text = " ".join(_TOPIC_KEEP.sub(" ", raw.translate(_APOSTROPHES)).replace("_", " ").split())[:_TOPIC_MAX]
+    text = _cleaned(raw)[:_TOPIC_MAX]
     return [w for w in text.split() if any(ch.isalnum() for ch in w)]
 
 
