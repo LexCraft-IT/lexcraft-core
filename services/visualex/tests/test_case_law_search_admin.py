@@ -68,11 +68,34 @@ def test_each_row_is_its_court_seat_and_measure_with_the_portals_fragment():
 
 def test_a_row_drawn_with_its_link_on_the_print_button_is_read():
     # the search by words: «#» on the title, the document on the print button
-    row = TAR.replace(f'class="visited-provvedimenti clickable" href="{DOC.format(n="209900007")}"',
-                      'class="visited-provvedimenti clickable" href="#"')
-    assert 'href="#"' in row
+    from bs4 import BeautifulSoup
+    printed = DOC.format(n="209900007")
+    row = TAR.replace(f'class="visited-provvedimenti clickable" href="{printed}"',
+                      f'class="visited-provvedimenti clickable" href="#"><a class="mdp-provvedimento-card__print-btn" href="{printed}"')
+    assert 'href="#"' in row and "print-btn" in row
+    reference = BeautifulSoup(page(1, [row]), "lxml").select_one(".mdp-provvedimento-card__reference")
+    assert ga.read_row(reference, link_required=False).url == printed
     hit, = ga_search.read_word_page(page(1, [row]), 1)["decisioni"]
     assert hit["identita"]["numero"] == 7
+
+
+def test_a_page_past_the_end_is_nothing_more_never_a_failure():
+    assert ga_search.read_word_page(page(25, [CDS]), 3)["decisioni"] == []
+
+
+@pytest.mark.parametrize("written", ["11576", "11.576"])
+def test_a_count_in_the_thousands_is_read(written):
+    rows = [CDS] * 20
+    assert ga_search.read_word_page(page(0, rows).replace(">0</strong>", f">{written}</strong>"), 1)["totale"] == 11576
+
+
+def test_the_fragment_is_read_from_the_tree():
+    nested = card("SENTENZA", "ROMA", "209900008", "ECLI:IT:TARLAZ:2099:8SENT",
+                  "il testo &lt;em&gt;e&lt;/em&gt; <span><em>chance</em></span><!-- nota --> fine")
+    hit, = ga_search.read_word_page(page(1, [nested]), 1)["decisioni"]
+    frag = hit["frammento"]
+    assert frag["testo"] == "il testo <em>e</em> chance fine"
+    assert [frag["testo"][a:b] for a, b in frag["evidenziati"]] == ["chance"]
 
 
 def test_the_lookup_by_number_still_requires_the_title_link():

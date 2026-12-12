@@ -137,8 +137,9 @@ def _count(soup: BeautifulSoup) -> int:
     search page itself, served again, has no count."""
     # under the results' heading: the form has an empty banner of the same class, for its own messages
     count = _line(soup.select_one(".results__heading .summary__count"))
-    if re.fullmatch(r"[1-9][0-9]{0,8}", count):
-        return int(count)
+    # the search by words counts thousands («11576» measured on 12 December 2026); a separator is read too
+    if re.fullmatch(r"[1-9][0-9]{0,8}|[1-9][0-9]{0,2}(?:[.\u00a0 ][0-9]{3}){1,2}", count):
+        return int(re.sub(r"\D", "", count))
     if not count and _NO_RESULT.fullmatch(_line(soup.select_one(".results__heading .banner__noresult"))):
         return 0
     raise SourceChanged("giustizia-amministrativa: pagina dei risultati non riconosciuta")

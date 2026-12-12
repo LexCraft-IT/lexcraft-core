@@ -5,7 +5,7 @@
   reads for a measure by number, in its word fields: «Che contenga tutte le seguenti parole»
   (`searchAllWords`), «Che contenga la seguente frase» (`searchPhrase`), «Non deve contenere le seguenti
   parole» (`searchNotWords`), the three fields of our mask. A topic is the phrase, as for the Corte
-  costituzionale. Measured on 12 December 2026 (7 requests in all): 0.4 s for the form, 0.4 s for a page
+  costituzionale. Measured on 12 December 2026 (11 requests in all): 0.4 s for the form, 0.4 s for a page
   of 20, newest first, «perdita chance» 11,576 measures across every seat.
 - **Pages.** The portal pages its list with a link that carries the words and the page (`cur`): no
   session is needed, so page N is one GET of the form's action with the fields (page 2 measured: 20 rows,
@@ -28,14 +28,14 @@ import re
 from urllib.parse import urlencode
 
 import structlog
-from bs4 import BeautifulSoup
+from bs4 import BeautifulSoup, NavigableString
+from bs4.element import PreformattedString
 
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
 from . import giustizia_amministrativa as ga
 from .corte_cost_search import Mask
 from .http import decisions_http_client, http_headers
-from .italgiure import fragment_ranges
 from .resolver import _SOURCE_ERRORS, SEARCH_NS
 from .tar_seats import fold, seat_named
 
@@ -75,16 +75,44 @@ def word_fields(prefix: str, mask: Mask, pagina: int) -> dict[str, str]:
     return fields
 
 
+def _inside_em(piece, root) -> bool:
+    """Whether a text sits in an `<em>` under the snippet's own node."""
+    for parent in piece.parents:
+        if parent is root:
+            return False
+        if parent.name == "em":
+            return True
+    return False
+
+
 def _snippet(card) -> dict | None:
-    """The portal's snippet as plain text and the ranges it emphasised, whitespace runs as one space."""
+    """The portal's snippet as plain text and the ranges it emphasised (an `<em>` at any depth), read from the
+    tree: a text that holds «<em>» is never read as markup, a comment is not text. Whitespace runs are one space."""
     node = card.select_one(".mdp-provvedimento-card__snippet")
     if node is None:
         return None
-    marked = "".join(f"<em>{child.get_text()}</em>" if getattr(child, "name", None) == "em" else
-                     (child.get_text() if getattr(child, "name", None) else str(child))
-                     for child in node.children)
-    marked = _SPACES.sub(" ", marked).strip()
-    return fragment_ranges(marked) if marked else None
+    text, ranges = "", []
+    for piece in node.descendants:
+        if not isinstance(piece, NavigableString) or isinstance(piece, PreformattedString):
+            continue  # tags, and comments, CDATA and the like
+        chunk = _SPACES.sub(" ", str(piece))
+        if text.endswith(" ") or not text:
+            chunk = chunk.lstrip()
+        if not chunk:
+            continue
+        start = len(text)
+        text += chunk
+        if _inside_em(piece, node):
+            word_start = start + (len(chunk) - len(chunk.lstrip()))
+            word_end = len(text.rstrip())
+            if word_end > word_start:
+                if ranges and ranges[-1][1] == word_start:
+                    ranges[-1][1] = word_end
+                else:
+                    ranges.append([word_start, word_end])
+    text = text.rstrip()
+    ranges = [[a, min(b, len(text))] for a, b in ranges if a < len(text)]
+    return {"testo": text, "evidenziati": ranges} if text else None
 
 
 def read_word_page(page: str, pagina: int) -> dict:
@@ -92,6 +120,9 @@ def read_word_page(page: str, pagina: int) -> dict:
     counted apart), each with its fragment. Rows other than the count implies are a changed source."""
     soup = BeautifulSoup(page, "lxml")
     total = ga._count(soup)
+    if total and (pagina - 1) * PAGE >= total:
+        # a page past the end (a count that shrank since page 1 was kept): nothing more, whatever the portal drew
+        return {"totale": total, "decisioni": [], "esclusi": 0}
     references = soup.select(".service-card .mdp-provvedimento-card__reference")
     if len(references) != min(PAGE, max(0, total - (pagina - 1) * PAGE)):
         raise ga.SourceChanged("giustizia-amministrativa: risultati diversi da quelli annunciati")
