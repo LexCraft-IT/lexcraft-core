@@ -222,6 +222,11 @@ describe('with an online origin', () => {
     expect(Number(seen[0].headers['content-length'])).toBe(Buffer.byteLength(seen[0].body));
   });
 
+  it('sends a search\'s court and mask, and nothing else of the mask (core #898, #899)', async () => {
+    await call(port, { method: 'POST', path: '/search_decisions', body: { corte: 'giustizia_amministrativa', maschera: { tutte: 'appalto', frase: 'in house', nessuna: 'penale', cliente: 'Rossi' }, pratica: 'P-001' } });
+    expect(JSON.parse(seen[0].body)).toEqual({ corte: 'giustizia_amministrativa', maschera: { tutte: 'appalto', frase: 'in house', nessuna: 'penale' } });
+  });
+
   it('forwards the reviews\' volumes, each route by its own name and with its own fields', async () => {
     // '/fetch_rassegne' matches whole segments here, so it does not cover them as the ingress's prefix does online.
     await call(port, { method: 'POST', path: '/fetch_rassegne_volumi', body: { pratica: 'P-001' } });

@@ -114,8 +114,10 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/fetch_decision': keys('corte', 'numero', 'anno', 'archivio', 'sezione', 'sede', 'regione', 'provvedimento', 'tipo'),
   '/fetch_decision_pdf': keys('corte', 'archivio', 'numero', 'anno'),
   '/search_decisions': {
-    ...keys('tema', 'pagina', 'archivio', 'modo', 'anno_dal', 'anno_al'),
+    // `corte` and `maschera` (core #898, #899): without them a search of another court went up as the Cassazione's
+    ...keys('tema', 'pagina', 'archivio', 'modo', 'anno_dal', 'anno_al', 'corte'),
     norma: keys('tipo_atto', 'numero_articolo', 'numero_atto', 'data'),
+    maschera: keys('tutte', 'frase', 'nessuna'),
   },
   '/search_eu_case_law': keys('celex', 'articolo'),
   '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
