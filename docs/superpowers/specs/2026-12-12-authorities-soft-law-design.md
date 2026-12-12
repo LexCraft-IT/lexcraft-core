@@ -252,7 +252,9 @@ ingress's list behind the login and the gate's price come in one step, with the 
   (`schemas/measureItem.ts`) with its twin on the web. Every place that rebuilds a `sentenza` from
   closed values rebuilds a `provvedimento`: the trash, the Forum proposals (a `provvedimentoRef` in a
   dossier proposal's payload, beside `sentenzaRef`), the published environments, the study import,
-  the courses' entries.
+  the courses' entries. *In the dossier's pull request the trash keeps a `provvedimento` whole; the
+  published environments, the Forum proposals, the study import and the courses still refuse one with
+  a message: their rebuild is a follow-up (`apps/server/CLAUDE.md`).*
 - **A migration**: `provvedimento` is added to the enum `DossierItemType` (one `ALTER TYPE … ADD
   VALUE`, written by hand as `20261005130000_add_sentenza_dossier_item` was, its number asked of the
   orchestrator; the local mode's schema follows).

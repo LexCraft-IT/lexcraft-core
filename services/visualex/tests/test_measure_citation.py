@@ -158,12 +158,8 @@ async def test_the_route_reads_a_measure_before_a_decision(client):
         "art. 2043 c.c."]})
     assert resp.status_code == 200
     assert (await resp.get_json()) == {"risultati": [
-        # the authority's name travels beside the reference until the server stores measures: a
-        # server that does not read `provvedimento` yet answers which authority it recognised
-        {"provvedimento": {"autorita": "garante_privacy", "numero": "5", "anno": 2021},
-         "corte_non_supportata": "Garante per la protezione dei dati personali"},
-        {"provvedimento": {"autorita": "consob", "tipo": "delibera", "numero": "23623"},
-         "corte_non_supportata": "Commissione nazionale per le società e la borsa (Consob)"},
+        {"provvedimento": {"autorita": "garante_privacy", "numero": "5", "anno": 2021}},
+        {"provvedimento": {"autorita": "consob", "tipo": "delibera", "numero": "23623"}},
         {"riferimento": {"corte": "cassazione", "archivio": "civile", "sezione": "U",
                          "numero": 31310, "anno": 2024}},
         {"corte_non_supportata": "Corte di giustizia tributaria"},
