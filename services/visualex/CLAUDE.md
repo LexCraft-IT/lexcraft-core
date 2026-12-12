@@ -572,7 +572,7 @@ POST unless noted, JSON bodies.
   start and every six hours (`sweep_decision_caches`). Design:
   docs/superpowers/specs/2026-10-01-sentenze-design.md
 - `/search_decisions` — the decisions that mention an article or a topic:
-  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
+  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
   `maschera` (G-738) is `{tutte?, frase?, nessuna?}`, each at most 200 characters: every word, these words in
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
@@ -588,8 +588,17 @@ POST unless noted, JSON bodies.
   `maschera`, because the sources would cut it unseen (the topic is still cut). While the first build runs past 25 s
   the route answers 503 `fonte_non_raggiungibile` with `in_preparazione: true`; a build that fails is logged
   (`failure(exc)`) and not retried for an hour, the old index serving meanwhile, and with none the 503 has no
-  `in_preparazione`. The rest of this entry is the
-  Cassazione's:
+  `in_preparazione`. `corte:
+  "giustizia_amministrativa"` (words only; a `norma` or a range of years is a 400) asks the portal's own search
+  (`decisions/ga_search.py`, G-737): its word fields «tutte le seguenti parole», «la seguente frase», «non deve
+  contenere» take the mask (a topic is the phrase), a page of 20, newest first, the Consiglio di Stato, the
+  C.G.A.R.S. and every TAR; page N is one GET of the form's action with the words and `cur` (the portal's own
+  paging link, no session), after the search page for the action. Each row is read as the lookup reads one
+  (`read_row`, without the title's link, which this list draws as «#»), its court and seat from the name it
+  writes (a name the seats' table does not hold is a changed source); a parere or a row with no ECLI is left out
+  and counted in `esclusi`; `frammento` is the portal's snippet and its `<em>`. Cached a day under
+  `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
+  «perdita chance» 11,576 measures. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
   whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a
