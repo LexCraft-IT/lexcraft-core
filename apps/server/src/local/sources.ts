@@ -108,7 +108,7 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/fetch_rubriche': keys('urn'),
   '/export_pdf': keys('urn'),
   '/fetch_recitals': keys('act_type', 'act_number', 'date'),
-  '/fetch_decision': keys('corte', 'numero', 'anno', 'archivio', 'sezione', 'sede', 'regione', 'provvedimento', 'tipo'),
+  '/fetch_decision': keys('corte', 'numero', 'anno', 'archivio', 'sezione', 'sede', 'regione', 'provvedimento', 'tipo', 'data'),
   '/fetch_decision_pdf': keys('corte', 'archivio', 'numero', 'anno'),
   '/search_decisions': {
     ...keys('tema', 'pagina', 'archivio', 'modo', 'anno_dal', 'anno_al'),

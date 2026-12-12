@@ -12,6 +12,7 @@ import { citeRecital } from './recital';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { EU_CASE, EU_COURT_NAME, EU_SECTION, euCaseLabel, euSectionLabel, isEuCourt, joinCases } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, adminCourtName, adminSectionLabel, isAdminCourt, isSeat, kindAbbreviation } from './adminCourts';
+import { EDU_APPLICATION, EDU_COURT_NAME, EDU_SECTION, eduApplicationLabel, eduApplicationPhrase, eduSectionLabel, isEduCourt, isoDay } from './eduCourt';
 
 export interface CitableDecision {
   corte: string;
@@ -28,6 +29,8 @@ export interface CitableDecision {
   /** The administrative courts: a TAR's seat, and the kind of measure (which is in the key). */
   sede?: string | null;
   provvedimento?: string | null;
+  /** The ECtHR: the day of the judgment, part of its identity. */
+  data?: string | null;
 }
 
 const ROMAN: Record<string, string> = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV', '5': 'V', '6': 'VI', '7': 'VII' };
@@ -63,6 +66,16 @@ function court(decision: CitableDecision): string {
  */
 export function citeDecision(decision: CitableDecision): string {
   if (isEuCourt(decision.corte)) return citeEuDecision(decision);
+  if (isEduCourt(decision.corte)) {
+    // design 2026-12-12-ecthr-reader §3.2 (proposed): «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n.
+    // 43517/09 e altri». Closed values only: the case's name is the decision page's, never a stored label's.
+    const tipo = decision.tipo && Object.hasOwn(TIPO_ABBR, decision.tipo) ? TIPO_ABBR[decision.tipo] : null;
+    const date = decision.data ? citationDate(decision.data) : null;
+    const application = decision.anno
+      ? eduApplicationPhrase(decision.numero, decision.anno, decision.cause_riunite) : `ric. n. ${decision.numero}`;
+    return [EDU_COURT_NAME, eduSectionLabel(decision.sezione), [tipo, date].filter(Boolean).join(' ') || null, application]
+      .filter(Boolean).join(', ');
+  }
   if (isAdminCourt(decision.corte)) {
     // design 2026-10-12-administrative-courts §3 (D4): «Cons. Stato, sez. VI, sent. 8 aprile 2019, n. 2270»,
     // the kind's abbreviation read from the kind, which the key holds, never from `tipo`
@@ -94,6 +107,9 @@ export function shortDecision(decision: CitableDecision, rv?: readonly string[] 
     return decision.anno
       ? `${EU_COURT_NAME[decision.corte]}, ${euCaseLabel(decision.corte, decision.numero, decision.anno)}`
       : `${EU_COURT_NAME[decision.corte]}, ${decision.numero}`;
+  }
+  if (isEduCourt(decision.corte)) {
+    return `${EDU_COURT_NAME}, ric. n. ${decision.anno ? eduApplicationLabel(decision.numero, decision.anno) : decision.numero}`;
   }
   const numero = decision.anno ? `n. ${decision.numero}/${decision.anno}` : `n. ${decision.numero}`;
   const head = decision.corte === 'corte_costituzionale' ? [court(decision)] : [court(decision), citationSection(decision.sezione)];
@@ -144,9 +160,22 @@ export function citeStoredDecision(itemType: string, content: unknown): string |
       data_deposito: str('data_deposito'),
     });
   }
-  if ((corte !== 'cassazione' && corte !== 'corte_costituzionale' && !isEuCourt(corte))
+  if ((corte !== 'cassazione' && corte !== 'corte_costituzionale' && !isEuCourt(corte) && !isEduCourt(corte))
     || typeof numero !== 'number' || !Number.isInteger(numero)) return null;
   const anno = typeof raw.anno === 'number' && Number.isInteger(raw.anno) ? raw.anno : null;
+  if (isEduCourt(corte)) {
+    // The day of the judgment is part of the identity: without it no judgment is named.
+    const data = isoDay(raw.data);
+    const sezioneEdu = str('sezione');
+    if (!data) return null;
+    return citeDecision({
+      corte, numero, anno, data,
+      sezione: sezioneEdu && EDU_SECTION.test(sezioneEdu) ? sezioneEdu : null,
+      tipo: str('tipo'),
+      cause_riunite: Array.isArray(raw.cause_riunite)
+        ? raw.cause_riunite.filter((c): c is string => typeof c === 'string' && EDU_APPLICATION.test(c)) : null,
+    });
+  }
   if (isEuCourt(corte)) {
     const sezioneUe = str('sezione');
     const cases = Array.isArray(raw.cause_riunite)

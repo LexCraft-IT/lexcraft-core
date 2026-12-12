@@ -14,6 +14,7 @@ import { AppError, issueMessage } from '../middleware/errorHandler';
 import { citeDecision } from '../norms/decisionCitation';
 import { EU_CASE, EU_COURTS, EU_FIRST_YEAR, EU_MAX_NUMERO, EU_SECTION, isEuCourt } from '../norms/euCourts';
 import { ADMIN_COURTS, ADMIN_FIRST_YEAR, ADMIN_MAX_NUMERO, ADMIN_SECTION, PROVVEDIMENTO, isAdminCourt, isSeat, kindFamily } from '../norms/adminCourts';
+import { EDU_APPLICATION, EDU_COURT, EDU_FIRST_YEAR, EDU_SECTION, eduJudgmentDay, isEduCourt } from '../norms/eduCourt';
 
 const SEZIONI = new Set(['1', '2', '3', '4', '5', '6', '7', 'L', 'U', 'F']);
 const ISO_DAY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
@@ -21,7 +22,7 @@ const TIPI = ['sentenza', 'ordinanza', 'ordinanza interlocutoria', 'decreto'] as
 
 export const decisionItemContentSchema = z
   .object({
-    corte: z.enum(['cassazione', 'corte_costituzionale', ...EU_COURTS, ...ADMIN_COURTS]),
+    corte: z.enum(['cassazione', 'corte_costituzionale', ...EU_COURTS, ...ADMIN_COURTS, EDU_COURT]),
     numero: z.number().int().min(1).max(999_999),
     anno: z.number().int().min(1900),
     archivio: z.enum(['civile', 'penale']).optional(),
@@ -32,7 +33,10 @@ export const decisionItemContentSchema = z
     data_deposito: z.string().regex(ISO_DAY).optional(),
     // The courts of the Union: the day the judgment was delivered, and the joined cases.
     data_decisione: z.string().regex(ISO_DAY).optional(),
-    cause_riunite: z.array(z.string().regex(EU_CASE)).min(2).max(30).optional(),
+    // (For the ECtHR: the joined applications, «43517/09»; each court's own shape is checked below.)
+    cause_riunite: z.array(z.string().max(12)).min(2).max(30).optional(),
+    // The ECtHR: the day of the judgment, part of the identity (design 2026-12-12-ecthr-reader §3.1).
+    data: z.string().regex(ISO_DAY).optional(),
     // The administrative courts: a TAR's seat, and the kind of measure (part of the key).
     sede: z.string().max(40).optional(),
     provvedimento: z.string().regex(PROVVEDIMENTO).optional(),
@@ -49,12 +53,32 @@ export const decisionItemContentSchema = z
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['archivio'], message: "per la Cassazione serve l'archivio" });
     }
     const sectionOk = (sezione: string) => (isEuCourt(value.corte) ? EU_SECTION.test(sezione)
-      : isAdminCourt(value.corte) ? ADMIN_SECTION.test(sezione) : SEZIONI.has(sezione));
+      : isAdminCourt(value.corte) ? ADMIN_SECTION.test(sezione)
+      : isEduCourt(value.corte) ? EDU_SECTION.test(sezione) : SEZIONI.has(sezione));
     if (value.sezione !== undefined && !sectionOk(value.sezione)) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['sezione'], message: 'sezione non valida' });
     }
-    if (!isEuCourt(value.corte) && (value.data_decisione !== undefined || value.cause_riunite !== undefined)) {
+    if (!isEuCourt(value.corte) && (value.data_decisione !== undefined || (value.cause_riunite !== undefined && !isEduCourt(value.corte)))) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['corte'], message: 'data della decisione e cause riunite solo per le corti UE' });
+    }
+    const joinedShape = isEduCourt(value.corte) ? EDU_APPLICATION : EU_CASE;
+    if (value.cause_riunite?.some((c) => !joinedShape.test(c))) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['cause_riunite'], message: 'cause riunite non valide' });
+    }
+    if (isEduCourt(value.corte)) {
+      // the day of the judgment names it among the application's judgments: a real day, not before the
+      // application's year nor after today
+      if (value.data === undefined || eduJudgmentDay(value.data, value.anno) === null) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'serve la data della sentenza' });
+      }
+      if (value.archivio || value.data_deposito !== undefined) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['archivio'], message: 'la Corte EDU non ha archivio né deposito' });
+      }
+      if (value.anno < EDU_FIRST_YEAR) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['anno'], message: `anno del ricorso dal ${EDU_FIRST_YEAR}` });
+      }
+    } else if (value.data !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'la data della sentenza solo per la Corte EDU' });
     }
     if (isAdminCourt(value.corte)) {
       if (value.archivio) {

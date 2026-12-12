@@ -912,7 +912,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Consiglio di Stato, the C.G.A.R.S. and the TAR (`norms/adminCourts.ts`: `provvedimento`, the kind,
   required and part of the key; a TAR's `sede`, one of the 29 of `conventions/sources/tar-seats.json`,
   of which `SEATS` is a copy pinned by `tests/norms/adminCourts.test.ts`; numbers to 99999, years from
-  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`). Its content is checked by
+  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`), and the European
+  Court of Human Rights (`norms/eduCourt.ts`: `corte_edu`, `numero` and `anno` the first application's,
+  `data` the day of the judgment, required and part of the key `corte_edu:43517:2009:2013-01-08`; the
+  formation, the joined applications as «43517/09»; no case name is stored, so the label is written from
+  closed values only, «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri»; design
+  `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md`). Its content is checked by
   `schemas/decisionItem.ts` (unknown keys refused) when an item is added and
   when a decision's content is updated; it must stay aligned with the web's
   `parseSentenzaContent`, so change both together. The item's `title` follows
