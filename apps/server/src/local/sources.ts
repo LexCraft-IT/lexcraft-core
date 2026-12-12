@@ -26,6 +26,8 @@ export const SOURCE_ROUTES = [
   // The reviews' volumes read as books: each its own entry (an entry matches whole segments, so '/fetch_rassegne' does
   // not cover them here, as the ingress's prefix does online).
   '/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo',
+  // The authorities' measures, the Garante privacy and CONSOB (design 2026-12-12-authorities-soft-law §5).
+  '/fetch_measure', '/search_measures',
 ];
 
 /**
@@ -127,6 +129,9 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/fetch_rassegne_volumi': keys('q', 'urn'),
   '/fetch_rassegne_indice': keys('volume', 'q', 'urn'),
   '/fetch_rassegne_capitolo': keys('volume', 'sezione', 'q', 'urn'),
+  // Every field the API reads, so that its own refusal (a Garante reference with a `tipo`, say) still reaches the user.
+  '/fetch_measure': keys('autorita', 'numero', 'data', 'anno', 'tipo', 'docweb', 'pagina'),
+  '/search_measures': keys('autorita', 'q', 'tipo', 'dal', 'al', 'pagina'),
   '/parse_query': keys('query', 'q'),
   '/parse_query_batch': keys('queries'),
   '/fetch_norm_links': { pin_day: true, norms: [keys('act_type', 'act_number', 'date', 'article', 'annex')] },

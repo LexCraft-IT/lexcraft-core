@@ -204,7 +204,7 @@ disagrees with the year written beside the number makes the words unreadable.
   request at a time to each site, three seconds after the last one to consob.it (its `Crawl-delay`)
   and one second to the Garante's, and send each request once (`max_retries=0`: a timeout is not
   retried either). A 403 or a 429 closes the gate to that site for ten minutes: the route answers
-  `fonte_non_raggiungibile` at once. A lookup costs two requests, a search one; a search never opens
+  `fonte_non_raggiungibile` at once. A lookup costs at worst a search and four documents (Garante) or three list pages and the document (CONSOB), a search one; a search never opens
   the documents it lists.
 - **Brief copies, no archive** (G-531, taken for CONSOB too): a text read is kept 24 hours, a search
   1 hour, an absence 1 hour, a failure never; `sweep_decision_caches` deletes the expired copies with
