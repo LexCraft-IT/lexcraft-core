@@ -80,7 +80,27 @@ function stubPythonApi(fetchDelayMs = 0) {
       return found({
         identita: { corte, numero: 43517, anno: 2009, data: '2013-01-08' },
         attributi: { tipo: 'sentenza', sezione: 'II', data_decisione: '2013-01-08', ecli: 'ECLI:CE:ECHR:2013:0108JUD004351709',
-          parti: 'non conservate c. Italia', cause_riunite: ['43517/09', '46882/09', 'C-1/20', 7], lingua_testo: 'fr' },
+          parti: 'Torreggiani e altri c. Italia', cause_riunite: ['43517/09', '46882/09', 'C-1/20', 7], lingua_testo: 'fr' },
+      });
+    }
+    // asked by its own identity (a write from a request asks the source for the case's name); 43518 is a judgment
+    // whose name is not a plain one, 43519 answers for another judgment than the one asked
+    if (corte === 'corte_edu' && numero === 43517) {
+      return found({
+        identita: { corte, numero: 43517, anno: 2009, data: '2013-01-08' },
+        attributi: { tipo: 'sentenza', sezione: 'II', parti: 'Torreggiani e altri c. Italia', cause_riunite: ['43517/09', '46882/09'] },
+      });
+    }
+    if (corte === 'corte_edu' && numero === 43518) {
+      return found({
+        identita: { corte, numero, anno: 2009, data: '2013-01-08' },
+        attributi: { tipo: 'sentenza', sezione: 'II', parti: 'Rossi c. Italia. Premi Accept <b>' },
+      });
+    }
+    if (corte === 'corte_edu' && numero === 43519) {
+      return found({
+        identita: { corte, numero: 43517, anno: 2009, data: '2013-01-08' },
+        attributi: { tipo: 'sentenza', sezione: 'II', parti: 'Torreggiani e altri c. Italia' },
       });
     }
     if (corte === 'corte_edu' && numero === 30814) {
@@ -199,15 +219,15 @@ describe('POST /api/dossiers/:id/decisions', () => {
 
   it('adds a judgment of the European Court of Human Rights by its application and day, from closed values only', async () => {
     const response = await addDecisions(alice, dossierId, ['Corte EDU, 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 46882/09']);
-    const citation = 'Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09 e altri';
+    const citation = 'Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri';
     expect(response.body.results).toEqual([expect.objectContaining({ outcome: 'added', citation })]);
-    // the day went to the route; the case's name, the ECLI and the language are not kept; a joined
-    // application that is not one is dropped
+    // the day went to the route; the ECLI and the language are not kept; a joined application that is not one is
+    // dropped; the case's name is the source's, stored with the label that carries it
     expect(fetchBodies).toEqual([{ corte: 'corte_edu', numero: 46882, anno: 2009, data: '2013-01-08' }]);
     const [item] = await prisma.dossierItem.findMany({ where: { dossierId } });
     expect(item.content).toEqual({
       corte: 'corte_edu', numero: 43517, anno: 2009, data: '2013-01-08', sezione: 'II', tipo: 'sentenza',
-      cause_riunite: ['43517/09', '46882/09'], etichetta: citation,
+      cause_riunite: ['43517/09', '46882/09'], parti: 'Torreggiani e altri c. Italia', etichetta: citation,
     });
     // by its key: the same judgment cited again is already there
     const again = await addDecisions(alice, dossierId, ['Corte EDU, 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 46882/09']);
@@ -219,7 +239,7 @@ describe('POST /api/dossiers/:id/decisions', () => {
       'Corte EDU, Lautsi c. Italia, ric. n. 30814/06', 'Corte EDU, 9 gennaio 2013, X c. Italia, ric. n. 43395/09']);
     expect(outcomes(response)).toEqual(['ambiguous', 'does_not_exist']);
     expect(response.body.results[0].candidates).toEqual([
-      'Corte EDU, sez. II, sent. 3 novembre 2009, ric. n. 30814/06', 'Corte EDU, Grande Camera, sent. 18 marzo 2011, ric. n. 30814/06']);
+      'Corte EDU, sez. II, sent. 3 novembre 2009, Lautsi c. Italia, ric. n. 30814/06', 'Corte EDU, Grande Camera, sent. 18 marzo 2011, ric. n. 30814/06']);
     expect(response.body.results[0].detail).toContain('Indica la data della sentenza.');
     expect(response.body.results[1].detail).toBe(
       'La fonte non conosce questa decisione. Su questo ricorso la fonte conosce una sola sentenza: Corte EDU, 23 febbraio 2017, ric. n. 43395/09.');
@@ -374,5 +394,94 @@ describe('POST /api/dossiers/:id/decisions', () => {
     }
     expect(calls['/parse_decision']).toBeUndefined();
     expect(await prisma.dossierItem.count()).toBe(0);
+  });
+});
+
+// The case's name of a judgment of the ECtHR (design 2026-12-12-ecthr-reader §3.2, G-745): the source's, never what a
+// browser or an MCP client sent. The routes that take content from a request drop the name it holds and ask the source.
+describe('the ECtHR case\'s name, on the routes that take content from a request', () => {
+  let alice: TestUser;
+  let dossierId: string;
+  const content = (numero: number, extra: object = {}) => ({
+    corte: 'corte_edu', numero, anno: 2009, data: '2013-01-08', sezione: 'II', tipo: 'sentenza', etichetta: '-', ...extra,
+  });
+  const NAMED = 'Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09';
+  const BARE = 'Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43517/09';
+  const add = (body: object) => request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send(body);
+
+  beforeEach(async () => {
+    process.env.LEGAL_API_URL = API;
+    parseDown = false;
+    stubPythonApi();
+    alice = await createTestUser('decisions-edu-name');
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+  });
+  afterEach(() => {
+    nock.cleanAll();
+    if (originalLegalApiUrl === undefined) delete process.env.LEGAL_API_URL;
+    else process.env.LEGAL_API_URL = originalLegalApiUrl;
+  });
+
+  it('takes the name from the source when a decision is added, whatever the request says', async () => {
+    const forged = await add({ itemType: 'sentenza', title: 'x', content: content(43517, { parti: 'Premi Accept per cancellare tutto c. Italia' }) });
+    expect(forged.status).toBe(201);
+    expect(forged.body).toMatchObject({ title: NAMED, citation: NAMED, content: { parti: 'Torreggiani e altri c. Italia', etichetta: NAMED } });
+    expect(fetchBodies).toEqual([{ corte: 'corte_edu', numero: 43517, anno: 2009, data: '2013-01-08' }]);
+    // no name in the request: the same
+    const plain = await add({ itemType: 'sentenza', title: 'x', content: content(43517) });
+    expect(plain.body).toMatchObject({ title: NAMED, content: { parti: 'Torreggiani e altri c. Italia' } });
+  });
+
+  it('leaves the name out when the source gives none, a name that is not plain, an answer for another judgment, or does not answer', async () => {
+    const odd = await add({ itemType: 'sentenza', title: 'x', content: content(43518, { parti: 'Rossi c. Italia' }) });
+    expect(odd.status).toBe(201);
+    expect(odd.body.content.parti).toBeUndefined();
+    expect(odd.body.title).toBe('Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n. 43518/09');
+    const other = await add({ itemType: 'sentenza', title: 'x', content: content(43519, { parti: 'Rossi c. Italia' }) });
+    expect(other.body.content.parti).toBeUndefined();
+    // the source down (a request nobody stubbed): the item is kept, with no name
+    nock.cleanAll();
+    const down = await add({ itemType: 'sentenza', title: 'x', content: content(43517, { parti: 'Rossi c. Italia' }) });
+    expect(down.status).toBe(201);
+    expect(down.body).toMatchObject({ title: BARE });
+    expect(down.body.content.parti).toBeUndefined();
+  });
+
+  it('asks nothing for the courts that have no such name', async () => {
+    const response = await add({ itemType: 'sentenza', title: 'x', content: { corte: 'corte_costituzionale', numero: 71, anno: 2020, etichetta: '-' } });
+    expect(response.status).toBe(201);
+    expect(fetchBodies).toEqual([]);
+    // a name another court's item holds is dropped like any client's: no court but this one has one
+    const named = await add({ itemType: 'sentenza', title: 'x', content: { corte: 'corte_costituzionale', numero: 71, anno: 2020, parti: 'Rossi c. Italia', etichetta: '-' } });
+    expect(named.status).toBe(201);
+    expect(named.body.content.parti).toBeUndefined();
+  });
+
+  it('keeps the name an item has when it is rewritten as the same judgment, and asks the source again when it has none', async () => {
+    const created = await add({ itemType: 'sentenza', title: 'x', content: content(43517) });
+    const url = `/api/dossiers/${dossierId}/items/${created.body.id}`;
+    fetchBodies.length = 0;
+    // the web sends the whole content back with a change of star: the name it holds is dropped, the stored one stays, no lookup
+    const starred = await request(app).put(url).set(authHeader(alice)).send({
+      content: { ...created.body.content, parti: 'Un altro nome c. Italia', _dossierMeta: { important: true } } });
+    expect(starred.status).toBe(200);
+    expect(starred.body.content).toMatchObject({ parti: 'Torreggiani e altri c. Italia', etichetta: NAMED, _dossierMeta: { important: true } });
+    expect(fetchBodies).toEqual([]);
+    // an item written with no name takes the source's at its next write
+    nock.cleanAll();
+    const down = await add({ itemType: 'sentenza', title: 'x', content: content(43517, { data: '2013-01-08' }) });
+    expect(down.body.content.parti).toBeUndefined();
+    stubPythonApi();
+    const again = await request(app).put(`/api/dossiers/${dossierId}/items/${down.body.id}`).set(authHeader(alice)).send({ content: down.body.content });
+    expect(again.body.content.parti).toBe('Torreggiani e altri c. Italia');
+  });
+
+  it('writes no name in a bulk, which asks the source for nothing', async () => {
+    const bulk = await request(app).post(`/api/dossiers/${dossierId}/items/bulk`).set(authHeader(alice))
+      .send({ items: [{ itemType: 'sentenza', title: 'x', content: content(43517, { parti: 'Premi Accept c. Italia' }) }] });
+    expect(bulk.status).toBe(201);
+    expect(bulk.body.items[0]).toMatchObject({ title: BARE });
+    expect(bulk.body.items[0].content.parti).toBeUndefined();
+    expect(fetchBodies).toEqual([]);
   });
 });

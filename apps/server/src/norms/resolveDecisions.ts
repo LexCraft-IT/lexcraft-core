@@ -10,7 +10,7 @@ import { citeDecision, shortDecision, type CitableDecision } from './decisionCit
 import { decisionItemContentSchema, withDecisionLabel, type DecisionItemContent } from '../schemas/decisionItem';
 import { EU_CASE, EU_SECTION, isEuCourt } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, SEATS, isAdminCourt, isSeat, kindFamily } from './adminCourts';
-import { EDU_APPLICATION, EDU_SECTION, isEduCourt, isoDay } from './eduCourt';
+import { EDU_APPLICATION, EDU_SECTION, eduLabelName, isEduCourt, isoDay } from './eduCourt';
 
 export type DecisionOutcome =
   | 'resolved'
@@ -112,7 +112,9 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
     return admin.success ? withDecisionLabel(admin.data) : null;
   }
   if (isEduCourt(identity.corte)) {
-    const { cause_riunite: joined } = attrs;
+    const { cause_riunite: joined, parti } = attrs;
+    // the case's name: the source's own answer, through the one gate a name passes (a name that does not hold is left out)
+    const name = eduLabelName(parti);
     const applications = Array.isArray(joined) ? joined.filter((c): c is string => typeof c === 'string' && EDU_APPLICATION.test(c)) : [];
     const edu = decisionItemContentSchema.safeParse({
       corte: identity.corte, numero: identity.numero, anno: identity.anno, data: identity.data,
@@ -120,6 +122,7 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
       ...(typeof tipo === 'string' && TIPI.has(tipo) ? { tipo } : {}),
       // the citation only says «e altri»: of a judgment on more than 30 applications the first 30 are kept
       ...(applications.length > 1 ? { cause_riunite: applications.slice(0, 30) } : {}),
+      ...(name ? { parti: name } : {}),
       etichetta: '-',
     });
     return edu.success ? withDecisionLabel(edu.data) : null;

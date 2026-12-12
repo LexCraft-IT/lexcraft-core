@@ -14,7 +14,7 @@ import { AppError, issueMessage } from '../middleware/errorHandler';
 import { citeDecision } from '../norms/decisionCitation';
 import { EU_CASE, EU_COURTS, EU_FIRST_YEAR, EU_MAX_NUMERO, EU_SECTION, isEuCourt } from '../norms/euCourts';
 import { ADMIN_COURTS, ADMIN_FIRST_YEAR, ADMIN_MAX_NUMERO, ADMIN_SECTION, PROVVEDIMENTO, isAdminCourt, isSeat, kindFamily } from '../norms/adminCourts';
-import { EDU_APPLICATION, EDU_COURT, EDU_FIRST_YEAR, EDU_SECTION, eduJudgmentDay, isEduCourt } from '../norms/eduCourt';
+import { EDU_APPLICATION, EDU_COURT, EDU_FIRST_YEAR, EDU_NAME_MAX, EDU_SECTION, eduLabelName, eduJudgmentDay, isEduCourt } from '../norms/eduCourt';
 
 const SEZIONI = new Set(['1', '2', '3', '4', '5', '6', '7', 'L', 'U', 'F']);
 const ISO_DAY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
@@ -37,6 +37,9 @@ export const decisionItemContentSchema = z
     cause_riunite: z.array(z.string().max(12)).min(2).max(30).optional(),
     // The ECtHR: the day of the judgment, part of the identity (design 2026-12-12-ecthr-reader §3.1).
     data: z.string().regex(ISO_DAY).optional(),
+    // The ECtHR: the case's name, as the source gave it (G-745). Never what a client sent: every route that takes
+    // content from a request drops it first (`withoutClientName`) and the server sets it from the source.
+    parti: z.string().max(EDU_NAME_MAX).optional(),
     // The administrative courts: a TAR's seat, and the kind of measure (part of the key).
     sede: z.string().max(40).optional(),
     provvedimento: z.string().regex(PROVVEDIMENTO).optional(),
@@ -77,8 +80,11 @@ export const decisionItemContentSchema = z
       if (value.anno < EDU_FIRST_YEAR) {
         ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['anno'], message: `anno del ricorso dal ${EDU_FIRST_YEAR}` });
       }
-    } else if (value.data !== undefined) {
-      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'la data della sentenza solo per la Corte EDU' });
+      if (value.parti !== undefined && eduLabelName(value.parti) !== value.parti) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['parti'], message: 'il nome della causa non è un nome semplice' });
+      }
+    } else if (value.data !== undefined || value.parti !== undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['data'], message: 'la data e il nome della sentenza solo per la Corte EDU' });
     }
     if (isAdminCourt(value.corte)) {
       if (value.archivio) {
@@ -126,6 +132,17 @@ export const decisionItemContentSchema = z
 
 export type DecisionItemContent = z.infer<typeof decisionItemContentSchema>;
 
+/**
+ * The content a request, or another person's data, sent, with no case name (G-745, design 2026-12-12-ecthr-reader
+ * §3.2, rule 1 and 3). The name is the source's: the server sets it from the source's own answer when it writes
+ * (`norms/eduSourceName.ts`) and from nothing a browser, an MCP client or an imported environment holds.
+ */
+export function withoutClientName(raw: unknown): unknown {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw) || !Object.hasOwn(raw, 'parti')) return raw;
+  const { parti: _dropped, ...rest } = raw as Record<string, unknown>;
+  return rest;
+}
+
 export function parseDecisionItemContent(content: unknown): DecisionItemContent {
   const parsed = decisionItemContentSchema.safeParse(content);
   if (!parsed.success) {
@@ -150,9 +167,11 @@ export type DecisionRebuild = { ok: true; entry: DecisionItemContent } | { ok: f
  * routes, so a placeholder stands in for the missing copy before it is parsed, only here.
  */
 export function rebuildDecisionEntry(raw: unknown): DecisionRebuild {
-  const input = typeof raw === 'object' && raw !== null && !Array.isArray(raw) && (raw as { etichetta?: unknown }).etichetta == null
-    ? { ...raw, etichetta: '-' }
-    : raw;
+  // Someone else's data: no case name (a name is only what the server read from the source itself).
+  const own = withoutClientName(raw);
+  const input = typeof own === 'object' && own !== null && !Array.isArray(own) && (own as { etichetta?: unknown }).etichetta == null
+    ? { ...own, etichetta: '-' }
+    : own;
   const parsed = decisionItemContentSchema.safeParse(input);
   if (!parsed.success) {
     const field = parsed.error.issues[0]?.path.join('.') || 'voce';

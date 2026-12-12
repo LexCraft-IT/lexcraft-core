@@ -12,7 +12,7 @@ import { citeRecital } from './recital';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { EU_CASE, EU_COURT_NAME, EU_SECTION, euCaseLabel, euSectionLabel, isEuCourt, joinCases } from './euCourts';
 import { ADMIN_SECTION, PROVVEDIMENTO, adminCourtName, adminSectionLabel, isAdminCourt, isSeat, kindAbbreviation } from './adminCourts';
-import { EDU_APPLICATION, EDU_COURT_NAME, EDU_SECTION, eduApplicationLabel, eduApplicationPhrase, eduSectionLabel, isEduCourt, isoDay } from './eduCourt';
+import { EDU_APPLICATION, EDU_COURT_NAME, EDU_SECTION, eduApplicationLabel, eduApplicationPhrase, eduLabelName, eduSectionLabel, isEduCourt, isoDay } from './eduCourt';
 
 export interface CitableDecision {
   corte: string;
@@ -31,6 +31,8 @@ export interface CitableDecision {
   provvedimento?: string | null;
   /** The ECtHR: the day of the judgment, part of its identity. */
   data?: string | null;
+  /** The ECtHR: the case's name, as the source gave it; the citation says it only when it is a plain one. */
+  parti?: string | null;
 }
 
 const ROMAN: Record<string, string> = { '1': 'I', '2': 'II', '3': 'III', '4': 'IV', '5': 'V', '6': 'VI', '7': 'VII' };
@@ -67,14 +69,15 @@ function court(decision: CitableDecision): string {
 export function citeDecision(decision: CitableDecision): string {
   if (isEuCourt(decision.corte)) return citeEuDecision(decision);
   if (isEduCourt(decision.corte)) {
-    // design 2026-12-12-ecthr-reader §3.2 (proposed): «Corte EDU, sez. II, sent. 8 gennaio 2013, ric. n.
-    // 43517/09 e altri». Closed values only: the case's name is the decision page's, never a stored label's.
+    // design 2026-12-12-ecthr-reader §3.2 (proposed): «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e
+    // altri c. Italia, ric. n. 43517/09 e altri». The name (G-745) is the source's, taken by the server and passed
+    // by `eduLabelName`: a name that is not a plain one is left out.
     const tipo = decision.tipo && Object.hasOwn(TIPO_ABBR, decision.tipo) ? TIPO_ABBR[decision.tipo] : null;
     const date = decision.data ? citationDate(decision.data) : null;
     const application = decision.anno
       ? eduApplicationPhrase(decision.numero, decision.anno, decision.cause_riunite) : `ric. n. ${decision.numero}`;
-    return [EDU_COURT_NAME, eduSectionLabel(decision.sezione), [tipo, date].filter(Boolean).join(' ') || null, application]
-      .filter(Boolean).join(', ');
+    return [EDU_COURT_NAME, eduSectionLabel(decision.sezione), [tipo, date].filter(Boolean).join(' ') || null,
+      eduLabelName(decision.parti), application].filter(Boolean).join(', ');
   }
   if (isAdminCourt(decision.corte)) {
     // design 2026-10-12-administrative-courts §3 (D4): «Cons. Stato, sez. VI, sent. 8 aprile 2019, n. 2270»,
@@ -172,6 +175,7 @@ export function citeStoredDecision(itemType: string, content: unknown): string |
       corte, numero, anno, data,
       sezione: sezioneEdu && EDU_SECTION.test(sezioneEdu) ? sezioneEdu : null,
       tipo: str('tipo'),
+      parti: str('parti'),
       cause_riunite: Array.isArray(raw.cause_riunite)
         ? raw.cause_riunite.filter((c): c is string => typeof c === 'string' && EDU_APPLICATION.test(c)) : null,
     });
