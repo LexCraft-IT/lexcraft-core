@@ -417,7 +417,7 @@ def paragraphs_of(markup: str) -> list[list[str]]:
     walker = _Walker()
     walker.walk(soup.body or soup)
     if walker.stray:
-        log.warning("ECtHR text outside a paragraph, kept as paragraphs of its own", runs=walker.stray)
+        log.warning("ECtHR text outside a paragraph, kept as paragraphs of its own", count=walker.stray)
     if soup.find("img") is not None:
         log.warning("ECtHR judgment with an image the reader does not read")
     return walker.paragraphs
@@ -611,7 +611,7 @@ class HudocReader:
                 if exc.status_code in (403, 429):
                     self._refused_until = time.monotonic() + REFUSAL_PAUSE
                     log.warning("HUDOC refused a request: paused", status=exc.status_code,
-                                seconds=int(REFUSAL_PAUSE))
+                                duration=int(REFUSAL_PAUSE))
                     raise SourceRefused("HUDOC ha rifiutato la richiesta", status_code=exc.status_code) from exc
                 raise
             finally:
