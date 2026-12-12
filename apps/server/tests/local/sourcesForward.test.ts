@@ -222,6 +222,18 @@ describe('with an online origin', () => {
     expect(Number(seen[0].headers['content-length'])).toBe(Buffer.byteLength(seen[0].body));
   });
 
+  it('forwards the reviews\' volumes, each route by its own name and with its own fields', async () => {
+    // '/fetch_rassegne' matches whole segments here, so it does not cover them as the ingress's prefix does online.
+    await call(port, { method: 'POST', path: '/fetch_rassegne_volumi', body: { pratica: 'P-001' } });
+    await call(port, { method: 'POST', path: '/fetch_rassegne_indice', body: { volume: 96, pratica: 'P-001' } });
+    await call(port, { method: 'POST', path: '/fetch_rassegne_capitolo', body: { volume: 96, sezione: 20839, passo: 'massimario|96|20839|3', pratica: 'P-001' } });
+    expect(seen.map((s) => s.url)).toEqual(['/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo']);
+    expect(seen.map((s) => JSON.parse(s.body))).toEqual([{}, { volume: 96 }, { volume: 96, sezione: 20839 }]);
+    // Words sent by mistake go up to be refused there, as on the search's `urn`.
+    await call(port, { method: 'POST', path: '/fetch_rassegne_indice', body: { volume: 96, q: 'danno' } });
+    expect(JSON.parse(seen[3].body)).toEqual({ volume: 96, q: 'danno' });
+  });
+
   it('a named field of the wrong shape goes up as null, never as it came; a list with an item that is not an object is refused', async () => {
     await call(port, { method: 'POST', path: '/search_decisions', body: { norma: 'Rossi c. Bianchi', tema: 't' } });
     expect(JSON.parse(seen[0].body)).toEqual({ norma: null, tema: 't' });

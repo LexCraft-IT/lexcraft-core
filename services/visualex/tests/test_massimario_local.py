@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 
+from visualex_api.services.massimario import store
 from visualex_api.services.massimario.records import build_records
 from visualex_api.services.massimario.volume import archive_volumes, load_archive_volume
 from visualex_api.tools.sources import normalize_norm_urn
@@ -38,3 +39,26 @@ def test_a_real_volume(volume_id):
         for n in r["norme"]:
             assert normalize_norm_urn(n["urn"]) == n["urn"]  # §5: every stored URN is a fixed point
             assert r["text"][n["start"]:n["end"]] == n["citazione"]
+
+
+@pytest.mark.parametrize("volume_id", _volumes())
+def test_a_real_volume_read_as_a_book(volume_id, tmp_path):
+    """Design 2026-12-12-massimario-volumes: the index's chapters, read one after the other, give
+    every paragraph of the volume once, in reading order, with its text as stored."""
+    out = build_records(load_archive_volume(ARCHIVE / "json" / str(volume_id)), resolved={})
+    path = tmp_path / store.STORE_NAME
+    store.write_volumes(path, [(out, "archivio")])
+    index = store.volume_index(path, volume_id)
+    assert index["volume"]["passi"] == len(out.records)
+    read, following = [], None
+    for part in index["parti"]:
+        for entry in part["capitoli"]:
+            first = entry["sezioni"][0]["id"]
+            chapter = store.chapter(path, volume_id, first)
+            assert following is None or following["sezione"] == first  # «successivo» leads here
+            assert [s["id"] for s in chapter["sezioni"]] == [s["id"] for s in entry["sezioni"]]
+            assert [len(s["items"]) for s in chapter["sezioni"]] == [s["passi"] for s in entry["sezioni"]]
+            read += [(item["id"], item["testo"]) for s in chapter["sezioni"] for item in s["items"]]
+            following = chapter["successivo"]
+    assert following is None
+    assert read == [(r["paragraph_key"], r["text"]) for r in out.records]

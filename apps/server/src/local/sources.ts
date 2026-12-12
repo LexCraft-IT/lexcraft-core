@@ -23,6 +23,9 @@ export const SOURCE_ROUTES = [
   '/fetch_tree', '/fetch_rubriche', '/fetch_alias_catalog', '/fetch_decision', '/fetch_decision_pdf',
   '/search_decisions', '/search_eu_case_law', '/fetch_rassegne', '/search_rassegne', '/parse_query',
   '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals',
+  // The reviews' volumes read as books: each its own entry (an entry matches whole segments, so '/fetch_rassegne' does
+  // not cover them here, as the ingress's prefix does online).
+  '/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo',
 ];
 
 /**
@@ -118,6 +121,10 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
   // `urn` and `anno` are read to be refused: they go up, so the refusal still says so.
   '/search_rassegne': keys('q', 'archivio', 'cursor', 'limit', 'urn', 'anno'),
+  // The volumes take no words: `q` and `urn` are read to be refused, as above. The list reads no field of its own.
+  '/fetch_rassegne_volumi': keys('q', 'urn'),
+  '/fetch_rassegne_indice': keys('volume', 'q', 'urn'),
+  '/fetch_rassegne_capitolo': keys('volume', 'sezione', 'q', 'urn'),
   '/parse_query': keys('query', 'q'),
   '/parse_query_batch': keys('queries'),
   '/fetch_norm_links': { pin_day: true, norms: [keys('act_type', 'act_number', 'date', 'article', 'annex')] },

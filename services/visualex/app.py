@@ -713,13 +713,20 @@ class NormaController:
         # Internal: MERL-T's MassimarioAdapter only (not routed by the ingress).
         self.app.add_url_rule('/resolve_act_dates', view_func=self.resolve_act_dates, methods=['POST'])
         # The Massimario's reviews citing a norm, from the core's store (design
-        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. The web and the
-        # ingress take it in the next PR (Vite proxy, the ingress's @legal list, behind the login).
+        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. In the Vite proxy
+        # and the ingress's @legal list, behind the login.
         self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['POST'])
         # A word searched in every volume, for the page «Rassegne» (design
         # 2026-11-01-rassegne-search-page, G-404): POST only, so no address keeps the words;
         # behind the login (the ingress's @legal list) and in the Vite proxy.
         self.app.add_url_rule('/search_rassegne', view_func=self.search_rassegne, methods=['POST'])
+        # The volumes read as books, for the view «Volumi» of the page «Rassegne» (design
+        # 2026-12-12-massimario-volumes): the volumes the store holds, a volume's index, a chapter
+        # whole. POST only, a JSON body; routed by the ingress's /fetch_rassegne* and Vite's
+        # '/fetch_rassegne' prefix, behind the login, like /parse_query_batch under /parse_query*.
+        self.app.add_url_rule('/fetch_rassegne_volumi', view_func=self.fetch_rassegne_volumi, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_indice', view_func=self.fetch_rassegne_indice, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_capitolo', view_func=self.fetch_rassegne_capitolo, methods=['POST'])
         # Internal: a volume's paragraph records for MERL-T's ingestion. Not routed by the
         # ingress nor proxied by Vite, like /fetch_massimario.
         self.app.add_url_rule('/massimario/volume/<volume_id>/records', view_func=self.massimario_volume_records,
@@ -2231,6 +2238,34 @@ class NormaController:
             log.error("Rassegne search failed unexpectedly", **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
+
+    async def _rassegne_volumes(self, read, what):
+        """One of the three routes that read the volumes as books (`rassegne_routes`): 200, 400
+        `richiesta_non_valida`, 404 for a volume or a section the store does not hold, 503
+        `rassegne_non_disponibili`. Reads a local file only; what is read is never logged."""
+        try:
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.VOLUME_FIELDS)
+            if error:
+                return jsonify(error[0]), error[1]
+            answer, status = await read(args)
+        except Exception as exc:
+            log.error(f"Rassegne {what} failed unexpectedly", **failure(exc))
+            return jsonify({'detail': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def fetch_rassegne_volumi(self):
+        """The volumes of the Massimario's reviews the store holds, newest review first:
+        `{volumi: [{id, anno, archivio, numero, titolo, passi}]}`, empty when no store is built."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_volumi, "volumes")
+
+    async def fetch_rassegne_indice(self):
+        """A volume's index, `{volume}` → its parts, chapters and sections with their counts."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_indice, "index")
+
+    async def fetch_rassegne_capitolo(self):
+        """The chapter that holds a section, whole, `{volume, sezione}` → its sections and their
+        paragraphs, with the units before and after it."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_capitolo, "chapter")
 
     async def massimario_volume_records(self, volume_id):
         """A volume's paragraph records and parse report from the store. Internal route
