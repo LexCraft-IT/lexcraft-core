@@ -1186,13 +1186,17 @@ Breaking one of these breaks the product. Read before editing.
     The ECtHR reader is in it too (`hudoc_synthetic_fr`, the layout until about 2019, and
     `hudoc_synthetic_en`, the one since; real bodies as `private/hudoc_<number>_<year>_<day>_<en|fr>.html`
     in the `_local` twin, keys `corte_edu_…`). A body is HTML converted from the Court's Word file: each
-    `<p>`, list item or cell paragraph is a paragraph, a `<br>` a line, a line feed of the markup a space;
-    ASCII whitespace runs become one space and a line is stripped at its edges; `<style>`, comments and the
-    `<script>` the site's delivery network appends are not text. The one thing the reader writes that the
-    bytes do not hold is the number of an ordered-list item («3.», «c.», «iii.» and a space), which the
-    browser draws and a separate opinion is cited by; a list it cannot number gets none and a warning.
-    CSS is not applied (a heading typed in mixed case and shown in capitals keeps its letters). A body with
-    no «JUDGMENT» or «ARRÊT» on its cover is refused. The cache keys are `hudoc:v1:list:…` (what an
+    block-level element that holds words (a `<p>`, a list item, a cell) is a paragraph, a `<br>` a line, a
+    line feed of the markup a space; ASCII whitespace runs become one space and a line is stripped at its
+    edges; `<style>`, comments and the `<script>` the site's delivery network appends are not text. The list
+    of block-level elements (`_BLOCK`) is frozen with the characters: a line is stripped at its edges, so an
+    element that started breaking a line would drop the space beside it. The one thing the reader writes
+    that the bytes do not hold is the number of an ordered list's item («3.», «c.», «iii.» and a space), as
+    a browser draws it from `type`, `start`, `reversed` and an item's own `value` and `type`, since a
+    separate opinion is cited by it; an item with no words of its own is its number alone; a bullet is not
+    written. CSS is not applied (a heading typed in mixed case and shown in capitals keeps its letters). A
+    body with no «JUDGMENT» or «ARRÊT» on its cover is refused. A citation with no court is the Court's
+    only when it opens with a case against a State (`edu_states.py`) and holds «ric. n.». The cache keys are `hudoc:v1:list:…` (what an
     application lists, a day) and `hudoc:v1:<key>` (the judgment with its text).
     The freeze binds now that notes and highlights on decisions are stored (PR 4): a change to a
     reader that moves the projection's hash is a bug in the reader, never a reason to re-record the
