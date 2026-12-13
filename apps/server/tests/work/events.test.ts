@@ -80,12 +80,13 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
     expect(row.date).toBeNull();
     expect(row.computedDate).toBe('2026-12-30');
     expect(JSON.parse(row.computedBy as string)).toEqual({ engine: 1, rule: 'COST-CONV-70', ruleVersion: 1, marks: [] });
-    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so.
+    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so where the
+    // suspension moves it (70 days before 20 September cross August; before 10 March they did not: no mark, W10).
     const open = await api.post('/proceedings', { practice: 'P-001' });
-    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-03-10' });
+    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-09-20' });
     const c2 = await computedEvent(api, open.body.code, h2.body.code, 'COST-CONV-70');
     expect(c2.marks.map((mark: { code: string }) => mark.code)).toContain('suspension-not-stated');
-    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/Sospensione feriale non indicata/);
+    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/non dice se vale la sospensione feriale/);
   });
 
   it('refuses to compute from a computed origin', async () => {
@@ -253,18 +254,18 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
   it('logs a change in the marks even when the date stays', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api, {}, { summerSuspension: null });
-    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    const h = await handEvent(api, proceeding.code, '2027-09-20');
     const c = await computedEvent(api, proceeding.code, h.code, 'COST-CONV-70');
     expect(c.marks.map((mark: { code: string }) => mark.code)).toEqual(['suspension-not-stated']);
     const proc = (await api.get(`/proceedings/${proceeding.code}`)).body;
-    // March has no August in its way: the earlier date is the same date, and the mark goes with the state «stated».
+    // Backward, the earlier date is the one with the suspension: stated «yes», the date stays and the mark goes.
     expect((await api.patch(`/proceedings/${proceeding.code}`, { version: proc.version, summerSuspension: 'yes' })).status).toBe(200);
     const after = (await api.get(`/events/${c.code}`)).body;
     expect(after.computedDate).toBe(c.computedDate);
     expect(after.marks).toEqual([]);
     expect((await changesOf('event', c.code)).filter(([field]) => field === 'marks')).toEqual([['marks', '["suspension-not-stated"]', '[]']]);
     // The date itself did not change: only the row of its creation.
-    expect((await changesOf('event', c.code)).filter(([field]) => field === 'computedDate')).toEqual([['computedDate', null, '2026-12-30']]);
+    expect((await changesOf('event', c.code)).filter(([field]) => field === 'computedDate')).toEqual([['computedDate', null, '2027-06-11']]);
   });
 
   it('moves a proceeding\'s events to the trash with it, unless another proceeding\'s events start from one', async () => {
