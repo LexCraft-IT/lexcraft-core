@@ -66,7 +66,9 @@ redirect to its tabs (`/work/ore` → `?scheda=voci`, `/work/da-fatturare` → `
 | **Voci** | The hours by day (the bar chart of today's «Ore»), and under it the entries of the period; a day clicked narrows the list to that day | `GET /views/hours`, `GET /entries?from&to&scope` |
 | **Parcelle e incassi** | Every document and every collection of the scope, filtered by state | `GET /fee-documents`, `GET /collections` |
 
-The scope («Tutto lo studio» / «Solo le mie») sits once, above the tabs, and holds for all four.
+The scope («Tutto lo studio» / «Le mie pratiche») sits once, above the tabs, and holds for all four, as B3 §7 reads
+it: on documents, collections and totals the practices the session's member works on; on entries and hours, the
+entries that are the session's member's.
 
 ### 1.2 In a practice
 
