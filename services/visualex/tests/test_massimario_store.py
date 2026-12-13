@@ -913,3 +913,33 @@ def test_the_store_imports_where_there_is_no_fcntl():
     here = Path(__file__).resolve().parents[1]
     result = subprocess.run([sys.executable, "-c", code], cwd=here, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr[-1500:]
+
+
+def test_the_windows_lock_takes_and_frees_the_first_byte(tmp_path, monkeypatch):
+    """The Windows branch, in process: msvcrt's lock taken and freed at the file's first byte, a held one StoreBusy."""
+    import types
+
+    from visualex_api.services.massimario import store
+
+    calls = []
+    held = {"taken": False}
+
+    def locking(fd, mode, nbytes):
+        position = __import__("os").lseek(fd, 0, 1)
+        calls.append((mode, position, nbytes))
+        if mode == 2:  # LK_NBLCK
+            if held["taken"]:
+                raise PermissionError(13, "locked")
+            held["taken"] = True
+        else:
+            held["taken"] = False
+
+    monkeypatch.setattr(store, "fcntl", None)
+    monkeypatch.setattr(store, "msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking), raising=False)
+    path = tmp_path / "rassegne.sqlite3"
+    with store._build_lock(path):
+        with pytest.raises(store.StoreBusy):
+            with store._build_lock(path):
+                pass
+    assert calls[0] == (2, 0, 1) and calls[-1] == (0, 0, 1)
+    assert held["taken"] is False

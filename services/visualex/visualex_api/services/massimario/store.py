@@ -570,7 +570,7 @@ def _build_lock(path: Path) -> Iterator[None]:
     with open(path.with_name(path.name + ".lock"), "w") as handle:
         try:
             _lock(handle)
-        except OSError as exc:  # BlockingIOError (flock), PermissionError (msvcrt): another build holds it
+        except (BlockingIOError, PermissionError) as exc:  # flock's EWOULDBLOCK, msvcrt's EACCES: another build holds it
             raise StoreBusy(f"un'altra costruzione del deposito è in corso: {path}") from exc
         try:
             yield
