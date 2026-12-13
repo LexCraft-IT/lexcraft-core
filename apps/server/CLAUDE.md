@@ -662,7 +662,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   10 minutes; dead rows swept at most daily on a sign-in.
   `middleware/webSession.ts`, mounted on `/api` before the ingress's login check
   and the limiters, sets `req.user` and `req.webSessionId`; a Bearer token takes
-  precedence until the web has moved. Sign-in opens a session only for a request
+  precedence until the web has moved. Its `forgetDeadSession`, at `GET /api/auth/me`,
+  clears in the 401 a session cookie that opens no session (over, revoked), so the
+  browser stops sending it: the ingress never reads a request carrying one as
+  anonymous (G-774). Sign-in opens a session only for a request
   with `X-VisuaLex-Client: web` (answering the user, no tokens), otherwise the
   tokens as before. Routes: `POST /auth/logout`, `GET /auth/sessions`,
   `DELETE /auth/sessions/:id`, `POST /auth/logout-all`. What ends sessions
@@ -687,7 +690,22 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
   the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), `authenticate`, the user's quota
+  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), the norms without a
+  login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
+  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings nor the stream, matched on
+  the path exactly as written, `anonymousPath`; per address (an IPv6 one by its /64, `addressKey`), an article opened
+  (`ANONYMOUS_READING_ROUTES`: `/fetch_article_text`, `/fetch_recitals`) is one reading per request — whatever range
+  of articles its body names, which the gate cannot see (`forward_auth` sends no body) — against
+  `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and `SCRAPE_ANON_DAY_POINTS` 300 a day —
+  «una lettura è un articolo aperto», Guglielmo 13/12 —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
+  300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
+  3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
+  `SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the
+  login. Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
+  client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
+  header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
+  range or a list under it: `infra/`, to reserve); and `/fetch_tree` and `/fetch_rubriche` would need their address
+  checked before they could join), `authenticate`, the user's quota
   (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
   the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
   detailed health page 5, a decision lookup 2, a batch of norm readings
@@ -2018,7 +2036,10 @@ volume and the root filesystem is read-only.
 `NORMA_WATCH_ENABLED` / `NORMA_WATCH_INTERVAL_MS` / `LEGAL_API_URL` drive the
 saved-norm watcher (see the Node backend section); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
-300, 60, 1200) size the quota behind `GET /api/auth/verify`.
+300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
+`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (articles opened: 60, 600, 300; 0 short points turns
+it off), `SCRAPE_ANON_OTHER_SHORT_POINTS` / `SCRAPE_ANON_OTHER_DAY_POINTS` (the other requests: 300, 1500) and
+`SCRAPE_ANON_GLOBAL_POINTS` (3000) the norms read without a login (G-774).
 `PRATICA_FILES_KEY` (32 bytes, base64; `openssl rand -base64 32`) and `PRATICA_FILES_DIR` drive a
 case's act files (no default for either: without them the file routes answer 503).
 `OAUTH_*` configure the authorization server (see `.env.example`);
