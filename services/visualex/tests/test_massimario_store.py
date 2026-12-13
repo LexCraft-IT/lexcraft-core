@@ -471,7 +471,7 @@ def find(path, words, **kw):
 
 
 def test_a_search_without_a_store_says_so(path):
-    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "items": [], "next_cursor": None}
+    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "anni": [], "items": [], "next_cursor": None}
 
 
 def test_a_search_reads_every_volume_newest_first(path):
@@ -525,6 +525,30 @@ async def test_route_search_in_every_volume(client, path):
     assert ids(await more.get_json()) == ["massimario|9001|9121|0"]
 
 
+def test_search_keeps_the_years_asked_orders_them_and_counts_every_year(path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    every = find(path, ["ingiusto"], archivio=None)
+    assert every["anni"] == [{"anno": 2024, "n": 1}, {"anno": 2019, "n": 1}]
+    recent = find(path, ["ingiusto"], archivio=None, anno_dal=2020)
+    assert ids(recent) == ["massimario|9002|9111|0"] and recent["total"] == 1
+    assert recent["archivi"] == [{"archivio": "penale", "passi": 1}]
+    # the chips: every year, whatever the years kept
+    assert recent["anni"] == every["anni"]
+    oldest = find(path, ["ingiusto"], archivio=None, ascending=True)
+    assert [i["volume"]["id"] for i in oldest["items"]] == [9001, 9002]
+    assert find(path, ["ingiusto"], archivio=None, anno_dal=2020, anno_al=2023)["items"] == []
+
+
+async def test_route_search_takes_the_years_and_the_order(client, path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    response = await client.post("/search_rassegne", json={"q": "ingiusto", "anno_al": 2020, "ordine": "asc"})
+    body = await response.get_json()
+    assert response.status_code == 200 and [i["volume"]["id"] for i in body["items"]] == [9001]
+    assert len(body["anni"]) == 2
+
+
 async def test_route_search_without_a_store(client):
     response = await client.post("/search_rassegne", json={"q": "danno"})
     assert response.status_code == 200 and (await response.get_json())["volumi"] == 0
@@ -541,6 +565,10 @@ async def test_route_search_without_a_store(client):
     ({"q": "danno", "limit": 51}, "limit"),
     ({"q": "danno", "urn": CC_2043}, "urn"),
     ({"q": "danno", "anno": 2024}, "anno"),
+    ({"q": "danno", "anno_dal": 1899}, "anno_dal"),
+    ({"q": "danno", "anno_al": "2020a"}, "anno_al"),
+    ({"q": "danno", "anno_dal": 2024, "anno_al": 2020}, "anno_dal"),
+    ({"q": "danno", "ordine": "su"}, "ordine"),
     ({"q": ["danno"]}, "q"),
 ])
 async def test_route_search_validation(client, body, field):
