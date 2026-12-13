@@ -1391,10 +1391,16 @@ Breaking one of these breaks the product. Read before editing.
     characters (the texts before about 2001): the page draws a paragraph only between blank
     lines, so without it a block is one paragraph. Both add line breaks and nothing else.
     Whatever changes the shape of what a reader returns must raise the version in its cache
-    key (`italgiure:v4:…`, `corte_cost:v2:…`, `curia:v1:…`, one answer per case: the list of its
+    key (`italgiure:v4:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
     judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
     number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
     so Task 7c raised no version of its own.
+    The Corte costituzionale's epigrafe opens with the court's head (`corte_cost.with_head`, the one
+    change of characters the freeze has allowed, the owner's order of 13 December 2026, key `v3`): the
+    record's `collegio` field, which the reader used to drop (22,449 of 22,450 records have it), after
+    «LA CORTE COSTITUZIONALE», and «SENTENZA» or «ORDINANZA» after «ha pronunciato la seguente»; those
+    two formulas are in no field of the open data, so they are ours, kept in `_COURT` and `_KIND_WORD`.
+    A record with no `collegio` is left as it was.
     The characters of a decision's text are to be frozen like an article's (root rule 23): the readers
     may add or move `\n` and move a boundary between blocks, never change another character, and a
     cache version bump is for shape only. `tests/test_decisions_text_frozen.py` (synthetic PDFs

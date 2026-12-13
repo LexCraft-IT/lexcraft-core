@@ -78,12 +78,62 @@ async def test_a_sentenza_with_its_particulars(monkeypatch, tmp_path):
     assert d.fonte == {"nome": "Corte costituzionale — dati aperti", "licenza": "CC BY-SA 3.0",
                        "url": "https://www.cortecostituzionale.it/scheda-pronuncia/2014/1"}
     assert (d.relatore, d.presidente) == ("Giuseppe Tesauro", "SILVESTRI")
-    # the recorded epigrafe is cut to two lines, too few to measure a block: its break stays one
-    assert d.testo["epigrafe"].startswith("ha pronunciato la seguente\nnel giudizio di legittimità")
+    # the court's head: its name, the record's bench, the opening line, the kind of act; the
+    # recorded epigrafe is cut to two lines, too few to measure a block: its break stays one
+    assert d.testo["epigrafe"].startswith(
+        "LA CORTE COSTITUZIONALE\n\ncomposta dai signori:\n\n Presidente: Gaetano SILVESTRI;")
+    assert "\nha pronunciato la seguente\n\nSENTENZA\n\nnel giudizio di legittimità" in d.testo["epigrafe"]
     assert d.testo["motivazione"].startswith("1.- Con ordinanza del 17 maggio 2013")
     # each short line of the dispositivo is a paragraph (its lines are long: not a typewriter wrap)
     assert d.testo["dispositivo"].startswith(
         "per questi motivi\n\n LA CORTE COSTITUZIONALE\n\n 1) dichiara l'illegittimità")
+
+
+@pytest.mark.parametrize("epigrafe, tipo, expected", [
+    # the court's name and the bench first, the kind of act after the opening line
+    ("ha pronunciato la seguente\nnel giudizio", "sentenza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha pronunciato la seguente\nSENTENZA\nnel giudizio"),
+    ("ha deliberato in Camera di Consiglio la seguente\nnel giudizio", "ordinanza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha deliberato in Camera di Consiglio la seguente"
+     "\nORDINANZA\nnel giudizio"),
+    # the act already says what it is: not said twice
+    ("ha pronunciato la seguente\nSENTENZA\nnel giudizio", "sentenza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha pronunciato la seguente\nSENTENZA\nnel giudizio"),
+    ("ha pronunciato la seguente \n S E N T E N Z A \nnel giudizio", "sentenza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha pronunciato la seguente \n S E N T E N Z A \nnel giudizio"),
+    ("ha pronunciato la seguente   \n   ordinanza nel giudizio", "ordinanza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha pronunciato la seguente   \n   ordinanza nel giudizio"),
+    # no opening line, or no kind: only the head before it
+    ("nel giudizio di ammissibilità", "sentenza",
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nnel giudizio di ammissibilità"),
+    ("ha pronunciato la seguente\nnel giudizio", None,
+     "LA CORTE COSTITUZIONALE\ncomposta da: X\nha pronunciato la seguente\nnel giudizio"),
+    # an epigrafe emptied by the split still carries the head
+    ("", "sentenza", "LA CORTE COSTITUZIONALE\ncomposta da: X"),
+])
+def test_the_epigrafe_opens_with_the_courts_head(epigrafe, tipo, expected):
+    assert corte_cost.with_head(epigrafe, "composta da: X", tipo) == expected
+
+
+def test_a_record_without_a_bench_keeps_its_epigrafe_as_it_is():
+    epigrafe = "ha pronunciato la seguente\nnel giudizio"
+    assert corte_cost.with_head(epigrafe, "", "sentenza") == epigrafe
+    record = {"numero_pronuncia": "9", "anno_pronuncia": "2014", "epigrafe": epigrafe,
+              "collegio": "", "tipologia_pronuncia": "S"}
+    assert to_decision(record).testo["epigrafe"] == epigrafe
+
+
+def test_the_head_is_added_after_the_reasoning_is_split_off():
+    # an ordinanza whose reasoning sits in the epigrafe: the bench is never looked into for it
+    record = {"numero_pronuncia": "8", "anno_pronuncia": "2014", "tipologia_pronuncia": "O",
+              "collegio": "composta dai signori:\n Considerato che il collegio\n Presidente: P.",
+              "epigrafe": "ha pronunciato la seguente&#13;nel giudizio.\nRitenuto che il giudice dubita.",
+              "testo": ""}
+    testo = to_decision(record).testo
+    assert testo["motivazione"] == "Ritenuto che il giudice dubita."
+    assert testo["epigrafe"].startswith("LA CORTE COSTITUZIONALE\n")
+    assert "Considerato che il collegio" in testo["epigrafe"]
+    assert testo["epigrafe"].endswith("ha pronunciato la seguente\nORDINANZA\n\nnel giudizio.")
 
 
 async def test_an_ordinanza(monkeypatch, tmp_path):

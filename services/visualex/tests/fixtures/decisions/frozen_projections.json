@@ -32,16 +32,16 @@
     "sha256": "49209e65f4b88cfa340e07c67f3a5f3cb587220eace4011f8f30bb0e9ac9ff7a"
   },
   "corte_cost_2014_0001": {
-    "length": 1787,
-    "sha256": "98df2096d47ee99be22cdca9b5c5db54c8bd9540f00ae45f07557675e06d270b"
+    "length": 2131,
+    "sha256": "68255a50ffdc0ad60b621cbe24d1b8dbb56026cf8728319536da1f418fa40e8b"
   },
   "corte_cost_2014_0002": {
-    "length": 1773,
-    "sha256": "404b613eba9a272f50f9a22d75da35d6fdfc1db4be3049523d9d0482d321f7eb"
+    "length": 2095,
+    "sha256": "36b9497e36c3e8ea7a15fcd3911af413d3f607fee7386896a733e51537941b86"
   },
   "corte_cost_2014_0003": {
-    "length": 871,
-    "sha256": "cb1dfebe7d54ed561ae7a54b89a70fc2d842b06197bbf2a20ae322cca475941e"
+    "length": 1161,
+    "sha256": "91779dc6de764645d6c545e87ba5a0928d23089636c7a664985dd0347efe5b3c"
   },
   "italgiure_snciv_10787_2024.json": {
     "length": 0,

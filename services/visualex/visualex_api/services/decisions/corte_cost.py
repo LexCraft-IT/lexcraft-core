@@ -17,7 +17,8 @@ written, so it cannot be verified: `lookup` raises ValueError (the resolver answ
 2001-today bundle hides no closed year.
 
 Ported from mcp-legal-it 2.15's open-data client (same author, relicensed MIT): the bundle
-names and the nested layout are its findings. Here the text is never cut.
+names and the nested layout are its findings. Here the text is never cut: the epigrafe opens
+with the court's head, the record's `collegio` field included (`with_head`).
 Most ordinanze (3,592 of 4,056 in 2001-2026) leave `testo` empty and carry their reasoning in
 the epigrafe: `split_epigrafe` splits it where the reasoning starts (the owner's rule of
 2026-10-04). The open data break lines two ways (a paragraph or a heading per line since about
@@ -150,19 +151,52 @@ def line_paragraphs(text: str) -> str:
     return "".join(out)
 
 
+# The head of a pronouncement as the court's page prints it: «LA CORTE COSTITUZIONALE», the bench
+# («composta dai signori: …»), «ha pronunciato la seguente», the kind of act, then the reasoning.
+# The open data split it: the bench is the record's `collegio` field, the epigrafe starts at «ha
+# pronunciato la seguente», and the two formulas (the court's name before the bench, the word
+# «SENTENZA» or «ORDINANZA» after «la seguente») are in no field. Measured on 22,450 records
+# (1956-2026): all but one hold a `collegio`, none repeats it in the epigrafe, 22,449 epigrafi start
+# with «ha pronunciato|pronunziato|deliberato … la seguente», ten already carry the kind of act.
+_COURT = "LA CORTE COSTITUZIONALE"
+_KIND_WORD = {"sentenza": "SENTENZA", "ordinanza": "ORDINANZA"}
+_OPENING = re.compile(r"\s*ha\s[^\n]{0,60}?\bla\s+seguente\b", re.IGNORECASE)
+# the word may be spaced out by the typesetter («S E N T E N Z A», 2007/175 and 2008/17)
+_KIND_PRESENT = re.compile(
+    r"\s*(?:" + "|".join(r"\s?".join(word) for word in ("sentenza", "ordinanza", "decreto", "decisione"))
+    + r")\b", re.IGNORECASE)
+
+
+def with_head(epigrafe: str, collegio: str, tipo: str | None) -> str:
+    """The epigrafe with the head the open data keep apart: the court's name and the bench before
+    it, and the kind of act after its opening «ha … la seguente» (unless that is already followed
+    by one). Only text is added; none of the epigrafe's characters changes (gotcha 23). A record
+    with no `collegio` is left as it is: its head cannot be rebuilt."""
+    if not collegio:
+        return epigrafe
+    opening = _OPENING.match(epigrafe)
+    kind = _KIND_WORD.get(tipo or "")
+    if opening and kind and not _KIND_PRESENT.match(epigrafe, opening.end()):
+        epigrafe = f"{epigrafe[:opening.end()]}\n{kind}{epigrafe[opening.end():]}"
+    return "\n".join(part for part in (_COURT, collegio, epigrafe) if part)
+
+
 def to_decision(rec: dict) -> Decision:
     numero = int(str(rec["numero_pronuncia"]).strip())
     anno = int(str(rec["anno_pronuncia"]).strip())
+    tipo = _TIPI.get(str(rec.get("tipologia_pronuncia", "")).strip().upper())
     epigrafe, motivazione = clean(rec.get("epigrafe")), clean(rec.get("testo"))
     if epigrafe and not motivazione:
         # most ordinanze: the open data leave `testo` empty and the reasoning in the epigrafe
         epigrafe, motivazione = split_epigrafe(epigrafe)
+    # after the split, so that the bench never takes part in looking for the reasoning
+    epigrafe = with_head(epigrafe, clean(rec.get("collegio")), tipo)
     testo = {key: line_paragraphs(value) for key, value in (
         ("epigrafe", epigrafe), ("motivazione", motivazione),
         ("dispositivo", clean(rec.get("dispositivo")))) if value}
     return Decision(
         identita=Identity("corte_costituzionale", numero, anno),
-        tipo=_TIPI.get(str(rec.get("tipologia_pronuncia", "")).strip().upper()),
+        tipo=tipo,
         data_deposito=_iso(rec.get("data_deposito")),
         data_decisione=_iso(rec.get("data_decisione")),
         ecli=str(rec.get("ecli") or "").strip() or None,
