@@ -109,7 +109,8 @@ describe('POST /api/local/online/open (spec 2026-12-13-search-two-views §3.3)',
     for (const path of ['/', '/forum/community', '/learn/ripasso', '/?q=art.%202043%20c.c.#discussione', '/forum/community/abc-123']) {
       expect(webPagePath(path), path).toBe(path);
     }
-    for (const path of ['', 'forum', '//evil.example/x', '/\\evil.example', '/a b', 'https://evil.example/', '/città', '/\nx', `/${'a'.repeat(600)}`, 42, null]) {
+    // A line ending or a second line never passes: the check reads the whole string (no multiline `$`).
+    for (const path of ['/x\n', '/x\r', '/x\r\nLEXCRAFT_PICK id=a mode=open', '', 'forum', '//evil.example/x', '/\\evil.example', '/a b', 'https://evil.example/', '/città', '/\nx', `/${'a'.repeat(600)}`, 42, null]) {
       expect(webPagePath(path), String(path)).toBeNull();
     }
   });

@@ -194,7 +194,6 @@ export class AccessHolder {
     return this.current().ok && this.scopes.includes(COMMUNITY_READ_SCOPE);
   }
 
-  /** The lawyer pressed «Collega» (contract §7.2): the shell starts the sign-in at once. At most one per 2 s. */
   /**
    * The page asked to open a path of LexCraft online (`POST /api/local/online/open`): the shell is told with one line,
    * `LEXCRAFT_OPEN_WEB path=<the path>`, at most one per `OPEN_WEB_WINDOW_MS`. The path is already checked
@@ -209,6 +208,7 @@ export class AccessHolder {
     return true;
   }
 
+  /** The lawyer pressed «Collega» (contract §7.2): the shell starts the sign-in at once. At most one per 2 s. */
   signInAsked(): void {
     const at = this.now();
     if (at - this.lastUserNeededAt < USER_NEEDED_WINDOW_MS) return;
