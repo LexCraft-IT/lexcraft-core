@@ -8,16 +8,16 @@ import asyncio
 import pytest
 from structlog.testing import capture_logs
 
-from visualex_api.services.decisions import ecthr_search, search_route
+from visualex_api.services.decisions import ecthr_search, hudoc, search_route
 from visualex_api.services.decisions.corte_cost_search import mask_of
 from visualex_api.tools.exceptions import NetworkError
 
 
 def row(itemid: str, doctype: str, appno: str, day: str, docname: str, respondent: str = "ITA",
-        branch: str = "CHAMBER") -> dict:
+        branch: str = "CHAMBER", ecli: str = "") -> dict:
     return {"columns": {"itemid": itemid, "doctype": doctype, "appno": appno, "kpdate": f"{day}T00:00:00",
                         "docname": docname, "respondent": respondent, "doctypebranch": branch,
-                        "ecli": "", "isplaceholder": "False"}}
+                        "ecli": ecli, "isplaceholder": "False"}}
 
 
 ROWS = [
@@ -59,6 +59,19 @@ def test_one_judgment_once_its_case_named_in_italian_and_no_translation():
     assert first["attributi"] == {"tipo": "sentenza", "data_decisione": "2026-05-07", "parti": "Rossi e Bianchi c. Italia",
                                   "cause_riunite": ["99001/19", "99002/19"]}
     assert second["attributi"]["sezione"] == "grande" and second["attributi"]["parti"] == "Verdi c. Italia"
+
+
+def test_the_identity_is_the_readers_the_application_the_ecli_names_whatever_the_rows_order():
+    ecli = "ECLI:CE:ECHR:2026:0507JUD002222215"
+    rows = [row("001-990011", "HEJUD", "11111/15;22222/15", "2026-05-07", "CASE OF A AND B v. ITALY", ecli=ecli),
+            row("001-990012", "HFJUD", "22222/15;11111/15", "2026-05-07", "AFFAIRE A ET B c. ITALIE", ecli=ecli)]
+    page = ecthr_search.read_page({"resultcount": 2, "results": rows})
+    assert [d["identita"] for d in page["decisioni"]] == [
+        {"corte": "corte_edu", "numero": 22222, "anno": 2015, "data": "2026-05-07"}]
+    assert page["decisioni"][0]["attributi"]["cause_riunite"] == ["22222/15", "11111/15"]
+    assert page["decisioni"][0]["attributi"]["ecli"] == ecli
+    reader = hudoc.judgments_from_results({"resultcount": 2, "results": rows}, 11111, 2015)
+    assert [(j.numero, j.anno, j.data) for j in reader] == [(22222, 2015, "2026-05-07")]
 
 
 def test_a_row_without_an_identity_is_left_out_and_counted_never_guessed():

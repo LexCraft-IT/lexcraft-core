@@ -679,7 +679,9 @@ POST unless noted, JSON bodies.
   and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
   a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
   quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
-  and day (a judgment's English and French rows are one), the case's name in Italian in `attributi.parti`
+  and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
+  reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
+  pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
   (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
   count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
   cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December

@@ -9,7 +9,8 @@ So the words are matched in English or French: an Italian topic finds what its w
 The words come from a user and reach HUDOC as words only: each is a run of letters and digits
 (`corte_cost_search.words_of`), quoted; a phrase keeps its words in order; nothing else of the user's
 enters the query. One judgment is listed once, its English and French rows merged (one judgment per
-first application and day, as the reader identifies it). `totale` is HUDOC's count of documents,
+first application and day, the first application chosen as the reader chooses it, `first_application`).
+A judgment whose two rows fall on two pages is listed on both. `totale` is HUDOC's count of documents,
 both languages: the answer says it is approximate. Nothing of a request is logged.
 """
 from __future__ import annotations
@@ -24,7 +25,8 @@ import structlog
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
 from .corte_cost_search import Mask
-from .hudoc import _DAY, _ITEMID, _KINDS, _TITLE, _applications, _capitalised, application_label, italian_name
+from .hudoc import (_DAY, _ITEMID, _KINDS, _TITLE, _applications, _capitalised, application_label, first_application,
+                    italian_name)
 from .model import EDU_COURT
 from .resolver import _SOURCE_ERRORS, SEARCH_NS, get_resolver
 
@@ -80,7 +82,8 @@ def read_page(payload: Any) -> dict:
         if not applications or day is None or not _ITEMID.fullmatch(str(columns.get("itemid") or "")):
             left_out += 1
             continue
-        numero, anno = applications[0]
+        ecli = columns.get("ecli") if isinstance(columns.get("ecli"), str) and columns.get("ecli") else None
+        numero, anno = first = first_application(applications, ecli)
         key = (numero, anno, day.group(1))
         if key in seen:
             continue
@@ -90,10 +93,13 @@ def read_page(payload: Any) -> dict:
         attributi: dict[str, Any] = {"tipo": "sentenza", "data_decisione": day.group(1)}
         if parti:
             attributi["parti"] = parti
+        if ecli:
+            attributi["ecli"] = ecli
         if columns.get("doctypebranch") == "GRANDCHAMBER":
             attributi["sezione"] = "grande"
         if len(applications) > 1:
-            attributi["cause_riunite"] = [application_label(n, y) for n, y in applications]
+            ordered = [first] + [a for a in applications if a != first]
+            attributi["cause_riunite"] = [application_label(n, y) for n, y in ordered]
         seen[key] = {"identita": {"corte": EDU_COURT, "numero": numero, "anno": anno, "data": day.group(1)},
                      "attributi": attributi, "trovata": "testo", "frammento": None}
     return {"totale": count, "totale_approssimato": True, "decisioni": list(seen.values()), "esclusi": left_out}
