@@ -14,69 +14,85 @@ vi.mock('bcryptjs', async (importOriginal) => {
   return { ...actual, ...counted, default: counted };
 });
 
+// The mails are captured, never sent (and never through `fetch`, which the suite's nock shim owns).
+const mails = vi.hoisted(() => ({ sent: [] as Array<{ to: string; subject: string; text: string }> }));
+vi.mock('../src/auth/mailer', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../src/auth/mailer')>();
+  return { ...actual, sendMail: vi.fn(async (mail: { to: string; subject: string; text: string }) => { mails.sent.push(mail); }) };
+});
+
 import { app, createTestUser, prisma, request } from './helpers';
 // The controller's own client: the helpers' is another instance, so a spy on it would never reach the route.
 import { prisma as appPrisma } from '../src/lib/prisma';
 
 /**
- * Registering and signing in, as to which emails have an account (item 9 of the security inventory, G-520). A taken
- * email and a taken username get one and the same refusal, which names neither; a sign-in with an unknown email answers
+ * Registering and signing in, as to which emails have an account (item 9 of the security inventory; spec
+ * 2026-12-13-auth-self-service-design). With sign-up open, registering answers alike for a new email and one that has
+ * an account, confirmed or not; a taken username is said, whatever the email; a sign-in with an unknown email answers
  * and takes as long as a wrong password.
  */
 const from = (address: string) => ({ 'X-Forwarded-For': address });
 const PASSWORD = 'Abcdefg1';
-const REFUSED = 'Registrazione non riuscita con questi dati.';
+const USERNAME_TAKEN = 'username_taken';
 const register = (address: string, body: { email: string; username: string }) =>
   request(app).post('/api/auth/register').set(from(address)).send({ ...body, password: PASSWORD });
 
 describe('registering', () => {
-  it('refuses a taken email and a taken username with the same answer, which names neither', async () => {
-    const existing = await createTestUser('enum-same');
-    const emailTaken = await register('203.0.120.1', { email: existing.email, username: 'enum-same-free-name' });
-    const usernameTaken = await register('203.0.120.2', { email: 'enum-same-free@test.local', username: existing.username });
-    const bothTaken = await register('203.0.120.3', { email: existing.email, username: existing.username });
-
-    expect(emailTaken.status).toBe(400);
-    expect(emailTaken.body.detail).toBe(REFUSED);
-    expect(usernameTaken.status).toBe(emailTaken.status);
-    expect(usernameTaken.body).toEqual(emailTaken.body);
-    expect(bothTaken.status).toBe(emailTaken.status);
-    expect(bothTaken.body).toEqual(emailTaken.body);
+  beforeEach(() => {
+    mails.sent = [];
+    compares.count = 0;
   });
 
-  it('creates nothing and changes nothing about the existing account when it refuses', async () => {
+  it('answers a taken email exactly as a new one, and creates nothing', async () => {
+    const existing = await createTestUser('enum-same');
+    const fresh = await register('203.0.120.1', { email: 'enum-same-free@test.local', username: 'enum-same-free-name' });
+    const emailTaken = await register('203.0.120.2', { email: existing.email, username: 'enum-same-other-name' });
+
+    expect(fresh.status).toBe(200);
+    expect(emailTaken.status).toBe(fresh.status);
+    expect(emailTaken.body).toEqual(fresh.body);
+    expect(emailTaken.text).toBe(fresh.text);
+    expect(await prisma.user.count({ where: { username: 'enum-same-other-name' } })).toBe(0);
+  });
+
+  it('says a taken username whatever the email, so the email is never told by it', async () => {
+    const existing = await createTestUser('enum-username');
+    const withKnownEmail = await register('203.0.120.3', { email: existing.email, username: existing.username });
+    const withNewEmail = await register('203.0.120.4', { email: 'enum-username-free@test.local', username: existing.username });
+
+    expect(withNewEmail.status).toBe(400);
+    expect(withNewEmail.body.error).toBe(USERNAME_TAKEN);
+    expect(withKnownEmail.status).toBe(withNewEmail.status);
+    expect(withKnownEmail.body).toEqual(withNewEmail.body);
+    expect(await prisma.user.count({ where: { email: 'enum-username-free@test.local' } })).toBe(0);
+  });
+
+  it('changes nothing about the existing account when its email is registered again', async () => {
     const existing = await createTestUser('enum-untouched');
     const before = await prisma.user.findUniqueOrThrow({ where: { id: existing.id } });
-    await register('203.0.120.4', { email: existing.email, username: 'enum-untouched-new' });
-    await register('203.0.120.5', { email: 'enum-untouched-free@test.local', username: existing.username });
-
-    expect(await prisma.user.count({ where: { username: 'enum-untouched-new' } })).toBe(0);
-    expect(await prisma.user.count({ where: { email: 'enum-untouched-free@test.local' } })).toBe(0);
+    await register('203.0.120.5', { email: existing.email, username: 'enum-untouched-new' });
     const after = await prisma.user.findUniqueOrThrow({ where: { id: existing.id } });
     expect(after.password).toBe(before.password);
     expect(after.username).toBe(before.username);
+    expect(after.isActive).toBe(before.isActive);
   });
 
-  it('gives the same refusal when two registrations meet at the unique index', async () => {
+  it('answers a race at the unique email index as a new account', async () => {
     const existing = await createTestUser('enum-race');
     // The other registration lands between the check and the insert: the check sees no account, the insert meets one.
-    const check = vi.spyOn(appPrisma.user, 'findFirst').mockResolvedValueOnce(null);
+    const check = vi.spyOn(appPrisma.user, 'findUnique')
+      .mockResolvedValueOnce(null) // the username
+      .mockResolvedValueOnce(null); // the email
+    const caseless = vi.spyOn(appPrisma.user, 'findFirst').mockResolvedValueOnce(null); // the email, in another case
+    let response;
     try {
-      const response = await register('203.0.120.6', { email: existing.email, username: 'enum-race-new' });
-      expect(response.status).toBe(400);
-      expect(response.body.detail).toBe(REFUSED);
+      response = await register('203.0.120.8', { email: existing.email, username: 'enum-race-new' });
     } finally {
       check.mockRestore();
+      caseless.mockRestore();
     }
+    expect(response.status).toBe(200);
     expect(await prisma.user.count({ where: { username: 'enum-race-new' } })).toBe(0);
-  });
-
-  it('creates a new account, inactive, as before', async () => {
-    const response = await register('203.0.120.7', { email: 'enum-brand-new@test.local', username: 'enum-brand-new' });
-    expect(response.status).toBe(201);
-    expect(response.body.pending_approval).toBe(true);
-    const row = await prisma.user.findUniqueOrThrow({ where: { email: 'enum-brand-new@test.local' } });
-    expect(row.isActive).toBe(false);
   });
 });
 

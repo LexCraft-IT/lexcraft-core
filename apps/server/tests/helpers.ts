@@ -49,9 +49,9 @@ export async function createTestUser(username: string): Promise<TestUser> {
       isActive: true,
     },
   });
-  // Must include `email` and `type: 'access'` to pass verifyTokenType() in auth middleware
+  // Must include `email`, `type: 'access'` and the account's `tv` (0 for a new account) to pass the auth middleware
   const token = jwt.sign(
-    { userId: user.id, email: user.email, type: 'access' },
+    { userId: user.id, email: user.email, type: 'access', tv: 0 },
     process.env.JWT_SECRET || 'test-secret',
     { expiresIn: '1h' },
   );
