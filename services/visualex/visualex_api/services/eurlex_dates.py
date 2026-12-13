@@ -116,6 +116,11 @@ async def _query(sparql: str) -> Any:
 
 _SOURCE_ERRORS = (NetworkError, DocumentNotFoundError, asyncio.TimeoutError, ValueError, OSError)
 
+#: After a failure the act is not asked again for this long: a stream of EU articles must not wait
+#: the whole timeout at each one while CELLAR is down or answering partially.
+FAILURE_PAUSE = 600.0
+_failed_until: dict[str, float] = {}
+
 
 async def eu_act_dates(celex: Any) -> dict | None:
     """The dates of the act `celex` (`dates_from_sparql`), from the cache when it has them; None for
@@ -131,11 +136,16 @@ async def eu_act_dates(celex: Any) -> dict | None:
         cached = None
     if isinstance(cached, dict):
         return cached.get("date")
+    now = asyncio.get_running_loop().time()
+    if _failed_until.get(celex, 0.0) > now:
+        return None
     try:
         payload = await asyncio.wait_for(_query(sparql_query(celex)), EU_DATES_TIMEOUT)
     except _SOURCE_ERRORS as exc:
         log.warning("EU act dates not read", **failure(exc))
+        _failed_until[celex] = asyncio.get_running_loop().time() + FAILURE_PAUSE
         return None
+    _failed_until.pop(celex, None)
     dates = dates_from_sparql(payload)
     try:
         # An answer the source gave is kept, an act with no dates too (`{"date": None}`).

@@ -96,6 +96,7 @@ class _Manager:
 
 @pytest.fixture
 def cache(monkeypatch):
+    monkeypatch.setattr(eurlex_dates, "_failed_until", {})
     held = _Cache()
     monkeypatch.setattr(eurlex_dates, "get_cache_manager", lambda: _Manager(held))
     return held
@@ -146,3 +147,39 @@ def test_an_act_not_asked_never_reaches_the_source(monkeypatch, cache):
     monkeypatch.setattr(eurlex_dates, "_query", query)
     assert asyncio.run(eu_act_dates("12016E/TXT")) is None
     assert asyncio.run(eu_act_dates(None)) is None
+
+
+def test_after_a_failure_the_act_is_not_asked_again_for_a_while(monkeypatch, cache):
+    calls = []
+
+    async def query(sparql):
+        calls.append(sparql)
+        raise OSError("down")
+
+    monkeypatch.setattr(eurlex_dates, "_query", query)
+
+    async def twice():
+        return await eu_act_dates("32016R0679"), await eu_act_dates("32016R0679")
+
+    assert asyncio.run(twice()) == (None, None)
+    assert len(calls) == 1
+
+
+def test_an_eu_article_s_answer_carries_its_act_s_dates(monkeypatch, cache):
+    """`_page_extras_for` gives an EUR-Lex article its act's dates, by the CELEX of its page."""
+    import app as app_module
+    from visualex_api.services.eurlex_scraper import EurlexScraper
+
+    asked = []
+
+    async def query(sparql):
+        asked.append(sparql)
+        return _answer(_row("eif", "2016-05-24", EV), _row("eif", "2018-05-25", MA))
+
+    monkeypatch.setattr(eurlex_dates, "_query", query)
+    scraper = EurlexScraper.__new__(EurlexScraper)
+    extras = asyncio.run(app_module.NormaController._page_extras_for(
+        scraper, None, "https://eur-lex.europa.eu/eli/reg/2016/679/oj/ita", "testo"))
+    assert extras == {"eu_dates": {"entrata_in_vigore": "2016-05-24", "applicazione": ["2018-05-25"],
+                                   "recepimento": [], "fine_validita": None}}
+    assert '"32016R0679"' in asked[0]
