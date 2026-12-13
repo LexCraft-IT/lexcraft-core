@@ -24,7 +24,7 @@ New optional settings: `RESEND_API_KEY`, `MAIL_FROM`, `APP_BASE_URL`, `REQUIRE_A
 `SCRAPE_ANON_*`.
 
 Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts v1.71.0 (f39fe55e). The web holds contract
-1.71.0, the MCP server an older commit of it (5fb3c153), which 1.71.0 only adds to.
+1.71.0, the MCP server contract 1.70.0 (5fb3c153), which 1.71.0 only adds to.
 
 ### Features
 
