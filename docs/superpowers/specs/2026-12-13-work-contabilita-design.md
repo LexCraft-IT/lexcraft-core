@@ -1,0 +1,238 @@
+# Work: «Contabilità», one place for time, fees, advances and collections (T169)
+
+Status: draft, 13 December 2026. It extends `2026-12-07-work-time-fees-design.md` («B3» below), which stays the
+contract for entries, rates, fee documents and collections; this design changes what B3 left out on purpose, and only
+where the owner's answers of 13 December say so (C1…C6 below). Local mode only, as B3: every table and route is the
+desktop app's, and nothing here reaches LexCraft's servers (G-621, G-644).
+
+The decisions it rests on:
+
+- The owner, 13 December: «dobbiamo assolutamente unificare tutte quelle finestre per orari, fatture etc... in una
+  finestra contabilità».
+- The memo of 12 December, points 18-20: «Ore da fatturare» and «Compensi» become one section, «Contabilità»; the
+  billable event (an hour is one case of it), billing by the hour optional and switchable off, by practice, by act or
+  by the hour; debts and collections stay, an advance is recorded and the parcella prepared.
+- G-762, step 3: the specification first, then the building.
+- The acceptance test of 13 December, section «Contabilità»: K1 (no general expenses, fund contribution, VAT or
+  withholding: **blocks** if a document is issued), K2 (an advance is subtracted from nothing), K3 (an expense has no
+  kind), K4 (four screens with the same six figures, two names for one state), K5 (no way to the rate from «Nessuna
+  tariffa»).
+- **G-687** (7 December) put VAT, the fund contribution, withholding and the forensic parameters outside B3. K1 asks for
+  them. The owner is asked again (C1); until he answers, §3 and §4 are proposals and nothing of them is merged.
+
+## The questions to the owner (13 December), and the answer this design assumes
+
+| | Question | Answer assumed (the recommended one) |
+| --- | --- | --- |
+| C1 | VAT, CPA, general expenses and withholding on a document (reopens G-687) | A breakdown with every line, computed and shown; the document stays a record (a proforma or the record of an invoice). The electronic invoice (SdI, fiscal number) stays the lawyer's invoicing program's |
+| C2 | The tax regime | One setting of the firm, ordinary or flat-rate («forfettario»), changeable |
+| C3 | When withholding applies | A box «sostituto d'imposta» on the address book's subject, proposed for organisations; the document applies it and the lawyer may take it off |
+| C4 | The billable event | Three kinds of entry: time, expense, and a fixed fee (for an act, a phase, or the practice as a whole). Each practice says how it is billed: by the hour, flat, by act. «Registro le ore: no» in the settings hides time everywhere |
+| C5 | Advances | An advance prepares a document of its own (a «parcella d'acconto») with the same lines; the final one deducts what the advances already asked, and shows the client's balance |
+| C6 | The window | One «Contabilità» entry in the bar instead of Ore, Da fatturare and Compensi, with four tabs; one «Contabilità» tab in the practice instead of «Tempo e spese» and «Addebiti e incassi» |
+
+A different answer changes the section that rests on it, and nothing else.
+
+## Risks first
+
+- **A wrong figure sent to a client.** K1 is a block because a proforma that says 920 € where the client owes 920 €
+  plus general expenses, CPA and VAT, less withholding, is a wrong request for money. Every rate and every rule of §3
+  cites its source; none is LexCraft's own. Where the law leaves a choice («di regola» 15%), the figure is a default the
+  lawyer changes.
+- **One engine, the same figure as mcp-legal-it.** `fattura_avvocato` and `nota_spese` of `vendor/mcp-legal-it`
+  (`src/tools/fatturazione_avvocati.py`) already compute these lines, each rounded to the cent half up (art. 5 Reg. CE
+  1103/97). The app's engine (§3.4) is TypeScript in the core, reproduces their figures to the cent on shared cases, and
+  says where it differs on purpose (§3.3, the withholding's base).
+- **A rate that changes after the fact.** VAT or CPA may change by law. An issued document keeps the rates and lines it
+  was issued with (written on it, as B3 writes the applied hourly rate); a draft follows the firm's settings as they are.
+- **This is not an invoice.** LexCraft issues no electronic invoice and gives no fiscal number (B3 §4.4 stays). The
+  page says so on every document: «Prospetto: la fattura elettronica la emette il tuo programma di fatturazione».
+- **Client data.** Every new field is an amount, a percentage or a flag of a client's document: `personal; mirror:
+  confirm` as B3's amounts; the subject's flag `personal; never` as the rest of a subject.
+
+## 1. The window «Contabilità» (C6, K4, K5)
+
+### 1.1 In the bar
+
+One entry, «Contabilità» (`/work/contabilita`), replaces «Ore», «Da fatturare» and «Compensi». The three old addresses
+redirect to its tabs (`/work/ore` → `?scheda=voci`, `/work/da-fatturare` → `?scheda=da-fatturare`,
+`/work/compensi` → `?scheda=riepilogo`), as the other moved addresses do (`MovedTo`).
+
+| Tab | What it shows | Reads |
+| --- | --- | --- |
+| **Riepilogo** (default) | The six figures, once, for the scope; below, the months (issued and collected) and the clients' balances (§4) | `GET /views/fees`, `GET /views/balances` (§4) |
+| **Da fatturare** | One row per practice with something to bill, with «Prepara il proforma» on each row | `GET /views/to-bill` |
+| **Voci** | The hours by day (the bar chart of today's «Ore»), and under it the entries of the period; a day clicked narrows the list to that day | `GET /views/hours`, `GET /entries?from&to&scope` |
+| **Parcelle e incassi** | Every document and every collection of the scope, filtered by state | `GET /fee-documents`, `GET /collections` |
+
+The scope («Tutto lo studio» / «Solo le mie») sits once, above the tabs, and holds for all four.
+
+### 1.2 In a practice
+
+One tab «Contabilità» replaces «Tempo e spese» and «Addebiti e incassi», in this order: the practice's figures (once),
+how it is billed and its rate (with «Scrivi la tariffa» opening the practice's edit at the field: K5), the entries with
+«Registra un tempo», «Aggiungi una spesa», «Aggiungi un compenso» (§2), then documents, then collections.
+
+### 1.3 One name for one state
+
+An entry's `billing` keeps B3's four values; the page names them once: «Da fatturare», «In bozza», «Fatturato», «Non
+fatturabile». «Anticipata» goes: whether the firm paid an expense is said by the expense's kind (§2.2), not by its
+billing state.
+
+## 2. The billable event (C4, K3)
+
+### 2.1 A third kind of entry: the fixed fee
+
+`WorkEntry.kind` gains `fee`: a fixed amount for a piece of work, written by the lawyer, with its description («Atto di
+citazione», «Fase di studio», «Forfait per la pratica»). It has `amountCents` (more than zero), no minutes, no rate. It
+may name an event (`eventId`: the hearing, the filing) as time does. It is `billable` and follows B3's billing states.
+
+What it is worth is its amount. In the totals (B3 §6) a fee counts with time, as the lawyer's compenso: `timeCents`
+becomes «what the work is worth», time and fees. A new field `feesCents` says the fees' part.
+
+### 2.2 The kind of an expense (K3)
+
+`WorkEntry.expenseKind`, an expense's only:
+
+| Value | On the screens | Treatment on a document (§3) | Source |
+| --- | --- | --- | --- |
+| `exempt` | «Anticipata per conto del cliente (esclusa da IVA)» — contributo unificato, marca, notifica, diritti | Outside VAT, CPA and withholding; documented | art. 15 co. 1 n. 3 d.P.R. 633/1972 |
+| `taxable` | «Spesa imponibile» — travel, copies, costs of the firm recharged | With the compenso: VAT, CPA and withholding apply | art. 13 d.P.R. 633/1972 (the base includes the costs recharged); art. 11 l. 576/1980 (CPA on every fee in the VAT turnover) |
+
+Default `exempt`, which is what the expenses of a lawsuit are; the field is required on new expenses, and old rows read
+`exempt`.
+
+### 2.3 How a practice is billed
+
+`WorkPractice.billingMode`: `hourly` | `flat` | `per_act`, default the firm's (§3.1). It decides what the practice's tab
+offers first («Registra un tempo» or «Aggiungi un compenso») and nothing else: every kind of entry is always accepted.
+
+### 2.4 Hours switched off
+
+`WorkOrganisation.timeTracking`: boolean, default true. False: the bar's «Voci» shows no hours chart, the practice's tab
+offers no «Registra un tempo», the totals show no minutes. Entries already recorded stay and still count.
+
+## 3. A document's lines (C1, C2, C3, K1)
+
+### 3.1 The firm's settings
+
+On `WorkOrganisation`, edited in «Impostazioni › Studio»:
+
+| Field | Default | Source of the default |
+| --- | --- | --- |
+| `taxRegime`: `ordinary` \| `flat_rate` | `ordinary` | — (C2) |
+| `generalExpensesBp` (basis points) | 1500 (15%) | art. 2 co. 2 D.M. 55/2014: «di regola nella misura del 15 per cento del compenso totale» |
+| `cpaBp` | 400 (4%) | art. 11 l. 576/1980; Cassa Forense regulation (4%) |
+| `vatBp` | 2200 (22%) | art. 16 co. 1 d.P.R. 633/1972 |
+| `withholdingBp` | 2000 (20%) | art. 25 co. 1 d.P.R. 600/1973 |
+| `billingMode` | `hourly` | — (C4) |
+| `timeTracking` | true | — (C4) |
+
+### 3.2 The subject: «sostituto d'imposta» (C3)
+
+`WorkSubject.withholdingAgent`: boolean?, `personal; never`. Empty reads as true for `kind: 'organisation'` and false
+for a person; the Rubrica's form shows it as a box with that default. A document's `withholding` starts from its
+recipient's and the lawyer may change it while it is a draft.
+
+### 3.3 The lines, in order
+
+With `C` the compenso (the time's value, the fees and, on a document with its own amount, that amount instead), `T`
+the taxable expenses and `E` the exempt ones:
+
+| Line | Ordinary regime | Flat-rate regime | Source |
+| --- | --- | --- | --- |
+| Compenso | `C` | `C` | |
+| Spese generali | `C × generalExpenses` | same | art. 2 co. 2 D.M. 55/2014 |
+| Spese imponibili | `T` | `T` | art. 13 d.P.R. 633/1972 |
+| CPA | `(C + SG + T) × cpa` | same | art. 11 l. 576/1980 |
+| Imponibile IVA | `C + SG + T + CPA` | — | art. 13 d.P.R. 633/1972 |
+| IVA | `imponibile × vat` | none: «Operazione senza applicazione dell'IVA, art. 1 co. 58 l. 190/2014» | art. 16 d.P.R. 633/1972; l. 190/2014 art. 1 co. 54-89 |
+| Spese anticipate (art. 15) | `E` | `E` | art. 15 co. 1 n. 3 d.P.R. 633/1972 |
+| Bollo | 2 € when the amount outside VAT (`E`, or everything in the flat-rate regime) passes 77,47 € | same | d.P.R. 642/1972, all. A, tariffa parte I, art. 13 |
+| **Totale documento** | sum of the lines above | | |
+| Ritenuta d'acconto | `−(C + SG + T) × withholding`, when `withholding` | none | art. 25 d.P.R. 600/1973; l. 190/2014 art. 1 co. 67 |
+| **Netto a pagare** | total less withholding | total | |
+
+- Each line is rounded to the cent, half up (art. 5 Reg. CE 1103/97), as mcp-legal-it does; a sum is of rounded lines.
+- **The withholding's base.** mcp-legal-it's `fattura_avvocato` withholds on the compenso alone, and `nota_spese`
+  computes none. Art. 25 d.P.R. 600/1973 withholds on «compensi comunque denominati»: the general expenses and the
+  taxable expenses recharged are part of them, the CPA, VAT and the art. 15 advances are not. This design takes that
+  base; **it is a point for the owner to confirm** before the engine is merged, and for an issue on mcp-legal-it if he
+  does.
+- **The bollo** is the client's when charged on the document, as mcp-legal-it says; a document may take it off.
+- Every percentage is the document's own copy of the firm's setting, editable on a draft («Spese generali 10%» for an
+  agreement), written on it when it is issued and never recomputed (B3 §2.2).
+
+### 3.4 The engine
+
+`apps/server/src/work/taxLines.ts`: a pure function from (`C`, `T`, `E`, the percentages, regime, withholding, bollo)
+to the lines, in integer cents and basis points, half up as `floor((x × bp + 5000) / 10000)`. Its tests run the cases of
+§3.3 and a table of cases computed with `fattura_avvocato` and `nota_spese` (the figures that must agree to the cent),
+plus the base of the withholding where it differs on purpose.
+
+### 3.5 What a document stores
+
+`WorkFeeDocument` gains: `generalExpensesBp`, `cpaBp`, `vatBp`, `withholdingBp` (int?, the draft's own; empty follows
+the firm), `withholding` (boolean?), `stamp` (boolean?), and, written when it is issued, `lines` (JSON of §3.3) and
+`totalCents`, `netCents`. B3's `amountCents` keeps its meaning: the lawyer's own compenso, `C` above.
+
+The answer `FeeDocument` gains `lines: TaxLine[]`, `totalCents`, `netCents`, and `regime`.
+
+### 3.6 Which totals change (B3 §6)
+
+| Field | Before | After |
+| --- | --- | --- |
+| `issuedCents` | the documents' amounts | the documents' `totalCents` |
+| `outstandingCents` | amount less collected | `netCents` less collected (what the client pays, net of the withholding he pays to the State) |
+| `toBillCents` | value of the entries | unchanged: what the work is worth, without taxes; the tab says «imponibile» |
+
+## 4. Advances (C5, K2)
+
+- «Registra un acconto» asks the amount the client pays, and makes an **advance document** (`WorkFeeDocument.advance:
+  true`): a document with one line of compenso, whose lines are computed backwards from the net amount so that its
+  `netCents` is the amount paid, and a collection on it for that amount. A lawyer who receives an advance bills it when
+  it is paid (art. 6 co. 3 d.P.R. 633/1972: a service is made, for VAT, when it is paid).
+- The **final document** of the practice deducts the compensi of its issued advance documents: a line «A dedurre
+  acconti» on `C`, so that the general expenses, CPA and VAT are not asked twice.
+- An advance without a document (B3's advance) stays possible for what came in before this design; the page offers to
+  make its document.
+- **The client's balance** (K2): for each recipient, the net of the issued documents less what was collected, and the
+  value of what is still to bill. `GET /views/balances`: one row per recipient, `{ subject, toBillCents, netCents,
+  collectedCents, balanceCents }`.
+
+## 5. The routes and types that change
+
+| Route | Change |
+| --- | --- |
+| `GET/PATCH /organisation` | the settings of §3.1 |
+| `POST/PATCH /subjects` | `withholdingAgent` |
+| `POST/PATCH /entries` | `kind: 'fee'`; `expenseKind` on an expense |
+| `POST/PATCH /practices` | `billingMode` |
+| `POST/PATCH /fee-documents` | the percentages, `withholding`, `stamp`, `advance` |
+| `GET /fee-documents*` | `lines`, `totalCents`, `netCents`, `regime` |
+| `GET /views/balances` | new (§4) |
+
+Migration: one, additive, every new column nullable or with a default; old documents read as issued with no taxes
+(their `totalCents` = `netCents` = their amount), so no figure of an issued document moves.
+
+## 6. Tests
+
+- The engine: every line of §3.3, both regimes, with and without withholding and bollo, the bollo's threshold (77,47 /
+  77,48), the cases against mcp-legal-it to the cent.
+- An issued document keeps its lines after the firm's percentages change; a draft follows them.
+- An advance: its net is the amount paid; the final document deducts it; the balance is right.
+- The old documents: their figures unchanged after the migration.
+- The web: the window's four tabs, the old addresses' redirects, the practice's one tab, at 1280 and 390 px, light and
+  dark (`scatti`).
+
+## 7. Pull requests
+
+1. **This spec** (docs). Merged when the owner answers C1…C6.
+2. **web: the window «Contabilità»** (§1): the bar, the four tabs, the redirects, the practice's single tab, K5, the
+   names of §1.3. No core change: it reads B3's routes. Depends on C6 only.
+3. **core: the billable event** (§2): `fee`, `expenseKind`, `billingMode`, `timeTracking`; migration. Then **web** for
+   it. Depends on C4.
+4. **core: the lines** (§3): settings, the subject's flag, the engine, the document's fields; migration. Then **web**:
+   the breakdown on the document card, the settings, the Rubrica's box. Depends on C1-C3 and on the owner's word on the
+   withholding's base.
+5. **core + web: advances and balances** (§4). Depends on C5.
