@@ -644,7 +644,9 @@ POST unless noted, JSON bodies.
   holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`; a year
   before the current one is read from a copy of the 2001-today bundle, 56 MB and about 9 s to fetch,
   for up to 30 days when the copy was written from the 15th of January after that year, not for a day
-  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026).
+  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026). The court's
+  head (name and bench) is laid out apart from the epigrafe it opens, so its short lines never change
+  how the epigrafe's are joined.
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice

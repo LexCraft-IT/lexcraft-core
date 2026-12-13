@@ -190,10 +190,21 @@ def to_decision(rec: dict) -> Decision:
         # most ordinanze: the open data leave `testo` empty and the reasoning in the epigrafe
         epigrafe, motivazione = split_epigrafe(epigrafe)
     # after the split, so that the bench never takes part in looking for the reasoning
-    epigrafe = with_head(epigrafe, clean(rec.get("collegio")), tipo)
+    collegio = clean(rec.get("collegio"))
+    full = with_head(epigrafe, collegio, tipo)
+    head = "\n".join(part for part in (_COURT, collegio) if part)
     testo = {key: line_paragraphs(value) for key, value in (
-        ("epigrafe", epigrafe), ("motivazione", motivazione),
-        ("dispositivo", clean(rec.get("dispositivo")))) if value}
+        ("motivazione", motivazione), ("dispositivo", clean(rec.get("dispositivo")))) if value}
+    if collegio and full.startswith(head):
+        # The head stays as the open data write it, apart from the epigrafe: its short lines would
+        # otherwise change the measure the epigrafe's lines are joined by (477 records), and the
+        # bench would be cut mid-name. Only «\n» differ: the projection is the same.
+        body = full[len(head):].lstrip("\n")
+        laid = "\n\n".join(part for part in (head, line_paragraphs(body) if body else "") if part)
+    else:
+        laid = line_paragraphs(full) if full else ""
+    if laid:
+        testo = {"epigrafe": laid, **testo}
     return Decision(
         identita=Identity("corte_costituzionale", numero, anno),
         tipo=tipo,

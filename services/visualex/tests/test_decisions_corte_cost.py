@@ -81,8 +81,9 @@ async def test_a_sentenza_with_its_particulars(monkeypatch, tmp_path):
     # the court's head: its name, the record's bench, the opening line, the kind of act; the
     # recorded epigrafe is cut to two lines, too few to measure a block: its break stays one
     assert d.testo["epigrafe"].startswith(
-        "LA CORTE COSTITUZIONALE\n\ncomposta dai signori:\n\n Presidente: Gaetano SILVESTRI;")
-    assert "\nha pronunciato la seguente\n\nSENTENZA\n\nnel giudizio di legittimità" in d.testo["epigrafe"]
+        "LA CORTE COSTITUZIONALE\ncomposta dai signori:\n Presidente: Gaetano SILVESTRI;")
+    # the head as the open data write it, then the epigrafe laid out on its own measure
+    assert "Giuliano AMATO,\n\nha pronunciato la seguente\nSENTENZA\n\nnel giudizio di legittimità" in d.testo["epigrafe"]
     assert d.testo["motivazione"].startswith("1.- Con ordinanza del 17 maggio 2013")
     # each short line of the dispositivo is a paragraph (its lines are long: not a typewriter wrap)
     assert d.testo["dispositivo"].startswith(
