@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from bs4 import BeautifulSoup
 
-from visualex_api.services.eurlex_scraper import EurlexScraper, block_lines
+from visualex_api.services.eurlex_scraper import EurlexScraper, _container_lines, block_lines
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eurlex"
 
@@ -65,3 +65,12 @@ def test_block_lines_never_change_a_character(name):
     for container in soup_of(name).find_all("div"):
         flat = container.get_text(strip=True)
         assert "".join(block_lines(container)) == flat
+        # On real pages the lines join back on their own: the safety net below is never what keeps them true.
+        assert "".join(_container_lines(container)) == flat
+
+
+def test_lines_that_would_not_join_back_fall_back_to_one_line():
+    # `get_text` reads a script's words, the line walker does not: the element is read the old way.
+    div = BeautifulSoup("<div><p>a</p><script>x</script><p>b</p></div>", "html.parser").div
+    assert "".join(_container_lines(div)) != div.get_text(strip=True)
+    assert block_lines(div) == [div.get_text(strip=True)]

@@ -1242,7 +1242,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   text) — plus `GET /notifications/normas`, `GET …/unread-count`,
   `POST …/mark-read`. One `NormaWatch` row per `(userId, normaKey)` holds
   the last snapshot; a `NormaChangeNotification` is written when the
-  **text** differs. `compareNormaSnapshots` in `utils/normaWatcher.ts` is
+  **text** differs in the anchors' projection (a change of `\n` alone is none). `compareNormaSnapshots` in `utils/normaWatcher.ts` is
   the one definition of "changed" for both writers of those rows (this
   endpoint and the background watcher): compare anything but `article_text`
   and the two ping-pong false notifications forever, because each stores
