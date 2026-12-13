@@ -28,6 +28,7 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Features
 
+- feat/stati-errore — machine-readable error codes beside the message (T172) (290e3be7)
 - feat/cercacmdk — the European Court of Human Rights searched by words (#910) (60f4a52b)
 - feat/massimario-volumes — the Massimario's volumes read as books — the list, a volume's index, a chapter whole (#891) (90b2aa61)
 - feat/decision-citations-free-order — a decision typed with the court after the number (T158) (#896) (21a3e3d0)
@@ -44,6 +45,8 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Fixes
 
+- fix/unconstitutional-articles — which judgments struck an article down (F2, T171) (ab345a95)
+- fix/datacore-cassazione — the Cassazione's epigrafe is no longer labelled «Motivazione» (F12, T171) (cf59fb16)
 - fix/caselaw-excerpt-spaces — the Cassazione's search excerpts without words glued at line ends (T174, F9) (a34e0450)
 - fix/work-practice-name-task-practice — a practice's answers say its name, and a plain task takes its practice by code (#894) (6815e116)
 
