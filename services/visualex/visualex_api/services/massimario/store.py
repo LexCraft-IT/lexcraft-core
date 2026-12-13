@@ -41,7 +41,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
-from ...tools.config import BASE_PATH
+from ...tools.config import DATA_PATH
 from .records import FONTE, VolumeRecords, volume_dict
 
 # 2: the full-text index `paragraphs_fts` (31 October 2026).
@@ -119,9 +119,9 @@ class StoreBusy(Exception):
 
 
 def default_path() -> Path:
-    """`RASSEGNE_STORE` when set (a file path), else the API's data directory."""
+    """`RASSEGNE_STORE` when set (a file path), else the API's data directory (`DATA_PATH`)."""
     override = os.getenv("RASSEGNE_STORE", "").strip()
-    return Path(override) if override else BASE_PATH / "data" / STORE_NAME
+    return Path(override) if override else DATA_PATH / "data" / STORE_NAME
 
 
 # --- Reading --------------------------------------------------------------------------------

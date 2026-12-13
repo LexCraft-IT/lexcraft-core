@@ -1136,6 +1136,23 @@ parser uses; it ships a `cp314` wheel, so installing it needs no compiler.
   timed out after ten seconds (a `504`), so a server that hangs fails the request instead
   of holding it.
 
+## The desktop app's scrapers' process
+
+`local_app.py` (spec `docs/superpowers/specs/2026-12-12-desktop-self-hosted-sources-design.md` §3): the same
+application, started by the desktop app's shell with the bundled Python, beside the Node local server, which alone
+calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header. In short:
+
+- **The launch secret** comes on the first stdin line (`secret=…`), never from a file, an argument or the
+  environment; every request carries it as `X-Lexcraft-Secret`, and `SecretGuard` answers 401 with no body before any
+  route runs to a request without it, with it twice, or with an `Origin`. The header is taken out before the app sees
+  the request. **No CORS** (`NormaController(cors_origins=[])`).
+- **A port the system chooses on 127.0.0.1**, told on stdout as `VISUALEX_READY port=<n>` once the lifespan has
+  started; nothing else ever goes to stdout. One Hypercorn worker (`worker_serve` on our own socket, Hypercorn pinned).
+- **Its data** under `--data-dir` (`VISUALEX_DATA_DIR`, read by `tools/config.py` as `DATA_PATH`: the caches, the
+  indices, the reviews' store) and its working folder; **its log** in `<log-dir>/scrapers.log` at INFO, colour codes
+  taken out, no access log. The Normattiva pages' ceiling is `--cache-max-mb` (1 GB by default, G-767).
+- **The end of stdin is its end.** Tests: `tests/test_local_app.py`.
+
 ## The Massimario's reviews store
 
 `data/rassegne-v2.sqlite3` (the schema version is in the name; `data/` is the `scrapers_data`

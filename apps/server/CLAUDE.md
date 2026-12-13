@@ -547,7 +547,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the shell obtains (`POST /__lexcraft/session` with the launch secret as a
   Bearer header, never in a URL). Locally there is no CORS, the online sections
   and the sign-in routes answer before the session (`src/local/online.ts`), and
-  the sources say the text needs the network (`src/local/sources.ts`), unless the
+  the sources go where the lawyer chose (G-764, `src/local/scrapers.ts`, spec
+  2026-12-12-desktop-self-hosted-sources): on the computer, to the scrapers' process the shell starts
+  (`services/visualex/local_app.py`; `scrapers port=<n> secret=<s>` on stdin, the secret sent as
+  `X-Lexcraft-Secret`, the same `BODY_FIELDS`), or online. Before the choice, and online,
+  they say the text needs the network (`src/local/sources.ts`), unless the
   shell names an online origin (G-659): with `LEXCRAFT_ONLINE_ORIGIN=https://<host>` (https
   only, else a warning and the 503) the source routes, exactly `SOURCE_ROUTES`, are forwarded
   there with the account's access token, which the shell writes on stdin as `access=<token>

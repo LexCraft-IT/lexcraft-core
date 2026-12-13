@@ -453,9 +453,14 @@ def _measured_code(url) -> bool:
 
 
 class NormaController:
-    def __init__(self):
+    def __init__(self, *, cors_origins: list[str] | None = None):
+        """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
+        list sends no CORS header at all: the desktop app's scrapers' process (`local_app.py`) is
+        called by its local server alone, never by a page."""
         self.app = Quart(__name__)
-        self.app = cors(self.app, allow_origin=ALLOWED_ORIGINS)
+        origins = ALLOWED_ORIGINS if cors_origins is None else cors_origins
+        if origins:
+            self.app = cors(self.app, allow_origin=origins)
         self.fetch_queue = RateLimitedTaskQueue(FETCH_QUEUE_WORKERS, FETCH_QUEUE_DELAY)
         self._cache_sweep: asyncio.Task | None = None
         self.citex = CitexService()

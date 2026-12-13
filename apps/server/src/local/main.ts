@@ -40,6 +40,22 @@
  *   network); otherwise the web is answered 503 `online_sign_in`, never 401. The glosse ask with
  *   `reason=quiet` (renew with the refresh token held, never open a sign-in; a shell that does not know it ignores it),
  *   and ask nothing once signed out; their ask has its own 5 s window, so it never swallows a search's. `src/local/sources.ts` has the whole answer table;
+ * - the sources on the computer (spec docs/superpowers/specs/2026-12-12-desktop-self-hosted-sources-design.md §1, §3,
+ *   `src/local/scrapers.ts`):
+ *   - stdout, right after READY and after each change: `LEXCRAFT_SOURCES_SETTINGS mode=<unset|local|online>
+ *     glosse=<unset|on|off> counts=<unset|on|off>`, the lawyer's three choices (13 December 2026, «granulare»), kept in
+ *     the local file: where the sources are read, whether the community's glosse are read online, whether anonymous
+ *     counts of the norms looked up may be sent (off until he turns it on; nothing is sent yet). `unset` until he
+ *     answered: the shell asks him at the first start (G-764) and offers them again in its menu;
+ *   - stdin, his choices: `sources-mode=<local|online>`, `glosse-online=<on|off>`, `anonymous-counts=<on|off>`, at any
+ *     time after the launch line (one that comes before READY is applied after it). Each is kept, then used, then
+ *     announced; never changed here. The glosse are read online only with `on`; before the lawyer answered, as before
+ *     the switch existed, except with `local` chosen for the sources (503 «sezione online»);
+ *   - stdin, once the scrapers' process the shell started (`services/visualex/local_app.py`) says READY:
+ *     `scrapers port=<n> secret=<s>`, its port on 127.0.0.1 and the launch secret the shell wrote to its stdin
+ *     (32 to 128 of `[A-Za-z0-9_-]`); `scrapers=` when it stopped. Held in memory only, never logged; sent on every
+ *     source request as `X-Lexcraft-Secret`. With `local` chosen and no process yet, the sources answer 503
+ *     `sources_starting`; with `online` chosen and no online origin, 503 `online_unavailable`;
  * - stdout, when the lawyer presses «Collega» in the page (`POST /api/local/online/sign-in`, src/local/onlineStatus.ts):
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
@@ -92,7 +108,7 @@
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
- *   line (the access lines, the pick answers and the `mcp-` lines above) is read by the one reader of stdin
+ *   line (the access lines, the scrapers' and the sources-mode lines, the pick answers and the `mcp-` lines above) is read by the one reader of stdin
  *   (`readStdin`), which does not change that contract. Any other line on stdin is ignored with a warning that never shows it.
  */
 import crypto from 'node:crypto';
@@ -104,6 +120,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { AccessHolder, onlineFromEnv } from './access';
 import { LAUNCH_SECRET } from './guards';
+import { ScrapersHolder, SourcesSettings, isSettingLine } from './scrapers';
 
 const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -239,8 +256,16 @@ async function main(): Promise<void> {
   const { origin: onlineOrigin, warning: onlineWarning } = onlineFromEnv(process.env);
   if (onlineWarning) process.stderr.write(`[lexcraft] ${onlineWarning}\n`);
   const access = new AccessHolder({ write: (line) => process.stdout.write(line) });
-  let onShellLine: (line: string) => boolean = () => false;
-  const launch = parseLaunchLine(await readStdin(access, (line) => onShellLine(line)));
+  // The scrapers' process may be ready before this server is: its line is taken from the start, as the access lines.
+  const scrapers = new ScrapersHolder();
+  // The lawyer's choice may come before the file is open: kept, and applied once it is.
+  const earlyModes: string[] = [];
+  let onShellLine: (line: string) => boolean = (line) => {
+    if (!isSettingLine(line)) return false;
+    earlyModes.push(line);
+    return true;
+  };
+  const launch = parseLaunchLine(await readStdin(access, (line) => scrapers.apply(line) || onShellLine(line)));
   if (!launch) fail('the launch line is not `key=<64 hex> launch=<secret>`');
   // stdin stays open (the reader above keeps reading it): its end is the shell's end, from now on, start-up included.
   let stop: ((why: string) => void) | null = null;
@@ -297,6 +322,14 @@ async function main(): Promise<void> {
 
   const { buildLocalServer } = await import('./server');
   const { prisma } = await import('../lib/prisma');
+  // The lawyer's choices (the contract above): the sources' mode, the glosse online, the anonymous counts, kept in the
+  // file's own table.
+  const sourcesMode = new SourcesSettings({
+    read: async (key) => (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${key}`)[0]?.value ?? null,
+    save: async (key, value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${key}, ${value})`),
+    write: (line) => process.stdout.write(line),
+  });
+  await sourcesMode.load();
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
   const { localDocumentSweep, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
@@ -368,11 +401,16 @@ async function main(): Promise<void> {
     void channel.apply(parsed);
     return true;
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, ready: gate.pass, mcp: channel }));
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel }));
   // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
   const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
-  onShellLine = (line) => (line.trimStart().startsWith('mcp-') ? mcpLine(line) : shellPicker.handleLine(line));
+  onShellLine = (line) => {
+    if (line.trimStart().startsWith('mcp-')) return mcpLine(line);
+    return sourcesMode.apply(line) || shellPicker.handleLine(line);
+  };
   process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
+  sourcesMode.announce();
+  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
   // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
   // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.
