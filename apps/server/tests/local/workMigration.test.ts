@@ -245,7 +245,7 @@ describe('the migration of a document\'s lines (T169), on a file with documents 
     shipInto(sqlDir, [LINES]);
     expect(migrateLocal(local).applied).toEqual([LINES]);
     const db = open(local);
-    const empty = { withholding: 0, stamp: 1, general_expenses_bp: null, cpa_bp: null, vat_bp: null, withholding_bp: null, tax_regime: null, lines_json: null, advance: 0, settled_by_id: null };
+    const empty = { withholding: 0, stamp: 1, general_expenses_bp: null, cpa_bp: null, vat_bp: null, withholding_bp: null, tax_regime: null, lines_json: null, advance: 0, settled_cents: 0, deductions_json: null };
     expect(rows(db, 'work_fee_documents')).toEqual([
       { ...kept[0], ...empty, total_cents: 92000, net_cents: 92000 },
       { ...kept[1], ...empty, total_cents: null, net_cents: null },

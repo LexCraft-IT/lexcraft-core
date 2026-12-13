@@ -1815,7 +1815,8 @@ CREATE TABLE "work_fee_documents" (
     "total_cents" INTEGER,
     "net_cents" INTEGER,
     "advance" BOOLEAN NOT NULL DEFAULT false,
-    "settled_by_id" TEXT,
+    "settled_cents" INTEGER NOT NULL DEFAULT 0,
+    "deductions_json" TEXT,
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
@@ -1827,7 +1828,7 @@ CREATE TABLE "work_fee_documents" (
     CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice')),
     CONSTRAINT "work_fee_documents_percentages_check" CHECK (("general_expenses_bp" IS NULL OR "general_expenses_bp" BETWEEN 0 AND 10000) AND ("cpa_bp" IS NULL OR "cpa_bp" BETWEEN 0 AND 10000) AND ("vat_bp" IS NULL OR "vat_bp" BETWEEN 0 AND 10000) AND ("withholding_bp" IS NULL OR "withholding_bp" BETWEEN 0 AND 10000)),
     CONSTRAINT "work_fee_documents_tax_regime_check" CHECK ("tax_regime" IS NULL OR "tax_regime" IN ('ordinary', 'flat_rate')),
-    CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0)),
+    CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0) AND "settled_cents" >= 0),
     CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued')),
     CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0),
     CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))

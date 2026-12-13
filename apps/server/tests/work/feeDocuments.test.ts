@@ -58,8 +58,8 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     });
     expect(draft.entries.map((entry) => entry.billing)).toEqual(['drafted', 'drafted', 'drafted']);
     expect(Object.keys(draft).sort()).toEqual([
-      'advance', 'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
-      'issuedOn', 'kind', 'lines', 'missing', 'netCents', 'notes', 'number', 'outstandingCents', 'ownRates', 'practice', 'proforma', 'rates', 'reason', 'recipient', 'regime', 'settledBy', 'stamp', 'state', 'status', 'totalCents', 'updatedAt', 'version', 'withholding',
+      'advance', 'advanceLeftCents', 'advanceSettledCents', 'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'deductions', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
+      'issuedOn', 'kind', 'lines', 'missing', 'netCents', 'notes', 'number', 'outstandingCents', 'ownRates', 'practice', 'proforma', 'rates', 'reason', 'recipient', 'regime', 'stamp', 'state', 'status', 'totalCents', 'updatedAt', 'version', 'withholding',
     ]);
     // The list answers the same document, without its entries and its collections.
     const page = (await api.get('/fee-documents')).body;

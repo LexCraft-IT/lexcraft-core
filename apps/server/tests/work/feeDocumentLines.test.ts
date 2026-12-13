@@ -9,7 +9,8 @@ import { taxLines } from '../../src/work/taxLines';
  */
 type Doc = Record<string, unknown> & {
   id: string; version: number; amountCents: number; totalCents: number; netCents: number; withholding: boolean;
-  lines: Record<string, number>; settledBy: { id: string } | null; regime: string | null; missing: string[];
+  lines: Record<string, number>; regime: string | null; missing: string[];
+  advanceSettledCents: number; advanceLeftCents: number; deductions: Array<{ advance: { id: string }; cents: number }>;
 };
 
 /** A firm whose member is charged 150 euro an hour, a practice and its client. */
@@ -88,30 +89,78 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
 });
 
 describe.skipIf(!onLocalFile)('advances and balances (T169, C5)', () => {
-  it('an advance is asked as what the client pays; the final document deducts it, and settles it once issued', async () => {
+  it('an advance deducted in part keeps the rest for the next document; reopening gives back exactly what was taken', async () => {
     const { api, practice, client } = await firm();
-    const advance = await create(api, { practice, kind: 'invoice', advance: true, advanceNetCents: 50000, withholding: true, recipientSubjectId: client, invoiceNumber: '1/2027', invoicedOn: '2027-03-01' });
-    expect(advance).toMatchObject({ advance: true, missing: [] });
-    // The least fee whose net reaches what is paid: the net is that, or a cent over when rounding skips it.
-    expect(advance.netCents - 50000).toBeGreaterThanOrEqual(0);
-    expect(advance.netCents - 50000).toBeLessThanOrEqual(1);
-    const issuedAdvance = await issue(api, advance);
-    await api.post('/collections', { feeDocumentId: issuedAdvance.id, date: '2027-03-02', amountCents: issuedAdvance.netCents });
-    // The final document: its fee less the advance's, so that general expenses, CPA and VAT are not asked twice.
-    const final = await create(api, { practice, recipientSubjectId: client, amountCents: 100000, withholding: true });
-    expect(final.lines).toMatchObject({ grossFeeCents: 100000, advancesCents: issuedAdvance.lines.feeCents, feeCents: 100000 - issuedAdvance.lines.feeCents });
+    const advance = await issue(api, await create(api, { practice, kind: 'invoice', advance: true, advanceNetCents: 100000, withholding: true, recipientSubjectId: client, invoiceNumber: '1/2027', invoicedOn: '2027-03-01' }));
+    // The least fee whose net reaches what is paid: the net is that, or a cent over.
+    expect(advance.netCents - 100000).toBeGreaterThanOrEqual(0);
+    expect(advance.netCents - 100000).toBeLessThanOrEqual(1);
+    const fee = advance.lines.feeCents;
+    expect(advance).toMatchObject({ advance: true, advanceSettledCents: 0, advanceLeftCents: fee });
+    // A phase billed for 300 € with a contributo unificato of 545 €: it deducts 300 € of the advance, and no more.
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-02', amountCents: 54500, description: 'Contributo unificato' });
+    const phase = await issue(api, await create(api, { practice, recipientSubjectId: client, take: true, amountCents: 30000 }));
+    expect(phase.lines).toMatchObject({ grossFeeCents: 30000, advancesCents: 30000, feeCents: 0, exemptExpensesCents: 54500 });
+    expect(phase.deductions).toEqual([{ advance: expect.objectContaining({ id: advance.id }), cents: 30000 }]);
+    expect((await api.get(`/fee-documents/${advance.id}`)).body).toMatchObject({ advanceSettledCents: 30000, advanceLeftCents: fee - 30000 });
+    // The final document deducts what is left of it.
+    const final = await create(api, { practice, recipientSubjectId: client, amountCents: 200000 });
+    expect(final.lines).toMatchObject({ grossFeeCents: 200000, advancesCents: fee - 30000, feeCents: 200000 - (fee - 30000) });
     const done = await issue(api, final);
-    expect(((await api.get(`/fee-documents/${issuedAdvance.id}`)).body as Doc).settledBy).toMatchObject({ id: done.id });
-    // Another final document deducts nothing more; the advance is not reopened while it is deducted.
-    const another = await create(api, { practice, recipientSubjectId: client, amountCents: 10000 });
-    expect(another.lines.advancesCents).toBe(0);
-    const refused = await api.post(`/fee-documents/${issuedAdvance.id}/reopen`, { version: (await api.get(`/fee-documents/${issuedAdvance.id}`)).body.version });
+    expect((await api.get(`/fee-documents/${advance.id}`)).body).toMatchObject({ advanceSettledCents: fee, advanceLeftCents: 0 });
+    expect((await create(api, { practice, recipientSubjectId: client, amountCents: 10000 })).lines.advancesCents).toBe(0);
+    // The advance is not reopened while any of it is deducted; the phase reopened gives back its 300 € only.
+    const refused = await api.post(`/fee-documents/${advance.id}/reopen`, { version: (await api.get(`/fee-documents/${advance.id}`)).body.version });
     expect(refused.body.error).toBe('advance_settled');
-    // The final reopened: the advance is free again, and its draft deducts it once more.
-    const reopened = (await api.post(`/fee-documents/${done.id}/reopen`, { version: done.version })).body as Doc;
-    expect(reopened.lines.advancesCents).toBe(issuedAdvance.lines.feeCents);
-    expect(((await api.get(`/fee-documents/${issuedAdvance.id}`)).body as Doc).settledBy).toBeNull();
-    // What cannot be.
+    await api.post(`/fee-documents/${phase.id}/reopen`, { version: phase.version });
+    expect((await api.get(`/fee-documents/${advance.id}`)).body).toMatchObject({ advanceSettledCents: fee - 30000, advanceLeftCents: 30000 });
+    await api.post(`/fee-documents/${done.id}/reopen`, { version: done.version });
+    expect((await api.get(`/fee-documents/${advance.id}`)).body).toMatchObject({ advanceSettledCents: 0, advanceLeftCents: fee });
+  });
+
+  it('an advance billed as a proforma and then its invoice is one advance, deducted once', async () => {
+    const { api, practice, client } = await firm();
+    const proforma = await issue(api, await create(api, { practice, advance: true, advanceNetCents: 50000, recipientSubjectId: client }));
+    const fee = proforma.lines.feeCents;
+    // The final proforma deducts it, and is issued; then the advance's invoice follows its proforma.
+    const final = await issue(api, await create(api, { practice, recipientSubjectId: client, amountCents: 100000 }));
+    expect(final.lines.advancesCents).toBe(fee);
+    const invoice = await issue(api, await create(api, { practice, kind: 'invoice', proformaId: proforma.id, invoiceNumber: '2/2027', invoicedOn: '2027-03-05' }));
+    expect(invoice).toMatchObject({ advance: true, advanceSettledCents: fee, advanceLeftCents: 0 });
+    // Nothing of it is deducted again.
+    expect((await create(api, { practice, recipientSubjectId: client, amountCents: 100000 })).lines.advancesCents).toBe(0);
+    // The final's invoice bills what its proforma deducted, and takes nothing more.
+    const finalInvoice = await issue(api, await create(api, { practice, kind: 'invoice', proformaId: final.id, invoiceNumber: '3/2027', invoicedOn: '2027-03-06' }));
+    expect(finalInvoice.lines).toMatchObject({ advancesCents: fee });
+    expect((await api.get(`/fee-documents/${proforma.id}`)).body.advanceSettledCents).toBe(fee);
+    await api.post(`/fee-documents/${finalInvoice.id}/reopen`, { version: finalInvoice.version });
+    expect((await api.get(`/fee-documents/${proforma.id}`)).body.advanceSettledCents).toBe(fee);
+  });
+
+  it('an issue that names other figures than the draft has now is refused: the page reads them again', async () => {
+    const { api, practice, client } = await firm();
+    const draft = await create(api, { practice, recipientSubjectId: client, amountCents: 100000 });
+    const org = (await api.get('/org')).body;
+    await api.patch('/org', { version: org.version, taxRegime: 'flat_rate' });
+    const refused = await api.post(`/fee-documents/${draft.id}/issue`, { version: draft.version, issuedOn: '2027-03-15', totalCents: draft.totalCents, netCents: draft.netCents });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('fee_document_changed');
+    const now = (await api.get(`/fee-documents/${draft.id}`)).body as Doc;
+    expect((await api.post(`/fee-documents/${draft.id}/issue`, { version: now.version, issuedOn: '2027-03-15', totalCents: now.totalCents, netCents: now.netCents })).status).toBe(200);
+  });
+
+  it('an advance has no entries, is not offered to «Prepara il proforma», and an advance no fee can give is refused', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 60, description: 'Studio' });
+    const advance = await create(api, { practice, advance: true, advanceNetCents: 50000, recipientSubjectId: client });
+    expect((await api.post(`/fee-documents/${advance.id}/take`, { version: advance.version })).status).toBe(400);
+    expect((await api.patch(`/fee-documents/${advance.id}`, { version: advance.version, entryIds: [] })).status).toBe(400);
+    expect((await api.get(`/practices/${practice}/accounts`)).body.drafts).toEqual([]);
+    // In the flat-rate regime the stamp duty makes the net jump past 77,47 €: 78 € is no advance's net.
+    const org = (await api.get('/org')).body;
+    await api.patch('/org', { version: org.version, taxRegime: 'flat_rate' });
+    expect((await api.post('/fee-documents', { practice, kind: 'proforma', advance: true, advanceNetCents: 7800 })).status).toBe(400);
+    expect((await api.post('/fee-documents', { practice, kind: 'proforma', advance: true, advanceNetCents: 7800, stamp: false })).status).toBe(201);
     for (const body of [
       { practice, advance: true, take: true },
       { practice, advance: true, entryIds: [] },

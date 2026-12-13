@@ -159,7 +159,7 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
  * proforma» adds to. An invoice that follows a proforma is left out: it has no entries of its own, and refuses `take`.
  */
 async function draftsOf(tx: WorkTx, registerId: string, asked: Asked): Promise<Map<string, FeeDocumentRef[]>> {
-  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', proformaId: null, practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] });
+  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', proformaId: null, advance: false, practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] });
   const refs = await feeDocumentRefs(tx, rows.map((row) => row.id));
   const out = new Map<string, FeeDocumentRef[]>();
   for (const row of rows) {

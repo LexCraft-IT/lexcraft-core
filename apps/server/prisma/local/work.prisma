@@ -700,10 +700,12 @@ model WorkFeeDocument {
   linesJson          String?   @map("lines_json") /// class: personal; mirror: confirm
   totalCents         Int?      @map("total_cents") /// class: personal; mirror: confirm
   netCents           Int?      @map("net_cents") /// class: personal; mirror: confirm
-  // An advance's document (spec §4, C5): billed when the advance is paid; the final document of the practice deducts
-  // it, and once that one is issued names it here.
+  // An advance's document (spec §4, C5): billed when the advance is paid. `settledCents` is how much of its fee the
+  // issued documents of the practice deducted so far, kept on the proforma of an advance's pair (the pair is one
+  // advance); `deductionsJson` is what an issued document deducted, advance by advance, given back when it is reopened.
   advance            Boolean   @default(false) /// class: non-personal; mirror: yes
-  settledById        String?   @map("settled_by_id") /// class: non-personal; mirror: yes
+  settledCents       Int       @default(0) @map("settled_cents") /// class: personal; mirror: confirm
+  deductionsJson     String?   @map("deductions_json") /// class: personal; mirror: confirm
   version            Int       @default(1) /// class: non-personal; mirror: yes
   createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm

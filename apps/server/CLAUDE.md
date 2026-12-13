@@ -216,9 +216,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the firm's settings, its own percentages first; **issuing writes** them (`linesJson`, `totalCents`, `netCents`, the
   regime and the percentages) and they are never recomputed. The withholding is a switch on each document (C3).
   `issuedCents` sums the totals, `outstandingCents` the nets less what came in; a document issued before the lines has
-  one amount for both. An advance's document is asked by its net (`feeForNet`); a final document deducts the issued
-  advances of its practice and settles them when issued (`settledById`; 409 `advance_settled` on reopening one).
-  `/views/balances`: by recipient.
+  one amount for both. An advance's document is asked by its net (`feeForNet`; 400 when the stamp's jump makes that
+  net impossible). A draft deducts what is left of each issued advance of its practice, the oldest first, up to its
+  fee; issued, it writes what it took (`deductionsJson`) and adds it to the advance's `settledCents`, kept on the
+  proforma of an advance's pair so the pair is one advance; reopened, it gives back exactly that. An invoice that
+  follows a proforma bills what the proforma deducted and takes nothing itself. 409 `advance_settled` on reopening an
+  advance something deducted from. An issue may name the `totalCents` and `netCents` the page showed: 409
+  `fee_document_changed` when the firm's settings or the advances moved them. `/views/balances`: by recipient.
 - Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
   `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
   a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;

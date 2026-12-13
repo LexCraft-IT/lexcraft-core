@@ -360,7 +360,9 @@ export type WorkErrorName =
   | 'fee_document_draft'
   /** Reopening a document a collection is on. */
   | 'fee_document_collected'
-  /** Reopening an advance's document a final document already deducted (spec 2026-12-13 §4). */
+  /** Issuing a draft whose figures are no longer the ones the page named (spec 2026-12-13 §3.5). */
+  | 'fee_document_changed'
+  /** Reopening an advance's document an issued document already deducted from (spec 2026-12-13 §4). */
   | 'advance_settled'
   /** A second invoice from a proforma a live one follows; reopening a proforma an invoice follows. */
   | 'proforma_invoiced'
@@ -516,8 +518,12 @@ export interface FeeDocument {
   netCents: number;
   /** An advance's document (spec §4). */
   advance: boolean;
-  /** An advance's: the final document that deducted it, once issued. */
-  settledBy: FeeDocumentRef | null;
+  /** An advance's: how much of its fee issued documents deducted so far (the pair's, for a proforma and its invoice). */
+  advanceSettledCents: number;
+  /** An advance's: what of its fee is still to deduct. */
+  advanceLeftCents: number;
+  /** What it deducts (a draft) or deducted (issued), advance by advance (spec §4). */
+  deductions: Array<{ advance: FeeDocumentRef; cents: number }>;
   entriesMinutes: number;
   entriesCount: number;
   issuedOn: Day | null;
