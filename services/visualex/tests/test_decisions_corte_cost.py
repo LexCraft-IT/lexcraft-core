@@ -55,6 +55,14 @@ def _serve(monkeypatch, bundle: bytes):
     return calls
 
 
+@pytest.fixture
+def unsettled(monkeypatch):
+    """The copies these tests write carry the real clock (December 2026), later than the end of
+    the 2014 they read: without this they would count as holding that year whole, and the tests
+    about the bundle's day-long expiry would not reach it."""
+    monkeypatch.setattr(CorteCostReader, "_settled_from", staticmethod(lambda year: float("inf")))
+
+
 def _reader(tmp_path, today=date(2026, 10, 1)):
     return CorteCostReader(tmp_path, today=lambda: today)
 
@@ -104,6 +112,7 @@ async def test_one_download_serves_many_lookups_and_concurrent_misses(monkeypatc
     assert calls == [f"{corte_cost.BASE_URL}/P_json2001_oggi.zip"]
 
 
+@pytest.mark.usefixtures("unsettled")
 async def test_the_open_bundle_expires_after_a_day_a_closed_one_after_thirty(monkeypatch, tmp_path):
     calls = _serve(monkeypatch, make_bundle({2014: SAMPLE, 1990: []}))
     reader = _reader(tmp_path)
@@ -117,6 +126,40 @@ async def test_the_open_bundle_expires_after_a_day_a_closed_one_after_thirty(mon
     await reader.lookup(1, 1990)
     assert [c.rsplit("/", 1)[1] for c in calls] == [
         "P_json2001_oggi.zip", "P_json1981_2000.zip", "P_json2001_oggi.zip"]
+
+
+async def test_a_closed_year_of_the_open_bundle_is_read_from_a_copy_written_after_it_closed(
+        monkeypatch, tmp_path):
+    # the 2001-today bundle is 56 MB: a year before the current one does not wait a day for it
+    calls = _serve(monkeypatch, make_bundle({2014: SAMPLE, 2026: []}))
+    today = date(2026, 10, 1)
+    await _reader(tmp_path, today).lookup(1, 2014)
+    path = tmp_path / "P_json2001_oggi.zip"
+    ten_days_ago = time.time() - 10 * 24 * 3600
+    os.utime(path, (ten_days_ago, ten_days_ago))  # written in September 2026
+    reader = _reader(tmp_path, today)
+    assert (await reader.lookup(1, 2014)).ecli == "ECLI:IT:COST:2014:1"
+    assert len(calls) == 1  # no second download
+    await reader.lookup(1, 2026)  # the current year is still a day's copy
+    assert len(calls) == 2
+
+
+async def test_a_copy_written_before_a_year_closed_is_not_settled_for_it(monkeypatch, tmp_path):
+    # a copy of 20 December 2014 lacks what was deposited until the 31st: read on 10 January 2015
+    # (settled from the 3rd), it is fetched again once a day old, like any open copy
+    calls = _serve(monkeypatch, make_bundle({2014: SAMPLE, 2015: []}))
+    today = date(2015, 1, 10)
+    await _reader(tmp_path, today).lookup(1, 2014)
+    path = tmp_path / "P_json2001_oggi.zip"
+    written = time.mktime((2014, 12, 20, 12, 0, 0, 0, 0, -1))
+    os.utime(path, (written, written))
+    monkeypatch.setattr(corte_cost.time, "time", lambda: time.mktime((2015, 1, 10, 12, 0, 0, 0, 0, -1)))
+    await _reader(tmp_path, today).lookup(1, 2014)
+    assert len(calls) == 2
+    # a copy of 5 January 2015 does hold 2014 whole, and is kept for the month
+    os.utime(path, (time.mktime((2015, 1, 5, 12, 0, 0, 0, 0, -1)),) * 2)
+    await _reader(tmp_path, today).lookup(1, 2014)
+    assert len(calls) == 2
 
 
 async def test_something_that_is_not_a_zip_is_refused(monkeypatch, tmp_path):
@@ -193,6 +236,7 @@ def _copy_aged(tmp_path, hours: float):
     os.utime(path, (aged, aged))
 
 
+@pytest.mark.usefixtures("unsettled")
 async def test_a_failed_refresh_serves_a_past_year_from_the_copy_on_disk(monkeypatch, tmp_path):
     _copy_aged(tmp_path, hours=25)  # past the 24 hours of the bundle holding the current year
     calls = _source_down(monkeypatch)
@@ -221,6 +265,7 @@ async def test_a_failed_refresh_never_serves_the_current_year_from_an_old_copy(m
         await _reader(tmp_path).lookup(1, 2026)
 
 
+@pytest.mark.usefixtures("unsettled")
 async def test_a_stale_copy_confirms_a_decision_it_holds_and_never_denies_one(monkeypatch,
                                                                               tmp_path):
     _copy_aged(tmp_path, hours=25)
@@ -250,6 +295,7 @@ async def test_a_copy_written_during_a_year_cannot_deny_that_years_later_decisio
     assert (await reader.lookup(1, 2026)).identita.key() == "corte_costituzionale:1:2026"
 
 
+@pytest.mark.usefixtures("unsettled")
 async def test_a_copy_is_judged_stale_at_every_lookup_not_when_its_year_was_read(monkeypatch,
                                                                                  tmp_path):
     _copy_aged(tmp_path, hours=1)  # within the 24 hours: it may deny a number

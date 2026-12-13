@@ -5,7 +5,11 @@ never contacts it. Each decision links to its page there (scheda-pronuncia/<anno
 which the reader's browser opens. The complete source is the open-data distribution of
 dati.cortecostituzionale.it: three range bundles of per-year JSON (latin-1), the last one
 regenerated daily. A bundle is kept on disk (closed ranges for 30 days, the current one for 24
-hours: D3 of the 2026-08-29 design) and only the requested year is read out of it. When a
+hours: D3 of the 2026-08-29 design) and only the requested year is read out of it. A year before
+the current one that the 2001-today bundle holds is read from a copy written after that year had
+closed for up to 30 days too, not 24 hours: the file is 56 MB and takes about 9 s to fetch, and a
+closed year no longer changes (measured 13 December 2026: 242/2019 in 7.9 s was this
+download). When a
 refresh fails, the copy on disk still confirms a decision it holds for a year before the
 current one, however old; a number it does not hold may have been deposited after the copy was
 written, so it cannot be verified: `lookup` raises ValueError (the resolver answers 503), never
@@ -35,7 +39,7 @@ import zipfile
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import aiohttp
@@ -235,18 +239,31 @@ class CorteCostReader:
                 return name, (OPEN_TTL if high >= self.today().year else CLOSED_TTL)
         return None
 
-    async def _bundle_path(self, name: str, ttl: int,
-                           allow_stale: bool = False) -> tuple[Path, bool]:
+    @staticmethod
+    def _settled_from(year: int) -> float:
+        """From when a copy of a bundle holds `year` whole: the bundle is regenerated daily and a
+        decision is numbered in the year it is deposited, so a copy written two days after the
+        year's end has them all (the slack covers a generation that ran before the last deposits)."""
+        return datetime(year + 1, 1, 3).timestamp()
+
+    async def _bundle_path(self, name: str, ttl: int, allow_stale: bool = False,
+                           settled_from: float | None = None) -> tuple[Path, bool]:
         """The bundle on disk, downloaded again once older than `ttl`, and whether it is a
         stale copy. When that refresh fails and an older copy will do (`allow_stale`: a year
         before the current one), the copy on disk is served and `stale` is True; otherwise the
         failure propagates. A stale copy was written at some earlier time, so it can hold the
-        decisions deposited by then and no others: it confirms, it never denies."""
+        decisions deposited by then and no others: it confirms, it never denies.
+        `settled_from` is the moment from which a copy holds the whole of a closed year the open
+        bundle carries: such a copy is as good as a closed bundle's, and is kept `CLOSED_TTL`."""
         path = self.cache_dir / name
         lock = self._locks.setdefault(name, asyncio.Lock())
         async with lock:  # concurrent misses wait for the same download
-            if path.exists() and time.time() - path.stat().st_mtime < ttl:
-                return path, False
+            if path.exists():
+                written = path.stat().st_mtime
+                age = time.time() - written
+                if age < ttl or (settled_from is not None and written >= settled_from
+                                 and age < CLOSED_TTL):
+                    return path, False
             try:
                 result = await decisions_http_client.request(
                     "GET", f"{BASE_URL}/{name}", source="corte_cost", text_encoding="latin-1",
@@ -267,7 +284,9 @@ class CorteCostReader:
         found = self._bundle(year)
         if found is None:
             return [], False
-        path, stale = await self._bundle_path(*found, allow_stale=year < self.today().year)
+        past = year < self.today().year
+        path, stale = await self._bundle_path(
+            *found, allow_stale=past, settled_from=self._settled_from(year) if past else None)
         key = (found[0], path.stat().st_mtime, year)
         if key not in self._years:
             try:
