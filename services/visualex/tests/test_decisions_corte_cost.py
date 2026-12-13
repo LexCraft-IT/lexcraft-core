@@ -137,6 +137,26 @@ def test_the_head_is_added_after_the_reasoning_is_split_off():
     assert testo["epigrafe"].endswith("ha pronunciato la seguente\nORDINANZA\n\nnel giudizio.")
 
 
+def test_a_record_without_text_gets_no_head():
+    # published before its text: the reader must still say the text is missing
+    record = {"numero_pronuncia": "7", "anno_pronuncia": "2026", "tipologia_pronuncia": "S",
+              "collegio": "composta dai signori: Presidente: P.", "epigrafe": "", "testo": "",
+              "dispositivo": ""}
+    assert to_decision(record).testo == {}
+
+
+def test_the_index_holds_the_text_without_the_courts_head():
+    from visualex_api.services.decisions.corte_cost_search import _row
+    record = {"numero_pronuncia": "6", "anno_pronuncia": "2014", "tipologia_pronuncia": "S",
+              "collegio": "composta dai signori: Presidente: Mario ROSSI",
+              "epigrafe": "ha pronunciato la seguente\nnel giudizio", "testo": "Ritenuto in fatto.",
+              "dispositivo": "dichiara"}
+    testo = _row(record)[-1]
+    assert "ROSSI" not in testo and "LA CORTE COSTITUZIONALE" not in testo
+    assert testo.startswith("ha pronunciato la seguente")
+    assert "Ritenuto in fatto." in testo and testo.endswith("dichiara")
+
+
 async def test_an_ordinanza(monkeypatch, tmp_path):
     _serve(monkeypatch, make_bundle({2014: SAMPLE}))
     ordinanza = next(r for r in SAMPLE if r["tipologia_pronuncia"] == "O")

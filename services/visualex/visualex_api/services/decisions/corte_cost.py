@@ -167,6 +167,12 @@ _KIND_PRESENT = re.compile(
     + r")\b", re.IGNORECASE)
 
 
+def court_head(collegio: str) -> str:
+    """The head `with_head` puts before the epigrafe, as it stands at the start of the served
+    epigrafe; empty when the record has no `collegio`."""
+    return f"{_COURT}\n{collegio}" if collegio else ""
+
+
 def with_head(epigrafe: str, collegio: str, tipo: str | None) -> str:
     """The epigrafe with the head the open data keep apart: the court's name and the bench before
     it, and the kind of act after its opening «ha … la seguente» (unless that is already followed
@@ -189,12 +195,15 @@ def to_decision(rec: dict) -> Decision:
     if epigrafe and not motivazione:
         # most ordinanze: the open data leave `testo` empty and the reasoning in the epigrafe
         epigrafe, motivazione = split_epigrafe(epigrafe)
-    # after the split, so that the bench never takes part in looking for the reasoning
-    collegio = clean(rec.get("collegio"))
+    dispositivo = clean(rec.get("dispositivo"))
+    # after the split, so that the bench never takes part in looking for the reasoning; and only
+    # with some text: a record published before its text keeps no text at all, so the reader says
+    # the text is missing and the lookup is cached as such, not as found
+    collegio = clean(rec.get("collegio")) if (epigrafe or motivazione or dispositivo) else ""
     full = with_head(epigrafe, collegio, tipo)
-    head = "\n".join(part for part in (_COURT, collegio) if part)
+    head = court_head(collegio)
     testo = {key: line_paragraphs(value) for key, value in (
-        ("motivazione", motivazione), ("dispositivo", clean(rec.get("dispositivo")))) if value}
+        ("motivazione", motivazione), ("dispositivo", dispositivo)) if value}
     if collegio and full.startswith(head):
         # The head stays as the open data write it, apart from the epigrafe: its short lines would
         # otherwise change the measure the epigrafe's lines are joined by (477 records), and the

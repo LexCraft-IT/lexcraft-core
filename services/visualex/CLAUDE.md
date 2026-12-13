@@ -646,7 +646,8 @@ POST unless noted, JSON bodies.
   for up to 30 days when the copy was written from the 15th of January after that year, not for a day
   only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026). The court's
   head (name and bench) is laid out apart from the epigrafe it opens, so its short lines never change
-  how the epigrafe's are joined.
+  how the epigrafe's are joined; a record with no text yet gets no head, so it still reads as a
+  decision without its text.
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice
@@ -661,8 +662,9 @@ POST unless noted, JSON bodies.
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
   (words only; a `norma` is a 400) answers from a local index of the court's open data, 1956 to today
-  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves, built from the range bundles
-  on disk into `download/cache/corte_cost/index-v1.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
+  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves without the court's head, so a
+  judge's name never finds every decision they sat on, built from the range bundles
+  on disk into `download/cache/corte_cost/index-v2.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
   decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build writes year by year, one year's rows
   in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
   a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
