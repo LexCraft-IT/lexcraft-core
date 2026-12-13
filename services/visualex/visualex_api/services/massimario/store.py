@@ -29,7 +29,11 @@ The store is derived: deleting it costs one rebuild, and it is not in `scripts/d
 from __future__ import annotations
 
 import contextlib
-import fcntl
+try:  # Mac and Linux; Windows (the desktop app's scrapers' process) locks with msvcrt instead
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
+    import msvcrt
 import html
 import json
 import os
@@ -565,13 +569,29 @@ def _build_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "w") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+            _lock(handle)
+        except OSError as exc:  # BlockingIOError (flock), PermissionError (msvcrt): another build holds it
             raise StoreBusy(f"un'altra costruzione del deposito è in corso: {path}") from exc
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            _unlock(handle)
+
+
+def _lock(handle) -> None:
+    """An exclusive lock on the open file, never waiting: Mac and Linux `flock`, Windows `msvcrt.locking`."""
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:  # pragma: no cover - Windows
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def _unlock(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    else:  # pragma: no cover - Windows
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _now() -> str:

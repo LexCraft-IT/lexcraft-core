@@ -889,3 +889,27 @@ async def test_route_volumes_unexpected_failure_is_a_500_that_names_the_route_on
     logged = out.out + out.err + caplog.text
     assert "Rassegne volumes read failed unexpectedly" in logged and route in logged and "RuntimeError" in logged
     assert "918273645" not in logged and "564738291" not in logged
+
+
+def test_the_store_imports_where_there_is_no_fcntl():
+    """Windows has no fcntl: the desktop app's scrapers' process imports the store there too (it failed to start on
+    Windows, 13 December 2026, `ModuleNotFoundError: No module named 'fcntl'`)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "import sys, types, importlib.abc\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'fcntl': raise ImportError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "sys.modules.pop('fcntl', None)\n"
+        "sys.modules['msvcrt'] = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None)\n"
+        "from visualex_api.services.massimario import store\n"
+        "assert store.fcntl is None\n"
+        "print('ok')\n"
+    )
+    here = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, "-c", code], cwd=here, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr[-1500:]
