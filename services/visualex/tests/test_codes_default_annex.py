@@ -99,6 +99,8 @@ async def test_another_code_keeps_its_plain_refusal():
     with patch("app.get_tree", new=AsyncMock(return_value=tree)), pytest.raises(ResourceNotFoundError) as refused:
         await ctrl.create_norma_visitata_from_data({"act_type": "codice del turismo", "article": "300"})
     assert str(refused.value).startswith("Articolo 300 non presente in ")
+    # The code the web words «art. 300 … non esiste» from (`_error_response`).
+    assert refused.value.code == "article_not_in_act"
 
 
 @pytest.mark.parametrize("norm,citation", [

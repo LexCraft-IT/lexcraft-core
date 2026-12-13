@@ -239,6 +239,20 @@ request come on top. A Corte costituzionale call makes at most one
 download, shared by concurrent callers.
 Design: `docs/superpowers/specs/2026-10-01-sentenze-design.md`.
 
+A judgment of the European Court of Human Rights (`corte` `corte_edu`) is read from HUDOC, the
+Court's own database, in English or French only, never a translation: one search by application
+number, then the text of the version first published (one more request when that text says the
+judgment was done in the other language). `numero` and `anno` are the application's («43517/09»
+is 43517 and 2009), `data` the day of the judgment, which is part of the identity because one
+application can have several judgments. Without `data` the application's only judgment is
+`trovata`, and several are `ambigua`; with a `data` no judgment has, the only judgment comes back
+as `suggerimento` of a `non_trovata`. A judgment on joined applications has the first one's
+identity (notice `causa_riunita`). The attributes are `sezione` (`grande`, `I`…`V`, `plenaria`),
+`data_decisione`, `ecli`, `parti` (the case's name as Italian lawyers cite it), `cause_riunite`
+(every application) and `lingua_testo` (`en` or `fr`). Requests leave one at a time, one attempt
+each; after a 403 or a 429 none leaves for thirty minutes and the answer is
+`fonte_non_raggiungibile` (`hudoc`). Design: `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md`.
+
 **Request Body:**
 
 | Field | Type | Required | Description |
@@ -247,6 +261,7 @@ Design: `docs/superpowers/specs/2026-10-01-sentenze-design.md`.
 | `numero` | integer | Yes | The decision's number, 1 to 999999 (a string of digits is accepted) |
 | `anno` | integer | Yes | The year of the number, from 1900 (1956 for the Corte costituzionale) to the current year. For a penal decision of the Cassazione it is the year of deposit |
 | `archivio` | string | No | `civile` or `penale` (Cassazione only). Without it both archives are read |
+| `data` | string | No | The day of the judgment, `YYYY-MM-DD` (`corte_edu` only): not before the application's year, not after today |
 | `sezione` | string | No | The section the citation names, a hint and never part of the identity (Cassazione only): `1`-`7` or `I`-`VII`, `SU`, `U` or `unite` (Sezioni Unite), `L` (lavoro), `F` (feriale), `T` (tributaria: civil section 5, and it implies `archivio` `civile` when none is given), in any case and with or without dots (`S.U.`). A form that is not recognised is ignored, with a notice |
 
 **Example Request:**

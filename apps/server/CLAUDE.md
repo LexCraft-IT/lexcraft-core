@@ -547,7 +547,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the shell obtains (`POST /__lexcraft/session` with the launch secret as a
   Bearer header, never in a URL). Locally there is no CORS, the online sections
   and the sign-in routes answer before the session (`src/local/online.ts`), and
-  the sources say the text needs the network (`src/local/sources.ts`), unless the
+  the sources go where the lawyer chose (G-764, `src/local/scrapers.ts`, spec
+  2026-12-12-desktop-self-hosted-sources): on the computer, to the scrapers' process the shell starts
+  (`services/visualex/local_app.py`; `scrapers port=<n> secret=<s>` on stdin, the secret sent as
+  `X-Lexcraft-Secret`, the same `BODY_FIELDS`), or online. Before the choice, and online,
+  they say the text needs the network (`src/local/sources.ts`), unless the
   shell names an online origin (G-659): with `LEXCRAFT_ONLINE_ORIGIN=https://<host>` (https
   only, else a warning and the 503) the source routes, exactly `SOURCE_ROUTES`, are forwarded
   there with the account's access token, which the shell writes on stdin as `access=<token>
@@ -614,6 +618,42 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   held too) and given back on success. A refusal is 429 with `Retry-After`.
   Someone who knows an email can block that sign-in for up to an hour: the
   accepted price of stopping guesses spread over many addresses.
+- **Self-service sign-up and password recovery** (spec `docs/superpowers/specs/2026-12-13-auth-self-service-design.md`).
+  Two flags, two meanings: `isVerified` is the address confirmed (by the mailed link), `isActive` an account that may
+  sign in; sign-in needs both. **Confirming never activates an account**: `isActive` comes from the registration
+  (`!REQUIRE_ADMIN_APPROVAL`, default off: the switch that closes sign-up again without a release) and from an
+  administrator; an account an administrator creates or resets is confirmed. Routes, all JSON only (415 otherwise:
+  another site's form must not post them): `POST /auth/register`, `/auth/resend-verification`, `/auth/forgot-password`
+  (**one answer, byte for byte, whatever the address**; token and mail after the answer, `mailTokenLater`), and their
+  side effects tell nothing either: a sign-in to an address not confirmed answers 401 «Invalid credentials» as a wrong
+  password, and a sign-up whose email has an account holds the username it asked for (`username_holds`) as a new
+  account would; a username in use (an account or a hold) is a 400 `username_taken`, checked before the email.
+  Addresses are lower-cased at sign-up and found without regard to case (`userByEmail`: exact, then `lower(email) =`
+  with the index `users_email_lower_idx`; **never Prisma's case-blind `equals`, an ILIKE where `_` is a wildcard**).
+  Registering an unconfirmed address again sets the new password and username (the old one held), and `POST /auth/verify-email {token, password}` checks it before spending the
+  link (a wrong one, 400 `wrong_password`, leaves it usable): whoever registered the address first cannot share the
+  account its owner confirms. It opens a session as a sign-in does, unless the account is not active
+  (`pending_approval: true`, no session). `POST /auth/reset-password {token, new_password}`: no session;
+  `tokenVersion` + 1, every web session ended, every OAuth grant revoked, every open link spent, as the
+  administrator's reset. The links live in `auth_tokens` (`src/auth/authTokens.ts`, the only writer): SHA-256 only,
+  single use, purpose checked, 24 h and 1 h, at most one live per account and purpose (a partial unique index in the
+  migration, which Prisma cannot express); a mail of one kind at most once a minute and five times an hour per
+  account (`issueToken` answers null: send nothing, answer the same); a password change, a reset and a deactivation
+  spend the open ones (`spendOpenTokens`). Mail through `src/auth/mailer.ts` (Resend's HTTP API with `fetch`,
+  `RESEND_API_KEY`, `MAIL_FROM`), the texts in `mailTemplates.ts`, the token in the link's fragment
+  (`/verify-email#token=`), the base `APP_BASE_URL` or the first `ALLOWED_ORIGINS` entry. Without the key: in
+  development the mail is logged, in production the three mail routes answer 503 `mail_unavailable` (never a crash at
+  boot). **A limiter that gives back successes does not limit a route that always succeeds**: the three mail routes
+  have their own count, every request, 10 an hour per address (an IPv6 address by its /64, `mailAddressKey`;
+  `rl:auth-mail-ip`), and at most 300 mails **sent** an hour of each kind from everyone (`AUTH_MAILS_PER_HOUR`; past
+  it nothing is issued, the user's earlier link stays valid, the log says `MAIL_BUDGET_SPENT`, the answer is
+  unchanged; a reset link goes only to a confirmed account), beside the failed-attempts
+  count of `register`; the two link routes count their failures apart from the sign-in's, 10 in 15 minutes per address
+  (`rl:auth-link-ip`). The desktop app's local mode refuses all five (`SIGN_IN_ROUTES`). Signed tokens (Bearer) carry
+  `tv`, the account's `tokenVersion`; `authenticate` and `refresh` refuse another value or none, and a password
+  change, the administrator's reset, `db:reset-admin` and the self-service reset raise it. Tests:
+  `tests/authSelfService.test.ts`, `tests/authEnumeration.test.ts` (the mailer mocked at module level, never through
+  `fetch`, which the suite's nock shim owns).
 - `src/utils/redis.ts` — `getRedisClient()`, returns `null` when disabled;
   connection errors go to the limiters' memory fallback.
 - **The web's session (A.1, step 1 of `docs/superpowers/specs/2026-11-16-web-session-cookies-design.md`).**
@@ -626,7 +666,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   10 minutes; dead rows swept at most daily on a sign-in.
   `middleware/webSession.ts`, mounted on `/api` before the ingress's login check
   and the limiters, sets `req.user` and `req.webSessionId`; a Bearer token takes
-  precedence until the web has moved. Sign-in opens a session only for a request
+  precedence until the web has moved. Its `forgetDeadSession`, at `GET /api/auth/me`,
+  clears in the 401 a session cookie that opens no session (over, revoked), so the
+  browser stops sending it: the ingress never reads a request carrying one as
+  anonymous (G-774). Sign-in opens a session only for a request
   with `X-VisuaLex-Client: web` (answering the user, no tokens), otherwise the
   tokens as before. Routes: `POST /auth/logout`, `GET /auth/sessions`,
   `DELETE /auth/sessions/:id`, `POST /auth/logout-all`. What ends sessions
@@ -651,7 +694,22 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
   the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), `authenticate`, the user's quota
+  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), the norms without a
+  login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
+  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings nor the stream, matched on
+  the path exactly as written, `anonymousPath`; per address (an IPv6 one by its /64, `addressKey`), an article opened
+  (`ANONYMOUS_READING_ROUTES`: `/fetch_article_text`, `/fetch_recitals`) is one reading per request — whatever range
+  of articles its body names, which the gate cannot see (`forward_auth` sends no body) — against
+  `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and `SCRAPE_ANON_DAY_POINTS` 300 a day —
+  «una lettura è un articolo aperto», Guglielmo 13/12 —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
+  300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
+  3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
+  `SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the
+  login. Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
+  client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
+  header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
+  range or a list under it: `infra/`, to reserve); and `/fetch_tree` and `/fetch_rubriche` would need their address
+  checked before they could join), `authenticate`, the user's quota
   (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
   the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
   detailed health page 5, a decision lookup 2, a batch of norm readings
@@ -754,6 +812,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
+  `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
+  `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings
+  on (`postLegalApi`), since the MCP server never reaches the Python API (D-037). Behind `authenticate`; the body a JSON
+  object holding only those whole numbers (else 400 `richiesta_non_valida`, nothing sent up); the API's answer as it
+  gives it, its 404 with its reason as `error`, 503 `rassegne_non_disponibili` for the store or the API down (and in
+  the desktop's local mode, which reaches no source). Delegated under `dossier:read`, one point a call, no counter.
+  Nothing of what is read is logged, no event recorded (G-748). Tests: `tests/rassegne/volumiRoutes.test.ts`.
 - **Provenance and notes** (MCP second round; spec
   `docs/superpowers/specs/2026-10-04-mcp-second-round-design.md` §5). Dossiers
   and items carry `created_by_client_id`/`_name`: the connected application
@@ -912,7 +978,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Consiglio di Stato, the C.G.A.R.S. and the TAR (`norms/adminCourts.ts`: `provvedimento`, the kind,
   required and part of the key; a TAR's `sede`, one of the 29 of `conventions/sources/tar-seats.json`,
   of which `SEATS` is a copy pinned by `tests/norms/adminCourts.test.ts`; numbers to 99999, years from
-  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`). Its content is checked by
+  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`), and the European
+  Court of Human Rights (`norms/eduCourt.ts`: `corte_edu`, `numero` and `anno` the first application's,
+  `data` the day of the judgment, required and part of the key `corte_edu:43517:2009:2013-01-08`; the
+  formation, the joined applications as «43517/09»; and the case's name `parti` (G-745), which is the
+  source's and never a client's: `withoutClientName` drops it from every request and from every entry
+  rebuilt from someone else's data, `norms/eduSourceName.ts` reads it from the reader's answer when the
+  single add or an update writes (an update keeps the stored one for the same judgment; the bulk asks
+  nothing and writes none), `/decisions` takes it from the answer it has already read, and
+  `eduLabelName` is the one gate: letters, digits, spaces and `. ' ’ - , & ( )`, at most 120
+  characters, a «c.» between two words, else the name is left out. The label is
+  «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri», the
+  short one has no name; design `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md` §3.2). Its content is checked by
   `schemas/decisionItem.ts` (unknown keys refused) when an item is added and
   when a decision's content is updated; it must stay aligned with the web's
   `parseSentenzaContent`, so change both together. The item's `title` follows
@@ -927,6 +1004,25 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   sources' addresses kept only when they are Normattiva's or EUR-Lex's; unknown keys dropped),
   a decision through the item schema with its label recomputed. One refused entry refuses the
   proposal whole, with an Italian 400 naming the entry, the field and why; nothing applied.
+- **Measures of the authorities in a dossier** (design
+  `docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md` §7): an item may be
+  `provvedimento`, a measure of the Garante privacy or of CONSOB: its identity and a label, never
+  its text. `norms/measures.ts` holds the identity (the authority, CONSOB's kind, the date, the
+  number as a string; a document with no number by what opens it and its day, G-752 and G-753: a
+  Garante document by its web document number, a CONSOB one by its page and `genere`), the key
+  (`garante_privacy:2023-03-30:112`, `consob:delibera:2025-07-02:23623`,
+  `garante_privacy:docweb:1712680`, `consob:pagina:<page>`) and the two labels, pinned to the golden file's `measures` by
+  `tests/norms/measures.test.ts`; the Python API holds the same identity
+  (`services/authorities/model.py`). Its content is checked by `schemas/measureItem.ts` (unknown keys
+  refused) when an item is added and when its content is updated: the identity, the Garante's
+  `docweb` or CONSOB's `pagina` and `data_pubblicazione`, `etichetta`. **The source's own title is
+  never stored** (it names the persons a measure concerns, and a dossier's content reaches the
+  mirror and the MCP dialogs), nor the portal's kind (an open list). `title` follows `etichetta`,
+  recomputed on every write (`withMeasureLabel`), and `citeStoredItem` cites a stored one from its
+  identity (`citeStoredMeasure`). The published environments, the Forum proposals, the study
+  import and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
+  unknown kind of entry), and the assistant's text routes read norms and decisions only. The web
+  must know the type before this is released: until then it shows the entry as an empty note.
 - **Deleting through a connected application, and the trash** (second-round
   spec §4.2–4.3). Scope `content:delete`: the consent page offers it apart and
   unticked, `PATCH /api/oauth/grants/:id {canDelete}` switches it, and
@@ -999,7 +1095,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   or `anno_parziale`, which the source cannot verify). Each stored decision is what the item
   schema admits, labelled by the server; `citation` names it in the answer, and a TAR read at a
   seat deduced from its region (D3) says which in `detail` («Sede dedotta dalla regione: Roma.»,
-  the seat named from the identity, never from the notice's words). In the delegated
+  the seat named from the identity, never from the notice's words). The same words may name a
+  measure of an authority (design 2026-12-12 §7; one route and one MCP tool for both, the owner's
+  decision of 13 October 2026): `/parse_decision` answers `provvedimento` for it, read before the
+  authority's name that travels beside it, `/fetch_measure` confirms it at its source, and it is
+  stored as a `provvedimento` item, told from the ones already kept by its key. One outcome is
+  the measures' alone, `not_storable`: a document that bears neither a number nor a day (an FAQ),
+  read and not kept. A measure the source does not show (`non_disponibile`) or could not check
+  (`non_verificabile`) is `unavailable`, never `does_not_exist`. In the delegated
   table with `dossier:write`, two points per reference, the unverified ones given back.
 - **`norms/citation.ts`** and **`norms/decisionCitation.ts`** — how the server names a
   source, in the source convention (spec
@@ -1139,7 +1242,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   text) — plus `GET /notifications/normas`, `GET …/unread-count`,
   `POST …/mark-read`. One `NormaWatch` row per `(userId, normaKey)` holds
   the last snapshot; a `NormaChangeNotification` is written when the
-  **text** differs. `compareNormaSnapshots` in `utils/normaWatcher.ts` is
+  **text** differs in the anchors' projection (a change of `\n` alone is none). `compareNormaSnapshots` in `utils/normaWatcher.ts` is
   the one definition of "changed" for both writers of those rows (this
   endpoint and the background watcher): compare anything but `article_text`
   and the two ping-pong false notifications forever, because each stores
@@ -1937,7 +2040,10 @@ volume and the root filesystem is read-only.
 `NORMA_WATCH_ENABLED` / `NORMA_WATCH_INTERVAL_MS` / `LEGAL_API_URL` drive the
 saved-norm watcher (see the Node backend section); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
-300, 60, 1200) size the quota behind `GET /api/auth/verify`.
+300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
+`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (articles opened: 60, 600, 300; 0 short points turns
+it off), `SCRAPE_ANON_OTHER_SHORT_POINTS` / `SCRAPE_ANON_OTHER_DAY_POINTS` (the other requests: 300, 1500) and
+`SCRAPE_ANON_GLOBAL_POINTS` (3000) the norms read without a login (G-774).
 `PRATICA_FILES_KEY` (32 bytes, base64; `openssl rand -base64 32`) and `PRATICA_FILES_DIR` drive a
 case's act files (no default for either: without them the file routes answer 503).
 `OAUTH_*` configure the authorization server (see `.env.example`);

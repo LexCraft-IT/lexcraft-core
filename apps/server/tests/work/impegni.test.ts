@@ -28,6 +28,17 @@ describe.skipIf(!onLocalFile)('POST /work/impegni', () => {
     expect((await api.post('/impegni', { kind: 'task', title: '   ' })).status).toBe(400);
   });
 
+  it('makes a plain task of a practice named by its code, in the practice\'s dossier, as an event impegno names it', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const res = await api.post('/impegni', { kind: 'task', title: 'Telefonare al cliente', practice: practice.code, plannedDate: '2027-02-01' });
+    expect(res.status).toBe(201);
+    expect(res.body.task).toMatchObject({ dossier_id: practice.dossierId, is_event_task: false, planned_date: '2027-02-01' });
+    expect((await api.post('/impegni', { kind: 'task', title: 'x', practice: 'P-999' })).status).toBe(404);
+    expect((await api.post('/impegni', { kind: 'task', title: 'x', practice: practice.code, dossierId: practice.dossierId })).status).toBe(400);
+    expect((await api.post('/impegni', { kind: 'task', title: 'x', practice: 'not a code' })).status).toBe(400);
+  });
+
   it('makes a hearing: the event and its task in one go, the task at P1, dated by the event, in the practice\'s dossier', async () => {
     const api = await lawyer();
     const { practice, proceeding } = await made(api);

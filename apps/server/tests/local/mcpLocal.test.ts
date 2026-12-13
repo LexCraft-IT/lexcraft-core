@@ -31,7 +31,7 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     const store: McpStore = mcpStore();
     const connection = await store.grant('claude-desktop', 'full', hashToken(TOKEN), new Date());
     const api: RequestHandler = (req, res, next) => void gate.pass().then(() => expressApp(req, res, next));
-    const listener = mcpListener({ store, api, accessToken: () => generateAccessToken(user.id, user.email) });
+    const listener = mcpListener({ store, api, accessToken: () => generateAccessToken(user.id, user.email, 0) });
     return { user, store, connection, listener, auth: { authorization: `Bearer ${TOKEN}` } };
   }
 

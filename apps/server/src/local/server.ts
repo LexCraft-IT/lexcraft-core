@@ -6,7 +6,7 @@ import app from '../app';
 import { sessionCookieName } from '../auth/webSession';
 import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, whenReady, windowGuard } from './guards';
 import { openWindowSession } from './profile';
-import { localSources, type SourcesForward } from './sources';
+import { localSources, type LocalForward, type SourcesForward } from './sources';
 import { onlineStatus } from './onlineStatus';
 import { mcpRoutes, type McpChannel } from './mcp';
 
@@ -37,6 +37,8 @@ export interface LocalServerOptions {
   version?: string;
   /** The online origin and the account's access (G-659): the sources are forwarded; without it they answer 503. */
   online?: SourcesForward | null;
+  /** The scrapers' process on the computer and the lawyer's choice (spec 2026-12-12 §1); null: online only, as before. */
+  local?: LocalForward | null;
   /**
    * What the app waits for before it answers: the gate of Work's one-time steps (`src/work/upgrade/startup.ts`). Its
    * first call starts them; it never rejects. Called when the shell's exchange has been answered, and by every
@@ -52,7 +54,7 @@ export interface LocalServerOptions {
  * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
  * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, ready = () => Promise.resolve(), mcp = null }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -85,7 +87,7 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   // They read the file, so they wait for it as the app does.
   const mcpPage = whenReady(ready, mcpRoutes(mcp));
   local.use((req, res, next) => (req.path.startsWith('/api/local/mcp/') ? mcpPage(req, res, next) : next()));
-  local.use(localSources(version, online));
+  local.use(localSources(version, online, onComputer));
   // The app answers /api, as online behind the ingress; its own 404 is the last word there. After the exchange above
   // it is the one part that reads the database, so it waits for the file to be ready; the online status and the
   // sources' routes before it, and the page's own files below, do not.

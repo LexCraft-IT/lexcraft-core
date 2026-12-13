@@ -30,6 +30,7 @@ import articleDiscussionRoutes from './routes/articleDiscussions';
 import forumCommunityRoutes from './routes/forumCommunity';
 import merltRoutes from './routes/merlt';
 import lingoSimulazioniRoutes from './routes/lingoSimulazioni';
+import rassegneVolumiRoutes from './routes/rassegneVolumi';
 import lingoCardsRoutes from './routes/lingoCards';
 import lingoArticoloRoutes from './routes/lingoArticolo';
 import lingoValidazioneRoutes from './routes/lingoValidazione';
@@ -50,7 +51,7 @@ import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
 import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
-import { webSession } from './middleware/webSession';
+import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
 import { localSections } from './local/online';
 import { localWork } from './local/work';
@@ -123,6 +124,8 @@ app.use('/api', csrfGuard);
 
 // The session check, which the web asks at every load: its own limit, wider than the general one and outside
 // it (G-484), so that a page making many calls does not make the check fail and look like a lost session (#459).
+// A dead session cookie is cleared in the session check's answer (G-774, middleware/webSession.ts).
+app.use('/api/auth/me', forgetDeadSession);
 app.get('/api/auth/me', sessionCheckRateLimiter, authenticate, getCurrentUser);
 
 // Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min (local mode: 1500 and 1000)
@@ -183,6 +186,7 @@ app.use('/api/merlt', merltKillSwitch, merltRoutes);
 // Same reason for LingoLex: a prefixed router authenticates once, here, instead
 // of passing through every catch-all router below first.
 app.use('/api/lingo/simulazioni', lingoSimulazioniRoutes);
+app.use('/api/rassegne', rassegneVolumiRoutes);
 app.use('/api/lingo/cards', lingoCardsRoutes);
 app.use('/api/lingo/articolo', lingoArticoloRoutes);
 app.use('/api/lingo/validazione', lingoValidazioneRoutes);

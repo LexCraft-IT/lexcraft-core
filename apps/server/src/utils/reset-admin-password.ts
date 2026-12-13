@@ -58,7 +58,7 @@ async function main() {
   const [updated, sessions] = await prisma.$transaction([
     prisma.user.update({
       where: { id: user.id },
-      data: { password: hashedPassword },
+      data: { password: hashedPassword, tokenVersion: { increment: 1 }, isVerified: true },
       select: {
         id: true,
         email: true,

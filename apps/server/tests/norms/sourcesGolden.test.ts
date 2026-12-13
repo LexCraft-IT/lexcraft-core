@@ -64,6 +64,7 @@ describe('the labels of decisions are the golden file\'s', () => {
       tipo: str('tipo'),
       data_deposito: str('data_deposito'),
       data_decisione: str('data_decisione'),
+      parti: str('parti'),
       cause_riunite: Array.isArray(attrs.cause_riunite) ? (attrs.cause_riunite as string[]) : null,
     };
   };

@@ -12,7 +12,7 @@ import { syncEventTasksOf } from './linkedTasks';
 import { areasByType } from './lists';
 import { NO_PARTY_NAMES, partyNames, restorePartiesWith, trashPartiesWith } from './parties';
 import { assertAssignable, loadPeople } from './people';
-import { assertOriginsRestorable, livePractice } from './read';
+import { assertOriginsRestorable, livePractice, practiceNames } from './read';
 import { serializePractice } from './serialize';
 import { restoreSubjectsOf } from './subjects';
 
@@ -116,7 +116,8 @@ export async function listPractices(userId: string, query: z.infer<typeof practi
     const found = await tx.workPractice.findMany({ where, orderBy: { code: 'asc' } });
     const names = await partyNames(tx, found);
     const rows = query.text ? await withText(tx, found, query.text) : found;
-    return rows.map((row) => serializePractice(row, people, names.get(row.id) ?? NO_PARTY_NAMES));
+    const titles = await practiceNames(tx, rows);
+    return rows.map((row) => serializePractice(row, people, names.get(row.id) ?? NO_PARTY_NAMES, titles.get(row.dossierId) ?? null));
   });
 }
 
@@ -153,7 +154,7 @@ async function withText<T extends { id: string; code: string; dossierId: string;
 
 /** A practice as its card answers it: with who answers for it, and its first client and counterparty by name. */
 async function answer(tx: WorkTx, row: Parameters<typeof serializePractice>[0]) {
-  return serializePractice(row, await loadPeople(tx), (await partyNames(tx, [row])).get(row.id) ?? NO_PARTY_NAMES);
+  return serializePractice(row, await loadPeople(tx), (await partyNames(tx, [row])).get(row.id) ?? NO_PARTY_NAMES, (await practiceNames(tx, [row])).get(row.dossierId) ?? null);
 }
 
 export function getPractice(userId: string, code: string) {

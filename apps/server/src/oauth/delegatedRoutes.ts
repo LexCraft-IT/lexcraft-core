@@ -114,6 +114,12 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
   { method: 'GET', path: '/dossiers/:id/contesto', scope: 'dossier:read', weight: 1 },
   { method: 'GET', path: '/dossiers/:id/files/:id/text', scope: 'dossier:text', weight: 1, counter: 'text' },
   { method: 'POST', path: '/dossiers/:id/files/atto', scope: 'dossier:write', weight: 3 },
+  // The Massimario's volumes read as books (G-749, the owner on 12 December 2026: «Subito»; design
+  // 2026-12-12-massimario-volumes): public reviews from the core's local store, the passages a signed-in user reads
+  // in the web. Under `dossier:read`, which every connection holds, rather than a scope of their own: one point a call.
+  { method: 'POST', path: '/rassegne/volumi', scope: 'dossier:read', weight: 1 },
+  { method: 'POST', path: '/rassegne/indice', scope: 'dossier:read', weight: 1 },
+  { method: 'POST', path: '/rassegne/capitolo', scope: 'dossier:read', weight: 1 },
 ];
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;

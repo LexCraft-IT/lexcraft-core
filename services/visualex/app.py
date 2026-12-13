@@ -30,12 +30,15 @@ from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
+from visualex_api.services.eurlex_dates import eu_act_dates
 from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
+from visualex_api.tools.browser import BrowserUnavailable, available as browser_available
 from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
     read_validity,
@@ -55,6 +58,10 @@ from types import SimpleNamespace
 
 from visualex_api.services.akn_fetch import fetch_act_index
 from visualex_api.services.akn_parser import presentable_title
+from visualex_api.services.authorities.citation import read_measure_citation
+from visualex_api.services.authorities.resolver import sweep_measure_caches
+from visualex_api.services.authorities.routes import fetch_measure as fetch_measure_route
+from visualex_api.services.authorities.routes import search_measures as search_measures_route
 from visualex_api.services.decisions.citation import read_decision_citation
 from visualex_api.services.decisions.eu_case_law import search_eu_case_law as search_eu_case_law_route
 from visualex_api.services.decisions.model import InvalidReference, parse_reference
@@ -84,7 +91,9 @@ from visualex_api.tools.exceptions import (
     IndexUnavailableError,
     ValidationError,
     ResourceNotFoundError,
+    ArticleNotInActError,
     RateLimitExceededError,
+    VisuaLexError,
 )
 
 # Configurazione del logging
@@ -117,6 +126,9 @@ log = structlog.get_logger()
 PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
+
+# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
+PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
 # /fetch_norm_links's limits (design 2026-10-31-document-hyperlinks §3.1): the browser cuts its
 # chunks by norms and by acts. The budget is the whole call's: a date lookup alone may take
@@ -416,6 +428,21 @@ def _part_request(data):
     return None, None
 
 
+def _code_of(norma) -> str | None:
+    """The code an article belongs to («codice penale»), as `read_unconstitutionality` names it."""
+    kind = str(getattr(norma, "tipo_atto", "") or "").strip().lower()
+    return kind if kind.startswith("codice") else None
+
+
+def _act_of(norma) -> tuple[str, str, str] | None:
+    """(number, year, kind) of the act being read, as `read_unconstitutionality` matches it; None
+    when the request does not say (a code, an act named by its alias). The kind is the URN's
+    («decreto.legislativo»), whatever spelling the request used."""
+    number, day = getattr(norma, "numero_atto", None), getattr(norma, "data", None)
+    kind = getattr(norma, "tipo_atto_urn", None) or getattr(norma, "tipo_atto", None)
+    return (str(number), str(day)[:4], str(kind)) if number and day and kind else None
+
+
 def _read_page_extras(raw, article, tree_raw=None):
     """(update notes, parts) of one cached Normattiva page, each None when unreadable: one
     reader's failure never costs the other's answer. A part's page has no tree: its parts
@@ -449,9 +476,14 @@ def _measured_code(url) -> bool:
 
 
 class NormaController:
-    def __init__(self):
+    def __init__(self, *, cors_origins: list[str] | None = None):
+        """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
+        list sends no CORS header at all: the desktop app's scrapers' process (`local_app.py`) is
+        called by its local server alone, never by a page."""
         self.app = Quart(__name__)
-        self.app = cors(self.app, allow_origin=ALLOWED_ORIGINS)
+        origins = ALLOWED_ORIGINS if cors_origins is None else cors_origins
+        if origins:
+            self.app = cors(self.app, allow_origin=origins)
         self.fetch_queue = RateLimitedTaskQueue(FETCH_QUEUE_WORKERS, FETCH_QUEUE_DELAY)
         self._cache_sweep: asyncio.Task | None = None
         self.citex = CitexService()
@@ -473,6 +505,9 @@ class NormaController:
 
     async def start_background_services(self):
         await self.fetch_queue.start()
+        # Playwright is imported when a browser is first needed (tools/browser.py): once here, off the loop, so that
+        # first use does not hold it (90-170 ms measured). Nothing happens where it is not installed.
+        await asyncio.to_thread(browser_available)
         self._cache_sweep = asyncio.create_task(self._sweep_caches())
         log.info("Background services started")
 
@@ -498,6 +533,10 @@ class NormaController:
                 await sweep_decision_caches()
             except Exception as exc:
                 log.error("Decision cache sweep failed", **failure(exc))
+            try:
+                await sweep_measure_caches()
+            except Exception as exc:
+                log.error("Measure cache sweep failed", **failure(exc))
             try:
                 await prune_normattiva_cache()
             except Exception as exc:
@@ -706,6 +745,11 @@ class NormaController:
         self.app.add_url_rule('/fetch_decision_pdf', view_func=self.fetch_decision_pdf, methods=['POST'])
         self.app.add_url_rule('/search_decisions', view_func=self.search_decisions, methods=['POST'])
         self.app.add_url_rule('/search_eu_case_law', view_func=self.search_eu_case_law, methods=['POST'])
+        # The measures of the authorities, Garante privacy and CONSOB (design 2026-12-12 §5). Not
+        # routed by the ingress nor proxied by Vite yet: the contract's list of paths, the ingress
+        # and the gate's price come in the pull request that opens them to the browser.
+        self.app.add_url_rule('/fetch_measure', view_func=self.fetch_measure, methods=['POST'])
+        self.app.add_url_rule('/search_measures', view_func=self.search_measures, methods=['POST'])
         self.app.add_url_rule('/fetch_alias_catalog', view_func=self.fetch_alias_catalog, methods=['GET'])
         # Internal: MERL-T's MassimarioAdapter only. Not routed by the ingress
         # (infra/ingress/Caddyfile routes an allowlist of prefixes) nor proxied by Vite.
@@ -713,13 +757,20 @@ class NormaController:
         # Internal: MERL-T's MassimarioAdapter only (not routed by the ingress).
         self.app.add_url_rule('/resolve_act_dates', view_func=self.resolve_act_dates, methods=['POST'])
         # The Massimario's reviews citing a norm, from the core's store (design
-        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. The web and the
-        # ingress take it in the next PR (Vite proxy, the ingress's @legal list, behind the login).
+        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. In the Vite proxy
+        # and the ingress's @legal list, behind the login.
         self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['POST'])
         # A word searched in every volume, for the page «Rassegne» (design
         # 2026-11-01-rassegne-search-page, G-404): POST only, so no address keeps the words;
         # behind the login (the ingress's @legal list) and in the Vite proxy.
         self.app.add_url_rule('/search_rassegne', view_func=self.search_rassegne, methods=['POST'])
+        # The volumes read as books, for the view «Volumi» of the page «Rassegne» (design
+        # 2026-12-12-massimario-volumes): the volumes the store holds, a volume's index, a chapter
+        # whole. POST only, a JSON body; routed by the ingress's /fetch_rassegne* and Vite's
+        # '/fetch_rassegne' prefix, behind the login, like /parse_query_batch under /parse_query*.
+        self.app.add_url_rule('/fetch_rassegne_volumi', view_func=self.fetch_rassegne_volumi, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_indice', view_func=self.fetch_rassegne_indice, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_capitolo', view_func=self.fetch_rassegne_capitolo, methods=['POST'])
         # Internal: a volume's paragraph records for MERL-T's ingestion. Not routed by the
         # ingress nor proxied by Vite, like /fetch_massimario.
         self.app.add_url_rule('/massimario/volume/<volume_id>/records', view_func=self.massimario_volume_records,
@@ -803,7 +854,7 @@ class NormaController:
                 where = "nel testo di"
             else:
                 where = f"nell'allegato {asked_annex} di" if asked_annex is not None else "in"
-            raise ResourceNotFoundError(
+            raise ArticleNotInActError(
                 f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}"
             )
 
@@ -1444,8 +1495,9 @@ class NormaController:
 
     @staticmethod
     async def _page_extras_for(scraper, nv, url, article_text):
-        """What a Normattiva article page says beside its text, `{}` for any other source:
-        its update notes (G-386) and the parts a split article is cut into (G-387).
+        """What a Normattiva article page says beside its text: its update notes (G-386) and the
+        parts a split article is cut into (G-387). For an EU act, its dates (`eu_dates`, from
+        CELLAR, collaudo F20). `{}` for any other source.
 
         Read from the page `get_document` stored in the scraper's persistent cache under
         `url` (the served page, today's when a later version was set aside), once for both,
@@ -1455,6 +1507,10 @@ class NormaController:
         unread, and say so. The AKN export's text, the last-resort fallback (an
         `AknArticleText`, `text_source` "akn"), already holds its notes and the whole article.
         """
+        if isinstance(scraper, EurlexScraper):
+            # The act's dates for the panel's «Vigenza» (collaudo F20); none when CELLAR cannot say.
+            dates = await eu_act_dates(eurlex_fetch.celex_of(url) if isinstance(url, str) else None)
+            return {'eu_dates': dates} if dates else {}
         if not isinstance(scraper, NormattivaScraper) or not nv.numero_articolo:
             return {}
         if text_source_of(article_text) == 'akn':
@@ -1484,6 +1540,17 @@ class NormaController:
             log.warning("Page extras could not be read", **failure(exc))
             log.debug("Page extras could not be read", url=str(url)[:100])
         fields = {**update_notes_fields(notes), **parts_fields(parts)}
+        # What the Corte costituzionale declared, read from those notes: the page says «in vigore»
+        # for an article the Court struck down (art. 559 c.p.), and a reader must be told (F2).
+        try:
+            unconstitutional = read_unconstitutionality(
+                notes["notes"] if notes else None, nv.numero_articolo, article_text,
+                code=_code_of(nv.norma), act=_act_of(nv.norma))
+        except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
+            log.warning("Unconstitutionality could not be read", **failure(exc))
+            unconstitutional = None
+        if unconstitutional:
+            fields['illegittimita_costituzionale'] = unconstitutional
         if getattr(nv, 'parte', None):
             # A part is one part, also when the article page that lists them has left the cache.
             fields['testo_parziale'] = True
@@ -1529,7 +1596,10 @@ class NormaController:
         # («Articolo … non presente in …»), a source's error the address it could not reach.
         log.error("Request failed", endpoint=endpoint, status=status, **failure(exc))
         log.debug("Request failed", endpoint=endpoint, error=str(exc)[:200])
-        return jsonify({'error': str(exc)}), status
+        # Beside the words, the code (`exceptions.py`): what the web words its notice from.
+        # An exception of no VisuaLex class has none: `internal_error`, like any 500.
+        code = getattr(exc, 'code', None) if isinstance(exc, VisuaLexError) else None
+        return jsonify({'error': str(exc), 'code': code or 'internal_error'}), status
 
     async def fetch_norma_data(self):
         try:
@@ -2190,6 +2260,39 @@ class NormaController:
         status = 404 if outcome.esito == 'non_trovata' else 200
         return jsonify(payload), status
 
+    async def fetch_measure(self):
+        """One measure of an authority by its reference, or one of its documents by what opens it
+        (design 2026-12-12 §5). JSON with `esito`: trovata and ambigua 200, non_trovata 404,
+        fonte_non_raggiungibile 503, richiesta_non_valida 400, errore_interno 500 (a bug: a fixed
+        body). A source that cannot be reached is never "non trovata"."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await fetch_measure_route(body)
+        except Exception as exc:
+            # a bug: a fixed body, the class and the place in the log, never the measure asked for
+            log.error("Measure lookup failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def search_measures(self):
+        """A page of an authority's own list of documents (design 2026-12-12 §5). JSON with `esito`:
+        risultati 200, richiesta_non_valida 400, fonte_non_raggiungibile 503, errore_interno 500
+        (a bug: a fixed body). The words are never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await search_measures_route(body)
+        except Exception as exc:
+            # No traceback: it ends with the message, which may quote the words searched.
+            log.error("Measure search failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
+
     async def fetch_massimario(self):
         """One element of the Massimario portal, raw. Internal route (MERL-T only)."""
         try:
@@ -2232,6 +2335,35 @@ class NormaController:
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
 
+    async def _rassegne_volumes(self, read, route):
+        """One of the three routes that read the volumes as books (`rassegne_routes`): 200, 400
+        `richiesta_non_valida`, 404 for a volume or a section the store does not hold, 503
+        `rassegne_non_disponibili`. Reads a local file only; what is read is never logged: a
+        failure names its route (a constant, given by the caller), never the request."""
+        try:
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.VOLUME_FIELDS)
+            if error:
+                return jsonify(error[0]), error[1]
+            answer, status = await read(args)
+        except Exception as exc:
+            log.error("Rassegne volumes read failed unexpectedly", route=route, **failure(exc))
+            return jsonify({'detail': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def fetch_rassegne_volumi(self):
+        """The volumes of the Massimario's reviews the store holds, newest review first:
+        `{volumi: [{id, anno, archivio, numero, titolo, passi}]}`, empty when no store is built."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_volumi, "/fetch_rassegne_volumi")
+
+    async def fetch_rassegne_indice(self):
+        """A volume's index, `{volume}` → its parts, chapters and sections with their counts."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_indice, "/fetch_rassegne_indice")
+
+    async def fetch_rassegne_capitolo(self):
+        """The chapter that holds a section, whole, `{volume, sezione}` → its sections and their
+        paragraphs, with the units before and after it."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_capitolo, "/fetch_rassegne_capitolo")
+
     async def massimario_volume_records(self, volume_id):
         """A volume's paragraph records and parse report from the store. Internal route
         (MERL-T): 200, 400, 404 `volume_non_presente`, 503 `rassegne_non_disponibili`."""
@@ -2246,8 +2378,10 @@ class NormaController:
         """Decisions as a lawyer writes them → the references /fetch_decision takes (design
         2026-10-12 §2.1). Internal route (the server's decisions route). `{citazioni: [1-10
         strings of at most 300 characters]}` → `{risultati: [...]}`, one per string, in order:
-        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`. No request
-        leaves: it reads words only."""
+        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`; a measure of an
+        authority (the Garante privacy, CONSOB) is read first, as `{provvedimento}`: the
+        reference /fetch_measure takes (design 2026-12-12 §5), which the server confirms and
+        stores as a `provvedimento` item. No request leaves: it reads words only."""
         try:
             body = await request.get_json(silent=True)
         except (RecursionError, UnicodeDecodeError):
@@ -2257,7 +2391,12 @@ class NormaController:
                 or not all(isinstance(c, str) and 0 < len(c) <= 300 for c in citazioni)):
             return jsonify({'esito': 'richiesta_non_valida',
                             'errori': {'citazioni': 'attese da 1 a 10 citazioni di al massimo 300 caratteri'}}), 400
-        return jsonify({'risultati': [read_decision_citation(c).to_dict() for c in citazioni]})
+        risultati = []
+        for citazione in citazioni:
+            provvedimento = read_measure_citation(citazione)
+            risultati.append({'provvedimento': provvedimento} if provvedimento is not None
+                             else read_decision_citation(citazione).to_dict())
+        return jsonify({'risultati': risultati})
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""
@@ -2642,6 +2781,11 @@ class NormaController:
                 as_attachment=True,
                 attachment_filename=os.path.basename(pdf_path)
             )
+        except BrowserUnavailable:
+            # The desktop app without its browser yet (G-765): said as such, for the app to offer the download.
+            log.info("PDF export needs the browser component")
+            return jsonify({'esito': 'componente_mancante', 'componente': 'chromium',
+                            'error': PDF_NEEDS_BROWSER}), 503
         except Exception as e:
             log.error("Error in export_pdf", **failure(e))
             return jsonify({'error': str(e)}), 500

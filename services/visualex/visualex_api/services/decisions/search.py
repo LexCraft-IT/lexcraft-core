@@ -152,6 +152,35 @@ def topic_clause(raw: str) -> str:
     return f'ocr:"{words}"'
 
 
+def _cleaned(raw: str) -> str:
+    return " ".join(_TOPIC_KEEP.sub(" ", raw.translate(_APOSTROPHES)).replace("_", " ").split())
+
+
+def mask_field_fits(raw: object) -> bool:
+    """Whether a mask's field survives `_clean_words` whole: it keeps at most `_TOPIC_MAX` characters
+    and cuts the rest, mid-word. The route refuses a longer field instead."""
+    return not isinstance(raw, str) or len(_cleaned(raw)) <= _TOPIC_MAX
+
+
+def _clean_words(raw: object) -> list[str]:
+    """The words of a mask's field, as the topic keeps them: letters, digits, apostrophes, hyphens."""
+    if not isinstance(raw, str):
+        return []
+    text = _cleaned(raw)[:_TOPIC_MAX]
+    return [w for w in text.split() if any(ch.isalnum() for ch in w)]
+
+
+def mask_clause(mask: dict) -> str:
+    """A legal database's mask (design 2026-12-12-case-law-search §C; G-738): «tutte» every word,
+    «frase» the words in order, «nessuna» none of these words. Each term quoted in `ocr`: words only
+    reach Solr, never a field, an operator or a local parameter of the user's."""
+    tutte, frase, nessuna = (_clean_words(mask.get(k)) for k in ("tutte", "frase", "nessuna"))
+    positive = [f'ocr:"{w}"' for w in tutte] + ([f'ocr:"{" ".join(frase)}"'] if frase else [])
+    if not positive:
+        raise ValueError("no word to look for")
+    return " AND ".join(positive) + "".join(f' -ocr:"{w}"' for w in nessuna)
+
+
 def build_query(article: str | None, topic: str | None, archivio: str | None) -> str:
     parts = [f"({c})" for c in (article, topic) if c]
     if not parts:

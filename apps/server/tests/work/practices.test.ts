@@ -16,6 +16,12 @@ describe.skipIf(!onLocalFile)('practices (spec §2.2, §7.2)', () => {
     expect(dossier).toMatchObject({ userId: api.user.id, kind: 'lavoro', name: 'P-001' });
     const named = await api.post('/practices', { name: 'Pratica Verdi' });
     expect((await prisma.dossier.findUniqueOrThrow({ where: { id: named.body.dossierId } })).name).toBe('Pratica Verdi');
+    // The answers say the practice's name, its dossier's: an AI application that wrote it reads it back (T161).
+    expect(res.body.name).toBe('P-001');
+    expect(named.body.name).toBe('Pratica Verdi');
+    expect((await api.get(`/practices/${named.body.code}`)).body.name).toBe('Pratica Verdi');
+    expect((await api.get('/practices')).body.practices.map((p: { code: string; name: string }) => [p.code, p.name])).toEqual([['P-001', 'P-001'], [named.body.code, 'Pratica Verdi']]);
+    expect((await api.get(`/views/practice/${named.body.code}`)).body.practice.name).toBe('Pratica Verdi');
   });
 
   it('names its first client and its first counterparty from its parties, and takes none of the names once written as text', async () => {

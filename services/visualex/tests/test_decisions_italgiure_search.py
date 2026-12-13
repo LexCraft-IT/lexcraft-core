@@ -167,12 +167,52 @@ def test_fragment_markers_become_ranges_and_the_text_stays_plain():
 
 @pytest.mark.parametrize("snippet", [
     "a <em>b", "a b</em> c", "a </em>b<em> c", "<em>a<em>b</em>c</em>", "a <em></em> b",
-    "<EM>a</EM> b", "<em>perché</em> <em>x</em><em></em>", "😀 <em>b</em> 😀<em>c</em>", ""])
-def test_ranges_are_always_inside_the_text_sorted_and_not_empty(snippet):
-    out = fragment_ranges(snippet)
+    "<EM>a</EM> b", "<em>perché</em> <em>x</em><em></em>", "😀 <em>b</em> 😀<em>c</em>", "",
+    "fine.<em>Inizio</em>,<em>poi</em>2026<em>dal</em>"])
+@pytest.mark.parametrize("unglue", [False, True])
+def test_ranges_are_always_inside_the_text_sorted_and_not_empty(snippet, unglue):
+    out = fragment_ranges(snippet, unglue=unglue)
     ranges = out["evidenziati"]
     assert all(0 <= s < e <= len(out["testo"]) for s, e in ranges)
     assert all(a[1] <= b[0] for a, b in zip(ranges, ranges[1:]))
+
+
+@pytest.mark.parametrize("glued, spaced", [
+    # the archive's OCR joins a line's end to the next line's start with nothing between (collaudo F9)
+    ("della domanda.Quanto alla", "della domanda. Quanto alla"),
+    ("Tribunale di Arezzo.In specie", "Tribunale di Arezzo. In specie"),
+    ("Francesca Fiecconi:Numero registro", "Francesca Fiecconi: Numero registro"),
+    ("c.c.),alla mancata", "c.c.), alla mancata"),
+    ("2025;Udita la relazione", "2025; Udita la relazione"),
+    ("del 14 ottobre2026 dal", "del 14 ottobre 2026 dal"),
+    ("pubblicata in data30 gennaio", "pubblicata in data 30 gennaio"),
+    ("del 27 novembre 2026dal Consigliere", "del 27 novembre 2026 dal Consigliere"),
+    ("settembre 2026 dallaConsigliera dott.ssa", "settembre 2026 dalla Consigliera dott.ssa"),
+    ("raccolta generale 31528/2026Numero sezionale", "raccolta generale 31528/2026 Numero sezionale"),
+])
+def test_the_ocr_s_glued_line_ends_are_spaced_where_they_can_be_told(glued, spaced):
+    assert fragment_ranges(glued, unglue=True)["testo"] == spaced
+
+
+@pytest.mark.parametrize("text", [
+    # what only looks glued: abbreviations, citations, numbers, suffixes, names
+    "art. 2043 c.c.", "art.2043 cod. civ.", "S.p.A.", "D.Lgs. n. 165/2001", "Cass. S.U. n. 31310/2024",
+    "art. 615ter c.p.", "art. 2-bis", "1,5 per cento", "n.2152/2025", "ex art.117 Cost.", "McDonald",
+    "dell'Avvocatura", "C-311/18", "avevaaderito", "2 Cost.", "art. 3 TUE", "reg. UE 2016/679",
+    "100mila euro", "un 22enne", "il 18esimo",
+])
+def test_what_is_not_surely_glued_stays_as_it_is(text):
+    assert fragment_ranges(text, unglue=True)["testo"] == text
+
+
+def test_the_ranges_move_with_the_spaces_put_in():
+    out = fragment_ranges("ex <em>art</em>. <em>2043</em> c.c.),alla domanda.<em>Quanto</em> alla", unglue=True)
+    assert out["testo"] == "ex art. 2043 c.c.), alla domanda. Quanto alla"
+    assert [out["testo"][s:e] for s, e in out["evidenziati"]] == ["art", "2043", "Quanto"]
+
+
+def test_without_unglue_the_text_is_the_source_s():
+    assert fragment_ranges("domanda.Quanto")["testo"] == "domanda.Quanto"
 
 
 def test_an_uppercase_marker_is_a_marker():

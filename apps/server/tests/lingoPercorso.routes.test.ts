@@ -38,7 +38,7 @@ async function state(user: TestUser, cardId: string, dueDay: string, lastReviewA
 
 // The clock jumps days in these tests, past the one-hour life of the helper's token.
 function longLived(user: TestUser) {
-  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access' }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: 'a' });
+  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access', tv: 0 }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: 'a' });
   return { Authorization: `Bearer ${token}` };
 }
 

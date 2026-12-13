@@ -137,11 +137,42 @@ def _count(soup: BeautifulSoup) -> int:
     search page itself, served again, has no count."""
     # under the results' heading: the form has an empty banner of the same class, for its own messages
     count = _line(soup.select_one(".results__heading .summary__count"))
-    if re.fullmatch(r"[1-9][0-9]{0,8}", count):
-        return int(count)
+    # the search by words counts thousands («11576» measured on 12 December 2026); a separator is read too
+    if re.fullmatch(r"[1-9][0-9]{0,8}|[1-9][0-9]{0,2}(?:[.\u00a0 ][0-9]{3}){1,2}", count):
+        return int(re.sub(r"\D", "", count))
     if not count and _NO_RESULT.fullmatch(_line(soup.select_one(".results__heading .banner__noresult"))):
         return 0
     raise SourceChanged("giustizia-amministrativa: pagina dei risultati non riconosciuta")
+
+
+def read_row(reference: Tag, *, link_required: bool = True) -> Result:
+    """One row of a results page, from its reference line and the card around it. A row the reader
+    cannot read is a changed source, never dropped in silence. The search by words (`ga_search`) draws
+    its rows another way, the document's link on the print button and «#» on the title; it opens a
+    measure by its number afterwards, so it reads a row without the link (`link_required=False`:
+    any link of the card on the document host, else "")."""
+    # «<b>SENTENZA</b> sede di <b>CONSIGLIO DI STATO</b>, sezione <b>SEZIONE 6</b>, numero provv.: <b>201902270</b>»
+    markup = str(reference)
+    first = reference.find("b")
+    m = _NUMBER.match(_bold(markup, "numero provv.:") or "")
+    card = reference.find_parent(class_="service-card")
+    links = card.select("a.visited-provvedimenti[href]" if link_required else "a[href]")
+    link = next((a["href"] for a in links
+                 if urlparse(a["href"]).scheme == "https" and urlparse(a["href"]).hostname == _DOCUMENT_HOST), None)
+    if (link is None and link_required) or first is None or m is None:
+        # never dropped in silence: a row the reader cannot read could be the one asked for
+        raise SourceChanged("giustizia-amministrativa: una riga dei risultati non è leggibile")
+    metas = [_line(meta) for meta in card.select(".service-card__meta")]
+    return Result(
+        kind=first.get_text(" ", strip=True),
+        sede=_bold(markup, "sede di") or "",
+        sezione=_bold(markup, "sezione"),
+        anno=int(m.group(1)), numero=int(m.group(2)),
+        # the portal writes «NGR» for the general register number (NRG)
+        nrg=next((t[4:].strip() for t in metas if t.startswith(("NGR:", "NRG:"))), None) or None,
+        ecli=next((t for t in metas if t.startswith("ECLI:")), None),
+        url=link or "",
+    )
 
 
 def read_results(page: str) -> list[Result]:
@@ -153,30 +184,7 @@ def read_results(page: str) -> list[Result]:
     # a page the reader does not read whole (or one that says «0» above a list)
     if len(references) != min(announced, _PAGE_SIZE):
         raise SourceChanged("giustizia-amministrativa: risultati diversi da quelli annunciati")
-    results = []
-    for reference in references:
-        # «<b>SENTENZA</b> sede di <b>CONSIGLIO DI STATO</b>, sezione <b>SEZIONE 6</b>, numero provv.: <b>201902270</b>»
-        markup = str(reference)
-        first = reference.find("b")
-        m = _NUMBER.match(_bold(markup, "numero provv.:") or "")
-        card = reference.find_parent(class_="service-card")
-        link = next((a["href"] for a in card.select("a.visited-provvedimenti[href]")
-                     if urlparse(a["href"]).scheme == "https" and urlparse(a["href"]).hostname == _DOCUMENT_HOST), None)
-        if link is None or first is None or m is None:
-            # never dropped in silence: a row the reader cannot read could be the one asked for
-            raise SourceChanged("giustizia-amministrativa: una riga dei risultati non è leggibile")
-        metas = [_line(meta) for meta in card.select(".service-card__meta")]
-        results.append(Result(
-            kind=first.get_text(" ", strip=True),
-            sede=_bold(markup, "sede di") or "",
-            sezione=_bold(markup, "sezione"),
-            anno=int(m.group(1)), numero=int(m.group(2)),
-            # the portal writes «NGR» for the general register number (NRG)
-            nrg=next((t[4:].strip() for t in metas if t.startswith(("NGR:", "NRG:"))), None) or None,
-            ecli=next((t for t in metas if t.startswith("ECLI:")), None),
-            url=link,
-        ))
-    return results
+    return [read_row(reference) for reference in references]
 
 
 def document_format(url: str) -> str | None:
