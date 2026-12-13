@@ -32,6 +32,7 @@ from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
 from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
+from visualex_api.tools.browser import BrowserUnavailable
 from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
@@ -118,6 +119,9 @@ log = structlog.get_logger()
 # /parse_query_batch's limits (design 2026-10-29-document-analysis §4.4). 200 strings of 200
 # characters can pass 48 KB once accents and JSON escapes are counted: the caller cuts its
 # chunks by count and by bytes.
+# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
+PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
+
 PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
@@ -2736,6 +2740,11 @@ class NormaController:
                 as_attachment=True,
                 attachment_filename=os.path.basename(pdf_path)
             )
+        except BrowserUnavailable:
+            # The desktop app without its browser yet (G-765): said as such, for the app to offer the download.
+            log.info("PDF export needs the browser component")
+            return jsonify({'esito': 'componente_mancante', 'componente': 'chromium',
+                            'error': PDF_NEEDS_BROWSER}), 503
         except Exception as e:
             log.error("Error in export_pdf", **failure(e))
             return jsonify({'error': str(e)}), 500
