@@ -644,7 +644,10 @@ POST unless noted, JSON bodies.
   holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`; a year
   before the current one is read from a copy of the 2001-today bundle, 56 MB and about 9 s to fetch,
   for up to 30 days when the copy was written from the 15th of January after that year, not for a day
-  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026).
+  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026). The court's
+  head (name and bench) is laid out apart from the epigrafe it opens, so its short lines never change
+  how the epigrafe's are joined; a record with no text yet gets no head, so it still reads as a
+  decision without its text.
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice
@@ -659,8 +662,9 @@ POST unless noted, JSON bodies.
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
   (words only; a `norma` is a 400) answers from a local index of the court's open data, 1956 to today
-  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves, built from the range bundles
-  on disk into `download/cache/corte_cost/index-v1.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
+  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves without the court's head, so a
+  judge's name never finds every decision they sat on, built from the range bundles
+  on disk into `download/cache/corte_cost/index-v2.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
   decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build writes year by year, one year's rows
   in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
   a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
@@ -1391,10 +1395,16 @@ Breaking one of these breaks the product. Read before editing.
     characters (the texts before about 2001): the page draws a paragraph only between blank
     lines, so without it a block is one paragraph. Both add line breaks and nothing else.
     Whatever changes the shape of what a reader returns must raise the version in its cache
-    key (`italgiure:v4:…`, `corte_cost:v2:…`, `curia:v1:…`, one answer per case: the list of its
+    key (`italgiure:v4:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
     judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
     number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
     so Task 7c raised no version of its own.
+    The Corte costituzionale's epigrafe opens with the court's head (`corte_cost.with_head`, the one
+    change of characters the freeze has allowed, the owner's order of 13 December 2026, key `v3`): the
+    record's `collegio` field, which the reader used to drop (22,449 of 22,450 records have it), after
+    «LA CORTE COSTITUZIONALE», and «SENTENZA» or «ORDINANZA» after «ha pronunciato la seguente»; those
+    two formulas are in no field of the open data, so they are ours, kept in `_COURT` and `_KIND_WORD`.
+    A record with no `collegio` is left as it was.
     The characters of a decision's text are to be frozen like an article's (root rule 23): the readers
     may add or move `\n` and move a boundary between blocks, never change another character, and a
     cache version bump is for shape only. `tests/test_decisions_text_frozen.py` (synthetic PDFs
