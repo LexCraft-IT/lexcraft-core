@@ -331,7 +331,7 @@ async function main(): Promise<void> {
     store: mcpStore,
     files: mcpFiles,
     api: whenReady(gate.pass, app),
-    accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email),
+    accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email, profile.tokenVersion),
   }));
   let mcpOpen = false;
   let mcpWanted = false;

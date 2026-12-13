@@ -7,6 +7,7 @@ import { deleteUserAccount } from '../lingo/deleteUserAccount';
 import { logModeration } from '../forum/moderationLog';
 import { revokeUserWebSessions } from '../auth/webSession';
 import { revokeUserGrants } from '../oauth/tokens';
+import { spendOpenTokens } from '../auth/authTokens';
 
 // Validation schemas
 const createUserSchema = z.object({
@@ -185,6 +186,8 @@ export const createUser = async (req: Request, res: Response) => {
       password: hashedPassword,
       isAdmin: data.isAdmin,
       isActive: data.isActive,
+      // An administrator vouches for the account: it signs in without confirming its address.
+      isVerified: true,
     },
   });
 
@@ -280,7 +283,11 @@ export const updateUser = async (req: Request, res: Response) => {
       },
     });
     // A deactivated account's web sessions go (A.1, D3): they already stop working, an inactive user being refused.
-    if (data.isActive === false) await revokeUserWebSessions(id, undefined, tx);
+    if (data.isActive === false) {
+      await revokeUserWebSessions(id, undefined, tx);
+      // A link mailed before must not sign the account in, or set its password, once it is disabled.
+      await spendOpenTokens(id, tx);
+    }
     return updated;
   });
 
@@ -350,10 +357,11 @@ export const resetPassword = async (req: Request, res: Response) => {
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id },
-      data: { password: hashedPassword },
+      data: { password: hashedPassword, tokenVersion: { increment: 1 }, isVerified: true },
     });
     await revokeUserWebSessions(id, undefined, tx);
     await revokeUserGrants(id, tx);
+    await spendOpenTokens(id, tx);
   });
 
   res.json({ message: 'Password reset successfully' });
