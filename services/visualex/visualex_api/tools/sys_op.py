@@ -1,7 +1,15 @@
+from __future__ import annotations
+
 import os
+from typing import TYPE_CHECKING
+
 import structlog
 from bs4 import BeautifulSoup
-from playwright.async_api import async_playwright, Browser, BrowserContext
+
+from visualex_api.tools.browser import async_playwright
+
+if TYPE_CHECKING:  # the types only: Playwright is imported when a browser is needed (tools/browser.py)
+    from playwright.async_api import Browser, BrowserContext
 
 from visualex_api.services.http_client import http_client
 from visualex_api.tools.exceptions import NetworkError, ParsingError

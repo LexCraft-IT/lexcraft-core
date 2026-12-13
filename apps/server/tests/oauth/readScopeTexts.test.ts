@@ -27,7 +27,7 @@ describe('the text of a dossier’s norms, for a connected application', () => {
 
   beforeEach(async () => {
     alice = await createTestUser('read-scope-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Pratica' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Pratica' })).body.id;
     const added = await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice))
       .send({ itemType: 'norm', title: 'Art. 2043', content: STORED });
     expect(added.status).toBe(201);
