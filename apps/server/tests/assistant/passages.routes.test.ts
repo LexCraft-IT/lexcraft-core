@@ -74,7 +74,7 @@ describe('D7b and D8 — an entry’s text and the glosses proposed on it', () =
     });
     nock(API).post('/fetch_decision').times(500).reply(() => [200, { esito: 'trovata', identita: { corte: 'cassazione', archivio: 'penale', numero: 10787, anno: 2024 }, attributi: {}, testo: DECISION_TEXT }]);
     alice = await createTestUser('passages-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Pratica' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Pratica' })).body.id;
     const add = (body: object) => request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send(body);
     normId = (await add({ itemType: 'norm', title: 'Art. 1453', content: { ...NORM, _dossierMeta: { important: true } } })).body.id;
     decisionId = (await add({ itemType: 'sentenza', title: 'x', content: SENTENZA })).body.id;

@@ -1,6 +1,7 @@
 # Two MCP servers: LexCraft (web) and LexCraft (app)
 
-Status: proposal, 13 December 2026. tsk T170. Nothing is built yet; §6 holds the questions for the owners.
+Status: 13 December 2026, tsk T170. §2, §3 (web side) and §5 are built: lexcraft-mcp #22, this pull request, and
+lexcraft-web's and lexcraft-app's. The app's practice tools come next. §4 waits for the owners (§6).
 
 Asked on 13 December, in the owner's words: «allora per l'mcp dobbiamo separare bene lexcraft app e lexcraft web.
 Poi pare che l'mcp si chiami ancora visualex.» And then: «perchè l'mcp dell'app è locale, mentre quello web attinge ad
@@ -60,8 +61,13 @@ is the gap the owner names.
 | (not built) source readers of the local spec §4.2 | — | yes, T161 Q1 | `lexcraft_leggi_norma`, `lexcraft_leggi_sentenza`, `lexcraft_cerca_sentenze` |
 
 The app's dossier tools reach the local server through the private channel: its allow-list (`MCP_ROUTES`) gains the
-dossier routes, practices only. The online core refuses a work dossier from a delegated token (the MCP's), so the rule
-holds even against an old client.
+dossier routes, practices only (a pull request of its own, after this one).
+
+The online core holds the rule whatever client calls it (`middleware/delegated.ts`): a delegated `POST /dossiers`
+whose kind is not `studio` is refused (403 `practice_in_app`), a delegated call on a practice is the route's own 404,
+and the list a delegated caller reads holds study dossiers only. LC56's three delegated routes (a practice's
+instructions and files, a file's text, an act deposited) leave the delegated table. The consent page's words follow:
+«i tuoi dossier di studio», no instructions and no acts.
 
 `conventions/contract/` lists no tool names today: nothing to change there. lexcraft-mcp's `scripts/e2e.mjs` and the
 parity exercise of T161 run again on both servers after the change.

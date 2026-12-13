@@ -176,7 +176,7 @@ function tellApart(corte: unknown, candidates: DecisionItemContent[]): string {
   const families = new Set(candidates.map((c) => kindFamily(c.provvedimento)));
   // two kinds of one family (an ordinanza cautelare and a collegiale): the words cannot tell them apart
   if (candidates.length > 1 && families.size === 1 && !families.has(null)) {
-    return 'Sono provvedimenti dello stesso tipo: aprili in VisuaLex per scegliere quello giusto.';
+    return 'Sono provvedimenti dello stesso tipo: aprili in LexCraft per scegliere quello giusto.';
   }
   return 'Indica il tipo di provvedimento (sent., ord. o decr.).';
 }
@@ -243,9 +243,9 @@ const MEASURE_NOT_KNOWN = 'La fonte non conosce questo provvedimento.';
 const MEASURE_NOT_SHOWN =
   'Il sito dell\'autorità non mostra questo documento (numero inesistente, o pubblicato solo come file): non verificabile, quindi non aggiunto.';
 const MEASURE_NOT_VERIFIABLE = 'L\'elenco della fonte è troppo lungo per verificarlo: aggiungi la data del provvedimento.';
-const MEASURE_UNREADABLE = 'La fonte descrive questo provvedimento in un modo che VisuaLex non sa ancora conservare: non aggiunto.';
+const MEASURE_UNREADABLE = 'La fonte descrive questo provvedimento in un modo che LexCraft non sa ancora conservare: non aggiunto.';
 const MEASURE_NOT_STORABLE =
-  'È un documento senza numero né data (per esempio una FAQ): VisuaLex lo legge, ma non lo conserva in una pratica.';
+  'È un documento senza numero né data (per esempio una FAQ): LexCraft lo legge, ma non lo conserva in una pratica.';
 
 const romeToday = (): string => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
 
@@ -351,7 +351,7 @@ export async function resolveDecisionReferences(references: string[]): Promise<D
       return {
         outcome: 'court_not_supported',
         court,
-        detail: `VisuaLex non legge ancora le decisioni di questa corte (${court}): non è stata aggiunta.`,
+        detail: `LexCraft non legge ancora le decisioni di questa corte (${court}): non è stata aggiunta.`,
       };
     }
     if (!isObject(reading.riferimento)) return { outcome: 'not_recognised', detail: NOT_RECOGNISED };

@@ -236,7 +236,8 @@ const moveDossierItemSchema = z.object({
  */
 export const listDossiers = async (req: Request, res: Response) => {
   const dossiers = await prisma.dossier.findMany({
-    where: { userId: req.user!.id },
+    // A connected application sees study dossiers only: the practices are the desktop app's (T170).
+    where: { userId: req.user!.id, ...(req.delegation ? { kind: 'studio' as const } : {}) },
     include: DOSSIER_INCLUDE,
     orderBy: { createdAt: 'desc' },
   });
