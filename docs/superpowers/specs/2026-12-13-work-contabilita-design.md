@@ -1,6 +1,6 @@
 # Work: «Contabilità», one place for time, fees, advances and collections (T169)
 
-Status: draft, 13 December 2026. It extends `2026-12-07-work-time-fees-design.md` («B3» below), which stays the
+Status: decided, 13 December 2026 (the owner's answers C1…C6, below). It extends `2026-12-07-work-time-fees-design.md` («B3» below), which stays the
 contract for entries, rates, fee documents and collections; this design changes what B3 left out on purpose, and only
 where the owner's answers of 13 December say so (C1…C6 below). Local mode only, as B3: every table and route is the
 desktop app's, and nothing here reaches LexCraft's servers (G-621, G-644).
@@ -17,21 +17,22 @@ The decisions it rests on:
   withholding: **blocks** if a document is issued), K2 (an advance is subtracted from nothing), K3 (an expense has no
   kind), K4 (four screens with the same six figures, two names for one state), K5 (no way to the rate from «Nessuna
   tariffa»).
-- **G-687** (7 December) put VAT, the fund contribution, withholding and the forensic parameters outside B3. K1 asks for
-  them. The owner is asked again (C1); until he answers, §3 and §4 are proposals and nothing of them is merged.
+- **G-687** (7 December) put VAT, the fund contribution and withholding outside B3. K1 asked for them, and the owner
+  reopened it on 13 December (C1): they are computed and shown on every document. The electronic invoice (SdI, fiscal
+  number) stays the lawyer's invoicing program's, and the forensic parameters stay as B3 §12 says.
 
-## The questions to the owner (13 December), and the answer this design assumes
+## The owner's answers (13 December)
 
-| | Question | Answer assumed (the recommended one) |
+| | Question | Answer |
 | --- | --- | --- |
 | C1 | VAT, CPA, general expenses and withholding on a document (reopens G-687) | A breakdown with every line, computed and shown; the document stays a record (a proforma or the record of an invoice). The electronic invoice (SdI, fiscal number) stays the lawyer's invoicing program's |
 | C2 | The tax regime | One setting of the firm, ordinary or flat-rate («forfettario»), changeable |
-| C3 | When withholding applies | A box «sostituto d'imposta» on the address book's subject, proposed for organisations; the document applies it and the lawyer may take it off |
+| C3 | When withholding applies | **Chosen on each document** («La scelgo su ogni documento»): a switch on the document, nothing on the address book's subject |
 | C4 | The billable event | Three kinds of entry: time, expense, and a fixed fee (for an act, a phase, or the practice as a whole). Each practice says how it is billed: by the hour, flat, by act. «Registro le ore: no» in the settings hides time everywhere |
 | C5 | Advances | An advance prepares a document of its own (a «parcella d'acconto») with the same lines; the final one deducts what the advances already asked, and shows the client's balance |
 | C6 | The window | One «Contabilità» entry in the bar instead of Ore, Da fatturare and Compensi, with four tabs; one «Contabilità» tab in the practice instead of «Tempo e spese» and «Addebiti e incassi» |
 
-A different answer changes the section that rests on it, and nothing else.
+Every answer but C3 is the one recommended; C3 is §3.2.
 
 ## Risks first
 
@@ -128,11 +129,12 @@ On `WorkOrganisation`, edited in «Impostazioni › Studio»:
 | `billingMode` | `hourly` | — (C4) |
 | `timeTracking` | true | — (C4) |
 
-### 3.2 The subject: «sostituto d'imposta» (C3)
+### 3.2 Withholding: a switch on each document (C3)
 
-`WorkSubject.withholdingAgent`: boolean?, `personal; never`. Empty reads as true for `kind: 'organisation'` and false
-for a person; the Rubrica's form shows it as a box with that default. A document's `withholding` starts from its
-recipient's and the lawyer may change it while it is a draft.
+`WorkFeeDocument.withholding`: boolean, `non-personal; yes`, default false. The draft shows it as a switch beside the
+recipient, «Il cliente trattiene la ritenuta d'acconto (sostituto d'imposta)», and the lines follow it at once. Nothing
+is stored on the subject and nothing is guessed from it: the lawyer chooses on each document. In the flat-rate regime
+the switch is not shown (no withholding, l. 190/2014 art. 1 co. 67). An issued document keeps what it was issued with.
 
 ### 3.3 The lines, in order
 
@@ -157,8 +159,8 @@ the taxable expenses and `E` the exempt ones:
 - **The withholding's base.** mcp-legal-it's `fattura_avvocato` withholds on the compenso alone, and `nota_spese`
   computes none. Art. 25 d.P.R. 600/1973 withholds on «compensi comunque denominati»: the general expenses and the
   taxable expenses recharged are part of them, the CPA, VAT and the art. 15 advances are not. This design takes that
-  base; **it is a point for the owner to confirm** before the engine is merged, and for an issue on mcp-legal-it if he
-  does.
+  base. **Open (C7, asked on 13 December):** until the owner answers, the engine is built with this base and no
+  document is issued in production with it; if he confirms, an issue on mcp-legal-it proposes the same base.
 - **The bollo** is the client's when charged on the document, as mcp-legal-it says; a document may take it off.
 - Every percentage is the document's own copy of the firm's setting, editable on a draft («Spese generali 10%» for an
   agreement), written on it when it is issued and never recomputed (B3 §2.2).
@@ -205,7 +207,6 @@ The answer `FeeDocument` gains `lines: TaxLine[]`, `totalCents`, `netCents`, and
 | Route | Change |
 | --- | --- |
 | `GET/PATCH /organisation` | the settings of §3.1 |
-| `POST/PATCH /subjects` | `withholdingAgent` |
 | `POST/PATCH /entries` | `kind: 'fee'`; `expenseKind` on an expense |
 | `POST/PATCH /practices` | `billingMode` |
 | `POST/PATCH /fee-documents` | the percentages, `withholding`, `stamp`, `advance` |
@@ -227,12 +228,11 @@ Migration: one, additive, every new column nullable or with a default; old docum
 
 ## 7. Pull requests
 
-1. **This spec** (docs). Merged when the owner answers C1…C6.
+1. **This spec** (docs).
 2. **web: the window «Contabilità»** (§1): the bar, the four tabs, the redirects, the practice's single tab, K5, the
-   names of §1.3. No core change: it reads B3's routes. Depends on C6 only.
+   names of §1.3. No core change: it reads B3's routes (web #161).
 3. **core: the billable event** (§2): `fee`, `expenseKind`, `billingMode`, `timeTracking`; migration. Then **web** for
-   it. Depends on C4.
-4. **core: the lines** (§3): settings, the subject's flag, the engine, the document's fields; migration. Then **web**:
-   the breakdown on the document card, the settings, the Rubrica's box. Depends on C1-C3 and on the owner's word on the
-   withholding's base.
-5. **core + web: advances and balances** (§4). Depends on C5.
+   it.
+4. **core: the lines** (§3): the engine (#919), the firm's settings, the document's fields and its switch; migration.
+   Then **web**: the breakdown on the document card, the switch, the settings.
+5. **core + web: advances and balances** (§4).
