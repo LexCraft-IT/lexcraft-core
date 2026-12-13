@@ -1342,8 +1342,8 @@ Breaking one of these breaks the product. Read before editing.
     «RILEVATO CHE», «RAGIONI DELLA DECISIONE»…, letters compared without spaces) is the
     `epigrafe`, as for the Consiglio di Stato and the Corte costituzionale, when it holds the
     court's words («REPUBBLICA ITALIANA», «ha pronunciato», «SENTENZA»…); the cut falls at a
-    paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 16
-    split). The field's text is not split: its cut would fall on a space the projection keeps.
+    paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 17
+    split; one more has a compound heading, one a text in four paragraphs). The field's text is not split: its cut would fall on a space the projection keeps.
     The PDF costs one more request per decision found, with a budget of its own (one try, 8 s,
     parse 6 s, the whole step 15 s of the resolver's 25) so a slow PDF falls back instead of
     failing the lookup. The PDF is refused when its filename or its first-page header names

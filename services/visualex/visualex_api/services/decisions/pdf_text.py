@@ -122,7 +122,13 @@ _REASONING_HEADINGS = frozenset({
     "RAGIONIDELLADECISIONE", "MOTIVIDELLADECISIONE", "RILEVATOCHE", "RILEVATO", "PREMESSOCHE", "PREMESSO",
     "CONSIDERATOCHE", "RITENUTOCHE", "RITENUTOINFATTO", "ESPOSIZIONEDELFATTO", "FATTOEDIRITTO",
     "FATTIDICAUSAERAGIONIDELLADECISIONE", "RILEVATOINFATTO", "OSSERVA", "LACORTEOSSERVA",
+    "RITENUTOINFATTOECONSIDERATOINDIRITTO", "RITENUTOINFATTOEINDIRITTO", "CONSIDERATOINFATTOEINDIRITTO",
+    "RAGIONIINFATTOEINDIRITTODELLADECISIONE", "RILEVATOINFATTOCHE", "RITENUTOINFATTOCHE",
 })
+# A paragraph of the epigrafe never opens like the reasoning: when one does, a heading this list does
+# not know («Rilevato che con ricorso…») came first, and the cut would put the facts in the epigrafe.
+_REASONING_OPENINGS = ("RILEVATO", "RITENUTO", "PREMESSO", "CONSIDERATO", "FATT", "SVOLGIMENTO", "MOTIVI",
+                       "RAGIONI")
 _HEADING_MAX = 60
 # What an epigrafe holds: the court or the words that announce the decision.
 _EPIGRAFE_WORDS = ("REPUBBLICAITALIANA", "CORTESUPREMADICASSAZIONE", "HAPRONUNCIATO", "SENTENZA", "ORDINANZA")
@@ -136,8 +142,10 @@ def _reasoning_at(paragraphs: list[str], end: int) -> int | None:
     """Where the reasoning opens: the first heading of `_REASONING_HEADINGS` after a paragraph that reads as
     an epigrafe, before `end` (the P.Q.M.). None when there is no such heading, or nothing before it reads
     as an epigrafe: the text then stays one motivazione, as before."""
-    for i in range(1, end):
+    for i in range(0, end):
         if len(paragraphs[i]) <= _HEADING_MAX and _letters(paragraphs[i]) in _REASONING_HEADINGS:
+            if i == 0 or any(_letters(p).startswith(_REASONING_OPENINGS) for p in paragraphs[:i]):
+                return None
             head = _letters(" ".join(paragraphs[:i]))
             return i if any(word in head for word in _EPIGRAFE_WORDS) else None
     return None
