@@ -264,6 +264,23 @@ INDEX_FIELDS = ",rnc-gen,rnc-art,rnc-sp,rnc-num,rnc-dat"
 _KIND_ARCHIVE = {kind: archivio for archivio, kind in KINDS.items()}
 _EM_SPLIT = re.compile(r"(</?em>)", re.IGNORECASE)
 
+# The archive's OCR text joins a line's end to the next line's start with nothing between
+# («domanda.Quanto», «ottobre2026», «dallaConsigliera»; collaudo F9). Where the join can be told
+# from the characters alone a space is put back; two lowercase words glued («avevaaderito») cannot
+# be told from one word and stay. Only the search fragments: never a decision's text (rule 23).
+_LOW, _UP = "a-zà-öø-ÿ", "A-ZÀ-ÖØ-Þ"
+_LATIN_SUFFIX = ("bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|"
+                 "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|"
+                 "mila|enne|esimo|esima|esimi|esime")  # and «10mila», «22enne», «18esimo»
+_GLUED = re.compile(
+    rf"(?<=[{_LOW}]{{3}}[.:!?])(?=[{_UP}])"            # a sentence's end, then the next («domanda.Quanto»)
+    rf"|(?<=[,;])(?=[{_LOW}{_UP}])"                    # a comma or a semicolon, then a word («c.c.),alla»)
+    rf"|(?<=[{_LOW}]{{3}})(?=\d)"                      # a word, then a number («ottobre2026»)
+    rf"|(?<=\d)(?=(?!(?:{_LATIN_SUFFIX})\b)[{_LOW}]{{3}})"  # a number, then a word, not «615ter»
+    rf"|(?<=[{_LOW}]{{3}})(?=[{_UP}][{_LOW}])"         # a word, then a capitalised one («dallaConsigliera»)
+    rf"|(?<=\d)(?=[{_UP}][{_LOW}]{{2}})"               # a number, then a capitalised word («2026Numero»)
+)
+
 
 @dataclass(frozen=True)
 class SearchHit:
@@ -285,12 +302,13 @@ class SearchPage:
     anni: list[dict[str, int]] | None = None
 
 
-def fragment_ranges(snippet: str) -> dict:
+def fragment_ranges(snippet: str, *, unglue: bool = False) -> dict:
     """Solr's highlighted fragment as plain text and the ranges to emphasise: the client receives
     plain text and ranges (design 2026-10-05 §5.1). <em> is the only markup read, and it marks a
     range; any other markup stays as literal characters. Offsets count Python code points: the web client must
     convert them for characters outside the BMP (JavaScript counts UTF-16 units). Empty ranges
-    and a marker with no partner are dropped."""
+    and a marker with no partner are dropped. With `unglue` the spaces the archive's OCR lost at
+    line ends are put back where they can be told (`_GLUED`), and the ranges move with them."""
     text, ranges, start, pos = [], [], None, 0
     for piece in _EM_SPLIT.split(snippet):
         if piece.lower() == "<em>":
@@ -302,7 +320,19 @@ def fragment_ranges(snippet: str) -> dict:
         else:
             text.append(piece)
             pos += len(piece)
-    return {"testo": "".join(text), "evidenziati": ranges}
+    joined = "".join(text)
+    if unglue:
+        at = [m.start() for m in _GLUED.finditer(joined)]
+        if at:
+            pieces, last = [], 0
+            for cut in at:
+                pieces.append(joined[last:cut])
+                last = cut
+            pieces.append(joined[last:])
+            joined = " ".join(pieces)
+            # a space put in at a range's start goes before it; at its end, after it
+            ranges = [[s + sum(1 for c in at if c <= s), e + sum(1 for c in at if c < e)] for s, e in ranges]
+    return {"testo": joined, "evidenziati": ranges}
 
 
 def year_counts(data: dict) -> list[dict[str, int]] | None:
@@ -543,5 +573,5 @@ class ItalgiureReader:
             snippet = (highlights.get(_scalar(doc.get("id"))) or {}).get("ocr")
             hits.append(SearchHit(identity, {k: v for k, v in attributes.items() if v},
                                   "indice" if coords else "testo",
-                                  fragment_ranges(_scalar(snippet)) if snippet else None))
+                                  fragment_ranges(_scalar(snippet), unglue=True) if snippet else None))
         return SearchPage(int(data["response"].get("numFound") or 0), hits, year_counts(data))
