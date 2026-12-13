@@ -23,6 +23,24 @@ export const ACCESS_WAIT_MS = 8_000;
 /** The lawyer's own «Collega» in the page (contract §7.2): throttled on its own, at most one per this window. */
 export const USER_NEEDED_WINDOW_MS = 2_000;
 
+/** The page's asks to open a page of LexCraft online in the system browser: at most one per this window. */
+export const OPEN_WEB_WINDOW_MS = 1_000;
+
+/** The longest path the page may ask to open online. */
+export const OPEN_WEB_MAX_LENGTH = 512;
+
+/**
+ * A path of LexCraft online the page may ask the shell to open (Guglielmo 13/12: any page of the web, the origin's
+ * constraint kept): a string of printable ASCII, no space or backslash, starting with one `/` (never `//`, which a
+ * browser reads as another host), at most `OPEN_WEB_MAX_LENGTH` characters. The page percent-encodes anything else.
+ * Null for anything else; the shell checks it again before it joins it to the origin.
+ */
+export function webPagePath(path: unknown): string | null {
+  if (typeof path !== 'string' || path.length < 1 || path.length > OPEN_WEB_MAX_LENGTH) return null;
+  if (!/^\/(?![/\\])[\x21-\x7e]*$/.test(path) || path.includes('\\')) return null;
+  return path;
+}
+
 /** The scope that lets the app read the community's glosse (G-659, glosse (b)). */
 export const COMMUNITY_READ_SCOPE = 'community:read';
 
@@ -90,6 +108,7 @@ export class AccessHolder {
   /** The glosse's own window: a quiet ask never swallows a search's, which may open the sign-in. */
   private lastQuietNeededAt = Number.NEGATIVE_INFINITY;
   private lastUserNeededAt = Number.NEGATIVE_INFINITY;
+  private lastOpenWebAt = Number.NEGATIVE_INFINITY;
   private scopes: string[] = [];
   private readonly write: (line: string) => void;
   private readonly now: () => number;
@@ -173,6 +192,20 @@ export class AccessHolder {
   /** Whether the held token, usable, may read the glosse (contract §7.3: what `GET /api/local/online` says). */
   readsGlosse(): boolean {
     return this.current().ok && this.scopes.includes(COMMUNITY_READ_SCOPE);
+  }
+
+  /**
+   * The page asked to open a path of LexCraft online (`POST /api/local/online/open`): the shell is told with one line,
+   * `LEXCRAFT_OPEN_WEB path=<the path>`, at most one per `OPEN_WEB_WINDOW_MS`. The path is already checked
+   * (`webPagePath`: printable ASCII, no space, so it is the line's last field as it stands); the origin is the shell's,
+   * never the page's.
+   */
+  openWebAsked(path: string): boolean {
+    const at = this.now();
+    if (at - this.lastOpenWebAt < OPEN_WEB_WINDOW_MS) return false;
+    this.lastOpenWebAt = at;
+    this.write(`LEXCRAFT_OPEN_WEB path=${path}\n`);
+    return true;
   }
 
   /** The lawyer pressed «Collega» (contract §7.2): the shell starts the sign-in at once. At most one per 2 s. */
