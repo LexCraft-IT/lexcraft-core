@@ -197,6 +197,11 @@ describe('the summer suspension (l. 742/1969, art. 1)', () => {
     expect(result).toEqual({ ok: true, day: '2026-08-19', marks: [] });
   });
 
+  it('gives no mark when the proceeding does not say but the suspension moves nothing (W10)', () => {
+    // Ten days in March: August is far, both counts end on the same day.
+    expect(compute('2026-03-02', { ...suspended, quantity: 10 }, { suspension: null })).toEqual({ ok: true, day: '2026-03-12', marks: [] });
+  });
+
   it('gives the earlier date and a mark when the proceeding does not say', () => {
     // Forward: the earlier date is the one without the suspension.
     expect(compute('2026-07-20', { ...suspended, quantity: 30 }, { suspension: null })).toEqual({

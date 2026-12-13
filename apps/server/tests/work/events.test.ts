@@ -80,12 +80,13 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
     expect(row.date).toBeNull();
     expect(row.computedDate).toBe('2026-12-30');
     expect(JSON.parse(row.computedBy as string)).toEqual({ engine: 1, rule: 'COST-CONV-70', ruleVersion: 1, marks: [] });
-    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so.
+    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so where the
+    // suspension moves it (70 days before 20 September cross August; before 10 March they did not: no mark, W10).
     const open = await api.post('/proceedings', { practice: 'P-001' });
-    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-03-10' });
+    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-09-20' });
     const c2 = await computedEvent(api, open.body.code, h2.body.code, 'COST-CONV-70');
     expect(c2.marks.map((mark: { code: string }) => mark.code)).toContain('suspension-not-stated');
-    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/Sospensione feriale non indicata/);
+    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/non dice se vale la sospensione feriale/);
   });
 
   it('refuses to compute from a computed origin', async () => {

@@ -189,9 +189,12 @@ export function computeTerm(input: TermInput): TermResult {
 
     let end: number;
     if (rule.summerSuspension && input.suspension === null) {
-      // The proceeding does not say: the earlier of the two dates, which can only make a lawyer act early.
-      end = Math.min(rawEnd(start, rule, true), rawEnd(start, rule, false));
-      marks.push('suspension-not-stated');
+      // The proceeding does not say: the earlier of the two dates, which can only make a lawyer act early. The mark only
+      // where the suspension moves the date (W10): a term far from August, or anticipated for a holiday, does not need it.
+      const suspended = rawEnd(start, rule, true);
+      const plain = rawEnd(start, rule, false);
+      end = Math.min(suspended, plain);
+      if (suspended !== plain) marks.push('suspension-not-stated');
     } else {
       end = rawEnd(start, rule, rule.summerSuspension && input.suspension === 'yes');
     }
