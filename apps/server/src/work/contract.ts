@@ -360,6 +360,8 @@ export type WorkErrorName =
   | 'fee_document_draft'
   /** Reopening a document a collection is on. */
   | 'fee_document_collected'
+  /** Reopening an advance's document a final document already deducted (spec 2026-12-13 §4). */
+  | 'advance_settled'
   /** A second invoice from a proforma a live one follows; reopening a proforma an invoice follows. */
   | 'proforma_invoiced'
   /** A member that holds an account stays the owner, in the firm, and is never trashed; a claim asked twice. */
@@ -487,12 +489,35 @@ export interface FeeDocument {
   invoicedOn: Day | null;
   recipient: SubjectRef | null;
   reason: string | null;
-  /** What the document amounts to: the lawyer's own amount, or on a draft without one the sum of its entries. */
+  /**
+   * The fee (spec 2026-12-13 §3.3, `C`): the lawyer's own amount, or on a draft without one the value of its time and
+   * fixed fees. Its expenses are lines of their own. On a document issued before the lines: its one amount.
+   */
   amountCents: number;
   /** True when the lawyer wrote the amount; false when it follows the entries. Always true once issued. */
   amountSet: boolean;
   /** The sum of its entries, whatever the amount says. An invoice that follows a proforma reads its proforma's. */
   entriesCents: number;
+  /** The regime its lines follow: the firm's on a draft, the one it was issued with after; null issued before the lines. */
+  regime: TaxRegime | null;
+  /** The percentages its lines follow, in basis points: its own, or the firm's where it has none. */
+  rates: DocumentRates;
+  /** Its own percentages only, null where it follows the firm: what a draft's form writes. */
+  ownRates: { generalExpensesBp: number | null; cpaBp: number | null; vatBp: number | null; withholdingBp: number | null };
+  /** The client withholds (C3, chosen on each document). */
+  withholding: boolean;
+  /** The stamp duty is charged when due. */
+  stamp: boolean;
+  /** The lines (spec §3.3): computed on a draft, written when it is issued. */
+  lines: DocumentLines;
+  /** What the document amounts to, every line. */
+  totalCents: number;
+  /** What the client pays: the total less the withholding. */
+  netCents: number;
+  /** An advance's document (spec §4). */
+  advance: boolean;
+  /** An advance's: the final document that deducted it, once issued. */
+  settledBy: FeeDocumentRef | null;
   entriesMinutes: number;
   entriesCount: number;
   issuedOn: Day | null;
@@ -500,7 +525,7 @@ export interface FeeDocument {
   collectedCents: number;
   /** The day of its latest collection. */
   collectedOn: Day | null;
-  /** Its amount less what was collected, never below zero; zero on a draft and on an invoiced proforma. */
+  /** Its net less what was collected, never below zero; zero on a draft and on an invoiced proforma. */
   outstandingCents: number;
   /** What keeps a draft from being issued; empty once issued. */
   missing: FeeDocumentMissing[];
@@ -533,6 +558,54 @@ export interface FeeDocumentInput {
   invoiceNumber?: string | null;
   invoicedOn?: Day | null;
   notes?: string | null;
+  /** A draft's: the client withholds (C3). */
+  withholding?: boolean;
+  /** A draft's: the stamp duty is charged when due. */
+  stamp?: boolean;
+  /** A draft's own percentages, in basis points; null follows the firm's. */
+  generalExpensesBp?: number | null;
+  cpaBp?: number | null;
+  vatBp?: number | null;
+  withholdingBp?: number | null;
+  /** On creation only: an advance's document (spec §4). Never with `take`, `entryIds` or `proformaId`. */
+  advance?: boolean;
+  /** On creation only, an advance's: what the client pays; the fee is computed so that the net is this. */
+  advanceNetCents?: number;
+}
+
+/** The percentages a document's lines follow, in basis points. */
+export interface DocumentRates {
+  generalExpensesBp: number;
+  cpaBp: number;
+  vatBp: number;
+  withholdingBp: number;
+}
+
+/** A document's lines (spec 2026-12-13 §3.3), whole cents. */
+export interface DocumentLines {
+  /** The fee before the advances deducted. */
+  grossFeeCents: number;
+  /** The fees of the issued advances this final document deducts. */
+  advancesCents: number;
+  /** The fee the lines are computed on: the gross fee less the advances, never below zero. */
+  feeCents: number;
+  generalExpensesCents: number;
+  taxableExpensesCents: number;
+  cpaCents: number;
+  vatBaseCents: number;
+  vatCents: number;
+  exemptExpensesCents: number;
+  stampCents: number;
+  totalCents: number;
+  withholdingCents: number;
+  netCents: number;
+}
+
+/** `GET /views/balances`: what each recipient was asked and paid, for the documents of the scope (spec §4). */
+export interface Balances {
+  rows: Array<{ subject: SubjectRef; practices: CodeRef[]; netCents: number; collectedCents: number; balanceCents: number }>;
+  /** Advances recorded on a practice with no document: money in, not yet billed. */
+  unbilledAdvancesCents: number;
 }
 
 /** `GET /fee-documents`: 50 a page, the drafts first, then the newest. */

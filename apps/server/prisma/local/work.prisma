@@ -686,6 +686,24 @@ model WorkFeeDocument {
   amountCents        Int?      @map("amount_cents") /// class: personal; mirror: confirm
   issuedOn           String?   @map("issued_on") /// class: personal; mirror: confirm
   notes              String? /// class: pseudonymisable; mirror: pseudonymise
+  // A document's lines (spec 2026-12-13-work-contabilita-design §3): the withholding chosen on each document (C3),
+  // the stamp charged or not, and the draft's own percentages (empty: the firm's). Written when it is issued, with the
+  // regime, the lines and their two totals, and never recomputed; empty on a draft, which follows the firm's settings.
+  // A document issued before them has none: one amount, its total and net.
+  withholding        Boolean   @default(false) /// class: non-personal; mirror: yes
+  stamp              Boolean   @default(true) /// class: non-personal; mirror: yes
+  generalExpensesBp  Int?      @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp              Int?      @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp              Int?      @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp      Int?      @map("withholding_bp") /// class: personal; mirror: confirm
+  taxRegime          String?   @map("tax_regime") /// class: personal; mirror: confirm
+  linesJson          String?   @map("lines_json") /// class: personal; mirror: confirm
+  totalCents         Int?      @map("total_cents") /// class: personal; mirror: confirm
+  netCents           Int?      @map("net_cents") /// class: personal; mirror: confirm
+  // An advance's document (spec §4, C5): billed when the advance is paid; the final document of the practice deducts
+  // it, and once that one is issued names it here.
+  advance            Boolean   @default(false) /// class: non-personal; mirror: yes
+  settledById        String?   @map("settled_by_id") /// class: non-personal; mirror: yes
   version            Int       @default(1) /// class: non-personal; mirror: yes
   createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
