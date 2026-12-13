@@ -242,9 +242,10 @@ class CorteCostReader:
     @staticmethod
     def _settled_from(year: int) -> float:
         """From when a copy of a bundle holds `year` whole: the bundle is regenerated daily and a
-        decision is numbered in the year it is deposited, so a copy written two days after the
-        year's end has them all (the slack covers a generation that ran before the last deposits)."""
-        return datetime(year + 1, 1, 3).timestamp()
+        decision is numbered in the year it is deposited, so a copy written two weeks after the
+        year's end has them all (the open data lag the deposits by a day or two, and a holiday
+        regeneration may be missed: a copy that denies a December decision for a month is the risk)."""
+        return datetime(year + 1, 1, 15).timestamp()
 
     async def _bundle_path(self, name: str, ttl: int, allow_stale: bool = False,
                            settled_from: float | None = None) -> tuple[Path, bool]:

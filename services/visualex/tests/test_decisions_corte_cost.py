@@ -145,21 +145,25 @@ async def test_a_closed_year_of_the_open_bundle_is_read_from_a_copy_written_afte
 
 
 async def test_a_copy_written_before_a_year_closed_is_not_settled_for_it(monkeypatch, tmp_path):
-    # a copy of 20 December 2014 lacks what was deposited until the 31st: read on 10 January 2015
-    # (settled from the 3rd), it is fetched again once a day old, like any open copy
+    # a copy of 20 December 2014 lacks what was deposited until the 31st: read on 20 January 2015
+    # (settled from the 15th), it is fetched again once a day old, like any open copy
     calls = _serve(monkeypatch, make_bundle({2014: SAMPLE, 2015: []}))
-    today = date(2015, 1, 10)
+    today = date(2015, 1, 20)
     await _reader(tmp_path, today).lookup(1, 2014)
     path = tmp_path / "P_json2001_oggi.zip"
     written = time.mktime((2014, 12, 20, 12, 0, 0, 0, 0, -1))
     os.utime(path, (written, written))
-    monkeypatch.setattr(corte_cost.time, "time", lambda: time.mktime((2015, 1, 10, 12, 0, 0, 0, 0, -1)))
+    monkeypatch.setattr(corte_cost.time, "time", lambda: time.mktime((2015, 1, 20, 12, 0, 0, 0, 0, -1)))
     await _reader(tmp_path, today).lookup(1, 2014)
     assert len(calls) == 2
-    # a copy of 5 January 2015 does hold 2014 whole, and is kept for the month
+    # nor is one of 5 January: a regeneration over the holidays may have been missed
     os.utime(path, (time.mktime((2015, 1, 5, 12, 0, 0, 0, 0, -1)),) * 2)
     await _reader(tmp_path, today).lookup(1, 2014)
-    assert len(calls) == 2
+    assert len(calls) == 3
+    # a copy of 16 January 2015 does hold 2014 whole, and is kept for the month
+    os.utime(path, (time.mktime((2015, 1, 16, 12, 0, 0, 0, 0, -1)),) * 2)
+    await _reader(tmp_path, today).lookup(1, 2014)
+    assert len(calls) == 3
 
 
 async def test_something_that_is_not_a_zip_is_refused(monkeypatch, tmp_path):
