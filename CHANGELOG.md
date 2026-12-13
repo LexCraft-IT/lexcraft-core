@@ -12,6 +12,48 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.81.0] - 2026-12-13
+
+Self-service sign-up with email confirmation and password recovery (mail through Resend); the European Court of Human
+Rights read from HUDOC; the authorities' measures (Garante privacy, CONSOB) read, searched and kept in a dossier; the
+Massimario's volumes read as books; case-law search in every court, by words, with masks; decisions typed in a free
+order; the norms read without a login, with their limits; the scrapers' process for the desktop app's own sources. On
+the web, «Work» becomes «Ricerca»: practices, agenda and «Analizza documento» live in the desktop app. Two online
+migrations: the dossier item `provvedimento` (20261212220000) and the sign-up and recovery tokens (20261213100000).
+New optional settings: `RESEND_API_KEY`, `MAIL_FROM`, `APP_BASE_URL`, `REQUIRE_ADMIN_APPROVAL`, `AUTH_MAILS_PER_HOUR`,
+`SCRAPE_ANON_*`.
+
+Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts v1.71.0 (f39fe55e). The web holds contract
+1.71.0, the MCP server an older commit of it (5fb3c153), which 1.71.0 only adds to.
+
+### Features
+
+- feat/massimario-volumes — the Massimario's volumes read as books — the list, a volume's index, a chapter whole (#891) (90b2aa61)
+- feat/decision-citations-free-order — a decision typed with the court after the number (T158) (#896) (21a3e3d0)
+- feat/case-law-search-courts — the Corte costituzionale searched by words, and masks for every court (#898) (8b50a6b4)
+- feat/case-law-search-admin — the administrative courts searched by words, from the portal's own search (#899) (a350fca3)
+- feat/rassegne-volumes-delegated — the Massimario's volumes for a connected application (#897) (32f8bce5)
+- feat/authorities-readers — the authorities' measures, Garante privacy and CONSOB: readers, routes, citations (#901) (617f462d)
+- feat/authorities-dossier — the authorities' measures in a dossier, as «provvedimento» items (#903) (114c2982)
+- feat/authorities-browser — the authorities' measures reach the browser: the ingress, the price, the local mode (#902) (40b6fb95)
+- feat/ecthr-reader — the European Court of Human Rights read from HUDOC: reader, citation, dossier item with the case's name (T155, G-744, G-745) (c32f20c1)
+- feat/auth-self-service — sign-up with email confirmation and password recovery (#907) (be8aa7b7)
+- feat/anonymous-norm-reading — the norms read without a login, an article opened a reading (#905) (d2c965a0)
+- feat/local-scrapers-upstream — the sources on the computer: the scrapers' process, two upstreams, the lawyer's three choices (#904) (f84c514b)
+
+### Fixes
+
+- fix/work-practice-name-task-practice — a practice's answers say its name, and a plain task takes its practice by code (#894) (6815e116)
+
+### Documentation
+
+- docs/mcp-parity — parity between the interface and the MCP tools (T161) (#895) (a974e565)
+- docs/case-law-search-design — case-law search — kind selector, every court, filters, one panel (T158) (#893) (ddc6d93b)
+- docs/desktop-self-hosted-sources — the desktop app reads the sources itself, self-hosted or hosted by LexCraft (#900) (02fc6a13)
+- docs/authorities-soft-law-design — the authorities' measures and soft law, Garante privacy and CONSOB: the design (#890) (87c47c15)
+- docs/ecthr-reader-design — the European Court of Human Rights measured on HUDOC, and the reader's design (T155) (bf9aa356)
+- docs/search-two-views — the two views of Ricerca, the spec with the owners' answers (#906) (22a29361)
+
 ## [1.80.1] - 2026-12-11
 
 Articles in parts: moving between parts is faster, and the search's «Aggiungi a una pratica» saves only the part being
