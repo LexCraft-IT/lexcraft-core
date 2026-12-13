@@ -28,6 +28,7 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Features
 
+- feat/cercacmdk — the European Court of Human Rights searched by words (#910) (60f4a52b)
 - feat/massimario-volumes — the Massimario's volumes read as books — the list, a volume's index, a chapter whole (#891) (90b2aa61)
 - feat/decision-citations-free-order — a decision typed with the court after the number (T158) (#896) (21a3e3d0)
 - feat/case-law-search-courts — the Corte costituzionale searched by words, and masks for every court (#898) (8b50a6b4)
@@ -43,6 +44,7 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Fixes
 
+- fix/caselaw-excerpt-spaces — the Cassazione's search excerpts without words glued at line ends (T174, F9) (a34e0450)
 - fix/work-practice-name-task-practice — a practice's answers say its name, and a plain task takes its practice by code (#894) (6815e116)
 
 ### Documentation
