@@ -157,7 +157,7 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/search_eu_case_law': keys('celex', 'articolo'),
   '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
   // `urn` and `anno` are read to be refused: they go up, so the refusal still says so.
-  '/search_rassegne': keys('q', 'archivio', 'cursor', 'limit', 'urn', 'anno'),
+  '/search_rassegne': keys('q', 'archivio', 'anno_dal', 'anno_al', 'ordine', 'cursor', 'limit', 'urn', 'anno'),
   // The volumes take no words: `q` and `urn` are read to be refused, as above. The list reads no field of its own.
   '/fetch_rassegne_volumi': keys('q', 'urn'),
   '/fetch_rassegne_indice': keys('volume', 'q', 'urn'),

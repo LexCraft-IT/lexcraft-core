@@ -1,11 +1,17 @@
+from __future__ import annotations
+
 import os
 import asyncio
 import time
 import uuid
 import structlog
 from contextlib import asynccontextmanager
-from playwright.async_api import async_playwright, Browser, BrowserContext, Page, Download
-from typing import AsyncIterator, Optional
+from typing import TYPE_CHECKING, AsyncIterator, Optional
+
+from ..tools.browser import async_playwright
+
+if TYPE_CHECKING:  # the types only: Playwright is imported when a browser is needed (tools/browser.py)
+    from playwright.async_api import Browser, BrowserContext, Download
 from urllib.parse import urlparse
 
 from ..tools.failure_log import failure

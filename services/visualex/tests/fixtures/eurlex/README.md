@@ -77,3 +77,12 @@ Added 2026-11-17 — recitals (spec `docs/superpowers/specs/2026-11-17-eu-recita
   recital's and each EU article's projection (the text without `\n`), recorded once for
   `test_recitals_text_frozen.py` and `test_eurlex_article_text_frozen.py` (root `CLAUDE.md`, rule
   23). Never re-recorded to make a test pass.
+
+Added 2026-12-13:
+
+- `gdpr_oj_art6_trimmed.html` — CELLAR's GDPR (CELEX 32016R0679, asked as above), trimmed to
+  `#art_6` and `#art_7`: art. 6 par. 1 is a lead-in, six lettered points (one `<table>` each) and
+  a second subparagraph after the list («La lettera f) del primo comma non si applica…»), all
+  inside the paragraph's `<div id="006.001">`. Not in `frozen_eu_articles.json`: it is read by
+  `test_eurlex_block_lines.py`, which pins where the `\n` fall (the freeze compares the projection,
+  in which they do not exist).

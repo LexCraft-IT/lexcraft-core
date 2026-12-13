@@ -812,7 +812,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   scope, `alsoScope`). A delegated POST must be JSON (415): the weight is read from the body
   before the app's parsers run. A refused call (4xx/5xx) gives back its points
   and the counter it spent; a route may give back part of both on a 200 (`res.locals.delegatedRefund`,
-  `res.locals.delegatedCounterRefund`). Then it sets `req.user` and `req.delegation`, and `authenticate` lets
+  `res.locals.delegatedCounterRefund`). **Study dossiers only** (T170, spec `2026-12-13-mcp-web-app-design.md`): a
+  delegated `POST /dossiers` whose `kind` is not `studio` is 403 `practice_in_app` (`PRACTICES_IN_APP`), a delegated
+  call under `/dossiers/:id` on a dossier of another kind is the route's own 404, and `listDossiers` lists only
+  `studio` to a delegated caller: the practices are the desktop app's, whose MCP reaches them through the local
+  channel. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
   the request through; nothing else sets `req.delegation`. **Adding a route to
   the table is a security decision**: every entry is reachable by any MCP
   client the user connected. None updates or moves, and none deletes for
@@ -887,7 +891,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, lingoTraces, articleParts }` from five seconds' memory, which an admin's change clears;
   an admin switches them with `PUT /api/admin/switches/:key { enabled }`): `assistant_passages` is the web app's side (off,
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
-  side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
+  side of glosses (off, the glosses route answers 404 and the MCP does not list `lexcraft_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
   gloss written while the web's side is off is one the user could neither see nor remove). The web shows
   glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
@@ -1249,7 +1253,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   text) — plus `GET /notifications/normas`, `GET …/unread-count`,
   `POST …/mark-read`. One `NormaWatch` row per `(userId, normaKey)` holds
   the last snapshot; a `NormaChangeNotification` is written when the
-  **text** differs. `compareNormaSnapshots` in `utils/normaWatcher.ts` is
+  **text** differs in the anchors' projection (a change of `\n` alone is none). `compareNormaSnapshots` in `utils/normaWatcher.ts` is
   the one definition of "changed" for both writers of those rows (this
   endpoint and the background watcher): compare anything but `article_text`
   and the two ping-pong false notifications forever, because each stores
@@ -1865,7 +1869,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   assigned to a deleted account loses its assignee.
 - **A case's act files** (LC50, server part; testing only, no real client files until the volume has a
   backup off the host). `routes/praticaFiles.ts`, mounted at `/api/dossiers` before the dossier routes;
-  the user's session, except the three LC56 routes below. `GET /:dossierId/files` (originals with
+  the user's session only (the three LC56 rows left the delegated table with the practices, T170). `GET /:dossierId/files` (originals with
   `versioni`, and `cestino`), `POST /:dossierId/files` and `/:dossierId/files/:fileId/versions` (multipart
   `file`; 25 MB a file, 500 MB a case, 2 GB a user, the trash counted; PDF, DOCX, DOC, ODT, RTF, TXT,
   JPG, PNG, the extension agreeing with the first bytes, 415 otherwise; 413 over a ceiling),
@@ -1885,15 +1889,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `purgeTrashEntry` and `sweepExpiredTrash` remove them (`removeDossierFiles`), and `deleteUserAccount`
   removes the user's directory after its transaction. `readPraticaFileContent` is an internal reader no
   route calls. `tests/praticaFiles.test.ts`.
-  **For an exchanged MCP token** (LC56, owner, 16 November 2026, the co-owner's review afterwards; testing only),
-  three rows of the delegated table, owner only (404 otherwise): `GET /:dossierId/contesto` (`dossier:read`; the
-  instructions and the live files, no trash, an `elenco` line), `GET /:dossierId/files/:fileId/text?parte=n`
-  (`dossier:text` and a grant approved with consent words version 2, else 403; the text extracted in parts of 50,000 characters,
-  a `scaricamento` line with the client; PDF, DOC, RTF and images answer `testo: null` and a `motivo`), `POST
-  /:dossierId/files/atto { nome, testo ≤ 500,000, versioneDi? }` (`dossier:write`; the text made a DOCX and stored
-  through the uploads' own `deposit`: ceilings, lock, `autore: claude`, the client, a `deposito` line; a version
-  beside the original, never over it). The raw file, uploads, trash, restore, deletion and the instructions' writing
-  stay 403 to a token. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
+  **An exchanged MCP token** reaches none of these routes since T170 (13 December 2026): LC56 (16 November 2026) had
+  opened three to it (`contesto`, a file's text, an act deposited), and they left with the practices, which are the
+  desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
   and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.
 - **Search history** (`controllers/historyController.ts`, `/api/history`): a row is a
   norm (`act_type`) or a court decision (`decision_key`), never both and never neither: the

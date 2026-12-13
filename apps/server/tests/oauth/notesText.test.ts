@@ -21,7 +21,7 @@ describe('the text of the user’s notes, for a connected application', () => {
 
   beforeEach(async () => {
     alice = await createTestUser('notes-text-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Pratica' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Pratica' })).body.id;
     const add = (body: object) => request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send(body);
     await add({ itemType: 'norm', title: 'Art. 2043', content: NORM });
     await add({ itemType: 'note', title: 'Nota', content: 'Il cliente ha ricevuto la diffida il 3 marzo.' });

@@ -11,7 +11,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
 - **`services/`** — `normattiva_scraper.py`, `eurlex_scraper.py`, `eurlex_fetch.py` (where an
   EU act's page comes from: CELLAR first, by CELEX through the shared client — `source="cellar"`,
   the 303 followed by hand over https and re-checked against the allow-list — and EUR-Lex's site
-  through Playwright second, since eur-lex.europa.eu answers a server with an AWS WAF challenge,
+  through Playwright second (where Playwright is not installed, CELLAR's answer stands), since eur-lex.europa.eu answers a server with an AWS WAF challenge,
   202 plus `x-amzn-waf-action` (`is_waf_challenge`); a page with no act's marker, `is_act_page`, is
   neither served nor kept; the URL the app holds and the copies' key stay EUR-Lex's; at most
   `BROWSER_SLOTS` (2) browsers at once per process; a call that finds none free within
@@ -336,6 +336,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     are what `/fetch_rubriche` and the fingerprints answer
   - `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
     `get_playwright_manager()`
+  - `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
+    `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
+    it on request (G-765). The container installs it as before
   - `config.py` — rate limiting, cache size, Redis (`REDIS_ENABLED`, `REDIS_URL`)
   - `map.py` — act-type mappings, plus the act tables the resolver reads
     (`ATTI_NOTI` 61 aliases, `ATTI_DENOMINATI` 200 aliases over 81 acts, built
@@ -638,7 +641,10 @@ POST unless noted, JSON bodies.
   408 (a stalled body) and 413 (over 16 MB; 1 MB behind the ingress, whose own page
   answers). Italgiure (TLS pinned, own client) and the Corte costituzionale open data
   (bundle on disk; when its refresh fails, the copy on disk still confirms a decision it
-  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`).
+  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`; a year
+  before the current one is read from a copy of the 2001-today bundle, 56 MB and about 9 s to fetch,
+  for up to 30 days when the copy was written from the 15th of January after that year, not for a day
+  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026).
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice
@@ -772,13 +778,16 @@ POST unless noted, JSON bodies.
   syntax), a blank `q` is no search; the counts, `archivi` and the pages all follow it. A body that is
   not an object, or a field that is not a string or a whole number, is a 400. In the Vite proxy and the
   ingress's `@legal` list, behind the login (ADR-001); the web calls it with POST through `legalFetch`
-- `POST /search_rassegne` — `{q, archivio?, cursor?, limit?}` in a JSON body: the paragraphs of every
+- `POST /search_rassegne` — `{q, archivio?, anno_dal?, anno_al?, ordine?, cursor?, limit?}` in a JSON body: the paragraphs of every
   volume holding each word of `q` (`store.search`), for the page «Rassegne» (spec
   `2026-11-01-rassegne-search-page`, G-404). `q` required, with `/fetch_rassegne`'s limits and reading;
   `archivio` civile | penale; `cursor` up to six digits; `limit` 1–50 (20); `urn` and `anno` are refused
-  (that is the panel's route). Newest review first (year, then volume), then the volume's reading order.
-  200 `{total, volumi, archivi: [{archivio, passi}], items, next_cursor}`: `total` under the archive
-  chosen, `archivi` whatever is chosen, `volumi` the store's (0: no store built); each item the panel's
+  (that is the panel's route). `anno_dal`, `anno_al` (1900–2100, the first not after the second) keep the
+  reviews of those years; `ordine` `desc` (the default) or `asc` (T175, the topic search's one year filter).
+  Newest review first (year, then volume), or oldest first, then the volume's reading order.
+  200 `{total, volumi, archivi: [{archivio, passi}], anni: [{anno, passi}], items, next_cursor}`: `total` under
+  the archive and the years chosen, `archivi` in those years whatever archive is chosen, `anni` per year in
+  the archive chosen whatever the years (the filter's chips), `volumi` the store's (0: no store built); each item the panel's
   `RassegnePasso` with no highlight, plus `articoli` (`{urn, citazione}`, each article once, in the order
   the text first cites it; an act without an article left out). 400 `richiesta_non_valida`, 503
   `rassegne_non_disponibili` as above. POST only (a GET is 405: no address keeps the words), never
@@ -849,7 +858,8 @@ POST unless noted, JSON bodies.
   «T-612/17», «Corte giust., causa 26/62»: a case before 1989 only after the court's name): the case's letter names the court, whatever name precedes it.
   No request leaves. Anything else is a 400 `richiesta_non_valida`. Design:
   docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2.1
-- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). An
+- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
+  app before the download, G-765) a 503 `{"esito": "componente_mancante", "componente": "chromium"}`. An
   undated URN is exported as the text in force today, `!vig=<today>` in Europe/Rome
   (`export_url`, G-355); a dated one or `@originale` as asked, and a day after today is a
   400, as for an article. The file is cached in `download/` under the act's authority, type,
@@ -873,6 +883,14 @@ null when the page cannot be read or the text is the AKN export's, which opens w
 `note_non_lette` (true when some note, or the page, could not be read: «note di aggiornamento non lette: verificare
 su Normattiva») and `note_nel_testo` (true when `article_text` already holds them: the codes, the AKN export). They
 are read from the served page, today's when a later version was set aside.
+
+From those notes, `illegittimita_costituzionale` (F2, 13/12; absent when no note declares anything):
+`{intero, pronunce: [{nota, tipo, numero, anno, commi, parziale, diretta}]}`
+(`normattiva_unconstitutional.py`). Normattiva serves an article the Court struck down as «in vigore»
+(art. 559 c.p.). The reading is cautious, because a false `intero` tells a lawyer that a rule in force is
+dead: a judgment on another provision (the law that amended the article) is `diretta: false` and in part;
+`intero` only for a direct declaration with no paragraph and no words («nella parte in cui», «nel testo…»),
+or when the paragraphs struck are exactly those counted in the text. Its failure costs nothing else.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
@@ -939,6 +957,12 @@ range, or a whole act, whose index `get_tree` could not read answers
 `article_input_error`; until 13 October 2026 `get_tree`'s failure, a message and 0, was read as a
 list of characters and an EU range came back empty with no error), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
+The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
+`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
+(`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
+and an exception of no VisuaLex class is `internal_error`. The web words its notice from the code (what
+happened, why, what to do), never from the status alone; the message stays as it was, which the server's
+`resolveReference.ts` reads («non presente»).
 What the handler does not write is not its own, on that route too: the per-IP rate
 limit's 429 `{"error": …}`, the login gate's 401/429 through the ingress, and the
 framework's own 405, 408 and 413 pages.
@@ -1338,7 +1362,13 @@ Breaking one of these breaks the product. Read before editing.
     start and every six hours, since the filesystem cache deletes one only when its key is
     read again.
     The Cassazione's text is read from the court's original PDF (`decisions/pdf_text.py`, then
-    `italgiure.py`): one more request per decision found, with a budget of its own (one try, 8 s,
+    `italgiure.py`). What comes before the first heading of the reasoning («FATTI DI CAUSA»,
+    «RILEVATO CHE», «RAGIONI DELLA DECISIONE»…, letters compared without spaces) is the
+    `epigrafe`, as for the Consiglio di Stato and the Corte costituzionale, when it holds the
+    court's words («REPUBBLICA ITALIANA», «ha pronunciato», «SENTENZA»…); the cut falls at a
+    paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 17
+    split; of the other two, one has no heading before its reasoning, one reads as four paragraphs). The field's text is not split: its cut would fall on a space the projection keeps.
+    The PDF costs one more request per decision found, with a budget of its own (one try, 8 s,
     parse 6 s, the whole step 15 s of the resolver's 25) so a slow PDF falls back instead of
     failing the lookup. The PDF is refused when its filename or its first-page header names
     another decision (a filename without tags or a PDF without a header is accepted; a damaged

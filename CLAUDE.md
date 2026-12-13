@@ -164,8 +164,8 @@ did not create.
     code: the server computes there the passages it would store, and the web
     checks that it draws each one (`conventions/contract/README.md`).
     (Inserting only `\n` would not move any offset — newlines are invisible in
-    the projection — but the saved-norm watcher compares `article_text`
-    verbatim, so it would still raise false "changed" notifications.)
+    the projection — and the saved-norm watcher compares `article_text` in the
+    same projection, so it raises no "changed" notification either.)
     Decision texts are held to the same contract (notes and highlights on
     decisions are stored since PR 4): the readers in
     `services/visualex/visualex_api/services/decisions/` — the Cassazione's text
