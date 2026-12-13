@@ -58,6 +58,10 @@ async def test_an_eu_act_not_on_cellar_keeps_cellars_answer(no_playwright, monke
 async def test_the_pdf_export_says_the_component_is_missing(no_playwright, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from app import NormaController, PDF_NEEDS_BROWSER
+    from visualex_api.services import pdfextractor
+
+    # The pool this test makes stays its own.
+    monkeypatch.setattr(pdfextractor.BrowserPool, "_instance", None)
 
     client = NormaController(cors_origins=[]).app.test_client()
     answer = await client.post("/export_pdf", json={"urn": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241"})

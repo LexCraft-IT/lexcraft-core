@@ -32,7 +32,7 @@ from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
 from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
-from visualex_api.tools.browser import BrowserUnavailable
+from visualex_api.tools.browser import BrowserUnavailable, available as browser_available
 from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
@@ -119,12 +119,12 @@ log = structlog.get_logger()
 # /parse_query_batch's limits (design 2026-10-29-document-analysis §4.4). 200 strings of 200
 # characters can pass 48 KB once accents and JSON escapes are counted: the caller cuts its
 # chunks by count and by bytes.
-# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
-PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
-
 PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
+
+# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
+PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
 # /fetch_norm_links's limits (design 2026-10-31-document-hyperlinks §3.1): the browser cuts its
 # chunks by norms and by acts. The budget is the whole call's: a date lookup alone may take
@@ -486,6 +486,9 @@ class NormaController:
 
     async def start_background_services(self):
         await self.fetch_queue.start()
+        # Playwright is imported when a browser is first needed (tools/browser.py): once here, off the loop, so that
+        # first use does not hold it (90-170 ms measured). Nothing happens where it is not installed.
+        await asyncio.to_thread(browser_available)
         self._cache_sweep = asyncio.create_task(self._sweep_caches())
         log.info("Background services started")
 
