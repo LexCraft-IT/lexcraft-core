@@ -99,7 +99,7 @@ describe('tasks and the dossier', () => {
 
   it('a connected application deletes a whole dossier only with the number of tasks it told the user', async () => {
     const alice = await createTestUser('tasks-delegated-dossier-trash');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica Bianchi', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica Bianchi', userId: alice.id } });
     const item = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'Nota', position: 0 } });
     const parent = await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, title: 'Ricorso Bianchi' } });
     await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, parentId: parent.id, title: 'Procura Bianchi' } });

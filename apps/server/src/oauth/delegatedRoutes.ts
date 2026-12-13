@@ -107,13 +107,8 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
   { method: 'GET', path: '/lingo/simulazioni/tracce', scope: 'lingo:traces:read', weight: 1 },
   { method: 'GET', path: '/lingo/simulazioni/tracce/:id', scope: 'lingo:traces:read', weight: 1 },
   { method: 'GET', path: '/lingo/simulazioni/tracce/:id/correzione', scope: 'lingo:traces:read', weight: 2 },
-  // LC56, a case's act files (owner, 16 November 2026, with the co-owner's review afterwards; testing only). Claude
-  // reads the instructions and the list of live files, the text extracted from a file (never its bytes, and only
-  // with the texts' consent: routes/praticaFiles.ts), and deposits an act as a new DOCX or a new version. Uploads,
-  // the raw file, trash, restore, deletion and writing the instructions stay the session's only.
-  { method: 'GET', path: '/dossiers/:id/contesto', scope: 'dossier:read', weight: 1 },
-  { method: 'GET', path: '/dossiers/:id/files/:id/text', scope: 'dossier:text', weight: 1, counter: 'text' },
-  { method: 'POST', path: '/dossiers/:id/files/atto', scope: 'dossier:write', weight: 3 },
+  // LC56's act files (contesto, a file's text, an act deposited) left with the practices (T170): a practice is the
+  // desktop app's, and its own MCP reaches it through the local channel.
   // The Massimario's volumes read as books (G-749, the owner on 12 December 2026: «Subito»; design
   // 2026-12-12-massimario-volumes): public reviews from the core's local store, the passages a signed-in user reads
   // in the web. Under `dossier:read`, which every connection holds, rather than a scope of their own: one point a call.
