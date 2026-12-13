@@ -21,7 +21,7 @@ export type Headers = { Authorization: string };
 
 /** A token signed for 90 days: the clock jumps days in these suites. */
 export function session(user: TestUser, jti = 'xp'): Headers {
-  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access' }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: jti });
+  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access', tv: 0 }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: jti });
   return { Authorization: `Bearer ${token}` };
 }
 

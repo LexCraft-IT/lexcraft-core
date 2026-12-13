@@ -15,7 +15,26 @@ CREATE TABLE "users" (
     "lingo_validatore" BOOLEAN NOT NULL DEFAULT false,
     "forum_moderator" BOOLEAN NOT NULL DEFAULT false,
     "dev_mode_allowed" BOOLEAN NOT NULL DEFAULT false,
-    "dev_mode" BOOLEAN NOT NULL DEFAULT false
+    "dev_mode" BOOLEAN NOT NULL DEFAULT false,
+    "token_version" INTEGER NOT NULL DEFAULT 0
+);
+
+-- CreateTable
+CREATE TABLE "auth_tokens" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "user_id" TEXT NOT NULL,
+    "purpose" TEXT NOT NULL,
+    "token_hash" TEXT NOT NULL,
+    "expires_at" DATETIME NOT NULL,
+    "used_at" DATETIME,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    CONSTRAINT "auth_tokens_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "username_holds" (
+    "username" TEXT NOT NULL PRIMARY KEY,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
 );
 
 -- CreateTable
@@ -1978,6 +1997,12 @@ CREATE UNIQUE INDEX "users_email_key" ON "users"("email");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "users_username_key" ON "users"("username");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "auth_tokens_token_hash_key" ON "auth_tokens"("token_hash");
+
+-- CreateIndex
+CREATE INDEX "auth_tokens_user_id_purpose_idx" ON "auth_tokens"("user_id", "purpose");
 
 -- CreateIndex
 CREATE UNIQUE INDEX "web_sessions_secret_hash_key" ON "web_sessions"("secret_hash");

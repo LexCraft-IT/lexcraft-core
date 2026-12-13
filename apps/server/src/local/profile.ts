@@ -9,10 +9,10 @@ import { hashPassword } from '../utils/password';
  */
 export const LOCAL_PROFILE = { email: 'profilo-locale@lexcraft.invalid', username: 'profilo-locale' } as const;
 
-export async function ensureLocalProfile(): Promise<{ id: string }> {
+export async function ensureLocalProfile(): Promise<{ id: string; tokenVersion: number }> {
   const kept = await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = 'local_user_id'`;
   if (kept.length === 1) {
-    const user = await prisma.user.findUnique({ where: { id: kept[0].value }, select: { id: true } });
+    const user = await prisma.user.findUnique({ where: { id: kept[0].value }, select: { id: true, tokenVersion: true } });
     if (user) return user;
   }
   const password = await hashPassword(randomBytes(32).toString('hex'));
@@ -21,7 +21,7 @@ export async function ensureLocalProfile(): Promise<{ id: string }> {
       where: { email: LOCAL_PROFILE.email },
       update: {},
       create: { ...LOCAL_PROFILE, password, isVerified: true },
-      select: { id: true },
+      select: { id: true, tokenVersion: true },
     });
     await tx.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES ('local_user_id', ${user.id})`;
     return user;
