@@ -41,6 +41,8 @@ const fields = {
   quoteAmountCents: v.cents.nullable(),
   // What was agreed for this matter, an hour (spec 2026-12-07 §3): it comes before a member's own rate.
   hourlyRateCents: v.hourlyRate.nullable(),
+  // How it is billed (spec 2026-12-13 §2.3); null: as the firm bills.
+  billingMode: v.closed(v.BILLING_MODES, 'Modo di fatturazione non previsto.').nullable(),
   notes: v.longText.nullable(),
   insolvencyProcedure: z.boolean(),
 };

@@ -501,6 +501,7 @@ describe.skipIf(!onLocalFile)('the totals, each defined once (spec §6)', () => 
     expect(await accounts(api, practice)).toEqual({
       minutes: 255, // every time entry
       timeCents: 40000 + 10000, // the billable ones with a rate: 120 and 30 minutes at 200
+      feesCents: 0, // no fixed fee
       expensesCents: 13000, // every expense
       toBillMinutes: 75, // 30 and 45
       toBillCents: 10000 + 12300, // the 30 minutes and the expense to be charged

@@ -5,7 +5,7 @@ import { writeFromNowAs } from '../author';
 import { nameKey } from '../names';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
-import type { Group, Member, MemberRole, MemberState, Organisation } from '../contract';
+import type { BillingMode, Group, Member, MemberRole, MemberState, Organisation, TaxRegime } from '../contract';
 import { MEMBERS_PENDING, selfOf } from './people';
 
 /**
@@ -43,9 +43,37 @@ export async function liveMember(tx: WorkTx, id: string): Promise<WorkMember> {
 
 // --- The organisation --------------------------------------------------------------------------------------------
 
-export const updateOrganisationSchema = z.object({ name: v.personName, version: v.version }).strict();
+export const updateOrganisationSchema = z
+  .object({
+    name: v.personName,
+    // The firm's accounting (spec 2026-12-13-work-contabilita-design §2.4, §3.1).
+    taxRegime: v.closed(v.TAX_REGIMES, 'Regime fiscale non previsto.'),
+    generalExpensesBp: v.basisPoints,
+    cpaBp: v.basisPoints,
+    vatBp: v.basisPoints,
+    withholdingBp: v.basisPoints,
+    billingMode: v.closed(v.BILLING_MODES, 'Modo di fatturazione non previsto.'),
+    timeTracking: z.boolean(),
+    version: v.version,
+  })
+  .partial()
+  .required({ version: true })
+  .strict();
 
-const serializeOrganisation = (row: WorkOrganisation, self: WorkMember): Organisation => ({ id: row.id, name: row.name, version: row.version, self: self.id, selfUnclaimed: self.claimPending });
+const serializeOrganisation = (row: WorkOrganisation, self: WorkMember): Organisation => ({
+  id: row.id,
+  name: row.name,
+  taxRegime: row.taxRegime as TaxRegime,
+  generalExpensesBp: row.generalExpensesBp,
+  cpaBp: row.cpaBp,
+  vatBp: row.vatBp,
+  withholdingBp: row.withholdingBp,
+  billingMode: row.billingMode as BillingMode,
+  timeTracking: row.timeTracking,
+  version: row.version,
+  self: self.id,
+  selfUnclaimed: self.claimPending,
+});
 
 export function getOrganisation(userId: string) {
   return inWork(userId, async (tx, _registerId, selfMemberId) => {
@@ -58,7 +86,8 @@ export function updateOrganisation(userId: string, input: z.infer<typeof updateO
   return inWork(userId, async (tx, registerId, selfMemberId) => {
     const row = await organisationOf(tx);
     assertVersion(row.version, input.version);
-    const diff = changedFields(row, { name: input.name });
+    const { version: _version, ...sent } = input;
+    const diff = changedFields(row, sent);
     if (Object.keys(diff).length > 0) {
       assertUpdated((await tx.workOrganisation.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
       await logChanges(tx, registerId, 'organisation', '', row, diff);
