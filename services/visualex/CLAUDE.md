@@ -11,7 +11,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
 - **`services/`** — `normattiva_scraper.py`, `eurlex_scraper.py`, `eurlex_fetch.py` (where an
   EU act's page comes from: CELLAR first, by CELEX through the shared client — `source="cellar"`,
   the 303 followed by hand over https and re-checked against the allow-list — and EUR-Lex's site
-  through Playwright second, since eur-lex.europa.eu answers a server with an AWS WAF challenge,
+  through Playwright second (where Playwright is not installed, CELLAR's answer stands), since eur-lex.europa.eu answers a server with an AWS WAF challenge,
   202 plus `x-amzn-waf-action` (`is_waf_challenge`); a page with no act's marker, `is_act_page`, is
   neither served nor kept; the URL the app holds and the copies' key stay EUR-Lex's; at most
   `BROWSER_SLOTS` (2) browsers at once per process; a call that finds none free within
@@ -336,6 +336,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     are what `/fetch_rubriche` and the fingerprints answer
   - `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
     `get_playwright_manager()`
+  - `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
+    `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
+    it on request (G-765). The container installs it as before
   - `config.py` — rate limiting, cache size, Redis (`REDIS_ENABLED`, `REDIS_URL`)
   - `map.py` — act-type mappings, plus the act tables the resolver reads
     (`ATTI_NOTI` 61 aliases, `ATTI_DENOMINATI` 200 aliases over 81 acts, built
@@ -849,7 +852,8 @@ POST unless noted, JSON bodies.
   «T-612/17», «Corte giust., causa 26/62»: a case before 1989 only after the court's name): the case's letter names the court, whatever name precedes it.
   No request leaves. Anything else is a 400 `richiesta_non_valida`. Design:
   docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2.1
-- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). An
+- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
+  app before the download, G-765) a 503 `{"esito": "componente_mancante", "componente": "chromium"}`. An
   undated URN is exported as the text in force today, `!vig=<today>` in Europe/Rome
   (`export_url`, G-355); a dated one or `@originale` as asked, and a day after today is a
   400, as for an article. The file is cached in `download/` under the act's authority, type,
