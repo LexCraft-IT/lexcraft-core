@@ -13,7 +13,7 @@ const WEB_HEADER = 'x-visualex-client';
  *   browser. It needs the web's header, as every write does.
  * - `POST /api/local/online/open` `{ path }`: a page of LexCraft online to open in the system browser («Vedi tutta la
  *   discussione», Learn's «Apri nel browser»: spec 2026-12-13-search-two-views §3.3). The path is checked
- *   (`webPagePath`: one leading `/`, printable ASCII, no backslash) and the shell is told (`LEXCRAFT_OPEN_WEB`); the
+ *   (`webPagePath`: one leading `/`, printable ASCII, no space or backslash) and the shell is told (`LEXCRAFT_OPEN_WEB`); the
  *   shell joins it to its own origin, which the page never learns. 202, 400 `bad_path`, 409 `online_unavailable`, 429
  *   `too_soon` within a second of the last.
  */

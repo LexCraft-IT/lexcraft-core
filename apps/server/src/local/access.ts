@@ -197,14 +197,15 @@ export class AccessHolder {
   /** The lawyer pressed «Collega» (contract §7.2): the shell starts the sign-in at once. At most one per 2 s. */
   /**
    * The page asked to open a path of LexCraft online (`POST /api/local/online/open`): the shell is told with one line,
-   * `LEXCRAFT_OPEN_WEB path=<base64 of the path>` (standard alphabet, with padding), at most one per
-   * `OPEN_WEB_WINDOW_MS`. The path is already checked (`webPagePath`); the origin is the shell's, never the page's.
+   * `LEXCRAFT_OPEN_WEB path=<the path>`, at most one per `OPEN_WEB_WINDOW_MS`. The path is already checked
+   * (`webPagePath`: printable ASCII, no space, so it is the line's last field as it stands); the origin is the shell's,
+   * never the page's.
    */
   openWebAsked(path: string): boolean {
     const at = this.now();
     if (at - this.lastOpenWebAt < OPEN_WEB_WINDOW_MS) return false;
     this.lastOpenWebAt = at;
-    this.write(`LEXCRAFT_OPEN_WEB path=${Buffer.from(path, 'utf8').toString('base64')}\n`);
+    this.write(`LEXCRAFT_OPEN_WEB path=${path}\n`);
     return true;
   }
 

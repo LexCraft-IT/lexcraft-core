@@ -114,11 +114,11 @@ describe('POST /api/local/online/open (spec 2026-12-13-search-two-views §3.3)',
     }
   });
 
-  it('tells the shell the path in base64, once a second, and never says the origin', async () => {
+  it('tells the shell the path as it is, once a second, and never says the origin', async () => {
     const lines: string[] = [];
     const port = await start(holder(lines));
     expect((await open(port, { path: '/forum/community?ordine=voti' })).status).toBe(202);
-    expect(lines).toEqual([`LEXCRAFT_OPEN_WEB path=${Buffer.from('/forum/community?ordine=voti').toString('base64')}\n`]);
+    expect(lines).toEqual(['LEXCRAFT_OPEN_WEB path=/forum/community?ordine=voti\n']);
     expect((await open(port, { path: '/learn' })).status).toBe(429);
     now += OPEN_WEB_WINDOW_MS;
     expect((await open(port, { path: '/learn' })).status).toBe(202);
