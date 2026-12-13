@@ -270,7 +270,8 @@ _EM_SPLIT = re.compile(r"(</?em>)", re.IGNORECASE)
 # be told from one word and stay. Only the search fragments: never a decision's text (rule 23).
 _LOW, _UP = "a-zà-öø-ÿ", "A-ZÀ-ÖØ-Þ"
 _LATIN_SUFFIX = ("bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|"
-                 "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies")
+                 "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|"
+                 "mila|enne|esimo|esima|esimi|esime")  # and «10mila», «22enne», «18esimo»
 _GLUED = re.compile(
     rf"(?<=[{_LOW}]{{3}}[.:!?])(?=[{_UP}])"            # a sentence's end, then the next («domanda.Quanto»)
     rf"|(?<=[,;])(?=[{_LOW}{_UP}])"                    # a comma or a semicolon, then a word («c.c.),alla»)
