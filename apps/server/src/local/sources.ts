@@ -107,7 +107,7 @@ export interface LocalForward {
   /** The lawyer's choice, read at each request: `local`, `online`, or null before the first start's question. */
   mode: () => SourcesMode | null;
   /** The lawyer's switch for the glosse online (G-764, 13 December 2026), read at each request; null before it. */
-  glosse?: () => Switch | null;
+  glosse: () => Switch | null;
   headersTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
@@ -649,7 +649,7 @@ export function localSources(version: string, forward?: SourcesForward | null, l
   if (online) {
     const glosse = online(GLOSSE_KIND);
     router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
-      const switched = local?.glosse?.() ?? null;
+      const switched = local?.glosse() ?? null;
       const allowed = switched === 'on' || (switched === null && local?.mode() !== 'local');
       if (!allowed) return void onlineSection(res);
       return void glosse(req, res);

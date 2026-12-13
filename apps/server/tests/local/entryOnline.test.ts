@@ -191,6 +191,24 @@ describe('certificate checks switched off', () => {
   }, 120_000);
 });
 
+describe('the glosse switch, at the entry point (spec 2026-12-12 §8)', () => {
+  it('with the switch off a glossa never goes online, whatever the sources\' mode', async () => {
+    const r = await start({ LEXCRAFT_ONLINE_ORIGIN: `https://127.0.0.1:${await deadPort()}` }, `access=${TOKEN} expires=${future()} scopes=sources:read,community:read\n`);
+    r.child.stdin!.write('sources-mode=online\nglosse-online=off\n');
+    await waitUntil(() => r.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=online glosse=off'));
+    const glossa = await call(r.port, { path: '/api/article-discussions?urn=x', headers: { cookie: r.cookie } });
+    // Refused here, quietly: not the network's answer, which would mean it was sent.
+    expect(glossa.status).toBe(503);
+    expect(JSON.parse(glossa.text).code).toBe('online_section');
+    r.child.stdin!.write('glosse-online=on\n');
+    await waitUntil(() => r.stdout().includes('glosse=on'));
+    // Now it is sent (to nothing behind the dead origin).
+    const sent = await call(r.port, { path: '/api/article-discussions?urn=x', headers: { cookie: r.cookie } });
+    expect(JSON.parse(sent.text).code).toBe('network_needed');
+    expect(r.stdout() + r.stderr()).not.toContain(TOKEN);
+  }, 120_000);
+});
+
 describe('the sources on the computer, at the entry point (spec 2026-12-12 §1, §3)', () => {
   it('announces the choice, keeps it across launches, and sends the scrapers\' secret on no output but the request', async () => {
     const SECRET = 'entry_scrapers-secret_0123456789abcdef';

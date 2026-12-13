@@ -33,7 +33,7 @@ option for those who subscribe.
 | | Self-hosted | Hosted by LexCraft (subscription) |
 | --- | --- | --- |
 | Who asks the sources | the lawyer's computer, through the scrapers in the app | the association's servers |
-| What leaves the computer | the requests to the public sources (Normattiva, EUR-Lex/CELLAR, Italgiure, the Corte costituzionale's open data, giustizia-amministrativa.it, HUDOC…), from the lawyer's own address | the search words and the norms read, to LexCraft (as on the web: G-659's consent words) |
+| What leaves the computer | the requests to the public sources (Normattiva, EUR-Lex/CELLAR, Italgiure, the Corte costituzionale's open data, giustizia-amministrativa.it, HUDOC…), from the lawyer's own address; the glosse and the anonymous counts only with his switches on (§8) | the search words and the norms read, to LexCraft (as on the web: G-659's consent words) |
 | Speed | cold: each text is read from its source the first time | faster: warm caches, indices already built, many readers sharing one copy |
 | Heavy bases | on request, on the computer (§5) | on the servers, nothing to download |
 | Account | none needed | the lawyer's account, `sources:read` (G-659), with a subscription |
@@ -178,7 +178,7 @@ The sending itself waits for the online server that receives it (it does not exi
 | Practice data reaching a source | `BODY_FIELDS` in front of both upstreams, as today; tested per route. |
 | A scraper update moving a character of a text | Released only with the freeze suites green; the previous bundle kept. |
 | An address off the allow-list | `egress.py` and the redirect guard, as in the container. |
-| A glossa's request naming the article read | Sent online only with the lawyer's switch on (§8). |
+| A glossa's request naming the article read | Sent online only with the lawyer's switch on, or before his answer when the sources are read online (§8). |
 | An anonymous count telling who read what | Off until turned on; the server keeps the norm and the day, added up, nothing that ties a count to a person (§8). |
 
 ## The pull requests, in order
