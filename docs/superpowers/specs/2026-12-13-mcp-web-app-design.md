@@ -40,7 +40,8 @@ is the gap the owner names.
 - Tools: `lexcraft_` replaces `omnilex_` and `lingolex_` (both are old product names; the section is «Learn»).
   `work_` stays: it is the app's section, not a brand. A tool that exists on both servers has the same name on both.
 - No aliases for the old names: there are no users yet (Guglielmo, 22 October and 12 December). The page «Collega
-  un'app AI» says to connect again; the app rewrites its entry at its next start.
+  un'app AI» says to connect again; the app writes `lexcraft-app` at the next connection and takes out its own old entry in
+  Claude desktop's file (Claude Code's old `lexcraft` is left: nothing tells the app it is its own).
 - Every «VisuaLex» an AI application can read (descriptions, instructions, errors) becomes «LexCraft».
 
 ## 3. Tool by tool
