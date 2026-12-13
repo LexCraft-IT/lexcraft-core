@@ -203,6 +203,8 @@ def test_the_cases_exercise_what_they_claim():
     empty = {k for k, v in CASES.items() if not projection(v)}
     assert empty == {"synthetic_field_withheld", "italgiure_snciv_10787_2024.json"}
     assert "dispositivo" in CASES["synthetic_pdf_with_dispositivo"]
+    # the freeze covers the PDF's cut of the epigrafe (F12): it says so, and fails if the cut goes
+    assert "epigrafe" in CASES["synthetic_pdf_with_dispositivo"]
     assert "dispositivo" not in CASES["synthetic_pdf_without_dispositivo"]
     assert CASES["synthetic_corte_cost_epigrafe_split"]["motivazione"].startswith("Ritenuto")
     assert "Emilia-Romagna" in projection(CASES["synthetic_pdf_with_dispositivo"])
