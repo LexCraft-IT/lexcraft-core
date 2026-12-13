@@ -3,7 +3,8 @@
 Corte costituzionale (`corte: "corte_costituzionale"`, by words only) from a local index of its open
 data, 1956 to today (`corte_cost_search.py`; design 2026-12-12-case-law-search §B); the Consiglio di
 Stato, the C.G.A.R.S. and the TAR (`corte: "giustizia_amministrativa"`, by words, no range of years)
-from the portal's own search (`ga_search.py`, G-737). Words come as a
+from the portal's own search (`ga_search.py`, G-737); the European Court of Human Rights
+(`corte: "corte_edu"`, by words in English or French) from HUDOC's own search (`ecthr_search.py`). Words come as a
 topic (one phrase) or as a mask (`maschera`: «tutte», «frase», «nessuna»; §C). The deposit years can
 be bounded (`anno_dal`, `anno_al`) and the answer counts the matches per year."""
 from __future__ import annotations
@@ -20,6 +21,7 @@ from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from .resolver import _SOURCE_ERRORS, ITALGIURE_TIMEOUT, SEARCH_NS, get_resolver
 from .corte_cost_search import mask_of, search_corte_cost, words_fit
+from .ecthr_search import search_ecthr
 from .ga_search import search_admin
 from .search import (UnsupportedAct, article_clause, build_query, index_clause, mask_clause, mask_field_fits,
                      topic_clause)
@@ -95,10 +97,12 @@ def _errors(body: Any) -> dict[str, str]:
     elif isinstance(maschera, dict) and not all(mask_field_fits(v) and words_fit(v) for v in maschera.values()):
         # the sources keep 80 characters and 12 words of a field and would cut the rest unseen
         errors["maschera"] = "Al massimo 12 parole e 80 caratteri per campo"
-    if body.get("corte") not in (None, "cassazione", "corte_costituzionale", "giustizia_amministrativa"):
+    if body.get("corte") not in (None, "cassazione", "corte_costituzionale", "giustizia_amministrativa", "corte_edu"):
         errors["corte"] = "Corte non riconosciuta"
     if body.get("corte") == "corte_costituzionale" and norma is not None:
         errors["norma"] = "Per la Corte costituzionale si cerca per parole"
+    if body.get("corte") == "corte_edu" and norma is not None:
+        errors["norma"] = "Per la Corte EDU si cerca per parole"
     if body.get("corte") == "giustizia_amministrativa" and norma is not None:
         errors["norma"] = "Per la giustizia amministrativa si cerca per parole"
     if body.get("corte") == "giustizia_amministrativa" and (body.get("anno_dal") is not None or body.get("anno_al") is not None):
@@ -137,6 +141,12 @@ async def search_decisions(body: Any) -> tuple[dict, int]:
             return {"esito": "richiesta_non_valida", "errori": {"maschera": "Servono parole da cercare"}}, 400
         pagina = 1 if body.get("pagina") is None else body["pagina"]
         return await search_admin(mask, pagina)
+    if body.get("corte") == "corte_edu":
+        mask = mask_of(body.get("tema"), body.get("maschera"))
+        if not mask.positive:
+            return {"esito": "richiesta_non_valida", "errori": {"maschera": "Servono parole da cercare"}}, 400
+        pagina = 1 if body.get("pagina") is None else body["pagina"]
+        return await search_ecthr(mask, body.get("anno_dal"), body.get("anno_al"), pagina)
     article, archivio_default, coords, hl_query = None, None, None, None
     modo = "testo"
     if body.get("norma") is not None:
