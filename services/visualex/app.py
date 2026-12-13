@@ -88,7 +88,9 @@ from visualex_api.tools.exceptions import (
     IndexUnavailableError,
     ValidationError,
     ResourceNotFoundError,
+    ArticleNotInActError,
     RateLimitExceededError,
+    VisuaLexError,
 )
 
 # Configurazione del logging
@@ -828,7 +830,7 @@ class NormaController:
                 where = "nel testo di"
             else:
                 where = f"nell'allegato {asked_annex} di" if asked_annex is not None else "in"
-            raise ResourceNotFoundError(
+            raise ArticleNotInActError(
                 f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}"
             )
 
@@ -1554,7 +1556,10 @@ class NormaController:
         # («Articolo … non presente in …»), a source's error the address it could not reach.
         log.error("Request failed", endpoint=endpoint, status=status, **failure(exc))
         log.debug("Request failed", endpoint=endpoint, error=str(exc)[:200])
-        return jsonify({'error': str(exc)}), status
+        # Beside the words, the code (`exceptions.py`): what the web words its notice from.
+        # An exception of no VisuaLex class has none: `internal_error`, like any 500.
+        code = getattr(exc, 'code', None) if isinstance(exc, VisuaLexError) else None
+        return jsonify({'error': str(exc), 'code': code or 'internal_error'}), status
 
     async def fetch_norma_data(self):
         try:

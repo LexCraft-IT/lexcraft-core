@@ -939,6 +939,12 @@ range, or a whole act, whose index `get_tree` could not read answers
 `article_input_error`; until 13 October 2026 `get_tree`'s failure, a message and 0, was read as a
 list of characters and an EU range came back empty with no error), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
+The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
+`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
+(`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
+and an exception of no VisuaLex class is `internal_error`. The web words its notice from the code (what
+happened, why, what to do), never from the status alone; the message stays as it was, which the server's
+`resolveReference.ts` reads («non presente»).
 What the handler does not write is not its own, on that route too: the per-IP rate
 limit's 429 `{"error": …}`, the login gate's 401/429 through the ingress, and the
 framework's own 405, 408 and 413 pages.
