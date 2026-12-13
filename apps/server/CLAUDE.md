@@ -614,6 +614,42 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   held too) and given back on success. A refusal is 429 with `Retry-After`.
   Someone who knows an email can block that sign-in for up to an hour: the
   accepted price of stopping guesses spread over many addresses.
+- **Self-service sign-up and password recovery** (spec `docs/superpowers/specs/2026-12-13-auth-self-service-design.md`).
+  Two flags, two meanings: `isVerified` is the address confirmed (by the mailed link), `isActive` an account that may
+  sign in; sign-in needs both. **Confirming never activates an account**: `isActive` comes from the registration
+  (`!REQUIRE_ADMIN_APPROVAL`, default off: the switch that closes sign-up again without a release) and from an
+  administrator; an account an administrator creates or resets is confirmed. Routes, all JSON only (415 otherwise:
+  another site's form must not post them): `POST /auth/register`, `/auth/resend-verification`, `/auth/forgot-password`
+  (**one answer, byte for byte, whatever the address**; token and mail after the answer, `mailTokenLater`), and their
+  side effects tell nothing either: a sign-in to an address not confirmed answers 401 «Invalid credentials» as a wrong
+  password, and a sign-up whose email has an account holds the username it asked for (`username_holds`) as a new
+  account would; a username in use (an account or a hold) is a 400 `username_taken`, checked before the email.
+  Addresses are lower-cased at sign-up and found without regard to case (`userByEmail`: exact, then `lower(email) =`
+  with the index `users_email_lower_idx`; **never Prisma's case-blind `equals`, an ILIKE where `_` is a wildcard**).
+  Registering an unconfirmed address again sets the new password and username (the old one held), and `POST /auth/verify-email {token, password}` checks it before spending the
+  link (a wrong one, 400 `wrong_password`, leaves it usable): whoever registered the address first cannot share the
+  account its owner confirms. It opens a session as a sign-in does, unless the account is not active
+  (`pending_approval: true`, no session). `POST /auth/reset-password {token, new_password}`: no session;
+  `tokenVersion` + 1, every web session ended, every OAuth grant revoked, every open link spent, as the
+  administrator's reset. The links live in `auth_tokens` (`src/auth/authTokens.ts`, the only writer): SHA-256 only,
+  single use, purpose checked, 24 h and 1 h, at most one live per account and purpose (a partial unique index in the
+  migration, which Prisma cannot express); a mail of one kind at most once a minute and five times an hour per
+  account (`issueToken` answers null: send nothing, answer the same); a password change, a reset and a deactivation
+  spend the open ones (`spendOpenTokens`). Mail through `src/auth/mailer.ts` (Resend's HTTP API with `fetch`,
+  `RESEND_API_KEY`, `MAIL_FROM`), the texts in `mailTemplates.ts`, the token in the link's fragment
+  (`/verify-email#token=`), the base `APP_BASE_URL` or the first `ALLOWED_ORIGINS` entry. Without the key: in
+  development the mail is logged, in production the three mail routes answer 503 `mail_unavailable` (never a crash at
+  boot). **A limiter that gives back successes does not limit a route that always succeeds**: the three mail routes
+  have their own count, every request, 10 an hour per address (an IPv6 address by its /64, `mailAddressKey`;
+  `rl:auth-mail-ip`), and at most 300 mails **sent** an hour of each kind from everyone (`AUTH_MAILS_PER_HOUR`; past
+  it nothing is issued, the user's earlier link stays valid, the log says `MAIL_BUDGET_SPENT`, the answer is
+  unchanged; a reset link goes only to a confirmed account), beside the failed-attempts
+  count of `register`; the two link routes count their failures apart from the sign-in's, 10 in 15 minutes per address
+  (`rl:auth-link-ip`). The desktop app's local mode refuses all five (`SIGN_IN_ROUTES`). Signed tokens (Bearer) carry
+  `tv`, the account's `tokenVersion`; `authenticate` and `refresh` refuse another value or none, and a password
+  change, the administrator's reset, `db:reset-admin` and the self-service reset raise it. Tests:
+  `tests/authSelfService.test.ts`, `tests/authEnumeration.test.ts` (the mailer mocked at module level, never through
+  `fetch`, which the suite's nock shim owns).
 - `src/utils/redis.ts` — `getRedisClient()`, returns `null` when disabled;
   connection errors go to the limiters' memory fallback.
 - **The web's session (A.1, step 1 of `docs/superpowers/specs/2026-11-16-web-session-cookies-design.md`).**

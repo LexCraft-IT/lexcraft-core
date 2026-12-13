@@ -31,6 +31,10 @@ export const ONLINE_SECTIONS = [
 export const SIGN_IN_ROUTES: Array<['post' | 'put' | 'delete', string]> = [
   ['post', '/api/auth/login'],
   ['post', '/api/auth/register'],
+  ['post', '/api/auth/resend-verification'],
+  ['post', '/api/auth/forgot-password'],
+  ['post', '/api/auth/verify-email'],
+  ['post', '/api/auth/reset-password'],
   ['post', '/api/auth/refresh'],
   ['post', '/api/auth/logout'],
   ['post', '/api/auth/logout-all'],

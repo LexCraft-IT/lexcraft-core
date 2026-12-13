@@ -40,11 +40,41 @@ export const FAILED_PASSWORD_CHECKS_PER_USER = 10;
 export const USER_WINDOW_SECONDS = 60 * 60;
 export const REFRESHES_PER_ADDRESS = 30;
 const REFRESH_WINDOW_SECONDS = 60;
+/**
+ * The routes that send a mail (registering, another confirmation link, a reset link) answer 200 by design, so the
+ * failed-attempts count above never counts them. Their own count takes every request, success or not: 10 an hour
+ * from one address (an office behind one NAT registering together fits). Beside it, `issueToken` holds one mail of
+ * a kind a minute and five an hour per account, whatever the address asking (src/auth/authTokens.ts).
+ */
+export const MAIL_REQUESTS_PER_ADDRESS = 10;
+const MAIL_WINDOW_SECONDS = 60 * 60;
 
 const attemptsByAddress = createLimiter('rl:auth-attempts-ip', FAILED_ATTEMPTS_PER_ADDRESS, ADDRESS_WINDOW_SECONDS);
 const signInsByAccount = createLimiter('rl:auth-attempts-account', FAILED_SIGN_INS_PER_ACCOUNT, ACCOUNT_WINDOW_SECONDS);
 const passwordChecksByUser = createLimiter('rl:password-checks-user', FAILED_PASSWORD_CHECKS_PER_USER, USER_WINDOW_SECONDS);
 const refreshesByAddress = createLimiter('rl:auth-refresh-ip', REFRESHES_PER_ADDRESS, REFRESH_WINDOW_SECONDS);
+const mailRequestsByAddress = createLimiter('rl:auth-mail-ip', MAIL_REQUESTS_PER_ADDRESS, MAIL_WINDOW_SECONDS);
+
+/**
+ * The key of an address for the mail routes: an IPv6 address by its /64, the block one subscriber gets (counting each
+ * address of it would give one caller billions of counts), an IPv4 address whole.
+ */
+export function mailAddressKey(address: string): string {
+  const plain = address.replace(/^::ffff:/i, '');
+  if (!plain.includes(':')) return plain;
+  const [head, tail = ''] = plain.toLowerCase().split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups = plain.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return `${groups.slice(0, 4).map((group) => group.replace(/^0+(?=.)/, '')).join(':')}::/64`;
+}
+/**
+ * Failed uses of a mailed link (a token unknown, spent or expired) from one address: 10 in 15 minutes, a count of its
+ * own, so a stale link clicked a few times never blocks its owner's sign-in. A token is 256 bits: this only stops a
+ * flood.
+ */
+export const FAILED_LINKS_PER_ADDRESS = 10;
+const failedLinksByAddress = createLimiter('rl:auth-link-ip', FAILED_LINKS_PER_ADDRESS, ADDRESS_WINDOW_SECONDS);
 
 /** The account a sign-in names: the SHA-256 of the email as typed, trimmed and lower-cased; null without one. */
 function accountKey(req: Request): string | null {
@@ -64,13 +94,14 @@ function tooManyAttempts(res: Response, limiterRes: RateLimiterRes): void {
  * Counts an attempt by address and, for a sign-in, by the account it names, or, on a route behind the session,
  * by the signed-in user; gives it back when the attempt succeeds.
  */
-function countFailedAttempts(options: { perAccount: boolean; perUser?: boolean }): RequestHandler {
+function countFailedAttempts(options: { perAccount: boolean; perUser?: boolean; byAddress?: RateLimiterAbstract }): RequestHandler {
+  const perAddress = options.byAddress ?? attemptsByAddress;
   return async (req: Request, res: Response, next: NextFunction) => {
     const counted: Array<[RateLimiterAbstract, string]> = [];
     try {
       const address = getClientIp(req);
-      await attemptsByAddress.consume(address);
-      counted.push([attemptsByAddress, address]);
+      await perAddress.consume(address);
+      counted.push([perAddress, address]);
       const account = options.perAccount ? accountKey(req) : null;
       if (account) {
         await signInsByAccount.consume(account);
@@ -122,8 +153,41 @@ const limitRefreshes: RequestHandler = async (req: Request, res: Response, next:
   next();
 };
 
+const limitMailRequests: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    await mailRequestsByAddress.consume(mailAddressKey(getClientIp(req)));
+  } catch (err) {
+    if (err instanceof RateLimiterRes) {
+      tooManyAttempts(res, err);
+      return;
+    }
+    console.error('[auth] mail limiter error (fail-open):', err instanceof Error ? err.message : err);
+  }
+  next();
+};
+
+/**
+ * The self-service routes take a JSON body only (415 otherwise). Another site's plain HTML form can post
+ * `application/x-www-form-urlencoded` without a preflight, carrying no cookie and no header the CSRF guard would look
+ * at: its visitors' browsers would register addresses and send mails from as many addresses as it has visitors.
+ * JSON from another origin needs a preflight, which CORS refuses.
+ */
+const jsonOnly: RequestHandler = (req: Request, res: Response, next: NextFunction) => {
+  if (!req.is('application/json')) {
+    res.status(415).json({ detail: 'Richiesta non valida.', error: 'json_required' });
+    return;
+  }
+  next();
+};
+
 // Public routes (with stricter rate limiting)
-router.post('/auth/register', countFailedAttempts({ perAccount: false }), authController.register);
+router.post('/auth/register', jsonOnly, limitMailRequests, countFailedAttempts({ perAccount: false }), authController.register);
+router.post('/auth/resend-verification', jsonOnly, limitMailRequests, authController.resendVerification);
+router.post('/auth/forgot-password', jsonOnly, limitMailRequests, authController.forgotPassword);
+// The two links: their failures have their own count (above), given back on success like the sign-in's.
+const countFailedLinks = countFailedAttempts({ perAccount: false, byAddress: failedLinksByAddress });
+router.post('/auth/verify-email', jsonOnly, countFailedLinks, authController.verifyEmail);
+router.post('/auth/reset-password', jsonOnly, countFailedLinks, authController.resetPassword);
 router.post('/auth/login', countFailedAttempts({ perAccount: true }), authController.login);
 router.post('/auth/refresh', limitRefreshes, authController.refresh);
 // Sign-out needs no live session: it ends whatever this browser's cookie names, and clears it (A.1).

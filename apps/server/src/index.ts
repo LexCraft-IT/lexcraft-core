@@ -8,6 +8,7 @@ import { startCommunitySweeper } from './forum/sweep';
 import { installProcessGuards } from './utils/processGuards';
 import { describeUnexpectedError } from './middleware/errorHandler';
 import { cookieSecure } from './auth/webSession';
+import { warnAboutMail } from './auth/mailer';
 import {
   scheduleStuckJobSweeper,
   DEFAULT_EXTRACT_STALE_AFTER_MS,
@@ -64,6 +65,7 @@ const stopCommunitySweeper: (() => void) | null =
 
 const server = app.listen(config.port, () => {
   normaWatcherInterval = startNormaWatcher();
+  warnAboutMail();
   if (!cookieSecure()) {
     // A.1, «Plain HTTP»: right on localhost and in the private phase over plain HTTP, wrong behind HTTPS.
     console.warn(`[webSession] the session cookie is not Secure (first allowed origin: ${config.cors.origins[0] ?? 'none'}; SESSION_COOKIE_SECURE overrides)`);
