@@ -41,6 +41,65 @@ describe('what a time entry is worth', () => {
 });
 
 describe.skipIf(!onLocalFile)('time and expense entries', () => {
+  it('a fixed fee is worth its amount, has neither minutes nor a rate, and counts with the time (T169)', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const hearing = await handEvent(api, proceeding.code, '2027-03-10');
+    const fee = await api.post('/entries', { kind: 'fee', practice: practice.code, date: '2027-03-10', amountCents: 80000, description: 'Atto di citazione', event: hearing.code });
+    expect(fee.status).toBe(201);
+    expect(fee.body).toMatchObject({ kind: 'fee', expenseKind: null, amountCents: 80000, valueCents: 80000, minutes: null, rateCents: null, appliedRateCents: null, event: { code: hearing.code }, billing: 'to_bill' });
+    const base = { practice: practice.code, date: '2027-03-10', description: 'Fase di studio' };
+    for (const body of [
+      { ...base, kind: 'fee' },
+      { ...base, kind: 'fee', amountCents: 0 },
+      { ...base, kind: 'fee', amountCents: 100, minutes: 30 },
+      { ...base, kind: 'fee', amountCents: 100, rateCents: 100 },
+      { ...base, kind: 'fee', amountCents: 100, expenseKind: 'exempt' },
+    ]) expect({ body, status: (await api.post('/entries', body)).status }).toEqual({ body, status: 400 });
+    await api.post('/entries', { kind: 'fee', practice: practice.code, date: '2027-03-11', amountCents: 5000, description: 'Non addebitato', billable: false });
+    const accounts = (await api.get(`/practices/${practice.code}/accounts`)).body.accounts;
+    expect(accounts).toMatchObject({ timeCents: 80000, feesCents: 80000, toBillCents: 80000, minutes: 0 });
+    const toBill = (await api.get('/views/to-bill')).body.practices.find((row: { practice: { code: string } }) => row.practice.code === practice.code);
+    expect(toBill).toMatchObject({ timeCents: 80000, expensesCents: 0, totalCents: 80000 });
+    // On a document it is worth its amount; issued, it is no longer to bill, and still worth it.
+    const client = (await api.post('/subjects', { kind: 'person', name: 'Mario Rossi' })).body.id;
+    const doc = (await api.post('/fee-documents', { practice: practice.code, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso' })).body;
+    expect(doc).toMatchObject({ entriesCents: 80000, entriesCount: 1, entriesMinutes: 0 });
+    expect((await api.post(`/fee-documents/${doc.id}/issue`, { version: doc.version, issuedOn: '2027-03-15' })).status).toBe(200);
+    expect((await api.get(`/practices/${practice.code}/accounts`)).body.accounts).toMatchObject({ timeCents: 80000, feesCents: 80000, toBillCents: 0 });
+    expect((await api.get(`/entries?practice=${practice.code}&kind=fee`)).body.entries.map((entry: { billing: string }) => entry.billing).sort()).toEqual(['billed', 'not_billable']);
+  });
+
+  it('an expense says whether it was advanced for the client or is taxable; it starts as advanced (T169)', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const base = { kind: 'expense', practice: practice.code, date: '2027-03-10' };
+    const advanced = await api.post('/entries', { ...base, amountCents: 54500, description: 'Contributo unificato' });
+    expect(advanced.body.expenseKind).toBe('exempt');
+    const taxable = await api.post('/entries', { ...base, amountCents: 3000, description: 'Copie', expenseKind: 'taxable' });
+    expect(taxable.body.expenseKind).toBe('taxable');
+    expect((await api.patch(`/entries/${advanced.body.id}`, { version: 1, expenseKind: 'taxable' })).body.expenseKind).toBe('taxable');
+    expect((await api.post('/entries', { ...base, amountCents: 100, description: 'x', expenseKind: 'altro' })).status).toBe(400);
+    const time = await api.post('/entries', { kind: 'time', practice: practice.code, date: '2027-03-10', minutes: 30, description: 'Studio' });
+    expect((await api.patch(`/entries/${time.body.id}`, { version: 1, expenseKind: 'taxable' })).status).toBe(400);
+  });
+
+  it('a practice says how it is billed, and the firm its accounting (T169)', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const card = (await api.get(`/practices/${practice.code}`)).body;
+    expect(card.billingMode).toBeNull();
+    expect((await api.patch(`/practices/${practice.code}`, { version: card.version, billingMode: 'per_act' })).body.billingMode).toBe('per_act');
+    expect((await api.patch(`/practices/${practice.code}`, { version: card.version + 1, billingMode: 'monthly' })).status).toBe(400);
+    const org = (await api.get('/org')).body;
+    expect(org).toMatchObject({ taxRegime: 'ordinary', generalExpensesBp: 1500, cpaBp: 400, vatBp: 2200, withholdingBp: 2000, billingMode: 'hourly', timeTracking: true });
+    const changed = await api.patch('/org', { version: org.version, taxRegime: 'flat_rate', generalExpensesBp: 1000, timeTracking: false });
+    expect(changed.body).toMatchObject({ name: org.name, taxRegime: 'flat_rate', generalExpensesBp: 1000, timeTracking: false, version: org.version + 1 });
+    for (const body of [{ cpaBp: -1 }, { vatBp: 10001 }, { taxRegime: 'altro' }, { billingMode: 'x' }, { generalExpensesBp: 1.5 }]) {
+      expect({ body, status: (await api.patch('/org', { version: org.version + 1, ...body })).status }).toEqual({ body, status: 400 });
+    }
+  });
+
   it('a time is the session\'s member\'s unless another is named, and is worth its minutes by the rate that applies', async () => {
     const api = await lawyer();
     const self = await selfMember(api);
@@ -48,7 +107,7 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     const hearing = await handEvent(api, proceeding.code, '2027-03-10');
     const res = await api.post('/entries', { kind: 'time', practice: practice.code, date: '2027-03-10', minutes: 90, description: '  Udienza di prima comparizione ', event: hearing.code });
     expect(res.status).toBe(201);
-    expect(Object.keys(res.body).sort()).toEqual(['amountCents', 'appliedRateCents', 'billable', 'billing', 'createdAt', 'date', 'description', 'event', 'feeDocument', 'id', 'kind', 'member', 'minutes', 'practice', 'proceeding', 'rateCents', 'updatedAt', 'valueCents', 'version']);
+    expect(Object.keys(res.body).sort()).toEqual(['amountCents', 'appliedRateCents', 'billable', 'billing', 'createdAt', 'date', 'description', 'event', 'expenseKind', 'feeDocument', 'id', 'kind', 'member', 'minutes', 'practice', 'proceeding', 'rateCents', 'updatedAt', 'valueCents', 'version']);
     // No rate anywhere: it counts its minutes and is worth nothing yet. Its event brings its proceeding.
     expect(res.body).toMatchObject({
       kind: 'time', practice: { code: practice.code }, proceeding: { code: proceeding.code }, event: { code: hearing.code }, date: '2027-03-10', minutes: 90, amountCents: null,

@@ -2,7 +2,7 @@ import type { WorkDiaryEntry, WorkEvent, WorkHoliday, WorkListItem, WorkPractice
 import { daysLeft, effectiveDay, eventAlarm, isOpenEvent } from '../alarms';
 import { MARK_TEXT, readComputedBy } from './computation';
 import { plannedAfterDue, type EventTaskLink, type LinkedTask } from './linkedTasks';
-import type { Visibility } from '../contract';
+import type { BillingMode, Visibility } from '../contract';
 import type { PartyNames } from './parties';
 import { groupRef, memberRef, type People } from './people';
 
@@ -38,6 +38,7 @@ export function serializePractice(row: WorkPractice, people: People, parties: Pa
     quoteStatus: row.quoteStatus,
     quoteAmountCents: row.quoteAmountCents,
     hourlyRateCents: row.hourlyRateCents,
+    billingMode: row.billingMode as BillingMode | null,
     notes: row.notes,
     insolvencyProcedure: row.insolvencyProcedure,
     version: row.version,

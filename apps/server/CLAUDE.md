@@ -203,6 +203,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   at `v.cents`' bound, measured through the routes; ninety thousand at this one); an hourly rate is `v.hourlyRate`.
   A zod refinement runs on fields that failed their own rule too: one that computes on a day checks `v.isDay` first,
   or a date that is not one becomes a 500 (`hoursQuerySchema`, `rangeQuerySchema`).
+- The billable event (T169, `docs/superpowers/specs/2026-12-13-work-contabilita-design.md` §2, §3.1). An entry may be
+  a **fixed fee** (`kind: 'fee'`): an amount, no minutes, no rate; it counts with the time (`Accounts.timeCents`, and
+  `feesCents` for its part). An expense has a kind, `exempt` (advanced in the client's name, art. 15 d.P.R. 633/1972;
+  the default, and how a row written before reads) or `taxable`. A practice has `billingMode`; the organisation holds
+  the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
+  `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
+  `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
 - Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
   `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
   a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;

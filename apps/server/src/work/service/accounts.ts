@@ -30,7 +30,7 @@ export const feesQuerySchema = z.object({
   months: z.coerce.number().int().min(1, { message: 'Almeno un mese.' }).max(12, { message: 'Al più dodici mesi.' }).default(4),
 });
 
-const ZERO: Accounts = { minutes: 0, timeCents: 0, expensesCents: 0, toBillMinutes: 0, toBillCents: 0, unratedMinutes: 0, issuedCents: 0, collectedCents: 0, outstandingCents: 0 };
+const ZERO: Accounts = { minutes: 0, timeCents: 0, feesCents: 0, expensesCents: 0, toBillMinutes: 0, toBillCents: 0, unratedMinutes: 0, issuedCents: 0, collectedCents: 0, outstandingCents: 0 };
 
 /** Which practices are summed: one, the session's member's («I miei»), or all of the register; and one member's entries only. */
 type Asked = { practiceId?: string; mine?: string | null; member?: string };
@@ -108,6 +108,17 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
   }
   // Expenses: every one, and the ones to bill, with who paid them.
   for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'expense' }, _sum: { amountCents: true } })) of(group.practiceId).expensesCents += group._sum.amountCents ?? 0;
+  // Fixed fees (spec 2026-12-13 §2.1): worth their amount, billed or not, and counted with the time as what the work
+  // is worth; the ones to bill are to bill, with who wrote them.
+  for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'fee', billable: true }, _sum: { amountCents: true } })) {
+    const accounts = of(group.practiceId);
+    accounts.timeCents += group._sum.amountCents ?? 0;
+    accounts.feesCents += group._sum.amountCents ?? 0;
+  }
+  for (const group of await tx.workEntry.groupBy({ by: ['practiceId', 'memberId'], where: { ...entries, kind: 'fee', ...TO_BILL }, _sum: { amountCents: true } })) {
+    of(group.practiceId).toBillCents += group._sum.amountCents ?? 0;
+    whose(group.practiceId, group.memberId);
+  }
   const expensesToBill = new Map<string, number>();
   for (const group of await tx.workEntry.groupBy({ by: ['practiceId', 'memberId'], where: { ...entries, kind: 'expense', ...TO_BILL }, _sum: { amountCents: true } })) {
     of(group.practiceId).toBillCents += group._sum.amountCents ?? 0;

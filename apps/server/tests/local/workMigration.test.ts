@@ -177,6 +177,50 @@ describe('every local migration shipped, in order, on a file the first release m
  * the first release's schema plus Work in three levels, with a firm's practices, events, rules, diary and log in it.
  * It rebuilds six tables to give them their link to a member; no row and no value may be lost on the way.
  */
+describe('the migration of the billable event (T169), on a file with entries, a practice and the firm in it', () => {
+  const BILLABLE = SHIPPED.find((name) => name.endsWith('_work_billable_event')) ?? 'no work_billable_event migration';
+  const rows = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+
+  it('keeps every row of the three tables it rebuilds, value by value, and gives the new columns their value', () => {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    const before = SHIPPED.filter((name) => name < BILLABLE);
+    shipInto(sqlDir, before);
+    expect(migrateLocal(local).applied).toEqual(before);
+    seed(local);
+    const db0 = open(local);
+    insert(db0, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(db0, 'work_practices', { id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', status: 'active', hourly_rate_cents: 15000, quote_amount_cents: 250000, version: 3, updated_at: NOW });
+    insert(db0, 'work_organisations', { id: 'o-1', name: 'Studio Esempio', version: 2, updated_at: NOW });
+    insert(db0, 'work_entries', { id: 'e-1', register_id: 'r-1', practice_id: 'p-1', kind: 'time', date: '2026-12-10', minutes: 150, rate_cents: 15000, description: 'Studio', updated_at: NOW });
+    insert(db0, 'work_entries', { id: 'e-2', register_id: 'r-1', practice_id: 'p-1', kind: 'expense', date: '2026-12-11', amount_cents: 54500, description: 'Contributo unificato', billable: 0, updated_at: NOW });
+    const kept = { work_practices: rows(db0, 'work_practices'), work_entries: rows(db0, 'work_entries'), work_organisations: rows(db0, 'work_organisations') };
+    db0.close();
+
+    shipInto(sqlDir, [BILLABLE]);
+    expect(migrateLocal(local).applied).toEqual([BILLABLE]);
+    const db = open(local);
+    const added: Record<string, Record<string, unknown>> = {
+      work_practices: { billing_mode: null },
+      work_entries: { expense_kind: null },
+      work_organisations: { tax_regime: 'ordinary', general_expenses_bp: 1500, cpa_bp: 400, vat_bp: 2200, withholding_bp: 2000, billing_mode: 'hourly', time_tracking: 1 },
+    };
+    for (const table of Object.keys(kept) as Array<keyof typeof kept>) {
+      expect({ table, rows: rows(db, table) }).toEqual({ table, rows: kept[table].map((row) => ({ ...row, ...added[table] })) });
+    }
+    // The rebuilt tables take a fixed fee and guard an expense's kind.
+    insert(db, 'work_entries', { id: 'e-3', register_id: 'r-1', practice_id: 'p-1', kind: 'fee', date: '2026-12-12', amount_cents: 80000, description: 'Atto', updated_at: NOW });
+    expect(() => insert(db, 'work_entries', { id: 'e-4', register_id: 'r-1', practice_id: 'p-1', kind: 'fee', date: '2026-12-12', minutes: 30, amount_cents: 100, description: 'x', updated_at: NOW })).toThrow(/CHECK/);
+    expect(() => insert(db, 'work_entries', { id: 'e-5', register_id: 'r-1', practice_id: 'p-1', kind: 'time', expense_kind: 'exempt', date: '2026-12-12', minutes: 30, description: 'x', updated_at: NOW })).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_practices SET billing_mode = 'monthly' WHERE id = 'p-1'`).run()).toThrow(/CHECK/);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db_integrity(db)).toBe('ok');
+    db.close();
+  });
+});
+
 describe('the migration of subjects and members, on a file with a firm\'s work in it', () => {
   const REBUILT = ['tasks', 'work_practices', 'work_events', 'work_rules', 'work_diary_entries', 'work_changes'];
   /** What each rebuilt table gains, with the value an old row gets. */

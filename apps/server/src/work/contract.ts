@@ -167,10 +167,18 @@ export type Visibility = 'firm' | 'group' | 'own';
 /** «Tutto lo studio / I miei»: `scope` on the week, the month, the acts, the alarms and the practices. */
 export type Scope = 'firm' | 'mine';
 
-/** `GET /org`, `PATCH /org` (body `{ name, version }`). `self` is the id of the member that holds the session's account. */
+/** `GET /org`, `PATCH /org` (body: the `version` read and any of `name` and the accounting settings). `self` is the id of the member that holds the session's account. */
 export interface Organisation {
   id: string;
   name: string;
+  /** The firm's accounting (spec 2026-12-13-work-contabilita-design §2.4, §3.1); percentages in basis points. */
+  taxRegime: TaxRegime;
+  generalExpensesBp: number;
+  cpaBp: number;
+  vatBp: number;
+  withholdingBp: number;
+  billingMode: BillingMode;
+  timeTracking: boolean;
   version: number;
   self: string;
   /** The self member was made up by the members step and is still to be claimed: «Quale di questi nomi sei tu?». */
@@ -374,7 +382,11 @@ export interface WorkError {
 
 /** A civil day, YYYY-MM-DD. */
 export type Day = string;
-export type EntryKind = 'time' | 'expense';
+/** `fee`: a fixed amount for a piece of work, an act, a phase or the practice as a whole (spec 2026-12-13 §2.1). */
+export type EntryKind = 'time' | 'expense' | 'fee';
+export type ExpenseKind = 'exempt' | 'taxable';
+export type BillingMode = 'hourly' | 'flat' | 'per_act';
+export type TaxRegime = 'ordinary' | 'flat_rate';
 export type EntryBilling = 'not_billable' | 'to_bill' | 'drafted' | 'billed';
 export type FeeDocumentKind = 'proforma' | 'invoice';
 export type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected' | 'invoiced';
@@ -396,19 +408,21 @@ export interface Entry {
   id: string;
   version: number;
   kind: EntryKind;
+  /** An expense's kind (spec 2026-12-13 §2.2); null on time and fees. An expense written before it reads `exempt`. */
+  expenseKind: ExpenseKind | null;
   practice: CodeRef;
   proceeding: CodeRef | null;
   event: CodeRef | null;
   date: Day;
   /** Time only; null on an expense. */
   minutes: number | null;
-  /** Expense only; null on time. */
+  /** An expense's or a fixed fee's; null on time. */
   amountCents: number | null;
   /** Time only: the entry's own rate, null when it follows its practice's or its member's. */
   rateCents: number | null;
   /** Time only: the rate the value was computed with, null when there is none. */
   appliedRateCents: number | null;
-  /** What the entry is worth: time by its applied rate, an expense by its amount. Null for time with no rate. */
+  /** What the entry is worth: time by its applied rate, an expense or a fee by its amount. Null for time with no rate. */
   valueCents: number | null;
   member: MemberRef | null;
   description: string;
@@ -431,6 +445,8 @@ export interface EntryInput {
   minutes?: number;
   amountCents?: number;
   rateCents?: number | null;
+  /** An expense's only; omitted on creation: `exempt`. */
+  expenseKind?: ExpenseKind;
   /** Omitted on creation: the session's member. */
   memberId?: string | null;
   description: string;
@@ -556,8 +572,10 @@ export interface CollectionsPage {
 export interface Accounts {
   /** The minutes of every time entry. */
   minutes: number;
-  /** The value of every billable time entry. */
+  /** What the billable work is worth: the time with a rate and the fixed fees (spec 2026-12-13 §2.1). */
   timeCents: number;
+  /** Of `timeCents`, the fixed fees. */
+  feesCents: number;
   /** Every expense, billable or not. */
   expensesCents: number;
   /** The minutes of the time entries that are to bill or on a draft. */
@@ -593,6 +611,7 @@ export interface ToBill {
   practices: Array<{
     practice: CodeRef;
     minutes: number;
+    /** What the work to bill is worth: time and fixed fees. */
     timeCents: number;
     expensesCents: number;
     totalCents: number;
