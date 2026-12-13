@@ -878,6 +878,14 @@ null when the page cannot be read or the text is the AKN export's, which opens w
 su Normattiva») and `note_nel_testo` (true when `article_text` already holds them: the codes, the AKN export). They
 are read from the served page, today's when a later version was set aside.
 
+From those notes, `illegittimita_costituzionale` (F2, 13/12; absent when no note declares anything):
+`{intero, pronunce: [{nota, tipo, numero, anno, commi, parziale, diretta}]}`
+(`normattiva_unconstitutional.py`). Normattiva serves an article the Court struck down as «in vigore»
+(art. 559 c.p.). The reading is cautious, because a false `intero` tells a lawyer that a rule in force is
+dead: a judgment on another provision (the law that amended the article) is `diretta: false` and in part;
+`intero` only for a direct declaration with no paragraph and no words («nella parte in cui», «nel testo…»),
+or when the paragraphs struck are exactly those counted in the text. Its failure costs nothing else.
+
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
 dated request's page after a restart: no notice then, unlike the notes) or the text is the AKN export's, which holds

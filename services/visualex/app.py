@@ -38,6 +38,7 @@ from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
     read_validity,
@@ -423,6 +424,21 @@ def _part_request(data):
             raise ValidationError(f"Comma non valido: {str(raw_comma)[:40]} (per esempio «773»)")
         return None, comma
     return None, None
+
+
+def _code_of(norma) -> str | None:
+    """The code an article belongs to («codice penale»), as `read_unconstitutionality` names it."""
+    kind = str(getattr(norma, "tipo_atto", "") or "").strip().lower()
+    return kind if kind.startswith("codice") else None
+
+
+def _act_of(norma) -> tuple[str, str, str] | None:
+    """(number, year, kind) of the act being read, as `read_unconstitutionality` matches it; None
+    when the request does not say (a code, an act named by its alias). The kind is the URN's
+    («decreto.legislativo»), whatever spelling the request used."""
+    number, day = getattr(norma, "numero_atto", None), getattr(norma, "data", None)
+    kind = getattr(norma, "tipo_atto_urn", None) or getattr(norma, "tipo_atto", None)
+    return (str(number), str(day)[:4], str(kind)) if number and day and kind else None
 
 
 def _read_page_extras(raw, article, tree_raw=None):
@@ -1522,6 +1538,17 @@ class NormaController:
             log.warning("Page extras could not be read", **failure(exc))
             log.debug("Page extras could not be read", url=str(url)[:100])
         fields = {**update_notes_fields(notes), **parts_fields(parts)}
+        # What the Corte costituzionale declared, read from those notes: the page says «in vigore»
+        # for an article the Court struck down (art. 559 c.p.), and a reader must be told (F2).
+        try:
+            unconstitutional = read_unconstitutionality(
+                notes["notes"] if notes else None, nv.numero_articolo, article_text,
+                code=_code_of(nv.norma), act=_act_of(nv.norma))
+        except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
+            log.warning("Unconstitutionality could not be read", **failure(exc))
+            unconstitutional = None
+        if unconstitutional:
+            fields['illegittimita_costituzionale'] = unconstitutional
         if getattr(nv, 'parte', None):
             # A part is one part, also when the article page that lists them has left the cache.
             fields['testo_parziale'] = True
