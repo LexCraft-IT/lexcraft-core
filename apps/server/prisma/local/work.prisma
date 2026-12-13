@@ -500,12 +500,13 @@ model WorkOrganisation {
   id        String   @id @default(uuid()) /// class: personal; mirror: never
   name      String /// class: personal; mirror: never
   // The firm's accounting (spec 2026-12-13-work-contabilita-design §2.4, §3.1): the regime, the percentages a document
-  // starts from (basis points), how a practice is billed by default, and whether hours are recorded at all.
-  taxRegime         String   @default("ordinary") @map("tax_regime") /// class: non-personal; mirror: yes
-  generalExpensesBp Int      @default(1500) @map("general_expenses_bp") /// class: non-personal; mirror: yes
-  cpaBp             Int      @default(400) @map("cpa_bp") /// class: non-personal; mirror: yes
-  vatBp             Int      @default(2200) @map("vat_bp") /// class: non-personal; mirror: yes
-  withholdingBp     Int      @default(2000) @map("withholding_bp") /// class: non-personal; mirror: yes
+  // starts from (basis points), how a practice is billed by default, and whether hours are recorded at all. The regime
+  // and the percentages are personal: for a lawyer alone, the flat-rate regime says how much he earns.
+  taxRegime         String   @default("ordinary") @map("tax_regime") /// class: personal; mirror: confirm
+  generalExpensesBp Int      @default(1500) @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp             Int      @default(400) @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp             Int      @default(2200) @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp     Int      @default(2000) @map("withholding_bp") /// class: personal; mirror: confirm
   billingMode       String   @default("hourly") @map("billing_mode") /// class: non-personal; mirror: yes
   timeTracking      Boolean  @default(true) @map("time_tracking") /// class: non-personal; mirror: yes
   version   Int      @default(1) /// class: non-personal; mirror: yes

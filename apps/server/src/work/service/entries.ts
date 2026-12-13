@@ -102,7 +102,7 @@ function serializeEntry(row: WorkEntry, around: Around): Entry {
   return {
     id: row.id,
     version: row.version,
-    // One of the two the table's CHECK allows.
+    // One of the three the table's CHECK allows.
     kind: row.kind as EntryKind,
     // An expense written before the kinds read as one advanced in the client's name, what a lawsuit's costs are.
     expenseKind: row.kind === 'expense' ? ((row.expenseKind ?? 'exempt') as ExpenseKind) : null,

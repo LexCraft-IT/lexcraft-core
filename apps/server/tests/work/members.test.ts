@@ -22,7 +22,11 @@ describe.skipIf(!onLocalFile)('the organisation', () => {
     const api = await lawyer('avvocato');
     const res = await api.get('/org');
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ id: expect.any(String), name: 'avvocato', version: 1, self: expect.any(String), selfUnclaimed: false });
+    expect(res.body).toEqual({
+      id: expect.any(String), name: 'avvocato', version: 1, self: expect.any(String), selfUnclaimed: false,
+      // The firm's accounting, as a new file starts it (spec 2026-12-13-work-contabilita-design §3.1).
+      taxRegime: 'ordinary', generalExpensesBp: 1500, cpaBp: 400, vatBp: 2200, withholdingBp: 2000, billingMode: 'hourly', timeTracking: true,
+    });
     expect(await members(api)).toEqual([expect.objectContaining({ id: res.body.self, name: 'avvocato', role: 'owner', state: 'active', isSelf: true, position: 0, groups: [] })]);
     expect(await prisma.workMember.findUniqueOrThrow({ where: { id: res.body.self }, select: { userId: true } })).toEqual({ userId: api.user.id });
   });

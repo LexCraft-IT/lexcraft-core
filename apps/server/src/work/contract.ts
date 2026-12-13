@@ -167,7 +167,7 @@ export type Visibility = 'firm' | 'group' | 'own';
 /** «Tutto lo studio / I miei»: `scope` on the week, the month, the acts, the alarms and the practices. */
 export type Scope = 'firm' | 'mine';
 
-/** `GET /org`, `PATCH /org` (body `{ name, version }`). `self` is the id of the member that holds the session's account. */
+/** `GET /org`, `PATCH /org` (body: the `version` read and any of `name` and the accounting settings). `self` is the id of the member that holds the session's account. */
 export interface Organisation {
   id: string;
   name: string;

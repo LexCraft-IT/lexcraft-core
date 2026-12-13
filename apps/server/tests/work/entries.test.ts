@@ -61,6 +61,13 @@ describe.skipIf(!onLocalFile)('time and expense entries', () => {
     expect(accounts).toMatchObject({ timeCents: 80000, feesCents: 80000, toBillCents: 80000, minutes: 0 });
     const toBill = (await api.get('/views/to-bill')).body.practices.find((row: { practice: { code: string } }) => row.practice.code === practice.code);
     expect(toBill).toMatchObject({ timeCents: 80000, expensesCents: 0, totalCents: 80000 });
+    // On a document it is worth its amount; issued, it is no longer to bill, and still worth it.
+    const client = (await api.post('/subjects', { kind: 'person', name: 'Mario Rossi' })).body.id;
+    const doc = (await api.post('/fee-documents', { practice: practice.code, kind: 'proforma', take: true, recipientSubjectId: client, reason: 'Compenso' })).body;
+    expect(doc).toMatchObject({ entriesCents: 80000, entriesCount: 1, entriesMinutes: 0 });
+    expect((await api.post(`/fee-documents/${doc.id}/issue`, { version: doc.version, issuedOn: '2027-03-15' })).status).toBe(200);
+    expect((await api.get(`/practices/${practice.code}/accounts`)).body.accounts).toMatchObject({ timeCents: 80000, feesCents: 80000, toBillCents: 0 });
+    expect((await api.get(`/entries?practice=${practice.code}&kind=fee`)).body.entries.map((entry: { billing: string }) => entry.billing).sort()).toEqual(['billed', 'not_billable']);
   });
 
   it('an expense says whether it was advanced for the client or is taxable; it starts as advanced (T169)', async () => {
