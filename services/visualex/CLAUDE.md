@@ -11,7 +11,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
 - **`services/`** — `normattiva_scraper.py`, `eurlex_scraper.py`, `eurlex_fetch.py` (where an
   EU act's page comes from: CELLAR first, by CELEX through the shared client — `source="cellar"`,
   the 303 followed by hand over https and re-checked against the allow-list — and EUR-Lex's site
-  through Playwright second, since eur-lex.europa.eu answers a server with an AWS WAF challenge,
+  through Playwright second (where Playwright is not installed, CELLAR's answer stands), since eur-lex.europa.eu answers a server with an AWS WAF challenge,
   202 plus `x-amzn-waf-action` (`is_waf_challenge`); a page with no act's marker, `is_act_page`, is
   neither served nor kept; the URL the app holds and the copies' key stay EUR-Lex's; at most
   `BROWSER_SLOTS` (2) browsers at once per process; a call that finds none free within
@@ -336,6 +336,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     are what `/fetch_rubriche` and the fingerprints answer
   - `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
     `get_playwright_manager()`
+  - `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
+    `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
+    it on request (G-765). The container installs it as before
   - `config.py` — rate limiting, cache size, Redis (`REDIS_ENABLED`, `REDIS_URL`)
   - `map.py` — act-type mappings, plus the act tables the resolver reads
     (`ATTI_NOTI` 61 aliases, `ATTI_DENOMINATI` 200 aliases over 81 acts, built
@@ -648,7 +651,7 @@ POST unless noted, JSON bodies.
   start and every six hours (`sweep_decision_caches`). Design:
   docs/superpowers/specs/2026-10-01-sentenze-design.md
 - `/search_decisions` — the decisions that mention an article or a topic:
-  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
+  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa | corte_edu, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
   `maschera` (G-738) is `{tutte?, frase?, nessuna?}`, each at most 200 characters: every word, these words in
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
@@ -674,7 +677,18 @@ POST unless noted, JSON bodies.
   writes (a name the seats' table does not hold is a changed source); a parere or a row with no ECLI is left out
   and counted in `esclusi`; `frammento` is the portal's snippet and its `<em>`. Cached a day under
   `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
-  «perdita chance» 11,576 measures. The rest of this entry is the Cassazione's:
+  «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
+  of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
+  a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
+  quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
+  and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
+  reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
+  pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
+  (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
+  count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December
+  2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
   whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a
@@ -838,7 +852,8 @@ POST unless noted, JSON bodies.
   «T-612/17», «Corte giust., causa 26/62»: a case before 1989 only after the court's name): the case's letter names the court, whatever name precedes it.
   No request leaves. Anything else is a 400 `richiesta_non_valida`. Design:
   docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2.1
-- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). An
+- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
+  app before the download, G-765) a 503 `{"esito": "componente_mancante", "componente": "chromium"}`. An
   undated URN is exported as the text in force today, `!vig=<today>` in Europe/Rome
   (`export_url`, G-355); a dated one or `@originale` as asked, and a day after today is a
   400, as for an article. The file is cached in `download/` under the act's authority, type,

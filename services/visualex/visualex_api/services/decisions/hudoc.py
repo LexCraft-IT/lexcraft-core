@@ -152,6 +152,18 @@ def _applications(raw: object) -> list[tuple[int, int]]:
     return found
 
 
+def first_application(applications: list[tuple[int, int]], ecli: object) -> tuple[int, int]:
+    """The application a judgment is identified by: the one its ECLI names when the row lists it,
+    else the first `appno` lists. The reader and the search by words (`ecthr_search.py`) both use it,
+    so a judgment has one identity whichever way it was found."""
+    named = _ECLI.fullmatch(ecli) if isinstance(ecli, str) and ecli else None
+    if named:
+        in_ecli = (int(named.group(1)), expand_application_year(int(named.group(2))))
+        if in_ecli in applications:
+            return in_ecli
+    return applications[0]
+
+
 def judgments_from_results(payload: Any, numero: int, anno: int) -> list[Judgment]:
     """The judgments of this application among the search's rows, oldest first: only rows that hold
     the exact number, only the two official kinds of document, one judgment per day."""
@@ -183,12 +195,8 @@ def judgments_from_results(payload: Any, numero: int, anno: int) -> list[Judgmen
     for day, group in sorted(grouped.items()):
         columns, applications = group["columns"], group["applications"]
         ecli = columns.get("ecli") if isinstance(columns.get("ecli"), str) and columns.get("ecli") else None
-        first = applications[0]
-        named = _ECLI.fullmatch(ecli) if ecli else None
-        if named:
-            # the ECLI names the first application; trusted when the row lists it
-            in_ecli = (int(named.group(1)), expand_application_year(int(named.group(2))))
-            first = in_ecli if in_ecli in applications else first
+        # the ECLI names the first application; trusted when the row lists it
+        first = first_application(applications, ecli)
         ordered = [first] + [a for a in applications if a != first]
         judgments.append(Judgment(
             numero=first[0], anno=first[1], data=day, ecli=ecli,
@@ -638,6 +646,16 @@ class HudocReader:
                 break
         # more rows than `_PAGES` pages hold is refused there: never read as the whole answer
         return judgments_from_results({"resultcount": count, "results": rows}, numero, anno)
+
+    async def search_page(self, query: str, start: int, length: int) -> Any:
+        """One page of a search by words (`ecthr_search.py`), newest first, under the same pace and pause
+        as the lookups. The query is built there from words only."""
+        url = QUERY_URL + "?" + urlencode({"query": query, "select": _COLUMNS, "sort": "kpdate Descending",
+                                           "start": start, "length": length})
+        result = await self._get(url, "application/json")
+        if result.status != 200:
+            raise ValueError(f"HUDOC: risposta inattesa ({result.status})")
+        return json.loads(result.text)
 
     async def _body(self, version: Version) -> str | None:
         result = await self._get(BODY_URL + "?" + urlencode({"library": "ECHR", "id": version.itemid}), "text/html")

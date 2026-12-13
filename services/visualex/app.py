@@ -30,8 +30,10 @@ from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
+from visualex_api.services.eurlex_dates import eu_act_dates
 from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
+from visualex_api.tools.browser import BrowserUnavailable, available as browser_available
 from visualex_api.services.akn_parser import comparable_article_key
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
@@ -121,6 +123,9 @@ log = structlog.get_logger()
 PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
+
+# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
+PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
 # /fetch_norm_links's limits (design 2026-10-31-document-hyperlinks §3.1): the browser cuts its
 # chunks by norms and by acts. The budget is the whole call's: a date lookup alone may take
@@ -482,6 +487,9 @@ class NormaController:
 
     async def start_background_services(self):
         await self.fetch_queue.start()
+        # Playwright is imported when a browser is first needed (tools/browser.py): once here, off the loop, so that
+        # first use does not hold it (90-170 ms measured). Nothing happens where it is not installed.
+        await asyncio.to_thread(browser_available)
         self._cache_sweep = asyncio.create_task(self._sweep_caches())
         log.info("Background services started")
 
@@ -1469,8 +1477,9 @@ class NormaController:
 
     @staticmethod
     async def _page_extras_for(scraper, nv, url, article_text):
-        """What a Normattiva article page says beside its text, `{}` for any other source:
-        its update notes (G-386) and the parts a split article is cut into (G-387).
+        """What a Normattiva article page says beside its text: its update notes (G-386) and the
+        parts a split article is cut into (G-387). For an EU act, its dates (`eu_dates`, from
+        CELLAR, collaudo F20). `{}` for any other source.
 
         Read from the page `get_document` stored in the scraper's persistent cache under
         `url` (the served page, today's when a later version was set aside), once for both,
@@ -1480,6 +1489,10 @@ class NormaController:
         unread, and say so. The AKN export's text, the last-resort fallback (an
         `AknArticleText`, `text_source` "akn"), already holds its notes and the whole article.
         """
+        if isinstance(scraper, EurlexScraper):
+            # The act's dates for the panel's «Vigenza» (collaudo F20); none when CELLAR cannot say.
+            dates = await eu_act_dates(eurlex_fetch.celex_of(url) if isinstance(url, str) else None)
+            return {'eu_dates': dates} if dates else {}
         if not isinstance(scraper, NormattivaScraper) or not nv.numero_articolo:
             return {}
         if text_source_of(article_text) == 'akn':
@@ -2736,6 +2749,11 @@ class NormaController:
                 as_attachment=True,
                 attachment_filename=os.path.basename(pdf_path)
             )
+        except BrowserUnavailable:
+            # The desktop app without its browser yet (G-765): said as such, for the app to offer the download.
+            log.info("PDF export needs the browser component")
+            return jsonify({'esito': 'componente_mancante', 'componente': 'chromium',
+                            'error': PDF_NEEDS_BROWSER}), 503
         except Exception as e:
             log.error("Error in export_pdf", **failure(e))
             return jsonify({'error': str(e)}), 500
