@@ -16,6 +16,13 @@ describe('compareNormaSnapshots', () => {
     expect(compareNormaSnapshots(previous, next)).toBe('changed');
   });
 
+  it('is unchanged when the texts differ only in line breaks (the anchors\' projection)', () => {
+    const previous = { norma_data: {}, article_text: 'Art. 6\n1. Il trattamento è lecito:minore.La lettera f)' };
+    const next = { norma_data: {}, article_text: 'Art. 6\n1. Il trattamento è lecito:\nminore.\nLa lettera f)' };
+    expect(compareNormaSnapshots(previous, next)).toBe('unchanged');
+    expect(compareNormaSnapshots(previous, { ...next, article_text: 'Art. 6\n1. Il trattamento è lecito: minore.' })).toBe('changed');
+  });
+
   it('is a baseline transition when the stored snapshot has no article_text', () => {
     const previous = { norma_data: { tipo_atto: 'legge' } };
     const next = { norma_data: { tipo_atto: 'legge' }, article_text: 'First real text' };
