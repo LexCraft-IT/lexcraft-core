@@ -108,6 +108,9 @@ class CacheManager:
             "measures_search": _create_cache("measures_search", ttl=3600),
             # The Union's courts' decisions that cite an article (decisions/eu_case_law.py).
             "eu_case_law": _create_cache("eu_case_law", ttl=EU_CASE_LAW_TTL),
+            # An EU act's dates (eurlex_dates.py): entry into force, application, transposition, end of
+            # validity. They change only when the act is amended: a week.
+            "eurlex_dates": _create_cache("eurlex_dates", ttl=7 * 24 * 3600),
             # A found act date never changes: keep it a year (act_dates.py).
             "act_dates": _create_cache("act_dates", ttl=365 * 24 * 3600),
             # What citex read in a text, keyed by engine and text (services/citex): it never goes stale.
