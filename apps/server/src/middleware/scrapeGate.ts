@@ -64,7 +64,9 @@ export const ANONYMOUS_NORM_ROUTES: ReadonlySet<string> = new Set([
  * The readings, among them: a route that hands back an article's text (or an EU act's recitals), one per request. The
  * limit said to the reader counts these alone — «una lettura è un articolo aperto» (G-774, Guglielmo 13/12); the other
  * anonymous routes (reading the search field, an act's data, the aliases) go under a wider cap of their own. The
- * stream, which may carry 150 articles in one request, is not read without a login.
+ * stream, which may carry 150 articles in one request, is not read without a login. The gate sees no body: a request
+ * naming a range of articles still counts one until the scrapers refuse a range without a login (a precondition of the
+ * public opening, apps/server/CLAUDE.md).
  */
 export const ANONYMOUS_READING_ROUTES: ReadonlySet<string> = new Set(['/fetch_article_text', '/fetch_recitals']);
 
