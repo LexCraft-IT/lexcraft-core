@@ -139,6 +139,35 @@ The path of G-659, unchanged: the account, `sources:read`, the token in the shel
 (faster loading, shared caches, nothing to download) is a property of the server, not of the app. The subscription's
 check (a scope, or a claim the gate reads) belongs to the billing design, not here.
 
+### 8. Three choices, each the lawyer's (13 December 2026)
+
+Guglielmo, 13 December 2026, answering the question of core #904 (relayed by the orchestrating session):
+
+> «diamo la possibilità granulare di attivare o meno le glosse, così come fare lo scraping locale o meno. Chiediamo
+> anche dati anonimi di tracciamento, che ci dicono solo che la norma è stata cercata ma non conserviamo da chi».
+
+So the app asks three separate questions at the first start, and offers each again in its settings:
+
+| Choice | Values | Before the answer |
+| --- | --- | --- |
+| Where the sources are read | on the computer / with LexCraft online | as before the choice existed (online when the build names an origin, else «serve la rete») |
+| The community's glosse read online | yes / no | as before, except with the sources on the computer: not read |
+| Anonymous counts of the norms looked up | yes / no | **off** |
+
+The local server keeps them in `_lexcraft_meta` (`sources_mode`, `glosse_online`, `anonymous_counts`), takes them only
+from the shell (`sources-mode=`, `glosse-online=`, `anonymous-counts=` on stdin), and says them back after READY and
+after each change (`LEXCRAFT_SOURCES_SETTINGS mode=… glosse=… counts=…`). It never changes one by itself.
+
+**The anonymous counts, two binding points:**
+1. **Optional and off** until the lawyer turns them on; turning them off stops them at once. No count is sent before
+   his answer, and «Più tardi» is no answer.
+2. **What the server keeps:** the norm and the day, added up. Never the address the count came from, the account,
+   the device or the precise time; no identifier that ties two counts to one person. The server counts on arrival
+   and keeps only the totals per norm and day. This lifts the rule «no searched word» (`services/visualex/CLAUDE.md`,
+   «What the log holds») for the norm alone, and only for those who turned the counts on.
+
+The sending itself waits for the online server that receives it (it does not exist yet): PR 1 keeps the choice only.
+
 ## Security points the review attacks
 
 | Attack | Answer |
@@ -149,6 +178,8 @@ check (a scope, or a claim the gate reads) belongs to the billing design, not he
 | Practice data reaching a source | `BODY_FIELDS` in front of both upstreams, as today; tested per route. |
 | A scraper update moving a character of a text | Released only with the freeze suites green; the previous bundle kept. |
 | An address off the allow-list | `egress.py` and the redirect guard, as in the container. |
+| A glossa's request naming the article read | Sent online only with the lawyer's switch on (§8). |
+| An anonymous count telling who read what | Off until turned on; the server keeps the norm and the day, added up, nothing that ties a count to a person (§8). |
 
 ## The pull requests, in order
 

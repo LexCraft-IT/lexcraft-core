@@ -205,13 +205,13 @@ describe('the sources on the computer, at the entry point (spec 2026-12-12 §1, 
     try {
       // The scrapers' line may come before READY, with the launch line.
       const r = await start({}, `scrapers port=${stubPort} secret=${SECRET}\n`);
-      await waitUntil(() => r.stdout().includes('LEXCRAFT_SOURCES_MODE mode=unset'));
+      await waitUntil(() => r.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=unset glosse=unset counts=unset'));
       // Before the choice, and no online origin: as before, the network is needed, and nothing reaches the scrapers.
       expect(JSON.parse((await source(r)).text).code).toBe('network_needed');
       expect(seen).toHaveLength(0);
 
       r.child.stdin!.write('sources-mode=local\n');
-      await waitUntil(() => r.stdout().includes('LEXCRAFT_SOURCES_MODE mode=local'));
+      await waitUntil(() => r.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=local'));
       const answer = await source(r);
       expect(answer.status).toBe(200);
       expect(JSON.parse(answer.text)).toEqual({ from: 'scrapers' });
@@ -224,15 +224,16 @@ describe('the sources on the computer, at the entry point (spec 2026-12-12 §1, 
       expect(r.stdout() + r.stderr()).not.toContain(SECRET);
 
       // A choice written with the launch line, before READY, is not lost: it is applied once the file is open.
-      const early = await start({}, 'sources-mode=online\n');
-      await waitUntil(() => early.stdout().includes('LEXCRAFT_SOURCES_MODE mode=online'));
+      const early = await start({}, 'sources-mode=online\nglosse-online=off\n');
+      await waitUntil(() => early.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=online'));
       expect(early.stdout().indexOf('mode=unset')).toBeLessThan(early.stdout().indexOf('mode=online'));
+      await waitUntil(() => early.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=online glosse=off counts=unset'));
 
       // The choice is kept in the file: the next launch announces it without being told.
       r.child.stdin!.end();
       await r.exited;
       const next = await start({}, '', { root: r.root, keyHex: r.keyHex });
-      await waitUntil(() => next.stdout().includes('LEXCRAFT_SOURCES_MODE mode=local'));
+      await waitUntil(() => next.stdout().includes('LEXCRAFT_SOURCES_SETTINGS mode=local'));
       expect(next.stdout()).not.toContain('mode=unset');
       // No scrapers' line yet in this launch: the computer is chosen, so «starting».
       expect(JSON.parse((await source(next)).text).code).toBe('sources_starting');

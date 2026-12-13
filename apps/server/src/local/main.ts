@@ -42,12 +42,15 @@
  *   and ask nothing once signed out; their ask has its own 5 s window, so it never swallows a search's. `src/local/sources.ts` has the whole answer table;
  * - the sources on the computer (spec docs/superpowers/specs/2026-12-12-desktop-self-hosted-sources-design.md §1, §3,
  *   `src/local/scrapers.ts`):
- *   - stdout, right after READY and after each change: `LEXCRAFT_SOURCES_MODE mode=<unset|local|online>`, the lawyer's
- *     choice of where the sources are read, kept in the local file. `unset` until he chose: the shell asks him at the
- *     first start (G-764) and offers the choice in its menu;
- *   - stdin, his choice: `sources-mode=<local|online>`, at any time after the launch line (one that comes before READY
- *     is applied after it). It is kept, then used, then announced; never changed here. With `local` the glosse are
- *     not read online either (503 «sezione online»): nothing but the sources' requests leaves the computer;
+ *   - stdout, right after READY and after each change: `LEXCRAFT_SOURCES_SETTINGS mode=<unset|local|online>
+ *     glosse=<unset|on|off> counts=<unset|on|off>`, the lawyer's three choices (13 December 2026, «granulare»), kept in
+ *     the local file: where the sources are read, whether the community's glosse are read online, whether anonymous
+ *     counts of the norms looked up may be sent (off until he turns it on; nothing is sent yet). `unset` until he
+ *     answered: the shell asks him at the first start (G-764) and offers them again in its menu;
+ *   - stdin, his choices: `sources-mode=<local|online>`, `glosse-online=<on|off>`, `anonymous-counts=<on|off>`, at any
+ *     time after the launch line (one that comes before READY is applied after it). Each is kept, then used, then
+ *     announced; never changed here. The glosse are read online only with `on`; before the lawyer answered, as before
+ *     the switch existed, except with `local` chosen for the sources (503 «sezione online»);
  *   - stdin, once the scrapers' process the shell started (`services/visualex/local_app.py`) says READY:
  *     `scrapers port=<n> secret=<s>`, its port on 127.0.0.1 and the launch secret the shell wrote to its stdin
  *     (32 to 128 of `[A-Za-z0-9_-]`); `scrapers=` when it stopped. Held in memory only, never logged; sent on every
@@ -117,7 +120,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import { AccessHolder, onlineFromEnv } from './access';
 import { LAUNCH_SECRET } from './guards';
-import { ScrapersHolder, SourcesModeSetting, SOURCES_MODE_KEY } from './scrapers';
+import { ScrapersHolder, SourcesSettings, isSettingLine } from './scrapers';
 
 const started = process.hrtime.bigint();
 const elapsedMs = (): number => Number((process.hrtime.bigint() - started) / 1_000_000n);
@@ -258,7 +261,7 @@ async function main(): Promise<void> {
   // The lawyer's choice may come before the file is open: kept, and applied once it is.
   const earlyModes: string[] = [];
   let onShellLine: (line: string) => boolean = (line) => {
-    if (!line.trimStart().startsWith('sources-mode=')) return false;
+    if (!isSettingLine(line)) return false;
     earlyModes.push(line);
     return true;
   };
@@ -319,10 +322,11 @@ async function main(): Promise<void> {
 
   const { buildLocalServer } = await import('./server');
   const { prisma } = await import('../lib/prisma');
-  // Where the sources are read (the contract above): the lawyer's choice, kept in the file's own table.
-  const sourcesMode = new SourcesModeSetting({
-    read: async () => (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${SOURCES_MODE_KEY}`)[0]?.value ?? null,
-    save: async (mode) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${SOURCES_MODE_KEY}, ${mode})`),
+  // The lawyer's choices (the contract above): the sources' mode, the glosse online, the anonymous counts, kept in the
+  // file's own table.
+  const sourcesMode = new SourcesSettings({
+    read: async (key) => (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${key}`)[0]?.value ?? null,
+    save: async (key, value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${key}, ${value})`),
     write: (line) => process.stdout.write(line),
   });
   await sourcesMode.load();
@@ -397,7 +401,7 @@ async function main(): Promise<void> {
     void channel.apply(parsed);
     return true;
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.current() }, ready: gate.pass, mcp: channel }));
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel }));
   // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
   const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
   onShellLine = (line) => {

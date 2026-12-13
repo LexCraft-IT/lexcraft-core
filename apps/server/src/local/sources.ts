@@ -6,7 +6,7 @@ import zlib from 'node:zlib';
 import { Router, type Request, type Response } from 'express';
 import { ACCESS_WAIT_MS, type AccessHolder } from './access';
 import { ONLINE_COPY } from './online';
-import { SCRAPERS_SECRET_HEADER, type ScrapersHolder, type SourcesMode } from './scrapers';
+import { SCRAPERS_SECRET_HEADER, type ScrapersHolder, type SourcesMode, type Switch } from './scrapers';
 
 /**
  * The sources' routes the web calls with a relative address (the Python API's, which the online ingress serves). They
@@ -106,6 +106,8 @@ export interface LocalForward {
   scrapers: ScrapersHolder;
   /** The lawyer's choice, read at each request: `local`, `online`, or null before the first start's question. */
   mode: () => SourcesMode | null;
+  /** The lawyer's switch for the glosse online (G-764, 13 December 2026), read at each request; null before it. */
+  glosse?: () => Switch | null;
   headersTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
@@ -641,12 +643,15 @@ export function localSources(version: string, forward?: SourcesForward | null, l
     return void networkNeeded(res);
   });
   // The community's readings, GET only (`:threadId` covers the feed): every write falls through to the app's 503
-  // «sezione online». Not with the computer chosen: there nothing but the requests to the public sources leaves it
-  // (spec §1's table), and a glossa's request names the article read; the web shows its quiet «sezione online».
+  // «sezione online». Read online only when the lawyer's switch says so (a glossa's request names the article read);
+  // before he answered, as before the switch existed, except with the computer chosen for the sources, where nothing
+  // but their requests leaves it (spec §1's table). Otherwise the web shows its quiet «sezione online».
   if (online) {
     const glosse = online(GLOSSE_KIND);
     router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
-      if (local?.mode() === 'local') return void onlineSection(res);
+      const switched = local?.glosse?.() ?? null;
+      const allowed = switched === 'on' || (switched === null && local?.mode() !== 'local');
+      if (!allowed) return void onlineSection(res);
       return void glosse(req, res);
     });
   }

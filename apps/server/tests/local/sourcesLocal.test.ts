@@ -7,7 +7,7 @@ import {
   LOCAL_BAD_GATEWAY_COPY, NETWORK_COPY, ONLINE_SIGN_IN_OR_LOCAL_COPY, ONLINE_UNAVAILABLE_COPY, SOURCES_STARTING_COPY, SOURCE_ROUTES, localSources,
 } from '../../src/local/sources';
 import {
-  SCRAPERS_SECRET_HEADER, ScrapersHolder, SourcesModeSetting, modeOf, parseModeLine, parseScrapersLine, type SourcesMode,
+  SCRAPERS_SECRET_HEADER, ScrapersHolder, SETTING_KEYS, SourcesSettings, modeOf, parseModeLine, parseScrapersLine, parseSettingLine, type SourcesMode, type Switch,
 } from '../../src/local/scrapers';
 import { call } from './http';
 
@@ -80,6 +80,7 @@ let server: http.Server;
 let port: number;
 let scrapers: ScrapersHolder;
 let mode: SourcesMode | null;
+let glosse: Switch | null;
 let timings: string[];
 let access: AccessHolder;
 
@@ -91,7 +92,7 @@ async function startLocal({ online = false, headersTimeoutMs }: { online?: boole
   local.use(localSources(
     'test',
     online ? { origin: onlineOrigin, access, accessWaitMs: 50, warm: false, log: () => undefined } : null,
-    { scrapers, mode: () => mode, headersTimeoutMs, log: (line) => { timings.push(line); } },
+    { scrapers, mode: () => mode, glosse: () => glosse, headersTimeoutMs, log: (line) => { timings.push(line); } },
   ));
   local.use((_req, res) => void res.status(404).type('text').send('the app'));
   server = http.createServer(local);
@@ -107,6 +108,7 @@ beforeEach(() => {
   timings = [];
   refuseAll = false;
   mode = 'local';
+  glosse = null;
 });
 afterEach(() => new Promise<void>((resolve) => { server.closeAllConnections(); server.close(() => resolve()); }));
 
@@ -129,31 +131,49 @@ describe('the shell lines', () => {
     expect(holder.current()).toBeNull();
   });
 
-  it('keeps the choice, then uses it, then tells the shell; never changes it by itself', async () => {
+  it('keeps each choice, then uses it, then tells the shell; never changes one by itself', async () => {
     await startLocal();
     expect(parseModeLine('sources-mode=local')).toBe('local');
     expect(parseModeLine('sources-mode=online')).toBe('online');
     expect(parseModeLine('sources-mode=elsewhere')).toBeNull();
+    expect(parseModeLine('glosse-online=on')).toBeNull();
     expect(modeOf('nonsense')).toBeNull();
-    let kept: string | null = null;
+    expect(parseSettingLine('glosse-online=off')).toEqual({ name: 'glosse', value: 'off' });
+    expect(parseSettingLine('anonymous-counts=on')).toEqual({ name: 'counts', value: 'on' });
+    for (const bad of ['glosse-online=yes', 'anonymous-counts=', 'anonymous-counts=on extra', 'sources-mode=on', 'counts=on']) {
+      expect(parseSettingLine(bad), bad).toBeNull();
+    }
+    const kept = new Map<string, string>();
     const written: string[] = [];
-    const setting = new SourcesModeSetting({ read: async () => kept, save: async (value) => { kept = value; }, write: (line) => { written.push(line); } });
-    await setting.load();
-    setting.announce();
-    expect(written).toEqual(['LEXCRAFT_SOURCES_MODE mode=unset\n']);
-    expect(setting.apply('sources-mode=local')).toBe(true);
-    await setting.settled();
-    expect(kept).toBe('local');
-    expect(setting.current()).toBe('local');
-    expect(written.at(-1)).toBe('LEXCRAFT_SOURCES_MODE mode=local\n');
-    expect(setting.apply('pick id=x cancel')).toBe(false);
+    const settings = new SourcesSettings({ read: async (key) => kept.get(key) ?? null, save: async (key, value) => { kept.set(key, value); }, write: (line) => { written.push(line); } });
+    await settings.load();
+    settings.announce();
+    // Nothing chosen: the anonymous counts are not on until the lawyer turns them on.
+    expect(written).toEqual(['LEXCRAFT_SOURCES_SETTINGS mode=unset glosse=unset counts=unset\n']);
+    expect(settings.counts()).toBeNull();
+    expect(settings.apply('sources-mode=local')).toBe(true);
+    expect(settings.apply('glosse-online=off')).toBe(true);
+    expect(settings.apply('anonymous-counts=on')).toBe(true);
+    await settings.settled();
+    expect(Object.fromEntries(kept)).toEqual({ [SETTING_KEYS.mode]: 'local', [SETTING_KEYS.glosse]: 'off', [SETTING_KEYS.counts]: 'on' });
+    expect(settings.current()).toEqual({ mode: 'local', glosse: 'off', counts: 'on' });
+    expect(written.at(-1)).toBe('LEXCRAFT_SOURCES_SETTINGS mode=local glosse=off counts=on\n');
+    expect(settings.apply('pick id=x cancel')).toBe(false);
+    // A malformed setting is taken (it is no one else's) and changes nothing.
+    expect(settings.apply('anonymous-counts=maybe')).toBe(true);
+    await settings.settled();
+    expect(settings.counts()).toBe('on');
     // A failed save keeps the old choice, and says which it is.
-    const failing = new SourcesModeSetting({ read: async () => 'local', save: async () => { throw new Error('disk'); }, write: (line) => { written.push(line); } });
+    const failing = new SourcesSettings({ read: async (key) => (key === SETTING_KEYS.mode ? 'local' : null), save: async () => { throw new Error('disk'); }, write: (line) => { written.push(line); } });
     await failing.load();
     failing.apply('sources-mode=online');
     await failing.settled();
-    expect(failing.current()).toBe('local');
-    expect(written.at(-1)).toBe('LEXCRAFT_SOURCES_MODE mode=local\n');
+    expect(failing.mode()).toBe('local');
+    expect(written.at(-1)).toBe('LEXCRAFT_SOURCES_SETTINGS mode=local glosse=unset counts=unset\n');
+    // A kept value the build does not know is no choice.
+    const odd = new SourcesSettings({ read: async () => 'maybe', save: async () => undefined, write: () => undefined });
+    await odd.load();
+    expect(odd.current()).toEqual({ mode: null, glosse: null, counts: null });
   });
 });
 
@@ -265,6 +285,22 @@ describe('the sources on the computer', () => {
     mode = 'online';
     expect((await call(port, { path: '/api/article-discussions?urn=x' })).status).toBe(200);
     expect(onlineSeen).toHaveLength(1);
+  });
+
+  it('the glosse follow the lawyer\'s own switch, whatever the sources\' mode', async () => {
+    await startLocal({ online: true });
+    access.set(TOKEN, Date.now() / 1000 + 600, ['sources:read', 'community:read']);
+    ready();
+    for (const [sourcesMode, switched, reached] of [
+      ['local', 'on', true], ['local', 'off', false], ['online', 'off', false], ['online', 'on', true], [null, 'off', false], [null, null, true],
+    ] as Array<[SourcesMode | null, Switch | null, boolean]>) {
+      mode = sourcesMode;
+      glosse = switched;
+      onlineSeen = [];
+      const answer = await call(port, { path: '/api/article-discussions?urn=x' });
+      expect(answer.status, `${sourcesMode} ${switched}`).toBe(reached ? 200 : 503);
+      expect(onlineSeen, `${sourcesMode} ${switched}`).toHaveLength(reached ? 1 : 0);
+    }
   });
 
   it('keeps the health check and the glosse off the scrapers', async () => {
