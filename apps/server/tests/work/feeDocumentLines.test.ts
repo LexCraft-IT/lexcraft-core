@@ -170,6 +170,43 @@ describe.skipIf(!onLocalFile)('advances and balances (T169, C5)', () => {
     ]) expect({ body, status: (await api.post('/fee-documents', { kind: 'proforma', ...body })).status }).toEqual({ body, status: 400 });
   });
 
+  it('an advance of a round net is given whatever cents rounding adds: 2.000 € in the ordinary regime', async () => {
+    const { api, practice, client } = await firm();
+    // 1.370,69 € of fee makes 1.999,99 €, 1.370,70 € makes 2.000,02 €: the least fee that reaches it, a few cents over.
+    const advance = await create(api, { practice, advance: true, advanceNetCents: 200000, recipientSubjectId: client });
+    expect(advance.amountCents).toBe(137070);
+    expect(advance.netCents).toBe(200002);
+  });
+
+  it('two drafts that both show the same advance: the second issued deducts only what is left', async () => {
+    const { api, practice, client } = await firm();
+    const advance = await issue(api, await create(api, { practice, advance: true, amountCents: 40000, recipientSubjectId: client }));
+    const one = await create(api, { practice, recipientSubjectId: client, amountCents: 100000 });
+    const two = await create(api, { practice, recipientSubjectId: client, amountCents: 100000 });
+    expect([one.lines.advancesCents, two.lines.advancesCents]).toEqual([40000, 40000]);
+    await issue(api, one);
+    // The page still shows the old figures: the issue says they moved.
+    const stale = await api.post(`/fee-documents/${two.id}/issue`, { version: two.version, issuedOn: '2027-03-15', totalCents: two.totalCents, netCents: two.netCents });
+    expect(stale.body.error).toBe('fee_document_changed');
+    const done = await issue(api, (await api.get(`/fee-documents/${two.id}`)).body as Doc);
+    expect(done.lines.advancesCents).toBe(0);
+    expect((await api.get(`/fee-documents/${advance.id}`)).body).toMatchObject({ advanceSettledCents: 40000, advanceLeftCents: 0 });
+  });
+
+  it('a document the advances cover whole is issued at nought; an advance invoice may not bill less than was deducted', async () => {
+    const { api, practice, client } = await firm();
+    const proforma = await issue(api, await create(api, { practice, advance: true, amountCents: 100000, recipientSubjectId: client }));
+    const covered = await create(api, { practice, recipientSubjectId: client, amountCents: 40000 });
+    expect(covered).toMatchObject({ totalCents: 0, missing: [] });
+    await issue(api, covered);
+    // The advance's invoice, corrected below the 400 € already deducted: refused.
+    const invoice = await create(api, { practice, kind: 'invoice', proformaId: proforma.id, advance: false, invoiceNumber: '4/2027', invoicedOn: '2027-03-07' });
+    expect(invoice.advance).toBe(true);
+    const lowered = (await api.patch(`/fee-documents/${invoice.id}`, { version: invoice.version, amountCents: 30000 })).body as Doc;
+    const refused = await api.post(`/fee-documents/${invoice.id}/issue`, { version: lowered.version, issuedOn: '2027-03-15' });
+    expect(refused.body.error).toBe('advance_settled');
+  });
+
   it('the balances: what each recipient was asked and paid, and the advances not yet billed', async () => {
     const { api, practice, client } = await firm();
     const other = await addSubject(api, 'Beta S.r.l.', { kind: 'organisation' });

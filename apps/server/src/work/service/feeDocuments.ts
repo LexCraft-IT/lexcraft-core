@@ -133,7 +133,7 @@ function legacyLines(amount: number): DocumentLines {
 
 /**
  * The fee whose lines make this net (spec §4: an advance is asked as what the client pays). The net grows with the
- * fee, so the least fee that reaches it is found by halves; when rounding skips the exact cent, the net is a cent over.
+ * fee, so the least fee that reaches it is found by halves; when rounding skips the exact cent, the net is a few cents over.
  * Null when no fee gives it: the stamp duty makes the net jump by 2 € past its threshold.
  */
 export function feeForNet(net: number, params: Omit<Parameters<typeof linesOf>[0], 'grossFeeCents'>): number | null {
@@ -147,9 +147,11 @@ export function feeForNet(net: number, params: Omit<Parameters<typeof linesOf>[0
     if (netOf(mid) >= net) high = mid;
     else low = mid + 1;
   }
-  // A cent over is rounding; more is a jump (the stamp duty past its threshold): no fee gives that net.
-  const got = netOf(low);
-  return got >= net && got - net <= 1 ? low : null;
+  // A few cents over is rounding (a cent of fee moves the net by up to three); only the stamp duty, which the least fee
+  // reaching the net switches on, makes it jump: then no fee gives that net.
+  const at = (fee: number) => linesOf({ ...params, grossFeeCents: fee });
+  const jumped = low > 0 && at(low).stampCents > at(low - 1).stampCents && at(low).netCents > net;
+  return jumped || at(low).netCents < net ? null : low;
 }
 
 /**
@@ -320,7 +322,8 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
     if (!issued) {
       if (!recipient || recipient.deletedAt !== null) missing.push('recipient');
       if (row.reason === null) missing.push('reason');
-      if (lines.totalCents <= 0) missing.push('amount');
+      // Nothing to ask is something missing, unless the advances it deducts cover it all (spec §4).
+      if (lines.totalCents <= 0 && lines.advancesCents === 0) missing.push('amount');
       if (row.kind === 'invoice' && (row.invoiceNumber === null || row.invoicedOn === null)) missing.push('invoiceNumber');
     }
     const myAdvance = row.advance ? byKey.get(advanceKey(row)) : undefined;
@@ -536,7 +539,8 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
       cpaBp: input.cpaBp !== undefined ? input.cpaBp : (proforma?.cpaBp ?? null),
       vatBp: input.vatBp !== undefined ? input.vatBp : (proforma?.vatBp ?? null),
       withholdingBp: input.withholdingBp !== undefined ? input.withholdingBp : (proforma?.withholdingBp ?? null),
-      advance: input.advance ?? proforma?.advance ?? false,
+      // An invoice that follows a proforma is what the proforma is: an advance's, or not.
+      advance: proforma ? proforma.advance : (input.advance ?? false),
       // An invoice that follows an issued proforma bills what it asked, with its regime.
       taxRegime: proforma?.taxRegime ?? null,
     };
@@ -634,6 +638,13 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
     if (row.proformaId !== null) await proformaFor(tx, row.practiceId, row.proformaId, row.id);
     const { document, entries, deductions } = (await describe(tx, [row])).get(row.id) as Described;
     if (document.missing.length > 0) return { missing: document.missing };
+    // An advance's invoice bills no less fee than its proforma already gave the documents that deducted it.
+    if (row.advance && row.proformaId !== null) {
+      const key = await tx.workFeeDocument.findUnique({ where: { id: row.proformaId }, select: { settledCents: true } });
+      if (key && document.lines.feeCents < key.settledCents) {
+        throw new AppError(409, "Il compenso della parcella d'acconto è minore di quanto del suo proforma è già stato dedotto: riaprire prima i documenti che lo deducono.", 'advance_settled');
+      }
+    }
     if ((input.totalCents !== undefined && input.totalCents !== document.totalCents) || (input.netCents !== undefined && input.netCents !== document.netCents)) {
       throw new AppError(409, 'Le cifre del documento sono cambiate da quando la pagina le ha lette: rileggerle prima di emetterlo.', 'fee_document_changed');
     }
