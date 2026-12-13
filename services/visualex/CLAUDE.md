@@ -779,7 +779,7 @@ POST unless noted, JSON bodies.
   (that is the panel's route). `anno_dal`, `anno_al` (1900–2100, the first not after the second) keep the
   reviews of those years; `ordine` `desc` (the default) or `asc` (T175, the topic search's one year filter).
   Newest review first (year, then volume), or oldest first, then the volume's reading order.
-  200 `{total, volumi, archivi: [{archivio, passi}], anni: [{anno, n}], items, next_cursor}`: `total` under
+  200 `{total, volumi, archivi: [{archivio, passi}], anni: [{anno, passi}], items, next_cursor}`: `total` under
   the archive and the years chosen, `archivi` in those years whatever archive is chosen, `anni` per year in
   the archive chosen whatever the years (the filter's chips), `volumi` the store's (0: no store built); each item the panel's
   `RassegnePasso` with no highlight, plus `articoli` (`{urn, citazione}`, each article once, in the order

@@ -529,7 +529,9 @@ def test_search_keeps_the_years_asked_orders_them_and_counts_every_year(path):
     store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
                                (records(volume(9002, 2024, "PENALE")), "archivio")])
     every = find(path, ["ingiusto"], archivio=None)
-    assert every["anni"] == [{"anno": 2024, "n": 1}, {"anno": 2019, "n": 1}]
+    assert every["anni"] == [{"anno": 2024, "passi": 1}, {"anno": 2019, "passi": 1}]
+    # the years of the archive kept
+    assert find(path, ["ingiusto"], archivio="civile")["anni"] == [{"anno": 2019, "passi": 1}]
     recent = find(path, ["ingiusto"], archivio=None, anno_dal=2020)
     assert ids(recent) == ["massimario|9002|9111|0"] and recent["total"] == 1
     assert recent["archivi"] == [{"archivio": "penale", "passi": 1}]
@@ -537,6 +539,12 @@ def test_search_keeps_the_years_asked_orders_them_and_counts_every_year(path):
     assert recent["anni"] == every["anni"]
     oldest = find(path, ["ingiusto"], archivio=None, ascending=True)
     assert [i["volume"]["id"] for i in oldest["items"]] == [9001, 9002]
+    # oldest first, each volume still in reading order
+    newest = find(path, ["2043"], archivio=None)
+    ascending = find(path, ["2043"], archivio=None, ascending=True)
+    assert len(ascending["items"]) >= 2
+    by_volume = lambda answer, v: [i["id"] for i in answer["items"] if i["volume"]["id"] == v]
+    assert by_volume(ascending, 9001) == by_volume(newest, 9001)
     assert find(path, ["ingiusto"], archivio=None, anno_dal=2020, anno_al=2023)["items"] == []
 
 

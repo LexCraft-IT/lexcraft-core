@@ -288,7 +288,8 @@ def _articles(record: dict) -> list[dict]:
 
 
 # The matches with what sorts and counts them, read once (`MATERIALIZED`, SQLite 3.35+): one row per
-# archive with its count (rowid NULL), then the page's rowids, newest review first, in reading order.
+# archive and year with its count (rowid NULL), then the page's rowids, newest review first or oldest
+# first (`{order}`, only ASC or DESC), each volume in reading order.
 _SEARCH = """
 WITH hits AS MATERIALIZED (
   SELECT p.rowid AS id, p.archivio, p.anno, p.volume_id, p.ordine FROM paragraphs p
@@ -353,7 +354,7 @@ def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int
         "total": total,
         "volumi": volumi,
         "archivi": [{"archivio": kind, "passi": counts[kind]} for kind in sorted(k for k in counts if k)],
-        "anni": [{"anno": year, "n": per_year[year]} for year in sorted(per_year, reverse=True)],
+        "anni": [{"anno": year, "passi": per_year[year]} for year in sorted(per_year, reverse=True)],
         "items": items,
         "next_cursor": str(offset + limit) if len(rowids) > limit else None,
     }
