@@ -210,6 +210,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
   `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
   `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
+- A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
+  `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
+  from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
+  the firm's settings, its own percentages first; **issuing writes** them (`linesJson`, `totalCents`, `netCents`, the
+  regime and the percentages) and they are never recomputed. The withholding is a switch on each document (C3).
+  `issuedCents` sums the totals, `outstandingCents` the nets less what came in; a document issued before the lines has
+  one amount for both. An advance's document is asked by its net (`feeForNet`); a final document deducts the issued
+  advances of its practice and settles them when issued (`settledById`; 409 `advance_settled` on reopening one).
+  `/views/balances`: by recipient.
 - Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
   `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
   a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;
