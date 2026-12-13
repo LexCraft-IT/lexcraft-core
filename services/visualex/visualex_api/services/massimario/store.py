@@ -288,33 +288,59 @@ def _articles(record: dict) -> list[dict]:
 
 
 # The matches with what sorts and counts them, read once (`MATERIALIZED`, SQLite 3.35+): one row per
-# archive with its count (rowid NULL), then the page's rowids, newest review first, in reading order.
+# archive and year with its count (rowid NULL), then the page's rowids, newest review first or oldest
+# first (`{order}`, only ASC or DESC), each volume in reading order.
 _SEARCH = """
 WITH hits AS MATERIALIZED (
   SELECT p.rowid AS id, p.archivio, p.anno, p.volume_id, p.ordine FROM paragraphs p
   WHERE p.rowid IN (SELECT rowid FROM paragraphs_fts WHERE paragraphs_fts MATCH ?)
 )
-SELECT NULL, archivio, COUNT(*) FROM hits GROUP BY archivio
+SELECT NULL, archivio, anno, COUNT(*) FROM hits GROUP BY archivio, anno
 UNION ALL
-SELECT * FROM (SELECT id, NULL, NULL FROM hits {keep}ORDER BY anno DESC, volume_id DESC, ordine LIMIT ? OFFSET ?)
+SELECT * FROM (SELECT id, NULL, NULL, NULL FROM hits {keep}ORDER BY anno {order}, volume_id {order}, ordine LIMIT ? OFFSET ?)
 """
 
 
-def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int, limit: int) -> dict:
-    """The paragraphs of every volume holding each of `words` (from `terms`), newest review first,
-    then in reading order (design 2026-11-01-rassegne-search-page §2). `archivi` counts the matches
-    of each archive whatever `archivio` keeps; `volumi` is how many volumes the store holds, so a
-    store not built (0) is told apart from a search that finds nothing. The page's rowids are
-    chosen first and their records read after, so the sort never carries the prose."""
+def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int, limit: int,
+           anno_dal: Optional[int] = None, anno_al: Optional[int] = None, ascending: bool = False) -> dict:
+    """The paragraphs of every volume holding each of `words` (from `terms`), newest review first
+    (oldest first with `ascending`), then in reading order (design 2026-11-01-rassegne-search-page
+    §2). `anno_dal` and `anno_al` keep the reviews of those years. `archivi` counts the matches of
+    each archive in those years whatever `archivio` keeps; `anni` counts the matches of each year
+    in the archive kept, whatever the years kept (the chips of a year filter); `volumi` is how many
+    volumes the store holds, so a store not built (0) is told apart from a search that finds
+    nothing. The page's rowids are chosen first and their records read after, so the sort never
+    carries the prose."""
     with _read(path) as conn:
         if conn is None:
-            return {"total": 0, "volumi": 0, "archivi": [], "items": [], "next_cursor": None}
+            return {"total": 0, "volumi": 0, "archivi": [], "anni": [], "items": [], "next_cursor": None}
         (volumi,) = conn.execute("SELECT COUNT(*) FROM volumes").fetchone()
-        keep, params = ("WHERE archivio = ? ", [archivio]) if archivio else ("", [])
+        clauses, params = [], []
+        if archivio:
+            clauses.append("archivio = ?")
+            params.append(archivio)
+        if anno_dal is not None:
+            clauses.append("anno >= ?")
+            params.append(anno_dal)
+        if anno_al is not None:
+            clauses.append("anno <= ?")
+            params.append(anno_al)
+        keep = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        order = "ASC" if ascending else "DESC"
         # One statement, so the index is read once for the counts and the page alike.
-        rows = conn.execute(_SEARCH.format(keep=keep), [_match(words), *params, limit + 1, offset]).fetchall()
-        counts = {kind: count for rowid, kind, count in rows if rowid is None}
-        rowids = [rowid for rowid, _, _ in rows if rowid is not None]
+        rows = conn.execute(_SEARCH.format(keep=keep, order=order),
+                            [_match(words), *params, limit + 1, offset]).fetchall()
+        groups = [(kind, year, count) for rowid, kind, year, count in rows if rowid is None]
+        in_years = [(kind, year, count) for kind, year, count in groups
+                    if (anno_dal is None or year >= anno_dal) and (anno_al is None or year <= anno_al)]
+        counts: dict[str, int] = {}
+        for kind, _year, count in in_years:
+            counts[kind] = counts.get(kind, 0) + count
+        per_year: dict[int, int] = {}
+        for kind, year, count in groups:
+            if not archivio or kind == archivio:
+                per_year[year] = per_year.get(year, 0) + count
+        rowids = [rowid for rowid, _, _, _ in rows if rowid is not None]
         page = rowids[:limit]
         by_rowid = dict(conn.execute(
             f"SELECT rowid, record FROM paragraphs WHERE rowid IN ({','.join('?' * len(page))})",
@@ -328,6 +354,7 @@ def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int
         "total": total,
         "volumi": volumi,
         "archivi": [{"archivio": kind, "passi": counts[kind]} for kind in sorted(k for k in counts if k)],
+        "anni": [{"anno": year, "passi": per_year[year]} for year in sorted(per_year, reverse=True)],
         "items": items,
         "next_cursor": str(offset + limit) if len(rowids) > limit else None,
     }

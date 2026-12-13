@@ -2325,7 +2325,7 @@ class NormaController:
         built), 400 `richiesta_non_valida`, 503 `rassegne_non_disponibili`. Reads a local file
         only; the words are never logged."""
         try:
-            args, error = rassegne_routes.body_args(await request.get_json(silent=True))
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.SEARCH_FIELDS)
             if error:
                 return jsonify(error[0]), error[1]
             answer, status = await rassegne_routes.search_rassegne(args)
