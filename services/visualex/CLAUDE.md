@@ -648,7 +648,7 @@ POST unless noted, JSON bodies.
   start and every six hours (`sweep_decision_caches`). Design:
   docs/superpowers/specs/2026-10-01-sentenze-design.md
 - `/search_decisions` — the decisions that mention an article or a topic:
-  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
+  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa | corte_edu, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
   `maschera` (G-738) is `{tutte?, frase?, nessuna?}`, each at most 200 characters: every word, these words in
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
@@ -674,7 +674,16 @@ POST unless noted, JSON bodies.
   writes (a name the seats' table does not hold is a changed source); a parere or a row with no ECLI is left out
   and counted in `esclusi`; `frammento` is the portal's snippet and its `<em>`. Cached a day under
   `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
-  «perdita chance» 11,576 measures. The rest of this entry is the Cassazione's:
+  «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
+  of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
+  a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
+  quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
+  and day (a judgment's English and French rows are one), the case's name in Italian in `attributi.parti`
+  (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
+  count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December
+  2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
   whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a

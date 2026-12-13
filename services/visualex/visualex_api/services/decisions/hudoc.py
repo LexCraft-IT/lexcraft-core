@@ -639,6 +639,16 @@ class HudocReader:
         # more rows than `_PAGES` pages hold is refused there: never read as the whole answer
         return judgments_from_results({"resultcount": count, "results": rows}, numero, anno)
 
+    async def search_page(self, query: str, start: int, length: int) -> Any:
+        """One page of a search by words (`ecthr_search.py`), newest first, under the same pace and pause
+        as the lookups. The query is built there from words only."""
+        url = QUERY_URL + "?" + urlencode({"query": query, "select": _COLUMNS, "sort": "kpdate Descending",
+                                           "start": start, "length": length})
+        result = await self._get(url, "application/json")
+        if result.status != 200:
+            raise ValueError(f"HUDOC: risposta inattesa ({result.status})")
+        return json.loads(result.text)
+
     async def _body(self, version: Version) -> str | None:
         result = await self._get(BODY_URL + "?" + urlencode({"library": "ECHR", "id": version.itemid}), "text/html")
         if result.status == 204 or not result.text.strip():
