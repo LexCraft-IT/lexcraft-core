@@ -3,7 +3,7 @@ import type { Server } from 'node:http';
 import { once } from 'node:events';
 import { describe, expect, it } from 'vitest';
 import { app, authHeader, bearerHeader, cookieOnly, createTestUser, prisma, request } from './helpers';
-import { ANONYMOUS_NORM_ROUTES, addressKey, anonymousPath, createScrapeGate, scrapeCost, type ScrapeGateOptions } from '../src/middleware/scrapeGate';
+import { ANONYMOUS_NORM_ROUTES, ANONYMOUS_READING_ROUTES, addressKey, anonymousPath, createScrapeGate, scrapeCost, type ScrapeGateOptions } from '../src/middleware/scrapeGate';
 
 // A small app around the gate alone, with the limits a test needs. One persistent listening
 // server, for the reason tests/helpers.ts gives for the real app.
@@ -140,7 +140,7 @@ describe('GET /api/auth/verify on the real app', () => {
 });
 
 describe('the norms without a login (G-774)', () => {
-  const open: ScrapeGateOptions = { ...roomy, anonymous: { shortPoints: 3, shortWindowSeconds: 600, dayPoints: 5, globalPoints: 1000 } };
+  const open: ScrapeGateOptions = { ...roomy, anonymous: { shortPoints: 3, shortWindowSeconds: 600, dayPoints: 5, otherShortPoints: 1000, otherDayPoints: 1000, globalPoints: 1000 } };
   // Each test its own address: the limiters count per address (`trust proxy` 1 reads the last hop's).
   // A gate in its own listening server, waited for: a request sent before it listens would race it.
   const openGate = async (options: ScrapeGateOptions): Promise<Server> => {
@@ -158,7 +158,7 @@ describe('the norms without a login (G-774)', () => {
       const answer = await from(await openGate(open), '198.51.100.1', route);
       expect(answer.status, `${route} ${JSON.stringify(answer.body)}`).toBe(204);
     }
-    for (const route of ['/fetch_tree', '/fetch_rubriche', '/fetch_decision', '/search_decisions', '/search_eu_case_law', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
+    for (const route of ['/stream_article_text', '/fetch_tree', '/fetch_rubriche', '/fetch_decision', '/search_decisions', '/search_eu_case_law', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
       expect((await from(server, '198.51.100.2', route)).status, route).toBe(401);
     }
   });
@@ -182,9 +182,9 @@ describe('the norms without a login (G-774)', () => {
     // Another address has its own.
     expect((await from(short, '198.51.100.5', '/fetch_article_text')).status).toBe(204);
 
-    const day = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 2, globalPoints: 1000 } });
-    for (let i = 0; i < 2; i += 1) expect((await from(day, '198.51.100.6', '/parse_query')).status).toBe(204);
-    const tired = await from(day, '198.51.100.6', '/parse_query');
+    const day = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 2, otherShortPoints: 1000, otherDayPoints: 1000, globalPoints: 1000 } });
+    for (let i = 0; i < 2; i += 1) expect((await from(day, '198.51.100.6', '/fetch_article_text')).status).toBe(204);
+    const tired = await from(day, '198.51.100.6', '/fetch_article_text');
     expect(tired.status).toBe(429);
     expect(tired.body.code).toBe('anonymous_limit');
   });
@@ -197,10 +197,18 @@ describe('the norms without a login (G-774)', () => {
     expect((await from(server, '198.51.100.7', '/fetch_norma_data').set(cookieOnly(user))).status).toBe(401);
   });
 
-  it('charges a route what it costs a user: a stream three', async () => {
-    const server = await openGate(open);
-    expect((await from(server, '198.51.100.10', '/stream_article_text')).status).toBe(204);
+  it('counts an article opened as a reading, and the other requests on a wider cap of their own (Guglielmo 13/12)', async () => {
+    expect([...ANONYMOUS_READING_ROUTES].sort()).toEqual(['/fetch_article_text', '/fetch_recitals']);
+    const server = await openGate({ ...roomy, anonymous: { shortPoints: 2, shortWindowSeconds: 600, dayPoints: 100, otherShortPoints: 3, otherDayPoints: 100, globalPoints: 1000 } });
+    // The search field and the act's data spend nothing of the two readings.
+    for (const route of ['/parse_query', '/fetch_norma_data', '/fetch_alias_catalog']) expect((await from(server, '198.51.100.10', route)).status, route).toBe(204);
+    expect((await from(server, '198.51.100.10', '/fetch_article_text')).status).toBe(204);
+    expect((await from(server, '198.51.100.10', '/fetch_recitals')).status).toBe(204);
     expect((await from(server, '198.51.100.10', '/fetch_article_text')).status).toBe(429);
+    // The wider cap is spent too, and says the same limit.
+    const other = await from(server, '198.51.100.10', '/parse_query');
+    expect(other.status).toBe(429);
+    expect(other.body.code).toBe('anonymous_limit');
   });
 
   it('counts an IPv6 address by its /64, so walking through one subscriber\'s addresses multiplies nothing', async () => {
@@ -210,12 +218,12 @@ describe('the norms without a login (G-774)', () => {
     expect(addressKey('::ffff:198.51.100.1')).toBe('198.51.100.1');
     expect(addressKey('198.51.100.1')).toBe('198.51.100.1');
     const server = await openGate(open);
-    for (const suffix of ['1', '2', '3']) expect((await from(server, `2001:db8:9:9::${suffix}`, '/parse_query')).status).toBe(204);
-    expect((await from(server, '2001:db8:9:9::4', '/parse_query')).status).toBe(429);
+    for (const suffix of ['1', '2', '3']) expect((await from(server, `2001:db8:9:9::${suffix}`, '/fetch_article_text')).status).toBe(204);
+    expect((await from(server, '2001:db8:9:9::4', '/fetch_article_text')).status).toBe(429);
   });
 
   it('caps every reader without a login together, whatever their addresses', async () => {
-    const server = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 100, globalPoints: 2 } });
+    const server = await openGate({ ...roomy, anonymous: { shortPoints: 100, shortWindowSeconds: 600, dayPoints: 100, otherShortPoints: 1000, otherDayPoints: 1000, globalPoints: 2 } });
     expect((await from(server, '198.51.100.11', '/parse_query')).status).toBe(204);
     expect((await from(server, '198.51.100.12', '/parse_query')).status).toBe(204);
     const capped = await from(server, '198.51.100.13', '/parse_query');
@@ -225,7 +233,7 @@ describe('the norms without a login (G-774)', () => {
 
   it('keeps a signed-in reader on their own quota, not the address\'s', async () => {
     const user = await createTestUser('gate-anon-user');
-    const server = await openGate({ ...roomy, anonymous: { shortPoints: 1, shortWindowSeconds: 600, dayPoints: 1, globalPoints: 1 } });
+    const server = await openGate({ ...roomy, anonymous: { shortPoints: 1, shortWindowSeconds: 600, dayPoints: 1, otherShortPoints: 1000, otherDayPoints: 1000, globalPoints: 1 } });
     for (let i = 0; i < 3; i += 1) {
       expect((await from(server, '198.51.100.8', '/fetch_norma_data').set(authHeader(user))).status).toBe(204);
       expect((await from(server, '198.51.100.8', '/fetch_decision').set(bearerHeader(user))).status).toBe(204);

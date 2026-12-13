@@ -56,10 +56,17 @@ export const ANONYMOUS_NORM_ROUTES: ReadonlySet<string> = new Set([
   '/parse_query',
   '/fetch_norma_data',
   '/fetch_article_text',
-  '/stream_article_text',
   '/fetch_recitals',
   '/fetch_alias_catalog',
 ]);
+
+/**
+ * The readings, among them: a route that hands back an article's text (or an EU act's recitals), one per request. The
+ * limit said to the reader counts these alone — «una lettura è un articolo aperto» (G-774, Guglielmo 13/12); the other
+ * anonymous routes (reading the search field, an act's data, the aliases) go under a wider cap of their own. The
+ * stream, which may carry 150 articles in one request, is not read without a login.
+ */
+export const ANONYMOUS_READING_ROUTES: ReadonlySet<string> = new Set(['/fetch_article_text', '/fetch_recitals']);
 
 /** The forwarded URI's path as written, its query aside: no decoding, no normalising (closed by construction). */
 export function anonymousPath(uri: string | undefined): string {
@@ -118,11 +125,19 @@ export interface ScrapeGateOptions {
   sourcesResource?: string;
   /**
    * The norms' reading without a login (G-774), per address: `shortPoints` readings in `shortWindowSeconds` and
-   * `dayPoints` in a day, a request costing what it costs a user (`scrapeCost`); and `globalPoints` in
-   * `shortWindowSeconds` for every reader without a login together, whatever their addresses. Absent, nothing is read
-   * without a login.
+   * `dayPoints` in a day, one per article opened (`ANONYMOUS_READING_ROUTES`); the other anonymous routes
+   * `otherShortPoints` and `otherDayPoints` in the same windows; and `globalPoints` in `shortWindowSeconds` for every
+   * request without a login together, whatever the addresses. Absent, nothing is read without a login.
    */
-  anonymous?: { shortPoints: number; shortWindowSeconds: number; dayPoints: number; globalPoints: number };
+  anonymous?: {
+    shortPoints: number;
+    shortWindowSeconds: number;
+    dayPoints: number;
+    /** The other anonymous routes' own cap per address, in the same windows. */
+    otherShortPoints: number;
+    otherDayPoints: number;
+    globalPoints: number;
+  };
 }
 
 /**
@@ -198,21 +213,25 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
   const anonymous = options.anonymous;
   const shortLimiter = anonymous ? createLimiter('rl:scrape-anon-short', anonymous.shortPoints, anonymous.shortWindowSeconds) : null;
   const dayLimiter = anonymous ? createLimiter('rl:scrape-anon-day', anonymous.dayPoints, 24 * 60 * 60) : null;
+  const otherShortLimiter = anonymous ? createLimiter('rl:scrape-anon-other-short', anonymous.otherShortPoints, anonymous.shortWindowSeconds) : null;
+  const otherDayLimiter = anonymous ? createLimiter('rl:scrape-anon-other-day', anonymous.otherDayPoints, 24 * 60 * 60) : null;
   const globalLimiter = anonymous ? createLimiter('rl:scrape-anon-all', anonymous.globalPoints, anonymous.shortWindowSeconds) : null;
   const anonymousNorms: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
     const unsigned = !req.user && !req.header('authorization') && !readSessionCookie(req) && !req.webSessionId && !req.sessionUnavailable;
     const uri = req.header('x-forwarded-uri');
-    if (!shortLimiter || !dayLimiter || !globalLimiter || !unsigned || !ANONYMOUS_NORM_ROUTES.has(anonymousPath(uri))) {
+    const path = anonymousPath(uri);
+    if (!shortLimiter || !dayLimiter || !otherShortLimiter || !otherDayLimiter || !globalLimiter || !unsigned || !ANONYMOUS_NORM_ROUTES.has(path)) {
       next();
       return;
     }
     const address = addressKey(getClientIp(req));
-    const cost = scrapeCost(uri, options.costs);
+    const reading = ANONYMOUS_READING_ROUTES.has(path);
     try {
-      // The address's own windows first: an address already over them never drains the global cap for everyone.
-      await shortLimiter.consume(address, cost);
-      await dayLimiter.consume(address, cost);
-      await globalLimiter.consume('all', cost);
+      // The address's own windows first: an address already over them never drains the global cap for everyone. An
+      // article opened is one reading; any other request one on the wider cap.
+      await (reading ? shortLimiter : otherShortLimiter).consume(address, 1);
+      await (reading ? dayLimiter : otherDayLimiter).consume(address, 1);
+      await globalLimiter.consume('all', 1);
     } catch (err) {
       if (err instanceof RateLimiterRes) {
         res.set('Retry-After', String(Math.ceil(err.msBeforeNext / 1000)));

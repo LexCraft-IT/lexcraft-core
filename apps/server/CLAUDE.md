@@ -656,11 +656,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
   minute: a flood with no token stops here), the desktop app's sources token (G-659, below), the norms without a
   login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
-  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings, matched on the path
-  exactly as written, `anonymousPath`; charged what the route costs a user, per address (an IPv6 one by its /64,
-  `addressKey`) against `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and
-  `SCRAPE_ANON_DAY_POINTS` 300 a day, then all such readers together against `SCRAPE_ANON_GLOBAL_POINTS` 3000 in the
-  short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
+  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings nor the stream, matched on
+  the path exactly as written, `anonymousPath`; per address (an IPv6 one by its /64, `addressKey`), an article opened
+  (`ANONYMOUS_READING_ROUTES`: `/fetch_article_text`, `/fetch_recitals`) is one reading against
+  `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and `SCRAPE_ANON_DAY_POINTS` 300 a day —
+  «una lettura è un articolo aperto», Guglielmo 13/12 —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
+  300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
+  3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
   `SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the
   login. Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
   client's for IPv6 too (the docker-proxy), and `/fetch_tree` and `/fetch_rubriche` would need their address checked
@@ -1996,8 +1998,9 @@ volume and the root filesystem is read-only.
 saved-norm watcher (see the Node backend section); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
 300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
-`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` / `SCRAPE_ANON_GLOBAL_POINTS` (60, 600, 300, 3000; 0
-short points turns it off) the norms read without a login (G-774).
+`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (articles opened: 60, 600, 300; 0 short points turns
+it off), `SCRAPE_ANON_OTHER_SHORT_POINTS` / `SCRAPE_ANON_OTHER_DAY_POINTS` (the other requests: 300, 1500) and
+`SCRAPE_ANON_GLOBAL_POINTS` (3000) the norms read without a login (G-774).
 `PRATICA_FILES_KEY` (32 bytes, base64; `openssl rand -base64 32`) and `PRATICA_FILES_DIR` drive a
 case's act files (no default for either: without them the file routes answer 503).
 `OAUTH_*` configure the authorization server (see `.env.example`);

@@ -53,6 +53,9 @@ export const config = {
       shortPoints: parseInt(process.env.SCRAPE_ANON_SHORT_POINTS || '60', 10),
       shortWindowSeconds: parseInt(process.env.SCRAPE_ANON_SHORT_WINDOW_SECONDS || '600', 10),
       dayPoints: parseInt(process.env.SCRAPE_ANON_DAY_POINTS || '300', 10),
+      // The other requests without a login (reading the search field, an act's data, the aliases): a wider cap.
+      otherShortPoints: parseInt(process.env.SCRAPE_ANON_OTHER_SHORT_POINTS || '300', 10),
+      otherDayPoints: parseInt(process.env.SCRAPE_ANON_OTHER_DAY_POINTS || '1500', 10),
       // Every reader without a login together, per short window: the cap on a quota multiplied by many addresses.
       globalPoints: parseInt(process.env.SCRAPE_ANON_GLOBAL_POINTS || '3000', 10),
     },
