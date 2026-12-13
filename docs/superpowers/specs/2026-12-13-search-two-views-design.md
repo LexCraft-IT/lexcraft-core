@@ -102,4 +102,5 @@ all'app». Not built with this phase. Its shape, to be designed with its own spe
 2. «Aggiungi a…» on the web **stays, towards the dossier di studio**, «con un modo per legarlo con pseudonimi alle
    pratiche e trasferire le fonti e le note, ma solo da web all'app» (§3.4, later).
 3. The comparison and the parts on the web **stay, read only**.
-4. «Apri sul web»: **any page of app.lexcraft.it**, not a closed list; the origin's constraint stays.
+4. The shell's command that opens a page of the web (asked as «apri sul web»; on screen «Apri nel browser» and
+   «Vedi tutta la discussione»): **any page of app.lexcraft.it**, not a closed list; the origin's constraint stays.
