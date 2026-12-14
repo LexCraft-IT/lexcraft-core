@@ -31,8 +31,6 @@ Example:
 """
 
 import os
-import re
-import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -42,6 +40,7 @@ from fastapi import APIRouter, HTTPException, Depends
 from fastapi.responses import FileResponse
 
 from merlt.api.auth import verify_api_key
+from merlt.api.export_files import ExportNameError, existing_export, export_path, new_export_name
 from merlt.experts.models import ApiKey
 from merlt.api.models.citation_models import (
     CitationFormat,
@@ -64,6 +63,7 @@ EXPORT_DIR = Path(
     os.environ.get("MERLT_EXPORT_DIR", Path(__file__).resolve().parent.parent.parent / "exports")
 ) / "citations"
 EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+CITATION_EXTENSIONS = frozenset({"json", "bib", "txt"})
 
 # ALIS version for attribution
 ALIS_VERSION = "MERL-T v1.0"
@@ -98,56 +98,18 @@ async def get_trace_service() -> TraceStorageService:
 # =============================================================================
 
 
-def sanitize_filename(query: str, max_length: int = 50) -> str:
-    """
-    Sanitize a query string for use in a filename.
-
-    Args:
-        query: Original query string
-        max_length: Maximum length of the sanitized string
-
-    Returns:
-        Sanitized string safe for filenames
-    """
-    # Remove special characters, keep alphanumeric and spaces
-    sanitized = re.sub(r'[^\w\s]', '', query.lower())
-    # Replace spaces with underscores
-    sanitized = re.sub(r'\s+', '_', sanitized.strip())
-    # Truncate
-    return sanitized[:max_length]
-
-
 def generate_filename(
     query_summary: Optional[str],
     format: CitationFormat,
     extension: str
 ) -> str:
     """
-    Generate a unique filename for the export.
+    A unique filename for the export, made by the server: citations_{format}_{date}_{id}.{ext}.
 
-    Format: citations_{query_slug}_{date}_{uuid}.{ext}
-
-    Args:
-        query_summary: Optional query for the slug
-        format: Export format
-        extension: File extension
-
-    Returns:
-        Unique filename
+    The question (`query_summary`) is not part of it: a name on disk carries no text a person typed, and nothing that
+    comes from the request reaches the path. The parameter stays for the callers.
     """
-    # Date part
-    date_str = datetime.now().strftime("%Y%m%d")
-
-    # UUID part
-    unique_id = uuid.uuid4().hex[:8]
-
-    # Query slug
-    if query_summary:
-        slug = sanitize_filename(query_summary, max_length=30)
-        if slug:
-            return f"citations_{slug}_{date_str}_{unique_id}.{extension}"
-
-    return f"citations_{format.value}_{date_str}_{unique_id}.{extension}"
+    return new_export_name(f"citations_{format.value}", extension)
 
 
 # =============================================================================
@@ -233,7 +195,7 @@ async def export_citations(
             log.error("Error fetching trace", error=str(e), trace_id=request.trace_id)
             raise HTTPException(
                 status_code=500,
-                detail=f"Error fetching trace: {str(e)}"
+                detail="Error fetching trace"
             )
         finally:
             if trace_service:
@@ -261,25 +223,25 @@ async def export_citations(
             include_attribution=request.include_attribution,
         )
     except Exception as e:
-        log.error("Error formatting citations", error=str(e))
+        log.error("Error formatting citations", error_type=type(e).__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Error formatting citations: {str(e)}"
+            detail="Error formatting citations"
         )
 
-    # Generate filename and write file
-    extension = formatter.get_file_extension(request.format)
+    # Generate filename and write file: the folder is fixed and the name is the server's own (`export_files`).
+    extension = formatter.get_file_extension(request.format).lstrip(".")
     filename = generate_filename(query_summary, request.format, extension)
-    filepath = EXPORT_DIR / filename
+    filepath = export_path(EXPORT_DIR, filename, CITATION_EXTENSIONS)
 
     try:
         with open(filepath, "w", encoding="utf-8") as f:
             f.write(content)
     except Exception as e:
-        log.error("Error writing export file", error=str(e), filename_chars=len(filename))
+        log.error("Error writing export file", error_type=type(e).__name__, filename_chars=len(filename))
         raise HTTPException(
             status_code=500,
-            detail=f"Error writing export file: {str(e)}"
+            detail="Error writing export file"
         )
 
     log.info("Citation export created", filename_chars=len(filename), citations_count=len(sources))
@@ -318,36 +280,30 @@ async def download_citation_file(
         >>> GET /api/v1/citations/download/citations_risoluzione_20260205_abc12345.txt
         # Returns file content
     """
-    # Security: prevent path traversal
-    if ".." in filename or "/" in filename or "\\" in filename:
+    try:
+        filepath = existing_export(EXPORT_DIR, filename, CITATION_EXTENSIONS)
+    except ExportNameError:
         raise HTTPException(
             status_code=400,
             detail="Invalid filename"
         )
-
-    filepath = EXPORT_DIR / filename
-
-    if not filepath.exists():
+    if filepath is None:
         raise HTTPException(
             status_code=404,
-            detail=f"File not found: {filename}"
+            detail="File not found"
         )
 
-    # Determine media type
-    if filename.endswith(".json"):
-        media_type = "application/json; charset=utf-8"
-    elif filename.endswith(".bib"):
-        media_type = "application/x-bibtex"
-    elif filename.endswith(".txt"):
-        media_type = "text/plain; charset=utf-8"
-    else:
-        media_type = "application/octet-stream"
+    media_type = {
+        "json": "application/json; charset=utf-8",
+        "bib": "application/x-bibtex",
+        "txt": "text/plain; charset=utf-8",
+    }.get(filepath.suffix[1:], "application/octet-stream")
 
     log.info("Citation file downloaded", filename_chars=len(filename))
 
     return FileResponse(
         path=filepath,
-        filename=filename,
+        filename=filepath.name,
         media_type=media_type,
     )
 
@@ -394,10 +350,10 @@ async def format_citations_inline(
             include_attribution=request.include_attribution,
         )
     except Exception as e:
-        log.error("Error formatting citations", error=str(e))
+        log.error("Error formatting citations", error_type=type(e).__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Error formatting citations: {str(e)}"
+            detail="Error formatting citations"
         )
 
     return CitationFormatResponse(
