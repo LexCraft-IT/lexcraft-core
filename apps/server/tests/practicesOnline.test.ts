@@ -38,6 +38,9 @@ describe('the practices stay in the app: the web session (G-800)', () => {
     expect(refused.body).toMatchObject({ detail: PRACTICES_IN_APP, error: 'practice_in_app' });
     const turned = await request(app).put(`/api/dossiers/${studyId}`).set(authHeader(alice)).send({ kind: 'lavoro' });
     expect(turned.status).toBe(403);
+    expect((await request(app).post('/api/Dossiers').set(authHeader(alice)).send({ name: 'Pratica', kind: 'lavoro' })).status).toBe(403);
+    expect((await request(app).put(`/api/DOSSIERS/${studyId}`).set(authHeader(alice)).send({ kind: 'lavoro' })).status).toBe(403);
+    expect(await prisma.dossier.count({ where: { userId: alice.id, kind: 'lavoro' } })).toBe(1);
     expect((await prisma.dossier.findUnique({ where: { id: studyId } }))?.kind).toBe('studio');
   });
 
@@ -59,6 +62,12 @@ describe('the practices stay in the app: the web session (G-800)', () => {
       await request(app).delete(`${base}/items/${item.id}`).set(authHeader(alice)),
       // Served by routers mounted after the dossiers' one, which the gate passes first (`app.ts`).
       await request(app).get(`${base}/items/${item.id}/proposals`).set(authHeader(alice)),
+      await request(app).get(`${base}/items/${item.id}/text`).set(authHeader(alice)),
+      // Any spelling Express routes: a letter escaped, the path in capitals.
+      await request(app).get(`/api/dossiers/%${practiceId.charCodeAt(0).toString(16)}${practiceId.slice(1)}`).set(authHeader(alice)),
+      await request(app).get(`/api/Dossiers/${practiceId}`).set(authHeader(alice)),
+      await request(app).get(`/api/DOSSIERS/${practiceId}/snapshots`).set(authHeader(alice)),
+      await request(app).post(`/api/Dossiers/${practiceId}/items/${item.id}/move`).set(authHeader(alice)).send({ targetDossierId: studyId }),
     ];
     expect(answers.map((a) => a.status)).toEqual(answers.map(() => 404));
     expect(answers.every((a) => !JSON.stringify(a.body).includes(NAME))).toBe(true);
@@ -94,6 +103,8 @@ describe('the practices stay in the app: the web session (G-800)', () => {
     expect((await request(app).post(`/api/tasks/${hidden.id}/complete`).set(authHeader(alice)).send({})).status).toBe(404);
     expect((await request(app).delete(`/api/tasks/${hidden.id}`).set(authHeader(alice))).status).toBe(404);
     expect((await request(app).post('/api/tasks/reorder').set(authHeader(alice)).send({ taskIds: [hidden.id] })).status).toBe(404);
+    // Mixed with a task of another list, still not found: the one-list rule says nothing of it.
+    expect((await request(app).post('/api/tasks/reorder').set(authHeader(alice)).send({ taskIds: [hidden.id, inbox.id] })).status).toBe(404);
     const filed = await request(app).post('/api/tasks').set(authHeader(alice)).send({ title: 'Nuovo', dossierId: practiceId });
     expect(filed.status).toBe(404);
     const moved = await request(app).put(`/api/tasks/${shown.id}`).set(authHeader(alice)).send({ dossierId: practiceId });

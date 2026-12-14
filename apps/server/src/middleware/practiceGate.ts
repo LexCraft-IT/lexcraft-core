@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../lib/prisma';
 import { PRACTICES_IN_APP } from './delegated';
+import { AppError } from './errorHandler';
 
 /**
  * The practices stay in the desktop app (G-800, the owner's answer of 14 December 2026: «Sì, anche nel server»).
@@ -39,47 +40,50 @@ export function defaultDossierKind(): 'lavoro' | 'studio' {
   return practicesInApp() ? 'studio' : 'lavoro';
 }
 
-const DOSSIER_PATH = /^\/dossiers\/([A-Za-z0-9_-]{1,64})(?:\/|$)/;
-const MOVE_PATH = /^\/dossiers\/[A-Za-z0-9_-]{1,64}\/items\/[A-Za-z0-9_-]{1,64}\/move\/?$/;
+// A dossier's id as Express routes it: the path matched without regard to case, the segment decoded (`%70` is `p`),
+// whatever router serves it (`baseUrl` + `path`: a router mounted on `/dossiers/:id/items/:itemId` sees only the rest).
+const DOSSIER_PATH = /^(?:\/api)?\/dossiers\/([^/]+)/i;
+
+function dossierIdOf(req: Request): string | undefined {
+  const segment = DOSSIER_PATH.exec(`${req.baseUrl}${req.path}`)?.[1];
+  if (segment === undefined) return undefined;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined; // a malformed escape: Express refuses the request itself (400)
+  }
+}
 
 async function isPractice(userId: string, dossierId: string): Promise<boolean> {
   const row = await prisma.dossier.findFirst({ where: { id: dossierId, userId }, select: { kind: true } });
   return row !== null && row.kind !== 'studio';
 }
 
-const notFound = (res: Response) => res.status(404).json({ detail: 'Dossier not found' });
-
 /**
- * Mounted after `authenticate`, with no path, by `routes/dossiers.ts` (and again by `trash.ts`): `app.ts` mounts that
- * router on `/api` before `assistantProposals.ts`, `assistantPassages.ts` and `trash.ts`, so every request under
- * `/api/dossiers/:id` those routers serve has passed it first (`tests/practicesOnline.test.ts`). Online only.
+ * Mounted after `authenticate`, with no path, by `routes/dossiers.ts`, which `app.ts` mounts on `/api` before every
+ * other router with routes under `/api/dossiers/:id` (the assistant's proposals and passages, the trash), so each
+ * request there has passed it first, under any spelling Express routes (`tests/practicesOnline.test.ts`). A practice
+ * is the route's own 404. The kind a body asks for is refused by the controller (`createDossier`, `updateDossier`),
+ * a practice as a target by the query that reads it (`reachableDossiers`). Online only.
  */
 export async function practiceGate(req: Request, res: Response, next: NextFunction): Promise<void> {
   if (!practicesInApp() || !req.user) return next();
-  const path = req.path.replace(/\/+$/, '');
-  const body = (req.body ?? {}) as { kind?: unknown; targetDossierId?: unknown };
-  // A kind the schema does not know is the route's 400, not this refusal.
-  const asksForPractice = body.kind === 'lavoro';
-  if (req.method === 'POST' && path === '/dossiers' && asksForPractice) {
-    res.status(403).json({ detail: PRACTICES_IN_APP, error: 'practice_in_app' });
-    return;
-  }
-  const dossierId = DOSSIER_PATH.exec(req.path)?.[1];
+  const dossierId = dossierIdOf(req);
   if (!dossierId) return next();
   try {
-    if (await isPractice(req.user.id, dossierId)) return void notFound(res);
-    if (req.method === 'PUT' && path === `/dossiers/${dossierId}` && asksForPractice) {
-      res.status(403).json({ detail: PRACTICES_IN_APP, error: 'practice_in_app' });
+    if (await isPractice(req.user.id, dossierId)) {
+      res.status(404).json({ detail: 'Dossier not found' });
       return;
     }
-    if (req.method === 'POST' && MOVE_PATH.test(req.path) && typeof body.targetDossierId === 'string'
-      && (await isPractice(req.user.id, body.targetDossierId))) {
-      return void notFound(res);
-    }
   } catch (error) {
-    console.error('practiceGate: could not read the dossier kind:', error instanceof Error ? error.message : error);
+    console.error('practiceGate: could not read the dossier kind:', error instanceof Error ? error.name : typeof error);
     res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
     return;
   }
   next();
+}
+
+/** Online a body may not ask for a practice (G-800): `POST` and `PUT /dossiers`. */
+export function refusePracticeKind(kind: unknown): void {
+  if (practicesInApp() && kind === 'lavoro') throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
 }

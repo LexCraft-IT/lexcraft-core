@@ -829,19 +829,26 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   delegated `POST /dossiers` whose `kind` is not `studio` is 403 `practice_in_app` (`PRACTICES_IN_APP`), a delegated
   call under `/dossiers/:id` on a dossier of another kind is the route's own 404, and `listDossiers` lists only
   `studio` to a delegated caller: the practices are the desktop app's, whose MCP reaches them through the local
-  channel. **The user's own session online sees the same** (G-800, `middleware/practiceGate.ts`, mounted after
-  `authenticate` on the routers with routes under `/dossiers`; nothing filtered in `LEXCRAFT_MODE=local`): the list
-  and the routes under `/dossiers/:id` (404), a new dossier with no kind is `studio` and one asking for `lavoro` is
-  403 `practice_in_app`; a practice is no target of a move, a restore, a publication or an act's file; the tasks and
-  the acts filed under one are left out of every list and answered 404 (`reachableFiled`); the trash neither lists,
-  restores nor empties a practice or the entries taken from one (`hiddenTrashEntries`; a dossier trashed before kinds
-  counts as a practice). Nothing is deleted: the rows stay, unread. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
+  channel. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
   the request through; nothing else sets `req.delegation`. **Adding a route to
   the table is a security decision**: every entry is reachable by any MCP
   client the user connected. None updates or moves, and none deletes for
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The practices stay in the app: the web session** (G-800, the owner, 14 December 2026: «Sì, anche nel server»;
+  `middleware/practiceGate.ts`; nothing filtered in `LEXCRAFT_MODE=local`). Online the user's own session sees what a
+  connected application sees: the list holds study dossiers only, and every route under `/api/dossiers/:id` answers a
+  practice with its own 404. `practiceGate` runs after `authenticate` with no path in `routes/dossiers.ts`, which
+  `app.ts` mounts on `/api` before the other routers with such routes (the assistant's proposals and passages, the
+  trash): it reads `baseUrl` + `path` without regard to case and decodes the id, as Express routes it (`/api/Dossiers/
+  %70…` is that dossier). A new dossier with no kind is `studio`; a body asking for `lavoro` is 403 `practice_in_app`
+  (`refusePracticeKind`, in the controller). A practice is no target of a move, a restore, a publication or an act's
+  file (`reachableDossiers` in the query); the tasks and the acts filed under one are left out of every list and
+  answered 404 (`reachableFiled`); the trash neither lists, restores nor empties a practice or the entries taken from
+  one (`hiddenTrashEntries`; a dossier trashed before kinds counts as a practice). Nothing is deleted: the rows stay,
+  unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks
+  for all the server holds (decided 14 December 2026).
 - **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
   `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
   `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings

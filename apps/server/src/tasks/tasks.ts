@@ -489,13 +489,15 @@ export async function reorderTasks(userId: string, taskIds: string[]): Promise<v
       WHERE id IN (${Prisma.join(ids)}) AND user_id = ${userId} AND deleted_at IS NULL
       ORDER BY id${forUpdate()}`;
     if (rows.length !== ids.length) throw new AppError(404, NOT_FOUND);
-    const lists = new Set(rows.map((row) => `${row.dossier_id ?? ''}|${row.parent_id ?? ''}`));
-    if (lists.size > 1) throw new AppError(400, 'Si ordinano i compiti di una lista alla volta.');
-    // Online the list of a practice is not reachable (G-800): the same 404 as for tasks that are not there.
-    const listDossier = rows[0]?.dossier_id;
-    if (listDossier && practicesInApp() && !(await tx.dossier.count({ where: { id: listDossier, userId, ...reachableDossiers() } }))) {
+    // Online a task of a practice is not reachable (G-800): the same 404 as for tasks that are not there, before
+    // anything else is said of the list.
+    const filed = [...new Set(rows.flatMap((row) => (row.dossier_id ? [row.dossier_id] : [])))];
+    if (filed.length > 0 && practicesInApp()
+      && (await tx.dossier.count({ where: { id: { in: filed }, userId, ...reachableDossiers() } })) !== filed.length) {
       throw new AppError(404, NOT_FOUND);
     }
+    const lists = new Set(rows.map((row) => `${row.dossier_id ?? ''}|${row.parent_id ?? ''}`));
+    if (lists.size > 1) throw new AppError(400, 'Si ordinano i compiti di una lista alla volta.');
     // One statement, in SQL both the online Postgres and the desktop app's SQLite take (G-612, spec §5): the
     // position of each id from a CASE (each one cast, since Postgres cannot type a bare parameter there),
     // `updated_at` from the dialect's UTC now (on Postgres the same expression as before).
