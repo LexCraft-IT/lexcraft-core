@@ -345,7 +345,7 @@ async def _run_extraction_background(
 
     except Exception as e:
         log.error(f"Background extraction error for {article_key}: {e}", exc_info=True)
-        await _finish_extraction(article_key, success=False, error=str(e))
+        await _finish_extraction(article_key, success=False, error="Estrazione fallita")
 
 
 def _check_rate_limit(user_id: str) -> tuple[bool, int]:
@@ -1190,9 +1190,10 @@ async def live_enrich(
             return response
 
         except ValueError as e:
+            log.warning("Live enrichment: article not found", error_type=type(e).__name__)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=str(e),
+                detail="Articolo non trovato",
             )
         except Exception as e:
             log.error(f"Live enrichment failed: {e}", exc_info=True)

@@ -35,8 +35,6 @@ ALLOWED = {
     # server's error, never a person's text.
     ("worker/tasks.py", "resp.text"): "the server's callback answer",
     ("worker/extraction_tasks.py", "resp.text"): "the server's callback answer",
-    # The name of a graph export the pipeline generated (json, csv, cypher), asked by an admin.
-    ("api/pipeline_router.py", "filename=filename"): "a generated export's file name",
 }
 
 

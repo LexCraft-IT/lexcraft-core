@@ -10,6 +10,7 @@ Standard library only, so the tests can load this file without the rest of the p
 
 from __future__ import annotations
 
+import os
 import re
 import uuid
 from datetime import datetime, timezone
@@ -39,17 +40,17 @@ def export_path(directory: Path, name: str, extensions: frozenset[str]) -> Path:
     match = _NAME.fullmatch(name)
     if match is None or match.group(1) not in extensions:
         raise ExportNameError("invalid name")
-    root = directory.resolve()
-    path = (root / name).resolve()
-    if path.parent != root:
+    root = os.path.realpath(directory)
+    full = os.path.realpath(os.path.join(root, name))
+    if not full.startswith(root + os.sep) or os.path.dirname(full) != root:
         raise ExportNameError("outside the export folder")
-    return path
+    return Path(full)
 
 
 def existing_export(directory: Path, name: str, extensions: frozenset[str]) -> Path | None:
     """`export_path`, then the file only if it is a regular file and not a symbolic link; None when there is none."""
     path = export_path(directory, name, extensions)
-    candidate = directory.resolve() / name
+    candidate = Path(os.path.realpath(directory)) / name
     if candidate.is_symlink() or not path.is_file():
         return None
     return path

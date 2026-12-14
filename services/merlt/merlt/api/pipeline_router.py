@@ -584,7 +584,7 @@ async def _run_batch_pipeline(run_id: str, request: StartPipelineRequest):
 
     except Exception as e:
         log.error("Pipeline failed", run_id=run_id, error=str(e), exc_info=True)
-        pipeline_orchestrator.fail_run(run_id=run_id, error=str(e))
+        pipeline_orchestrator.fail_run(run_id=run_id, error_message="Pipeline failed")
 
 
 def _get_articles_for_libro(tipo_atto: str, libro: Optional[str]) -> List[str]:
