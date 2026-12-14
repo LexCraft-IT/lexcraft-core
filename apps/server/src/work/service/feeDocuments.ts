@@ -124,6 +124,16 @@ export function linesOf(input: { grossFeeCents: number; advancesCents: number; t
 }
 
 /** The lines of a document issued before them: one amount, which is its fee, its total and its net. */
+/**
+ * The fee an invoice takes from its proforma. A proforma issued before the lines (`linesJson` null) held the whole
+ * request, expenses included, in `amountCents`, which is now the fee alone: the invoice follows the entries instead,
+ * or the expenses would be counted twice (K6, review of #927).
+ */
+function feeCarriedFrom(proforma: WorkFeeDocument): number | null {
+  if (proforma.status === 'issued' && proforma.linesJson === null) return null;
+  return proforma.amountCents ?? null;
+}
+
 function legacyLines(amount: number): DocumentLines {
   return {
     grossFeeCents: amount, advancesCents: 0, feeCents: amount, generalExpensesCents: 0, taxableExpensesCents: 0, cpaCents: 0, vatBaseCents: 0,
@@ -560,7 +570,7 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
       proformaId: proforma?.id ?? null,
       recipientSubjectId: input.recipientSubjectId !== undefined ? input.recipientSubjectId : (proforma?.recipientSubjectId ?? null),
       reason: input.reason !== undefined ? input.reason : (proforma?.reason ?? null),
-      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma?.amountCents ?? null)),
+      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma ? feeCarriedFrom(proforma) : null)),
       invoiceNumber: input.invoiceNumber ?? null,
       invoicedOn: input.invoicedOn ?? null,
       notes: input.notes ?? null,
@@ -707,8 +717,13 @@ export function reopenFeeDocument(userId: string, id: string, input: z.infer<typ
     if ((await tx.workCollection.count({ where: { feeDocumentId: row.id, deletedAt: null } })) > 0) {
       throw new AppError(409, 'Sul documento è registrato un incasso: toglierlo prima di riaprire il documento.', 'fee_document_collected');
     }
-    // A draft again: its lines follow its entries and its percentages, which keep what it was issued with.
-    const data = { status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null };
+    // A draft again: its lines follow its entries and its percentages, which keep what it was issued with. One issued
+    // before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`: kept, it would be
+    // read as the fee and the expenses added again; it follows its entries again (the old amount is in the change log).
+    const data = {
+      status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null,
+      ...(row.linesJson === null ? { amountCents: null } : {}),
+    };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
     // What it deducted goes back to each advance, exactly (an invoice that follows a proforma deducted nothing itself).
     if (row.proformaId === null) {

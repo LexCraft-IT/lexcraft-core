@@ -86,6 +86,32 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
     expect(read).toMatchObject({ regime: null, amountCents: 50000, totalCents: 50000, netCents: 50000 });
     expect(read.lines).toMatchObject({ feeCents: 50000, vatCents: 0, totalCents: 50000, netCents: 50000 });
   });
+
+  it('a document issued before the lines, reopened or followed by its invoice, counts its expenses once (K6)', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 180, description: 'Studio' });
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    const { prisma } = await import('./support');
+    // Two proformas as the migration leaves them: the old amount was the whole request, 450 € of work and 123 € of expenses.
+    const legacy = async () => {
+      const done = await issue(api, await create(api, { practice, take: true, recipientSubjectId: client }));
+      await prisma.workFeeDocument.update({ where: { id: done.id }, data: { taxRegime: null, linesJson: null, amountCents: 57300, totalCents: 57300, netCents: 57300 } });
+      return (await api.get(`/fee-documents/${done.id}`)).body as Doc;
+    };
+    const expected = taxLines({
+      regime: 'ordinary', feeCents: 45000, taxableExpensesCents: 0, exemptExpensesCents: 12300,
+      generalExpensesBp: 1500, cpaBp: 400, vatBp: 2200, withholdingBp: 2000, withholding: false, stamp: true,
+    });
+    const first = await legacy();
+    const invoice = await create(api, { practice, kind: 'invoice', proformaId: first.id });
+    expect(invoice.amountCents).toBe(45000);
+    expect(invoice.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300, totalCents: expected.totalCents });
+    expect((await api.del(`/fee-documents/${invoice.id}?version=${invoice.version}`)).status).toBe(200);
+    const reopened = await api.post(`/fee-documents/${first.id}/reopen`, { version: first.version });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.amountCents).toBe(45000);
+    expect(reopened.body.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300, totalCents: expected.totalCents });
+  });
 });
 
 describe.skipIf(!onLocalFile)('advances and balances (T169, C5)', () => {
