@@ -145,8 +145,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
   `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
   `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
-  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all three, `members_from_names` (G-680, G-681),
-  `subjects_from_names` and `event_tasks_from_events` (below, the impegno). A step goes in the list only in the pull request that stops the routes from writing the text
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all four, `members_from_names` (G-680, G-681),
+  `subjects_from_names`, `event_tasks_from_events` (below, the impegno) and `draft_fees_without_expenses` (K6: a
+  draft whose amount was written before the document's lines held the expenses too; it becomes the fee, a reduction
+  kept, only for drafts whose `updated_at` precedes the time `_lexcraft_migrations` records for the lines' migration,
+  so it never touches a draft written since, nor one it already set). A step goes in the list only in the pull request that stops the routes from writing the text
   it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
