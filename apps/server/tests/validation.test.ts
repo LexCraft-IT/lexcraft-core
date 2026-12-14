@@ -133,7 +133,7 @@ describe('the routes that answer a refusal themselves', () => {
   it('do not repeat an unknown key\'s name either: acts, a case\'s instructions, a decision kept in a dossier', async () => {
     const user = await createTestUser('unknown-key-routes');
     const auth = authHeader(user);
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: user.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: user.id } });
     const refusals = {
       act: await request(app).post('/api/atti').set(auth).send({ titolo: 'Atto', [CANARY]: 1 }),
       instructions: await request(app).put(`/api/dossiers/${dossier.id}/istruzioni`).set(auth).send({ testo: 'x', [CANARY]: 1 }),
