@@ -31,6 +31,8 @@ _ARTICLE_HEAD = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*[0-9]", re.IGNORECASE)
 # A law named by its number alone («legge 40», «l. 104»), with no year anywhere in the words.
 _LAW_BY_NUMBER = re.compile(r"\b(?:legge|l\.)\s*(\d{1,5})\b(?!\s*(?:/|del\b|,?\s*n\.))", re.IGNORECASE)
 _A_YEAR = re.compile(r"\b(?:1[89]|20)\d{2}\b")
+# The article named («art. 1950»): its number is not a year.
+_ARTICLE_NUMBER = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*\d+\S*", re.IGNORECASE)
 
 
 def _number_only_notice(query: str, params: dict) -> Optional[str]:
@@ -38,7 +40,7 @@ def _number_only_notice(query: str, params: dict) -> Optional[str]:
     say it). Every year has a law with that number, so the reading says which it took and how to ask
     for another: the one line the search shows with it (`notice`)."""
     found = _LAW_BY_NUMBER.search(query)
-    if not found or _A_YEAR.search(query) or str(params.get("act_type", "")).casefold() != "legge":
+    if not found or _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", query)) or str(params.get("act_type", "")).casefold() != "legge":
         return None
     number = found.group(1)
     year = str(params.get("date", ""))[:4]

@@ -27,3 +27,9 @@ def test_a_preset_by_name_has_no_notice():
 def test_legge_104_too():
     params, _ = read_norm_query("art. 33 legge 104")
     assert params["notice"].startswith("«legge 104» è letta come la legge n. 104 del 1992")
+
+
+def test_an_article_number_is_not_a_year():
+    params, _ = read_norm_query("art. 1950 legge 40")
+    assert params["date"].startswith("2004")
+    assert params["notice"].startswith("«legge 40» è letta come la legge n. 40 del 2004")
