@@ -5,7 +5,8 @@ una corte costituzionale»).
 The court's site is never contacted: the index is built from the range bundles `corte_cost.py`
 already keeps on disk, every year from 1956, into SQLite FTS5 (`unicode61 remove_diacritics 2`, as
 the Massimario's store). What is indexed is the text `to_decision` serves — the epigrafe, the reasons
-and the dispositivo joined by a blank line — so a hit opens the same text the reader shows (root rule
+and the dispositivo joined by a blank line, without the court's head (its name and the bench: a judge's
+name would find every decision they sat on) — so a hit opens the same text the reader shows (root rule
 23: the index reads the text, never writes it). The index is rebuilt whole when a bundle on disk is
 newer than it, at most once a day for the current years' bundle. A build writes the new index year
 by year (one year's rows in memory at a time, never the whole court), in a thread, and puts it in
@@ -30,12 +31,12 @@ from pathlib import Path
 import structlog
 
 from ...tools.failure_log import failure
-from .corte_cost import BUNDLES, CorteCostReader, to_decision
+from .corte_cost import BUNDLES, CorteCostReader, clean, court_head, to_decision
 from .italgiure import fragment_ranges
 
 log = structlog.get_logger()
 
-INDEX_VERSION = 1
+INDEX_VERSION = 2
 BUILD_WAIT = 25.0
 RETRY_AFTER = 3600.0  # seconds without a new build after one failed
 FIRST_YEAR = 1956
@@ -148,7 +149,13 @@ def _row(rec: dict) -> tuple | None:
         d = to_decision(rec)
     except (KeyError, ValueError):
         return None
-    testo = "\n\n".join(d.testo[k] for k in ("epigrafe", "motivazione", "dispositivo") if d.testo.get(k))
+    epigrafe = d.testo.get("epigrafe") or ""
+    head = court_head(clean(rec.get("collegio")))
+    if head and epigrafe.startswith(head):
+        # the bench is not searched: a judge's name would find every decision they sat on
+        epigrafe = epigrafe[len(head):].lstrip("\n")
+    parts = (epigrafe, d.testo.get("motivazione"), d.testo.get("dispositivo"))
+    testo = "\n\n".join(part for part in parts if part)
     if not testo:
         return None
     return (d.identita.numero, d.identita.anno, d.tipo, d.data_deposito, d.relatore, d.presidente, testo)

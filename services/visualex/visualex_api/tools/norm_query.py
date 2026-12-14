@@ -28,9 +28,34 @@ _ACT_FIELDS = ("act_type", "act_number", "date")
 _ARTICLE_HEAD = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*[0-9]", re.IGNORECASE)
 
 
+# A law named by its number alone («legge 40», «l. 104»), with no year anywhere in the words.
+_LAW_BY_NUMBER = re.compile(r"\b(?:legge|l\.)\s*(\d{1,5})\b(?!\s*(?:/|del\b|,?\s*n\.))", re.IGNORECASE)
+_A_YEAR = re.compile(r"\b(?:1[89]|20)\d{2}\b")
+# The article named («art. 1950»): its number is not a year.
+_ARTICLE_NUMBER = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*\d+\S*", re.IGNORECASE)
+
+
+def _number_only_notice(query: str, params: dict) -> Optional[str]:
+    """C10: the presets read a few laws by their number alone («legge 40» is the l. 40/2004, as lawyers
+    say it). Every year has a law with that number, so the reading says which it took and how to ask
+    for another: the one line the search shows with it (`notice`)."""
+    found = _LAW_BY_NUMBER.search(query)
+    if not found or _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", query)) or str(params.get("act_type", "")).casefold() != "legge":
+        return None
+    number = found.group(1)
+    year = str(params.get("date", ""))[:4]
+    if params.get("act_number") != number or not year:
+        return None
+    return (f"«legge {number}» è letta come la legge n. {number} del {year}, la più citata con questo "
+            f"numero: per un’altra scrivi anche l’anno (l. {number}/AAAA).")
+
+
 def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params = resolve_alias(query, day)
     if params:
+        notice = _number_only_notice(query, params)
+        if notice and not params.get("notice"):
+            params = {**params, "notice": notice}
         return params, "alias"
     parsed = parse_nl_query(query, day)
     if parsed is None:
