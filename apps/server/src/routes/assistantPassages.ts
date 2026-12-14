@@ -2,6 +2,7 @@ import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
+import { practiceGate } from '../middleware/practiceGate';
 import { AppError } from '../middleware/errorHandler';
 import { atMostUnits } from '../utils/utf16Length';
 import { citeStoredItem } from '../norms/decisionCitation';
@@ -21,7 +22,7 @@ import { forUpdate } from '../lib/sqlDialect';
  * proposals already saved stay as they are, on the web app's side (`assistantProposals.ts`).
  */
 const router = Router();
-router.use('/dossiers/:id/items/:itemId', authenticate);
+router.use('/dossiers/:id/items/:itemId', authenticate, practiceGate);
 
 /** Pages of the text for the model: about this many characters, cut at a line end. */
 export const PAGE_SIZE = 20_000;

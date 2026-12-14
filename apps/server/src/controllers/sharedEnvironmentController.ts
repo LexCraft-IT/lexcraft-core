@@ -7,6 +7,7 @@ import { dossierItemFromEntry, rebuildDossierPayload, type EntryItem } from '../
 import { publishedContent, readableContent, type PublishedContent } from '../utils/publishedContent';
 import { importStudyDossiers, spendStudyImport, wireNormaKey } from '../services/studyImport';
 import { assertDossierRoom } from '../utils/dossierCaps';
+import { reachableDossiers } from '../middleware/practiceGate';
 
 // Rate limiting: max 5 publications per day per user
 const DAILY_PUBLISH_LIMIT = 5;
@@ -381,7 +382,7 @@ export const publishEnvironment = async (req: Request, res: Response) => {
   let content = publishedContent(data.content, 'publish');
   if (data.sourceDossierId) {
     // The caller's own dossier, or the same 404 as for one that does not exist.
-    const source = await prisma.dossier.findFirst({ where: { id: data.sourceDossierId, userId: req.user!.id }, select: { id: true, forumBlockedAt: true } });
+    const source = await prisma.dossier.findFirst({ where: { id: data.sourceDossierId, userId: req.user!.id, ...reachableDossiers() }, select: { id: true, forumBlockedAt: true } });
     if (!source) throw new AppError(404, 'Dossier non trovato');
     if (source.forumBlockedAt) throw new AppError(403, DOSSIER_BLOCKED);
     if (await prisma.sharedEnvironment.count({ where: { sourceDossierId: source.id } })) throw new AppError(409, ALREADY_PUBLISHED);

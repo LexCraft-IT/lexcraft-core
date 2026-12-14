@@ -1,11 +1,12 @@
 import express, { Router } from 'express';
 import * as dossierController from '../controllers/dossierController';
 import { authenticate } from '../middleware/auth';
+import { practiceGate } from '../middleware/practiceGate';
 
 const router = Router();
 
 // All dossier routes require authentication
-router.use(authenticate);
+router.use(authenticate, practiceGate);
 
 // Dossier CRUD
 router.get('/dossiers', dossierController.listDossiers);
