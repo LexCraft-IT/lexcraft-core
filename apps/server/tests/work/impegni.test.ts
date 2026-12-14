@@ -39,13 +39,13 @@ describe.skipIf(!onLocalFile)('POST /work/impegni', () => {
     expect((await api.post('/impegni', { kind: 'task', title: 'x', practice: 'not a code' })).status).toBe(400);
   });
 
-  it('makes a hearing: the event and its task in one go, the task at P1, dated by the event, in the practice\'s dossier', async () => {
+  it('makes a hearing: the event and its task in one go, the task at P2, dated by the event, in the practice\'s dossier', async () => {
     const api = await lawyer();
     const { practice, proceeding } = await made(api);
     const res = await api.post('/impegni', { kind: 'hearing', title: 'Prima udienza', proceeding: proceeding.code, event: { date: '2027-03-10', time: '09:30' } });
     expect(res.status).toBe(201);
     expect(res.body.event).toMatchObject({ type: 'hearing', title: 'Prima udienza', date: '2027-03-10' });
-    expect(res.body.task).toMatchObject({ priority: 1, planned_date: '2027-03-10', due_date: '2027-03-10', is_event_task: true, dossier_id: practice.dossierId ?? expect.anything() });
+    expect(res.body.task).toMatchObject({ priority: 2, planned_date: '2027-03-10', due_date: '2027-03-10', is_event_task: true, dossier_id: practice.dossierId ?? expect.anything() });
     const row = await prisma.task.findUniqueOrThrow({ where: { id: res.body.task.id } });
     expect(row.workEventId).not.toBeNull();
     expect(row.isEventTask).toBe(true);

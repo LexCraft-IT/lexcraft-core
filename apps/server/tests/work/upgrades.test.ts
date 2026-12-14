@@ -299,7 +299,7 @@ describe('which steps are switched on', () => {
     expect(said[said.length - 1]).toBe('work upgrade event_tasks_from_events: events=4 closed=1 trashed=1');
     const own = await prisma.task.findMany({ where: { isEventTask: true }, include: { workEvent: { select: { code: true } } }, orderBy: { position: 'asc' } });
     expect(own.map((task) => `${task.workEvent?.code} P${task.priority} ${task.position} ${task.completedAt ? 'closed' : 'open'} ${task.deletedAt ? 'trash' : 'live'}`)).toEqual([
-      'E-0001 P1 1 open live', 'E-0002 P1 2 open live', 'E-0003 P3 3 closed live', 'E-0004 P4 4 open trash',
+      'E-0001 P2 1 open live', 'E-0002 P2 2 open live', 'E-0003 P3 3 closed live', 'E-0004 P4 4 open trash',
     ]);
     expect(own.every((task) => task.userId === at.userId && task.dossierId === practice.dossierId && task.title.length > 0)).toBe(true);
     expect(own[2].completedAt?.toISOString()).toBe('2027-02-24T12:00:00.000Z');
@@ -307,7 +307,7 @@ describe('which steps are switched on', () => {
     expect(await prisma.task.count({ where: { isEventTask: false } })).toBe(1);
     // The event answers its own task and counts only what it generated; the impegno reads the pair.
     const event = (await at.api.get('/events/E-0001')).body;
-    expect(event.impegno).toMatchObject({ id: own[0].id, priority: 1 });
+    expect(event.impegno).toMatchObject({ id: own[0].id, priority: 2 });
     expect(event.openTasks.map((task: { title: string }) => task.title)).toEqual(['Preparare il fascicolo']);
     expect((await at.api.get(`/impegni/${own[0].id}`)).body).toMatchObject({ task: { is_event_task: true, due_date: '2027-03-10' }, event: { code: 'E-0001' } });
     // A second launch runs nothing.

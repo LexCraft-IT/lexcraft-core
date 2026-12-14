@@ -173,7 +173,7 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     expect(await run()).toEqual({ events: 4, closed: 1, trashed: 1 });
     const tasks = await prisma.task.findMany({ where: { isEventTask: true }, include: { workEvent: true } });
     const byTitle = new Map(tasks.map((t) => [t.title, t]));
-    expect(byTitle.get('Vecchia udienza')).toMatchObject({ priority: 1, completedAt: null, deletedAt: null });
+    expect(byTitle.get('Vecchia udienza')).toMatchObject({ priority: 2, completedAt: null, deletedAt: null });
     expect(byTitle.get('Vecchio termine')).toMatchObject({ priority: 3, completedAt: null });
     expect(byTitle.get('Termine chiuso')?.completedAt).not.toBeNull();
     expect(byTitle.get('Verifica cestinata')?.deletedAt).not.toBeNull();
@@ -193,21 +193,23 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     const { proceeding } = await made(api);
     const e = await handEvent(api, proceeding.code, '2027-08-01', { type: 'hearing', title: 'Udienza da /events' });
     const task = await prisma.task.findFirst({ where: { workEvent: { code: e.code }, isEventTask: true } });
-    expect(task).toMatchObject({ priority: 1 });
+    expect(task).toMatchObject({ priority: 2 });
   });
 
-  it('starts each kind at its own priority, from one table: a hearing and a peremptory term P1, another term P3, a check P4', async () => {
+  // G-805 (14 Dec 2026): a hearing and a peremptory term are born «Alta», not «Urgente», which is the lawyer's own choice.
+  it('starts each kind at its own priority, from one table: a hearing and a peremptory term P2, another term P3, a check P4', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const born = async (body: Record<string, unknown>) => (await api.post('/impegni', { title: 'x', proceeding: proceeding.code, ...body })).body.task.priority;
-    expect(await born({ kind: 'hearing', event: { date: '2027-03-10' } })).toBe(1);
-    expect(await born({ kind: 'deadline', event: { date: '2027-03-11', peremptory: true } })).toBe(1);
+    expect(await born({ kind: 'hearing', event: { date: '2027-03-10' } })).toBe(2);
+    expect(await born({ kind: 'deadline', event: { date: '2027-03-11', peremptory: true } })).toBe(2);
     expect(await born({ kind: 'deadline', event: { date: '2027-03-12' } })).toBe(3);
     expect(await born({ kind: 'check', event: { date: '2027-03-13' } })).toBe(4);
-    // Named by the lawyer, it is his.
+    // Named by the lawyer, it is his: «Urgente» on a hearing is a choice, never a default.
     expect(await born({ kind: 'check', priority: 2, event: { date: '2027-03-14' } })).toBe(2);
+    expect(await born({ kind: 'hearing', priority: 1, event: { date: '2027-03-15' } })).toBe(1);
     const { STARTING_PRIORITY } = await import('../../src/work/priorities');
-    expect(STARTING_PRIORITY).toEqual({ hearing: 1, peremptoryTerm: 1, term: 3, check: 4 });
+    expect(STARTING_PRIORITY).toEqual({ hearing: 2, peremptoryTerm: 2, term: 3, check: 4 });
   });
 
   it('the task that is an event follows its practice and its proceeding into the trash and back', async () => {
@@ -313,7 +315,7 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     expect(old.impegno).toBeNull();
     const reopened = await api.patch(`/events/${hearing.event.code}`, { version: old.version, status: 'to_do' });
     expect(reopened.status).toBe(200);
-    expect(reopened.body.impegno).toMatchObject({ priority: 1 });
+    expect(reopened.body.impegno).toMatchObject({ priority: 2 });
     expect(reopened.body.impegno.id).not.toBe(hearing.task.id);
     expect(await prisma.task.count({ where: { isEventTask: true } })).toBe(3);
   });
@@ -353,7 +355,7 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     await prisma.task.delete({ where: { id: hearing.task.id } });
     const event = await prisma.workEvent.findFirstOrThrow({ where: { code: hearing.event.code } });
     expect((await api.post(`/events/${hearing.event.code}/restore`, { version: event.version })).status).toBe(200);
-    expect(await own(hearing.event.code)).toEqual([{ id: expect.not.stringMatching(hearing.task.id), deletedAt: null, priority: 1 }]);
+    expect(await own(hearing.event.code)).toEqual([{ id: expect.not.stringMatching(hearing.task.id), deletedAt: null, priority: 2 }]);
     // The same with its practice: both events come back, each with one task of its own.
     const trashed = await api.del(`/practices/${practice.code}?version=${practice.version}`);
     await prisma.task.deleteMany({ where: { isEventTask: true, workEvent: { code: term.event.code } } });
@@ -365,6 +367,6 @@ describe.skipIf(!onLocalFile)('the impegno, whole', () => {
     const now = (await api.get(`/events/${hearing.event.code}`)).body;
     const held = await api.post(`/events/${hearing.event.code}/held`, { version: now.version, outcome: 'Rinvio', nextHearing: { date: '2027-06-10' } });
     expect(held.status).toBe(200);
-    expect(await prisma.task.findFirstOrThrow({ where: { isEventTask: true, workEvent: { code: held.body.nextHearing.code } }, select: { priority: true, assigneeId: true, workAssigneeMemberId: true } })).toEqual({ priority: 1, assigneeId: null, workAssigneeMemberId: null });
+    expect(await prisma.task.findFirstOrThrow({ where: { isEventTask: true, workEvent: { code: held.body.nextHearing.code } }, select: { priority: true, assigneeId: true, workAssigneeMemberId: true } })).toEqual({ priority: 2, assigneeId: null, workAssigneeMemberId: null });
   });
 });

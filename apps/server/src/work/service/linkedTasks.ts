@@ -128,7 +128,7 @@ export async function syncEventTasksOf(tx: WorkTx, eventIds: readonly string[], 
 
 /**
  * Makes the task that IS this event (`Task.isEventTask`): in the practice's dossier, dated by the event's effective day, at
- * the end of that dossier's tasks. A hearing is born at P1 and a peremptory term too (`priority` says otherwise).
+ * the end of that dossier's tasks. A hearing is born at P2 and a peremptory term too (`priority` says otherwise; G-805).
  *
  * `positions` is for a caller that makes many in one transaction (the import): the next position of each dossier is read
  * once and counted up from there, instead of one `max` over all the dossier's tasks per event, which costs the square of the
