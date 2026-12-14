@@ -86,6 +86,93 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
     expect(read).toMatchObject({ regime: null, amountCents: 50000, totalCents: 50000, netCents: 50000 });
     expect(read.lines).toMatchObject({ feeCents: 50000, vatCents: 0, totalCents: 50000, netCents: 50000 });
   });
+
+  it('a document issued before the lines, reopened or followed by its invoice, counts its expenses once (K6)', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 180, description: 'Studio' });
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    const { prisma } = await import('./support');
+    // Two proformas as the migration leaves them: the old amount was the whole request, 450 € of work and 123 € of expenses.
+    const legacy = async (amountCents = 57300) => {
+      const done = await issue(api, await create(api, { practice, take: true, recipientSubjectId: client }));
+      await prisma.workFeeDocument.update({ where: { id: done.id }, data: { taxRegime: null, linesJson: null, amountCents, totalCents: amountCents, netCents: amountCents } });
+      return (await api.get(`/fee-documents/${done.id}`)).body as Doc;
+    };
+    const expected = taxLines({
+      regime: 'ordinary', feeCents: 45000, taxableExpensesCents: 0, exemptExpensesCents: 12300,
+      generalExpensesBp: 1500, cpaBp: 400, vatBp: 2200, withholdingBp: 2000, withholding: false, stamp: true,
+    });
+    const first = await legacy();
+    const invoice = await create(api, { practice, kind: 'invoice', proformaId: first.id });
+    expect(invoice.amountCents).toBe(45000);
+    expect(invoice.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300, totalCents: expected.totalCents });
+    expect((await api.del(`/fee-documents/${invoice.id}?version=${invoice.version}`)).status).toBe(200);
+    const reopened = await api.post(`/fee-documents/${first.id}/reopen`, { version: first.version });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.amountCents).toBe(45000);
+    expect(reopened.body.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300, totalCents: expected.totalCents });
+    // A reduction the lawyer wrote on it stays: 523 € asked for 450 € of work and 123 € of expenses is a fee of 400 €.
+    const reopenedAgain = (await api.get(`/fee-documents/${first.id}`)).body as Doc;
+    await api.del(`/fee-documents/${first.id}?version=${reopenedAgain.version}`);
+    const reduced = await legacy(52300);
+    expect((await create(api, { practice, kind: 'invoice', proformaId: reduced.id })).amountCents).toBe(40000);
+  });
+
+  it('an invoice issued before the lines that follows its proforma, reopened, counts the proforma\'s expenses once (K6)', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 180, description: 'Studio' });
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    const { prisma } = await import('./support');
+    const old = { taxRegime: null, linesJson: null, amountCents: 57300, totalCents: 57300, netCents: 57300 };
+    const proforma = await issue(api, await create(api, { practice, take: true, recipientSubjectId: client }));
+    await prisma.workFeeDocument.update({ where: { id: proforma.id }, data: old });
+    const invoice = await issue(api, await create(api, { practice, kind: 'invoice', proformaId: proforma.id, invoiceNumber: '9/2027', invoicedOn: '2027-03-08' }));
+    // Both as the migration leaves them: the entries are the proforma's, the invoice's old amount the whole request.
+    await prisma.workFeeDocument.update({ where: { id: invoice.id }, data: old });
+    const read = (await api.get(`/fee-documents/${invoice.id}`)).body as Doc;
+    const reopened = await api.post(`/fee-documents/${invoice.id}/reopen`, { version: read.version });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.amountCents).toBe(45000);
+    expect(reopened.body.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300 });
+  });
+});
+
+describe.skipIf(!onLocalFile)('the drafts written before the lines, once (K6, the step draft_fees_without_expenses)', () => {
+  const step = async () => {
+    const { prisma } = await import('./support');
+    const { draftFeesWithoutExpenses } = await import('../../src/work/upgrade/draftFeesWithoutExpenses');
+    const register = await prisma.workRegister.findFirstOrThrow();
+    return prisma.$transaction((tx: unknown) => draftFeesWithoutExpenses(tx as never, { userId: register.userId, registerId: register.id, at: new Date() }));
+  };
+  const before = new Date('2026-12-01T10:00:00.000Z');
+
+  it('a draft whose amount was written before: the expenses come off it once, a second run changes nothing', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 180, description: 'Studio' });
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    // 523 € written for 450 € of work and 123 € of expenses: a reduction of 50 €, as the lawyer wrote it before the lines.
+    const draft = await create(api, { practice, take: true, recipientSubjectId: client, amountCents: 52300 });
+    const { prisma } = await import('./support');
+    await prisma.workFeeDocument.update({ where: { id: draft.id }, data: { updatedAt: before } });
+    expect(await step()).toEqual({ drafts: 1 });
+    const read = (await api.get(`/fee-documents/${draft.id}`)).body as Doc;
+    expect(read.amountCents).toBe(40000);
+    expect(read.lines).toMatchObject({ feeCents: 40000, exemptExpensesCents: 12300 });
+    expect(await step()).toEqual({ drafts: 0 });
+    expect(((await api.get(`/fee-documents/${draft.id}`)).body as Doc).amountCents).toBe(40000);
+  });
+
+  it('a draft written after the lines, and one that follows its entries, are left as they are', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    const written = await create(api, { practice, take: true, recipientSubjectId: client, amountCents: 52300 });
+    const following = await create(api, { practice, recipientSubjectId: client });
+    const { prisma } = await import('./support');
+    await prisma.workFeeDocument.update({ where: { id: following.id }, data: { updatedAt: before } });
+    expect(await step()).toEqual({ drafts: 0 });
+    expect(((await api.get(`/fee-documents/${written.id}`)).body as Doc).amountCents).toBe(52300);
+    expect((await prisma.workFeeDocument.findUniqueOrThrow({ where: { id: following.id } })).amountCents).toBeNull();
+  });
 });
 
 describe.skipIf(!onLocalFile)('advances and balances (T169, C5)', () => {

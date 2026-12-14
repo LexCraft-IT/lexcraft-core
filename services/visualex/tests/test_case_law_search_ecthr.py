@@ -133,9 +133,13 @@ def test_an_answer_is_kept_and_served_again_the_page_asked_by_its_start(cache, m
     body = {"corte": "corte_edu", "tema": "fair trial", "pagina": 2, "anno_dal": 2015}
     first, status = asyncio.run(search_route.search_decisions(body))
     again, _ = asyncio.run(search_route.search_decisions(body))
-    assert status == 200 and first == again and len(reader.calls) == 1
-    assert reader.calls[0][1:] == (20, 20)
+    # the official languages, then the Italian translations, the same page of each; the one Italian row has no ECLI
+    assert status == 200 and first == again and len(reader.calls) == 2
+    assert [call[1:] for call in reader.calls] == [(20, 20), (20, 20)]
+    assert 'languageisocode:"ITA"' in reader.calls[1][0] and '("fair trial")' in reader.calls[1][0]
     assert first["esito"] == "risultati" and first["pagina"] == 2 and first["lingue"] == ["en", "fr"]
+    assert first["lingue_cercate"] == ["en", "fr", "it"] and first["avviso"] == ecthr_search.ITALIAN_NOTICE
+    assert first["esclusi"] == 1
 
 
 def test_a_failure_is_unreachable_never_an_empty_list_never_kept_and_never_logs_the_words(cache, monkeypatch):
@@ -145,3 +149,82 @@ def test_a_failure_is_unreachable_never_an_empty_list_never_kept_and_never_logs_
     assert status == 503 and answer == {"esito": "fonte_non_raggiungibile", "fonte": "corte_edu"}
     assert cache.store == {}
     assert "riservatissima" not in repr(logs)
+
+
+ECLI_A = "ECLI:CE:ECHR:2013:0108JUD004351709"
+ECLI_B = "ECLI:CE:ECHR:2021:0511JUD009900315"
+
+
+class _ByQuery:
+    """HUDOC as three queries: the official languages, the Italian translations, the originals by ECLI."""
+    def __init__(self, official, italian, originals):
+        self.answers, self.calls = {"official": official, "italian": italian, "originals": originals}, []
+
+    async def search_page(self, query, start, length):
+        self.calls.append((query, start, length))
+        kind = "originals" if "ecli:" in query else "italian" if '"ITA"' in query else "official"
+        return self.answers[kind]
+
+
+def test_the_italian_query_asks_the_translations_with_the_same_words():
+    query = ecthr_search.words_query(mask_of(maschera={"tutte": "sovraffollamento carcerario"}), 2013, None, ecthr_search._ITALIAN)
+    assert query.startswith('contentsitename:ECHR AND (documentcollectionid2:"JUDGMENTS") AND (languageisocode:"ITA")')
+    assert query.endswith('AND ("sovraffollamento" AND "carcerario") AND (kpdate>="2013-01-01T00:00:00.0Z")')
+
+
+def test_an_italian_hit_is_shown_as_its_original_never_as_the_translation(cache, monkeypatch):
+    italian = {"resultcount": 3, "results": [
+        row("001-116248", "HJUDITA", "43517/09", "2013-01-08", "CASE OF TORREGGIANI AND OTHERS v. ITALY - [Italian Translation]", ecli=ECLI_A),
+        row("001-116249", "HJUDITA", "43517/09", "2013-01-08", "copia", ecli=ECLI_A),
+        row("001-116250", "HJUDITA", "99009/10", "2014-01-01", "senza ECLI"),
+    ]}
+    originals = {"resultcount": 2, "results": [
+        row("001-115937", "HEJUD", "43517/09;46882/09", "2013-01-08", "CASE OF TORREGGIANI AND OTHERS v. ITALY", ecli=ECLI_A),
+        row("001-115860", "HFJUD", "43517/09;46882/09", "2013-01-08", "AFFAIRE TORREGGIANI ET AUTRES c. ITALIE", ecli=ECLI_A),
+    ]}
+    reader = _ByQuery({"resultcount": 4, "results": ROWS}, italian, originals)
+    monkeypatch.setattr(ecthr_search, "get_reader", lambda: reader)
+    answer, status = asyncio.run(search_route.search_decisions({"corte": "corte_edu", "tema": "sovraffollamento"}))
+    assert status == 200
+    assert reader.calls[2] == (f'{ecthr_search._BASE} AND (ecli:"{ECLI_A}")', 0, 4)
+    # newest first: the two found in English or French, then Torreggiani found in Italian
+    assert [d["identita"]["data"] for d in answer["decisioni"]] == ["2026-05-07", "2021-05-11", "2013-01-08"]
+    torreggiani = answer["decisioni"][2]
+    assert torreggiani["identita"] == {"corte": "corte_edu", "numero": 43517, "anno": 2009, "data": "2013-01-08"}
+    assert torreggiani["attributi"]["ecli"] == ECLI_A and torreggiani["attributi"]["parti"] == "Torreggiani e altri c. Italia"
+    # nothing of a translation reaches the answer: its itemid, its title
+    assert "001-116248" not in repr(answer) and "Italian Translation" not in repr(answer)
+    assert answer["totale"] == 7 and answer["esclusi"] == 1
+
+
+def test_a_judgment_found_in_both_ways_is_listed_once_and_an_original_not_found_is_counted(cache, monkeypatch):
+    ecli_verdi = "ECLI:CE:ECHR:2021:0511JUD009900415"
+    italian = {"resultcount": 2, "results": [row("001-990101", "HJUDITA", "99004/15", "2021-05-11", "x", ecli=ecli_verdi),
+                                             row("001-990102", "HJUDITA", "99005/15", "2021-05-12", "y", ecli=ECLI_B)]}
+    originals = {"resultcount": 1, "results": [
+        row("001-990004", "HFJUD", "99004/15", "2021-05-11", "AFFAIRE VERDI c. ITALIE", branch="GRANDCHAMBER", ecli=ecli_verdi)]}
+    monkeypatch.setattr(ecthr_search, "get_reader", lambda: _ByQuery({"resultcount": 4, "results": ROWS}, italian, originals))
+    answer, _ = asyncio.run(search_route.search_decisions({"corte": "corte_edu", "tema": "tortura"}))
+    assert [d["identita"]["numero"] for d in answer["decisioni"]] == [99001, 99004]
+    assert answer["esclusi"] == 1
+
+
+def test_only_an_ecli_reaches_the_query_of_the_originals():
+    assert ecthr_search.originals_query([ECLI_A, ECLI_B]) == (
+        f'{ecthr_search._BASE} AND (ecli:"{ECLI_A}" OR ecli:"{ECLI_B}")')
+    for bad in (['x" OR contentsitename:*'], [ECLI_A + '"'], []):
+        with pytest.raises(ValueError):
+            ecthr_search.originals_query(bad)
+    rows = {"resultcount": 1, "results": [row("001-1", "HJUDITA", "1/09", "2013-01-08", "x", ecli='E" OR "x')]}
+    assert ecthr_search.italian_eclis(rows) == ([], 1, 1)
+
+
+def test_a_failure_of_the_italian_search_is_a_failure_never_the_official_page_alone(cache, monkeypatch):
+    class _Half(_ByQuery):
+        async def search_page(self, query, start, length):
+            if '"ITA"' in query:
+                raise NetworkError("boom", status_code=500)
+            return await super().search_page(query, start, length)
+    monkeypatch.setattr(ecthr_search, "get_reader", lambda: _Half({"resultcount": 4, "results": ROWS}, None, None))
+    answer, status = asyncio.run(search_route.search_decisions({"corte": "corte_edu", "tema": "tortura"}))
+    assert status == 503 and answer["esito"] == "fonte_non_raggiungibile" and cache.store == {}

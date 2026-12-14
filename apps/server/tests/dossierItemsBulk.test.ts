@@ -15,7 +15,7 @@ const bulk = (user: TestUser, dossierId: string, items: unknown[]) =>
   request(app).post(`/api/dossiers/${dossierId}/items/bulk`).set(authHeader(user)).send({ items });
 
 async function dossierWith(user: TestUser, items: number, name = 'Pratica'): Promise<string> {
-  const dossier = await prisma.dossier.create({ data: { name, userId: user.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name, userId: user.id } });
   if (items > 0) {
     await prisma.dossierItem.createMany({
       data: Array.from({ length: items }, (_, i) => ({ dossierId: dossier.id, itemType: 'note' as const, title: 'Nota', content: 'x', position: i })),
