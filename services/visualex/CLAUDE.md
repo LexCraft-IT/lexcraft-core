@@ -93,6 +93,11 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     `/fetch_act_fingerprints`), which is kept apart from `parts_detail` so
     the hashes do not ride along on every `/fetch_rubriche` answer. With
     the fingerprints a codice's in-memory index is a few hundred KB.
+    `AktIndex.commi` / `parts_commi` keep, per article, the folded opening (48 letters and
+    digits) of each comma of the export's rendering (`comma_starts.comma_openings`): a code's
+    export separates two commi by an empty line and the items of a list by one line break,
+    where the served HTML text separates both by an empty line (art. 163 c.p.c.). Openings
+    only, never texts; an index stored before them has none until the next day's.
     `AKN_ENABLED=false` disables the whole path and is read at call time.
     `normalize_article_key` in `akn_parser.py` is the pure canonicaliser for
     article numbers and needs no network; `comparable_article_key` is the same with an
@@ -895,6 +900,21 @@ From those notes, `illegittimita_costituzionale` (F2, 13/12; absent when no note
 dead: a judgment on another provision (the law that amended the article) is `diretta: false` and in part;
 `intero` only for a direct declaration with no paragraph and no words («nella parte in cui», «nel testo…»),
 or when the paragraphs struck are exactly those counted in the text. Its failure costs nothing else.
+
+So is `commi` (rifinitura R2, G-809; `comma_starts.py`; contract `conventions/contract/article-fields.json`):
+`[{numero, inizio, inizio_proiezione, testo}]`, where each comma begins in `article_text`, in UTF-16 units and in
+the anchors' projection (every `\n` removed), with the served characters found there. Each opening the act's AKN
+index keeps is aligned, in order and at the start of a line, on `article_text`; the AKN text is never served
+(rule 23). All or nothing: one comma that does not align, or a line printing a comma's number that is not a start,
+and the field is absent, because a wrong comma number ends up in a citation. Only the text in force from the HTML
+page, never a part, a dated or original version or an EU act; the index is read only if kept (`cached_act_index`),
+a cold one is fetched apart (`warm_act_index`) and the next read carries the field. `numero` is the number the line
+prints, the position when the article prints none, null for an unprinted comma among printed ones.
+
+A refusal of one article that is not in the act (`code: article_not_in_act`, 404) carries beside `error` and
+`code`, when the act's tree could be read, `last_article` (the last of the part looked in, «840-sexiesdecies») and
+`nearest_article` (only an article a single slip away: a key pressed twice, two swapped, one dropped, added or
+changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
