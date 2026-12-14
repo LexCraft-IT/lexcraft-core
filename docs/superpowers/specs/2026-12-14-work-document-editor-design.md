@@ -305,13 +305,28 @@ The online server and a local server started outside the app answer 503 `signatu
 
 ### 9.6 Remote signature: the provider is the owner's choice
 
-Only the hash leaves the computer. The standard API is the Cloud Signature Consortium's (v2.2, 6 November 2025).
-Found so far (no sign-up, no test credentials): InfoCert (developer portal lists CSC API v1 and v2.2), Namirial (SWS:
-SOAP/REST, but server software to deploy, not an API for a desktop app), Intesi Group (declares CSC, no public docs),
-Aruba (proprietary ARSS, no public docs), Poste (€45.75 for 3 years, PIN + SMS OTP, no API published). Integrator
-terms, sandboxes and API prices are public for none: they need contacting the provider. The question goes to the
-owner (G-797 follow-up) with the proposal: **a CSC v2 client, first with InfoCert**, the one with a public CSC
-portal, so that any CSC provider can follow.
+Only a hash leaves the computer: the local server calls the provider directly, never through a LexCraft server. The
+common standard is the Cloud Signature Consortium API (v2.2 of 6 November 2025, public:
+cloudsignatureconsortium.org). Read on 14 December 2026, with no sign-up and no test credentials:
+
+| Provider (qualified, Italian) | API for a desktop app | What the lawyer needs, and the price on the provider's page | What LexCraft needs |
+| --- | --- | --- | --- |
+| **InfoCert** | CSC API v1 and **v2.2**, documented in public (developers.infocert.digital, «e-Signature and e-Sealing») | A remote certificate, 3 years, **€49 + VAT**, plus €30 + VAT for the identification (SPID, video, CIE): €79 + VAT in all (infocert.it/firma-digitale/firma-remota); OTP from the MyInfoCert app, the InfoCert Sign app or SMS. Renewal «al prezzo non scontato», not stated | «application access credentials» from InfoCert (the docs say no more: contract and sandbox to be asked) |
+| **Namirial** | SWS, SOAP and REST (docs.namirial.app/products/sws): an on-premise Docker image or SaaS that «must not be publicly exposed», i.e. a server between the app and Namirial; CSC declared, no public CSC endpoint found | Remote certificate, 3 years, **€59 + VAT** (namirial.it/firma-digitale/firma-remota); OTP by SMS, the Namirial OTP app or a device; identification included (SPID, CIE, CNS, video, an existing signature) | A commercial agreement and a server of its own (SaaS or ours): a LexCraft server would sit in the path, against G-621, unless Namirial gives a direct endpoint |
+| **Aruba** | ARSS, proprietary, no public documentation (a tech brief on enterprise.aruba.it) | «OTP Mobile», 3 years, **€45.90 + VAT**, no shipping; «OTP Display» €48.90 + VAT + €10 shipping (pec.it/firma-digitale.aspx); OTP from the Aruba OTP app | A commercial agreement; documentation only under it |
+| **Intesi Group** (Time4Mind) | Declares the CSC API, «only the hash» to its HSM (intesigroup.com/en/offer); no public developer documentation | No price found for a lawyer's remote certificate | A commercial agreement; documentation only under it |
+| Poste Italiane (for comparison) | None published | Remote signature, 3 years, €45.75 VAT included, PIN + SMS OTP, through its own firmaOK! app (poste.it/prodotti/firma-digitale-remota.html) | — |
+
+No provider publishes integrator terms, a sandbox or API prices: each needs to be asked, and the asking is the owner's.
+
+**Proposal:** a CSC v2 client in the core, first with **InfoCert**, the only one with a public CSC v2.2 documentation;
+any CSC provider (Intesi, Namirial if it opens a CSC endpoint) can follow without new code but its addresses. Remote
+signing waits for the choice and the agreement; the smart card (§9.3-9.4) does not.
+
+**How it would work** (CSC v2): the lawyer's provider credentials are typed once in the shell's window and the token
+kept in the keychain, as the online account's; at each signature the shell asks the OTP in its window,
+`credentials/authorize` gives the SAD, `signatures/signHash` signs the digest; the core builds PAdES or CAdES as with
+the card.
 
 ## 10. Verification
 
