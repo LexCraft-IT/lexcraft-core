@@ -25,7 +25,7 @@ rest), **G-698** (100 MB per file), **G-699** (deleted for good only from the tr
 a version on closing and on «Salva come versione»; a PDF annotated with PdfCraft in a copy that is a document of its
 own, linked to the original; «Esporta in PDF» of a Word document as a document made by the app; a qualified signature,
 PAdES on a PDF and CAdES (`.p7m`) on any file, with the lawyer's smart card or token, then with a remote signature
-once the owner chooses the provider (§10.6); the verification of a signed file, ours or received; the count of characters against the
+through the open CSC standard, no provider chosen (§10.6); the verification of a signed file, ours or received; the count of characters against the
 limit of D.M. 110/2023 (G-819, §7).
 
 **Outside:** filing itself (the PCT envelope, the PEC to the court's address, the receipts), the time stamp
@@ -417,11 +417,37 @@ others to be listed in PR 6) or chosen once by the lawyer in the shell's setting
 
 The online server and a local server started outside the app answer 503 `signature_unavailable`.
 
-### 10.6 Remote signature: the provider is the owner's choice
+### 10.6 Remote signature: an open standard, no provider chosen
 
-Only a hash leaves the computer: the shell calls the provider directly (as below), never through a LexCraft server. The
-common standard is the Cloud Signature Consortium API (v2.2 of 6 November 2025, public:
-cloudsignatureconsortium.org). Read on 14 December 2026, with no sign-up and no test credentials:
+The owner's answer of 14 December, verbatim: «possiamo predisporre e basta secondo gli standard aperti? Senza scegliere
+nessun provider specifico?». So:
+
+- **A generic client of the Cloud Signature Consortium API v2** (public: cloudsignatureconsortium.org, v2.2 of
+  6 November 2025), in the shell. No provider is chosen, contacted or named: no provider's name in the code or in the
+  interface.
+- **The lawyer enters the service.** In the shell's own window: the CSC service's base address (https only), and the
+  application credentials (client id and secret) that the lawyer's qualified provider gives. They are kept in the
+  keychain (the database key's service, an account of their own), never in the database, a file or a log; the window
+  shows that they are set, never their value. The lawyer's own username, password and OTP are typed at each use in
+  the same window and kept nowhere.
+- **The flow** (CSC v2), mirroring §10.4: the core sends the shell only the digest, the document's name, number and
+  format; the shell calls `info` (the service's methods and its OAuth endpoint), obtains the service token,
+  `credentials/list` and `credentials/info` (the certificate, which the core needs for the signed attributes, and
+  whether the credential asks for an OTP), asks the OTP in its window, calls `credentials/authorize` (the SAD) and
+  `signatures/signHash` (SHA-256, the signed attributes' digest), and answers the signature value. Neither the SAD, the
+  tokens nor the OTP cross stdin. The core then builds PAdES or CAdES and checks the result as with the card (§10.4).
+- **Only a digest leaves the computer**, to the service the lawyer chose and has a contract with; no LexCraft server is
+  on the way. The digest is a fingerprint of the client's paper (B2 classes a file's `sha256` «personal; never»); it
+  goes to the lawyer's own provider, acting for the lawyer.
+- **Tests**: against a fake CSC service written from the standard (`info`, `oauth2/token`, `credentials/list`,
+  `credentials/info`, `credentials/authorize`, `signatures/signHash`) with a software key and a test certificate,
+  in the shell's and the core's suites; PAdES and CAdES made through it are verified on the result (§12).
+- **The limit, said plainly**: until a qualified provider gives the lawyer application credentials, remote signing is
+  not tried against a real service. The first real use is the first live test, and the page says so («Firma remota:
+  configurata, mai provata con il tuo prestatore») until one signature has succeeded.
+- No sign-up and no request to any provider, by the owner's choice.
+
+For the record, what was found on 14 December before the choice (research only; nothing of it enters the product):
 
 | Provider (qualified, Italian) | API for a desktop app | What the lawyer needs, and the price on the provider's page | What LexCraft needs |
 | --- | --- | --- | --- |
@@ -431,19 +457,6 @@ cloudsignatureconsortium.org). Read on 14 December 2026, with no sign-up and no 
 | **Intesi Group** (Time4Mind) | Declares the CSC API, «only the hash» to its HSM (intesigroup.com/en/offer); no public developer documentation | No price found for a lawyer's remote certificate | A commercial agreement; documentation only under it |
 | Poste Italiane (for comparison) | None published | Remote signature, 3 years, €45.75 VAT included, PIN + SMS OTP, through its own firmaOK! app (poste.it/prodotti/firma-digitale-remota.html) | — |
 
-No provider publishes integrator terms, a sandbox or API prices: each needs to be asked, and the asking is the owner's.
-
-**Proposal:** a CSC v2 client in the shell, first with **InfoCert**, the only one with a public CSC v2.2 documentation;
-any CSC provider (Intesi, Namirial if it opens a CSC endpoint) can follow without new code but its addresses. Remote
-signing waits for the choice and the agreement; the smart card (§10.3-10.4) does not.
-
-**How it would work** (CSC v2), mirroring §10.4: the core sends the shell only the digest, the document's name, number
-and format; the shell, which alone holds the lawyer's provider credentials (typed once in its window, the token kept in
-the keychain as the online account's), asks the OTP in its window, calls `credentials/authorize` (the SAD) and
-`signatures/signHash`, and answers the signature value. Neither the SAD nor the OTP crosses stdin. The digest that
-reaches the provider is a fingerprint of the client's paper (B2 classes a file's `sha256` «personal; never»): sending it
-to the provider the lawyer has a contract with is part of the owner's choice, the provider acting for the lawyer, never
-for LexCraft.
 
 ## 11. Verification
 
@@ -500,7 +513,7 @@ The content of a CAdES envelope is extracted for the preview and for download, n
 6. core + shell: signing with the smart card (§10.4) — the shell's PKCS#11 and PIN window in lexcraft-app, PAdES and
    CAdES in the core.
 7. core: verification (§11).
-8. core + shell: remote signing, after the owner chooses the provider (§10.6).
+8. shell + core: remote signing through a generic CSC v2 client, tested against a fake CSC service (§10.6).
 
 Each with its tests and a review; an attack review on 3 (it stores client files), 4 (it runs two engines in the
 app's page), 6 (it signs) and 8 (it talks to a provider).
