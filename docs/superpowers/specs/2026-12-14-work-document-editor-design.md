@@ -102,7 +102,7 @@ exist to avoid, so the second gets it read-only (§2.4).
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `source` | text? | non-personal; yes | null: imported or uploaded (as today); `editor-close`, `editor-manual`, `editor-recovered` (§2), `copy` (§5), `signature` (§9) |
+| `source` | text? | non-personal; yes | null: imported or uploaded (as today); `editor-close`, `editor-manual`, `editor-recovered` (§2), `copy` (§5), `signature` (§10) |
 | `baseNumber` | int? | non-personal; yes | The version it was edited, copied or signed from |
 | `signature` | text? | non-personal; yes | `pades` or `cades`, read from the bytes when the version is written, whoever wrote it (§11.1); null: none found |
 
@@ -157,7 +157,8 @@ The answer says which, and the page says «Bozza non ancora salvata come version
   another, that opens the document while the hold stands gets it read-only, with «Aperto in un'altra finestra».
 - A hold changes hands only after it expired, that is after its session stopped for two minutes. If that session comes
   back and saves, it gets 409 `document_held`: the page turns read-only, keeps what is in the engine, and offers
-  «Esporta una copia» (a new document from the engine's bytes, `madeBy` null), never an overwrite.
+  «Esporta una copia»: the ordinary import (`POST /documents`) of the engine's bytes into the same practice and folder,
+  named «<name> (copia).<ext>», never an overwrite.
 
 ### 2.5 A draft and the trash
 
@@ -221,6 +222,11 @@ A draft on a document of the last two rows is refused (409 `document_not_editabl
   original, version and kind: a second request (two windows) answers the copy already made. The page then sends its
   bytes as the copy's draft, and from then on the copy is saved as §2. «Scarta le modifiche» leaves the copy at its
   version 1, a valid document.
+- **A copy in the trash.** `annotated-copy` for a version whose copy is in the trash answers 409 `document_copy_trashed`
+  naming it, and `Editing.copy` says `trashed: true`: the page offers «Ripristina la copia» (the documents spec's restore).
+  A new copy is not made beside a trashed one. A re-export (§6) adds a version to the same PDF document and moves its
+  `copyOfNumber` to the Word version it was exported from; the uniqueness of `madeBy = pdf` is per Word document, not per
+  version.
 - **A draft on the original itself** is refused with 409 `document_original`, whose body names the copy if one exists.
 - **A newer original.** If the original got a new version after the copy was made, the page says «La copia annota la
   versione 2» and offers «Nuova copia dalla versione 3» (another copy, unique for that version).
@@ -261,6 +267,10 @@ What the app does:
 - **The kind of act** is a field of the document (`actType`, §1.2), chosen by the lawyer in the editor or in the
   document's row: «Atto introduttivo o conclusionale (80.000)», «Memoria o altro atto (50.000)», «Note scritte ex art.
   127-ter (10.000)», or none. The app never guesses it from the name.
+- **The decree is for civil proceedings** (art. 1 c. 1: «gli atti del processo civile»), and a proceeding's type in Work
+  is a free value of the firm's list, which cannot tell a civil case from an administrative, tax or criminal one. The
+  kinds the lawyer chooses are civil acts by name, so choosing one is the lawyer's statement that the act is civil; the
+  counter says «D.M. 110/2023, processo civile» beside the number. With no kind chosen nothing is shown.
 - **Whether the limit applies** comes from the proceeding the document is linked to: `WorkProceeding.valueCents` below
   50,000,000 → applies; at or above → does not; `valueIndeterminable` or no value, or no proceeding → «Valore della
   causa non indicato»: the count is shown, the limit as a reference only. The app does not decide a legal question.
@@ -298,6 +308,7 @@ Errors, beside the documents spec's:
 | 409 `document_original` | a draft on an original PDF (the body names its copy, if any) |
 | 409 `document_not_editable` | a draft on a document that is not Word nor PDF (§4) |
 | 409 `document_copy` | signing an annotated copy |
+| 409 `document_copy_trashed` | an annotated copy asked for a version whose copy is in the trash (§5) |
 | 409 `document_held` | a draft held by another session, or a save from a session whose hold expired and was taken |
 | 409 `document_draft_missing` | a commit with no draft |
 | 409 `document_draft_newer` | an export naming a version older than the draft (§6) |
@@ -318,6 +329,8 @@ type VersionSource = 'editor-close' | 'editor-manual' | 'editor-recovered' | 'co
 type ActType = 'atto-introduttivo' | 'memoria' | 'note-127-ter';
 interface DocumentVersion { /* documents spec §9, plus: */ source: VersionSource | null; baseNumber: number | null; signature: 'pades' | 'cades' | null }
 interface Document { /* documents spec §9, plus: */ copyOf: { id: string; number: number; state: 'live' | 'trashed' | 'deleted' } | null; madeBy: 'annotations' | 'pdf' | null; actType: ActType | null }
+/** Documents spec §9, plus the documents made from this one (§5, §6): live and trashed, never those deleted for good. */
+interface DocumentDetail { copies: Array<{ id: string; number: number; madeBy: 'annotations' | 'pdf'; trashed: boolean }> }
 interface Editing {
   document: DocumentDetail;
   from: 'draft' | 'version';
@@ -326,7 +339,7 @@ interface Editing {
   heldBy: 'other-session' | null;
   editor: 'wordcraft' | 'pdfcraft' | null;
   /** For an original PDF: its annotated copy of the current version, if made (§5). */
-  copy: { id: string; number: number } | null;
+  copy: { id: string; number: number; trashed: boolean } | null;
   /** §7: null when no kind of act is chosen. */
   limit: { actType: ActType; characters: 80000 | 50000 | 10000; applies: 'yes' | 'no' | 'unknown' } | null;
 }
@@ -406,7 +419,7 @@ The online server and a local server started outside the app answer 503 `signatu
 
 ### 10.6 Remote signature: the provider is the owner's choice
 
-Only a hash leaves the computer: the local server calls the provider directly, never through a LexCraft server. The
+Only a hash leaves the computer: the shell calls the provider directly (as below), never through a LexCraft server. The
 common standard is the Cloud Signature Consortium API (v2.2 of 6 November 2025, public:
 cloudsignatureconsortium.org). Read on 14 December 2026, with no sign-up and no test credentials:
 
@@ -420,7 +433,7 @@ cloudsignatureconsortium.org). Read on 14 December 2026, with no sign-up and no 
 
 No provider publishes integrator terms, a sandbox or API prices: each needs to be asked, and the asking is the owner's.
 
-**Proposal:** a CSC v2 client in the core, first with **InfoCert**, the only one with a public CSC v2.2 documentation;
+**Proposal:** a CSC v2 client in the shell, first with **InfoCert**, the only one with a public CSC v2.2 documentation;
 any CSC provider (Intesi, Namirial if it opens a CSC endpoint) can follow without new code but its addresses. Remote
 signing waits for the choice and the agreement; the smart card (§10.3-10.4) does not.
 
@@ -464,7 +477,7 @@ The content of a CAdES envelope is extracted for the preview and for download, n
   export to `export-pdf`; closing commits; a 503 keeps «Non salvato» and retries; no document byte in `localStorage`.
 - **Signing** (core): PAdES and CAdES built around a signature from a software token (SoftHSM2 in CI) verify with an
   independent verifier (the EU DSS demo's library in CI, or OpenSSL `cms -verify` for CAdES and `pdfsig` for PAdES);
-  the structure has what §9.1 requires; a refusal of the token leaves no version; a signature value
+  the structure has what §10.1 requires; a refusal of the token leaves no version; a signature value
   that does not verify against the certificate leaves no version; a second signature while one waits is refused; the PIN appears in no line of stdout
   or stdin.
 - **The shell** (lexcraft-app): the protocol lines parsed strictly (§10.4); the PIN window's capability allows one
@@ -486,7 +499,7 @@ The content of a CAdES envelope is extracted for the preview and for download, n
 5. core: «Esporta in PDF» (§6).
 6. core + shell: signing with the smart card (§10.4) — the shell's PKCS#11 and PIN window in lexcraft-app, PAdES and
    CAdES in the core.
-7. core: verification (§10).
+7. core: verification (§11).
 8. core + shell: remote signing, after the owner chooses the provider (§10.6).
 
 Each with its tests and a review; an attack review on 3 (it stores client files), 4 (it runs two engines in the
