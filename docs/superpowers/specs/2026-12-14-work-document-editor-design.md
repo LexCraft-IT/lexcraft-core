@@ -104,7 +104,7 @@ exist to avoid, so the second gets it read-only (§2.4).
 | --- | --- | --- | --- |
 | `source` | text? | non-personal; yes | null: imported or uploaded (as today); `editor-close`, `editor-manual`, `editor-recovered` (§2), `copy` (§5), `signature` (§10) |
 | `baseNumber` | int? | non-personal; yes | The version it was edited, copied or signed from |
-| `signature` | text? | non-personal; yes | `pades` or `cades`, read from the bytes when the version is written, whoever wrote it (§11.1); null: none found |
+| `signature` | text? | non-personal; yes | `pades`, `cades` or `xades`, read from the bytes when the version is written, whoever wrote it (§11.1); null: none found |
 
 Written once, as every version's field. Versions written before the migration keep `signature` null until they are
 verified (§11): no backfill, which would read every client file at launch.
@@ -202,7 +202,7 @@ does, and goes away on a click on the page. The short bar's other verbs are Word
 | --- | --- | --- |
 | A Word file (`.docx`; `.doc`, `.odt`, `.rtf` are converted by WordCraft and saved as `.docx`, the document then taking the new name) | WordCraft | the document's draft |
 | A PDF (by its first bytes, as the preview) | PdfCraft, for annotations | the annotated copy's draft (§5) |
-| A signed envelope (`.p7m`) | none: the verification and the content (§11) | — |
+| A signed envelope (`.p7m`), a time-stamped file (`.tsd`, `.m7m`) | none: the verification and the content (§11) | — |
 | Anything else | none: «Apri» downloads it, as today | — |
 
 A draft on a document of the last two rows is refused (409 `document_not_editable`).
@@ -326,7 +326,7 @@ Errors, beside the documents spec's:
 ```ts
 type VersionSource = 'editor-close' | 'editor-manual' | 'editor-recovered' | 'copy' | 'signature';
 type ActType = 'atto-introduttivo' | 'memoria' | 'note-127-ter';
-interface DocumentVersion { /* documents spec §9, plus: */ source: VersionSource | null; baseNumber: number | null; signature: 'pades' | 'cades' | null }
+interface DocumentVersion { /* documents spec §9, plus: */ source: VersionSource | null; baseNumber: number | null; signature: 'pades' | 'cades' | 'xades' | null; /** §11.2: local display only. */ sha256: string }
 interface Document { /* documents spec §9, plus: */ copyOf: { id: string; number: number; state: 'live' | 'trashed' | 'deleted' } | null; madeBy: 'annotations' | 'pdf' | null; actType: ActType | null }
 /** Documents spec §9, plus the documents made from this one (§5, §6): live and trashed, never those deleted for good. */
 interface DocumentDetail { copies: Array<{ id: string; number: number; madeBy: 'annotations' | 'pdf'; trashed: boolean }> }
@@ -471,13 +471,21 @@ before filing (§11.3). None depends on a signing provider; they are built right
    anything else, said by kind).
 2. **Who signed**: name, fiscal code (`serialNumber` `TINIT-…`), the certificate's issuer, its validity dates, and
    whether it is qualified (QcStatements: `QcCompliance`, `QcSSCD`/QSCD) — read from the certificate.
-3. **The chain**: built from the certificate up to a qualified service of a trusted list: the EU list of trusted lists
-   (LOTL) leads to every national list, the Italian one published by AgID among them; each list's own XML signature is
-   checked against the certificates the list above it names. The lists are downloaded and cached, refreshed at most
-   once a day.
-4. **Revocation at the time of signing**: by OCSP, or by the CRL when there is no OCSP responder, from the addresses in
-   the certificate. The time is the time stamp's when there is one, otherwise the time the signer declared, which the
-   result says is only declared. A revocation after that time does not invalidate the signature; one before does.
+3. **The chain**: built from the certificate up to a qualified service of a trusted list, with intermediates taken
+   only from the file and from the lists (never fetched from the certificate's AIA `caIssuers`). The EU list of trusted
+   lists (LOTL) is verified against the **LOTL signing certificates published in the Official Journal of the EU**,
+   pinned in the app and updated with its releases; a LOTL that does not verify against them is refused. The LOTL then
+   leads to the national lists (the Italian one is AgID's), each checked against the certificates the LOTL names for
+   it. An XML signature counts only if its reference covers the whole document (`URI=""`, enveloped), against signature
+   wrapping. The lists are cached and refreshed at most once a day. Only the LOTL and the Italian list are fetched
+   ahead; another country's list is fetched when a signer of that country is first met.
+4. **Revocation and expiry, and at what time.** A time counts only if it is proven: a valid time stamp (5) on the
+   signature or the file. With one, revocation and expiry are judged at that time: a revocation after it does not
+   invalidate the signature. **Without one, they are judged now**: a certificate revoked or expired today gives
+   «Non verificabile», with the reason «manca una marca temporale che provi quando è stata apposta la firma». The time
+   the signer declared (`signingTime`, the PDF's `/M`) is written by the signer and can be backdated: it is shown, as
+   declared, and never used to decide (ETSI EN 319 102-1 gives the same answer, INDETERMINATE, when there is no proof
+   of existence). The status comes from OCSP, or from the CRL when there is no responder (see «The network» below).
 5. **The time stamp**: a CAdES `signature-time-stamp` attribute, a PDF document time stamp, or the `.tsd`/`.m7m`
    wrapper: its own signature, its time-stamping authority on a trusted list, and the imprint matching what it stamps.
 6. **Several signatures**: parallel signatures (several `SignerInfo` of one envelope, the PCT's «firme multiple
@@ -497,29 +505,54 @@ The file is «Valida» only if every signature is. The words are fixed sentences
 file or from a remote service. The result is never stored (it depends on the day and on the network); the page asks
 again when the lawyer opens the panel.
 
-**The network, declared.** Verification goes out only for public data, and the panel says so: the trusted lists (from
-the Commission and AgID), and the revocation status (OCSP or CRL) from the addresses written in the certificate. Those
-services learn which certificate is being checked, never the document. With the network off, or with the lawyer's
-setting «Verifica senza rete», the checks that need it come back «Non verificabile» with the reason.
+**The network, declared.** Verification goes out only for public data, and the panel says so: the trusted lists (the
+LOTL from the Commission, the national lists it names) and the revocation status (OCSP or CRL). Those services learn
+which certificate is being checked, never the document. Because a certificate's addresses come from a file that may be
+hostile:
+
+- revocation is fetched only after the chain has reached a service on a trusted list, and only from the addresses of
+  certificates that chain validated;
+- AIA `caIssuers` is never fetched;
+- only `http` and `https`, never a loopback, private, link-local or multicast address (checked after resolution), no
+  redirects, 5 s and 1 MB at most per request;
+- so a received file cannot make the app call the computer itself or the office network, nor tell its sender when it
+  was opened beyond what the issuer's own responder learns.
+
+With the network off, or with the lawyer's setting «Verifica senza rete», the checks that need it come back «Non
+verificabile» with the reason.
+
+**Hostile files.** Every parse of a received file (CMS, nested envelopes, PDF revisions, MIME of `.m7m`, ZIP for the
+filing check) runs in a worker, as the text extraction does (`src/work/documents/textWorker.ts`), with bounds: the
+file's 100 MB, five levels of nesting, 1,000 entries and 500 MB uncompressed for an archive, 20 s. Past a bound the
+answer is «Non verificabile» or «non controllato», never a crash. RAR and ARJ archives are not opened: the filing check
+says «contenuto non controllato».
+
+**PDF signatures are read from the raw file.** pdf.js does not expose the byte ranges, the signature dictionaries, the
+DSS or the incremental updates; the server reads the trailer chain and each signature's dictionary itself (bounded,
+in the worker), checks `/ByteRange` against the file's length, and loads each revision with pdf.js to say what an
+update after a signature added (`addedAfter`).
 
 **PdfCraft already shows signatures** (its own validation, with no EU trusted lists, no online revocation and no
 PKCS#11 yet: `docs/gaps.md` §10 of its repository, read on 14 December). In the editor it stays the viewer; the
 result the app gives is the local server's, the same for a PDF and for a `.p7m`, and the panel beside the sheet shows
-that one. Nothing of the verification is rewritten in PdfCraft.
+that one. So that the screen never shows two verdicts, PdfCraft's own signature panel is hidden in host mode, or if
+the spike finds it cannot be, it is labelled «verifica di PdfCraft, non definitiva». Nothing of the verification is
+rewritten in PdfCraft.
 
 ### 11.2 Integrity of documents
 
 - **The fingerprint of every version.** B2 computes a SHA-256 of every version (`sha256`, «personal; never»: never
   answered). The owner's wish changes the «never answered» for the computer only: the version list and the practice's
-  register show each version's SHA-256 in the app; it is still never mirrored, never in a log, never sent. Versions
-  imported before have it already.
+  register show each version's SHA-256 in the app (`DocumentVersion.sha256`, §9); it is still never mirrored, never in
+  a log, never sent, and never returned by the local MCP server's tools (`2026-12-08-desktop-local-mcp-design.md`).
+  Versions imported before have it already.
 - **«È lo stesso file?»** The lawyer drops a file (the one filed, the one received by PEC, a copy from the court's
   portal) on a document: `POST /documents/:id/compare`, multipart `file`. The server computes its SHA-256 and answers
   which version is byte for byte identical, or none; the dropped file is read in memory and kept nowhere. For a signed
   file it also compares the signed content: «stesso contenuto, firmato in più» when the dropped `.p7m` envelops a
   version's exact bytes.
-- **The store's own check.** «Verifica l'integrità» on a document, or on a whole practice, decrypts each version and
-  compares it with its stored SHA-256 (the encryption already refuses a changed file; this also finds a file missing
+- **The store's own check.** «Verifica l'integrità» on a document, or on a whole practice (one version at a time,
+  streamed, with progress), decrypts each version and compares it with its stored SHA-256 (the encryption already refuses a changed file; this also finds a file missing
   from the store). Answer: each version «integra», «alterata» or «mancante».
 - **The annotated copy and its original** (G-796): the original's version is shown «integra» against its fingerprint
   at import, and the copy's version 1 is shown identical to it (same SHA-256); what the copy adds after it is listed
@@ -535,16 +568,16 @@ It never blocks anything: the lawyer files with the court's own tools.
 | Check | Rule (specifications of 7 August 2024, DGSIA prot. 0004292, with the corrections of 16 September 2024) |
 | --- | --- |
 | The act is a PDF or PDF/A, by its bytes | art. 15 c. 1 a |
-| No active elements: JavaScript (`/JS`, `/JavaScript`), `/Launch`, `/OpenAction` or `/AA` running an action, embedded files, `/RichMedia`, XFA forms | art. 15 c. 1 b |
+| No active elements: actions of type JavaScript, Launch, URI, SubmitForm, ImportData (wherever they sit: `/OpenAction`, `/AA`, annotations, form fields; a plain `GoTo` is not active), embedded files, `/RichMedia`, XFA forms | art. 15 c. 1 b |
 | Made from a text, not a scan: every page has a text layer; pages that are only an image are listed («sembra una scansione») | art. 15 c. 1 c |
 | Signed: PAdES-BES or CAdES-BES, the certificate inside, **no revocation information inside** (no DSS dictionary, no `adbe-revocationInfoArchival`, no `RevocationValues`), the signature verified as §11.1 | art. 15 c. 1 d, c. 2 |
 | The hash is SHA-256 | art. 15 c. 3, DPCM 22 February 2013 art. 4 c. 2 |
 | No password (no `/Encrypt`) | art. 15 c. 1 e |
-| An attachment is in a format of the list (PDF/PDF-A, RTF, JPEG, TIFF, GIF, DICOM, MPEG2/4, AVI, MP3, FLAC, RAW, WAV, AIFF, TXT, XML, HTML, EML, MSG, ZIP/RAR/ARJ with such files inside), by its bytes and its extension | art. 16 c. 1 |
+| An attachment is in a format of the list, by its bytes and its extension. The text: «a) documenti impaginati - PDF o PDF/A (.pdf), Rich-Text Format (.rtf). b) Immagini raster - JPEG (.jpg, .jpeg), TIFF (.tif, .tiff), GIF (.gif), DICOM (.dcm). c) Video - formati video delle famiglie MPEG2 e MPEG4 (.mp4, .m4v, .mov, .mpg, .mpeg), AVI (.avi). d) Audio: MP3 (.mp3), FLAC (.flac), audio RAW (.raw), Waveform Audio File Format (.wav), AIFF (.aiff, .aif). e) Testo - TXT (.txt). f) Ipertesto – XML Extended markup language (.xml), HTML (.html,.htm). g) Posta elettronica - eml (.eml), purché contenenti file nei formati di cui alle lettere precedenti (a-f) h) Posta elettronica - .msg, anche se contenenti file nei formati di cui alle lettere da a) a g). i) Formato compresso: è consentito l'utilizzo dei seguenti formati compressi purché contenenti file nei formati previsti alle lettere precedenti: .zip, .rar, .arj» | art. 16 c. 1 |
 | An attachment has no macros or variable fields (an Office file with macros is not in the list anyway; a PDF is checked as the act) | art. 16 c. 1 |
 | A signed compressed file is signed after compression (the `.zip` is inside the `.p7m`, not the reverse) | art. 16 c. 2 |
 | The procura is a PDF or PDF/A with no active elements, signed digitally (the lawyer marks which document is the procura) | art. 16 c. 3 |
-| The size: the Atto.enc may not exceed 60 MB | art. 17 c. 4, as corrected on 16 September 2024 («l'atto.enc» for «la busta telematica») |
+| The size. The text: «La dimensione massima consentita per la busta telematica è pari a 60 Megabyte»; the correction of 16 September 2024 (prot. 0004740): «Al comma 4 dell'art. 17 dove è scritto "la busta telematica" leggasi "l'atto.enc"» | art. 17 c. 4 |
 | The act's file name | art. 17 c. 2 c: «nome file (libero)»: no rule; the check only says if the extension does not match the content |
 
 On the size: the app does not build the Atto.enc (filing is outside, §«Where it stops»). It adds up the files and
@@ -559,13 +592,13 @@ o PDF/A», so a plain PDF passes.
 
 | Library | Licence | For | Why this one |
 | --- | --- | --- | --- |
-| `pkijs` 4.x with `asn1js` 4.x | BSD-3-Clause | CMS `SignedData` (CAdES, PAdES's CMS), time stamps (RFC 3161, RFC 5544), OCSP, CRL, chain building | The complete CMS/PKIX implementation in JavaScript, on WebCrypto; maintained (last releases October and November 2026); used for building the signatures too (§10.2) |
-| `@peculiar/x509` 3.x | MIT | reading certificates and their extensions (QcStatements, policies, AIA, CRL points) | Same authors as pkijs, same ASN.1 base; maintained (October 2026) |
-| `xmldsigjs` 3.x, `xadesjs` 3.x | MIT | the trusted lists' XML signatures; a received XAdES file | The XML signature libraries of the same family; maintained (November 2026) |
+| `pkijs` 4.0.1 with `asn1js` 4.1.0 | BSD-3-Clause | CMS `SignedData` (CAdES, PAdES's CMS), time stamps (RFC 3161, RFC 5544), OCSP, CRL, chain building | The complete CMS/PKIX implementation in JavaScript, on WebCrypto; maintained (last releases October and November 2026); used for building the signatures too (§10.2) |
+| `@peculiar/x509` 3.1.0 | MIT | reading certificates and their extensions (QcStatements, policies, AIA, CRL points) | Same authors as pkijs, same ASN.1 base; maintained (October 2026) |
+| `xmldsigjs` 3.1.0, `xadesjs` 3.1.0 | MIT | the trusted lists' XML signatures; a received XAdES file | The XML signature libraries of the same family; maintained (November 2026) |
 | `pdfjs-dist` (already in the server, 6.5.438) | Apache-2.0 | a PDF's objects: text layer per page, annotations, JavaScript actions, attachments, XMP | Already a dependency (`src/work/documents/textWorker.ts`), run in its worker with its scripts off |
-| `@signpdf/placeholder-plain` 4.x | MIT | the PAdES placeholder and byte range when signing (§10) | Maintained (November 2026); only the placeholder: the CMS is pkijs's |
+| `@signpdf/placeholder-plain` 4.1.0 | MIT | the PAdES placeholder and byte range when signing (§10) | Maintained (November 2026); only the placeholder: the CMS is pkijs's |
 
-All are compatible with MPL-2.0 (permissive licences), pinned exactly, and a version younger than two weeks waits.
+Versions, licences and last-publication dates as `npm view` gave them on 14 December 2026. All are compatible with MPL-2.0 (permissive licences), pinned exactly, and a version younger than two weeks waits.
 Rejected: `node-forge` (dual BSD/GPL, its own crypto instead of WebCrypto), `pdf-lib` (no release since May 2022), the
 Commission's DSS (Java, LGPL-2.1: a Java runtime in the app for one feature; it is used in CI as the reference
 verifier instead, §12).
@@ -634,6 +667,11 @@ interface SignatureCheck {
 - **The check before filing** (§11.3): one fixture per rule, each failing exactly its rule: a scan, JavaScript, an
   embedded file, a password, revocation data inside, SHA-1, an attachment format outside the list, a `.p7m` of a
   `.zip` passing and a `.zip` of a `.p7m` failing, the 44 MB estimate.
+- **Hostile verification input**: a certificate whose OCSP, CRL or AIA address is 127.0.0.1 or a private address is
+  never called; a LOTL signed by another key is refused; a trusted list with a wrapped signature is refused; a
+  revoked-now certificate with no time stamp gives `indeterminate` with the time-stamp reason; a nested envelope six
+  levels deep and a ZIP bomb stop within the bounds.
+
 ## 13. Pull requests, in order
 
 1. This design. Docs only.
@@ -643,8 +681,8 @@ interface SignatureCheck {
    decides §3 before any product PR of the page.
 3. core: `WorkDocumentDraft`, the new columns (one migration of the local fragment), drafts, hold, commit, the sweep,
    `editing`; the copy of §5, `actType` and the limit of §7; with the tests of §12.
-4. core: integrity (§11.2): the fingerprints shown, `compare`, `integrity`.
-5. core: verification (§11.1), with the trusted lists and revocation; then `envelope-content`.
+4. core: integrity (§11.2): the fingerprints shown, `compare` (byte identity), `integrity`.
+5. core: verification (§11.1), with the trusted lists and revocation; `envelope-content`; `compare`'s signed content.
 6. core: the check before filing (§11.3).
 7. web: the editor's page linked to WordCraft and PdfCraft (bridge, saving, «Tutti i comandi…», «Salva come
    versione», the count for §7), and the panels of §11; the sheet and the bar are rifinitura's (R11).
