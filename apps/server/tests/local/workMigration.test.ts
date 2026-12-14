@@ -221,6 +221,41 @@ describe('the migration of the billable event (T169), on a file with entries, a 
   });
 });
 
+describe('the migration of a document\'s lines (T169), on a file with documents in it', () => {
+  const LINES = SHIPPED.find((name) => name.endsWith('_work_document_lines')) ?? 'no work_document_lines migration';
+  const rows = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+
+  it('keeps every document, value by value; one issued keeps its amount as its total and net, a draft has none', () => {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    const before = SHIPPED.filter((name) => name < LINES);
+    shipInto(sqlDir, before);
+    expect(migrateLocal(local).applied).toEqual(before);
+    seed(local);
+    const db0 = open(local);
+    insert(db0, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(db0, 'work_practices', { id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', status: 'active', updated_at: NOW });
+    insert(db0, 'work_fee_documents', { id: 'f-1', register_id: 'r-1', practice_id: 'p-1', kind: 'proforma', status: 'issued', number: 'P-001/01', seq: 1, amount_cents: 92000, issued_on: '2026-12-10', updated_at: NOW });
+    insert(db0, 'work_fee_documents', { id: 'f-2', register_id: 'r-1', practice_id: 'p-1', kind: 'proforma', status: 'draft', number: 'P-001/02', seq: 2, updated_at: NOW });
+    const kept = rows(db0, 'work_fee_documents');
+    db0.close();
+
+    shipInto(sqlDir, [LINES]);
+    expect(migrateLocal(local).applied).toEqual([LINES]);
+    const db = open(local);
+    const empty = { withholding: 0, stamp: 1, general_expenses_bp: null, cpa_bp: null, vat_bp: null, withholding_bp: null, tax_regime: null, lines_json: null, advance: 0, settled_cents: 0, deductions_json: null };
+    expect(rows(db, 'work_fee_documents')).toEqual([
+      { ...kept[0], ...empty, total_cents: 92000, net_cents: 92000 },
+      { ...kept[1], ...empty, total_cents: null, net_cents: null },
+    ]);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db_integrity(db)).toBe('ok');
+    db.close();
+  });
+});
+
 describe('the migration of subjects and members, on a file with a firm\'s work in it', () => {
   const REBUILT = ['tasks', 'work_practices', 'work_events', 'work_rules', 'work_diary_entries', 'work_changes'];
   /** What each rebuilt table gains, with the value an old row gets. */
