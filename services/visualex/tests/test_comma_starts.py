@@ -433,5 +433,41 @@ def test_no_warm_up_without_a_loop_or_with_the_export_off(real_warm, monkeypatch
 
 
 def test_a_stored_index_with_a_key_this_version_does_not_know_still_reads():
-    index = akn_fetch._index_from({"title": "T", "keys": ["1"], "a_later_key": {}})
+    index = akn_fetch._index_from({"title": "T", "keys": ["1"], "a_later_key": {},
+                                   "format": akn_fetch.INDEX_FORMAT})
     assert index.keys == ["1"] and index.commi == {}
+
+
+@pytest.mark.parametrize("stored", [
+    {"title": "T", "keys": ["1"]},                    # stored before the format: no commi
+    {"title": "T", "keys": ["1"], "format": 0},
+    {"title": "T", "keys": ["1"], "format": "1"},
+])
+def test_an_index_of_an_earlier_format_counts_as_absent(stored):
+    assert akn_fetch._index_from(stored) is None
+
+
+def test_a_new_index_carries_the_format():
+    act = SimpleNamespace(title="T", order=[], structure="flat", articles={}, dates={}, parts={},
+                          rubriche=lambda part=None: {}, abrogati=lambda part=None: [])
+    assert akn_fetch._to_index(act, "X", "1").format == akn_fetch.INDEX_FORMAT
+
+
+@pytest.mark.asyncio
+async def test_an_index_of_an_earlier_format_is_fetched_again(monkeypatch):
+    """The day of the upgrade: the index stored that morning has no commi and is not served."""
+    monkeypatch.setenv("AKN_ENABLED", "true")
+    akn_fetch._memory.clear()
+    old = {"title": "T", "keys": ["1"], "rubriche": {}}
+    persistent = SimpleNamespace(get=AsyncMock(return_value=old), set=AsyncMock())
+    fresh = akn_fetch.AktIndex(title="T", keys=["1"], commi={"1": ["abcdefg"]}, format=akn_fetch.INDEX_FORMAT)
+    try:
+        with patch.object(akn_fetch, "get_cache_manager",
+                          return_value=SimpleNamespace(get_persistent=lambda name: persistent)), \
+                patch.object(akn_fetch, "_fetch_and_parse", new=AsyncMock(return_value=fresh)) as fetched:
+            assert await REAL_CACHED_ACT_INDEX(["https://z/act"]) is None
+            assert (await akn_fetch.fetch_act_index(SimpleNamespace(url="https://z/act"))).commi == {"1": ["abcdefg"]}
+        fetched.assert_awaited_once()
+        assert persistent.set.await_args.args[1]["format"] == akn_fetch.INDEX_FORMAT
+    finally:
+        akn_fetch._memory.clear()
