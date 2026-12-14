@@ -123,17 +123,23 @@ export function linesOf(input: { grossFeeCents: number; advancesCents: number; t
   return { grossFeeCents: input.grossFeeCents, advancesCents, ...lines };
 }
 
-/** The lines of a document issued before them: one amount, which is its fee, its total and its net. */
 /**
- * The fee an invoice takes from its proforma. A proforma issued before the lines (`linesJson` null) held the whole
- * request, expenses included, in `amountCents`, which is now the fee alone: the invoice follows the entries instead,
- * or the expenses would be counted twice (K6, review of #927).
+ * A document issued before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`,
+ * which is now the fee alone (K6, review of #927). Its fee is that amount less the expenses of its entries: never
+ * below nought, and a reduction the lawyer wrote stays. Null for any other document.
  */
-function feeCarriedFrom(proforma: WorkFeeDocument): number | null {
-  if (proforma.status === 'issued' && proforma.linesJson === null) return null;
-  return proforma.amountCents ?? null;
+async function legacyFee(tx: Prisma.TransactionClient, doc: WorkFeeDocument): Promise<number | null> {
+  if (doc.status !== 'issued' || doc.linesJson !== null || doc.amountCents === null) return null;
+  const expenses = await tx.workEntry.aggregate({ where: { feeDocumentId: doc.id, kind: 'expense', deletedAt: null }, _sum: { amountCents: true } });
+  return Math.max(0, doc.amountCents - (expenses._sum.amountCents ?? 0));
 }
 
+/** The fee an invoice takes from its proforma: its amount, or its fee as `legacyFee` reads it. */
+async function feeCarriedFrom(tx: Prisma.TransactionClient, proforma: WorkFeeDocument): Promise<number | null> {
+  return (await legacyFee(tx, proforma)) ?? proforma.amountCents ?? null;
+}
+
+/** The lines of a document issued before them: one amount, which is its fee, its total and its net. */
 function legacyLines(amount: number): DocumentLines {
   return {
     grossFeeCents: amount, advancesCents: 0, feeCents: amount, generalExpensesCents: 0, taxableExpensesCents: 0, cpaCents: 0, vatBaseCents: 0,
@@ -570,7 +576,7 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
       proformaId: proforma?.id ?? null,
       recipientSubjectId: input.recipientSubjectId !== undefined ? input.recipientSubjectId : (proforma?.recipientSubjectId ?? null),
       reason: input.reason !== undefined ? input.reason : (proforma?.reason ?? null),
-      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma ? feeCarriedFrom(proforma) : null)),
+      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma ? await feeCarriedFrom(tx, proforma) : null)),
       invoiceNumber: input.invoiceNumber ?? null,
       invoicedOn: input.invoicedOn ?? null,
       notes: input.notes ?? null,
@@ -718,11 +724,11 @@ export function reopenFeeDocument(userId: string, id: string, input: z.infer<typ
       throw new AppError(409, 'Sul documento è registrato un incasso: toglierlo prima di riaprire il documento.', 'fee_document_collected');
     }
     // A draft again: its lines follow its entries and its percentages, which keep what it was issued with. One issued
-    // before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`: kept, it would be
-    // read as the fee and the expenses added again; it follows its entries again (the old amount is in the change log).
+    // before the lines keeps its fee without its expenses (`legacyFee`), which are lines of their own now.
+    const fee = await legacyFee(tx, row);
     const data = {
       status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null,
-      ...(row.linesJson === null ? { amountCents: null } : {}),
+      ...(fee !== null ? { amountCents: fee } : {}),
     };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
     // What it deducted goes back to each advance, exactly (an invoice that follows a proforma deducted nothing itself).

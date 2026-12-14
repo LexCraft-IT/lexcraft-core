@@ -93,9 +93,9 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
     await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
     const { prisma } = await import('./support');
     // Two proformas as the migration leaves them: the old amount was the whole request, 450 € of work and 123 € of expenses.
-    const legacy = async () => {
+    const legacy = async (amountCents = 57300) => {
       const done = await issue(api, await create(api, { practice, take: true, recipientSubjectId: client }));
-      await prisma.workFeeDocument.update({ where: { id: done.id }, data: { taxRegime: null, linesJson: null, amountCents: 57300, totalCents: 57300, netCents: 57300 } });
+      await prisma.workFeeDocument.update({ where: { id: done.id }, data: { taxRegime: null, linesJson: null, amountCents, totalCents: amountCents, netCents: amountCents } });
       return (await api.get(`/fee-documents/${done.id}`)).body as Doc;
     };
     const expected = taxLines({
@@ -111,6 +111,11 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
     expect(reopened.status).toBe(200);
     expect(reopened.body.amountCents).toBe(45000);
     expect(reopened.body.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300, totalCents: expected.totalCents });
+    // A reduction the lawyer wrote on it stays: 523 € asked for 450 € of work and 123 € of expenses is a fee of 400 €.
+    const reopenedAgain = (await api.get(`/fee-documents/${first.id}`)).body as Doc;
+    await api.del(`/fee-documents/${first.id}?version=${reopenedAgain.version}`);
+    const reduced = await legacy(52300);
+    expect((await create(api, { practice, kind: 'invoice', proformaId: reduced.id })).amountCents).toBe(40000);
   });
 });
 
