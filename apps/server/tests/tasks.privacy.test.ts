@@ -12,7 +12,7 @@ describe('tasks and the account', () => {
   it('the export carries the user’s own tasks, days as written, and no other person’s id', async () => {
     const alice = await createTestUser('tasks-export-alice');
     const bob = await createTestUser('tasks-export-bob');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: alice.id } });
     const parent = await prisma.task.create({
       data: {
         userId: alice.id,
@@ -62,7 +62,7 @@ describe('tasks and the account', () => {
 describe('tasks and the dossier', () => {
   it('follow their dossier into the trash and come back with it, entries and subtasks included', async () => {
     const alice = await createTestUser('tasks-dossier-trash');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica Rossi', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica Rossi', userId: alice.id } });
     const item = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'Nota', position: 0 } });
     const parent = await prisma.task.create({
       data: {
@@ -132,8 +132,8 @@ describe('tasks and the dossier', () => {
 
   it('restoring a dossier leaves alone a task of its payload that is live again elsewhere', async () => {
     const alice = await createTestUser('tasks-dossier-race');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: alice.id } });
-    const other = await prisma.dossier.create({ data: { name: 'Altra', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: alice.id } });
+    const other = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra', userId: alice.id } });
     const left = await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, title: 'uscito' } });
     const child = await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, parentId: left.id, title: 'figlio' } });
     const stays = await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, title: 'rimasto' } });
@@ -151,7 +151,7 @@ describe('tasks and the dossier', () => {
 
   it('a dossier without tasks is listed as before', async () => {
     const alice = await createTestUser('tasks-dossier-none');
-    const dossier = await prisma.dossier.create({ data: { name: 'Vuota', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Vuota', userId: alice.id } });
     await request(app).delete(`/api/dossiers/${dossier.id}`).set(authHeader(alice)).expect(200);
     const listed = (await request(app).get('/api/trash').set(authHeader(alice))).body;
     expect(listed[0]).not.toHaveProperty('taskCount');
@@ -159,8 +159,8 @@ describe('tasks and the dossier', () => {
 
   it('a task loses its entry when the entry goes to the trash or to another dossier', async () => {
     const alice = await createTestUser('tasks-entry-gone');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: alice.id } });
-    const other = await prisma.dossier.create({ data: { name: 'Altra', userId: alice.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: alice.id } });
+    const other = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra', userId: alice.id } });
     const trashed = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'a', position: 0 } });
     const moved = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'b', position: 1 } });
     const onTrashed = await prisma.task.create({ data: { userId: alice.id, dossierId: dossier.id, dossierItemId: trashed.id, title: 'x' } });

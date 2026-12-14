@@ -1,4 +1,5 @@
 import type { WorkTx } from '../service/common';
+import { draftFeesWithoutExpenses } from './draftFeesWithoutExpenses';
 import { eventTasksFromEvents } from './eventTasksFromEvents';
 import { membersFromNames } from './membersFromNames';
 import { subjectsFromNames } from './subjectsFromNames';
@@ -22,7 +23,7 @@ import type { UpgradeContext, UpgradeCounts } from './common';
  *   it; `startup.ts`, which opens the transaction, loads only in the desktop app.
  */
 
-export const UPGRADES = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events'] as const;
+export const UPGRADES = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events', 'draft_fees_without_expenses'] as const;
 export type UpgradeName = (typeof UPGRADES)[number];
 
 /**
@@ -38,8 +39,10 @@ export type UpgradeName = (typeof UPGRADES)[number];
  *   (`service/subjects.ts`).
  * - `event_tasks_from_events` is on: every door an event comes through gives it the task that is it (`events.ts`,
  *   `impegni.ts`), so only the events made before need the step, once.
+ * - `draft_fees_without_expenses` is on: since the document's lines every route writes a draft's amount as its fee
+ *   alone, so only the drafts written before need it (K6; Alfred, 14 December 2026).
  */
-export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events'];
+export const ENABLED_UPGRADES: readonly UpgradeName[] = ['members_from_names', 'subjects_from_names', 'event_tasks_from_events', 'draft_fees_without_expenses'];
 export type { UpgradeContext, UpgradeCounts } from './common';
 /** A step that ran, with what it counted. */
 export type UpgradeRun = { name: UpgradeName; counts: UpgradeCounts };
@@ -51,6 +54,7 @@ const STEPS: Record<UpgradeName, Step> = {
   members_from_names: membersFromNames,
   subjects_from_names: subjectsFromNames,
   event_tasks_from_events: eventTasksFromEvents,
+  draft_fees_without_expenses: draftFeesWithoutExpenses,
 };
 
 /**

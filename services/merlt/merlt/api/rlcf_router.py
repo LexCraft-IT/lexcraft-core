@@ -435,7 +435,7 @@ async def start_training(
         log.error("Error starting training", error=str(e))
         return TrainingStartResponse(
             success=False,
-            message=f"Errore avvio training: {str(e)}",
+            message="Errore avvio training",
         )
 
 
@@ -489,7 +489,7 @@ async def stop_training(
         log.error("Error stopping training", error=str(e))
         return TrainingStopResponse(
             success=False,
-            message=f"Errore stop training: {str(e)}",
+            message="Errore stop training",
         )
 
 
@@ -612,7 +612,7 @@ async def get_tool_gating_ab_report(
         return {"arms": arms}
     except Exception as e:
         log.error("ab-report query failed", error=str(e))
-        return {"arms": {}, "error": str(e)}
+        return {"arms": {}, "error": "ab-report query failed"}
 
 
 @router.get("/policies/history", response_model=PolicyWeightsHistory)
@@ -706,7 +706,7 @@ async def run_aggregation(
             "components_aggregated": 0,
             "total_feedback_processed": 0,
             "high_disagreement_components": [],
-            "error": str(e),
+            "error": "aggregation failed",
         }
 
 
@@ -741,7 +741,7 @@ async def get_latest_aggregation(
 
     except Exception as e:
         log.error("Get latest aggregation failed", error=str(e))
-        return {"components": {}, "error": str(e)}
+        return {"components": {}, "error": "aggregation read failed"}
 
 
 @router.websocket("/training/stream")

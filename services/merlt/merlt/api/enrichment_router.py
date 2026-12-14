@@ -345,7 +345,7 @@ async def _run_extraction_background(
 
     except Exception as e:
         log.error(f"Background extraction error for {article_key}: {e}", exc_info=True)
-        await _finish_extraction(article_key, success=False, error=str(e))
+        await _finish_extraction(article_key, success=False, error="Estrazione fallita")
 
 
 def _check_rate_limit(user_id: str) -> tuple[bool, int]:
@@ -450,7 +450,7 @@ async def check_article_in_graph(
             "in_graph": False,
             "node_count": 0,
             "has_entities": False,
-            "error": str(e),
+            "error": "check failed",
         }
 
 
@@ -1190,15 +1190,16 @@ async def live_enrich(
             return response
 
         except ValueError as e:
+            log.warning("Live enrichment: article not found", error_type=type(e).__name__)
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=str(e),
+                detail="Articolo non trovato",
             )
         except Exception as e:
             log.error(f"Live enrichment failed: {e}", exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Enrichment failed: {str(e)}",
+                detail="Enrichment failed",
             )
 
 
@@ -1771,7 +1772,7 @@ async def _write_relation_to_graph(
             error=str(e),
             exc_info=True,
         )
-        return RelationWriteOutcome(written=False, reason=f"graph error: {e}")
+        return RelationWriteOutcome(written=False, reason="graph error")
     finally:
         if own_client:
             await falkordb.close()
