@@ -97,7 +97,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     digits) of each comma of the export's rendering (`comma_starts.comma_openings`): a code's
     export separates two commi by an empty line and the items of a list by one line break,
     where the served HTML text separates both by an empty line (art. 163 c.p.c.). Openings
-    only, never texts; an index stored before them has none until the next day's.
+    only, never texts. `AktIndex.format` numbers what an index holds (`INDEX_FORMAT`, 1 since
+    the openings): an index stored with a lower one counts as absent and is fetched again, so the
+    day of an upgrade does not serve the index stored that morning without them.
     `AKN_ENABLED=false` disables the whole path and is read at call time.
     `normalize_article_key` in `akn_parser.py` is the pure canonicaliser for
     article numbers and needs no network; `comparable_article_key` is the same with an
