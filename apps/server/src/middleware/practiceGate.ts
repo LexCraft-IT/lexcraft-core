@@ -25,6 +25,15 @@ export function reachableDossiers(): { kind?: 'studio' } {
   return practicesInApp() ? { kind: 'studio' } : {};
 }
 
+/**
+ * A task or an act filed under a dossier is that dossier's (G-800: «una pratica nascosta non arriva al browser in
+ * nessuna forma»): online, only one filed under no dossier or under a study dossier is reachable. A `where` to spread
+ * beside the rest; it brings its own `AND`, so it does not take the place of an `OR` already there.
+ */
+export function reachableFiled(): { AND?: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } {
+  return practicesInApp() ? { AND: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } : {};
+}
+
 /** The kind a new dossier takes when the body names none. */
 export function defaultDossierKind(): 'lavoro' | 'studio' {
   return practicesInApp() ? 'studio' : 'lavoro';
@@ -48,7 +57,8 @@ export async function practiceGate(req: Request, res: Response, next: NextFuncti
   if (!practicesInApp() || !req.user) return next();
   const path = req.path.replace(/\/+$/, '');
   const body = (req.body ?? {}) as { kind?: unknown; targetDossierId?: unknown };
-  const asksForPractice = body.kind !== undefined && body.kind !== 'studio';
+  // A kind the schema does not know is the route's 400, not this refusal.
+  const asksForPractice = body.kind === 'lavoro';
   if (req.method === 'POST' && path === '/dossiers' && asksForPractice) {
     res.status(403).json({ detail: PRACTICES_IN_APP, error: 'practice_in_app' });
     return;

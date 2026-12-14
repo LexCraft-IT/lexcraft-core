@@ -9,12 +9,12 @@ import { request, app, prisma, createTestUser, authHeader, type TestUser } from 
 async function victimSetup() {
   const victim = await createTestUser(`victim-${Math.random().toString(36).slice(2, 8)}`);
   const attacker = await createTestUser(`attacker-${Math.random().toString(36).slice(2, 8)}`);
-  const dossier = await prisma.dossier.create({ data: { name: 'Pratica Rossi', userId: victim.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica Rossi', userId: victim.id } });
   const item = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'Nota', position: 0 } });
   const task = await prisma.task.create({
     data: { userId: victim.id, dossierId: dossier.id, dossierItemId: item.id, title: 'Chiamare il sig. Rossi', plannedDate: new Date('2026-10-20T00:00:00.000Z') },
   });
-  const own = await prisma.dossier.create({ data: { name: 'Mia', userId: attacker.id } });
+  const own = await prisma.dossier.create({ data: { kind: 'studio', name: 'Mia', userId: attacker.id } });
   const ownTask = await prisma.task.create({ data: { userId: attacker.id, title: 'mio' } });
   return { victim, attacker, dossier, item, task, own, ownTask };
 }

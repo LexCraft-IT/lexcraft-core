@@ -24,7 +24,7 @@ describe('dossier items of type sentenza (design 2026-10-01 §6)', () => {
 
   beforeEach(async () => {
     owner = await createTestUser('sentenza-owner');
-    dossierId = (await prisma.dossier.create({ data: { name: 'Pratica', userId: owner.id } })).id;
+    dossierId = (await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: owner.id } })).id;
   });
 
   const add = (body: object) =>
@@ -125,7 +125,7 @@ describe('dossier items of type sentenza (design 2026-10-01 §6)', () => {
 
   it('moves to another dossier, and goes into a snapshot, unchanged', async () => {
     const created = await add({ itemType: 'sentenza', title: 'x', content: SENTENZA });
-    const other = (await prisma.dossier.create({ data: { name: 'Altra', userId: owner.id } })).id;
+    const other = (await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra', userId: owner.id } })).id;
     const moved = await request(app).post(`/api/dossiers/${dossierId}/items/${created.body.id}/move`)
       .set(authHeader(owner)).send({ targetDossierId: other });
     expect(moved.status).toBe(200);

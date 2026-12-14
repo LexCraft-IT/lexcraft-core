@@ -12,7 +12,7 @@ import { request, app, prisma, createTestUser, authHeader, type TestUser } from 
 
 async function dossierWithItem(owner: TestUser, title: string) {
   const dossier = await prisma.dossier.create({
-    data: { name: `${title} dossier`, userId: owner.id },
+    data: { kind: 'studio', name: `${title} dossier`, userId: owner.id },
   });
   const item = await prisma.dossierItem.create({
     data: { dossierId: dossier.id, itemType: 'norm', title, position: 0 },

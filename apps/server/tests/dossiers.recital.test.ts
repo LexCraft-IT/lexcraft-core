@@ -13,7 +13,7 @@ describe('a recital as a dossier entry (spec 2026-11-17 §6.2)', () => {
 
   beforeEach(async () => {
     owner = await createTestUser('recital-owner');
-    dossierId = (await prisma.dossier.create({ data: { name: 'Pratica', userId: owner.id } })).id;
+    dossierId = (await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: owner.id } })).id;
   });
 
   const add = (body: object) => request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(owner)).send(body);

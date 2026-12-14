@@ -17,7 +17,7 @@ import { request, app, prisma, createTestUser, authHeader, type TestUser } from 
 const norma = { tipo_atto: 'codice civile', data: '1942-03-16', numero_atto: '262', numero_articolo: '2043' };
 
 async function dossierWithItems(owner: TestUser, name: string, contents: unknown[]) {
-  const dossier = await prisma.dossier.create({ data: { name, userId: owner.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name, userId: owner.id } });
   const items = [];
   for (const [index, content] of contents.entries()) {
     items.push(

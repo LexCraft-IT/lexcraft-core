@@ -6,7 +6,7 @@ import { delegatedToken, exchangeCode, startAuthorization, tokenExchange } from 
 /**
  * T170 (spec 2026-12-13-mcp-web-app-design §3): LexCraft (web) holds study dossiers only. A connected application,
  * whatever MCP client it is, creates a study dossier only and never reaches a practice (a dossier of kind `lavoro`),
- * which lives in the desktop app. The user's own session is not touched.
+ * which lives in the desktop app. Since G-800 the user's own session online sees the same (`tests/practicesOnline.test.ts`).
  */
 const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
 
@@ -35,12 +35,12 @@ describe('a connected application and the kinds of dossier (T170)', () => {
     studyId = (await prisma.dossier.create({ data: { name: 'GDPR', userId: alice.id, kind: 'studio' } })).id;
   });
 
-  it('lists the study dossiers only; the user session still lists both', async () => {
+  it('lists the study dossiers only, as the user session does online (G-800)', async () => {
     const listed = await request(app).get('/api/dossiers').set(bearer(token));
     expect(listed.status).toBe(200);
     expect(listed.body.map((d: { id: string }) => d.id)).toEqual([studyId]);
     const own = await request(app).get('/api/dossiers').set(authHeader(alice));
-    expect(own.body.map((d: { id: string }) => d.id).sort()).toEqual([practiceId, studyId].sort());
+    expect(own.body.map((d: { id: string }) => d.id)).toEqual([studyId]);
   });
 
   it('creates a study dossier, and refuses a practice or a dossier with no kind, creating nothing', async () => {

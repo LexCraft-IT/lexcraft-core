@@ -40,7 +40,7 @@ afterAll(() => {
 
 async function setup(name: string) {
   const user = await createTestUser(name);
-  const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: user.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: user.id } });
   return { user, dossier };
 }
 
@@ -56,6 +56,14 @@ function filesOnDisk(): string[] {
 }
 
 describe('Pratica files', () => {
+  it.skipIf(process.env.LEXCRAFT_MODE === 'local')('answers a dossier di lavoro as not found online: the practices stay in the app (G-800)', async () => {
+    const { user } = await setup('pf-practice');
+    const practice = await prisma.dossier.create({ data: { kind: 'lavoro', name: 'Rossi c. Bianchi', userId: user.id } });
+    expect((await request(app).get(`/api/dossiers/${practice.id}/files`).set(authHeader(user))).status).toBe(404);
+    expect((await upload(user, practice.id, Buffer.from('x'), 'a.txt')).status).toBe(404);
+    expect((await request(app).get(`/api/dossiers/${practice.id}/contesto`).set(authHeader(user))).status).toBe(404);
+  });
+
   it('uploads, lists and downloads a file identical to the original, encrypted on disk', async () => {
     const { user, dossier } = await setup('pf-owner');
     const res = await upload(user, dossier.id, PDF, 'Atto di citazione.pdf');
@@ -137,9 +145,9 @@ describe('Pratica files', () => {
     expect(atCase.status).toBe(413);
     expect(atCase.body.detail).toMatch(/pratica/);
 
-    const other = await prisma.dossier.create({ data: { name: 'Altra', userId: user.id } });
+    const other = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra', userId: user.id } });
     for (let i = 0; i < 3; i += 1) {
-      const d = await prisma.dossier.create({ data: { name: `D${i}`, userId: user.id } });
+      const d = await prisma.dossier.create({ data: { kind: 'studio', name: `D${i}`, userId: user.id } });
       await fake(d.id, 500 * 1024 * 1024);
     }
     await fake(other.id, 48 * 1024 * 1024);
@@ -165,7 +173,7 @@ describe('Pratica files', () => {
     expect((await request(app).get(`${base}/istruzioni`).set(h)).status).toBe(404);
     expect((await request(app).put(`${base}/istruzioni`).set(h).send({ testo: 'x' })).status).toBe(404);
     // Their own dossier does not reach the victim's file either.
-    const own = await prisma.dossier.create({ data: { name: 'Mia', userId: attacker.id } });
+    const own = await prisma.dossier.create({ data: { kind: 'studio', name: 'Mia', userId: attacker.id } });
     expect((await request(app).get(`/api/dossiers/${own.id}/files/${id}/content`).set(h)).status).toBe(404);
     expect((await prisma.praticaFile.findUnique({ where: { id } }))?.deletedAt).toBeNull();
     expect(filesOnDisk()).toHaveLength(1);

@@ -4,6 +4,9 @@ import { app, authHeader, createSharedEnv, createTestUser, prisma, request, type
 // A dossier di lavoro or di studio, and the dossier's copy in the Forum (spec
 // docs/superpowers/specs/2026-10-13-environments-into-forum-design.md, D2 and D4).
 
+// Online the practices stay in the desktop app (G-800); the app's own server (the local run) keeps them all.
+const local = process.env.LEXCRAFT_MODE === 'local';
+
 describe('the kind of a dossier', () => {
   let alice: TestUser;
 
@@ -13,7 +16,7 @@ describe('the kind of a dossier', () => {
 
   const create = (body: object) => request(app).post('/api/dossiers').set(authHeader(alice)).send(body);
 
-  it('is «lavoro» unless the creation says «studio»', async () => {
+  it.runIf(local)('in the app is «lavoro» unless the creation says «studio», and lists both', async () => {
     const work = await create({ name: 'Pratica' });
     const study = await create({ name: 'GDPR', kind: 'studio' });
     expect(work.status).toBe(201);
@@ -23,6 +26,20 @@ describe('the kind of a dossier', () => {
     expect(list.body.map((d: { name: string; kind: string }) => [d.name, d.kind]).sort()).toEqual([
       ['GDPR', 'studio'],
       ['Pratica', 'lavoro'],
+    ]);
+  });
+
+  it.skipIf(local)('online is «studio» when the creation names no kind, and lists study dossiers only (G-800)', async () => {
+    const plain = await create({ name: 'Senza tipo' });
+    const study = await create({ name: 'GDPR', kind: 'studio' });
+    expect(plain.status).toBe(201);
+    expect(plain.body.kind).toBe('studio');
+    expect(study.body.kind).toBe('studio');
+    await prisma.dossier.create({ data: { name: 'Pratica', userId: alice.id, kind: 'lavoro' } });
+    const list = await request(app).get('/api/dossiers').set(authHeader(alice));
+    expect(list.body.map((d: { name: string; kind: string }) => [d.name, d.kind]).sort()).toEqual([
+      ['GDPR', 'studio'],
+      ['Senza tipo', 'studio'],
     ]);
   });
 
@@ -49,7 +66,7 @@ describe('the kind of a dossier', () => {
     expect((await prisma.dossier.findUniqueOrThrow({ where: { id } })).kind).toBe('studio');
   });
 
-  it('restores a dossier trashed before kinds existed as a dossier di lavoro', async () => {
+  it.runIf(local)('in the app restores a dossier trashed before kinds existed as a dossier di lavoro', async () => {
     const id = (await create({ name: 'Vecchio', kind: 'studio' })).body.id;
     const trashId = (await request(app).delete(`/api/dossiers/${id}`).set(authHeader(alice))).body.trashId;
     const entry = await prisma.trashEntry.findUniqueOrThrow({ where: { id: trashId } });
@@ -58,6 +75,18 @@ describe('the kind of a dossier', () => {
     await prisma.trashEntry.update({ where: { id: trashId }, data: { payload: payload as object } });
     await request(app).post(`/api/trash/${trashId}/restore`).set(authHeader(alice)).send({});
     expect((await prisma.dossier.findUniqueOrThrow({ where: { id } })).kind).toBe('lavoro');
+  });
+
+  it.skipIf(local)('online keeps a dossier trashed before kinds existed in the trash, as a practice (G-800)', async () => {
+    const id = (await create({ name: 'Vecchio', kind: 'studio' })).body.id;
+    const trashId = (await request(app).delete(`/api/dossiers/${id}`).set(authHeader(alice))).body.trashId;
+    const entry = await prisma.trashEntry.findUniqueOrThrow({ where: { id: trashId } });
+    const payload = entry.payload as { dossier: Record<string, unknown> };
+    delete payload.dossier.kind;
+    await prisma.trashEntry.update({ where: { id: trashId }, data: { payload: payload as object } });
+    expect((await request(app).post(`/api/trash/${trashId}/restore`).set(authHeader(alice)).send({})).status).toBe(404);
+    expect(await prisma.dossier.findUnique({ where: { id } })).toBeNull();
+    expect(await prisma.trashEntry.count({ where: { id: trashId } })).toBe(1);
   });
 });
 

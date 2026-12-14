@@ -816,7 +816,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   delegated `POST /dossiers` whose `kind` is not `studio` is 403 `practice_in_app` (`PRACTICES_IN_APP`), a delegated
   call under `/dossiers/:id` on a dossier of another kind is the route's own 404, and `listDossiers` lists only
   `studio` to a delegated caller: the practices are the desktop app's, whose MCP reaches them through the local
-  channel. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
+  channel. **The user's own session online sees the same** (G-800, `middleware/practiceGate.ts`, mounted after
+  `authenticate` on the routers with routes under `/dossiers`; nothing filtered in `LEXCRAFT_MODE=local`): the list
+  and the routes under `/dossiers/:id` (404), a new dossier with no kind is `studio` and one asking for `lavoro` is
+  403 `practice_in_app`; a practice is no target of a move, a restore, a publication or an act's file; the tasks and
+  the acts filed under one are left out of every list and answered 404 (`reachableFiled`); the trash neither lists,
+  restores nor empties a practice or the entries taken from one (`hiddenTrashEntries`; a dossier trashed before kinds
+  counts as a practice). Nothing is deleted: the rows stay, unread. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
   the request through; nothing else sets `req.delegation`. **Adding a route to
   the table is a security decision**: every entry is reachable by any MCP
   client the user connected. None updates or moves, and none deletes for

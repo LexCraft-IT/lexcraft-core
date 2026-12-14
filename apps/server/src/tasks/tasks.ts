@@ -6,6 +6,7 @@ import { dateToDay, dayToDate } from '../lingo/studyDays';
 import { dayOfMonth, landsOnDay, nextOccurrence, RECURRENCE_RULES, type RecurrenceRule } from './recurrence';
 import { advisoryXactLock, forUpdate, utcNow } from '../lib/sqlDialect';
 import { runLinkedTaskGuard } from './linkedTaskGuard';
+import { practicesInApp, reachableDossiers, reachableFiled } from '../middleware/practiceGate';
 
 /**
  * The planner's tasks (wave 1; the answers on the task model, 1–4, 7, 11, 13). Every function takes
@@ -118,7 +119,8 @@ function checkShape(shape: Shape): void {
 }
 
 async function assertOwnDossier(tx: Prisma.TransactionClient, userId: string, dossierId: string): Promise<void> {
-  const dossier = await tx.dossier.findFirst({ where: { id: dossierId, userId }, select: { id: true } });
+  // Online a practice is not reachable (G-800, `middleware/practiceGate.ts`): the same 404.
+  const dossier = await tx.dossier.findFirst({ where: { id: dossierId, userId, ...reachableDossiers() }, select: { id: true } });
   if (!dossier) throw new AppError(404, 'Pratica non trovata.');
 }
 
@@ -129,7 +131,8 @@ async function assertItemOfDossier(tx: Prisma.TransactionClient, dossierId: stri
 
 /** The user's task, open to changes (not in the trash), or a parent named by a client. Lock it first (`lockTask`) to rely on it. */
 async function liveTask(tx: Prisma.TransactionClient, userId: string, id: string, message = NOT_FOUND): Promise<Task> {
-  const task = await tx.task.findFirst({ where: { id, userId, deletedAt: null } });
+  // Online a task filed under a practice is the practice's (G-800): not found, as one that is not there.
+  const task = await tx.task.findFirst({ where: { id, userId, deletedAt: null, ...reachableFiled() } });
   if (!task) throw new AppError(404, message);
   return task;
 }
@@ -488,6 +491,11 @@ export async function reorderTasks(userId: string, taskIds: string[]): Promise<v
     if (rows.length !== ids.length) throw new AppError(404, NOT_FOUND);
     const lists = new Set(rows.map((row) => `${row.dossier_id ?? ''}|${row.parent_id ?? ''}`));
     if (lists.size > 1) throw new AppError(400, 'Si ordinano i compiti di una lista alla volta.');
+    // Online the list of a practice is not reachable (G-800): the same 404 as for tasks that are not there.
+    const listDossier = rows[0]?.dossier_id;
+    if (listDossier && practicesInApp() && !(await tx.dossier.count({ where: { id: listDossier, userId, ...reachableDossiers() } }))) {
+      throw new AppError(404, NOT_FOUND);
+    }
     // One statement, in SQL both the online Postgres and the desktop app's SQLite take (G-612, spec §5): the
     // position of each id from a CASE (each one cast, since Postgres cannot type a bare parameter there),
     // `updated_at` from the dialect's UTC now (on Postgres the same expression as before).
@@ -519,7 +527,7 @@ export async function restoreTask(userId: string, id: string, now: Date = new Da
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     const task = await tx.task.findFirst({
-      where: { id, userId, deletedAt: { not: null, gt: new Date(now.getTime() - TASK_TRASH_RETENTION_MS) } },
+      where: { id, userId, deletedAt: { not: null, gt: new Date(now.getTime() - TASK_TRASH_RETENTION_MS) }, ...reachableFiled() },
       include: { parent: { select: { deletedAt: true } } },
     });
     if (!task || !task.deletedAt) throw new AppError(404, 'Compito non trovato nel cestino.');
@@ -535,7 +543,7 @@ export async function restoreTask(userId: string, id: string, now: Date = new Da
 
 /** The user's task, in the trash or not. */
 export async function getTask(userId: string, id: string): Promise<Task> {
-  const task = await prisma.task.findFirst({ where: { id, userId } });
+  const task = await prisma.task.findFirst({ where: { id, userId, ...reachableFiled() } });
   if (!task) throw new AppError(404, NOT_FOUND);
   return task;
 }
@@ -597,7 +605,8 @@ export async function listTasks(userId: string, view: TaskView, dossierId: strin
       orderBy = [{ deletedAt: 'desc' }, { id: 'asc' }];
       break;
   }
-  const rows = await prisma.task.findMany({ where, orderBy, take: VIEW_LIMIT + 1 });
+  // Online the tasks of a practice stay on the server (G-800), in every view.
+  const rows = await prisma.task.findMany({ where: { ...where, ...reachableFiled() }, orderBy, take: VIEW_LIMIT + 1 });
   return { today, tasks: rows.slice(0, VIEW_LIMIT), truncated: rows.length > VIEW_LIMIT };
 }
 
