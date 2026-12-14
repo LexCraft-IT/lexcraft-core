@@ -88,3 +88,30 @@ describe('the lines of §3.3', () => {
     expect(taxLines({ ...base, feeCents: 100000, generalExpensesBp: 0 }).generalExpensesCents).toBe(0);
   });
 });
+
+describe('the withholding\'s base chosen on 14 December (C7, G-798): fee, general and taxable expenses', () => {
+  // Round figures, worked by hand: general expenses 15%, CPA 4%, VAT 22%, withholding 20%.
+  it('1.000 € of fee: withholding 230 € on 1.150 €, net 1.229,12 €', () => {
+    const lines = taxLines({ ...base, feeCents: 100000 });
+    expect(lines).toEqual({
+      feeCents: 100000, generalExpensesCents: 15000, taxableExpensesCents: 0, cpaCents: 4600, vatBaseCents: 119600, vatCents: 26312,
+      exemptExpensesCents: 0, stampCents: 0, totalCents: 145912, withholdingCents: 23000, netCents: 122912,
+    });
+  });
+
+  it('1.000 € of fee, 200 € taxable, 500 € advanced: withholding 270 € on 1.350 €, not on CPA, VAT or the 500 €', () => {
+    const lines = taxLines({ ...base, feeCents: 100000, taxableExpensesCents: 20000, exemptExpensesCents: 50000 });
+    expect(lines).toEqual({
+      feeCents: 100000, generalExpensesCents: 15000, taxableExpensesCents: 20000, cpaCents: 5400, vatBaseCents: 140400, vatCents: 30888,
+      exemptExpensesCents: 50000, stampCents: 200, totalCents: 221488, withholdingCents: 27000, netCents: 194488,
+    });
+  });
+
+  it('the same in the flat-rate regime: no VAT and no withholding, even with the switch on', () => {
+    const lines = taxLines({ ...base, regime: 'flat_rate', feeCents: 100000, taxableExpensesCents: 20000, exemptExpensesCents: 50000 });
+    expect(lines).toEqual({
+      feeCents: 100000, generalExpensesCents: 15000, taxableExpensesCents: 20000, cpaCents: 5400, vatBaseCents: 0, vatCents: 0,
+      exemptExpensesCents: 50000, stampCents: 200, totalCents: 190600, withholdingCents: 0, netCents: 190600,
+    });
+  });
+});

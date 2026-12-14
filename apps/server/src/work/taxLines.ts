@@ -14,7 +14,7 @@
  * - flat-rate regime: no VAT (l. 190/2014 art. 1 co. 58) and no withholding (co. 67); CPA and stamp still apply.
  *
  * The withholding's base (fee, general and taxable expenses) is wider than `fattura_avvocato`'s (the fee alone): it is
- * the spec's reading of art. 25 («compensi comunque denominati»), awaiting the owner's word (§3.3).
+ * the spec's reading of art. 25 («compensi comunque denominati»), chosen by the owner on 14 December (C7, G-798, §3.3).
  */
 
 export type TaxRegime = 'ordinary' | 'flat_rate';
