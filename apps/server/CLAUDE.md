@@ -626,6 +626,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The session check (`GET /api/auth/me`, G-484) has its own counter,
   `SESSION_CHECK_POINTS` (600) a minute per user or address, mounted in `app.ts`
   after `delegatedAuth` and before the general limiter, which it skips.
+  A route that costs far more than a request has a count of its own on top, `perUserLimit` (per user, an hour):
+  the assistant's questions (`/experts/query`, `/query/async`, `/refine`; `MERLT_QUESTIONS_PER_HOUR`, 60, each a
+  paid model call) and a case's uploads (`praticaFiles.ts`: a file, a version, an act as text;
+  `PRATICA_UPLOADS_PER_HOUR`, 120). Every route mounted after `globalRateLimiter` in `app.ts` is counted by it:
+  CodeQL's `js/missing-rate-limiting` does not recognise `rate-limiter-flexible` and flags them anyway.
 - `src/routes/auth.ts` — failed sign-ins and registrations: 5 per 15 minutes per
   address (shared, as before, with the wrong passwords of `PUT /auth/change-password`,
   `POST /auth/contributions/remove` and `DELETE /auth/account`); failed attempts on those three
