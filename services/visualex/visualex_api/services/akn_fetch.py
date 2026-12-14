@@ -94,6 +94,9 @@ class AktIndex:
     # Openings only, never the texts. Not in `parts_detail`, which /fetch_rubriche serves whole.
     commi: dict[str, list[str]] = field(default_factory=dict)
     parts_commi: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    # What this index holds, as `INDEX_FORMAT` numbers it: an index stored by an earlier version
+    # (0: before the field) lacks what a later one reads, and is fetched again.
+    format: int = 0
 
 
 def akn_disabled() -> bool:
@@ -143,9 +146,17 @@ def _fingerprints(articles: dict[str, str], dates: dict[str, str]) -> dict[str, 
     }
 
 
-def _index_from(stored: dict) -> AktIndex:
-    """A stored index, read with the keys this version knows: one written by a later version
-    (a key more) still reads, and one by an earlier (a key fewer) takes its default."""
+#: The index's format: 1 since it carries the commi's openings (R2). An index stored with a lower
+#: one is taken for absent and fetched again, or the day it was stored on would serve no commi.
+INDEX_FORMAT = 1
+
+
+def _index_from(stored: dict) -> AktIndex | None:
+    """A stored index, read with the keys this version knows (one written by a later version, a
+    key more, still reads), or None when an earlier format stored it: then it is fetched again."""
+    if not isinstance(stored, dict) or not isinstance(stored.get("format"), int) \
+            or stored["format"] < INDEX_FORMAT:
+        return None
     known = AktIndex.__dataclass_fields__
     return AktIndex(**{k: v for k, v in stored.items() if k in known})
 
@@ -185,6 +196,7 @@ def _to_index(act, codice: str, data_gu: str) -> AktIndex:
         },
         commi=_commi(act.articles),
         parts_commi={name: _commi(part.articles) for name, part in act.parts.items()},
+        format=INDEX_FORMAT,
     )
 
 
@@ -258,8 +270,8 @@ async def fetch_act_index(norma, data_vigenza: str | None = None) -> AktIndex | 
 
     persistent = get_cache_manager().get_persistent("akn")
     stored = await persistent.get(f"{act_url}|{data_vigenza}")
-    if stored:
-        index = _index_from(stored)
+    index = _index_from(stored) if stored else None
+    if index is not None:
         _memory[key] = index
         return index
 
@@ -319,8 +331,8 @@ async def cached_act_index(act_urls, data_vigenza: str | None = None) -> AktInde
         if cached is not None:
             return cached
         stored = await persistent.get(f"{act_url}|{data_vigenza}")
-        if stored:
-            index = _index_from(stored)
+        index = _index_from(stored) if stored else None
+        if index is not None:
             _memory[(act_url, data_vigenza, "index")] = index
             while len(_memory) > AKN_CACHE_MAX_ACTS:
                 _memory.pop(next(iter(_memory)))
