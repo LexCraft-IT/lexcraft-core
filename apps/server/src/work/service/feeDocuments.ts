@@ -125,12 +125,12 @@ export function linesOf(input: { grossFeeCents: number; advancesCents: number; t
 
 /**
  * A document issued before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`,
- * which is now the fee alone (K6, review of #927). Its fee is that amount less the expenses of its entries: never
- * below nought, and a reduction the lawyer wrote stays. Null for any other document.
+ * which is now the fee alone (K6, review of #927). Its fee is that amount less the expenses of its entries (an invoice's
+ * entries sit on its proforma): never below nought, and a reduction the lawyer wrote stays. Null for any other document.
  */
 async function legacyFee(tx: Prisma.TransactionClient, doc: WorkFeeDocument): Promise<number | null> {
   if (doc.status !== 'issued' || doc.linesJson !== null || doc.amountCents === null) return null;
-  const expenses = await tx.workEntry.aggregate({ where: { feeDocumentId: doc.id, kind: 'expense', deletedAt: null }, _sum: { amountCents: true } });
+  const expenses = await tx.workEntry.aggregate({ where: { feeDocumentId: doc.proformaId ?? doc.id, kind: 'expense', deletedAt: null }, _sum: { amountCents: true } });
   return Math.max(0, doc.amountCents - (expenses._sum.amountCents ?? 0));
 }
 

@@ -117,6 +117,24 @@ describe.skipIf(!onLocalFile)('a document\'s lines (T169)', () => {
     const reduced = await legacy(52300);
     expect((await create(api, { practice, kind: 'invoice', proformaId: reduced.id })).amountCents).toBe(40000);
   });
+
+  it('an invoice issued before the lines that follows its proforma, reopened, counts the proforma\'s expenses once (K6)', async () => {
+    const { api, practice, client } = await firm();
+    await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes: 180, description: 'Studio' });
+    await api.post('/entries', { kind: 'expense', practice, date: '2027-03-10', amountCents: 12300, description: 'Notifica' });
+    const { prisma } = await import('./support');
+    const old = { taxRegime: null, linesJson: null, amountCents: 57300, totalCents: 57300, netCents: 57300 };
+    const proforma = await issue(api, await create(api, { practice, take: true, recipientSubjectId: client }));
+    await prisma.workFeeDocument.update({ where: { id: proforma.id }, data: old });
+    const invoice = await issue(api, await create(api, { practice, kind: 'invoice', proformaId: proforma.id, invoiceNumber: '9/2027', invoicedOn: '2027-03-08' }));
+    // Both as the migration leaves them: the entries are the proforma's, the invoice's old amount the whole request.
+    await prisma.workFeeDocument.update({ where: { id: invoice.id }, data: old });
+    const read = (await api.get(`/fee-documents/${invoice.id}`)).body as Doc;
+    const reopened = await api.post(`/fee-documents/${invoice.id}/reopen`, { version: read.version });
+    expect(reopened.status).toBe(200);
+    expect(reopened.body.amountCents).toBe(45000);
+    expect(reopened.body.lines).toMatchObject({ feeCents: 45000, exemptExpensesCents: 12300 });
+  });
 });
 
 describe.skipIf(!onLocalFile)('the drafts written before the lines, once (K6, the step draft_fees_without_expenses)', () => {
