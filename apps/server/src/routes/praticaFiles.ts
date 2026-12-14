@@ -5,6 +5,7 @@ import multer from 'multer';
 import { z, ZodError } from 'zod';
 import type { Prisma, PraticaFileAzione } from '../lib/db';
 import { authenticate } from '../middleware/auth';
+import { PRATICA_UPLOADS_PER_HOUR, perUserLimit } from '../middleware/rateLimiter';
 import { AppError, issueMessage } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
 import { prisma } from '../lib/prisma';
@@ -166,7 +167,9 @@ const ownDossier = (req: Request, _res: Response, next: NextFunction) => {
 };
 
 const files = [authenticate, storeGuard, ownDossier];
-const uploads = [authenticate, storeGuard, rejectOversized, ownDossier, uploadSingle];
+// Each upload is encrypted and written to disk: a count of its own, after the user is known and before the body is read.
+const limitUploads = perUserLimit('rl:pratica-uploads', PRATICA_UPLOADS_PER_HOUR, 3600);
+const uploads = [authenticate, limitUploads, storeGuard, rejectOversized, ownDossier, uploadSingle];
 
 // ─── Rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -415,7 +418,7 @@ const attoBody = z
   .strict();
 
 /** An act as text, made a DOCX and deposited as a new file or a new version: the original is never touched. */
-router.post('/:dossierId/files/atto', files, wrap(async (req, res) => {
+router.post('/:dossierId/files/atto', [authenticate, limitUploads, storeGuard, ownDossier], wrap(async (req, res) => {
   const { nome, testo, versioneDi } = attoBody.parse(req.body);
   const buffer = textToDocx(testo);
   const originalname = `${cleanName(nome).replace(/\.docx$/i, '').slice(0, 250)}.docx`;
