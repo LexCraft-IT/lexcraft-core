@@ -497,9 +497,9 @@ before filing (§11.3). None depends on a signing provider; they are built right
 
 | Result | When | Example of the reason |
 | --- | --- | --- |
-| **Valida** | integrity holds, the chain reaches a qualified service on a trusted list, not revoked at the time of signing | «Firma qualificata di Mario Rossi, certificato di un prestatore qualificato italiano, non revocato al 14/12/2026 10:32 (ora dichiarata dal firmatario)» |
-| **Non valida** | the content changed, the signature value is wrong, or the certificate was revoked or expired before the time of signing | «Il documento è stato modificato dopo la firma» |
-| **Non verificabile** | something could not be checked: no network for the lists or the revocation, an issuer not on any list, an unknown format | «Senza rete: non ho potuto controllare la revoca del certificato» |
+| **Valida** | integrity holds, the chain reaches a qualified service on a trusted list, not revoked nor expired at the time proven by a time stamp, or now when there is none | «Firma qualificata di Mario Rossi, certificato di un prestatore qualificato italiano, non revocato alla data della marca temporale (14/12/2026 10:32)» |
+| **Non valida** | the content changed, the signature value is wrong, or the certificate was revoked or expired before the time proven by a time stamp | «Il documento è stato modificato dopo la firma» |
+| **Non verificabile** | something could not be checked: no network for the lists or the revocation, an issuer not on any list, an unknown format; or the certificate is revoked or expired now and no time stamp proves the signature came before | «Manca una marca temporale che provi quando è stata apposta la firma: il certificato oggi è revocato» · «Senza rete: non ho potuto controllare la revoca del certificato» |
 
 The file is «Valida» only if every signature is. The words are fixed sentences of the server, never text from the
 file or from a remote service. The result is never stored (it depends on the day and on the network); the page asks
@@ -513,8 +513,8 @@ hostile:
 - revocation is fetched only after the chain has reached a service on a trusted list, and only from the addresses of
   certificates that chain validated;
 - AIA `caIssuers` is never fetched;
-- only `http` and `https`, never a loopback, private, link-local or multicast address (checked after resolution), no
-  redirects, 5 s and 1 MB at most per request;
+- only `http` and `https`, never a loopback, private, link-local or multicast address (checked after resolution, and
+  the connection made to the very address checked, against DNS rebinding), no redirects, 5 s and 1 MB at most per request;
 - so a received file cannot make the app call the computer itself or the office network, nor tell its sender when it
   was opened beyond what the issuer's own responder learns.
 
