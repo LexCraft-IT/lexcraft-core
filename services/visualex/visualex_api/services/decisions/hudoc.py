@@ -17,8 +17,10 @@ A lookup is two requests:
    Only if that text says it was done in the other language is the other one read instead.
 
 **No translation is read.** HUDOC also holds translations into other languages (`HJUDITA`, …),
-which the Court says are copyright-protected: the query never asks for them and `_KINDS` refuses
-any row that is not one of the two official kinds.
+which the Court says are copyright-protected: this reader's queries never ask for them and `_KINDS`
+refuses any row that is not one of the two official kinds. The search by words (`ecthr_search.py`,
+G-807) looks in the Italian translations' index to find which judgment matches, and reads of such a
+row its ECLI alone, to open the original: their text, title and `itemid` never leave that module.
 
 The text keeps the source's characters (root rule 23): each block-level element that holds words
 (a paragraph, a list item, a table cell) is a paragraph, a `<br>` breaks it into lines, runs of

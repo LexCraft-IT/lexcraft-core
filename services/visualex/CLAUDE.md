@@ -693,15 +693,21 @@ POST unless noted, JSON bodies.
   `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
   «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
   of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
-  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
-  a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, shown in English and French
+  (`lingue: ["en", "fr"]`). The words are also looked for in the Italian translations (G-807, G-820; `lingue_cercate`
+  adds `it`), which are searched, never shown: page N of the translations gives its ECLIs only (checked to be a
+  judgment's before they enter a query), one more request finds the English and French rows of those ECLIs, read as
+  the others, and the two sets are merged, newest first; an Italian row with no ECLI or no original is counted in
+  `esclusi`. The translations are few (974 documents in December 2026, about half the judgments against Italy since
+  2015): the answer carries `avviso` saying so. Three paced requests a page, 45 s for the whole; a failure of any is
+  the page's 503, never the official page alone. Each word is
   quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
   and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
   reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
   pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
   (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
   count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
-  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v2`. Measured 13 December
   2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
