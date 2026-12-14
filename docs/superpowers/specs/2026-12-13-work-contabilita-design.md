@@ -1,6 +1,6 @@
 # Work: «Contabilità», one place for time, fees, advances and collections (T169)
 
-Status: decided, 13 December 2026 (the owner's answers C1…C6, below; C7 open). It extends `2026-12-07-work-time-fees-design.md` («B3» below), which stays the
+Status: decided, 13 December 2026 (the owner's answers C1…C6, below; C7 on 14 December, G-798). It extends `2026-12-07-work-time-fees-design.md` («B3» below), which stays the
 contract for entries, rates, fee documents and collections; this design changes what B3 left out on purpose, and only
 where the owner's answers of 13 December say so (C1…C6 below). Local mode only, as B3: every table and route is the
 desktop app's, and nothing here reaches LexCraft's servers (G-621, G-644).
@@ -31,7 +31,7 @@ The decisions it rests on:
 | C4 | The billable event | Three kinds of entry: time, expense, and a fixed fee (for an act, a phase, or the practice as a whole). Each practice says how it is billed: by the hour, flat, by act. «Registro le ore: no» in the settings hides time everywhere |
 | C5 | Advances | An advance prepares a document of its own (a «parcella d'acconto») with the same lines; the final one deducts what the advances already asked, and shows the client's balance |
 | C6 | The window | One «Contabilità» entry in the bar instead of Ore, Da fatturare and Compensi, with four tabs; one «Contabilità» tab in the practice instead of «Tempo e spese» and «Addebiti e incassi» |
-| C7 | The withholding's base | **Open**: fee + general expenses + taxable expenses (§3.3), built so until answered |
+| C7 | The withholding's base | **Fee + general expenses + taxable expenses, without CPA, VAT and the art. 15 advances** (14 December, G-798: «Compenso + spese generali + spese imponibili, esclusi CPA, IVA e spese anticipate (art. 15) (consigliata)»), §3.3 |
 
 Every answer but C3 is the one recommended; C3 is §3.2.
 
@@ -163,8 +163,7 @@ the taxable expenses and `E` the exempt ones:
 - **The withholding's base.** mcp-legal-it's `fattura_avvocato` withholds on the compenso alone, and `nota_spese`
   computes none. Art. 25 d.P.R. 600/1973 withholds on «compensi comunque denominati»: the general expenses and the
   taxable expenses recharged are part of them, the CPA, VAT and the art. 15 advances are not. This design takes that
-  base. **Open (C7, asked on 13 December):** until the owner answers, the engine is built with this base and the
-  release that carries §3 waits for the answer; if he confirms, an issue on mcp-legal-it proposes the same base.
+  base, and the owner chose it on 14 December (C7, G-798); an issue on mcp-legal-it proposes the same base.
 - **The bollo** is the client's when charged on the document, as mcp-legal-it says; a document may take it off.
 - Every percentage is the document's own copy of the firm's setting, editable on a draft («Spese generali 10%» for an
   agreement), written on it when it is issued and never recomputed (B3 §2.2).
