@@ -450,7 +450,7 @@ async def check_article_in_graph(
             "in_graph": False,
             "node_count": 0,
             "has_entities": False,
-            "error": str(e),
+            "error": "check failed",
         }
 
 
@@ -1198,7 +1198,7 @@ async def live_enrich(
             log.error(f"Live enrichment failed: {e}", exc_info=True)
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail=f"Enrichment failed: {str(e)}",
+                detail="Enrichment failed",
             )
 
 
@@ -1771,7 +1771,7 @@ async def _write_relation_to_graph(
             error=str(e),
             exc_info=True,
         )
-        return RelationWriteOutcome(written=False, reason=f"graph error: {e}")
+        return RelationWriteOutcome(written=False, reason="graph error")
     finally:
         if own_client:
             await falkordb.close()

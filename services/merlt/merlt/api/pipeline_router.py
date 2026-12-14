@@ -30,6 +30,7 @@ Example:
 """
 
 import json
+import tempfile
 import structlog
 from pathlib import Path
 from typing import List, Optional
@@ -37,6 +38,7 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 
 from merlt.api.auth import verify_api_key, require_role
+from merlt.api.export_files import ExportNameError, existing_export, export_path, new_export_name
 from merlt.experts.models import ApiKey
 from merlt.api.models.pipeline_models import (
     PipelineError,
@@ -56,6 +58,10 @@ from merlt.pipeline.websocket_manager import ws_manager
 log = structlog.get_logger()
 
 router = APIRouter(prefix="/pipeline", tags=["pipeline"])
+
+# The dataset exports: one fixed folder, names made by `export_files.new_export_name`.
+DATASET_EXPORT_DIR = Path(tempfile.gettempdir()) / "merl_t_exports"
+DATASET_EXTENSIONS = frozenset({"json", "csv", "cypher"})
 
 
 @router.get("/runs", response_model=List[PipelineRun])
@@ -143,7 +149,7 @@ async def list_pipeline_runs(
         log.error("Failed to list pipeline runs", error=str(e))
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to list pipeline runs: {str(e)}",
+            detail="Failed to list pipeline runs",
         )
 
 
@@ -195,7 +201,7 @@ async def get_pipeline_run(run_id: str):
         log.error("Failed to get pipeline run", run_id=run_id, error=str(e))
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to get pipeline run: {str(e)}",
+            detail="Failed to get pipeline run",
         )
 
 
@@ -274,7 +280,7 @@ async def get_pipeline_errors(run_id: str) -> List[PipelineError]:
                     )
                     raise HTTPException(
                         status_code=500,
-                        detail=f"Checkpoint file corrupted: {str(e)}",
+                        detail="Checkpoint file corrupted",
                     )
                 except Exception as e:
                     log.error(
@@ -284,7 +290,7 @@ async def get_pipeline_errors(run_id: str) -> List[PipelineError]:
                     )
                     raise HTTPException(
                         status_code=500,
-                        detail=f"Failed to read checkpoint: {str(e)}",
+                        detail="Failed to read checkpoint",
                     )
 
         # No checkpoint found - return empty list (run might be in-memory only)
@@ -302,7 +308,7 @@ async def get_pipeline_errors(run_id: str) -> List[PipelineError]:
         log.error("Failed to get pipeline errors", run_id=run_id, error=str(e))
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to get pipeline errors: {str(e)}",
+            detail="Failed to get pipeline errors",
         )
 
 
@@ -383,7 +389,7 @@ async def retry_failed_items(
         log.error("Failed to retry items", run_id=run_id, error=str(e))
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to retry items: {str(e)}",
+            detail="Failed to retry items",
         )
 
 
@@ -477,7 +483,7 @@ async def start_pipeline(
         log.error("Failed to start pipeline", error=str(e), exc_info=True)
         return StartPipelineResponse(
             success=False,
-            message=f"Errore nell'avvio della pipeline: {str(e)}",
+            message="Errore nell'avvio della pipeline",
         )
 
 
@@ -744,7 +750,7 @@ async def get_dataset_stats() -> DatasetStats:
         log.error("Failed to get dataset stats", error=str(e), exc_info=True)
         raise HTTPException(
             status_code=500,
-            detail=f"Failed to get dataset stats: {str(e)}",
+            detail="Failed to get dataset stats",
         )
 
 
@@ -784,9 +790,6 @@ async def export_dataset(
     """
     import json
     import csv
-    import tempfile
-    from datetime import datetime, timezone
-    from uuid import uuid4
 
     try:
         log.info(
@@ -828,15 +831,10 @@ async def export_dataset(
                     message="Nessun dato trovato con i filtri specificati",
                 )
 
-            # Prepara directory export
-            export_dir = Path(tempfile.gettempdir()) / "merl_t_exports"
-            export_dir.mkdir(exist_ok=True)
-
-            # Genera filename univoco
-            export_id = uuid4().hex[:8]
-            timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
-            filename = f"merl_t_export_{timestamp}_{export_id}.{request.format}"
-            filepath = export_dir / filename
+            # The folder is fixed and the name is the server's own (`export_files`).
+            DATASET_EXPORT_DIR.mkdir(exist_ok=True)
+            filename = new_export_name("merl_t_export", request.format, with_time=True)
+            filepath = export_path(DATASET_EXPORT_DIR, filename, DATASET_EXTENSIONS)
 
             # Esporta nel formato richiesto
             records_count = len(result)
@@ -917,11 +915,11 @@ async def export_dataset(
             await graph_client.close()
 
     except Exception as e:
-        log.error("Failed to export dataset", error=str(e), exc_info=True)
+        log.error("Failed to export dataset", error_type=type(e).__name__, exc_info=True)
         return DatasetExportResponse(
             success=False,
             format=request.format,
-            message=f"Errore nell'export: {str(e)}",
+            message="Errore nell'export",
         )
 
 
@@ -940,43 +938,20 @@ async def download_export(filename: str):
         >>> GET /api/v1/pipeline/dataset/download/merl_t_export_20260108_143000_abc123.json
     """
     from fastapi.responses import FileResponse
-    import tempfile
 
     try:
-        # Valida filename (previene path traversal)
-        if ".." in filename or "/" in filename or "\\" in filename:
-            raise HTTPException(status_code=400, detail="Invalid filename")
+        filepath = existing_export(DATASET_EXPORT_DIR, filename, DATASET_EXTENSIONS)
+    except ExportNameError:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+    if filepath is None:
+        raise HTTPException(status_code=404, detail="Export file not found")
 
-        export_dir = Path(tempfile.gettempdir()) / "merl_t_exports"
-        filepath = export_dir / filename
-
-        if not filepath.exists():
-            raise HTTPException(status_code=404, detail="Export file not found")
-
-        # Determina media type
-        if filename.endswith(".json"):
-            media_type = "application/json"
-        elif filename.endswith(".csv"):
-            media_type = "text/csv"
-        elif filename.endswith(".cypher"):
-            media_type = "text/plain"
-        else:
-            media_type = "application/octet-stream"
-
-        return FileResponse(
-            path=str(filepath),
-            filename=filename,
-            media_type=media_type,
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        log.error("Failed to download export", filename=filename, error=str(e))
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to download export: {str(e)}",
-        )
+    media_type = {
+        "json": "application/json",
+        "csv": "text/csv",
+        "cypher": "text/plain",
+    }[filepath.suffix[1:]]
+    return FileResponse(path=str(filepath), filename=filepath.name, media_type=media_type)
 
 
 @router.websocket("/ws/{run_id}")
