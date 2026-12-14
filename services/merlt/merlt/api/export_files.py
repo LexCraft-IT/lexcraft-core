@@ -50,7 +50,11 @@ def export_path(directory: Path, name: str, extensions: frozenset[str]) -> Path:
 def existing_export(directory: Path, name: str, extensions: frozenset[str]) -> Path | None:
     """`export_path`, then the file only if it is a regular file and not a symbolic link; None when there is none."""
     path = export_path(directory, name, extensions)
-    candidate = Path(os.path.realpath(directory)) / name
-    if candidate.is_symlink() or not path.is_file():
+    # The name as it sits in the folder, before any link is followed: checked to stay inside before it is looked at.
+    root = os.path.realpath(directory)
+    candidate = os.path.normpath(os.path.join(root, name))
+    if not candidate.startswith(root + os.sep):
+        raise ExportNameError("outside the export folder")
+    if os.path.islink(candidate) or not path.is_file():
         return None
     return path
