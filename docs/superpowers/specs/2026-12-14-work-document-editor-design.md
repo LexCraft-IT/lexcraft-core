@@ -254,21 +254,23 @@ interface SignatureCheck {
 
 ### 9.1 What the PCT asks, and where each rule comes from
 
-Read on 14 December 2026. **Open point:** the coordinated text on the PST
-(`servizipst.giustizia.it/PST/resources/cms/documents/SpecificheTecnicheTestoCoordinatoArticolato.pdf`, read in full)
-is the 2014 + 2015 text, where the rule is art. 12. The DGSIA provvedimento of 2 August 2024 (in force 30 September
-2024, ministerial circular of 6 September 2024) renumbered it as art. 15; its official text is still to be read before
-PR 6. The renumbered content below was read only in an unofficial comparison table (Tribunale di Pesaro, prot. 3718 of
-23.09.2024).
+Read at the source on 14 December 2026: the «Specifiche tecniche previste dall'articolo 34, comma 1, del D.M. 21
+febbraio 2011 n. 44», DGSIA provvedimento of 7 August 2024, prot. m_dg.DOG07.07/08/2024.0004292 (on the PST, page
+«Specifiche Tecniche ex art. 34 DM 44/2011 - Provvedimento 7 agosto 2024», contentId ACC3429; in force 30 September
+2024), with its two corrections of 16 September 2024 (prot. 0004740: art. 27 c. 1 and art. 17 c. 4) and of 30 October
+2024 (prot. 0005785: art. 19 c. 12 c), neither of which touches the articles below. They replace the 2014 text, where
+the same rule was art. 12.
 
 | Rule | Source |
 | --- | --- |
-| The act is a PDF, with no active elements, made from a text document (selection and copy allowed), never a scan | specs 2014 art. 12 c. 1 a-c; 2024 art. 15 c. 1 (PDF «o PDF/A», no password: table only) |
-| Signed with «firma digitale o firma elettronica qualificata» | 2014 art. 12 c. 1 d |
-| Structure **PAdES-BES (or PAdES Part 3) or CAdES-BES**; the signer's certificate **inside** the envelope; revocation information **not** inside | 2014 art. 12 c. 2 |
-| Several signatures are **parallel and independent**; order irrelevant; CAdES gives one `.p7m` extension | 2014 art. 12 c. 2 |
-| The hash function is the one of art. 4 c. 2 DPCM 22 February 2013 (which delegates to AgID; CNIPA delib. 45/2009 meanwhile: SHA-256 — not yet read at source) | 2014 art. 12 c. 3; DPCM 22.2.2013 art. 4 c. 2 |
-| The procura as PDF (original signed, or image copy) signed by the lawyer | 2024 art. 16 c. 3 (table only) |
+| The act is a PDF or PDF/A, with no active elements, made from a text document with selection and copy allowed (no scan), with no password | art. 15 c. 1 a, b, c, e |
+| Signed «con firma digitale o firma elettronica qualificata esterna» | art. 15 c. 1 d |
+| Structure **PAdES-BES (or PAdES Part 3) or CAdES-BES**; the signer's certificate **inside** the envelope; revocation information about it **forbidden** inside | art. 15 c. 2 |
+| Several signatures are «firme multiple indipendenti» or parallel; their order is irrelevant; CAdES gives a single `.p7m` extension | art. 15 c. 2 |
+| The hash function is the one of art. 4 c. 2 DPCM 22 February 2013, which delegates to AgID and meanwhile keeps CNIPA delib. 45/2009 (SHA-256; the deliberation's article to be cited in PR 6) | art. 15 c. 3 |
+| Attachments are signed only where the law requires it; a compressed file is signed after compression | art. 16 c. 2 |
+| The procura alle liti, original signed or image copy of a paper one, is a PDF or PDF/A with no active elements, **signed digitally by the lawyer** | art. 16 c. 3 |
+| The act in the envelope is the PDF signed «secondo la struttura dell'articolo 15 comma 2»; attachments «eventualmente» signed | art. 17 c. 2 c, d |
 
 So the core builds: **PAdES baseline B** (CMS detached, SHA-256, `signing-certificate-v2`, certificate included, no
 revocation data) and **CAdES-BES** enveloping (`.p7m`), and adds a second parallel `SignerInfo` to an existing `.p7m`
