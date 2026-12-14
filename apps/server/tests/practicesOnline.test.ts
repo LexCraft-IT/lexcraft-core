@@ -43,6 +43,10 @@ describe('the practices stay in the app: the web session (G-800)', () => {
 
   it('answers a practice as not found on every dossier route, and changes nothing in it', async () => {
     const item = await prisma.dossierItem.create({ data: { dossierId: practiceId, itemType: 'note', title: 'Il cliente dice', content: {}, position: 0 } });
+    // On, the proposals' route answers a dossier of one's own: the 404 below is the gate's.
+    await prisma.appSwitch.upsert({ where: { key: 'assistant_passages' }, create: { key: 'assistant_passages', enabled: true }, update: { enabled: true } });
+    const own = await prisma.dossierItem.create({ data: { dossierId: studyId, itemType: 'note', title: 'Appunto', content: {}, position: 0 } });
+    expect((await request(app).get(`/api/dossiers/${studyId}/items/${own.id}/proposals`).set(authHeader(alice))).status).toBe(200);
     const base = `/api/dossiers/${practiceId}`;
     const answers = [
       await request(app).get(base).set(authHeader(alice)),
@@ -53,6 +57,8 @@ describe('the practices stay in the app: the web session (G-800)', () => {
       await request(app).get(`${base}/snapshots`).set(authHeader(alice)),
       await request(app).post(`${base}/trash-items`).set(authHeader(alice)).send({ itemIds: [item.id] }),
       await request(app).delete(`${base}/items/${item.id}`).set(authHeader(alice)),
+      // Served by routers mounted after the dossiers' one, which the gate passes first (`app.ts`).
+      await request(app).get(`${base}/items/${item.id}/proposals`).set(authHeader(alice)),
     ];
     expect(answers.map((a) => a.status)).toEqual(answers.map(() => 404));
     expect(answers.every((a) => !JSON.stringify(a.body).includes(NAME))).toBe(true);

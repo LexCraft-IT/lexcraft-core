@@ -50,8 +50,9 @@ async function isPractice(userId: string, dossierId: string): Promise<boolean> {
 const notFound = (res: Response) => res.status(404).json({ detail: 'Dossier not found' });
 
 /**
- * Mounted after `authenticate` on every router with routes under `/dossiers` (`routes/dossiers.ts`,
- * `assistantProposals.ts`, `assistantPassages.ts`, `trash.ts`). Online only.
+ * Mounted after `authenticate`, with no path, by `routes/dossiers.ts` (and again by `trash.ts`): `app.ts` mounts that
+ * router on `/api` before `assistantProposals.ts`, `assistantPassages.ts` and `trash.ts`, so every request under
+ * `/api/dossiers/:id` those routers serve has passed it first (`tests/practicesOnline.test.ts`). Online only.
  */
 export async function practiceGate(req: Request, res: Response, next: NextFunction): Promise<void> {
   if (!practicesInApp() || !req.user) return next();

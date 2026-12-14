@@ -3,7 +3,6 @@ import { Prisma } from '../lib/db';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
-import { practiceGate } from '../middleware/practiceGate';
 import { AppError } from '../middleware/errorHandler';
 import { isSwitchOn } from '../assistant/switches';
 import {
@@ -25,7 +24,7 @@ import { forUpdate } from '../lib/sqlDialect';
  * `assistant_passages` switch: off, every route answers 404.
  */
 const router = Router();
-router.use('/dossiers/:id/items/:itemId', authenticate, practiceGate);
+router.use('/dossiers/:id/items/:itemId', authenticate);
 
 const OFF = 'Non disponibile';
 
