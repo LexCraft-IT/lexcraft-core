@@ -25,7 +25,8 @@ rest), **G-698** (100 MB per file), **G-699** (deleted for good only from the tr
 a version on closing and on «Salva come versione»; a PDF annotated with PdfCraft in a copy that is a document of its
 own, linked to the original; «Esporta in PDF» of a Word document as a document made by the app; a qualified signature,
 PAdES on a PDF and CAdES (`.p7m`) on any file, with the lawyer's smart card or token, then with a remote signature
-once the owner chooses the provider (§9.6); the verification of a signed file, ours or received.
+once the owner chooses the provider (§10.6); the verification of a signed file, ours or received; the count of characters against the
+limit of D.M. 110/2023 (G-819, §7).
 
 **Outside:** filing itself (the PCT envelope, the PEC to the court's address, the receipts), the time stamp
 (CAdES-T/PAdES-T), long-term validation (LT/LTA), signing on the web, a signature that is only drawn, the Mac's
@@ -42,66 +43,71 @@ its own: a black box over text leaves the text in the file), comparing two versi
   whatever the page can. They are therefore pinned exactly (a release, its SHA-256), built by their upstream and
   checked at our build, and they are served by the local server from the web's files, never from the network. The
   page's policy gains `'wasm-unsafe-eval'` and nothing else (§3.1). They are MIT/Apache-2.0.
-- **The browser's storage.** WordCraft keeps its preferences in `localStorage` (`wordcraft.ui`); the spike (§12, PR 1)
+- **The browser's storage.** WordCraft keeps its preferences in `localStorage` (`wordcraft.ui`); the spike (§13, PR 2)
   checks that no document name and no content lands in `localStorage`, `IndexedDB` or the cache storage of the
   window, and the page clears the engines' recent lists on close.
 - **A PDF from a counterparty is untrusted input** to PdfCraft, as it is to the preview (documents spec §8.2). PdfCraft
   runs with its scripts off; a PDF's JavaScript and its links never run in the app.
 - **A signature binds the lawyer.** What is signed must be what the lawyer saw: the server signs only the bytes of a
-  stored version, named by document and number, and the shell's PIN window names the document and the signer before
-  the PIN is typed (§9.4). The PIN never reaches the page, the server or a log: it is typed in the shell's own window
+  stored version, named by document and number; the shell's PIN window names the document, the version, the format and
+  the signer before the PIN is typed; and the server checks the signature it gets back before writing anything (§10.4). The PIN never reaches the page, the server or a log: it is typed in the shell's own window
   and goes only to the token.
-- **Remote signing sends the hash, never the document** (§9.6). Only a digest of the signed attributes leaves the
+- **Remote signing sends the hash, never the document** (§10.6). Only a digest of the signed attributes leaves the
   computer, to the provider the lawyer has a contract with; no LexCraft server is on the way.
 - **Verification reaches the network** (the EU trusted list, the CA's OCSP or CRL). Those are public services and
   learn which certificate is being checked, never the document. Without the network the verification says what it
   could not check.
 - **The database and the store are two things** (documents spec §4): a draft's file is written first, its row after;
-  a file with no row is swept at launch.
+  a file with no row is swept at launch, and the sweep counts drafts as named (§2.1).
 
 ## 1. What is added
 
 | Table | What a row is |
 | --- | --- |
 | `WorkDocumentDraft` (new) | The draft of one document being edited: the file the editor last handed over, encrypted, overwritten at every save |
-| `WorkDocument` (new columns) | `copyOfId`, `copyOfNumber`, `madeBy`: what document and version it was made from, and how |
+| `WorkDocument` (new columns) | `copyOfId`, `copyOfNumber`, `madeBy`: what document and version it was made from, and how; `actType`: the kind of act, for the limit of D.M. 110/2023 (§7) |
 | `WorkDocumentVersion` (new columns) | `source`, `baseNumber`, `signature`: how the version came to be, from which version, and what signature its bytes carry |
+
+One migration of the local fragment (`prisma/local/work.prisma`), reserved in the owners' register (14 December).
 
 ### 1.1 `WorkDocumentDraft`
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
 | `id` | uuid | non-personal; never | Also the name of its file in the store; a new id at every save (the old file is removed after the row moves) |
-| `registerId`, `documentId` | uuid | non-personal; never | One draft per document and member (`@@unique([documentId, memberId])`) |
-| `memberId` | uuid? | personal; never | Whose editing it is |
+| `registerId`, `documentId` | uuid | non-personal; never | **One draft per document** (`@@unique([documentId])`), whoever edits it |
+| `memberId` | uuid | personal; never | Whose editing it is; required (the session's member) |
 | `baseNumber` | int | non-personal; never | The version the editing started from |
 | `fileName` | text | pseudonymisable; never | The name the engine gave the file |
-| `size` | int | non-personal; never | |
+| `size` | int | non-personal; never | ≤ 100 MB, as any file (G-698) |
 | `wrappedKey` | bytes | personal; never | As a version's |
 | `session` | uuid | non-personal; never | The editor's session that holds it (§2.4) |
-| `heldUntil` | datetime | non-personal; never | The session's hold, renewed at every save |
+| `heldUntil` | datetime | non-personal; never | The session's hold, renewed at every save and every minute |
 | `version`, `createdAt`, `updatedAt` | | as every Work row | |
 
 A draft is never mirrored: it is work in progress, and it becomes a version (which follows the documents spec's rules)
-or nothing.
+or nothing. One draft per document, not per member: two members editing one act at once is the confusion versions
+exist to avoid, so the second gets it read-only (§2.4).
 
 ### 1.2 New columns of `WorkDocument`
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
 | `copyOfId` | uuid? | non-personal; yes | The document it was made from; same practice. Not a relation (SQLite would rebuild the table) |
-| `copyOfNumber` | int? | non-personal; yes | That document's version |
+| `copyOfNumber` | int? | non-personal; yes | That document's version. With `madeBy = annotations`, `@@unique([copyOfId, copyOfNumber, madeBy])`: one annotated copy per version of an original |
 | `madeBy` | text? | non-personal; yes | `annotations` (a PDF's annotated copy, §5) or `pdf` (a Word document exported to PDF, §6); null for anything else |
+| `actType` | text? | non-personal; yes | §7: `atto-introduttivo`, `memoria`, `note-127-ter`; null: none chosen, no limit shown |
 
 ### 1.3 New columns of `WorkDocumentVersion`
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `source` | text? | non-personal; yes | null: imported or uploaded (as today); `editor-close`, `editor-manual`, `editor-recovered` (§2), `signature` (§9) |
-| `baseNumber` | int? | non-personal; yes | The version it was edited or signed from |
-| `signature` | text? | non-personal; yes | `pades` or `cades`, read from the bytes when the version is written, whoever wrote it (§10.1); null: none found |
+| `source` | text? | non-personal; yes | null: imported or uploaded (as today); `editor-close`, `editor-manual`, `editor-recovered` (§2), `copy` (§5), `signature` (§9) |
+| `baseNumber` | int? | non-personal; yes | The version it was edited, copied or signed from |
+| `signature` | text? | non-personal; yes | `pades` or `cades`, read from the bytes when the version is written, whoever wrote it (§11.1); null: none found |
 
-Written once, as every version's field.
+Written once, as every version's field. Versions written before the migration keep `signature` null until they are
+verified (§11): no backfill, which would read every client file at launch.
 
 ## 2. Saving (G-795)
 
@@ -110,14 +116,21 @@ Written once, as every version's field.
 | Moment | What the page does | What the server does |
 | --- | --- | --- |
 | **Continuously** | When the engine says the document changed (`dirty`), after 3 s without typing and at most every 30 s, it asks the engine to save and sends the bytes it hands over | Overwrites the draft (`PUT /documents/:id/draft`) |
-| **On closing** | Leaving the editor (another page, the document's tab closed, the window closed): a last save, then the commit | Makes the draft a version, `source = editor-close`, and removes the draft |
+| **On closing** | Leaving the editor (another page, the document's tab closed): a last save, then the commit | Makes the draft a version, `source = editor-close`, and removes the draft |
 | **«Salva come versione»** | A last save, then the commit with the lawyer's note | A version, `source = editor-manual`, with the note; a new draft starts at the next change |
 
 - **A version only for a change.** The page sends a draft only after a `dirty` from the engine; a document opened and
   closed without a change leaves no draft and makes no version.
-- **A closing the page did not see** (the app quit, the computer stopped): the draft stays. At the next launch, behind
-  the one-time steps' gate, every draft whose hold has expired becomes a version, `source = editor-recovered`, with the
-  note «Salvata alla riapertura dell'app». Nothing written is lost, and the rule «a version at every closing» holds.
+- **How a draft becomes a version.** The commit decrypts the draft and stores it again as a new version, under the
+  version's own id and key (the store binds a file to its id), computing `sha256`, `preview`, `pixels` and `signature`
+  as an upload does; the version's rows and the draft's removal are one transaction; the draft's file goes after.
+- **A closing the page did not see** (the window closed, the app quit, the computer stopped): what reached the draft
+  stays; what was typed in the last seconds before it (at most the 3 s of §2.1) was only in the engine's memory and is
+  lost, as in any editor that saves continuously. At the next launch, behind the one-time steps' gate and **before the
+  orphans' sweep**, every draft of a live document becomes a version, `source = editor-recovered`, with the note
+  «Salvata alla riapertura dell'app» (no session survives a launch). The rule «a version at every closing» holds.
+- **The orphans' sweep** (`src/work/documents/sweep.ts`) counts a draft's id as named, as a version's: a draft older
+  than a day is never an orphan.
 - **What the lawyer sees** (words for the bar; where they sit is the bar's): «Salvato · cifrato sul computer», «Modifiche
   da salvare» while a save is pending, «Non salvato: spazio su disco esaurito» on a 503 (the engine keeps the document
   in memory and the page retries every 30 s), and the current version, «versione 4».
@@ -128,21 +141,30 @@ Written once, as every version's field.
   version the editing started from.
 - **If the document moved meanwhile** (a version was uploaded by hand while the editor was open): the commit still
   makes a new version on top, and its note begins «Da v3». Versions are never overwritten, so nothing is lost; the page
-  says so on the commit's answer. A second document is not made: two documents for one act is the confusion versions
-  exist to avoid.
+  says so on the commit's answer.
 - The «Versioni» list of a document shows each version's `source` in words: «Importata», «Alla chiusura», «Salvata a
-  mano», «Ripresa alla riapertura», «Firmata».
+  mano», «Ripresa alla riapertura», «Copia dell'originale», «Firmata».
 
 ### 2.3 What the editor opens
 
-Opening a document opens its draft if the member has one (the editing goes on where it stopped), else its current
-version. The answer says which, and the page says «Bozza non ancora salvata come versione» when it is the draft.
+Opening a document opens its draft if there is one (the editing goes on where it stopped), else its current version.
+The answer says which, and the page says «Bozza non ancora salvata come versione» when it is the draft.
 
 ### 2.4 One editor at a time
 
-A draft is held by one editor session (`session`, `heldUntil` = now + 2 min, renewed at every save and by a
-`POST /documents/:id/draft/hold` every 60 s while the editor is open). Another session that opens the same document
-while the hold stands gets it read-only, with «Aperto in un'altra finestra». A hold that expires frees the draft.
+- A draft is held by one editor session (`session`, `heldUntil` = now + 2 min), renewed at every save and by
+  `POST /documents/:id/draft/hold` every 60 s while the editor is open. Another session, of the same member or
+  another, that opens the document while the hold stands gets it read-only, with «Aperto in un'altra finestra».
+- A hold changes hands only after it expired, that is after its session stopped for two minutes. If that session comes
+  back and saves, it gets 409 `document_held`: the page turns read-only, keeps what is in the engine, and offers
+  «Esporta una copia» (a new document from the engine's bytes, `madeBy` null), never an overwrite.
+
+### 2.5 A draft and the trash
+
+- A document in the trash keeps its draft; the editor does not open it; the launch's recovery skips it and makes its
+  version when the document is restored and opened.
+- Deleting a document for good removes its draft's row with the document's, and the draft's file with the versions'
+  files (documents spec G-699).
 
 ## 3. Opening the engines (the page's side, lexcraft-web)
 
@@ -154,15 +176,17 @@ while the hold stands gets it read-only, with «Aperto in un'altra finestra». A
   served by the local server like every file of the web.
 - They are loaded only by the editor's page and only in the app (`isLocalMode`); the web online never loads them.
 - The local server's page policy (`apps/server/src/local/server.ts`) gains `'wasm-unsafe-eval'` in `script-src`.
-  Nothing else: the engines fetch nothing from outside, which the spike checks with the policy on.
+  Nothing else: the engines fetch nothing from outside, which the spike checks with the policy on. The policy is the
+  whole app's (one document), so `'wasm-unsafe-eval'` holds on every page, not only the editor's; the attack review of
+  PR 4 weighs the alternative, the engines in a frame of another origin served by the local server.
 - `?author=` is the member's name as the profile says it: the author of comments and tracked changes.
 
 ### 3.2 The bridge
 
 Same-document host mode (WordCraft's and PdfCraft's `packaging/web/README.md`): the page gives the engine a canvas with
 `data-host="page"`, listens on it for `ready`, `save`, `dirty` and `failed`, and sends `open` with the bytes from
-`GET /documents/:id/editing` (§7). Every `save` the engine emits goes to the draft, but an export to another format
-(`saveAs` false with another extension: PDF, plain text) goes to §6.
+`GET /documents/:id/editing` (§8). Every `save` the engine emits goes to the draft, but an export to another format
+(`saveAs` false with another extension: PDF, plain text) goes to §6 or is refused.
 
 ### 3.3 «Tutti i comandi…» (G-794)
 
@@ -177,63 +201,135 @@ does, and goes away on a click on the page. The short bar's other verbs are Word
 | --- | --- | --- |
 | A Word file (`.docx`; `.doc`, `.odt`, `.rtf` are converted by WordCraft and saved as `.docx`, the document then taking the new name) | WordCraft | the document's draft |
 | A PDF (by its first bytes, as the preview) | PdfCraft, for annotations | the annotated copy's draft (§5) |
-| A signed envelope (`.p7m`) | none: the verification and the content (§10) | — |
+| A signed envelope (`.p7m`) | none: the verification and the content (§11) | — |
 | Anything else | none: «Apri» downloads it, as today | — |
+
+A draft on a document of the last two rows is refused (409 `document_not_editable`).
 
 ## 5. A PDF's annotated copy (G-796)
 
-- **The original is never written by the editor.** A PDF document receives no version from the editor; the server
-  refuses a draft on it (409 `document_original`).
-- **The first save makes the copy.** When PdfCraft first hands over bytes, the server makes a new document in the same
-  practice, folder, proceeding and event: name «<name> (annotato).pdf», `madeBy = annotations`, `copyOfId` and
-  `copyOfNumber` the original and its version. The bytes go to the copy's draft; from then on it is saved as §2.
-- **One copy per original.** Opening the original again opens its copy, with «Apri l'originale» beside it (read-only).
-  If the original got a new version after the copy was made, the page says «La copia annota la versione 2» and offers
-  «Nuova copia dalla versione 3».
+- **The original is never written by the editor.** A document whose current version is a PDF and that is not itself an
+  annotated copy (`madeBy` other than `annotations`) never receives a version from the editor.
+- **Opening a PDF opens its copy.** `GET /documents/:id/editing` on an original answers the annotated copy of its
+  current version if there is one (`Editing.copy`), and the editor opens that copy, with «Apri l'originale» beside it
+  (read-only). If there is none yet, it opens the original read-only for content; PdfCraft's first save then goes to
+  `POST /documents/:id/annotated-copy`.
+- **Making the copy.** `POST /documents/:id/annotated-copy` (`{ number }`, the original's version), in one transaction:
+  a new document in the same practice, folder, proceeding and event, named «<name> (annotato).pdf», `madeBy =
+  annotations`, `copyOfId` and `copyOfNumber` the original and its version; its **version 1 is the original version's
+  exact bytes** (`source = copy`, `baseNumber` the original's number), sealed again under its own id. Unique by
+  original, version and kind: a second request (two windows) answers the copy already made. The page then sends its
+  bytes as the copy's draft, and from then on the copy is saved as §2. «Scarta le modifiche» leaves the copy at its
+  version 1, a valid document.
+- **A draft on the original itself** is refused with 409 `document_original`, whose body names the copy if one exists.
+- **A newer original.** If the original got a new version after the copy was made, the page says «La copia annota la
+  versione 2» and offers «Nuova copia dalla versione 3» (another copy, unique for that version).
 - **The copy is a document.** It can be renamed, moved, exported, trashed; it is listed under the original
-  («Copia annotata»). Trashing the original does not trash the copy, and the copy keeps its link to a trashed id
-  (shown as «originale nel cestino»).
+  («Copia annotata»). Trashing the original does not trash the copy; the copy then says «originale nel cestino», and
+  once the original is deleted for good, «originale eliminato» (its `copyOfId` stays, naming nothing).
 - Signing a copy is refused (409 `document_copy`): what is signed is an act, and an annotated copy is a working paper.
 
 ## 6. «Esporta in PDF» of a Word document
 
-The filing act is a native PDF made from the text (§9.1). In the editor, «Esporta in PDF» asks WordCraft for the PDF
-(its own export) and the server stores it as a document made by the app: name «<name>.pdf», `madeBy = pdf`,
-`copyOfId`/`copyOfNumber` the Word document and the version it was exported from (the draft is first made a version,
-`editor-manual`, so the PDF always names a version). Exporting again adds a version to the same PDF document. The PDF
-is what is signed (§9).
+The filing act is a native PDF made from the text (§10.1). In the editor, «Esporta in PDF» first makes the draft a
+version (`editor-manual`), then asks WordCraft for the PDF (its own export) and sends it with that version's number.
+The server stores it as a document made by the app: name «<name>.pdf», `madeBy = pdf`, `copyOfId`/`copyOfNumber` the
+Word document and that version. It refuses (409 `document_draft_newer`) when the Word document has a draft newer than
+the version named, and (400 `document_not_pdf`) bytes that do not begin with `%PDF-`. Exporting again adds a version to
+the same PDF document. The PDF is what is signed (§10).
 
-## 7. The routes
+## 7. The limit of D.M. 110/2023 (G-819)
 
-Under `/api/work`, local mode only, with the rules of the members spec §6 (zod, fixed Italian messages, a `version` on
-every write, uuids guarded).
+The owner's answer of 14 December on G-819: «sì alle due»: the editor counts the characters against the limit, and the
+kind of act is chosen on the document.
+
+What the decree says, read on 14 December 2026 (D.M. 7 agosto 2023, n. 110, GU n. 187 of 11 August 2023, in force
+26 August 2023; the text through the project's own reader of Normattiva):
+
+| Rule | Source |
+| --- | --- |
+| The limits apply only to «cause di valore inferiore a euro 500.000» | art. 1 c. 1 |
+| **80.000** characters: atto di citazione and ricorso, comparsa di risposta and memoria difensiva, atti di intervento and chiamata di terzi, comparse and note conclusionali, the first acts of an appeal | art. 3 c. 1 a |
+| **50.000**: «le memorie, le repliche e in genere tutti gli altri atti del giudizio» | art. 3 c. 1 b |
+| **10.000**: the written notes replacing the hearing (art. 127-ter c.p.c.), when no activity only possible at the hearing is needed | art. 3 c. 1 c |
+| «Nel conteggio del numero massimo di caratteri non si computano gli spazi» | art. 3 c. 2 |
+| Excluded from the count: the elements of art. 2 c. 2 a-d, h-n, the index and the summary, the indications required by law, date, place and signatures, the notification reports, case-law references in the notes | art. 4 |
+| The limits may be exceeded for complex matters, saying why in the act, with an index and a summary after the heading; a counterclaim, a third-party call and the like justify a reasonable excess | art. 5 |
+
+What the app does:
+
+- **The kind of act** is a field of the document (`actType`, §1.2), chosen by the lawyer in the editor or in the
+  document's row: «Atto introduttivo o conclusionale (80.000)», «Memoria o altro atto (50.000)», «Note scritte ex art.
+  127-ter (10.000)», or none. The app never guesses it from the name.
+- **Whether the limit applies** comes from the proceeding the document is linked to: `WorkProceeding.valueCents` below
+  50,000,000 → applies; at or above → does not; `valueIndeterminable` or no value, or no proceeding → «Valore della
+  causa non indicato»: the count is shown, the limit as a reference only. The app does not decide a legal question.
+- **The count** is the page's: WordCraft's own count of the characters without spaces (`ui.statusCount`,
+  `charactersNoSpaces`), read from the engine. It counts the whole text: the exclusions of art. 4 are the lawyer's to
+  subtract, and the counter says «escluse le parti dell'art. 4, da sottrarre» once beside the number. Over the limit
+  it says so and reminds art. 5; it never blocks saving, exporting or signing.
+- The server gives the limit (`Editing.limit`, §9); the counter in the bar is drawn by the rifinitura work.
+
+## 8. The routes
+
+Under `/api/work`, local mode only, with the rules of the members spec §6 (zod, fixed Italian messages, uuids
+guarded). On every route **`version` is the row's version** (optimistic concurrency, as everywhere in Work) and
+**`number` is a version number** of the document.
 
 | Route | What |
 | --- | --- |
-| `GET /documents/:id/editing` | What the editor opens (§2.3): `{ document, from: 'draft' \| 'version', number, readOnly, heldBy }`, then the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
-| `PUT /documents/:id/draft` | multipart: `file`, `session`, `base` (the version it started from). Creates or overwrites the member's draft. For a PDF document: creates the copy on first save (§5) and answers its id. 200, `{ draft: { size, updatedAt }, document }` |
+| `GET /documents/:id/editing` | What the editor opens (§2.3, §5): `Editing`; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
+| `PUT /documents/:id/draft` | multipart: `file`, `session`, `base` (the number it started from). Creates or overwrites the document's draft. 200, `{ draft: { size, updatedAt }, document }` |
 | `POST /documents/:id/draft/hold` | `{ session }`: renews the hold |
 | `POST /documents/:id/draft/commit` | `{ session, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |
 | `DELETE /documents/:id/draft?session=` | «Scarta le modifiche»: the draft and its file go; nothing else changes |
-| `POST /documents/:id/export-pdf` | multipart: `file` (WordCraft's PDF), `version` (the Word document's): §6; 201, the PDF document |
-| `GET /signing/devices` | §9.4: the certificates the shell sees on the tokens |
-| `POST /documents/:id/sign` | `{ version, format: 'pades' \| 'cades', device: { kind: 'card', certificate } \| { kind: 'remote', … } }`: §9; 201, `DocumentDetail` |
-| `GET /documents/:id/verification?number=` | §10: the signatures of a version, verified |
-| `GET /documents/:id/envelope-content?number=` | §10.2: a `.p7m`'s content, as a download |
+| `POST /documents/:id/annotated-copy` | `{ number }`: §5; 201 (or 200 when it exists), the copy's `DocumentDetail` |
+| `POST /documents/:id/export-pdf` | multipart: `file` (WordCraft's PDF), `number` (the Word document's version): §6; 201, the PDF document |
+| `PATCH /documents/:id` | as in the documents spec, plus `actType` (§7) |
+| `GET /signing/devices` | §10.4: the certificates the shell sees on the tokens |
+| `POST /documents/:id/sign` | `{ version, number, format: 'pades' \| 'cades', device: { kind: 'card', certificate } }`: §10; 201, `DocumentDetail` |
+| `GET /documents/:id/verification?number=` | §11: the signatures of a version, verified |
+| `GET /documents/:id/envelope-content?number=` | §11.2: a `.p7m`'s content, as a download |
 
-Errors, beside the documents spec's: 409 `document_original` (a draft on an original PDF), 409 `document_copy`
-(signing an annotated copy), 409 `document_held` (a draft held by another session), 409 `document_draft_missing`
-(commit with no draft), 409 `signature_cancelled` (the lawyer closed the PIN window), 409 `signature_device_missing`
-(the token was removed), 422 `signature_failed` (the token or the provider refused; the reason in fixed words, never
-the token's text), 503 `signature_unavailable` (no shell: the server started outside the app).
+Errors, beside the documents spec's:
 
-## 8. The types
+| Status, `error` | When |
+| --- | --- |
+| 409 `document_original` | a draft on an original PDF (the body names its copy, if any) |
+| 409 `document_not_editable` | a draft on a document that is not Word nor PDF (§4) |
+| 409 `document_copy` | signing an annotated copy |
+| 409 `document_held` | a draft held by another session, or a save from a session whose hold expired and was taken |
+| 409 `document_draft_missing` | a commit with no draft |
+| 409 `document_draft_newer` | an export naming a version older than the draft (§6) |
+| 400 `document_not_pdf` | an export whose bytes are not a PDF |
+| 413 `document_too_large` | a draft over 100 MB, as an import |
+| 409 `signature_busy` | a signature while another is waiting for the PIN (one at a time) |
+| 409 `signature_cancelled` | the lawyer closed the PIN window, or left it open past 120 s |
+| 409 `signature_device_missing` | the token was removed, or the certificate is no longer on it |
+| 422 `signature_failed` | the token refused, or the returned signature does not verify against the certificate (§10.2); the reason in fixed words, never the token's text |
+| 503 `signature_unavailable` | no shell: the server started outside the app, or the shell did not answer within 130 s |
+
+400 for a `number` the document does not have; 404 as in the documents spec.
+
+## 9. The types
 
 ```ts
-type VersionSource = 'editor-close' | 'editor-manual' | 'editor-recovered' | 'signature';
+type VersionSource = 'editor-close' | 'editor-manual' | 'editor-recovered' | 'copy' | 'signature';
+type ActType = 'atto-introduttivo' | 'memoria' | 'note-127-ter';
 interface DocumentVersion { /* documents spec §9, plus: */ source: VersionSource | null; baseNumber: number | null; signature: 'pades' | 'cades' | null }
-interface Document { /* documents spec §9, plus: */ copyOf: { id: string; number: number } | null; madeBy: 'annotations' | 'pdf' | null }
-interface Editing { document: DocumentDetail; from: 'draft' | 'version'; number: number; readOnly: boolean; heldBy: 'other-session' | null; editor: 'wordcraft' | 'pdfcraft' | null }
+interface Document { /* documents spec §9, plus: */ copyOf: { id: string; number: number; state: 'live' | 'trashed' | 'deleted' } | null; madeBy: 'annotations' | 'pdf' | null; actType: ActType | null }
+interface Editing {
+  document: DocumentDetail;
+  from: 'draft' | 'version';
+  number: number;
+  readOnly: boolean;
+  heldBy: 'other-session' | null;
+  editor: 'wordcraft' | 'pdfcraft' | null;
+  /** For an original PDF: its annotated copy of the current version, if made (§5). */
+  copy: { id: string; number: number } | null;
+  /** §7: null when no kind of act is chosen. */
+  limit: { actType: ActType; characters: 80000 | 50000 | 10000; applies: 'yes' | 'no' | 'unknown' } | null;
+}
 interface SigningDevice { kind: 'card'; certificate: string /* SHA-256 of the DER, hex */; subject: string; issuer: string; notAfter: string; qualified: boolean; token: string }
 interface Verification { signatures: SignatureCheck[]; checkedAt: string; network: boolean }
 interface SignatureCheck {
@@ -242,7 +338,7 @@ interface SignatureCheck {
   signedAt: string | null;                // the time the signer declared; not a time stamp
   integrity: 'valid' | 'invalid';         // the hash and the signature value
   coversWholeFile: boolean | null;        // PAdES: the byte range covers the whole file (nothing appended after)
-  qualified: 'yes' | 'no' | 'unknown';    // QcCompliance and QSCD in the certificate, and the issuer on the trusted list
+  qualified: 'yes' | 'no' | 'unknown';    // QcCompliance and QSCD in the certificate, and the issuer on a trusted list
   chain: 'trusted' | 'untrusted' | 'unknown';
   revocation: 'good' | 'revoked' | 'unknown';
   algorithm: 'sha256' | string;
@@ -250,9 +346,9 @@ interface SignatureCheck {
 }
 ```
 
-## 9. The qualified signature (G-797)
+## 10. The qualified signature (G-797)
 
-### 9.1 What the PCT asks, and where each rule comes from
+### 10.1 What the PCT asks, and where each rule comes from
 
 Read at the source on 14 December 2026: the «Specifiche tecniche previste dall'articolo 34, comma 1, del D.M. 21
 febbraio 2011 n. 44», DGSIA provvedimento of 7 August 2024, prot. m_dg.DOG07.07/08/2024.0004292 (on the PST, page
@@ -278,7 +374,7 @@ rather than nesting. EU Implementing Regulation 2026/248 (replacing Decision 201
 and EN 319 142-1, applicable from 23 February 2027) is compatible with these structures; whether DGSIA aligns its
 wording is to be watched.
 
-### 9.2 Who does what
+### 10.2 Who does what
 
 - **Core (local server)**: builds the structure (placeholder and byte range for PAdES, the signed attributes, the CMS)
   with pkijs/asn1js, pinned; asks for one raw signature over the signed attributes; writes the result as a new version
@@ -286,24 +382,29 @@ wording is to be watched.
 - **Shell (lexcraft-app)**: talks to the token through PKCS#11 (`cryptoki`, Apache-2.0, pinned), never the page.
 - **Page**: only chooses the document, the format and the certificate.
 
-### 9.3 Smart card and token: the module
+### 10.3 Smart card and token: the module
 
 The vendor's PKCS#11 module is found among known paths (Bit4id `libbit4xpki.dylib` in the PKIManager bundle on macOS;
 others to be listed in PR 6) or chosen once by the lawyer in the shell's settings.
 
-### 9.4 The shell protocol (as `LEXCRAFT_PICK`)
+### 10.4 The shell protocol (as `LEXCRAFT_PICK`)
 
 - `LEXCRAFT_SIGN_LIST id=<uuid>` → `sign-list id=<uuid> cert=<base64 DER>…` or `sign-list id=<uuid> none`.
-- `LEXCRAFT_SIGN id=<uuid> cert=<sha256 hex> name=<base64 document name> data=<base64 DER of the signed attributes>`
-  → `sign id=<uuid> sig=<base64>` | `sign id=<uuid> cancel` | `sign id=<uuid> error=<code>`.
-- The shell opens its own window (its `ui/`, a capability with one command) naming document and signer; the PIN goes
-  only to `C_Login`, then `C_Logout`. Lines parsed strictly; a PIN never in a line or a log.
+- `LEXCRAFT_SIGN id=<uuid> cert=<sha256 hex> name=<base64 document name> number=<n> format=<pades|cades>
+  data=<base64 DER of the signed attributes>` → `sign id=<uuid> sig=<base64>` | `sign id=<uuid> cancel` |
+  `sign id=<uuid> error=<code>`.
+- The shell opens its own window (its `ui/`, a capability with one command) that reads «Firmi «<name>», versione <n>,
+  in formato <PAdES|CAdES>, come <signer>?»; the PIN goes only to `C_Login`, then `C_Logout`. One request at a time; a
+  window left open 120 s is a cancel. Lines parsed strictly; a PIN never in a line or a log.
+- **The server checks before it writes**: the returned signature must verify against the chosen certificate's public
+  key over the signed attributes, and the result must verify as a whole (§11.1); otherwise 422 `signature_failed` and
+  nothing is written.
 
-### 9.5 Signature with no shell
+### 10.5 Signature with no shell
 
 The online server and a local server started outside the app answer 503 `signature_unavailable`.
 
-### 9.6 Remote signature: the provider is the owner's choice
+### 10.6 Remote signature: the provider is the owner's choice
 
 Only a hash leaves the computer: the local server calls the provider directly, never through a LexCraft server. The
 common standard is the Cloud Signature Consortium API (v2.2 of 6 November 2025, public:
@@ -321,48 +422,57 @@ No provider publishes integrator terms, a sandbox or API prices: each needs to b
 
 **Proposal:** a CSC v2 client in the core, first with **InfoCert**, the only one with a public CSC v2.2 documentation;
 any CSC provider (Intesi, Namirial if it opens a CSC endpoint) can follow without new code but its addresses. Remote
-signing waits for the choice and the agreement; the smart card (§9.3-9.4) does not.
+signing waits for the choice and the agreement; the smart card (§10.3-10.4) does not.
 
-**How it would work** (CSC v2): the lawyer's provider credentials are typed once in the shell's window and the token
-kept in the keychain, as the online account's; at each signature the shell asks the OTP in its window,
-`credentials/authorize` gives the SAD, `signatures/signHash` signs the digest; the core builds PAdES or CAdES as with
-the card.
+**How it would work** (CSC v2), mirroring §10.4: the core sends the shell only the digest, the document's name, number
+and format; the shell, which alone holds the lawyer's provider credentials (typed once in its window, the token kept in
+the keychain as the online account's), asks the OTP in its window, calls `credentials/authorize` (the SAD) and
+`signatures/signHash`, and answers the signature value. Neither the SAD nor the OTP crosses stdin. The digest that
+reaches the provider is a fingerprint of the client's paper (B2 classes a file's `sha256` «personal; never»): sending it
+to the provider the lawyer has a contract with is part of the owner's choice, the provider acting for the lawyer, never
+for LexCraft.
 
-## 10. Verification
+## 11. Verification
 
-### 10.1 What is checked
+### 11.1 What is checked
 
 On the local server, on request: integrity of each `SignerInfo`; for PAdES, that the byte range covers the whole file;
-the signer's certificate (QcCompliance and QSCD statements); the chain to the EU trusted list (the AgID list, cached and
-refreshed daily, its own signature checked); revocation by OCSP or CRL. `signature` on a version (§1.3) is read from
+the signer's certificate (QcCompliance and QSCD statements); the chain to a trusted list reached from the EU list of
+trusted lists (every national list, the Italian one included, cached and refreshed daily, each list's signature checked); revocation by OCSP or CRL. `signature` on a version (§1.3) is read from
 the bytes at every write. The reference verifier is the Commission's DSS (Java, LGPL-2.1): not shipped in the app,
 used in CI to check that ours agrees. Without the network the answer says «non verificato» for chain and revocation.
 
-### 10.2 A `.p7m`'s content
+### 11.2 A `.p7m`'s content
 
 The content of a CAdES envelope is extracted for the preview and for download, never stored separately.
 
-## 11. Tests
+## 12. Tests
 
 - **Drafts**: a draft read back is the bytes sent; on the disk it is not; at every save the old file goes; a draft
   never appears in a mirror, a log, a refusal; a draft of another register answers 404; the hold refuses a second
-  session and frees after expiry; the launch sweep makes an expired draft a version with `editor-recovered` and leaves a
-  held one; a commit with the document moved makes a version on top with «Da v3».
-- **Originals**: a draft on a PDF document makes the copy and never a version of the original; a second open finds the
-  copy; signing the copy is refused; the original's bytes after an editing session are identical, hash for hash.
-- **Export**: the PDF names the Word document's version; exporting twice adds a version.
+  session and frees after expiry; at launch every draft of a live document becomes a version with `editor-recovered`, before
+  the sweep, and a draft older than a day survives the sweep; a draft of a trashed document stays a draft; deleting
+  for good removes the draft's file; a save after the hold was taken answers `document_held`; commit re-seals the file
+  under the version's id; a commit with the document moved makes a version on top with «Da v3».
+- **Originals**: the copy's version 1 is the original version's bytes; a draft on the original is refused; two copy
+  requests at once make one copy; a second open finds the copy; discarding the copy's draft leaves version 1; signing the copy is refused; the original's bytes after an editing session are identical, hash for hash.
+- **Export**: the PDF names the Word document's version; exporting twice adds a version; a newer draft and non-PDF
+  bytes are refused.
+- **The limit** (§7): each kind gives its number; the value of the proceeding gives `applies`; no proceeding or an
+  indeterminable value gives `unknown`; nothing is ever blocked.
 - **The page** (lexcraft-web): the bridge with a fake engine (events in, events out); a `save` goes to the draft, an
   export to `export-pdf`; closing commits; a 503 keeps «Non salvato» and retries; no document byte in `localStorage`.
 - **Signing** (core): PAdES and CAdES built around a signature from a software token (SoftHSM2 in CI) verify with an
   independent verifier (the EU DSS demo's library in CI, or OpenSSL `cms -verify` for CAdES and `pdfsig` for PAdES);
-  the structure has what §9.1 requires; a refusal of the token leaves no version; the PIN appears in no line of stdout
+  the structure has what §9.1 requires; a refusal of the token leaves no version; a signature value
+  that does not verify against the certificate leaves no version; a second signature while one waits is refused; the PIN appears in no line of stdout
   or stdin.
-- **The shell** (lexcraft-app): the protocol lines parsed strictly (§9.4); the PIN window's capability allows one
+- **The shell** (lexcraft-app): the protocol lines parsed strictly (§10.4); the PIN window's capability allows one
   command; a PIN never in a log; SoftHSM2 in CI.
 - **Verification**: a valid file; a file changed after signing; PAdES with bytes appended after the signature; an
   expired, a revoked and a non-qualified certificate; without the network.
 
-## 12. Pull requests, in order
+## 13. Pull requests, in order
 
 1. This design. Docs only.
 2. **Spike** (no product code): WordCraft and PdfCraft web in the app's window (WKWebView on macOS, WebView2 on
@@ -370,14 +480,14 @@ The content of a CAdES envelope is extracted for the preview and for download, n
    `file.save` in host mode without a dialog, the export to PDF, the browser's storage after a session. Its result
    decides §3 before any product PR of the page. It needs the real window: with the orchestrator's go.
 3. core: `WorkDocumentDraft`, the new columns (one migration of the local fragment), drafts, hold, commit, the sweep,
-   `editing`; the copy of §5; with the tests of §11.
+   `editing`; the copy of §5, `actType` and the limit of §7; with the tests of §12.
 4. web: the editor's page linked to WordCraft and PdfCraft (bridge, saving, «Tutti i comandi…», «Salva come
-   versione»); the sheet and the bar are rifinitura's (R11).
+   versione», the count for §7); the sheet and the bar are rifinitura's (R11).
 5. core: «Esporta in PDF» (§6).
-6. core + shell: signing with the smart card (§9.4) — the shell's PKCS#11 and PIN window in lexcraft-app, PAdES and
+6. core + shell: signing with the smart card (§10.4) — the shell's PKCS#11 and PIN window in lexcraft-app, PAdES and
    CAdES in the core.
 7. core: verification (§10).
-8. core + shell: remote signing, after the owner chooses the provider (§9.6).
+8. core + shell: remote signing, after the owner chooses the provider (§10.6).
 
 Each with its tests and a review; an attack review on 3 (it stores client files), 4 (it runs two engines in the
 app's page), 6 (it signs) and 8 (it talks to a provider).
