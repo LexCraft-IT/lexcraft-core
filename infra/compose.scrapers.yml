@@ -42,6 +42,8 @@ services:
     environment:
       TRUSTED_PROXIES: "1"
       REDIS_ENABLED: "false"
+      # The norms read, counted per norm and day, nothing else (design 2026-12-15-norm-reading-counts).
+      READING_COUNTS: "on"
     volumes:
       # The Python API's own search history and dossier file, and its cache.
       - scrapers_data:/repo/services/visualex/data

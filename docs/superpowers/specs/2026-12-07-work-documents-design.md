@@ -138,7 +138,7 @@ Nothing is added to an existing table. The files themselves are outside the data
 | `number` | int | non-personal; yes | 1 for the first file, then 2, 3… Never given twice |
 | `fileName` | text, 1 to 255 | pseudonymisable; pseudonymise | The name the file came with |
 | `size` | int | non-personal; yes | Bytes of the file as it was imported |
-| `sha256` | text | personal; never | Of the file as it was imported. A fingerprint of a client's paper: never answered, never mirrored |
+| `sha256` | text | personal; never | Of the file as it was imported. A fingerprint of a client's paper: never mirrored; answered only to the app's own page for the integrity tools, never to a connected application (`2026-12-14-work-document-editor-design.md` §11.2, owner's request of 14 December 2026) |
 | `wrappedKey` | bytes | personal; never | The file's own key, wrapped (§4) |
 | `memberId` | uuid? | personal; never | Who imported it |
 | `note` | text?, ≤ 300 | pseudonymisable; pseudonymise | What changed in this version |

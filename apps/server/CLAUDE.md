@@ -145,8 +145,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
   `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
   `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
-  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all three, `members_from_names` (G-680, G-681),
-  `subjects_from_names` and `event_tasks_from_events` (below, the impegno). A step goes in the list only in the pull request that stops the routes from writing the text
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all four, `members_from_names` (G-680, G-681),
+  `subjects_from_names`, `event_tasks_from_events` (below, the impegno) and `draft_fees_without_expenses` (K6: a
+  draft whose amount was written before the document's lines held the expenses too; it becomes the fee, a reduction
+  kept, only for drafts whose `updated_at` precedes the time `_lexcraft_migrations` records for the lines' migration,
+  so it never touches a draft written since, nor one it already set). A step goes in the list only in the pull request that stops the routes from writing the text
   it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
@@ -626,6 +629,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The session check (`GET /api/auth/me`, G-484) has its own counter,
   `SESSION_CHECK_POINTS` (600) a minute per user or address, mounted in `app.ts`
   after `delegatedAuth` and before the general limiter, which it skips.
+  A route that costs far more than a request has a count of its own on top, `perUserLimit` (per user, an hour):
+  the assistant's questions (`/experts/query`, `/query/async`, `/refine`; `MERLT_QUESTIONS_PER_HOUR`, 60, each a
+  paid model call) and a case's uploads (`praticaFiles.ts`: a file, a version, an act as text;
+  `PRATICA_UPLOADS_PER_HOUR`, 120). Every route mounted after `globalRateLimiter` in `app.ts` is counted by it:
+  CodeQL's `js/missing-rate-limiting` does not recognise `rate-limiter-flexible` and flags them anyway.
 - `src/routes/auth.ts` — failed sign-ins and registrations: 5 per 15 minutes per
   address (shared, as before, with the wrong passwords of `PUT /auth/change-password`,
   `POST /auth/contributions/remove` and `DELETE /auth/account`); failed attempts on those three
@@ -836,6 +844,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The practices stay in the app: the web session** (G-800, the owner, 14 December 2026: «Sì, anche nel server»;
+  `middleware/practiceGate.ts`; nothing filtered in `LEXCRAFT_MODE=local`). Online the user's own session sees what a
+  connected application sees: the list holds study dossiers only, and every route under `/api/dossiers/:id` answers a
+  practice with its own 404. `practiceGate` runs after `authenticate` with no path in `routes/dossiers.ts`, which
+  `app.ts` mounts on `/api` before the other routers with such routes (the assistant's proposals and passages, the
+  trash): it reads `baseUrl` + `path` without regard to case and decodes the id, as Express routes it (`/api/Dossiers/
+  %70…` is that dossier). A new dossier with no kind is `studio`; a body asking for `lavoro` is 403 `practice_in_app`
+  (`refusePracticeKind`, in the controller). A practice is no target of a move, a restore, a publication or an act's
+  file (`reachableDossiers` in the query); the tasks and the acts filed under one are left out of every list and
+  answered 404 (`reachableFiled`); the trash neither lists, restores nor empties a practice or the entries taken from
+  one (`hiddenTrashEntries`; a dossier trashed before kinds counts as a practice). Nothing is deleted: the rows stay,
+  unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks
+  for all the server holds (decided 14 December 2026).
 - **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
   `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
   `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings

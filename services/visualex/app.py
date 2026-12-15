@@ -39,6 +39,7 @@ from visualex_api.tools.article_hints import article_hints
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.readings.store import count_in_background as count_reading, from_a_reader
 from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
@@ -607,6 +608,7 @@ class NormaController:
             upcoming_asked, until = _upcoming_of(data)
         except Exception as exc:
             return self._error_response(exc, 'stream_article_text')
+        reader = self._reader_address()
         log.info("Articles to read", route='stream_article_text', articles=len(normavisitate))
 
         # The stream's own time budget (config.py, STREAM_SECONDS_PER_ARTICLE): Quart's
@@ -641,6 +643,8 @@ class NormaController:
                 scraper, nv, url, article_text,
                 in_force=_served_in_force(validity, extra, upcoming_asked)))
             self.citex.mark(result)
+            if reader:
+                count_reading(result, reader)  # one reading per article sent (design 2026-12-15-norm-reading-counts)
             return result
 
         async def result_generator():
@@ -704,6 +708,13 @@ class NormaController:
         # The framework's own cut, a backstop past the budget: time to write the error line.
         response.timeout = budget + 15
         return response
+
+    def _reader_address(self):
+        """The address of a reader's request (through the ingress), for the reading counts; None for a
+        call from inside the stack (design 2026-12-15-norm-reading-counts §1). Never logged."""
+        if not from_a_reader(request.headers):
+            return None
+        return client_address(request.headers.get('X-Forwarded-For'), request.remote_addr, TRUSTED_PROXIES)
 
     async def record_start_time(self):
         g.start_time = time()
@@ -2015,6 +2026,7 @@ class NormaController:
                 return jsonify({'error': 'Request body required'}), 400
             normavisitate = await self.create_norma_visitata_from_data(data)
             upcoming_asked, until = _upcoming_of(data)
+            reader = self._reader_address()
             log.info("Articles to read", route='fetch_article_text', articles=len(normavisitate))
 
             async def fetch_text(nv):
@@ -2040,6 +2052,8 @@ class NormaController:
                         scraper, nv, url, article_text,
                         in_force=_served_in_force(validity, extra, upcoming_asked)))
                     self.citex.mark(result)
+                    if reader:
+                        count_reading(result, reader)  # design 2026-12-15-norm-reading-counts
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))

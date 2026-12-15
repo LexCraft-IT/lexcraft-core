@@ -693,15 +693,21 @@ POST unless noted, JSON bodies.
   `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
   «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
   of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
-  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
-  a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, shown in English and French
+  (`lingue: ["en", "fr"]`). The words are also looked for in the Italian translations (G-807, G-820; `lingue_cercate`
+  adds `it`), which are searched, never shown: page N of the translations gives its ECLIs only (checked to be a
+  judgment's before they enter a query), one more request finds the English and French rows of those ECLIs, read as
+  the others, and the two sets are merged, newest first; an Italian row with no ECLI or no original is counted in
+  `esclusi`. The translations are few (974 documents in December 2026, about half the judgments against Italy since
+  2015): the answer carries `avviso` saying so. Three paced requests a page, 45 s for the whole; a failure of any is
+  the page's 503, never the official page alone. Each word is
   quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
   and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
   reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
   pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
   (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
   count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
-  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v2`. Measured 13 December
   2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
@@ -1163,7 +1169,9 @@ call time), `AKN_CACHE_MAX_ACTS` (`40` — parsed article indexes held in memory
 a few tens of KB for an ordinary act, a few hundred KB for a codice because of
 the per-article fingerprints), `HEALTH_DETAILED_TTL` (`120` — seconds the
 `/health/detailed` probe is cached, read at call time), `RASSEGNE_STORE` (unset:
-`data/rassegne-v<schema>.sqlite3`; a file path for another store). Template in
+`data/rassegne-v<schema>.sqlite3`; a file path for another store), `READING_COUNTS`
+(unset: off; `on` counts the norms read, below), `READING_COUNTS_STORE` (unset:
+`data/letture.sqlite3`). Template in
 `.env.example`.
 
 Runtime dependency worth knowing: `lxml` (`requirements.txt`) is what the AKN
@@ -1213,6 +1221,22 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
   indices, the reviews' store) and its working folder; **its log** in `<log-dir>/scrapers.log` at INFO, colour codes
   taken out, no access log. The Normattiva pages' ceiling is `--cache-max-mb` (1 GB by default, G-767).
 - **The end of stdin is its end.** Tests: `tests/test_local_app.py`.
+
+## The norms read, counted
+
+`data/letture.sqlite3`, design `docs/superpowers/specs/2026-12-15-norm-reading-counts-design.md`. With
+`READING_COUNTS=on` (the deployment's compose; off in development and in the desktop app), every article
+`/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
+the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted) adds one to
+its norm's row of Rome's day, once per reader: an in-memory set of HMAC digests of address and norm under
+a random daily salt, never on disk or in the log, dropped at midnight and on restart. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
+beside them), the day and the count of readers: never a reader, an address, a time or a searched word, and the version
+asked for is left out. A count runs off the loop and never fails a reading (`services/readings/store.py`).
+
+- **Read out by files only**, no route: `python -m visualex_api.services.readings top --day YYYY-MM-DD|yesterday
+  [--limit N]` (JSON lines) and `month --month YYYY-MM` (CSV). Both hold only the rows read by at least
+  `MIN_READINGS` (3) readers in their day; the floor is not an argument. `backup --to FILE` is the nightly copy's way in. Run them in the container (`docker compose
+  exec scrapers …`). Tests: `tests/test_reading_counts.py`.
 
 ## The Massimario's reviews store
 

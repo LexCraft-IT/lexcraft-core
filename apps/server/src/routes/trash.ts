@@ -1,6 +1,7 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
+import { practiceGate } from '../middleware/practiceGate';
 import { AppError } from '../middleware/errorHandler';
 import { BY_THE_USER, listTrash, purgeTrashEntry, restoreTrashEntry, trashDossier, trashDossierItems, type DeletedBy } from '../trash/trash';
 
@@ -17,7 +18,7 @@ import { BY_THE_USER, listTrash, purgeTrashEntry, restoreTrashEntry, trashDossie
  *   them is in the delegated table, so a connected application gets 403.
  */
 const router = Router();
-router.use(authenticate);
+router.use(authenticate, practiceGate);
 
 // A connected application moves 1 to 50 entries a call; the user's own selection in the web app has no such cap
 // («Seleziona tutto» on a long dossier is still one action, one trash entry).

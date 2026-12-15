@@ -67,7 +67,7 @@ afterAll(() => {
 
 async function setup(name: string) {
   const user = await createTestUser(name);
-  const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: user.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: user.id } });
   return { user, dossier, base: `/api/dossiers/${dossier.id}` };
 }
 const upload = (user: TestUser, dossierId: string, buf: Buffer, name: string) =>
