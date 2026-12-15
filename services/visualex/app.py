@@ -39,6 +39,7 @@ from visualex_api.tools.article_hints import article_hints
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.readings.store import count_in_background as count_reading, from_a_reader
 from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
@@ -607,6 +608,7 @@ class NormaController:
             upcoming_asked, until = _upcoming_of(data)
         except Exception as exc:
             return self._error_response(exc, 'stream_article_text')
+        counted = from_a_reader(request.headers)
         log.info("Articles to read", route='stream_article_text', articles=len(normavisitate))
 
         # The stream's own time budget (config.py, STREAM_SECONDS_PER_ARTICLE): Quart's
@@ -641,6 +643,8 @@ class NormaController:
                 scraper, nv, url, article_text,
                 in_force=_served_in_force(validity, extra, upcoming_asked)))
             self.citex.mark(result)
+            if counted:
+                count_reading(result)  # one reading per article sent (design 2026-12-15-norm-reading-counts)
             return result
 
         async def result_generator():
@@ -2015,6 +2019,7 @@ class NormaController:
                 return jsonify({'error': 'Request body required'}), 400
             normavisitate = await self.create_norma_visitata_from_data(data)
             upcoming_asked, until = _upcoming_of(data)
+            counted = from_a_reader(request.headers)
             log.info("Articles to read", route='fetch_article_text', articles=len(normavisitate))
 
             async def fetch_text(nv):
@@ -2040,6 +2045,8 @@ class NormaController:
                         scraper, nv, url, article_text,
                         in_force=_served_in_force(validity, extra, upcoming_asked)))
                     self.citex.mark(result)
+                    if counted:
+                        count_reading(result)  # design 2026-12-15-norm-reading-counts
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))
