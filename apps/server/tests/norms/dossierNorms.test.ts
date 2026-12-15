@@ -208,7 +208,7 @@ describe('POST /api/dossiers/:id/norms', () => {
     articleText = 'Qualunque fatto doloso o colposo…';
     stubPythonApi();
     alice = await createTestUser('norms-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' })).body.id;
   });
   afterEach(() => {
     nock.cleanAll();

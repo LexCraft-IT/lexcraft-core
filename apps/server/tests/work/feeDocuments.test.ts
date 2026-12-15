@@ -1,15 +1,26 @@
 import { describe, expect, it } from 'vitest';
-import { addMember, addSubject, changesOf, lawyer, made, onLocalFile, prisma, selfMember, type Lawyer } from './support';
+import { addMember, addSubject, changesOf, lawyer as firmLawyer, made, onLocalFile, prisma, selfMember, type Lawyer } from './support';
 
 /**
  * Fee documents, collections and the totals (spec 2026-12-07-work-time-fees-design §4–§6, §8, §11;
  * `src/work/service/feeDocuments.ts`, `collections.ts`, `accounts.ts`). Invented names and figures only.
  */
 type Doc = Record<string, unknown> & { id: string; version: number; number: string; state: string; amountCents: number; missing: string[]; entries: Array<{ id: string; billing: string; rateCents: number | null; valueCents: number | null }> };
+/**
+ * A lawyer whose firm asks no general expenses, CPA or VAT, and whose expenses here are taxable: a document's total is
+ * then its fee and its expenses, the one amount of B3 these tests describe. The lines themselves are
+ * `feeDocumentLines.test.ts`'s (spec 2026-12-13-work-contabilita-design §3).
+ */
+async function lawyer(...args: Parameters<typeof firmLawyer>): Promise<Lawyer> {
+  const api = await firmLawyer(...args);
+  const org = (await api.get('/org')).body;
+  await api.patch('/org', { version: org.version, generalExpensesBp: 0, cpaBp: 0, vatBp: 0 });
+  return api;
+}
 const time = async (api: Lawyer, practice: string, minutes: number, extra: Record<string, unknown> = {}) =>
   (await api.post('/entries', { kind: 'time', practice, date: '2027-03-10', minutes, description: 'Lavoro', ...extra })).body as { id: string; version: number };
 const expense = async (api: Lawyer, practice: string, amountCents: number, extra: Record<string, unknown> = {}) =>
-  (await api.post('/entries', { kind: 'expense', practice, date: '2027-03-09', amountCents, description: 'Spesa', ...extra })).body as { id: string; version: number };
+  (await api.post('/entries', { kind: 'expense', practice, date: '2027-03-09', amountCents, description: 'Spesa', expenseKind: 'taxable', ...extra })).body as { id: string; version: number };
 const accounts = async (api: Lawyer, practice: string) => (await api.get(`/practices/${practice}/accounts`)).body.accounts as Record<string, number>;
 /** A firm whose one member is charged 200 euro an hour, a practice and its client. */
 async function firm() {
@@ -39,16 +50,16 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     const made1 = await api.post('/fee-documents', { practice, kind: 'proforma', take: true });
     expect(made1.status).toBe(201);
     const draft = made1.body as Doc;
-    // 90 minutes at 200, 30 at 300, and the expense: 300 + 150 + 123 euro.
+    // 90 minutes at 200 and 30 at 300 are the fee, 450 euro; the expense, 123, is a line of its own (spec 2026-12-13 §3.3).
     expect(draft).toMatchObject({
       kind: 'proforma', status: 'draft', state: 'draft', number: `${practice}/01`, practice: { code: practice }, proforma: null, invoice: null, recipient: null, reason: null,
-      amountCents: 57300, amountSet: false, entriesCents: 57300, entriesMinutes: 120, entriesCount: 3, issuedOn: null, collectedCents: 0, collectedOn: null, outstandingCents: 0,
+      amountCents: 45000, totalCents: 57300, netCents: 57300, amountSet: false, entriesCents: 57300, entriesMinutes: 120, entriesCount: 3, issuedOn: null, collectedCents: 0, collectedOn: null, outstandingCents: 0,
       missing: ['recipient', 'reason'], version: 1,
     });
     expect(draft.entries.map((entry) => entry.billing)).toEqual(['drafted', 'drafted', 'drafted']);
     expect(Object.keys(draft).sort()).toEqual([
-      'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
-      'issuedOn', 'kind', 'missing', 'notes', 'number', 'outstandingCents', 'practice', 'proforma', 'reason', 'recipient', 'state', 'status', 'updatedAt', 'version',
+      'advance', 'advanceLeftCents', 'advanceSettledCents', 'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'deductions', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
+      'issuedOn', 'kind', 'lines', 'missing', 'netCents', 'notes', 'number', 'outstandingCents', 'ownRates', 'practice', 'proforma', 'rates', 'reason', 'recipient', 'regime', 'stamp', 'state', 'status', 'totalCents', 'updatedAt', 'version', 'withholding',
     ]);
     // The list answers the same document, without its entries and its collections.
     const page = (await api.get('/fee-documents')).body;
@@ -64,25 +75,25 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     // The rate changes before it is issued: the draft follows.
     const member = (await api.get('/members')).body.members[0];
     await api.patch(`/members/${self}`, { version: member.version, hourlyRateCents: 24000 });
-    expect((await api.get(`/fee-documents/${draft.id}`)).body.amountCents).toBe(36000 + 15000 + 12300);
+    expect((await api.get(`/fee-documents/${draft.id}`)).body).toMatchObject({ amountCents: 36000 + 15000, totalCents: 36000 + 15000 + 12300 });
     const done = await api.post(`/fee-documents/${draft.id}/issue`, { version: 2, issuedOn: '2027-03-15' });
     expect(done.status).toBe(200);
-    expect(done.body).toMatchObject({ status: 'issued', state: 'issued', amountCents: 63300, amountSet: true, issuedOn: '2027-03-15', outstandingCents: 63300, missing: [], version: 3 });
+    expect(done.body).toMatchObject({ status: 'issued', state: 'issued', amountCents: 51000, totalCents: 63300, netCents: 63300, amountSet: true, issuedOn: '2027-03-15', outstandingCents: 63300, missing: [], version: 3 });
     // The rate that applied is on each time entry now; the expense has none.
     expect(Object.fromEntries((done.body as Doc).entries.map((entry) => [entry.id, entry.rateCents]))).toEqual({ [a.id]: 24000, [b.id]: 30000, [c.id]: null });
     // Issued, nothing of it moves: not with the member's rate, not by a change of its entries.
     const now = (await api.get('/members')).body.members[0];
     await api.patch(`/members/${self}`, { version: now.version, hourlyRateCents: 10000 });
     const after = (await api.get(`/fee-documents/${draft.id}`)).body as Doc;
-    expect(after).toMatchObject({ amountCents: 63300, entriesCents: 63300 });
+    expect(after).toMatchObject({ amountCents: 51000, totalCents: 63300, entriesCents: 63300 });
     expect(after.entries.every((entry) => entry.billing === 'billed')).toBe(true);
     for (const res of [await api.patch(`/entries/${a.id}`, { version: 3, minutes: 5 }), await api.del(`/entries/${a.id}?version=3`)]) expect(res.body.error).toBe('entry_billed');
     // Reopened, it is a draft with what it was issued with; its amount given back to the entries follows them again.
     const reopened = await api.post(`/fee-documents/${draft.id}/reopen`, { version: 3 });
-    expect(reopened.body).toMatchObject({ status: 'draft', state: 'draft', amountCents: 63300, amountSet: true, issuedOn: null, version: 4 });
-    expect((await api.patch(`/fee-documents/${draft.id}`, { version: 4, amountCents: null })).body).toMatchObject({ amountSet: false, amountCents: 63300 });
+    expect(reopened.body).toMatchObject({ status: 'draft', state: 'draft', amountCents: 51000, totalCents: 63300, amountSet: true, issuedOn: null, version: 4 });
+    expect((await api.patch(`/fee-documents/${draft.id}`, { version: 4, amountCents: null })).body).toMatchObject({ amountSet: false, amountCents: 51000 });
     expect((await api.patch(`/entries/${a.id}`, { version: 3, rateCents: null })).body.appliedRateCents).toBe(10000);
-    expect((await api.get(`/fee-documents/${draft.id}`)).body.amountCents).toBe(15000 + 15000 + 12300);
+    expect((await api.get(`/fee-documents/${draft.id}`)).body).toMatchObject({ amountCents: 15000 + 15000, totalCents: 15000 + 15000 + 12300 });
     // The log names it by its practice's code, and no name.
     const log = await changesOf('feeDocument', practice);
     expect(log).toContainEqual(['number', null, `${practice}/01`]);
@@ -501,6 +512,7 @@ describe.skipIf(!onLocalFile)('the totals, each defined once (spec §6)', () => 
     expect(await accounts(api, practice)).toEqual({
       minutes: 255, // every time entry
       timeCents: 40000 + 10000, // the billable ones with a rate: 120 and 30 minutes at 200
+      feesCents: 0, // no fixed fee
       expensesCents: 13000, // every expense
       toBillMinutes: 75, // 30 and 45
       toBillCents: 10000 + 12300, // the 30 minutes and the expense to be charged

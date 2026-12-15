@@ -145,8 +145,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
   `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
   `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
-  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all three, `members_from_names` (G-680, G-681),
-  `subjects_from_names` and `event_tasks_from_events` (below, the impegno). A step goes in the list only in the pull request that stops the routes from writing the text
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all four, `members_from_names` (G-680, G-681),
+  `subjects_from_names`, `event_tasks_from_events` (below, the impegno) and `draft_fees_without_expenses` (K6: a
+  draft whose amount was written before the document's lines held the expenses too; it becomes the fee, a reduction
+  kept, only for drafts whose `updated_at` precedes the time `_lexcraft_migrations` records for the lines' migration,
+  so it never touches a draft written since, nor one it already set). A step goes in the list only in the pull request that stops the routes from writing the text
   it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
   no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
   only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
@@ -203,6 +206,26 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   at `v.cents`' bound, measured through the routes; ninety thousand at this one); an hourly rate is `v.hourlyRate`.
   A zod refinement runs on fields that failed their own rule too: one that computes on a day checks `v.isDay` first,
   or a date that is not one becomes a 500 (`hoursQuerySchema`, `rangeQuerySchema`).
+- The billable event (T169, `docs/superpowers/specs/2026-12-13-work-contabilita-design.md` §2, §3.1). An entry may be
+  a **fixed fee** (`kind: 'fee'`): an amount, no minutes, no rate; it counts with the time (`Accounts.timeCents`, and
+  `feesCents` for its part). An expense has a kind, `exempt` (advanced in the client's name, art. 15 d.P.R. 633/1972;
+  the default, and how a row written before reads) or `taxable`. A practice has `billingMode`; the organisation holds
+  the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
+  `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
+  `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
+- A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
+  `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
+  from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
+  the firm's settings, its own percentages first; **issuing writes** them (`linesJson`, `totalCents`, `netCents`, the
+  regime and the percentages) and they are never recomputed. The withholding is a switch on each document (C3).
+  `issuedCents` sums the totals, `outstandingCents` the nets less what came in; a document issued before the lines has
+  one amount for both. An advance's document is asked by its net (`feeForNet`; 400 when the stamp's jump makes that
+  net impossible). A draft deducts what is left of each issued advance of its practice, the oldest first, up to its
+  fee; issued, it writes what it took (`deductionsJson`) and adds it to the advance's `settledCents`, kept on the
+  proforma of an advance's pair so the pair is one advance; reopened, it gives back exactly that. An invoice that
+  follows a proforma bills what the proforma deducted and takes nothing itself. 409 `advance_settled` on reopening an
+  advance something deducted from. An issue may name the `totalCents` and `netCents` the page showed: 409
+  `fee_document_changed` when the firm's settings or the advances moved them. `/views/balances`: by recipient.
 - Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
   `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
   a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;
@@ -606,6 +629,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The session check (`GET /api/auth/me`, G-484) has its own counter,
   `SESSION_CHECK_POINTS` (600) a minute per user or address, mounted in `app.ts`
   after `delegatedAuth` and before the general limiter, which it skips.
+  A route that costs far more than a request has a count of its own on top, `perUserLimit` (per user, an hour):
+  the assistant's questions (`/experts/query`, `/query/async`, `/refine`; `MERLT_QUESTIONS_PER_HOUR`, 60, each a
+  paid model call) and a case's uploads (`praticaFiles.ts`: a file, a version, an act as text;
+  `PRATICA_UPLOADS_PER_HOUR`, 120). Every route mounted after `globalRateLimiter` in `app.ts` is counted by it:
+  CodeQL's `js/missing-rate-limiting` does not recognise `rate-limiter-flexible` and flags them anyway.
 - `src/routes/auth.ts` — failed sign-ins and registrations: 5 per 15 minutes per
   address (shared, as before, with the wrong passwords of `PUT /auth/change-password`,
   `POST /auth/contributions/remove` and `DELETE /auth/account`); failed attempts on those three
@@ -805,13 +833,30 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   scope, `alsoScope`). A delegated POST must be JSON (415): the weight is read from the body
   before the app's parsers run. A refused call (4xx/5xx) gives back its points
   and the counter it spent; a route may give back part of both on a 200 (`res.locals.delegatedRefund`,
-  `res.locals.delegatedCounterRefund`). Then it sets `req.user` and `req.delegation`, and `authenticate` lets
+  `res.locals.delegatedCounterRefund`). **Study dossiers only** (T170, spec `2026-12-13-mcp-web-app-design.md`): a
+  delegated `POST /dossiers` whose `kind` is not `studio` is 403 `practice_in_app` (`PRACTICES_IN_APP`), a delegated
+  call under `/dossiers/:id` on a dossier of another kind is the route's own 404, and `listDossiers` lists only
+  `studio` to a delegated caller: the practices are the desktop app's, whose MCP reaches them through the local
+  channel. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
   the request through; nothing else sets `req.delegation`. **Adding a route to
   the table is a security decision**: every entry is reachable by any MCP
   client the user connected. None updates or moves, and none deletes for
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The practices stay in the app: the web session** (G-800, the owner, 14 December 2026: «Sì, anche nel server»;
+  `middleware/practiceGate.ts`; nothing filtered in `LEXCRAFT_MODE=local`). Online the user's own session sees what a
+  connected application sees: the list holds study dossiers only, and every route under `/api/dossiers/:id` answers a
+  practice with its own 404. `practiceGate` runs after `authenticate` with no path in `routes/dossiers.ts`, which
+  `app.ts` mounts on `/api` before the other routers with such routes (the assistant's proposals and passages, the
+  trash): it reads `baseUrl` + `path` without regard to case and decodes the id, as Express routes it (`/api/Dossiers/
+  %70…` is that dossier). A new dossier with no kind is `studio`; a body asking for `lavoro` is 403 `practice_in_app`
+  (`refusePracticeKind`, in the controller). A practice is no target of a move, a restore, a publication or an act's
+  file (`reachableDossiers` in the query); the tasks and the acts filed under one are left out of every list and
+  answered 404 (`reachableFiled`); the trash neither lists, restores nor empties a practice or the entries taken from
+  one (`hiddenTrashEntries`; a dossier trashed before kinds counts as a practice). Nothing is deleted: the rows stay,
+  unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks
+  for all the server holds (decided 14 December 2026).
 - **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
   `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
   `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings
@@ -880,7 +925,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, lingoTraces, articleParts }` from five seconds' memory, which an admin's change clears;
   an admin switches them with `PUT /api/admin/switches/:key { enabled }`): `assistant_passages` is the web app's side (off,
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
-  side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
+  side of glosses (off, the glosses route answers 404 and the MCP does not list `lexcraft_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
   gloss written while the web's side is off is one the user could neither see nor remove). The web shows
   glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
@@ -1858,7 +1903,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   assigned to a deleted account loses its assignee.
 - **A case's act files** (LC50, server part; testing only, no real client files until the volume has a
   backup off the host). `routes/praticaFiles.ts`, mounted at `/api/dossiers` before the dossier routes;
-  the user's session, except the three LC56 routes below. `GET /:dossierId/files` (originals with
+  the user's session only (the three LC56 rows left the delegated table with the practices, T170). `GET /:dossierId/files` (originals with
   `versioni`, and `cestino`), `POST /:dossierId/files` and `/:dossierId/files/:fileId/versions` (multipart
   `file`; 25 MB a file, 500 MB a case, 2 GB a user, the trash counted; PDF, DOCX, DOC, ODT, RTF, TXT,
   JPG, PNG, the extension agreeing with the first bytes, 415 otherwise; 413 over a ceiling),
@@ -1878,15 +1923,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `purgeTrashEntry` and `sweepExpiredTrash` remove them (`removeDossierFiles`), and `deleteUserAccount`
   removes the user's directory after its transaction. `readPraticaFileContent` is an internal reader no
   route calls. `tests/praticaFiles.test.ts`.
-  **For an exchanged MCP token** (LC56, owner, 16 November 2026, the co-owner's review afterwards; testing only),
-  three rows of the delegated table, owner only (404 otherwise): `GET /:dossierId/contesto` (`dossier:read`; the
-  instructions and the live files, no trash, an `elenco` line), `GET /:dossierId/files/:fileId/text?parte=n`
-  (`dossier:text` and a grant approved with consent words version 2, else 403; the text extracted in parts of 50,000 characters,
-  a `scaricamento` line with the client; PDF, DOC, RTF and images answer `testo: null` and a `motivo`), `POST
-  /:dossierId/files/atto { nome, testo ≤ 500,000, versioneDi? }` (`dossier:write`; the text made a DOCX and stored
-  through the uploads' own `deposit`: ceilings, lock, `autore: claude`, the client, a `deposito` line; a version
-  beside the original, never over it). The raw file, uploads, trash, restore, deletion and the instructions' writing
-  stay 403 to a token. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
+  **An exchanged MCP token** reaches none of these routes since T170 (13 December 2026): LC56 (16 November 2026) had
+  opened three to it (`contesto`, a file's text, an act deposited), and they left with the practices, which are the
+  desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
   and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.
 - **Search history** (`controllers/historyController.ts`, `/api/history`): a row is a
   norm (`act_type`) or a court decision (`decision_key`), never both and never neither: the

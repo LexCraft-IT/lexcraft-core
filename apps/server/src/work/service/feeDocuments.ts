@@ -2,12 +2,14 @@ import { z } from 'zod';
 import type { Prisma, WorkEntry, WorkFeeDocument } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import type { FeeDocument, FeeDocumentDetail, FeeDocumentKind, FeeDocumentMissing, FeeDocumentRef, FeeDocumentState, FeeDocumentsPage } from '../contract';
+import type { DocumentLines, DocumentRates, FeeDocument, FeeDocumentDetail, FeeDocumentKind, FeeDocumentMissing, FeeDocumentRef, FeeDocumentState, FeeDocumentsPage, TaxRegime } from '../contract';
 import { appliedRate, timeValue } from '../money';
+import { taxLines } from '../taxLines';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, logChangesOf, type WorkTx } from './common';
 import { serializeCollection } from './collections';
 import { entriesOf, serializeEntries } from './entries';
+import { organisationOf } from './members';
 import { livePractice } from './read';
 
 /**
@@ -41,14 +43,30 @@ const fields = {
   invoiceNumber: v.optionalText(50),
   invoicedOn: v.day.nullable(),
   notes: v.optionalText(2000),
+  // A document's lines (spec 2026-12-13 §3): the withholding chosen on each document (C3), the stamp, its own percentages.
+  withholding: z.boolean(),
+  stamp: z.boolean(),
+  generalExpensesBp: v.basisPoints.nullable(),
+  cpaBp: v.basisPoints.nullable(),
+  vatBp: v.basisPoints.nullable(),
+  withholdingBp: v.basisPoints.nullable(),
 };
 export const createFeeDocumentSchema = z
-  .object({ practice: v.practiceCode, kind, proformaId: v.uuid, take: z.boolean(), ...fields })
+  .object({ practice: v.practiceCode, kind, proformaId: v.uuid, take: z.boolean(), advance: z.boolean(), advanceNetCents: v.money.min(1, { message: "L'importo deve essere maggiore di zero." }), ...fields })
   .partial()
   .required({ practice: true, kind: true })
   .strict();
 export const updateFeeDocumentSchema = z.object({ ...fields, version: v.version }).partial().required({ version: true }).strict();
-export const issueFeeDocumentSchema = z.object({ version: v.version, issuedOn: v.day }).strict();
+export const issueFeeDocumentSchema = z
+  .object({
+    version: v.version,
+    issuedOn: v.day,
+    // What the page showed (spec 2026-12-13 §3.5): the firm's settings or the advances may change a draft's lines
+    // without changing its version, so an issue that names them is refused if they are no longer so.
+    totalCents: v.money.optional(),
+    netCents: v.money.optional(),
+  })
+  .strict();
 export const feeDocumentVersionSchema = z.object({ version: v.version }).strict();
 export const feeDocumentQuerySchema = z.object({
   practice: v.practiceCode.optional(),
@@ -66,12 +84,90 @@ const PAGE = 50;
 
 type Collected = { cents: number; on: string | null };
 
-/** Where a document stands (spec §4.2): what was collected is read, never stored. */
-export function stateOf(document: Pick<WorkFeeDocument, 'status' | 'kind' | 'amountCents'>, collected: number, invoiceIssued: boolean): FeeDocumentState {
+/**
+ * Where a document stands (spec §4.2): what was collected is read, never stored. Collected in whole once what came in
+ * reaches what the client pays, its net (spec 2026-12-13 §3.6); one issued before the lines, its amount.
+ */
+export function stateOf(document: Pick<WorkFeeDocument, 'status' | 'kind' | 'amountCents' | 'netCents'>, collected: number, invoiceIssued: boolean): FeeDocumentState {
   if (document.status !== 'issued') return 'draft';
   if (document.kind === 'proforma' && invoiceIssued) return 'invoiced';
   if (collected <= 0) return 'issued';
-  return collected >= (document.amountCents ?? 0) ? 'collected' : 'part_collected';
+  return collected >= (document.netCents ?? document.amountCents ?? 0) ? 'collected' : 'part_collected';
+}
+
+/** The firm's settings a draft's lines start from. */
+type Firm = { taxRegime: string; generalExpensesBp: number; cpaBp: number; vatBp: number; withholdingBp: number };
+
+/** The percentages a document follows: its own where it has one, the firm's elsewhere. */
+export function ratesOf(row: Pick<WorkFeeDocument, 'generalExpensesBp' | 'cpaBp' | 'vatBp' | 'withholdingBp'>, firm: Firm): DocumentRates {
+  return {
+    generalExpensesBp: row.generalExpensesBp ?? firm.generalExpensesBp,
+    cpaBp: row.cpaBp ?? firm.cpaBp,
+    vatBp: row.vatBp ?? firm.vatBp,
+    withholdingBp: row.withholdingBp ?? firm.withholdingBp,
+  };
+}
+
+/** A document's lines from its fee, its expenses, the advances it deducts and its percentages (spec 2026-12-13 §3.3). */
+export function linesOf(input: { grossFeeCents: number; advancesCents: number; taxableCents: number; exemptCents: number; regime: TaxRegime; rates: DocumentRates; withholding: boolean; stamp: boolean }): DocumentLines {
+  const advancesCents = Math.min(input.advancesCents, input.grossFeeCents);
+  const lines = taxLines({
+    regime: input.regime,
+    feeCents: input.grossFeeCents - advancesCents,
+    taxableExpensesCents: input.taxableCents,
+    exemptExpensesCents: input.exemptCents,
+    ...input.rates,
+    withholding: input.withholding,
+    stamp: input.stamp,
+  });
+  return { grossFeeCents: input.grossFeeCents, advancesCents, ...lines };
+}
+
+/**
+ * A document issued before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`,
+ * which is now the fee alone (K6, review of #927). Its fee is that amount less the expenses of its entries (an invoice's
+ * entries sit on its proforma): never below nought, and a reduction the lawyer wrote stays. Null for any other document.
+ */
+async function legacyFee(tx: Prisma.TransactionClient, doc: WorkFeeDocument): Promise<number | null> {
+  if (doc.status !== 'issued' || doc.linesJson !== null || doc.amountCents === null) return null;
+  const expenses = await tx.workEntry.aggregate({ where: { feeDocumentId: doc.proformaId ?? doc.id, kind: 'expense', deletedAt: null }, _sum: { amountCents: true } });
+  return Math.max(0, doc.amountCents - (expenses._sum.amountCents ?? 0));
+}
+
+/** The fee an invoice takes from its proforma: its amount, or its fee as `legacyFee` reads it. */
+async function feeCarriedFrom(tx: Prisma.TransactionClient, proforma: WorkFeeDocument): Promise<number | null> {
+  return (await legacyFee(tx, proforma)) ?? proforma.amountCents ?? null;
+}
+
+/** The lines of a document issued before them: one amount, which is its fee, its total and its net. */
+function legacyLines(amount: number): DocumentLines {
+  return {
+    grossFeeCents: amount, advancesCents: 0, feeCents: amount, generalExpensesCents: 0, taxableExpensesCents: 0, cpaCents: 0, vatBaseCents: 0,
+    vatCents: 0, exemptExpensesCents: 0, stampCents: 0, totalCents: amount, withholdingCents: 0, netCents: amount,
+  };
+}
+
+/**
+ * The fee whose lines make this net (spec §4: an advance is asked as what the client pays). The net grows with the
+ * fee, so the least fee that reaches it is found by halves; when rounding skips the exact cent, the net is a few cents over.
+ * Null when no fee gives it: the stamp duty makes the net jump by 2 € past its threshold.
+ */
+export function feeForNet(net: number, params: Omit<Parameters<typeof linesOf>[0], 'grossFeeCents'>): number | null {
+  const netOf = (fee: number) => linesOf({ ...params, grossFeeCents: fee }).netCents;
+  // An upper bound first: with low percentages and a high withholding the fee may pass the net.
+  let high = Math.max(1, net);
+  for (let n = 0; n < 40 && netOf(high) < net; n += 1) high *= 2;
+  let low = 0;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (netOf(mid) >= net) high = mid;
+    else low = mid + 1;
+  }
+  // A few cents over is rounding (a cent of fee moves the net by up to three); only the stamp duty, which the least fee
+  // reaching the net switches on, makes it jump: then no fee gives that net.
+  const at = (fee: number) => linesOf({ ...params, grossFeeCents: fee });
+  const jumped = low > 0 && at(low).stampCents > at(low - 1).stampCents && at(low).netCents > net;
+  return jumped || at(low).netCents < net ? null : low;
 }
 
 /**
@@ -84,7 +180,15 @@ function worth(entry: WorkEntry, practiceRate: number | null, memberRates: Reado
   return rate === null ? 0 : timeValue(entry.minutes ?? 0, rate);
 }
 
-type Described = { document: FeeDocument; entries: WorkEntry[] };
+/** What a document deducts from each advance, by the advance's key: the proforma of an advance's pair, or the advance. */
+type Deduction = { key: string; cents: number };
+type Described = { document: FeeDocument; entries: WorkEntry[]; deductions: Deduction[] };
+
+/** The fee of an advance's document: the one its lines were issued with, or its amount. */
+const feeOfAdvance = (doc: WorkFeeDocument): number => (doc.linesJson === null ? (doc.amountCents ?? 0) : (JSON.parse(doc.linesJson) as DocumentLines).feeCents);
+/** An advance's key: a proforma and the invoice that follows it are one advance, kept on the proforma. */
+const advanceKey = (doc: Pick<WorkFeeDocument, 'id' | 'proformaId'>): string => doc.proformaId ?? doc.id;
+const parseDeductions = (json: string | null): Deduction[] => (json === null ? [] : (JSON.parse(json) as Array<{ advanceId: string; cents: number }>).map((d) => ({ key: d.advanceId, cents: d.cents })));
 
 /** Where these documents stand, each with the other half of its pair. */
 type Standing = {
@@ -141,7 +245,28 @@ async function standingOf(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise
 async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<Map<string, Described>> {
   const out = new Map<string, Described>();
   if (rows.length === 0) return out;
-  const { all, invoiceOf, collectedOn, state, refOf } = await standingOf(tx, rows);
+  // The advances of these documents' practices, live, read with the rest so that a deduction names its advance with
+  // where it stands (spec 2026-12-13 §4).
+  const advanceDocs: WorkFeeDocument[] = [];
+  for (const part of chunks([...new Set(rows.map((row) => row.practiceId))])) {
+    advanceDocs.push(...(await tx.workFeeDocument.findMany({ where: { practiceId: { in: part }, advance: true, deletedAt: null }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] })));
+  }
+  const known = new Set(rows.map((row) => row.id));
+  const { all, invoiceOf, collectedOn, state, refOf } = await standingOf(tx, [...rows, ...advanceDocs.filter((doc) => !known.has(doc.id))]);
+  // Each advance once, by its key: the doc that counts (its issued invoice, else the issued proforma or advance), its fee,
+  // and how much of it the issued documents deducted so far (kept on the key's document).
+  type Advance = { key: string; counts: WorkFeeDocument; fee: number; settled: number };
+  const byKey = new Map<string, Advance>();
+  for (const doc of advanceDocs) {
+    if (doc.status !== 'issued') continue;
+    const key = advanceKey(doc);
+    const keyDoc = all.get(key) ?? doc;
+    const current = byKey.get(key);
+    // The invoice of a pair counts over its proforma: what the client was billed.
+    if (!current || doc.proformaId !== null) byKey.set(key, { key, counts: doc, fee: feeOfAdvance(doc), settled: keyDoc.settledCents });
+  }
+  const advancesOf = (practiceId: string): Advance[] => [...byKey.values()].filter((advance) => advance.counts.practiceId === practiceId);
+  const refOfKey = (key: string): FeeDocumentRef | null => refOf(byKey.get(key)?.counts ?? all.get(key));
 
   // The entries each covers: its own, or its proforma's.
   const sourceOf = (row: WorkFeeDocument): string => row.proformaId ?? row.id;
@@ -158,6 +283,8 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
     for (const practice of await tx.workPractice.findMany({ where: { id: { in: part } }, select: { id: true, code: true, hourlyRateCents: true } })) practices.set(practice.id, practice);
   }
   const rates = new Map((await tx.workMember.findMany({ select: { id: true, hourlyRateCents: true } })).map((member) => [member.id, member.hourlyRateCents]));
+  // A draft's lines follow the firm's settings (spec 2026-12-13 §3.1).
+  const firm = await organisationOf(tx);
   const recipients = new Map<string, { id: string; name: string; deletedAt: Date | null }>();
   for (const part of chunks([...new Set(rows.flatMap((row) => (row.recipientSubjectId === null ? [] : [row.recipientSubjectId])))])) {
     for (const subject of await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, name: true, deletedAt: true } })) recipients.set(subject.id, subject);
@@ -168,9 +295,42 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
     const covered = entries.get(sourceOf(row)) ?? [];
     // The entries are billed once the document they are on is issued: its own, or the proforma it follows.
     const billed = (all.get(sourceOf(row)) ?? row).status === 'issued';
-    const entriesCents = covered.reduce((sum, entry) => sum + worth(entry, practice?.hourlyRateCents ?? null, rates, billed), 0);
+    const value = (entry: WorkEntry) => worth(entry, practice?.hourlyRateCents ?? null, rates, billed);
+    const entriesCents = covered.reduce((sum, entry) => sum + value(entry), 0);
+    // The fee is the work's (time and fixed fees); an expense is a line of its own, taxable or advanced (spec §2.2).
+    const workCents = covered.filter((entry) => entry.kind !== 'expense').reduce((sum, entry) => sum + value(entry), 0);
+    const taxableCents = covered.filter((entry) => entry.kind === 'expense' && entry.expenseKind === 'taxable').reduce((sum, entry) => sum + value(entry), 0);
+    const exemptCents = covered.filter((entry) => entry.kind === 'expense' && entry.expenseKind !== 'taxable').reduce((sum, entry) => sum + value(entry), 0);
     const issued = row.status === 'issued';
-    const amount = issued ? (row.amountCents ?? 0) : (row.amountCents ?? entriesCents);
+    const amount = issued ? (row.amountCents ?? 0) : (row.amountCents ?? workCents);
+    const regime = (row.taxRegime ?? (issued ? null : firm.taxRegime)) as TaxRegime | null;
+    const docRates = ratesOf(row, firm);
+    // What it deducts (§4): issued, what it wrote; an invoice that follows a proforma, what the proforma deducted; a
+    // draft, what is left of each issued advance of the practice, the oldest first, up to its fee. An advance deducts none.
+    let deductions: Deduction[] = [];
+    if (issued) deductions = parseDeductions(row.deductionsJson);
+    else if (row.proformaId !== null) deductions = parseDeductions(all.get(row.proformaId)?.deductionsJson ?? null);
+    else if (!row.advance) {
+      let room = amount;
+      for (const advance of advancesOf(row.practiceId)) {
+        const cents = Math.min(Math.max(0, advance.fee - advance.settled), room);
+        if (cents <= 0) continue;
+        deductions.push({ key: advance.key, cents });
+        room -= cents;
+      }
+    }
+    const lines: DocumentLines = issued
+      ? (row.linesJson === null ? legacyLines(amount) : (JSON.parse(row.linesJson) as DocumentLines))
+      : linesOf({
+        grossFeeCents: amount,
+        advancesCents: deductions.reduce((sum, d) => sum + d.cents, 0),
+        taxableCents,
+        exemptCents,
+        regime: regime ?? 'ordinary',
+        rates: docRates,
+        withholding: row.withholding,
+        stamp: row.stamp,
+      });
     const got = collectedOn(row);
     const where = state(row);
     const recipient = row.recipientSubjectId === null ? undefined : recipients.get(row.recipientSubjectId);
@@ -178,11 +338,15 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
     if (!issued) {
       if (!recipient || recipient.deletedAt !== null) missing.push('recipient');
       if (row.reason === null) missing.push('reason');
-      if (amount <= 0) missing.push('amount');
+      // Nothing to ask is something missing, unless the advances it deducts cover it all (spec §4).
+      if (lines.totalCents <= 0 && lines.advancesCents === 0) missing.push('amount');
       if (row.kind === 'invoice' && (row.invoiceNumber === null || row.invoicedOn === null)) missing.push('invoiceNumber');
     }
+    const myAdvance = row.advance ? byKey.get(advanceKey(row)) : undefined;
+    const advanceSettled = row.advance ? (all.get(advanceKey(row)) ?? row).settledCents : 0;
     out.set(row.id, {
       entries: covered,
+      deductions,
       document: {
         id: row.id,
         version: row.version,
@@ -200,12 +364,24 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
         amountCents: amount,
         amountSet: issued || row.amountCents !== null,
         entriesCents,
+        regime,
+        rates: docRates,
+        ownRates: { generalExpensesBp: row.generalExpensesBp, cpaBp: row.cpaBp, vatBp: row.vatBp, withholdingBp: row.withholdingBp },
+        withholding: row.withholding,
+        stamp: row.stamp,
+        lines,
+        totalCents: lines.totalCents,
+        netCents: lines.netCents,
+        advance: row.advance,
+        advanceSettledCents: advanceSettled,
+        advanceLeftCents: row.advance ? Math.max(0, (myAdvance?.fee ?? lines.feeCents) - advanceSettled) : 0,
+        deductions: deductions.flatMap((d) => { const ref = refOfKey(d.key); return ref ? [{ advance: ref, cents: d.cents }] : []; }),
         entriesMinutes: covered.reduce((sum, entry) => sum + (entry.kind === 'time' ? (entry.minutes ?? 0) : 0), 0),
         entriesCount: covered.length,
         issuedOn: row.issuedOn,
         collectedCents: got.cents,
         collectedOn: got.on,
-        outstandingCents: where === 'draft' || where === 'invoiced' ? 0 : Math.max(0, amount - got.cents),
+        outstandingCents: where === 'draft' || where === 'invoiced' ? 0 : Math.max(0, lines.netCents - got.cents),
         missing,
         notes: row.notes,
         createdAt: iso(row.createdAt),
@@ -366,16 +542,45 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
       if (input.take || input.entryIds !== undefined) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
       proforma = await proformaFor(tx, practice.id, input.proformaId);
     }
+    if (input.advance && (input.take || input.entryIds !== undefined || input.proformaId !== undefined)) {
+      throw new AppError(400, "Il documento di un acconto non ha voci: vale l'importo dell'acconto.");
+    }
+    if (input.advanceNetCents !== undefined && !input.advance) throw new AppError(400, "L'importo dell'acconto si indica solo sul documento di un acconto.");
+    if (input.advanceNetCents !== undefined && input.amountCents !== undefined) throw new AppError(400, "Si indica l'importo dell'acconto oppure il compenso, non tutti e due.");
+    // An invoice from a proforma takes its lines' settings too; an advance's document is an advance's.
+    const lineSettings = {
+      withholding: input.withholding ?? proforma?.withholding ?? false,
+      stamp: input.stamp ?? proforma?.stamp ?? true,
+      generalExpensesBp: input.generalExpensesBp !== undefined ? input.generalExpensesBp : (proforma?.generalExpensesBp ?? null),
+      cpaBp: input.cpaBp !== undefined ? input.cpaBp : (proforma?.cpaBp ?? null),
+      vatBp: input.vatBp !== undefined ? input.vatBp : (proforma?.vatBp ?? null),
+      withholdingBp: input.withholdingBp !== undefined ? input.withholdingBp : (proforma?.withholdingBp ?? null),
+      // An invoice that follows a proforma is what the proforma is: an advance's, or not.
+      advance: proforma ? proforma.advance : (input.advance ?? false),
+      // An invoice that follows an issued proforma bills what it asked, with its regime.
+      taxRegime: proforma?.taxRegime ?? null,
+    };
+    // An advance asked as what the client pays: the fee whose lines make that net, with the firm's regime (spec §4).
+    let advanceFee: number | undefined;
+    if (input.advanceNetCents !== undefined) {
+      const firm = await organisationOf(tx);
+      const fee = feeForNet(input.advanceNetCents, {
+        advancesCents: 0, taxableCents: 0, exemptCents: 0, regime: firm.taxRegime as TaxRegime, rates: ratesOf(lineSettings, firm), withholding: lineSettings.withholding, stamp: lineSettings.stamp,
+      });
+      if (fee === null) throw new AppError(400, "Con il bollo nessun compenso dà esattamente questo importo: indicare il compenso dell'acconto, o togliere il bollo.");
+      advanceFee = fee;
+    }
     // An invoice from a proforma starts as its copy: each field is the lawyer's to change.
     const data = {
       kind: input.kind,
       proformaId: proforma?.id ?? null,
       recipientSubjectId: input.recipientSubjectId !== undefined ? input.recipientSubjectId : (proforma?.recipientSubjectId ?? null),
       reason: input.reason !== undefined ? input.reason : (proforma?.reason ?? null),
-      amountCents: input.amountCents !== undefined ? input.amountCents : (proforma?.amountCents ?? null),
+      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma ? await feeCarriedFrom(tx, proforma) : null)),
       invoiceNumber: input.invoiceNumber ?? null,
       invoicedOn: input.invoicedOn ?? null,
       notes: input.notes ?? null,
+      ...lineSettings,
     };
     await assertRecipient(tx, data.recipientSubjectId, proforma?.recipientSubjectId ?? null);
     // The number: the practice's code and its counter, which counts every document ever made for it, the trash included.
@@ -408,6 +613,7 @@ export function updateFeeDocument(userId: string, id: string, input: z.infer<typ
       throw new AppError(409, 'Una parcella emessa ha il suo numero e la sua data.', 'fee_document_incomplete');
     }
     if (entryIds !== undefined && row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
+    if (entryIds !== undefined && row.advance) throw new AppError(400, "Il documento di un acconto non ha voci: vale l'importo dell'acconto.");
     await assertRecipient(tx, patch.recipientSubjectId, row.recipientSubjectId);
     const code = await practiceCodeOf(tx, row.practiceId);
     const moved = entryIds !== undefined && (await setEntries(tx, registerId, row, code, entryIds));
@@ -427,6 +633,7 @@ export function takeEntries(userId: string, id: string, input: z.infer<typeof fe
     assertVersion(row.version, input.version);
     if (row.status === 'issued') throw new AppError(409, ISSUED, 'fee_document_issued');
     if (row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
+    if (row.advance) throw new AppError(400, "Il documento di un acconto non ha voci: vale l'importo dell'acconto.");
     const count = await takeAll(tx, registerId, row, await practiceCodeOf(tx, row.practiceId));
     if (count > 0) assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { version: { increment: 1 } } })).count);
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
@@ -445,8 +652,18 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
     assertVersion(row.version, input.version);
     if (row.status === 'issued') throw new AppError(409, ISSUED, 'fee_document_issued');
     if (row.proformaId !== null) await proformaFor(tx, row.practiceId, row.proformaId, row.id);
-    const { document, entries } = (await describe(tx, [row])).get(row.id) as Described;
+    const { document, entries, deductions } = (await describe(tx, [row])).get(row.id) as Described;
     if (document.missing.length > 0) return { missing: document.missing };
+    // An advance's invoice bills no less fee than its proforma already gave the documents that deducted it.
+    if (row.advance && row.proformaId !== null) {
+      const key = await tx.workFeeDocument.findUnique({ where: { id: row.proformaId }, select: { settledCents: true } });
+      if (key && document.lines.feeCents < key.settledCents) {
+        throw new AppError(409, "Il compenso della parcella d'acconto è minore di quanto del suo proforma è già stato dedotto: riaprire prima i documenti che lo deducono.", 'advance_settled');
+      }
+    }
+    if ((input.totalCents !== undefined && input.totalCents !== document.totalCents) || (input.netCents !== undefined && input.netCents !== document.netCents)) {
+      throw new AppError(409, 'Le cifre del documento sono cambiate da quando la pagina le ha lette: rileggerle prima di emetterlo.', 'fee_document_changed');
+    }
     if (row.proformaId === null) {
       // The rate that applied to each time entry that had none of its own, written once, member by member.
       const practice = await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { hourlyRateCents: true } });
@@ -461,9 +678,27 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
       }
       await logChangesOf(tx, registerId, 'entry', document.practice.code, written);
     }
-    const data = { status: 'issued', issuedOn: input.issuedOn, amountCents: document.amountCents };
+    // The lines are written as the lawyer saw them, with the regime and the percentages they followed (spec §3.5), and
+    // never recomputed; the advances it deducted are settled by it (§4).
+    const data = {
+      status: 'issued',
+      issuedOn: input.issuedOn,
+      amountCents: document.amountCents,
+      taxRegime: document.regime ?? 'ordinary',
+      ...document.rates,
+      linesJson: JSON.stringify(document.lines),
+      totalCents: document.totalCents,
+      netCents: document.netCents,
+      deductionsJson: deductions.length === 0 ? null : JSON.stringify(deductions.map((d) => ({ advanceId: d.key, cents: d.cents }))),
+    };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
-    await logChanges(tx, registerId, 'feeDocument', document.practice.code, row, data);
+    const { linesJson: _lines, deductionsJson: _deductions, ...logged } = data;
+    await logChanges(tx, registerId, 'feeDocument', document.practice.code, row, logged);
+    // What it deducted is taken from each advance, exactly; an invoice that follows a proforma took nothing more than
+    // its proforma did, which deducted it already.
+    if (row.proformaId === null) {
+      for (const d of deductions) await tx.workFeeDocument.updateMany({ where: { id: d.key }, data: { settledCents: { increment: d.cents }, version: { increment: 1 } } });
+    }
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }
@@ -480,11 +715,26 @@ export function reopenFeeDocument(userId: string, id: string, input: z.infer<typ
     if (await tx.workFeeDocument.findFirst({ where: { proformaId: row.id, deletedAt: null }, select: { id: true } })) {
       throw new AppError(409, 'Questo proforma ha la sua parcella: eliminare prima la parcella.', 'proforma_invoiced');
     }
+    // The final document that deducted an advance goes first, as an invoice goes before its proforma.
+    const keyDoc = row.advance ? await tx.workFeeDocument.findUnique({ where: { id: advanceKey(row) }, select: { settledCents: true } }) : null;
+    if (keyDoc && keyDoc.settledCents > 0) {
+      throw new AppError(409, "L'acconto è già dedotto da un documento emesso: riaprire prima quel documento.", 'advance_settled');
+    }
     if ((await tx.workCollection.count({ where: { feeDocumentId: row.id, deletedAt: null } })) > 0) {
       throw new AppError(409, 'Sul documento è registrato un incasso: toglierlo prima di riaprire il documento.', 'fee_document_collected');
     }
-    const data = { status: 'draft', issuedOn: null };
+    // A draft again: its lines follow its entries and its percentages, which keep what it was issued with. One issued
+    // before the lines keeps its fee without its expenses (`legacyFee`), which are lines of their own now.
+    const fee = await legacyFee(tx, row);
+    const data = {
+      status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null,
+      ...(fee !== null ? { amountCents: fee } : {}),
+    };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
+    // What it deducted goes back to each advance, exactly (an invoice that follows a proforma deducted nothing itself).
+    if (row.proformaId === null) {
+      for (const d of parseDeductions(row.deductionsJson)) await tx.workFeeDocument.updateMany({ where: { id: d.key }, data: { settledCents: { decrement: d.cents }, version: { increment: 1 } } });
+    }
     await logChanges(tx, registerId, 'feeDocument', await practiceCodeOf(tx, row.practiceId), row, data);
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });

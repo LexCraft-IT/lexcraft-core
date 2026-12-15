@@ -440,14 +440,15 @@ class Resolver:
         if ref.corte in EU_COURTS:
             return await self._eu(ref)
         if ref.corte == "corte_costituzionale":
-            # v2 since the reader splits an epigrafe that holds the reasoning (2026-10-04): the
-            # entries cached before, under "corte_cost:<numero>:<anno>", keep it unsplit for up
-            # to 30 days, and a new key never serves them (the sweep deletes them once expired).
-            # Raise the version whenever the reader changes the shape of what it returns — the
-            # shape only (blocks, `\n`): a change of characters is refused by
-            # test_decisions_text_frozen.py (design 2026-10-05 §8.5).
+            # v3 since the epigrafe opens with the court's head, the bench included (13 December
+            # 2026, owner's order: the one change of characters the freeze has allowed); v2
+            # since the reader splits an epigrafe that holds the reasoning (2026-10-04). The
+            # entries cached under an older key keep the old text for up to 30 days, and a new key
+            # never serves them (the sweep deletes them once expired). Raise the version whenever
+            # the reader changes the shape of what it returns: a change of characters is refused
+            # by test_decisions_text_frozen.py (design 2026-10-05 §8.5) unless the owner orders it.
             decision = await self._lookup(
-                f"corte_cost:v2:{ref.numero}:{ref.anno}", "corte_costituzionale",
+                f"corte_cost:v3:{ref.numero}:{ref.anno}", "corte_costituzionale",
                 CORTE_COST_TIMEOUT, lambda: self.corte_cost.lookup(ref.numero, ref.anno))
             if decision is None:
                 return Outcome("non_trovata", motivo="inesistente")

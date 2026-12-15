@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { AccessHolder, USER_NEEDED_WINDOW_MS, parseAccessLine } from '../../src/local/access';
+import { AccessHolder, OPEN_WEB_WINDOW_MS, USER_NEEDED_WINDOW_MS, parseAccessLine, webPagePath } from '../../src/local/access';
 import { onlineStatus } from '../../src/local/onlineStatus';
 import { call } from './http';
 
@@ -94,5 +94,54 @@ describe('POST /api/local/online/sign-in (§7.2-7.3)', () => {
     const answer = await call(port, { method: 'POST', path: '/api/local/online/sign-in', headers: { 'x-visualex-client': 'web' }, body: {} });
     expect(answer.status).toBe(409);
     expect(JSON.parse(answer.text).code).toBe('online_unavailable');
+  });
+});
+
+describe('POST /api/local/online/open (spec 2026-12-13-search-two-views §3.3)', () => {
+  let now = 1_700_000_000_000;
+  const holder = (lines: string[]) => new AccessHolder({ write: (line) => { lines.push(line); }, now: () => now });
+  const open = (port: number, body: unknown, web = true) => call(port, {
+    path: '/api/local/online/open', method: 'POST', body,
+    headers: web ? { 'x-visualex-client': 'web' } : {},
+  });
+
+  it('takes any path of the web, and refuses what could leave the origin', () => {
+    for (const path of ['/', '/forum/community', '/learn/ripasso', '/?q=art.%202043%20c.c.#discussione', '/forum/community/abc-123']) {
+      expect(webPagePath(path), path).toBe(path);
+    }
+    // A line ending or a second line never passes: the check reads the whole string (no multiline `$`).
+    for (const path of ['/x\n', '/x\r', '/x\r\nLEXCRAFT_PICK id=a mode=open', '', 'forum', '//evil.example/x', '/\\evil.example', '/a b', 'https://evil.example/', '/città', '/\nx', `/${'a'.repeat(600)}`, 42, null]) {
+      expect(webPagePath(path), String(path)).toBeNull();
+    }
+  });
+
+  it('tells the shell the path as it is, once a second, and never says the origin', async () => {
+    const lines: string[] = [];
+    const port = await start(holder(lines));
+    expect((await open(port, { path: '/forum/community?ordine=voti' })).status).toBe(202);
+    expect(lines).toEqual(['LEXCRAFT_OPEN_WEB path=/forum/community?ordine=voti\n']);
+    expect((await open(port, { path: '/learn' })).status).toBe(429);
+    now += OPEN_WEB_WINDOW_MS;
+    expect((await open(port, { path: '/learn' })).status).toBe(202);
+    expect(lines).toHaveLength(2);
+  });
+
+  it('refuses a path that is not one, a write without the web header, and a build with no online origin', async () => {
+    const lines: string[] = [];
+    const port = await start(holder(lines));
+    expect((await open(port, { path: '//evil.example' })).status).toBe(400);
+    expect((await open(port, { path: '/forum' }, false)).status).toBe(403);
+    expect(lines).toEqual([]);
+    await new Promise<void>((resolve) => { server!.closeAllConnections(); server!.close(() => resolve()); server = null; });
+    expect((await open(await start(null), { path: '/forum' })).status).toBe(409);
+  });
+
+  it('keeps its window apart from «Collega»\'s', async () => {
+    const lines: string[] = [];
+    const access = holder(lines);
+    access.signInAsked();
+    expect(access.openWebAsked('/forum')).toBe(true);
+    expect(lines).toHaveLength(2);
+    expect(USER_NEEDED_WINDOW_MS).toBeGreaterThan(OPEN_WEB_WINDOW_MS);
   });
 });

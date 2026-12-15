@@ -168,7 +168,7 @@ describe('POST /api/dossiers/:id/decisions', () => {
     parseDown = false;
     stubPythonApi();
     alice = await createTestUser('decisions-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' })).body.id;
   });
   afterEach(() => {
     nock.cleanAll();
@@ -414,7 +414,7 @@ describe('the ECtHR case\'s name, on the routes that take content from a request
     parseDown = false;
     stubPythonApi();
     alice = await createTestUser('decisions-edu-name');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' })).body.id;
   });
   afterEach(() => {
     nock.cleanAll();

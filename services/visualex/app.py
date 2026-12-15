@@ -34,7 +34,8 @@ from visualex_api.services.eurlex_dates import eu_act_dates
 from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
 from visualex_api.tools.browser import BrowserUnavailable, available as browser_available
-from visualex_api.services.akn_parser import comparable_article_key
+from visualex_api.services.akn_parser import comparable_article_key, normalize_article_key
+from visualex_api.tools.article_hints import article_hints
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
@@ -56,7 +57,9 @@ from visualex_api.services.normattiva_parts import (
 )
 from types import SimpleNamespace
 
+from visualex_api.services import akn_fetch
 from visualex_api.services.akn_fetch import fetch_act_index
+from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
 from visualex_api.services.authorities.resolver import sweep_measure_caches
@@ -475,6 +478,40 @@ def _measured_code(url) -> bool:
     return any(urn == code or urn.startswith(code + ":") for code in _MEASURED_CODES)
 
 
+def _served_in_force(validity, extra, upcoming_asked) -> bool:
+    """Whether the text served is the one in force today, as its page states it: never a later
+    text asked for (`upcoming`, G-357) or served because nothing is in force today
+    (`not_in_force`), and only with a window the page states `current`. What cannot be told
+    is not in force, for the commi's starts (R2): they are aligned on today's export."""
+    if upcoming_asked or (extra or {}).get('not_in_force'):
+        return False
+    return isinstance(validity, dict) and validity.get('state') == 'current'
+
+
+async def _comma_starts_for(nv, article_text):
+    """Where each comma of the article begins in `article_text` (`comma_starts`, rifinitura R2),
+    or None. Only for the text in force, read from the HTML page: the act's AKN index, which
+    holds the commi's openings, is today's. The index is read only if already kept; a cold one
+    is fetched apart (`warm_act_index`) and the next read carries the starts."""
+    if nv.data_versione or (isinstance(nv.versione, str) and nv.versione.strip().lower() == 'originale'):
+        return None
+    if text_source_of(article_text) != 'html' or not nv.numero_articolo:
+        return None
+    act_url = str(nv.urn).split('~')[0]  # as /fetch_rubriche keys it: one download for both
+    index = await akn_fetch.cached_act_index([act_url, getattr(nv.norma, 'url', None)])
+    if index is None:
+        akn_fetch.warm_act_index(act_url)
+        return None
+    key = normalize_article_key(nv.numero_articolo)
+    # The dominant part first (a code's body), then each part: the served text says which.
+    for openings in (m.get(key) for m in (index.commi, *index.parts_commi.values())):
+        if openings:
+            found = await asyncio.to_thread(locate_commas, article_text, openings)
+            if found:
+                return found
+    return None
+
+
 class NormaController:
     def __init__(self, *, cors_origins: list[str] | None = None):
         """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
@@ -600,7 +637,9 @@ class NormaController:
             if validity:
                 result['validity'] = validity
             result.update(extra)
-            result.update(await self._page_extras_for(scraper, nv, url, article_text))
+            result.update(await self._page_extras_for(
+                scraper, nv, url, article_text,
+                in_force=_served_in_force(validity, extra, upcoming_asked)))
             self.citex.mark(result)
             return result
 
@@ -845,9 +884,13 @@ class NormaController:
         # request where NOTHING exists is an error.
         if missing_articles and not norma_visitata_list:
             hint = ''
+            details = {}
             named = '' if explicit_dispositivo else asked_annex
             if named is not None and len(missing_articles) == 1:
                 hint = await self._where_else_in_tree(norma, missing_articles[0], named)
+            if len(missing_articles) == 1:
+                details = await self._refusal_hints(
+                    norma, missing_articles[0], '' if explicit_dispositivo else annex_value)
             # Named a part (an annex, or the dispositivo): the article may be elsewhere in the
             # act, so the refusal says which part it looked in, never "not in the act".
             if explicit_dispositivo:
@@ -855,7 +898,8 @@ class NormaController:
             else:
                 where = f"nell'allegato {asked_annex} di" if asked_annex is not None else "in"
             raise ArticleNotInActError(
-                f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}"
+                f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}",
+                details=details,
             )
 
         if part or comma:
@@ -1349,6 +1393,20 @@ class NormaController:
             places.append(("nell'allegato " if len(annexes) == 1 else "negli allegati ") + ", ".join(annexes))
         return f": su Normattiva l'art. {article} si trova {' e '.join(places)}"
 
+    async def _refusal_hints(self, norma, article, scope):
+        """The refused article's part's last article and, for a slip of one key, the article
+        meant (`tools/article_hints.py`), from the tree the existence check has just read
+        (get_tree is cached): no new request. `{}` when the tree cannot be read."""
+        try:
+            tree_result = await get_tree(getattr(norma, 'url', None) or str(norma), link=False,
+                                         details=False, return_metadata=True)
+        except Exception:  # noqa: BLE001 - a hint never fails the refusal
+            return {}
+        articles = tree_result[0] if isinstance(tree_result, (tuple, list)) and len(tree_result) == 3 else tree_result
+        if isinstance(articles, str) or not articles:
+            return {}
+        return article_hints(articles, article, scope)
+
     def get_scraper_for_norma(self, normavisitata):
         act_type_normalized = normavisitata.norma.tipo_atto.lower()
         log.debug("Determining scraper for norma", act_type=act_type_normalized)
@@ -1494,7 +1552,7 @@ class NormaController:
             return False
 
     @staticmethod
-    async def _page_extras_for(scraper, nv, url, article_text):
+    async def _page_extras_for(scraper, nv, url, article_text, in_force=False):
         """What a Normattiva article page says beside its text: its update notes (G-386) and the
         parts a split article is cut into (G-387). For an EU act, its dates (`eu_dates`, from
         CELLAR, collaudo F20). `{}` for any other source.
@@ -1554,6 +1612,15 @@ class NormaController:
         if getattr(nv, 'parte', None):
             # A part is one part, also when the article page that lists them has left the cache.
             fields['testo_parziale'] = True
+        else:
+            try:
+                # Only the text in force today: the openings are today's export's (`in_force`).
+                commi = await _comma_starts_for(nv, article_text) if in_force else None
+            except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
+                log.warning("Comma starts could not be read", **failure(exc))
+                commi = None
+            if commi:
+                fields['commi'] = commi
         return fields
 
     @staticmethod
@@ -1599,7 +1666,12 @@ class NormaController:
         # Beside the words, the code (`exceptions.py`): what the web words its notice from.
         # An exception of no VisuaLex class has none: `internal_error`, like any 500.
         code = getattr(exc, 'code', None) if isinstance(exc, VisuaLexError) else None
-        return jsonify({'error': str(exc), 'code': code or 'internal_error'}), status
+        body = {'error': str(exc), 'code': code or 'internal_error'}
+        # What a refusal can add (a missing article's `last_article`, `nearest_article`): never
+        # a key that would hide the two above.
+        if isinstance(exc, ArticleNotInActError):
+            body = {**{k: v for k, v in exc.details.items() if k not in body}, **body}
+        return jsonify(body), status
 
     async def fetch_norma_data(self):
         try:
@@ -1964,7 +2036,9 @@ class NormaController:
                     if validity:
                         result['validity'] = validity
                     result.update(extra)
-                    result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    result.update(await self._page_extras_for(
+                        scraper, nv, url, article_text,
+                        in_force=_served_in_force(validity, extra, upcoming_asked)))
                     self.citex.mark(result)
                     return result
                 except Exception as exc:
@@ -2325,7 +2399,7 @@ class NormaController:
         built), 400 `richiesta_non_valida`, 503 `rassegne_non_disponibili`. Reads a local file
         only; the words are never logged."""
         try:
-            args, error = rassegne_routes.body_args(await request.get_json(silent=True))
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.SEARCH_FIELDS)
             if error:
                 return jsonify(error[0]), error[1]
             answer, status = await rassegne_routes.search_rassegne(args)
@@ -2521,7 +2595,9 @@ class NormaController:
                     if validity:
                         result['validity'] = validity
                     result.update(extra)
-                    result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    result.update(await self._page_extras_for(
+                        scraper, nv, url, article_text,
+                        in_force=_served_in_force(validity, extra, upcoming_asked)))
                     self.citex.mark(result)
                     return result
                 except Exception as exc:

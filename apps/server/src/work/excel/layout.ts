@@ -339,7 +339,7 @@ export const sheetOf = (id: SheetId): SheetLayout => SHEETS.find((sheet) => shee
  *   proceeding's judge, and the written names of a responsible, a collaborator and a diary author), which the members
  *   and the parties replaced: the workbook shows the members by name and the parties in one read only column;
  * - who may see a practice (`visibility`, `groupId`) and the key it has in the web mirror (`mirrorId`), set in the app;
- * - the hourly rate agreed for a practice, which belongs to the fees and not to this layout;
+ * - the hourly rate agreed for a practice and how it is billed, which belong to the fees and not to this layout;
  * - the id of the member who validated a rule (the «Validata da» column shows the name, or the catalogue's own mark);
  * - the change log's author as a member's id: the log's «Autore» column shows the member's name.
  */
@@ -347,7 +347,7 @@ export const NOT_IN_WORKBOOK: Readonly<Record<'WorkPractice' | 'WorkProceeding' 
   WorkPractice: [
     'id', 'registerId', 'dossierId', 'version', 'createdAt', 'updatedAt', 'deletedAt',
     'client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec', 'responsible', 'collaborator',
-    'visibility', 'groupId', 'mirrorId', 'hourlyRateCents',
+    'visibility', 'groupId', 'mirrorId', 'hourlyRateCents', 'billingMode',
   ],
   WorkProceeding: ['id', 'registerId', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'judge'],
   WorkEvent: ['id', 'registerId', 'computedBy', 'version', 'createdAt', 'updatedAt', 'deletedAt', 'responsible'],

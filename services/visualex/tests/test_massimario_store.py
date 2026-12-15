@@ -471,7 +471,7 @@ def find(path, words, **kw):
 
 
 def test_a_search_without_a_store_says_so(path):
-    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "items": [], "next_cursor": None}
+    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "anni": [], "items": [], "next_cursor": None}
 
 
 def test_a_search_reads_every_volume_newest_first(path):
@@ -525,6 +525,38 @@ async def test_route_search_in_every_volume(client, path):
     assert ids(await more.get_json()) == ["massimario|9001|9121|0"]
 
 
+def test_search_keeps_the_years_asked_orders_them_and_counts_every_year(path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    every = find(path, ["ingiusto"], archivio=None)
+    assert every["anni"] == [{"anno": 2024, "passi": 1}, {"anno": 2019, "passi": 1}]
+    # the years of the archive kept
+    assert find(path, ["ingiusto"], archivio="civile")["anni"] == [{"anno": 2019, "passi": 1}]
+    recent = find(path, ["ingiusto"], archivio=None, anno_dal=2020)
+    assert ids(recent) == ["massimario|9002|9111|0"] and recent["total"] == 1
+    assert recent["archivi"] == [{"archivio": "penale", "passi": 1}]
+    # the chips: every year, whatever the years kept
+    assert recent["anni"] == every["anni"]
+    oldest = find(path, ["ingiusto"], archivio=None, ascending=True)
+    assert [i["volume"]["id"] for i in oldest["items"]] == [9001, 9002]
+    # oldest first, each volume still in reading order
+    newest = find(path, ["2043"], archivio=None)
+    ascending = find(path, ["2043"], archivio=None, ascending=True)
+    assert len(ascending["items"]) >= 2
+    by_volume = lambda answer, v: [i["id"] for i in answer["items"] if i["volume"]["id"] == v]
+    assert by_volume(ascending, 9001) == by_volume(newest, 9001)
+    assert find(path, ["ingiusto"], archivio=None, anno_dal=2020, anno_al=2023)["items"] == []
+
+
+async def test_route_search_takes_the_years_and_the_order(client, path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    response = await client.post("/search_rassegne", json={"q": "ingiusto", "anno_al": 2020, "ordine": "asc"})
+    body = await response.get_json()
+    assert response.status_code == 200 and [i["volume"]["id"] for i in body["items"]] == [9001]
+    assert len(body["anni"]) == 2
+
+
 async def test_route_search_without_a_store(client):
     response = await client.post("/search_rassegne", json={"q": "danno"})
     assert response.status_code == 200 and (await response.get_json())["volumi"] == 0
@@ -541,6 +573,10 @@ async def test_route_search_without_a_store(client):
     ({"q": "danno", "limit": 51}, "limit"),
     ({"q": "danno", "urn": CC_2043}, "urn"),
     ({"q": "danno", "anno": 2024}, "anno"),
+    ({"q": "danno", "anno_dal": 1899}, "anno_dal"),
+    ({"q": "danno", "anno_al": "2020a"}, "anno_al"),
+    ({"q": "danno", "anno_dal": 2024, "anno_al": 2020}, "anno_dal"),
+    ({"q": "danno", "ordine": "su"}, "ordine"),
     ({"q": ["danno"]}, "q"),
 ])
 async def test_route_search_validation(client, body, field):
@@ -853,3 +889,57 @@ async def test_route_volumes_unexpected_failure_is_a_500_that_names_the_route_on
     logged = out.out + out.err + caplog.text
     assert "Rassegne volumes read failed unexpectedly" in logged and route in logged and "RuntimeError" in logged
     assert "918273645" not in logged and "564738291" not in logged
+
+
+def test_the_store_imports_where_there_is_no_fcntl():
+    """Windows has no fcntl: the desktop app's scrapers' process imports the store there too (it failed to start on
+    Windows, 13 December 2026, `ModuleNotFoundError: No module named 'fcntl'`)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "import sys, types, importlib.abc\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'fcntl': raise ImportError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "sys.modules.pop('fcntl', None)\n"
+        "sys.modules['msvcrt'] = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None)\n"
+        "from visualex_api.services.massimario import store\n"
+        "assert store.fcntl is None\n"
+        "print('ok')\n"
+    )
+    here = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, "-c", code], cwd=here, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr[-1500:]
+
+
+def test_the_windows_lock_takes_and_frees_the_first_byte(tmp_path, monkeypatch):
+    """The Windows branch, in process: msvcrt's lock taken and freed at the file's first byte, a held one StoreBusy."""
+    import types
+
+    from visualex_api.services.massimario import store
+
+    calls = []
+    held = {"taken": False}
+
+    def locking(fd, mode, nbytes):
+        position = __import__("os").lseek(fd, 0, 1)
+        calls.append((mode, position, nbytes))
+        if mode == 2:  # LK_NBLCK
+            if held["taken"]:
+                raise PermissionError(13, "locked")
+            held["taken"] = True
+        else:
+            held["taken"] = False
+
+    monkeypatch.setattr(store, "fcntl", None)
+    monkeypatch.setattr(store, "msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking), raising=False)
+    path = tmp_path / "rassegne.sqlite3"
+    with store._build_lock(path):
+        with pytest.raises(store.StoreBusy):
+            with store._build_lock(path):
+                pass
+    assert calls[0] == (2, 0, 1) and calls[-1] == (0, 0, 1)
+    assert held["taken"] is False

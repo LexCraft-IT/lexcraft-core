@@ -283,7 +283,7 @@ async def test_a_corte_costituzionale_decision_cached_before_the_split_is_never_
     out = await _resolver(corte_cost=FakeCorteCost([split]), cache=cache).resolve(
         parse_reference({"corte": "corte_costituzionale", "numero": 3, "anno": 2014}, TODAY))
     assert out.decisione.testo == split.testo
-    assert "corte_cost:v2:3:2014" in cache.stores["decisions_found"]
+    assert "corte_cost:v3:3:2014" in cache.stores["decisions_found"]
 
 
 async def test_a_cassazione_decision_cached_before_the_paragraphs_is_never_served():

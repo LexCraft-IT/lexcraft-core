@@ -106,6 +106,8 @@ model WorkPractice {
   deletedAt             DateTime? @map("deleted_at") /// class: personal; mirror: confirm
   // What was agreed for this matter, an hour (spec 2026-12-07 §3): it comes before the member's own rate.
   hourlyRateCents       Int?      @map("hourly_rate_cents") /// class: personal; mirror: confirm
+  // How the practice is billed (spec 2026-12-13 §2.3): hourly, flat, per act. Empty: the firm's.
+  billingMode           String?   @map("billing_mode") /// class: non-personal; mirror: yes
 
   register    WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
   // NoAction (checked at the end of the statement): deleting a dossier never silently deletes the firm's practice with
@@ -497,6 +499,16 @@ model WorkParty {
 model WorkOrganisation {
   id        String   @id @default(uuid()) /// class: personal; mirror: never
   name      String /// class: personal; mirror: never
+  // The firm's accounting (spec 2026-12-13-work-contabilita-design §2.4, §3.1): the regime, the percentages a document
+  // starts from (basis points), how a practice is billed by default, and whether hours are recorded at all. The regime
+  // and the percentages are personal: for a lawyer alone, the flat-rate regime says how much he earns.
+  taxRegime         String   @default("ordinary") @map("tax_regime") /// class: personal; mirror: confirm
+  generalExpensesBp Int      @default(1500) @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp             Int      @default(400) @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp             Int      @default(2200) @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp     Int      @default(2000) @map("withholding_bp") /// class: personal; mirror: confirm
+  billingMode       String   @default("hourly") @map("billing_mode") /// class: non-personal; mirror: yes
+  timeTracking      Boolean  @default(true) @map("time_tracking") /// class: non-personal; mirror: yes
   version   Int      @default(1) /// class: non-personal; mirror: yes
   createdAt DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
@@ -622,6 +634,9 @@ model WorkEntry {
   proceedingId  String?   @map("proceeding_id") /// class: non-personal; mirror: yes
   eventId       String?   @map("event_id") /// class: non-personal; mirror: yes
   kind          String /// class: non-personal; mirror: yes
+  // An expense's kind for a document's lines (spec 2026-12-13 §2.2): advanced in the client's name, or taxable. Empty
+  // on time and fees; an expense written before it reads «exempt».
+  expenseKind   String?   @map("expense_kind") /// class: non-personal; mirror: yes
   date          String /// class: personal; mirror: confirm
   minutes       Int? /// class: personal; mirror: confirm
   amountCents   Int?      @map("amount_cents") /// class: personal; mirror: confirm
@@ -671,6 +686,26 @@ model WorkFeeDocument {
   amountCents        Int?      @map("amount_cents") /// class: personal; mirror: confirm
   issuedOn           String?   @map("issued_on") /// class: personal; mirror: confirm
   notes              String? /// class: pseudonymisable; mirror: pseudonymise
+  // A document's lines (spec 2026-12-13-work-contabilita-design §3): the withholding chosen on each document (C3),
+  // the stamp charged or not, and the draft's own percentages (empty: the firm's). Written when it is issued, with the
+  // regime, the lines and their two totals, and never recomputed; empty on a draft, which follows the firm's settings.
+  // A document issued before them has none: one amount, its total and net.
+  withholding        Boolean   @default(false) /// class: non-personal; mirror: yes
+  stamp              Boolean   @default(true) /// class: non-personal; mirror: yes
+  generalExpensesBp  Int?      @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp              Int?      @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp              Int?      @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp      Int?      @map("withholding_bp") /// class: personal; mirror: confirm
+  taxRegime          String?   @map("tax_regime") /// class: personal; mirror: confirm
+  linesJson          String?   @map("lines_json") /// class: personal; mirror: confirm
+  totalCents         Int?      @map("total_cents") /// class: personal; mirror: confirm
+  netCents           Int?      @map("net_cents") /// class: personal; mirror: confirm
+  // An advance's document (spec §4, C5): billed when the advance is paid. `settledCents` is how much of its fee the
+  // issued documents of the practice deducted so far, kept on the proforma of an advance's pair (the pair is one
+  // advance); `deductionsJson` is what an issued document deducted, advance by advance, given back when it is reopened.
+  advance            Boolean   @default(false) /// class: non-personal; mirror: yes
+  settledCents       Int       @default(0) @map("settled_cents") /// class: personal; mirror: confirm
+  deductionsJson     String?   @map("deductions_json") /// class: personal; mirror: confirm
   version            Int       @default(1) /// class: non-personal; mirror: yes
   createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm

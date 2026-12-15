@@ -85,7 +85,7 @@ describe.skipIf(!onLocalFile)('the answers have the keys the contract names', ()
   it('Organisation, Member, Group', async () => {
     const api = await lawyer();
     const other = await addMember(api, 'Paolo Conti');
-    expect(keys((await api.get('/org')).body)).toEqual(['id', 'name', 'self', 'selfUnclaimed', 'version']);
+    expect(keys((await api.get('/org')).body)).toEqual(['billingMode', 'cpaBp', 'generalExpensesBp', 'id', 'name', 'self', 'selfUnclaimed', 'taxRegime', 'timeTracking', 'vatBp', 'version', 'withholdingBp']);
     const members = (await api.get('/members')).body;
     expect(keys(members)).toEqual(['members']);
     for (const member of members.members) expect(keys(member)).toEqual(['address', 'bar', 'createdAt', 'deletedAt', 'email', 'groups', 'hourlyRateCents', 'id', 'isSelf', 'name', 'pec', 'phone', 'position', 'role', 'shortName', 'state', 'taxCode', 'title', 'updatedAt', 'vatNumber', 'version']);

@@ -102,7 +102,7 @@ router.get('/connection', (_req, res) => {
 });
 
 // What is left of the day's allowance for connected applications. Reachable by
-// an exchanged token (the MCP server's `omnilex_stato_account`) and by the user.
+// an exchanged token (the MCP server's `lexcraft_stato_account`) and by the user.
 router.get('/quota', async (req, res) => {
   res.json(await delegatedQuotaStatus(userId(req)));
 });

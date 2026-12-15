@@ -68,8 +68,15 @@ class ArticleNotInActError(ResourceNotFoundError):
     The asked article (or every article of a list or range) is not in the act, or not in
     the part of it that was named. A 404 like any missing resource, with its own code, so
     the web can say «art. 20433 c.c. non esiste» instead of a generic «not found».
+
+    `details` rides beside the code in the answer (`tools/article_hints.py`): the part's
+    `last_article` and, for a slip of one key, its `nearest_article` (collaudo C1).
     """
     code = 'article_not_in_act'
+
+    def __init__(self, message: str, code: Optional[str] = None, details: Optional[dict] = None):
+        super().__init__(message, code)
+        self.details = dict(details or {})
 
 
 class RateLimitExceededError(VisuaLexError):

@@ -116,13 +116,13 @@ describe('the API under an exchanged token', () => {
 
   it('opens the routes of the table, with the user as the caller', async () => {
     const bob = await createTestUser('delegated-bob');
-    await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Di Alice' });
-    await request(app).post('/api/dossiers').set(authHeader(bob)).send({ name: 'Di Bob' });
+    await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Di Alice' });
+    await request(app).post('/api/dossiers').set(authHeader(bob)).send({ kind: 'studio', name: 'Di Bob' });
     const { apiToken } = await delegatedToken(alice);
     const list = await request(app).get('/api/dossiers').set(bearer(apiToken));
     expect(list.status).toBe(200);
     expect(list.body.map((d: { name: string }) => d.name)).toEqual(['Di Alice']);
-    const created = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: 'Da Claude' });
+    const created = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: 'Da Claude' });
     expect(created.status).toBe(201);
     const one = await request(app).get(`/api/dossiers/${created.body.id}`).set(bearer(apiToken));
     expect(one.status).toBe(200);
@@ -130,7 +130,7 @@ describe('the API under an exchanged token', () => {
 
   it('answers 403 on every route outside the table, whatever the scope', async () => {
     const { apiToken } = await delegatedToken(alice);
-    const dossier = await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Mio' });
+    const dossier = await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Mio' });
     const id = dossier.body.id;
     const outside: [string, string][] = [
       ['delete', `/api/dossiers/${id}`],
@@ -153,7 +153,7 @@ describe('the API under an exchanged token', () => {
 
   it('answers 403 on a table route whose scope the token lacks', async () => {
     const { apiToken } = await delegatedToken(alice, 'dossier:read');
-    const response = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: 'No' });
+    const response = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: 'No' });
     expect(response.status).toBe(403);
     expect(await prisma.dossier.count()).toBe(0);
   });
@@ -214,7 +214,7 @@ describe('the daily quota of delegated calls', () => {
   it('charges a dossier creation two points', async () => {
     const { apiToken } = await delegatedToken(alice);
     const before = (await request(app).get('/api/oauth/quota').set(bearer(apiToken))).body.points.remaining;
-    await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: 'Uno' });
+    await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: 'Uno' });
     const after = (await request(app).get('/api/oauth/quota').set(bearer(apiToken))).body.points.remaining;
     expect(before - after).toBe(2);
   });
@@ -222,13 +222,13 @@ describe('the daily quota of delegated calls', () => {
   it('refuses the eleventh dossier created in a day through MCP, but not through the user session', async () => {
     const { apiToken } = await delegatedToken(alice);
     for (let i = 1; i <= 10; i++) {
-      const response = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: `D${i}` });
+      const response = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: `D${i}` });
       expect(response.status).toBe(201);
     }
-    const eleventh = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: 'D11' });
+    const eleventh = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: 'D11' });
     expect(eleventh.status).toBe(429);
     expect(eleventh.body.quota).toBe('dossier_create');
-    expect((await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Mio' })).status).toBe(201);
+    expect((await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Mio' })).status).toBe(201);
     const quota = await request(app).get('/api/oauth/quota').set(bearer(apiToken));
     expect(quota.body.counters.dossier_create).toMatchObject({ limit: 10, remaining: 0 });
   });
@@ -283,7 +283,7 @@ describe('review findings on PR #57', () => {
     const { apiToken } = await delegatedToken(alice);
     const quota = async () => (await request(app).get('/api/oauth/quota').set(bearer(apiToken))).body;
     const before = await quota();
-    const refused = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ name: '' });
+    const refused = await request(app).post('/api/dossiers').set(bearer(apiToken)).send({ kind: 'studio', name: '' });
     expect(refused.status).toBe(400);
     const after = await quota();
     expect(after.points.remaining).toBe(before.points.remaining);

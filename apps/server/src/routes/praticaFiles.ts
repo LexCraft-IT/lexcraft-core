@@ -5,6 +5,7 @@ import multer from 'multer';
 import { z, ZodError } from 'zod';
 import type { Prisma, PraticaFileAzione } from '../lib/db';
 import { authenticate } from '../middleware/auth';
+import { PRATICA_UPLOADS_PER_HOUR, perUserLimit } from '../middleware/rateLimiter';
 import { AppError, issueMessage } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
 import { prisma } from '../lib/prisma';
@@ -12,6 +13,7 @@ import { provenanceFromRequest } from '../controllers/dossierController';
 import { readBlob, removeBlob, requireStore, writeBlob } from '../pratica/fileStore';
 import { EXTRACTABLE, PDF_MIME, extractText, pdfText, textToDocx } from '../pratica/docText';
 import { advisoryXactLock } from '../lib/sqlDialect';
+import { reachableDossiers } from '../middleware/practiceGate';
 
 /**
  * A case's act files and its instructions for Claude (LC50, server part; testing only, no real client files).
@@ -160,13 +162,16 @@ const ownDossier = (req: Request, _res: Response, next: NextFunction) => {
   const { dossierId } = req.params;
   if (!hasNoNul(dossierId)) return next(new AppError(404, 'Pratica non trovata.'));
   prisma.dossier
-    .findFirst({ where: { id: dossierId, userId: req.user!.id }, select: { id: true } })
+    // Online a practice is not reachable (G-800, `middleware/practiceGate.ts`): the same 404.
+    .findFirst({ where: { id: dossierId, userId: req.user!.id, ...reachableDossiers() }, select: { id: true } })
     .then((dossier) => next(dossier ? undefined : new AppError(404, 'Pratica non trovata.')))
     .catch(() => next(new AppError(500, 'Errore interno.')));
 };
 
 const files = [authenticate, storeGuard, ownDossier];
-const uploads = [authenticate, storeGuard, rejectOversized, ownDossier, uploadSingle];
+// Each upload is encrypted and written to disk: a count of its own, after the user is known and before the body is read.
+const limitUploads = perUserLimit('rl:pratica-uploads', PRATICA_UPLOADS_PER_HOUR, 3600);
+const uploads = [authenticate, limitUploads, storeGuard, rejectOversized, ownDossier, uploadSingle];
 
 // ─── Rows ────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -415,7 +420,7 @@ const attoBody = z
   .strict();
 
 /** An act as text, made a DOCX and deposited as a new file or a new version: the original is never touched. */
-router.post('/:dossierId/files/atto', files, wrap(async (req, res) => {
+router.post('/:dossierId/files/atto', [authenticate, limitUploads, storeGuard, ownDossier], wrap(async (req, res) => {
   const { nome, testo, versioneDi } = attoBody.parse(req.body);
   const buffer = textToDocx(testo);
   const originalname = `${cleanName(nome).replace(/\.docx$/i, '').slice(0, 250)}.docx`;

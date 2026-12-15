@@ -3,7 +3,7 @@ import type { Prisma, WorkEntry } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { addDays } from '../../lingo/studyDay';
 import { chunks } from '../chunks';
-import type { Entry, EntryBilling, EntryKind, EntriesPage, FeeDocumentRef, Hours } from '../contract';
+import type { Entry, EntryBilling, EntryKind, EntriesPage, ExpenseKind, FeeDocumentRef, Hours } from '../contract';
 import { appliedRate, timeValue } from '../money';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
@@ -44,13 +44,14 @@ const fields = {
   minutes,
   amountCents: v.money.min(1, { message: "L'importo deve essere maggiore di zero." }),
   rateCents: v.hourlyRate.nullable(),
+  expenseKind: v.closed(v.EXPENSE_KINDS, 'Tipo di spesa non previsto.'),
   memberId: v.uuid.nullable(),
   description,
   billable: z.boolean(),
 };
 export const createEntrySchema = z
   .object({ kind: v.closed(v.ENTRY_KINDS, 'Tipo di voce non previsto.'), practice: v.practiceCode, ...fields })
-  .partial({ proceeding: true, event: true, minutes: true, amountCents: true, rateCents: true, memberId: true, billable: true })
+  .partial({ proceeding: true, event: true, minutes: true, amountCents: true, rateCents: true, expenseKind: true, memberId: true, billable: true })
   .strict();
 export const updateEntrySchema = z.object({ ...fields, version: v.version }).partial().required({ version: true }).strict();
 export const entryQuerySchema = z.object({
@@ -101,8 +102,10 @@ function serializeEntry(row: WorkEntry, around: Around): Entry {
   return {
     id: row.id,
     version: row.version,
-    // One of the two the table's CHECK allows.
+    // One of the three the table's CHECK allows.
     kind: row.kind as EntryKind,
+    // An expense written before the kinds read as one advanced in the client's name, what a lawsuit's costs are.
+    expenseKind: row.kind === 'expense' ? ((row.expenseKind ?? 'exempt') as ExpenseKind) : null,
     practice: { code: practice?.code ?? '' },
     proceeding: row.proceedingId === null ? null : { code: around.proceedings.get(row.proceedingId) ?? '' },
     event: row.eventId === null ? null : { code: around.events.get(row.eventId) ?? '' },
@@ -214,12 +217,21 @@ export async function placeOf(tx: WorkTx, practiceId: string, proceeding: string
   return { proceedingId: row.proceeding.id, proceedingCode: row.proceeding.code, eventId: row.id, eventCode: row.code };
 }
 
-/** Time has its minutes and no amount; an expense has its amount, and neither minutes nor a rate. */
-function assertShape(kind: string, shape: { minutes: number | null; amountCents: number | null; rateCents: number | null; memberId: string | null }): void {
+/**
+ * Time has its minutes and no amount; an expense has its amount, and neither minutes nor a rate; a fixed fee (spec
+ * 2026-12-13 §2.1) has its amount, and neither minutes nor a rate. Only an expense has a kind of expense.
+ */
+function assertShape(kind: string, shape: { minutes: number | null; amountCents: number | null; rateCents: number | null; memberId: string | null; expenseKind: string | null }): void {
+  if (kind !== 'expense' && shape.expenseKind !== null) throw new AppError(400, 'Il tipo di spesa si indica solo su una spesa.');
   if (kind === 'time') {
     if (shape.minutes === null) throw new AppError(400, 'Un tempo ha la sua durata in minuti.');
     if (shape.amountCents !== null) throw new AppError(400, 'Un tempo non ha un importo: vale la sua durata per la tariffa.');
     if (shape.memberId === null) throw new AppError(400, 'Un tempo è di un membro dello studio.');
+    return;
+  }
+  if (kind === 'fee') {
+    if (shape.amountCents === null) throw new AppError(400, 'Un compenso ha il suo importo.');
+    if (shape.minutes !== null || shape.rateCents !== null) throw new AppError(400, 'Un compenso non ha durata né tariffa: vale il suo importo.');
     return;
   }
   if (shape.amountCents === null) throw new AppError(400, 'Una spesa ha il suo importo.');
@@ -271,7 +283,14 @@ export function createEntry(userId: string, input: z.infer<typeof createEntrySch
     // Who worked, or who paid the cost: the session's member when the request names nobody.
     const memberId = input.memberId === undefined ? selfOf(selfMemberId) : input.memberId;
     await assertAssignable(tx, memberId, null);
-    const shape = { minutes: input.minutes ?? null, amountCents: input.amountCents ?? null, rateCents: input.rateCents ?? null, memberId };
+    const shape = {
+      minutes: input.minutes ?? null,
+      amountCents: input.amountCents ?? null,
+      rateCents: input.rateCents ?? null,
+      memberId,
+      // An expense says whether it was advanced in the client's name (the default) or is taxable.
+      expenseKind: input.expenseKind ?? (input.kind === 'expense' ? 'exempt' : null),
+    };
     assertShape(input.kind, shape);
     const data = { kind: input.kind, date: input.date, ...shape, description: input.description, billable: input.billable ?? true };
     const row = await tx.workEntry.create({ data: { ...data, registerId, practiceId: practice.id, proceedingId: place.proceedingId ?? null, eventId: place.eventId ?? null } });
@@ -298,6 +317,7 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
       minutes: input.minutes,
       amountCents: input.amountCents,
       rateCents: input.rateCents,
+      expenseKind: input.expenseKind,
       memberId: input.memberId,
       description: input.description,
       billable: input.billable,
@@ -306,7 +326,7 @@ export function updateEntry(userId: string, id: string, input: z.infer<typeof up
     };
     const diff = changedFields(row, patch);
     if (Object.keys(diff).length === 0) return answer(tx, row);
-    assertShape(row.kind, { minutes: row.minutes, amountCents: row.amountCents, rateCents: row.rateCents, memberId: row.memberId, ...(diff as Partial<Pick<WorkEntry, 'minutes' | 'amountCents' | 'rateCents' | 'memberId'>>) });
+    assertShape(row.kind, { minutes: row.minutes, amountCents: row.amountCents, rateCents: row.rateCents, memberId: row.memberId, expenseKind: row.expenseKind, ...(diff as Partial<Pick<WorkEntry, 'minutes' | 'amountCents' | 'rateCents' | 'memberId' | 'expenseKind'>>) });
     // Only what is to be charged is on a document: no longer billable, it leaves the one it was on, a draft or one in
     // the trash (which would come back with it).
     const leaves = diff.billable === false && row.feeDocumentId !== null;

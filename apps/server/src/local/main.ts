@@ -58,6 +58,12 @@
  *     `sources_starting`; with `online` chosen and no online origin, 503 `online_unavailable`;
  * - stdout, when the lawyer presses «Collega» in the page (`POST /api/local/online/sign-in`, src/local/onlineStatus.ts):
  *   `LEXCRAFT_ACCESS_NEEDED reason=user`, at most one per 2 s, on its own window;
+ * - stdout, when the page asks to open a page of LexCraft online in the system browser (`POST
+ *   /api/local/online/open`, src/local/onlineStatus.ts; spec 2026-12-13-search-two-views §3.3):
+ *   `LEXCRAFT_OPEN_WEB path=<the path>`, at most one per second. The path starts with one `/`, is printable ASCII with
+ *   no space or backslash, at most 512 characters (`webPagePath`), so it stands in the line as it is; the
+ *   shell checks it again, joins it to its own online origin and opens the browser. A shell that does not know the
+ *   line ignores it;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,

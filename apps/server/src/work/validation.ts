@@ -108,7 +108,14 @@ export const money = cents.max(MONEY_MAX, { message: "L'importo è troppo grande
  * number a double holds exactly (`money.ts`, `timeValue`).
  */
 export const hourlyRate = z.number().int({ message: 'Una tariffa è un numero intero di centesimi.' }).min(0, { message: 'La tariffa non può essere negativa.' }).max(1_000_000_000, { message: 'La tariffa è troppo grande.' });
-export const ENTRY_KINDS = ['time', 'expense'] as const;
+export const ENTRY_KINDS = ['time', 'expense', 'fee'] as const;
+/** An expense's kind for a document's lines (spec 2026-12-13 §2.2): advanced in the client's name, or taxable. */
+export const EXPENSE_KINDS = ['exempt', 'taxable'] as const;
+/** How a practice is billed (spec 2026-12-13 §2.3). */
+export const BILLING_MODES = ['hourly', 'flat', 'per_act'] as const;
+export const TAX_REGIMES = ['ordinary', 'flat_rate'] as const;
+/** A percentage in basis points (1500 = 15%), from 0 to 100%. */
+export const basisPoints = z.number().int({ message: 'Una percentuale è in centesimi di punto, un numero intero.' }).min(0, { message: 'La percentuale non può essere negativa.' }).max(10000, { message: 'La percentuale non supera il 100%.' });
 export const ENTRY_BILLINGS = ['not_billable', 'to_bill', 'drafted', 'billed'] as const;
 export const FEE_DOCUMENT_KINDS = ['proforma', 'invoice'] as const;
 export const FEE_DOCUMENT_STATES = ['draft', 'issued', 'part_collected', 'collected', 'invoiced'] as const;

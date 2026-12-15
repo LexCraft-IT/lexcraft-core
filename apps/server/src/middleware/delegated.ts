@@ -10,6 +10,9 @@ import { createLimiter } from './rateLimiter';
 
 const DAY_SECONDS = 24 * 60 * 60;
 
+/** Said to a connected application that tries to create a practice (T170). */
+export const PRACTICES_IN_APP = 'Le pratiche dei clienti si creano in LexCraft (app), sul computer: da qui solo dossier di studio.';
+
 /** The daily allowance of delegated calls (spec section 6: placeholders to calibrate). */
 export const DELEGATED_DAILY_POINTS = parseInt(process.env.OAUTH_DAILY_POINTS || '500', 10);
 /** Named daily counters beside the points: how many of each a connected application may do a day. */
@@ -27,7 +30,7 @@ export const DELEGATED_COUNTERS: Record<DelegatedCounter, number> = {
 };
 
 const COUNTER_WORDS: Record<DelegatedCounter, string> = {
-  dossier_create: 'pratiche create',
+  dossier_create: 'dossier creati',
   note: 'note scritte',
   trash: 'eliminazioni',
   card: 'schede create',
@@ -214,6 +217,28 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
     }
     await new Promise<void>((resolve) => parseJson(req, res, () => resolve()));
     if (res.headersSent) return;
+  }
+  // LexCraft (web) holds study dossiers only (T170, G-775): a practice holds a client's facts and lives in the
+  // desktop app. A connected application creates a study dossier only and never reaches another kind, whatever MCP
+  // client it is; the list is filtered by the route (`listDossiers`).
+  if (req.method === 'POST' && req.path.replace(/\/+$/, '') === '/dossiers' && (req.body as { kind?: unknown } | undefined)?.kind !== 'studio') {
+    return refuse(res, 403, PRACTICES_IN_APP, 'practice_in_app');
+  }
+  const dossierId = /^\/dossiers\/([A-Za-z0-9_-]{1,64})(?:\/|$)/.exec(req.path)?.[1];
+  if (dossierId) {
+    let kind: string | undefined;
+    try {
+      kind = (await prisma.dossier.findFirst({ where: { id: dossierId, userId: user.id }, select: { kind: true } }))?.kind;
+    } catch (error) {
+      console.error('delegatedAuth: could not read the dossier kind:', error instanceof Error ? error.message : error);
+      res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
+      return;
+    }
+    // Not found as the route would say it: a practice's existence is not told to a connection.
+    if (kind !== undefined && kind !== 'studio') {
+      res.status(404).json({ detail: 'Dossier not found' });
+      return;
+    }
   }
   const weight = typeof route.weight === 'function' ? route.weight(req) : route.weight;
 

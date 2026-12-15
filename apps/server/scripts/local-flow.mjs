@@ -285,9 +285,10 @@ async function flow() {
   check('closing stdin stops the server within 3 s', stopped.code === 0 && stopped.ms < 3000, `exit ${stopped.code} after ${stopped.ms} ms`);
   const said = stepLines(first.stderr());
   check(
-    'the three one-time steps said what they did once, in numbers',
-    said.length === 3 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]) && /^work upgrade subjects_from_names: subjects=0( [A-Za-z]+=\d+)*$/.test(said[1])
-      && /^work upgrade event_tasks_from_events: events=0( [A-Za-z]+=\d+)*$/.test(said[2]),
+    'the four one-time steps said what they did once, in numbers',
+    said.length === 4 && /^work upgrade members_from_names: organisations=1 members=1( [A-Za-z]+=\d+)*$/.test(said[0]) && /^work upgrade subjects_from_names: subjects=0( [A-Za-z]+=\d+)*$/.test(said[1])
+      && /^work upgrade event_tasks_from_events: events=0( [A-Za-z]+=\d+)*$/.test(said[2])
+      && /^work upgrade draft_fees_without_expenses: drafts=0( [A-Za-z]+=\d+)*$/.test(said[3]),
     JSON.stringify(said),
   );
 

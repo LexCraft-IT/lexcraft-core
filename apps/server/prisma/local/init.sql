@@ -1366,6 +1366,7 @@ CREATE TABLE "work_practices" (
     "updated_at" DATETIME NOT NULL,
     "deleted_at" DATETIME,
     "hourly_rate_cents" INTEGER,
+    "billing_mode" TEXT,
     CONSTRAINT "work_practices_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_practices_dossier_id_fkey" FOREIGN KEY ("dossier_id") REFERENCES "dossiers" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_practices_responsible_member_id_fkey" FOREIGN KEY ("responsible_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -1375,7 +1376,8 @@ CREATE TABLE "work_practices" (
     CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed')),
     CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0),
     CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own')),
-    CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL))
+    CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL)),
+    CONSTRAINT "work_practices_billing_mode_check" CHECK ("billing_mode" IS NULL OR "billing_mode" IN ('hourly', 'flat', 'per_act'))
 );
 
 -- CreateTable
@@ -1667,10 +1669,20 @@ CREATE TABLE "work_parties" (
 CREATE TABLE "work_organisations" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "name" TEXT NOT NULL,
+    "tax_regime" TEXT NOT NULL DEFAULT 'ordinary',
+    "general_expenses_bp" INTEGER NOT NULL DEFAULT 1500,
+    "cpa_bp" INTEGER NOT NULL DEFAULT 400,
+    "vat_bp" INTEGER NOT NULL DEFAULT 2200,
+    "withholding_bp" INTEGER NOT NULL DEFAULT 2000,
+    "billing_mode" TEXT NOT NULL DEFAULT 'hourly',
+    "time_tracking" BOOLEAN NOT NULL DEFAULT true,
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+    CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*'),
+    CONSTRAINT "work_organisations_tax_regime_check" CHECK ("tax_regime" IN ('ordinary', 'flat_rate')),
+    CONSTRAINT "work_organisations_billing_mode_check" CHECK ("billing_mode" IN ('hourly', 'flat', 'per_act')),
+    CONSTRAINT "work_organisations_percentages_check" CHECK ("general_expenses_bp" BETWEEN 0 AND 10000 AND "cpa_bp" BETWEEN 0 AND 10000 AND "vat_bp" BETWEEN 0 AND 10000 AND "withholding_bp" BETWEEN 0 AND 10000)
 );
 
 -- CreateTable
@@ -1748,6 +1760,7 @@ CREATE TABLE "work_entries" (
     "proceeding_id" TEXT,
     "event_id" TEXT,
     "kind" TEXT NOT NULL,
+    "expense_kind" TEXT,
     "date" TEXT NOT NULL,
     "minutes" INTEGER,
     "amount_cents" INTEGER,
@@ -1766,7 +1779,9 @@ CREATE TABLE "work_entries" (
     CONSTRAINT "work_entries_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "work_events" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_entries_member_id_fkey" FOREIGN KEY ("member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_entries_fee_document_id_fkey" FOREIGN KEY ("fee_document_id") REFERENCES "work_fee_documents" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense')),
+    CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense', 'fee')),
+    CONSTRAINT "work_entries_fee_check" CHECK ("kind" <> 'fee' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL)),
+    CONSTRAINT "work_entries_expense_kind_check" CHECK ("expense_kind" IS NULL OR ("kind" = 'expense' AND "expense_kind" IN ('exempt', 'taxable'))),
     CONSTRAINT "work_entries_time_check" CHECK ("kind" <> 'time' OR ("minutes" IS NOT NULL AND "minutes" >= 1 AND "minutes" <= 1440 AND "amount_cents" IS NULL)),
     CONSTRAINT "work_entries_expense_check" CHECK ("kind" <> 'expense' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL)),
     CONSTRAINT "work_entries_rate_check" CHECK ("rate_cents" IS NULL OR "rate_cents" >= 0)
@@ -1789,6 +1804,19 @@ CREATE TABLE "work_fee_documents" (
     "amount_cents" INTEGER,
     "issued_on" TEXT,
     "notes" TEXT,
+    "withholding" BOOLEAN NOT NULL DEFAULT false,
+    "stamp" BOOLEAN NOT NULL DEFAULT true,
+    "general_expenses_bp" INTEGER,
+    "cpa_bp" INTEGER,
+    "vat_bp" INTEGER,
+    "withholding_bp" INTEGER,
+    "tax_regime" TEXT,
+    "lines_json" TEXT,
+    "total_cents" INTEGER,
+    "net_cents" INTEGER,
+    "advance" BOOLEAN NOT NULL DEFAULT false,
+    "settled_cents" INTEGER NOT NULL DEFAULT 0,
+    "deductions_json" TEXT,
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
@@ -1798,6 +1826,9 @@ CREATE TABLE "work_fee_documents" (
     CONSTRAINT "work_fee_documents_proforma_id_fkey" FOREIGN KEY ("proforma_id") REFERENCES "work_fee_documents" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_fee_documents_recipient_subject_id_fkey" FOREIGN KEY ("recipient_subject_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice')),
+    CONSTRAINT "work_fee_documents_percentages_check" CHECK (("general_expenses_bp" IS NULL OR "general_expenses_bp" BETWEEN 0 AND 10000) AND ("cpa_bp" IS NULL OR "cpa_bp" BETWEEN 0 AND 10000) AND ("vat_bp" IS NULL OR "vat_bp" BETWEEN 0 AND 10000) AND ("withholding_bp" IS NULL OR "withholding_bp" BETWEEN 0 AND 10000)),
+    CONSTRAINT "work_fee_documents_tax_regime_check" CHECK ("tax_regime" IS NULL OR "tax_regime" IN ('ordinary', 'flat_rate')),
+    CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0) AND "settled_cents" >= 0),
     CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued')),
     CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0),
     CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))

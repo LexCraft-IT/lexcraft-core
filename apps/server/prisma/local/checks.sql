@@ -48,6 +48,7 @@ CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR 
 CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0)
 CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own'))
 CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL))
+CONSTRAINT "work_practices_billing_mode_check" CHECK ("billing_mode" IS NULL OR "billing_mode" IN ('hourly', 'flat', 'per_act'))
 
 -- table: work_proceedings
 CONSTRAINT "work_proceedings_status_check" CHECK ("status" IN ('open', 'closed'))
@@ -120,6 +121,9 @@ CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutra
 
 -- table: work_organisations
 CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+CONSTRAINT "work_organisations_tax_regime_check" CHECK ("tax_regime" IN ('ordinary', 'flat_rate'))
+CONSTRAINT "work_organisations_billing_mode_check" CHECK ("billing_mode" IN ('hourly', 'flat', 'per_act'))
+CONSTRAINT "work_organisations_percentages_check" CHECK ("general_expenses_bp" BETWEEN 0 AND 10000 AND "cpa_bp" BETWEEN 0 AND 10000 AND "vat_bp" BETWEEN 0 AND 10000 AND "withholding_bp" BETWEEN 0 AND 10000)
 
 -- table: work_members
 CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff'))
@@ -130,13 +134,18 @@ CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND lengt
 CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 
 -- table: work_entries
-CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense'))
+CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense', 'fee'))
+CONSTRAINT "work_entries_fee_check" CHECK ("kind" <> 'fee' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
+CONSTRAINT "work_entries_expense_kind_check" CHECK ("expense_kind" IS NULL OR ("kind" = 'expense' AND "expense_kind" IN ('exempt', 'taxable')))
 CONSTRAINT "work_entries_time_check" CHECK ("kind" <> 'time' OR ("minutes" IS NOT NULL AND "minutes" >= 1 AND "minutes" <= 1440 AND "amount_cents" IS NULL))
 CONSTRAINT "work_entries_expense_check" CHECK ("kind" <> 'expense' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
 CONSTRAINT "work_entries_rate_check" CHECK ("rate_cents" IS NULL OR "rate_cents" >= 0)
 
 -- table: work_fee_documents
 CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice'))
+CONSTRAINT "work_fee_documents_percentages_check" CHECK (("general_expenses_bp" IS NULL OR "general_expenses_bp" BETWEEN 0 AND 10000) AND ("cpa_bp" IS NULL OR "cpa_bp" BETWEEN 0 AND 10000) AND ("vat_bp" IS NULL OR "vat_bp" BETWEEN 0 AND 10000) AND ("withholding_bp" IS NULL OR "withholding_bp" BETWEEN 0 AND 10000))
+CONSTRAINT "work_fee_documents_tax_regime_check" CHECK ("tax_regime" IS NULL OR "tax_regime" IN ('ordinary', 'flat_rate'))
+CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0) AND "settled_cents" >= 0)
 CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued'))
 CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0)
 CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))

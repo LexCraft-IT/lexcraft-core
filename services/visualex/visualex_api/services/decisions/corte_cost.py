@@ -5,7 +5,11 @@ never contacts it. Each decision links to its page there (scheda-pronuncia/<anno
 which the reader's browser opens. The complete source is the open-data distribution of
 dati.cortecostituzionale.it: three range bundles of per-year JSON (latin-1), the last one
 regenerated daily. A bundle is kept on disk (closed ranges for 30 days, the current one for 24
-hours: D3 of the 2026-08-29 design) and only the requested year is read out of it. When a
+hours: D3 of the 2026-08-29 design) and only the requested year is read out of it. A year before
+the current one that the 2001-today bundle holds is read from a copy written after that year had
+closed for up to 30 days too, not 24 hours: the file is 56 MB and takes about 9 s to fetch, and a
+closed year no longer changes (measured 13 December 2026: 242/2019 in 7.9 s was this
+download). When a
 refresh fails, the copy on disk still confirms a decision it holds for a year before the
 current one, however old; a number it does not hold may have been deposited after the copy was
 written, so it cannot be verified: `lookup` raises ValueError (the resolver answers 503), never
@@ -13,7 +17,8 @@ written, so it cannot be verified: `lookup` raises ValueError (the resolver answ
 2001-today bundle hides no closed year.
 
 Ported from mcp-legal-it 2.15's open-data client (same author, relicensed MIT): the bundle
-names and the nested layout are its findings. Here the text is never cut.
+names and the nested layout are its findings. Here the text is never cut: the epigrafe opens
+with the court's head, the record's `collegio` field included (`with_head`).
 Most ordinanze (3,592 of 4,056 in 2001-2026) leave `testo` empty and carry their reasoning in
 the epigrafe: `split_epigrafe` splits it where the reasoning starts (the owner's rule of
 2026-10-04). The open data break lines two ways (a paragraph or a heading per line since about
@@ -35,7 +40,7 @@ import zipfile
 import zlib
 from collections import OrderedDict
 from collections.abc import Callable
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 import aiohttp
@@ -146,19 +151,72 @@ def line_paragraphs(text: str) -> str:
     return "".join(out)
 
 
+# The head of a pronouncement as the court's page prints it: «LA CORTE COSTITUZIONALE», the bench
+# («composta dai signori: …»), «ha pronunciato la seguente», the kind of act, then the reasoning.
+# The open data split it: the bench is the record's `collegio` field, the epigrafe starts at «ha
+# pronunciato la seguente», and the two formulas (the court's name before the bench, the word
+# «SENTENZA» or «ORDINANZA» after «la seguente») are in no field. Measured on 22,450 records
+# (1956-2026): all but one hold a `collegio`, none repeats it in the epigrafe, 22,449 epigrafi start
+# with «ha pronunciato|pronunziato|deliberato … la seguente», ten already carry the kind of act.
+_COURT = "LA CORTE COSTITUZIONALE"
+_KIND_WORD = {"sentenza": "SENTENZA", "ordinanza": "ORDINANZA"}
+_OPENING = re.compile(r"\s*ha\s[^\n]{0,60}?\bla\s+seguente\b", re.IGNORECASE)
+# the word may be spaced out by the typesetter («S E N T E N Z A», 2007/175 and 2008/17)
+_KIND_PRESENT = re.compile(
+    r"\s*(?:" + "|".join(r"\s?".join(word) for word in ("sentenza", "ordinanza", "decreto", "decisione"))
+    + r")\b", re.IGNORECASE)
+
+
+def court_head(collegio: str) -> str:
+    """The head `with_head` puts before the epigrafe, as it stands at the start of the served
+    epigrafe; empty when the record has no `collegio`."""
+    return f"{_COURT}\n{collegio}" if collegio else ""
+
+
+def with_head(epigrafe: str, collegio: str, tipo: str | None) -> str:
+    """The epigrafe with the head the open data keep apart: the court's name and the bench before
+    it, and the kind of act after its opening «ha … la seguente» (unless that is already followed
+    by one). Only text is added; none of the epigrafe's characters changes (gotcha 23). A record
+    with no `collegio` is left as it is: its head cannot be rebuilt."""
+    if not collegio:
+        return epigrafe
+    opening = _OPENING.match(epigrafe)
+    kind = _KIND_WORD.get(tipo or "")
+    if opening and kind and not _KIND_PRESENT.match(epigrafe, opening.end()):
+        epigrafe = f"{epigrafe[:opening.end()]}\n{kind}{epigrafe[opening.end():]}"
+    return "\n".join(part for part in (_COURT, collegio, epigrafe) if part)
+
+
 def to_decision(rec: dict) -> Decision:
     numero = int(str(rec["numero_pronuncia"]).strip())
     anno = int(str(rec["anno_pronuncia"]).strip())
+    tipo = _TIPI.get(str(rec.get("tipologia_pronuncia", "")).strip().upper())
     epigrafe, motivazione = clean(rec.get("epigrafe")), clean(rec.get("testo"))
     if epigrafe and not motivazione:
         # most ordinanze: the open data leave `testo` empty and the reasoning in the epigrafe
         epigrafe, motivazione = split_epigrafe(epigrafe)
+    dispositivo = clean(rec.get("dispositivo"))
+    # after the split, so that the bench never takes part in looking for the reasoning; and only
+    # with some text: a record published before its text keeps no text at all, so the reader says
+    # the text is missing and the lookup is cached as such, not as found
+    collegio = clean(rec.get("collegio")) if (epigrafe or motivazione or dispositivo) else ""
+    full = with_head(epigrafe, collegio, tipo)
+    head = court_head(collegio)
     testo = {key: line_paragraphs(value) for key, value in (
-        ("epigrafe", epigrafe), ("motivazione", motivazione),
-        ("dispositivo", clean(rec.get("dispositivo")))) if value}
+        ("motivazione", motivazione), ("dispositivo", dispositivo)) if value}
+    if collegio and full.startswith(head):
+        # The head stays as the open data write it, apart from the epigrafe: its short lines would
+        # otherwise change the measure the epigrafe's lines are joined by (477 records), and the
+        # bench would be cut mid-name. Only «\n» differ: the projection is the same.
+        body = full[len(head):].lstrip("\n")
+        laid = "\n\n".join(part for part in (head, line_paragraphs(body) if body else "") if part)
+    else:
+        laid = line_paragraphs(full) if full else ""
+    if laid:
+        testo = {"epigrafe": laid, **testo}
     return Decision(
         identita=Identity("corte_costituzionale", numero, anno),
-        tipo=_TIPI.get(str(rec.get("tipologia_pronuncia", "")).strip().upper()),
+        tipo=tipo,
         data_deposito=_iso(rec.get("data_deposito")),
         data_decisione=_iso(rec.get("data_decisione")),
         ecli=str(rec.get("ecli") or "").strip() or None,
@@ -235,18 +293,32 @@ class CorteCostReader:
                 return name, (OPEN_TTL if high >= self.today().year else CLOSED_TTL)
         return None
 
-    async def _bundle_path(self, name: str, ttl: int,
-                           allow_stale: bool = False) -> tuple[Path, bool]:
+    @staticmethod
+    def _settled_from(year: int) -> float:
+        """From when a copy of a bundle holds `year` whole: the bundle is regenerated daily and a
+        decision is numbered in the year it is deposited, so a copy written two weeks after the
+        year's end has them all (the open data lag the deposits by a day or two, and a holiday
+        regeneration may be missed: a copy that denies a December decision for a month is the risk)."""
+        return datetime(year + 1, 1, 15).timestamp()
+
+    async def _bundle_path(self, name: str, ttl: int, allow_stale: bool = False,
+                           settled_from: float | None = None) -> tuple[Path, bool]:
         """The bundle on disk, downloaded again once older than `ttl`, and whether it is a
         stale copy. When that refresh fails and an older copy will do (`allow_stale`: a year
         before the current one), the copy on disk is served and `stale` is True; otherwise the
         failure propagates. A stale copy was written at some earlier time, so it can hold the
-        decisions deposited by then and no others: it confirms, it never denies."""
+        decisions deposited by then and no others: it confirms, it never denies.
+        `settled_from` is the moment from which a copy holds the whole of a closed year the open
+        bundle carries: such a copy is as good as a closed bundle's, and is kept `CLOSED_TTL`."""
         path = self.cache_dir / name
         lock = self._locks.setdefault(name, asyncio.Lock())
         async with lock:  # concurrent misses wait for the same download
-            if path.exists() and time.time() - path.stat().st_mtime < ttl:
-                return path, False
+            if path.exists():
+                written = path.stat().st_mtime
+                age = time.time() - written
+                if age < ttl or (settled_from is not None and written >= settled_from
+                                 and age < CLOSED_TTL):
+                    return path, False
             try:
                 result = await decisions_http_client.request(
                     "GET", f"{BASE_URL}/{name}", source="corte_cost", text_encoding="latin-1",
@@ -267,7 +339,9 @@ class CorteCostReader:
         found = self._bundle(year)
         if found is None:
             return [], False
-        path, stale = await self._bundle_path(*found, allow_stale=year < self.today().year)
+        past = year < self.today().year
+        path, stale = await self._bundle_path(
+            *found, allow_stale=past, settled_from=self._settled_from(year) if past else None)
         key = (found[0], path.stat().st_mtime, year)
         if key not in self._years:
             try:

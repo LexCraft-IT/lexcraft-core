@@ -188,16 +188,23 @@ export function computeTerm(input: TermInput): TermResult {
     }
 
     let end: number;
+    // The two ends when the proceeding does not say whether the suspension applies; null when it does, or the rule has none.
+    let unstated: { suspended: number; plain: number } | null = null;
     if (rule.summerSuspension && input.suspension === null) {
       // The proceeding does not say: the earlier of the two dates, which can only make a lawyer act early.
-      end = Math.min(rawEnd(start, rule, true), rawEnd(start, rule, false));
-      marks.push('suspension-not-stated');
+      unstated = { suspended: rawEnd(start, rule, true), plain: rawEnd(start, rule, false) };
+      end = Math.min(unstated.suspended, unstated.plain);
     } else {
       end = rawEnd(start, rule, rule.summerSuspension && input.suspension === 'yes');
     }
 
     const settled = settleOnWorkingDay(end, rule, extraHolidays);
     if (settled === null) return refuse('Non si trova un giorno lavorativo vicino alla scadenza: controllare i giorni festivi inseriti.');
+    // The mark only where the suspension moves the day shown (W10), compared once each end is on its working day: a term
+    // far from August, or two ends a holiday brings to the same day, do not need it.
+    if (unstated && settleOnWorkingDay(unstated.suspended, rule, extraHolidays) !== settleOnWorkingDay(unstated.plain, rule, extraHolidays)) {
+      marks.push('suspension-not-stated');
+    }
     // A Saturday treated as a holiday moved the date (spec §4.0): the app shows the rule's note, since art. 155, co. 5,
     // c.p.c. covers procedural acts outside a hearing and art. 2963 c.c. does not name the Saturday.
     if (rule.saturdayIsHoliday && settleOnWorkingDay(end, { ...rule, saturdayIsHoliday: false }, extraHolidays) !== settled) {

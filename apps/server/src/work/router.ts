@@ -20,7 +20,7 @@ import { assertWorkUpgraded } from './upgrade/startup';
 import { listAlerts, markMissedSeen, missedAlerts, noQuerySchema, ringingCount, seenSchema, snoozeAlert, snoozeSchema } from './service/alerts';
 import { inWork, todayRome, type WorkTx } from './service/common';
 import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from './service/diary';
-import { feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
+import { balancesQuerySchema, balancesView, feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
 import { recordTooLarge } from './documents/record';
 import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, documentText, textQuerySchema, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
@@ -491,6 +491,11 @@ router.get('/views/to-bill', async (req, res) => {
 });
 router.get('/views/fees', async (req, res) => {
   res.json(await feesView(who(req), feesQuerySchema.parse(req.query)));
+});
+
+// What each recipient was asked and paid (spec 2026-12-13 §4).
+router.get('/views/balances', async (req, res) => {
+  res.json(await balancesView(who(req), balancesQuerySchema.parse(req.query)));
 });
 
 // --- A practice's documents (spec 2026-12-07-work-documents-design §6) --------------------------------------------

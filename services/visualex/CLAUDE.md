@@ -93,6 +93,13 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     `/fetch_act_fingerprints`), which is kept apart from `parts_detail` so
     the hashes do not ride along on every `/fetch_rubriche` answer. With
     the fingerprints a codice's in-memory index is a few hundred KB.
+    `AktIndex.commi` / `parts_commi` keep, per article, the folded opening (48 letters and
+    digits) of each comma of the export's rendering (`comma_starts.comma_openings`): a code's
+    export separates two commi by an empty line and the items of a list by one line break,
+    where the served HTML text separates both by an empty line (art. 163 c.p.c.). Openings
+    only, never texts. `AktIndex.format` numbers what an index holds (`INDEX_FORMAT`, 1 since
+    the openings): an index stored with a lower one counts as absent and is fetched again, so the
+    day of an upgrade does not serve the index stored that morning without them.
     `AKN_ENABLED=false` disables the whole path and is read at call time.
     `normalize_article_key` in `akn_parser.py` is the pure canonicaliser for
     article numbers and needs no network; `comparable_article_key` is the same with an
@@ -641,7 +648,13 @@ POST unless noted, JSON bodies.
   408 (a stalled body) and 413 (over 16 MB; 1 MB behind the ingress, whose own page
   answers). Italgiure (TLS pinned, own client) and the Corte costituzionale open data
   (bundle on disk; when its refresh fails, the copy on disk still confirms a decision it
-  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`).
+  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`; a year
+  before the current one is read from a copy of the 2001-today bundle, 56 MB and about 9 s to fetch,
+  for up to 30 days when the copy was written from the 15th of January after that year, not for a day
+  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026). The court's
+  head (name and bench) is laid out apart from the epigrafe it opens, so its short lines never change
+  how the epigrafe's are joined; a record with no text yet gets no head, so it still reads as a
+  decision without its text.
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice
@@ -656,8 +669,9 @@ POST unless noted, JSON bodies.
   order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
   a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
   (words only; a `norma` is a 400) answers from a local index of the court's open data, 1956 to today
-  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves, built from the range bundles
-  on disk into `download/cache/corte_cost/index-v1.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
+  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves without the court's head, so a
+  judge's name never finds every decision they sat on, built from the range bundles
+  on disk into `download/cache/corte_cost/index-v2.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
   decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build writes year by year, one year's rows
   in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
   a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
@@ -679,15 +693,21 @@ POST unless noted, JSON bodies.
   `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
   «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
   of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
-  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, in English and French, never
-  a translation, so the words match in those two languages (the answer says `lingue: ["en", "fr"]`). Each word is
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, shown in English and French
+  (`lingue: ["en", "fr"]`). The words are also looked for in the Italian translations (G-807, G-820; `lingue_cercate`
+  adds `it`), which are searched, never shown: page N of the translations gives its ECLIs only (checked to be a
+  judgment's before they enter a query), one more request finds the English and French rows of those ECLIs, read as
+  the others, and the two sets are merged, newest first; an Italian row with no ECLI or no original is counted in
+  `esclusi`. The translations are few (974 documents in December 2026, about half the judgments against Italy since
+  2015): the answer carries `avviso` saying so. Three paced requests a page, 45 s for the whole; a failure of any is
+  the page's 503, never the official page alone. Each word is
   quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
   and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
   reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
   pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
   (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
   count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
-  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v1`. Measured 13 December
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v2`. Measured 13 December
   2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
@@ -775,13 +795,16 @@ POST unless noted, JSON bodies.
   syntax), a blank `q` is no search; the counts, `archivi` and the pages all follow it. A body that is
   not an object, or a field that is not a string or a whole number, is a 400. In the Vite proxy and the
   ingress's `@legal` list, behind the login (ADR-001); the web calls it with POST through `legalFetch`
-- `POST /search_rassegne` — `{q, archivio?, cursor?, limit?}` in a JSON body: the paragraphs of every
+- `POST /search_rassegne` — `{q, archivio?, anno_dal?, anno_al?, ordine?, cursor?, limit?}` in a JSON body: the paragraphs of every
   volume holding each word of `q` (`store.search`), for the page «Rassegne» (spec
   `2026-11-01-rassegne-search-page`, G-404). `q` required, with `/fetch_rassegne`'s limits and reading;
   `archivio` civile | penale; `cursor` up to six digits; `limit` 1–50 (20); `urn` and `anno` are refused
-  (that is the panel's route). Newest review first (year, then volume), then the volume's reading order.
-  200 `{total, volumi, archivi: [{archivio, passi}], items, next_cursor}`: `total` under the archive
-  chosen, `archivi` whatever is chosen, `volumi` the store's (0: no store built); each item the panel's
+  (that is the panel's route). `anno_dal`, `anno_al` (1900–2100, the first not after the second) keep the
+  reviews of those years; `ordine` `desc` (the default) or `asc` (T175, the topic search's one year filter).
+  Newest review first (year, then volume), or oldest first, then the volume's reading order.
+  200 `{total, volumi, archivi: [{archivio, passi}], anni: [{anno, passi}], items, next_cursor}`: `total` under
+  the archive and the years chosen, `archivi` in those years whatever archive is chosen, `anni` per year in
+  the archive chosen whatever the years (the filter's chips), `volumi` the store's (0: no store built); each item the panel's
   `RassegnePasso` with no highlight, plus `articoli` (`{urn, citazione}`, each article once, in the order
   the text first cites it; an act without an article left out). 400 `richiesta_non_valida`, 503
   `rassegne_non_disponibili` as above. POST only (a GET is 405: no address keeps the words), never
@@ -885,6 +908,21 @@ From those notes, `illegittimita_costituzionale` (F2, 13/12; absent when no note
 dead: a judgment on another provision (the law that amended the article) is `diretta: false` and in part;
 `intero` only for a direct declaration with no paragraph and no words («nella parte in cui», «nel testo…»),
 or when the paragraphs struck are exactly those counted in the text. Its failure costs nothing else.
+
+So is `commi` (rifinitura R2, G-809; `comma_starts.py`; contract `conventions/contract/article-fields.json`):
+`[{numero, inizio, inizio_proiezione, testo}]`, where each comma begins in `article_text`, in UTF-16 units and in
+the anchors' projection (every `\n` removed), with the served characters found there. Each opening the act's AKN
+index keeps is aligned, in order and at the start of a line, on `article_text`; the AKN text is never served
+(rule 23). All or nothing: one comma that does not align, or a line printing a comma's number that is not a start,
+and the field is absent, because a wrong comma number ends up in a citation. Only the text in force from the HTML
+page, never a part, a dated or original version or an EU act; the index is read only if kept (`cached_act_index`),
+a cold one is fetched apart (`warm_act_index`) and the next read carries the field. `numero` is the number the line
+prints, the position when the article prints none, null for an unprinted comma among printed ones.
+
+A refusal of one article that is not in the act (`code: article_not_in_act`, 404) carries beside `error` and
+`code`, when the act's tree could be read, `last_article` (the last of the part looked in, «840-sexiesdecies») and
+`nearest_article` (only an article a single slip away: a key pressed twice, two swapped, one dropped, added or
+changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
@@ -1385,10 +1423,16 @@ Breaking one of these breaks the product. Read before editing.
     characters (the texts before about 2001): the page draws a paragraph only between blank
     lines, so without it a block is one paragraph. Both add line breaks and nothing else.
     Whatever changes the shape of what a reader returns must raise the version in its cache
-    key (`italgiure:v4:…`, `corte_cost:v2:…`, `curia:v1:…`, one answer per case: the list of its
+    key (`italgiure:v4:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
     judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
     number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
     so Task 7c raised no version of its own.
+    The Corte costituzionale's epigrafe opens with the court's head (`corte_cost.with_head`, the one
+    change of characters the freeze has allowed, the owner's order of 13 December 2026, key `v3`): the
+    record's `collegio` field, which the reader used to drop (22,449 of 22,450 records have it), after
+    «LA CORTE COSTITUZIONALE», and «SENTENZA» or «ORDINANZA» after «ha pronunciato la seguente»; those
+    two formulas are in no field of the open data, so they are ours, kept in `_COURT` and `_KIND_WORD`.
+    A record with no `collegio` is left as it was.
     The characters of a decision's text are to be frozen like an article's (root rule 23): the readers
     may add or move `\n` and move a boundary between blocks, never change another character, and a
     cache version bump is for shape only. `tests/test_decisions_text_frozen.py` (synthetic PDFs

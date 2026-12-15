@@ -24,6 +24,7 @@ import { importStudyDossiers, spendStudyImport } from '../services/studyImport';
 import { readableContent } from '../utils/publishedContent';
 import { assistantFieldsOf, assistantViewFor, type AssistantView } from '../assistant/notes';
 import { partOf } from '../norms/parts';
+import { defaultDossierKind, reachableDossiers, refusePracticeKind } from '../middleware/practiceGate';
 
 /** Who created a row: the connected application when the request is delegated, else nobody (the user). */
 export function provenanceFromRequest(req: Request) {
@@ -236,7 +237,9 @@ const moveDossierItemSchema = z.object({
  */
 export const listDossiers = async (req: Request, res: Response) => {
   const dossiers = await prisma.dossier.findMany({
-    where: { userId: req.user!.id },
+    // Online, study dossiers only: the practices are the desktop app's (T170 for a connected application, G-800 for
+    // the web). The desktop app's own server lists them all, but to a connected application.
+    where: { userId: req.user!.id, ...(req.delegation ? { kind: 'studio' as const } : reachableDossiers()) },
     include: DOSSIER_INCLUDE,
     orderBy: { createdAt: 'desc' },
   });
@@ -251,7 +254,7 @@ export const getDossier = async (req: Request, res: Response) => {
   const { id } = req.params;
 
   const dossier = await prisma.dossier.findFirst({
-    where: { id, userId: req.user!.id },
+    where: { id, userId: req.user!.id, ...reachableDossiers() },
     include: DOSSIER_INCLUDE,
   });
 
@@ -267,6 +270,7 @@ export const getDossier = async (req: Request, res: Response) => {
  */
 export const createDossier = async (req: Request, res: Response) => {
   const data = parseBody(createDossierSchema, req.body);
+  refusePracticeKind(data.kind);
 
   const dossier = await prisma.$transaction(async (tx) => {
     await assertDossierRoom(tx, req.user!.id, { dossiers: 1 });
@@ -276,7 +280,7 @@ export const createDossier = async (req: Request, res: Response) => {
         description: data.description,
         color: data.color,
         tags: data.tags ?? [],
-        kind: data.kind ?? 'lavoro',
+        kind: data.kind ?? defaultDossierKind(),
         userId: req.user!.id,
         ...provenanceFromRequest(req),
       },
@@ -293,10 +297,11 @@ export const createDossier = async (req: Request, res: Response) => {
 export const updateDossier = async (req: Request, res: Response) => {
   const { id } = req.params;
   const data = parseBody(updateDossierSchema, req.body);
+  refusePracticeKind(data.kind);
 
-  // Check ownership
+  // Check ownership (online, of a study dossier: `practiceGate` answers a practice first, this holds it again)
   const existing = await prisma.dossier.findFirst({
-    where: { id, userId: req.user!.id },
+    where: { id, userId: req.user!.id, ...reachableDossiers() },
   });
 
   if (!existing) {
@@ -731,8 +736,8 @@ export const moveDossierItem = async (req: Request, res: Response) => {
   // needs the same check or an authenticated user could file an item into — or
   // pull one out of — a dossier they do not own.
   const [source, target] = await Promise.all([
-    prisma.dossier.findFirst({ where: { id, userId: req.user!.id }, select: { id: true } }),
-    prisma.dossier.findFirst({ where: { id: targetDossierId, userId: req.user!.id }, select: { id: true } }),
+    prisma.dossier.findFirst({ where: { id, userId: req.user!.id, ...reachableDossiers() }, select: { id: true } }),
+    prisma.dossier.findFirst({ where: { id: targetDossierId, userId: req.user!.id, ...reachableDossiers() }, select: { id: true } }),
   ]);
 
   if (!source || !target) {

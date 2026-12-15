@@ -9,9 +9,10 @@
   refused in a query string, which access logs keep, and never logged here. No store: 200 with
   `total: 0`. A store that cannot be read, or of an unknown schema: 503
   `rassegne_non_disponibili`.
-- `POST /search_rassegne` with `{q, archivio?, cursor?, limit?}` in a JSON body: the paragraphs of
-  every volume holding each word of `q`, for the page «Rassegne» (design
-  2026-11-01-rassegne-search-page, G-404). The same limits on `q`, which is required, never in an
+- `POST /search_rassegne` with `{q, archivio?, anno_dal?, anno_al?, ordine?, cursor?, limit?}` in a
+  JSON body: the paragraphs of every volume holding each word of `q`, for the page «Rassegne» (design
+  2026-11-01-rassegne-search-page, G-404) and the topic search (T175): the reviews' years bounded,
+  newest first or oldest first (`ordine`: `desc` | `asc`), with the matches per year (`anni`). The same limits on `q`, which is required, never in an
   address (the route takes no GET) and never logged. No store: 200 with `total: 0, volumi: 0`.
 - `POST /fetch_rassegne_volumi`, `/fetch_rassegne_indice` with `{volume}` and
   `/fetch_rassegne_capitolo` with `{volume, sezione}`: the volumes read as books, for the view
@@ -53,6 +54,7 @@ def _invalid(field: str, message: str) -> tuple[dict, int]:
 
 
 _FIELDS = ("urn", "anno", "archivio", "cursor", "limit", "q")
+SEARCH_FIELDS = (*_FIELDS, "anno_dal", "anno_al", "ordine")
 
 
 # The volumes' routes: `q` and `urn` are read to be refused.
@@ -150,6 +152,18 @@ async def search_rassegne(args: Mapping[str, str]) -> tuple[dict[str, Any], int]
     archivio = args.get("archivio") or None
     if archivio is not None and archivio not in ("civile", "penale"):
         return _invalid("archivio", "atteso civile o penale")
+    years: dict[str, int] = {}
+    for field in ("anno_dal", "anno_al"):
+        value = args.get(field) or None
+        if value is not None and not (_YEAR.fullmatch(value) and 1900 <= int(value) <= 2100):
+            return _invalid(field, "atteso un anno tra il 1900 e il 2100")
+        if value is not None:
+            years[field] = int(value)
+    if "anno_dal" in years and "anno_al" in years and years["anno_dal"] > years["anno_al"]:
+        return _invalid("anno_dal", "l'anno iniziale non può seguire quello finale")
+    ordine = args.get("ordine") or None
+    if ordine is not None and ordine not in ("desc", "asc"):
+        return _invalid("ordine", "atteso desc o asc")
     cursor = args.get("cursor") or None
     if cursor is not None and not _CURSOR.fullmatch(cursor):
         return _invalid("cursor", "atteso un numero")
@@ -159,7 +173,8 @@ async def search_rassegne(args: Mapping[str, str]) -> tuple[dict[str, Any], int]
     try:
         answer = await asyncio.to_thread(
             store.search, store.default_path(), words, archivio=archivio,
-            offset=int(cursor) if cursor else 0, limit=int(limit) if limit else SEARCH_DEFAULT_LIMIT)
+            offset=int(cursor) if cursor else 0, limit=int(limit) if limit else SEARCH_DEFAULT_LIMIT,
+            ascending=ordine == "asc", **years)
     except store.StoreUnavailable as exc:
         log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE

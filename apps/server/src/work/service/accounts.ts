@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { Prisma } from '../../generated/prisma-local/client';
-import type { Accounts, FeeDocumentRef, Fees, PracticeAccounts, ToBill } from '../contract';
+import type { Accounts, Balances, FeeDocumentRef, Fees, PracticeAccounts, ToBill } from '../contract';
+import { chunks } from '../chunks';
 import { appliedRate, timeValue } from '../money';
 import * as v from '../validation';
 import { inWork, todayRome, type WorkTx } from './common';
@@ -30,7 +31,7 @@ export const feesQuerySchema = z.object({
   months: z.coerce.number().int().min(1, { message: 'Almeno un mese.' }).max(12, { message: 'Al più dodici mesi.' }).default(4),
 });
 
-const ZERO: Accounts = { minutes: 0, timeCents: 0, expensesCents: 0, toBillMinutes: 0, toBillCents: 0, unratedMinutes: 0, issuedCents: 0, collectedCents: 0, outstandingCents: 0 };
+const ZERO: Accounts = { minutes: 0, timeCents: 0, feesCents: 0, expensesCents: 0, toBillMinutes: 0, toBillCents: 0, unratedMinutes: 0, issuedCents: 0, collectedCents: 0, outstandingCents: 0 };
 
 /** Which practices are summed: one, the session's member's («I miei»), or all of the register; and one member's entries only. */
 type Asked = { practiceId?: string; mine?: string | null; member?: string };
@@ -108,6 +109,17 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
   }
   // Expenses: every one, and the ones to bill, with who paid them.
   for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'expense' }, _sum: { amountCents: true } })) of(group.practiceId).expensesCents += group._sum.amountCents ?? 0;
+  // Fixed fees (spec 2026-12-13 §2.1): worth their amount, billed or not, and counted with the time as what the work
+  // is worth; the ones to bill are to bill, with who wrote them.
+  for (const group of await tx.workEntry.groupBy({ by: ['practiceId'], where: { ...entries, kind: 'fee', billable: true }, _sum: { amountCents: true } })) {
+    const accounts = of(group.practiceId);
+    accounts.timeCents += group._sum.amountCents ?? 0;
+    accounts.feesCents += group._sum.amountCents ?? 0;
+  }
+  for (const group of await tx.workEntry.groupBy({ by: ['practiceId', 'memberId'], where: { ...entries, kind: 'fee', ...TO_BILL }, _sum: { amountCents: true } })) {
+    of(group.practiceId).toBillCents += group._sum.amountCents ?? 0;
+    whose(group.practiceId, group.memberId);
+  }
   const expensesToBill = new Map<string, number>();
   for (const group of await tx.workEntry.groupBy({ by: ['practiceId', 'memberId'], where: { ...entries, kind: 'expense', ...TO_BILL }, _sum: { amountCents: true } })) {
     of(group.practiceId).toBillCents += group._sum.amountCents ?? 0;
@@ -122,16 +134,19 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
     of(group.practiceId).collectedCents += cents;
     if (group.feeDocumentId !== null) collected.set(group.feeDocumentId, (collected.get(group.feeDocumentId) ?? 0) + cents);
   }
-  const issued = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'issued', practice }, select: { id: true, kind: true, practiceId: true, amountCents: true, proformaId: true } });
+  const issued = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'issued', practice }, select: { id: true, kind: true, practiceId: true, amountCents: true, totalCents: true, netCents: true, proformaId: true } });
   const invoiced = new Set(issued.flatMap((document) => (document.proformaId === null ? [] : [document.proformaId])));
   for (const document of issued) {
     // The pair counts once: the proforma an issued invoice follows is left out, and what it collected is the invoice's.
     if (document.kind === 'proforma' && invoiced.has(document.id)) continue;
     const accounts = of(document.practiceId);
-    const amount = document.amountCents ?? 0;
+    // Issued is what the documents amount to, every line; outstanding is what the client pays, the net, less what
+    // came in (spec 2026-12-13 §3.6). A document issued before the lines has one amount for both.
+    const total = document.totalCents ?? document.amountCents ?? 0;
+    const net = document.netCents ?? document.amountCents ?? 0;
     const got = (collected.get(document.id) ?? 0) + (document.proformaId === null ? 0 : (collected.get(document.proformaId) ?? 0));
-    accounts.issuedCents += amount;
-    accounts.outstandingCents += Math.max(0, amount - got);
+    accounts.issuedCents += total;
+    accounts.outstandingCents += Math.max(0, net - got);
   }
 
   const total = { ...ZERO };
@@ -144,7 +159,7 @@ async function sum(tx: WorkTx, registerId: string, asked: Asked): Promise<Summed
  * proforma» adds to. An invoice that follows a proforma is left out: it has no entries of its own, and refuses `take`.
  */
 async function draftsOf(tx: WorkTx, registerId: string, asked: Asked): Promise<Map<string, FeeDocumentRef[]>> {
-  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', proformaId: null, practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] });
+  const rows = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'draft', proformaId: null, advance: false, practice: practicesAsked(asked) }, select: { id: true, practiceId: true, number: true }, orderBy: [{ seq: 'asc' }, { id: 'asc' }] });
   const refs = await feeDocumentRefs(tx, rows.map((row) => row.id));
   const out = new Map<string, FeeDocumentRef[]>();
   for (const row of rows) {
@@ -218,17 +233,65 @@ export function feesView(userId: string, query: z.infer<typeof feesQuerySchema>)
     const first = `${months[0]}-01`;
     const byMonth = new Map(months.map((month) => [month, { month, issuedCents: 0, collectedCents: 0 }]));
     // What was issued in each month, a pair counted once, by the day the document that counts was issued.
-    const issued = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'issued', practice }, select: { id: true, kind: true, amountCents: true, proformaId: true, issuedOn: true } });
+    const issued = await tx.workFeeDocument.findMany({ where: { registerId, deletedAt: null, status: 'issued', practice }, select: { id: true, kind: true, amountCents: true, totalCents: true, proformaId: true, issuedOn: true } });
     const invoiced = new Set(issued.flatMap((document) => (document.proformaId === null ? [] : [document.proformaId])));
     for (const document of issued) {
       if (document.kind === 'proforma' && invoiced.has(document.id)) continue;
       const row = document.issuedOn === null ? undefined : byMonth.get(document.issuedOn.slice(0, 7));
-      if (row) row.issuedCents += document.amountCents ?? 0;
+      if (row) row.issuedCents += document.totalCents ?? document.amountCents ?? 0;
     }
     for (const group of await tx.workCollection.groupBy({ by: ['date'], where: { registerId, deletedAt: null, date: { gte: first }, practice }, _sum: { amountCents: true } })) {
       const row = byMonth.get(group.date.slice(0, 7));
       if (row) row.collectedCents += group._sum.amountCents ?? 0;
     }
     return { accounts: (await sum(tx, registerId, asked)).total, months: [...byMonth.values()] };
+  });
+}
+
+export const balancesQuerySchema = z.object({ scope: v.closed(v.SCOPES, 'Ambito non previsto.').default('firm') });
+
+/**
+ * `GET /views/balances` (spec 2026-12-13 §4, K2): for each recipient of an issued document of the scope, what was
+ * asked of him (the net of the documents that count, a pair once), what he paid on them, and the balance; and the
+ * advances recorded on a practice with no document yet, which are money in, not yet billed.
+ */
+export function balancesView(userId: string, query: z.infer<typeof balancesQuerySchema>): Promise<Balances> {
+  return inWork(userId, async (tx, registerId, selfMemberId) => {
+    const practice = practicesAsked(query.scope === 'mine' ? { mine: selfMemberId } : {});
+    const issued = await tx.workFeeDocument.findMany({
+      where: { registerId, deletedAt: null, status: 'issued', practice },
+      select: { id: true, kind: true, practiceId: true, amountCents: true, netCents: true, proformaId: true, recipientSubjectId: true },
+    });
+    const invoiced = new Set(issued.flatMap((document) => (document.proformaId === null ? [] : [document.proformaId])));
+    const collected = new Map<string, number>();
+    let unbilledAdvancesCents = 0;
+    for (const group of await tx.workCollection.groupBy({ by: ['feeDocumentId'], where: { registerId, deletedAt: null, practice }, _sum: { amountCents: true } })) {
+      if (group.feeDocumentId === null) unbilledAdvancesCents += group._sum.amountCents ?? 0;
+      else collected.set(group.feeDocumentId, group._sum.amountCents ?? 0);
+    }
+    const codes = new Map((await tx.workPractice.findMany({ where: { registerId, ...practice }, select: { id: true, code: true } })).map((row) => [row.id, row.code]));
+    const rows = new Map<string, { netCents: number; collectedCents: number; practices: Set<string> }>();
+    for (const document of issued) {
+      if ((document.kind === 'proforma' && invoiced.has(document.id)) || document.recipientSubjectId === null) continue;
+      const row = rows.get(document.recipientSubjectId) ?? { netCents: 0, collectedCents: 0, practices: new Set<string>() };
+      row.netCents += document.netCents ?? document.amountCents ?? 0;
+      row.collectedCents += (collected.get(document.id) ?? 0) + (document.proformaId === null ? 0 : (collected.get(document.proformaId) ?? 0));
+      row.practices.add(codes.get(document.practiceId) ?? '');
+      rows.set(document.recipientSubjectId, row);
+    }
+    const names = new Map<string, string>();
+    for (const part of chunks([...rows.keys()])) for (const subject of await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) names.set(subject.id, subject.name);
+    return {
+      rows: [...rows.entries()]
+        .map(([id, row]) => ({
+          subject: { id, name: names.get(id) ?? '' },
+          practices: [...row.practices].sort().map((code) => ({ code })),
+          netCents: row.netCents,
+          collectedCents: row.collectedCents,
+          balanceCents: row.netCents - row.collectedCents,
+        }))
+        .sort((a, b) => b.balanceCents - a.balanceCents || (a.subject.name < b.subject.name ? -1 : 1)),
+      unbilledAdvancesCents,
+    };
   });
 }

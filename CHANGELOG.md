@@ -12,6 +12,52 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.82.0] - 2026-12-15
+
+The second refinement of the interface, on the web: a source's text at 560 px with the commi in the margin and «A
+margine» beside it, a bar of six tools, ⌘K as a sheet over the page, results read as an index, one voice for empty,
+loading and failed states, the web's house on today's review and the discussions. The navigation: the desktop app is
+Work alone, opening on the practices, with Learn and Forum in the browser; Massimario and Prassi from ⌘K. For the
+desktop app, «Contabilità» complete (the billable event, a document's lines, the withholding, advances and balances)
+and the practices listed by deadline; the online server no longer sends practices to the browser (G-800). The core
+gives where each comma begins and, for a missing article, the last and the nearest one (contract 2.1.0); the ECtHR is
+searched in its Italian translations too. Security: per-user limits on the assistant's questions and the case-file
+uploads, export files named by the server, generic errors to the client. No online migration; two local migrations of
+the desktop app (20261213121506_work_billable_event, 20261213121916_work_document_lines). No new setting.
+
+Pins: lexcraft-web v1.83.0 (the note 1.82.0), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (2e75e33a). The web and the
+MCP server hold contract 2.0.0 (dc95b7b7), which 2.1.0 only adds to.
+
+### Features
+
+- feat/rassegne-anni — the reviews searched by words between two years, in either order (#915) (9aa9dede)
+- feat/local-open-web — the app's page may ask to open a page of the web (#913) (c5144da9)
+- feat/contabilita-evento — the billable event: a fixed fee, an expense's kind, a practice's billing mode, the firm's accounting settings (T169) (92b56b8b)
+- feat/rif-core — where each comma begins (R2) and what a missing article's refusal adds (C1); contract 2.1.0 (T186) (29516edd)
+- feat/contabilita-documenti — a document's lines, the withholding on each document, advances and balances; the withholding's base fee + general + taxable expenses (T169, C7 G-798) (5cbc6fb2)
+- feat/rif-core-formato — an AKN index stored before the commi counts as absent and is fetched again (R2, T186) (f1618dc5)
+- feat/hudoc-italiano — the ECtHR's search looks in the Italian translations too and shows the original judgment (G-807, G-820, T187) (9aaab8ba)
+- feat/pratiche-server — the practices stay in the app: the online server sends none to the browser, their tasks and acts included (G-800, T187) (9bccb1c7)
+- feat/contabilita-k6 — a document issued before the fee statement counts its expenses once, reopened or followed by its invoice; the one-time step for drafts (K6, T187) (ebb15850)
+
+### Fixes
+
+- fix/work-terms-suspension-mark — the summer suspension's mark only where it moves the date (W10) (#926) (c359a6af)
+- fix/ccost-speed — a closed year of the Corte costituzionale read from a settled copy (F15, T171) (8ba510c6)
+- fix/rassegne-store-windows — the reviews' store locks on Windows too: the scrapers' process starts there (#930) (b8784740)
+- fix/datacore-ccost — the Corte costituzionale's epigrafe opens with the court's head; contract 2.0.0, web v1.82.0, mcp v1.74.0 (F4, G-799) (044bf228)
+- fix/legge-numero-avviso — a law named by its number alone says which year it was read as (C10, T184) (9163ac82)
+- fix/merlt-errors-and-export-paths — export files named by the server and served only from their folder; generic errors to the client (T191) (5ae8d479)
+- fix/server-dev-deps-advisories — unzipper, uuid and glob under exceljs (a dev dependency) moved past their advisories (Dependabot #225 #226 #228, T191) (7b30318a)
+- fix/server-costly-route-limits — a per-user limit for the assistant's questions (60/h) and the case-file uploads (120/h) (T191) (c7e8aa72)
+
+### Documentation
+
+- docs/mcp-web-app-design — two MCP servers, LexCraft (web) and LexCraft (app): the spec, and connected applications reach study dossiers only (T170) (c38b08fb)
+- docs/changelog-1.81.0-late — the 1.81.0 section names the three merges that reached it late (#929) (8ee3d9ea)
+- docs/contabilita-spec — the spec of «Contabilità»: one window, the billable event, a document's lines, advances and balances (T169) (7ce26342)
+- docs/editor-documenti — the document editor: drafts and versions, annotated PDF copies, qualified signatures, integrity tools (G-794…G-797, G-819, T189) (bf0a37c7)
+
 ## [1.81.0] - 2026-12-13
 
 Self-service sign-up with email confirmation and password recovery (mail through Resend); the European Court of Human
@@ -28,6 +74,7 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Features
 
+- feat/stati-errore — machine-readable error codes beside the message (T172) (290e3be7)
 - feat/cercacmdk — the European Court of Human Rights searched by words (#910) (60f4a52b)
 - feat/massimario-volumes — the Massimario's volumes read as books — the list, a volume's index, a chapter whole (#891) (90b2aa61)
 - feat/decision-citations-free-order — a decision typed with the court after the number (T158) (#896) (21a3e3d0)
@@ -44,6 +91,8 @@ Pins: lexcraft-web v1.81.0 (the note), lexcraft-mcp v1.73.0, lexcraft-contracts 
 
 ### Fixes
 
+- fix/unconstitutional-articles — which judgments struck an article down (F2, T171) (ab345a95)
+- fix/datacore-cassazione — the Cassazione's epigrafe is no longer labelled «Motivazione» (F12, T171) (cf59fb16)
 - fix/caselaw-excerpt-spaces — the Cassazione's search excerpts without words glued at line ends (T174, F9) (a34e0450)
 - fix/work-practice-name-task-practice — a practice's answers say its name, and a plain task takes its practice by code (#894) (6815e116)
 
