@@ -1169,7 +1169,9 @@ call time), `AKN_CACHE_MAX_ACTS` (`40` — parsed article indexes held in memory
 a few tens of KB for an ordinary act, a few hundred KB for a codice because of
 the per-article fingerprints), `HEALTH_DETAILED_TTL` (`120` — seconds the
 `/health/detailed` probe is cached, read at call time), `RASSEGNE_STORE` (unset:
-`data/rassegne-v<schema>.sqlite3`; a file path for another store). Template in
+`data/rassegne-v<schema>.sqlite3`; a file path for another store), `READING_COUNTS`
+(unset: off; `on` counts the norms read, below), `READING_COUNTS_STORE` (unset:
+`data/letture.sqlite3`). Template in
 `.env.example`.
 
 Runtime dependency worth knowing: `lxml` (`requirements.txt`) is what the AKN
@@ -1219,6 +1221,22 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
   indices, the reviews' store) and its working folder; **its log** in `<log-dir>/scrapers.log` at INFO, colour codes
   taken out, no access log. The Normattiva pages' ceiling is `--cache-max-mb` (1 GB by default, G-767).
 - **The end of stdin is its end.** Tests: `tests/test_local_app.py`.
+
+## The norms read, counted
+
+`data/letture.sqlite3`, design `docs/superpowers/specs/2026-12-15-norm-reading-counts-design.md`. With
+`READING_COUNTS=on` (the deployment's compose; off in development and in the desktop app), every article
+`/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
+the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted) adds one to
+its norm's row of Rome's day. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
+beside them), the day and the count: never a reader, an address, a time or a searched word, and the version
+asked for is left out. A count runs off the loop and never fails a reading (`services/readings/store.py`).
+
+- **Read out by files only**, no route: `python -m visualex_api.services.readings top --day YYYY-MM-DD|yesterday
+  [--limit N]` (JSON lines) and `month --month YYYY-MM` (CSV). Both hold only the rows read at least
+  `MIN_READINGS` (3) times in their day; the floor is not an argument, and it counts readings, not
+  readers. `backup --to FILE` is the nightly copy's way in. Run them in the container (`docker compose
+  exec scrapers …`). Tests: `tests/test_reading_counts.py`.
 
 ## The Massimario's reviews store
 
