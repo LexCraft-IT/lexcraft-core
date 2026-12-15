@@ -48,7 +48,7 @@ Non abbiamo nominato un responsabile della protezione dei dati.
 | **App di IA collegate** | l'app che colleghi (per esempio il tuo assistente di IA), i permessi che le dai, le chiavi di accesso e le loro date | Far leggere a quell'app i tuoi dossier di studio, se lo scegli | Esecuzione del contratto (lett. b) |
 | **Suggerimenti** | il messaggio che ci mandi da «Invia feedback» | Migliorare LexCraft | Legittimo interesse a migliorare il servizio (lett. f) |
 | **Sicurezza** | indirizzo IP e identificativo dell'account in contatori temporanei | Limitare gli abusi: troppi tentativi di accesso, troppe letture senza account, troppe email | Legittimo interesse alla sicurezza del servizio (lett. f) |
-| **Registri tecnici** | indirizzo IP, ora e indirizzo della pagina richiesta, esito; errori del server (tipo e punto, mai il contenuto) | Far funzionare il servizio, difenderlo dagli attacchi, ripararlo | Legittimo interesse alla sicurezza e al funzionamento (lett. f) |
+| **Registri tecnici** | errori del server (tipo e punto, mai il contenuto) e, quando una richiesta supera i limiti, l'indirizzo IP da cui arriva. Non teniamo un registro delle pagine visitate | Far funzionare il servizio, difenderlo dagli attacchi, ripararlo | Legittimo interesse alla sicurezza e al funzionamento (lett. f) |
 | **Copie di sicurezza** | tutto quanto sopra | Ripristinare il servizio dopo un guasto | Legittimo interesse alla continuità del servizio (lett. f) |
 | **MERL-T** (solo se lo attivi) | sezione 5 | Ricerca sull'IA giuridica | Consenso (lett. a) |
 
@@ -66,8 +66,11 @@ due persone non dica su che cosa sta lavorando qualcuno.
 puoi registrarti. Tutto il resto lo scegli tu.
 
 **Dati particolari.** Non chiediamo dati sulla salute, su reati o altri dati particolari (artt. 9 e 10
-GDPR). Il web serve allo studio delle fonti: **non inserire nelle note dati dei tuoi clienti**. Per le
-pratiche c'è l'app da scrivania, dove i dati restano sul tuo computer (sezione 9).
+GDPR). Il web serve allo studio delle fonti: **non inserire nelle note dati dei tuoi clienti**. Le
+pratiche stanno nell'app da scrivania, dove i dati restano sul tuo computer (sezione 9): il web non le
+mostra e il nostro server non le manda al browser. Le pratiche create nel web prima del ⚠ DA COMPLETARE
+(data di rilascio della 1.82.0) restano nel nostro archivio, non visibili, finché non cancelli
+l'account.
 
 **Decisioni automatizzate.** Non prendiamo decisioni che ti riguardano in modo solo automatico, né ti
 profiliamo (art. 22 GDPR).
@@ -75,11 +78,11 @@ profiliamo (art. 22 GDPR).
 ## 3. A chi arrivano i dati, e dove
 
 I dati del web stanno su un server dei titolari **in Italia**. Il traffico passa da un server
-**in Germania**, presso netcup GmbH, che lo inoltra cifrato.
+**in Germania**, presso netcup GmbH, che lo inoltra cifrato e non tiene un registro degli accessi.
 
 | Chi | Che cosa riceve | Ruolo | Dove |
 | --- | --- | --- | --- |
-| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web e i registri del server di ingresso (indirizzo IP, ora, pagina richiesta) | Responsabile del trattamento (art. 28 GDPR) | Germania |
+| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento (art. 28 GDPR) ⚠ DA COMPLETARE: accordo ex art. 28 stipulato? | Germania |
 | **Resend, Inc.** | la tua email e il testo dei messaggi di conferma e di reimpostazione della password | Responsabile del trattamento (art. 28 GDPR) | Stati Uniti: vedi sotto |
 | **OpenRouter, Inc.** e i fornitori dei modelli di IA | solo con MERL-T attivo: sezione 5 | ⚠ DA COMPLETARE | Stati Uniti |
 | **Gli altri utenti** | ciò che pubblichi nel Forum e nelle glosse, con il tuo nome utente | — | — |
@@ -107,8 +110,8 @@ Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 | Forum: copia del testo segnalato | 90 giorni dalla chiusura della segnalazione |
 | Forum: notifiche lette | 90 giorni dalla lettura |
 | Forum: ciò che hai pubblicato | Resta anche se cancelli l'account, senza il tuo nome: vedi sotto |
-| Registri tecnici | ⚠ DA COMPLETARE (a rotazione; durata del server di ingresso) |
-| Copie di sicurezza | Cifrate; 7 giorni sul server, 30 giorni in un secondo luogo in Italia |
+| Registri tecnici | A rotazione, fino a 50 MB per servizio; i messaggi di sistema del server di ingresso 14 giorni |
+| Copie di sicurezza | Cifrate; 7 giorni sul server, 30 giorni in un secondo luogo in ⚠ DA COMPLETARE (paese) |
 | Suggerimenti | Finché tieni l'account |
 | Conteggi delle norme lette | Senza scadenza: non sono dati personali |
 
