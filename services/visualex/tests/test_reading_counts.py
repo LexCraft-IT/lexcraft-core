@@ -1,8 +1,9 @@
 """The norms read, counted per norm and day (design 2026-12-15-norm-reading-counts).
 
-The store keeps the norm, the day and the number of readings only; the exports hold the rows read at
-least three times; the two reading routes count each article they hand back with its text, and
-nothing when counting is off, when a reading fails or when the store cannot be written.
+The store keeps the norm, the day and the number of readers only; a reader counts once per norm and
+day, told by in-memory digests under a daily salt; the exports hold the rows read by at least three;
+the two reading routes count each article they hand back with its text, and nothing when counting is
+off, when a reading fails or when the store cannot be written.
 """
 import asyncio
 import csv
@@ -17,6 +18,14 @@ from visualex_api.services.readings import store
 from tests.test_request_logs import CIVIL_CODE, LAW_241, client, isolated  # noqa: F401 (fixtures)
 
 READER = {"X-Forwarded-For": "203.0.113.7"}  # what the ingress adds to every request it passes on
+ANOTHER = {"X-Forwarded-For": "198.51.100.4"}
+
+
+@pytest.fixture(autouse=True)
+def fresh_day():
+    store._today_seen.update(day=None, salt=b"", seen=set())
+    yield
+    store._today_seen.update(day=None, salt=b"", seen=set())
 
 NORM = {"tipo_atto": "codice civile", "data": "1942-03-16", "numero_atto": "262", "allegato": None,
         "numero_articolo": "2043", "versione": "vigente", "data_versione": None,
@@ -77,6 +86,27 @@ def test_the_day_is_romes_not_the_machines(monkeypatch):
             return datetime(2026, 12, 14, 23, 30, tzinfo=timezone.utc).astimezone(tz)
     monkeypatch.setattr(store, "datetime", Late)
     assert store.today() == "2026-12-15"
+
+
+def test_a_reader_counts_once_per_norm_and_day():
+    reading, other = store.reading_of(_result()), store.reading_of(_result(numero_articolo="2044"))
+    assert store.first_today("203.0.113.7", reading, "2026-12-14")
+    assert not store.first_today("203.0.113.7", reading, "2026-12-14")
+    assert store.first_today("203.0.113.7", other, "2026-12-14")
+    assert store.first_today("198.51.100.4", reading, "2026-12-14")
+    salt = store._today_seen["salt"]
+    # A new day: a new random salt, the day before forgotten.
+    assert store.first_today("203.0.113.7", reading, "2026-12-15")
+    assert store._today_seen["salt"] != salt and len(store._today_seen["seen"]) == 1
+    # The set holds digests only, never an address.
+    assert all(isinstance(d, bytes) and len(d) == 16 for d in store._today_seen["seen"])
+
+
+def test_a_full_set_counts_nothing_more(monkeypatch):
+    monkeypatch.setattr(store, "MAX_SEEN", 1)
+    reading = store.reading_of(_result())
+    assert store.first_today("203.0.113.7", reading, "2026-12-14")
+    assert not store.first_today("198.51.100.4", reading, "2026-12-14")
 
 
 def test_the_backup_is_a_whole_copy(path, tmp_path):
@@ -151,16 +181,19 @@ async def _settled():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["/fetch_article_text", "/stream_article_text"])
-async def test_the_reading_routes_count_what_they_hand_back(isolated, client, path, route):
-    response = await client.post(route, json=CIVIL_CODE, headers=READER)
-    assert response.status_code == 200
-    await response.get_data(as_text=True)
+async def test_the_reading_routes_count_what_they_hand_back(isolated, client, path, route, monkeypatch):
+    import app as app_module
+    monkeypatch.setattr(app_module, "TRUSTED_PROXIES", 1)  # the deployment's: the ingress
+    for headers in (READER, READER, ANOTHER):  # the same reader twice counts once
+        response = await client.post(route, json=CIVIL_CODE, headers=headers)
+        assert response.status_code == 200
+        await response.get_data(as_text=True)
     # An article whose page cannot be reached is no reading.
     response = await client.post(route, json={**LAW_241, "article": "3"}, headers=READER)
     await response.get_data(as_text=True)
     await _settled()
     rows = _rows(path)
-    assert [(tipo, numero, count) for _, tipo, numero, _, count in rows] == [("codice civile", "2043", 1)]
+    assert [(tipo, numero, count) for _, tipo, numero, _, count in rows] == [("codice civile", "2043", 2)]
     assert rows[0][0] == store.today()
 
 
