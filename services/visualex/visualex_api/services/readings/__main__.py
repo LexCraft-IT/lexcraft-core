@@ -4,8 +4,8 @@
     python -m visualex_api.services.readings month --month YYYY-MM [--store FILE]
     python -m visualex_api.services.readings backup --to FILE [--store FILE]
 
-Run from `services/visualex`. Both write to standard output and hold only the rows read at least
-three times in their day; the floor is not an argument. `backup` writes a consistent copy of the
+Run from `services/visualex`. Both write to standard output and hold only the rows read by at least
+three readers in their day; the floor is not an argument. `backup` writes a consistent copy of the
 whole store, for the nightly copy.
 """
 from __future__ import annotations

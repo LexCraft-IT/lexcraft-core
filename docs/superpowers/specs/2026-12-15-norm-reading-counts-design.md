@@ -6,7 +6,7 @@ the desktop app may send (design 2026-12-12-desktop-self-hosted-sources §8) bin
 
 ## 1. What is counted
 
-One row per norm and day, with the number of readings. Nothing else: no account, no address, no
+One row per norm and day, with the number of readers. Nothing else: no account, no address, no
 session, no time of day, no searched word, nothing that ties two readings to one reader.
 
 - **A reading** is an article handed back with its text by `/fetch_article_text` or
@@ -21,6 +21,14 @@ session, no time of day, no searched word, nothing that ties two readings to one
   (`!vig=…`, `@originale`). The version asked for (`versione`, `data_versione`) is left out: a reading
   of the text of 2019 is a reading of the same article.
 - **The day** is Rome's.
+- **One reader counts once per norm and day** (the owners, 15 December 2026, through the
+  orchestrating session). Who has already read a norm today is told by a set kept **in memory only**:
+  a keyed digest (HMAC-SHA-256, 16 bytes) of the reader's address and the norm, under a salt drawn at
+  random for the day. The salt and the set are never written to disk or to the log; both go at Rome's
+  midnight and when the process restarts (so after a restart a reader may count once more that day).
+  The address is the one the rate limit already reads (`client_address`, behind the one trusted
+  proxy). Past 500,000 digests in a day a reading is not counted rather than the set growing. Readers
+  behind one address (an office) count as one.
 
 ## 2. Where: the scrapers, in a SQLite file of their own
 
@@ -43,10 +51,10 @@ if the owner prefers the table, the store's rows move there unchanged.
 ## 3. Reading the counts out: files, no route
 
 No HTTP route: nothing new to attack. A command run on the host writes two files, both holding
-**only the rows with at least 3 readings that day**. The floor counts readings, not readers: without
-an identifier (§1) the two cannot be told apart, so one lawyer who opens the same article three times
-in a day passes it alone. It keeps out the norm opened once or twice, which is most of the rare ones;
-it does not make a row anonymous. The files stay with the owners:
+**only the rows read by at least 3 readers that day** (three addresses, §1): a norm one or two people
+read does not show. A person who changes address within the day (home, office, mobile) can still count
+twice; the floor narrows what a row says, it does not make it anonymous. The files stay with the
+owners:
 
 ```
 python -m visualex_api.services.readings top --day YYYY-MM-DD --limit 200   # JSON lines, most read first

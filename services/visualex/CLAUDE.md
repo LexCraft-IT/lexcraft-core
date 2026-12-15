@@ -1228,14 +1228,14 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
 `READING_COUNTS=on` (the deployment's compose; off in development and in the desktop app), every article
 `/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
 the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted) adds one to
-its norm's row of Rome's day. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
-beside them), the day and the count: never a reader, an address, a time or a searched word, and the version
+its norm's row of Rome's day, once per reader: an in-memory set of HMAC digests of address and norm under
+a random daily salt, never on disk or in the log, dropped at midnight and on restart. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
+beside them), the day and the count of readers: never a reader, an address, a time or a searched word, and the version
 asked for is left out. A count runs off the loop and never fails a reading (`services/readings/store.py`).
 
 - **Read out by files only**, no route: `python -m visualex_api.services.readings top --day YYYY-MM-DD|yesterday
-  [--limit N]` (JSON lines) and `month --month YYYY-MM` (CSV). Both hold only the rows read at least
-  `MIN_READINGS` (3) times in their day; the floor is not an argument, and it counts readings, not
-  readers. `backup --to FILE` is the nightly copy's way in. Run them in the container (`docker compose
+  [--limit N]` (JSON lines) and `month --month YYYY-MM` (CSV). Both hold only the rows read by at least
+  `MIN_READINGS` (3) readers in their day; the floor is not an argument. `backup --to FILE` is the nightly copy's way in. Run them in the container (`docker compose
   exec scrapers …`). Tests: `tests/test_reading_counts.py`.
 
 ## The Massimario's reviews store

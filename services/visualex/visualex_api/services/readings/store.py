@@ -4,12 +4,17 @@ Nothing else is kept: no account, address, session, time of day or searched word
 2026-12-15-norm-reading-counts §1). Counting is off unless `READING_COUNTS=on` (§2), and a count never
 fails or slows a reading: `count_reading` runs off the event loop and swallows its own failure, which
 is logged by its class and place only, never the norm (services/visualex/CLAUDE.md, «What the log holds»).
-The exports hold only the rows read at least `MIN_READINGS` times that day (§3): the floor is fixed here.
+A reader counts once per norm and day (§1): who has already read a norm today is told by an
+in-memory set of keyed digests of the reader's address and the norm, under a salt drawn at random
+for the day. The salt and the set are never written anywhere; both go at Rome's midnight and with the
+process, and the salt is never logged. So the exports' floor of `MIN_READINGS` (§3) counts readers.
 """
 from __future__ import annotations
 
 import asyncio
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
@@ -56,6 +61,11 @@ _ADD = (
 )
 
 _lock = threading.Lock()
+# The day's readers (§1): the day, its random salt, and the digests of (address, norm) seen. Memory
+# only. Past `MAX_SEEN` digests a day, a reading is not counted rather than the set growing.
+MAX_SEEN = 500_000
+_today_seen: dict[str, Any] = {"day": None, "salt": b"", "seen": set()}
+
 # The version at the end of an article's URN (urngenerator: `!vig=`, `!vig=<date>`, `@originale`).
 _VERSION = re.compile(r"(!vig=(\d{4}-\d{2}-\d{2})?|@originale)$")
 
@@ -124,6 +134,21 @@ def add(readings: Iterable[dict], day: Optional[str] = None, path: Optional[Path
             db.close()
 
 
+def first_today(address: str, reading: dict, day: str) -> bool:
+    """Whether `address` reads `reading`'s norm for the first time on `day`, remembering that it now
+    has. The address enters only a keyed digest under the day's salt; nothing of it is kept beyond the
+    day or the process."""
+    if _today_seen["day"] != day:
+        _today_seen.update(day=day, salt=os.urandom(32), seen=set())
+    seen: set = _today_seen["seen"]
+    norm = "\x1f".join(reading[name] for name in KEY)
+    digest = hmac.new(_today_seen["salt"], f"{address}\x1e{norm}".encode("utf-8"), hashlib.sha256).digest()[:16]
+    if digest in seen or len(seen) >= MAX_SEEN:
+        return False
+    seen.add(digest)
+    return True
+
+
 def backup(target: Path, path: Optional[Path] = None) -> None:
     """A consistent copy of the store into `target`, through SQLite's backup (never a copy of the
     open file's bytes): what the nightly copy takes."""
@@ -141,24 +166,26 @@ def backup(target: Path, path: Optional[Path] = None) -> None:
         source.close()
 
 
-async def count_reading(result: Any) -> None:
-    """Count `result` when counting is on and it is a reading; never raises."""
-    if not enabled():
-        return
-    reading = reading_of(result)
-    if reading is None:
-        return
+async def _write(reading: dict, day: str) -> None:
     try:
-        await asyncio.to_thread(add, [reading])
+        await asyncio.to_thread(add, [reading], day)
     except Exception as exc:
         log.warning("Reading count failed", **failure(exc))
 
 
-def count_in_background(result: Any) -> None:
-    """`count_reading` without waiting for it: a stream sends the article first."""
-    if not enabled() or reading_of(result) is None:
+def count_in_background(result: Any, address: str) -> None:
+    """Count `result` for the reader at `address` when counting is on, it is a reading and that
+    reader has not read its norm today; the write runs without being waited for (a stream sends the
+    article first) and never raises."""
+    if not enabled() or not address:
         return
-    task = asyncio.ensure_future(count_reading(result))
+    reading = reading_of(result)
+    if reading is None:
+        return
+    day = today()
+    if not first_today(address, reading, day):
+        return
+    task = asyncio.ensure_future(_write(reading, day))
     _pending.add(task)
     task.add_done_callback(_pending.discard)
 
@@ -185,7 +212,7 @@ def _rows(path: Path, where: str, args: tuple, order: str, limit: Optional[int] 
 
 
 def top(day: str, limit: int, path: Optional[Path] = None) -> list[dict]:
-    """The norms read most on `day`, at least `MIN_READINGS` times each, most read first."""
+    """The norms read most on `day`, by at least `MIN_READINGS` readers each, most read first."""
     rows = _rows(path or default_path(), "giorno = ?", (day,),
                  "letture DESC, " + ", ".join(KEY), limit)
     return [{**{name: row[name] for name in KEY}, "urn": row["urn"], "letture": row["letture"]}
@@ -193,7 +220,7 @@ def top(day: str, limit: int, path: Optional[Path] = None) -> list[dict]:
 
 
 def month_csv(month: str, path: Optional[Path] = None) -> str:
-    """The month's rows read at least `MIN_READINGS` times in their day, as CSV."""
+    """The month's rows read by at least `MIN_READINGS` readers in their day, as CSV."""
     rows = _rows(path or default_path(), "substr(giorno, 1, 7) = ?", (month,),
                  "giorno, letture DESC, " + ", ".join(KEY))
     out = io.StringIO()
