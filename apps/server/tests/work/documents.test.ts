@@ -302,7 +302,8 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
     for (const [name, folder, date, extra] of [
       ['a.pdf', 'Atti di causa', '2027-01-03', {}], ['b.docx', 'Atti di causa/Memorie', '2027-01-02', { event: event.code }], ['c.jpg', 'Prove', '2027-01-01', { proceeding: proceeding.code }], ['d.pdf', '', '2027-01-04', {}],
     ] as const) docs.push((await upload(api, { practice: practice.code, folder, date, ...extra }, { content: Buffer.from(name), name })).body);
-    await upload(api, { practice: other.practice.code }, { content: PDF, name: 'altro.pdf' });
+    // A date of its own: with today's, the order below would change once the calendar passes the other files' dates.
+    await upload(api, { practice: other.practice.code, date: '2026-12-10' }, { content: PDF, name: 'altro.pdf' });
     const ids = async (query: string) => ((await api.get(`/documents${query}`)).body.documents as Array<{ name: string }>).map((row) => row.name);
     expect(await ids(`?practice=${practice.code}`)).toEqual(['d.pdf', 'a.pdf', 'b.docx', 'c.jpg']);
     expect(await ids(`?practice=${practice.code}&folder=${encodeURIComponent('Atti di causa')}`)).toEqual(['a.pdf', 'b.docx']);
