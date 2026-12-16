@@ -2,6 +2,7 @@ import { prisma } from '../lib/prisma';
 import type { Mail } from '../auth/mailer';
 import { practicesInApp } from '../middleware/practiceGate';
 import { deleteDossierFileRows, removeDossierDir } from './fileStore';
+import { sweepExpiredTrash } from '../trash/trash';
 
 /**
  * The practices made on the web before 1.82.0 (T196). Since G-800 the online server sends no practice to the browser,
@@ -14,7 +15,6 @@ import { deleteDossierFileRows, removeDossierDir } from './fileStore';
  */
 export const NOTICE_DAYS = 30;
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const NOT_STUDY = { kind: { not: 'studio' as const } };
 
 function onlineOnly(): void {
@@ -42,10 +42,10 @@ export function legacyPracticesMail(to: string, practices: number, deleteOn: Dat
   const what = practices === 1 ? 'una pratica' : `${practices} pratiche`;
   const lines = [
     `Sul web di LexCraft hai ${what} creat${practices === 1 ? 'a' : 'e'} prima della versione 1.82.0.`,
-    'Le pratiche, con i dati dei tuoi clienti, ora stanno solo nell’app da scrivania, sul tuo computer: il web non le mostra più.',
+    'Da quella versione le pratiche, con i dati dei tuoi clienti, si tengono solo nell’app da scrivania, sul tuo computer. Quelle che hai creato sul web non sono state trasferite nell’app, e il web non le mostra più.',
     `Le cancelleremo dal nostro server il ${dateIt(deleteOn)}, con i loro atti, i compiti e i file.`,
-    'Se vuoi tenerne una copia, prima di quella data apri il web, vai in Impostazioni e scegli «Scarica i miei dati»: la copia contiene le pratiche, le loro voci, gli atti e i compiti.',
-    'I file caricati nelle pratiche non sono nella copia: se ti servono, scrivi a privacy@lexcraft.it e te li mandiamo.',
+    'Se vuoi tenerne una copia, prima di quella data apri il web, vai in Impostazioni › Dati e privacy e scegli «Esporta i miei dati»: la copia contiene le pratiche, le loro voci, gli atti e i compiti.',
+    'I file e le istruzioni delle pratiche non sono nella copia: se ti servono, scrivi a privacy@lexcraft.it e te li mandiamo.',
     'Non devi fare altro: il tuo account e i dossier di studio restano come sono.',
   ];
   const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -62,31 +62,53 @@ export function legacyPracticesMail(to: string, practices: number, deleteOn: Dat
   };
 }
 
-/** The date the practices may go: thirty days after the notice, never earlier. */
-export const deletionDate = (noticeSentOn: Date): Date => new Date(noticeSentOn.getTime() + NOTICE_DAYS * DAY_MS);
+/** A day as the command takes it, `YYYY-MM-DD`, at midnight in Rome's winter time (the notices go out in winter). */
+export const dayStart = (day: string): Date => new Date(`${day}T00:00:00+01:00`);
 
 /**
- * Deletes every practice still online, with what is filed under it: its entries, snapshots and tasks (by cascade), its
- * acts (whose link to the dossier would otherwise be cleared, leaving them reachable as acts filed under no dossier),
- * its files' rows and keys in the same transaction, the files on disk after the commit. Refused before thirty days
- * from the notice. Returns how many practices went.
+ * Deletes every practice still online, from the day the notice promised and not before, but those of the people in
+ * `skipUserIds` (a notice that could not be sent). With each practice goes what is filed under it: its entries,
+ * snapshots and tasks (by cascade); the assistant's marks on its entries and their note versions (no foreign key);
+ * its acts (whose link to the dossier would otherwise be cleared, leaving them reachable as acts filed under no
+ * dossier); its files' rows and keys and its instructions in the same transaction, the files on disk after the commit
+ * (only where `PRATICA_FILES_DIR` names the store: run it in the server's container). The trash's expired entries go
+ * first, a practice's among them, since that sweep otherwise runs only when someone opens the trash.
+ * Returns how many practices went.
  */
-export async function deleteLegacyPractices(noticeSentOn: Date, now: Date = new Date()): Promise<number> {
+export async function deleteLegacyPractices(
+  deleteOn: Date,
+  options: { now?: Date; skipUserIds?: readonly string[] } = {},
+): Promise<number> {
   onlineOnly();
-  if (now.getTime() < deletionDate(noticeSentOn).getTime()) {
-    throw new Error(`The notice was sent on ${noticeSentOn.toISOString().slice(0, 10)}: the practices may go from ${deletionDate(noticeSentOn).toISOString().slice(0, 10)}.`);
+  const now = options.now ?? new Date();
+  if (now.getTime() < deleteOn.getTime()) {
+    throw new Error(`The notice promised ${deleteOn.toISOString().slice(0, 10)}: the practices may not go before.`);
   }
-  const practices = await prisma.dossier.findMany({ where: NOT_STUDY, select: { id: true, userId: true } });
+  await sweepExpiredTrash(now);
+  const skip = [...(options.skipUserIds ?? [])];
+  const practices = await prisma.dossier.findMany({
+    where: { ...NOT_STUDY, ...(skip.length > 0 ? { userId: { notIn: skip } } : {}) },
+    select: { id: true, userId: true },
+  });
   let deleted = 0;
   for (const { id, userId } of practices) {
-    const filesToRemove = await prisma.$transaction(async (tx) => {
+    const outcome = await prisma.$transaction(async (tx) => {
+      const items = (await tx.dossierItem.findMany({ where: { dossierId: id }, select: { id: true } })).map((item) => item.id);
+      if (items.length > 0) {
+        const marks = (await tx.highlight.findMany({ where: { dossierItemId: { in: items } }, select: { id: true } })).map((h) => h.id);
+        await tx.assistantNoteVersion.deleteMany({
+          where: { OR: [{ dossierItemId: { in: items } }, ...(marks.length > 0 ? [{ highlightId: { in: marks } }] : [])] },
+        });
+        await tx.highlight.deleteMany({ where: { id: { in: marks } } });
+      }
       await tx.atto.deleteMany({ where: { dossierId: id } });
       const { count } = await tx.dossier.deleteMany({ where: { id, ...NOT_STUDY } });
-      if (count === 0) return false;
-      deleted += 1;
-      return deleteDossierFileRows(tx, userId, id);
+      if (count === 0) return null;
+      return { removeDir: await deleteDossierFileRows(tx, userId, id) };
     });
-    if (filesToRemove) await removeDossierDir(userId, id);
+    if (!outcome) continue;
+    deleted += 1;
+    if (outcome.removeDir) await removeDossierDir(userId, id);
   }
   return deleted;
 }
