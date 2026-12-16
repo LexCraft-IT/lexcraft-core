@@ -15,7 +15,7 @@ Node.js/Express/TypeScript backend for the VisuaLex platform - handles user auth
 
 **Separation of Concerns:**
 - This backend handles **platform features** (users, folders, bookmarks, annotations)
-- The **VisualEx API** (Python/Quart) handles **legal data fetching** (norms, articles, Brocardi)
+- The **VisualEx API** (Python/Quart) handles **legal data fetching** (norms, articles, decisions)
 - Frontend calls both backends as needed
 
 ## Quick Start
@@ -23,7 +23,7 @@ Node.js/Express/TypeScript backend for the VisuaLex platform - handles user auth
 ### 1. Install Dependencies
 
 ```bash
-cd backend
+cd apps/server
 npm install
 ```
 

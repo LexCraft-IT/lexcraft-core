@@ -10,8 +10,9 @@ before changing the area.
 
 ## What this is
 
-VisuaLex reads Italian legal texts from Normattiva, EUR-Lex and Brocardi and
-lets a lawyer work on them: dossiers, notes, highlights, discussions, and a
+VisuaLex reads Italian legal texts from Normattiva and EUR-Lex, and the
+decisions of Italian and European courts from their own sites or official
+repositories (Brocardi is no longer a source, D-078), and lets a lawyer work on them: dossiers, notes, highlights, discussions, and a
 knowledge graph with interpretive experts (MERL-T). UI copy is Italian; code,
 comments, commits and documentation are English. The people who develop here
 are lawyers first: say plainly when a change carries an architectural or
