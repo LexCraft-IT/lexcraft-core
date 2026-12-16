@@ -5,6 +5,7 @@ import { startNormaWatcher } from './utils/normaWatcher';
 import { startDeadLetterSweeper } from './services/merlt/deadLetterLog';
 import { startMerltErasureWorker } from './services/merlt/userData';
 import { startCommunitySweeper } from './forum/sweep';
+import { startUnverifiedAccountSweeper } from './auth/unverifiedSweep';
 import { installProcessGuards } from './utils/processGuards';
 import { describeUnexpectedError } from './middleware/errorHandler';
 import { cookieSecure } from './auth/webSession';
@@ -62,6 +63,9 @@ const merltErasureWorker: NodeJS.Timeout | null =
 // hold even when nobody writes there (forum/sweep.ts).
 const stopCommunitySweeper: (() => void) | null =
   config.nodeEnv !== 'test' ? startCommunitySweeper() : null;
+// The accounts nobody confirmed go after seven days, as the privacy notice says (auth/unverifiedSweep.ts).
+const stopUnverifiedAccountSweeper: (() => void) | null =
+  config.nodeEnv !== 'test' ? startUnverifiedAccountSweeper() : null;
 
 const server = app.listen(config.port, () => {
   normaWatcherInterval = startNormaWatcher();
@@ -110,6 +114,7 @@ function shutdown(signal: NodeJS.Signals | 'uncaughtException', exitCode = 0): v
   if (deadLetterSweeper) clearInterval(deadLetterSweeper);
   if (merltErasureWorker) clearInterval(merltErasureWorker);
   stopCommunitySweeper?.();
+  stopUnverifiedAccountSweeper?.();
   server.close(() => {
     prisma
       .$disconnect()
