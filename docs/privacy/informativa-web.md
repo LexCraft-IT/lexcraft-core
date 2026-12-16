@@ -28,11 +28,17 @@ base giuridica, per quanto tempo e con chi li condividiamo (artt. 13 e 26 del Re
 Pileri**, persone fisiche, che decidono insieme finalità e mezzi del trattamento.
 
 - Recapito per qualsiasi richiesta sui tuoi dati: **privacy@lexcraft.it**.
-- Recapito postale: Via Bisagno 14, ⚠ DA COMPLETARE (CAP e città).
+- Recapito postale: Guglielmo Puzio, Via Bisagno 14, 00198 Roma.
 
-I contitolari si sono divisi i compiti con un accordo interno: ⚠ DA COMPLETARE (sintesi dell'accordo: chi
-risponde alle richieste e chi tiene il registro). Puoi comunque esercitare i tuoi diritti nei confronti
-di ciascuno dei due (art. 26, par. 3, GDPR).
+I contitolari hanno stabilito con un accordo interno chi fa che cosa (art. 26 GDPR). In sintesi:
+
+- decidono insieme finalità e mezzi del trattamento, i fornitori e le modifiche a questa informativa;
+- entrambi leggono le richieste che arrivano a privacy@lexcraft.it; Guglielmo Puzio risponde e tiene il
+  registro delle richieste e dei trattamenti;
+- chi dei due viene a sapere di una violazione dei dati avvisa subito l'altro, e insieme decidono se e
+  come avvisare il Garante e le persone coinvolte (artt. 33 e 34 GDPR).
+
+Puoi comunque esercitare i tuoi diritti nei confronti di ciascuno dei due (art. 26, par. 3, GDPR).
 
 Non abbiamo nominato un responsabile della protezione dei dati.
 
@@ -68,8 +74,8 @@ puoi registrarti. Tutto il resto lo scegli tu.
 **Dati particolari.** Non chiediamo dati sulla salute, su reati o altri dati particolari (artt. 9 e 10
 GDPR). Il web serve allo studio delle fonti: **non inserire nelle note dati dei tuoi clienti**. Le
 pratiche stanno nell'app da scrivania, dove i dati restano sul tuo computer (sezione 9): il web non le
-mostra e il nostro server non le manda al browser. Le pratiche create nel web prima del ⚠ DA COMPLETARE
-(data di rilascio della 1.82.0) non sono più visibili: ti scriviamo per dartele da esportare e le
+mostra e il nostro server non le manda al browser. Le pratiche create nel web prima del 15 dicembre
+2026 non sono più visibili: ti scriviamo per dartele da esportare e le
 cancelliamo 30 giorni dopo l'avviso.
 
 **Decisioni automatizzate.** Non prendiamo decisioni che ti riguardano in modo solo automatico, né ti
@@ -77,12 +83,12 @@ profiliamo (art. 22 GDPR).
 
 ## 3. A chi arrivano i dati, e dove
 
-I dati del web stanno su un server dei titolari **in Italia**. Il traffico passa da un server
+I dati del web stanno su **server propri dei titolari, in Italia**. Il traffico passa da un server
 **in Germania**, presso netcup GmbH, che lo inoltra cifrato e non tiene un registro degli accessi.
 
 | Chi | Che cosa riceve | Ruolo | Dove |
 | --- | --- | --- | --- |
-| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento (art. 28 GDPR) ⚠ DA COMPLETARE: accordo ex art. 28 stipulato? | Germania |
+| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento, con l'accordo previsto dall'art. 28 GDPR ⚠ DA COMPLETARE: da stipulare nel pannello di netcup | Germania |
 | **Resend, Inc.** | la tua email e il testo dei messaggi di conferma e di reimpostazione della password | Responsabile del trattamento (art. 28 GDPR) | Stati Uniti: vedi sotto |
 | **Gli altri utenti** | ciò che pubblichi nel Forum e nelle glosse, con il tuo nome utente | — | — |
 | **Le app di IA che colleghi tu** | ciò che scegli di far leggere loro | Titolari autonomi, secondo le condizioni che hai accettato con il loro fornitore | Dipende dal fornitore |
@@ -112,7 +118,7 @@ Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 | Forum: notifiche lette | 90 giorni dalla lettura |
 | Forum: ciò che hai pubblicato | Resta anche se cancelli l'account, senza il tuo nome: vedi sotto |
 | Registri tecnici | A rotazione, fino a 50 MB per servizio; i messaggi di sistema del server di ingresso 14 giorni |
-| Copie di sicurezza | Cifrate; 7 giorni sul server, 30 giorni in un secondo luogo in ⚠ DA COMPLETARE (paese) |
+| Copie di sicurezza | Cifrate; 7 giorni sul server, 30 giorni su un altro server proprio, in Italia |
 | Suggerimenti | Finché tieni l'account |
 | Conteggi delle norme lette | Senza scadenza: non sono dati personali |
 
@@ -193,8 +199,7 @@ Dal computer esce qualcosa solo in questi casi:
   nuova; GitHub vede il tuo indirizzo IP;
 - **solo su Windows**, se manca un componente del sistema (WebView2), lo scarica da Microsoft.
 
-Per le pratiche dei tuoi clienti il titolare del trattamento sei tu. ⚠ DA COMPLETARE: se l'app usa
-altri servizi online scelti da te (per esempio la firma remota), indicarli qui.
+Per le pratiche dei tuoi clienti il titolare del trattamento sei tu: noi non le vediamo.
 
 ## 10. Modifiche
 
