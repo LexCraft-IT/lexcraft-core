@@ -71,6 +71,22 @@ def test_only_a_request_through_the_ingress_is_a_readers():
     assert not store.from_a_reader({"X-Forwarded-For": "  "})
 
 
+SECRET = "a-monitor-secret-of-thirty-two-c"
+
+
+def test_the_plancias_check_is_not_a_reader(tmp_path, monkeypatch):
+    token = tmp_path / "monitor-token"
+    monkeypatch.setenv("READING_COUNTS_MONITOR_TOKEN_FILE", str(token))
+    monitor = {**READER, "X-Lexcraft-Monitor": SECRET}
+    assert store.from_a_reader(monitor)  # no secret file: the header means nothing
+    token.write_text(SECRET + "\n")
+    assert not store.from_a_reader(monitor)
+    assert store.from_a_reader({**READER, "X-Lexcraft-Monitor": "a-guess-of-the-same-length-00000"})
+    assert store.from_a_reader(READER)
+    token.write_text("short")  # under 24 characters is no secret: every header counts as a reader's
+    assert store.from_a_reader({**READER, "X-Lexcraft-Monitor": "short"})
+
+
 def test_yesterday_is_romes(monkeypatch):
     monkeypatch.setattr(store, "today", lambda: "2027-01-01")
     assert cli._day("yesterday") == "2026-12-31"
@@ -202,6 +218,18 @@ async def test_the_reading_routes_count_what_they_hand_back(isolated, client, pa
 async def test_a_call_from_inside_the_stack_is_not_counted(isolated, client, path, route):
     # The saved norms' watcher and MERL-T call the scrapers directly, with no X-Forwarded-For.
     response = await client.post(route, json=CIVIL_CODE)
+    assert "Qualunque fatto" in await response.get_data(as_text=True)
+    await _settled()
+    assert not path.exists()
+
+
+@pytest.mark.asyncio
+async def test_the_plancias_check_is_not_counted(isolated, client, path, tmp_path, monkeypatch):
+    token = tmp_path / "monitor-token"
+    token.write_text(SECRET)
+    monkeypatch.setenv("READING_COUNTS_MONITOR_TOKEN_FILE", str(token))
+    response = await client.post("/fetch_article_text", json=CIVIL_CODE,
+                                 headers={**READER, "X-Lexcraft-Monitor": SECRET})
     assert "Qualunque fatto" in await response.get_data(as_text=True)
     await _settled()
     assert not path.exists()

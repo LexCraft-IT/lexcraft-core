@@ -70,11 +70,51 @@ _today_seen: dict[str, Any] = {"day": None, "salt": b"", "seen": set()}
 _VERSION = re.compile(r"(!vig=(\d{4}-\d{2}-\d{2})?|@originale)$")
 
 
+MONITOR_HEADER = "X-Lexcraft-Monitor"
+MONITOR_TOKEN_NAME = "monitor-token"
+_monitor_token: dict[str, Any] = {"stamp": None, "value": ""}
+
+
+def monitor_token_path() -> Path:
+    """`READING_COUNTS_MONITOR_TOKEN_FILE` when set, else `monitor-token` beside the store."""
+    override = os.getenv("READING_COUNTS_MONITOR_TOKEN_FILE", "").strip()
+    return Path(override) if override else default_path().parent / MONITOR_TOKEN_NAME
+
+
+def _monitor_secret() -> str:
+    """The monitors' secret, read again when its file changes; empty when there is none (or it is
+    shorter than 24 characters, which is no secret)."""
+    path = monitor_token_path()
+    try:
+        info = path.stat()
+        stamp = (info.st_mtime_ns, info.st_size)
+    except OSError:
+        _monitor_token.update(stamp=None, value="")
+        return ""
+    if _monitor_token["stamp"] != stamp:
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            value = ""
+        _monitor_token.update(stamp=stamp, value=value if len(value) >= 24 else "")
+    return _monitor_token["value"]
+
+
+def from_a_monitor(headers: Any) -> bool:
+    """Whether a request is the plancia's own check (Uptime Kuma), which sends the secret kept in the
+    file `monitor_token_path()` names in `X-Lexcraft-Monitor`. Its address is the VPS's, which other
+    visitors share, so the secret tells it apart, never the address (§1)."""
+    sent = (headers.get(MONITOR_HEADER) or "").strip()
+    secret = _monitor_secret()
+    return bool(sent and secret) and hmac.compare_digest(sent.encode("utf-8"), secret.encode("utf-8"))
+
+
 def from_a_reader(headers: Any) -> bool:
-    """Whether a request came through the ingress, which always adds X-Forwarded-For: a reader's.
-    The server (the saved norms' watcher) and MERL-T call the scrapers directly and send none, so
-    their readings, machines' and repeated for one person's saved norms, are not counted (§1)."""
-    return bool((headers.get("X-Forwarded-For") or "").strip())
+    """Whether a request is a reader's: it came through the ingress, which always adds X-Forwarded-For,
+    and it is not the plancia's check. The server (the saved norms' watcher) and MERL-T call the
+    scrapers directly and send none, so their readings, machines' and repeated for one person's saved
+    norms, are not counted (§1)."""
+    return bool((headers.get("X-Forwarded-For") or "").strip()) and not from_a_monitor(headers)
 
 
 def enabled() -> bool:

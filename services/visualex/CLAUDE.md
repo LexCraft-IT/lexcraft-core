@@ -1227,7 +1227,8 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
 `data/letture.sqlite3`, design `docs/superpowers/specs/2026-12-15-norm-reading-counts-design.md`. With
 `READING_COUNTS=on` (the deployment's compose; off in development and in the desktop app), every article
 `/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
-the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted) adds one to
+the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted; the
+plancia's check sends `X-Lexcraft-Monitor` with the secret in `data/monitor-token` and is not counted either) adds one to
 its norm's row of Rome's day, once per reader: an in-memory set of HMAC digests of address and norm under
 a random daily salt, never on disk or in the log, dropped at midnight and on restart. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
 beside them), the day and the count of readers: never a reader, an address, a time or a searched word, and the version
