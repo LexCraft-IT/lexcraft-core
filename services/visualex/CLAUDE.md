@@ -1225,7 +1225,8 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
 ## The norms read, counted
 
 `data/letture.sqlite3`, design `docs/superpowers/specs/2026-12-15-norm-reading-counts-design.md`. With
-`READING_COUNTS=on` (the deployment's compose; off in development and in the desktop app), every article
+`READING_COUNTS=on` (the deployment, from `infra/.env`, once the privacy notice is online; off by default, in
+development and in the desktop app), every article
 `/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
 the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted; the
 plancia's check sends `X-Lexcraft-Monitor` with the secret in `data/monitor-token` and is not counted either) adds one to

@@ -45,7 +45,8 @@ server never sees which norm is read; the scrapers do. They keep the counts in
 reviews' store. Chosen over a Prisma table fed by an internal route (no shared secret, no migration);
 if the owner prefers the table, the store's rows move there unchanged.
 
-- **Off unless `READING_COUNTS=on`.** The deployment turns it on (`infra/compose.scrapers.yml`). The
+- **Off unless `READING_COUNTS=on`.** The deployment turns it on with `READING_COUNTS=on` in `infra/.env`, read by
+  `infra/compose.scrapers.yml` (off when unset), once the web's privacy notice is online. The
   development stack and the desktop app's local scrapers count nothing: the app's counts are the
   lawyer's choice and will reach the online server when it receives them (§8 there).
 - A count never fails or slows a reading: it is written off the event loop, and a failure is logged
