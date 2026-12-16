@@ -624,10 +624,21 @@ function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS,
   });
 }
 
+/** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
+export function localVersion(version: string) {
+  const unknown = 'unknown';
+  return {
+    version,
+    git: { branch: 'local', commit: { hash: unknown, hash_full: unknown, author: unknown, date: unknown, message: unknown } },
+    changelog: [],
+  };
+}
+
 export function localSources(version: string, forward?: SourcesForward | null, local?: LocalForward | null): Router {
   const router = Router();
-  // The settings' technical panel reads `git.branch`: an answer without it throws there.
-  router.get('/version', (_req: Request, res: Response) => void res.json({ version, git: { branch: 'local', commit: '' }, changelog: [] }));
+  // The shape of the online `/version` (Python's): the web's settings check `git.branch` and `git.commit.hash` and show
+  // «Impossibile caricare le informazioni» for anything else (Guglielmo, 16 Dec 2026: `commit` was a bare string).
+  router.get('/version', (_req: Request, res: Response) => void res.json(localVersion(version)));
   router.get(HEALTH_ROUTES, (_req: Request, res: Response) => void res.json({ status: 'ok', local: true }));
   const catalogues: Catalogues = new Map();
   const online = forward ? onlineForwarder(local && !forward.signInCopy ? { ...forward, signInCopy: ONLINE_SIGN_IN_OR_LOCAL_COPY } : forward, catalogues) : null;

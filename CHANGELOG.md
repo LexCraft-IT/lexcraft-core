@@ -12,6 +12,38 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.83.0] - 2026-12-16
+
+The reader finished: the article, the decision, a measure of the Garante or Consob and the recitals open on a
+frontispiece; the commi numbered from the core where the act prints none; the first three decisions in the margin; the
+glosses opened from the app; the web says «dossier». The privacy notice at /privacy. For the desktop app, the Agenda read
+by days, hearings and peremptory terms born «Alta», «Documenti» across the practices with the unsorted ones, the
+editor's sheet with the D.M. 110/2023 counter, and /version in the online shape. The scrapers can count the norms read,
+per norm and day and nothing else, off unless `READING_COUNTS=on` in `infra/.env`. The accounts nobody confirmed go
+after seven days; the practices made on the web before 1.82.0 get a notice, then go thirty days later (a command, run by
+hand). No migration, online or local. New setting: `READING_COUNTS` (off when unset).
+
+Pins: lexcraft-web v1.84.0 (the note 1.83.0), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Features
+
+- feat/norm-reading-counts — the scrapers count the norms read, per norm and day, nothing else (T162, T195) (6fcb8679)
+- feat/work-documents-across — «Da smistare» across the practices: the empty folder needs no practice (G-792) (0d5733f8)
+- feat/legacy-practices-cleanup — the practices made on the web before 1.82.0: a notice, then their deletion thirty days later (T196) (2782ae28)
+
+### Fixes
+
+- fix/reading-counts-per-reader — a reader counts once per norm and day, by in-memory digests under a daily salt (T162, T195) (e8ef78a7)
+- fix/work-hearing-priority — a hearing and a peremptory term are born «Alta», not «Urgente» (G-805) (0da459eb)
+- fix/reading-counts-skip-monitor — the plancia's check sends a secret header and is not counted (T195) (5c80cb76)
+- fix/local-version-shape — the app's /version answers in the online shape; the settings' «Informazioni» no longer shows an error (a5b8e4fc)
+- fix/sweep-unverified-accounts — the accounts nobody confirmed go after seven days, as the privacy notice says (T196) (37adb783)
+- fix/reading-counts-off-by-default — the norms read are counted only when infra/.env turns it on (T197) (6478e521)
+
+### Documentation
+
+- docs/privacy-notice — the web's privacy notice, approved by the owners on 16 December 2026 (T196) (3173463c)
+
 ## [1.82.0] - 2026-12-15
 
 The second refinement of the interface, on the web: a source's text at 560 px with the commi in the margin and «A
