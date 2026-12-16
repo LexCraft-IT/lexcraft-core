@@ -12,6 +12,20 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.83.1] - 2026-12-16
+
+A patch for the desktop app on Windows: the scrapers ship the time zone database (`tzdata`), which Windows lacks, so
+they start there again. Online nothing changes in behaviour; the scrapers' image gains one pure-Python package. No
+migration, no new setting.
+
+Pins: lexcraft-web v1.84.1 (the note 1.83.1), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Fixes
+
+- fix/tzdata-for-windows — the time zone database, which Windows lacks (T197) (#956) (f6fb3784)
+
+The web: «A margine» scrolls with the page, with no scroll bar of its own, beside the article and the decision (lexcraft-web #230).
+
 ## [1.83.0] - 2026-12-16
 
 The reader finished: the article, the decision, a measure of the Garante or Consob and the recitals open on a
