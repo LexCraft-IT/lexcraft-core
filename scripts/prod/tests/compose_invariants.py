@@ -164,7 +164,7 @@ def prod(cfg, lan_bind):
 
     scrapers = services["scrapers"]
     check(environment(services, "scrapers")["TRUSTED_PROXIES"] == "1", "the scrapers trust exactly one proxy: the ingress")
-    check(environment(services, "scrapers").get("READING_COUNTS") == "on", "the deployment counts the norms read (design 2026-12-15-norm-reading-counts)")
+    check(environment(services, "scrapers").get("READING_COUNTS") == "off", "the deployment counts the norms read only when infra/.env turns it on (design 2026-12-15-norm-reading-counts)")
     check(bool(scrapers.get("mem_limit")), "the scrapers have a memory ceiling")
     check(bool(scrapers.get("pids_limit")), "and a process ceiling")
     check(not scrapers.get("ports"), "and publish nothing")
@@ -301,7 +301,7 @@ def prod_citex(cfg):
     api = environment(services, "scrapers")
     check(api["CITEX_ENABLED"] == "true" and api["CITEX_URL"] == "http://citex:8765", "the Python API is switched on and knows the address")
     check(api["CITEX_TOKEN"] == environment(services, "citex")["CITEX_TOKEN"] != "", "the token is the same on both sides, from one place")
-    check(api["TRUSTED_PROXIES"] == "1" and api["REDIS_ENABLED"] == "false" and api["READING_COUNTS"] == "on", "and its own settings survive the merge")
+    check(api["TRUSTED_PROXIES"] == "1" and api["REDIS_ENABLED"] == "false" and api["READING_COUNTS"] == "off", "and its own settings survive the merge")
     check("citex" not in (services["scrapers"].get("depends_on") or {}), "and it does not wait for citex")
 
 
