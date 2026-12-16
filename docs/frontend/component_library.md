@@ -1,5 +1,7 @@
 # Component Library
 
+> **Superseded.** The web app moved to its own repository, [lexcraft-web](https://github.com/LexCraft-IT/lexcraft-web), pinned here as the submodule `apps/web`; its guide is `app/CLAUDE.md` there. This page describes the app as it was before the split and is kept as history.
+
 Reusable UI components located in `apps/web/app/src/components/ui/`. These components provide consistent styling and behavior across the application.
 
 ---
