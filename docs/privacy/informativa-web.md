@@ -88,7 +88,7 @@ I dati del web stanno su **server propri dei titolari, in Italia**. Il traffico 
 
 | Chi | Che cosa riceve | Ruolo | Dove |
 | --- | --- | --- | --- |
-| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento, con l'accordo previsto dall'art. 28 GDPR ⚠ DA COMPLETARE: da stipulare nel pannello di netcup | Germania |
+| **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento, con l'accordo previsto dall'art. 28 GDPR | Germania |
 | **Resend, Inc.** | la tua email e il testo dei messaggi di conferma e di reimpostazione della password | Responsabile del trattamento (art. 28 GDPR) | Stati Uniti: vedi sotto |
 | **Gli altri utenti** | ciò che pubblichi nel Forum e nelle glosse, con il tuo nome utente | — | — |
 | **Le app di IA che colleghi tu** | ciò che scegli di far leggere loro | Titolari autonomi, secondo le condizioni che hai accettato con il loro fornitore | Dipende dal fornitore |
