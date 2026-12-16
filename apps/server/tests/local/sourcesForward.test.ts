@@ -149,7 +149,14 @@ describe('without an online origin', () => {
       const answer = await call(port, { path: route });
       expect({ route, status: answer.status, body: JSON.parse(answer.text) }).toEqual({ route, status: 503, body: { detail: NETWORK_COPY, code: 'network_needed' } });
     }
-    expect((await call(port, { path: '/version' })).status).toBe(200);
+    const version = await call(port, { path: '/version' });
+    expect(version.status).toBe(200);
+    // the online answer's shape, which the web's settings check (a bare string `commit` showed an error there)
+    const body = JSON.parse(version.text);
+    expect(typeof body.version).toBe('string');
+    expect(typeof body.git.branch).toBe('string');
+    expect(typeof body.git.commit.hash).toBe('string');
+    expect(body.changelog).toEqual([]);
     expect(seen).toEqual([]);
     expect(lines).toEqual([]);
   });
