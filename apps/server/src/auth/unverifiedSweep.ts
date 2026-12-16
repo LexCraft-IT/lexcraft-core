@@ -1,4 +1,5 @@
 import { prisma } from '../lib/prisma';
+import { deleteUserAccount } from '../lingo/deleteUserAccount';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -9,25 +10,34 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 export const UNVERIFIED_ACCOUNT_DAYS = 7;
 
 /**
- * Deletes the accounts nobody confirmed. An unconfirmed account cannot sign in, so it holds nothing of its own but the
- * links it was mailed (deleted with it by the foreign key). Spared, whatever their age:
- * - an account that was ever signed into, or that an administrator vouched for (both are confirmed: the migration
- *   20261213100000 confirmed the accounts of before, and `adminController.createUser` confirms its own);
+ * Self-service sign-up began with the migration 20261213100000: an account made before it and still unconfirmed is one
+ * waiting for an administrator's approval under the old flow (it confirms when approved), not an address nobody
+ * confirmed. The sweep leaves those alone.
+ */
+export const SELF_SERVICE_SINCE = new Date('2026-12-13T00:00:00Z');
+
+/**
+ * Deletes the accounts nobody confirmed, each through `deleteUserAccount`, the one way an account goes. An unconfirmed
+ * account cannot sign in, so it holds nothing of its own but the links it was mailed. Spared, whatever their age:
+ * - a confirmed account, and one with a recorded sign-in (an administrator may take a confirmation back);
+ * - an account made before self-service sign-up (`SELF_SERVICE_SINCE`);
  * - an account that was sent a confirmation link in the last seven days: signing up again with an unconfirmed address
  *   reuses the account, and its owner must have the whole week from that new link.
  * Returns how many accounts went.
  */
 export async function sweepUnverifiedAccounts(now: Date = new Date()): Promise<number> {
   const cutoff = new Date(now.getTime() - UNVERIFIED_ACCOUNT_DAYS * DAY_MS);
-  const { count } = await prisma.user.deleteMany({
+  const stale = await prisma.user.findMany({
     where: {
       isVerified: false,
       lastLoginAt: null,
-      createdAt: { lt: cutoff },
+      createdAt: { gte: SELF_SERVICE_SINCE, lt: cutoff },
       authTokens: { none: { purpose: 'email_verification', createdAt: { gte: cutoff } } },
     },
+    select: { id: true },
   });
-  return count;
+  for (const { id } of stale) await deleteUserAccount(id);
+  return stale.length;
 }
 
 let lastSweep = 0;

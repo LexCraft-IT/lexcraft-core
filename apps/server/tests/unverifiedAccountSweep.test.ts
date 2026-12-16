@@ -38,7 +38,8 @@ const link = (userId: string, createdAt: Date) =>
 
 describe('sweepUnverifiedAccounts', () => {
   it('deletes an account unconfirmed for more than seven days, with its links, and spares the others', async () => {
-    const now = new Date();
+    // A day well after self-service sign-up began, so that every date below falls after it.
+    const now = new Date('2027-01-15T12:00:00Z');
     const old = new Date(now.getTime() - (UNVERIFIED_ACCOUNT_DAYS + 1) * DAY_MS);
     const recent = new Date(now.getTime() - (UNVERIFIED_ACCOUNT_DAYS - 1) * DAY_MS);
 
@@ -50,13 +51,16 @@ describe('sweepUnverifiedAccounts', () => {
     // Signed up again yesterday with the same unconfirmed address: a new link, a new week.
     const relinked = await account('sweep-relinked', { createdAt: old });
     await link(relinked.id, new Date(now.getTime() - DAY_MS));
+    await link(young.id, recent);
+    // Waiting for an administrator's approval since before self-service sign-up: not this sweep's.
+    const preSelfService = await account('sweep-pre-self-service', { createdAt: new Date('2026-12-01T00:00:00Z') });
     const regular = await createTestUser('sweep-regular');
     await prisma.user.update({ where: { id: regular.id }, data: { createdAt: old } });
 
     expect(await sweepUnverifiedAccounts(now)).toBe(1);
 
     const left = await prisma.user.findMany({ select: { id: true } });
-    expect(left.map((u) => u.id).sort()).toEqual([young.id, confirmed.id, signedIn.id, relinked.id, regular.id].sort());
+    expect(left.map((u) => u.id).sort()).toEqual([young.id, confirmed.id, signedIn.id, relinked.id, preSelfService.id, regular.id].sort());
     expect(await prisma.authToken.count({ where: { userId: stale.id } })).toBe(0);
   });
 });
@@ -67,6 +71,8 @@ describe('maybeSweepUnverifiedAccounts and the timer', () => {
   });
 
   it('sweeps at most once a day', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2027-01-15T12:00:00Z'));
     const old = new Date(Date.now() - (UNVERIFIED_ACCOUNT_DAYS + 1) * DAY_MS);
     await account('sweep-once-a', { createdAt: old });
     await maybeSweepUnverifiedAccounts();
