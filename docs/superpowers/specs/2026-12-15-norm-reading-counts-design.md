@@ -16,6 +16,13 @@ session, no time of day, no searched word, nothing that ties two readings to one
   every request it passes on. The server (the saved norms' watcher, every 6 hours) and MERL-T call the
   scrapers directly and send none: their readings are machines', and the watcher would read one
   person's saved norm four times a day, over the floor of §3 on its own.
+- **Not the plancia's own check.** Uptime Kuma reads an article through the public ingress every few
+  minutes, from the VPS's address, which other visitors may share: it is told apart by a secret, never
+  by its address. It sends `X-Lexcraft-Monitor: <secret>`; the scrapers compare it (in constant time)
+  with the file `monitor-token` beside the store (`READING_COUNTS_MONITOR_TOKEN_FILE` names another),
+  read again when it changes. With no file, or one under 24 characters, the header means nothing. The
+  secret is never logged; on the deployment host it lives in that file (mode 600, owner app) and in
+  the monitor's settings.
 - **The norm** is the article's request identity, as `norma_data` gives it: the act's type as
   written (`tipo_atto`), date, number, annex and article. The URN goes beside it, without its version
   (`!vig=…`, `@originale`). The version asked for (`versione`, `data_versione`) is left out: a reading
