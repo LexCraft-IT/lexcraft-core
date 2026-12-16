@@ -1,9 +1,7 @@
+<!-- The published copy is lexcraft-web app/src/content/privacy/informativa.md (the page /privacy): the two change together, as one text, and a change of substance is a new version approved by both owners. -->
 # Informativa sul trattamento dei dati personali — LexCraft
 
-> **BOZZA, non pubblicata.** In attesa della revisione dei titolari. I segni «⚠ DA COMPLETARE» indicano
-> un dato che ancora manca: la pagina non si pubblica finché ne resta uno.
-
-Versione: ⚠ DA COMPLETARE (data di pubblicazione)
+Versione del 16 dicembre 2026.
 
 Questa informativa riguarda il sito app.lexcraft.it (il «web»), il sito di presentazione lexcraft.it e,
 nell'ultima sezione, l'app da scrivania di LexCraft. Ti spiega quali dati trattiamo, perché, su quale
@@ -98,8 +96,9 @@ vedono chi sei.
 
 **Trasferimenti fuori dall'Unione europea.** Resend tratta i dati negli Stati Uniti. Il trasferimento si
 basa sulle clausole contrattuali tipo approvate dalla Commissione europea (decisione 2021/914), che sono
-parte dell'accordo sul trattamento dei dati di Resend (art. 46 GDPR). ⚠ DA COMPLETARE: se Resend risulta
-certificata nel Data Privacy Framework UE-USA, aggiungere la decisione di adeguatezza (art. 45 GDPR).
+parte dell'accordo sul trattamento dei dati di Resend (art. 46 GDPR). Resend dichiara
+inoltre di aderire al Data Privacy Framework UE-USA, oggetto della decisione di adeguatezza
+(UE) 2023/1795 della Commissione (art. 45 GDPR).
 Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 
 ## 4. Per quanto tempo
