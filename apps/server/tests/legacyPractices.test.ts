@@ -70,6 +70,8 @@ describe('legacyPracticesMail', () => {
     expect(mail.text).toContain('Impostazioni › Dati e privacy');
     expect(mail.text).toContain('«Esporta i miei dati»');
     expect(mail.html).toContain('privacy@lexcraft.it');
+    // The owners' answer (a): a copy published in the Forum stays, and the notice says so.
+    expect(mail.text).toContain('quella copia resta pubblica');
     expect(legacyPracticesMail('p@example.test', 1, new Date()).text).toContain('una pratica creata');
   });
 });

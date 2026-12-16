@@ -46,6 +46,7 @@ export function legacyPracticesMail(to: string, practices: number, deleteOn: Dat
     `Le cancelleremo dal nostro server il ${dateIt(deleteOn)}, con i loro atti, i compiti e i file.`,
     'Se vuoi tenerne una copia, prima di quella data apri il web, vai in Impostazioni › Dati e privacy e scegli «Esporta i miei dati»: la copia contiene le pratiche, le loro voci, gli atti e i compiti.',
     'I file e le istruzioni delle pratiche non sono nella copia: se ti servono, scrivi a privacy@lexcraft.it e te li mandiamo.',
+    'Se avevi pubblicato una pratica nel Forum, quella copia resta pubblica, come ogni contributo che pubblichi: puoi toglierla dal Forum quando vuoi.',
     'Non devi fare altro: il tuo account e i dossier di studio restano come sono.',
   ];
   const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
