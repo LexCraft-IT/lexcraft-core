@@ -92,4 +92,8 @@ main(process.argv.slice(2))
     console.error(error instanceof Error ? (error.name === "Error" ? error.message : error.name) : typeof error);
     process.exitCode = 1;
   })
-  .finally(() => prisma.$disconnect());
+  .finally(async () => {
+    await prisma.$disconnect();
+    // The rate limiter's Redis client, opened by the mailer's imports, would keep the process alive: the command ends here.
+    process.exit();
+  });
