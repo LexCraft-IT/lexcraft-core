@@ -18,7 +18,8 @@ base giuridica, per quanto tempo e con chi li condividiamo (artt. 13 e 26 del Re
   servizio. **Non vendiamo dati, non facciamo pubblicità, non usiamo strumenti di statistica o di
   tracciamento.**
 - Il web usa **un solo cookie**, tecnico, per tenerti collegato. Per questo non c'è un banner dei cookie.
-- MERL-T, il nostro progetto di ricerca sull'IA giuridica, tratta i tuoi dati **solo se lo attivi tu**.
+- Il web non manda i tuoi dati a modelli di intelligenza artificiale di altri fornitori. MERL-T, il
+  nostro progetto di ricerca sull'IA giuridica, oggi è spento (sezione 5).
 - Puoi scaricare i tuoi dati, correggerli e cancellare l'account dalle Impostazioni.
 
 ## 1. Chi tratta i dati
@@ -26,8 +27,8 @@ base giuridica, per quanto tempo e con chi li condividiamo (artt. 13 e 26 del Re
 **Titolari del trattamento**, contitolari ai sensi dell'art. 26 GDPR: **Guglielmo Puzio** e **Luca
 Pileri**, persone fisiche, che decidono insieme finalità e mezzi del trattamento.
 
-- Recapito per qualsiasi richiesta sui tuoi dati: ⚠ DA COMPLETARE (indirizzo email).
-- Recapito postale: ⚠ DA COMPLETARE.
+- Recapito per qualsiasi richiesta sui tuoi dati: **privacy@lexcraft.it**.
+- Recapito postale: Via Bisagno 14, ⚠ DA COMPLETARE (CAP e città).
 
 I contitolari si sono divisi i compiti con un accordo interno: ⚠ DA COMPLETARE (sintesi dell'accordo: chi
 risponde alle richieste e chi tiene il registro). Puoi comunque esercitare i tuoi diritti nei confronti
@@ -45,12 +46,11 @@ Non abbiamo nominato un responsabile della protezione dei dati.
 | **Il tuo lavoro di studio** | dossier di studio, note, evidenziazioni, segnalibri, norme seguite, cronologia delle ricerche, cestino | Darti il servizio | Esecuzione del contratto (lett. b) |
 | **Learn** | schede, ripassi, lezioni, punti e progressi | Lo studio e il ripasso | Esecuzione del contratto (lett. b) |
 | **Forum e glosse** | ciò che pubblichi con il tuo nome utente, il profilo del Forum, voti, segnalazioni, ricorsi, notifiche | Far funzionare la comunità e la sua moderazione | Esecuzione del contratto (lett. b) |
-| **App di IA collegate** | l'app che colleghi (per esempio il tuo assistente di IA), i permessi che le dai, le chiavi di accesso e le loro date | Far leggere a quell'app i tuoi dossier di studio, se lo scegli | Esecuzione del contratto (lett. b) |
+| **App di IA collegate** | l'app che colleghi (per esempio il tuo assistente di IA), i permessi che le dai, le chiavi di accesso e le loro date; le proposte che la tua app ti fa (passaggi, glosse), finché le accetti o le scarti | Far leggere a quell'app i tuoi dossier di studio, se lo scegli | Esecuzione del contratto (lett. b) |
 | **Suggerimenti** | il messaggio che ci mandi da «Invia feedback» | Migliorare LexCraft | Legittimo interesse a migliorare il servizio (lett. f) |
 | **Sicurezza** | indirizzo IP e identificativo dell'account in contatori temporanei | Limitare gli abusi: troppi tentativi di accesso, troppe letture senza account, troppe email | Legittimo interesse alla sicurezza del servizio (lett. f) |
 | **Registri tecnici** | errori del server (tipo e punto, mai il contenuto) e, quando una richiesta supera i limiti, l'indirizzo IP da cui arriva. Non teniamo un registro delle pagine visitate | Far funzionare il servizio, difenderlo dagli attacchi, ripararlo | Legittimo interesse alla sicurezza e al funzionamento (lett. f) |
 | **Copie di sicurezza** | tutto quanto sopra | Ripristinare il servizio dopo un guasto | Legittimo interesse alla continuità del servizio (lett. f) |
-| **MERL-T** (solo se lo attivi) | sezione 5 | Ricerca sull'IA giuridica | Consenso (lett. a) |
 
 **Lettura senza account.** Puoi leggere alcune norme senza registrarti. In quel caso non ti chiediamo
 nulla: il tuo indirizzo IP serve solo a contare le letture per limitarne il numero, in un contatore
@@ -69,8 +69,8 @@ puoi registrarti. Tutto il resto lo scegli tu.
 GDPR). Il web serve allo studio delle fonti: **non inserire nelle note dati dei tuoi clienti**. Le
 pratiche stanno nell'app da scrivania, dove i dati restano sul tuo computer (sezione 9): il web non le
 mostra e il nostro server non le manda al browser. Le pratiche create nel web prima del ⚠ DA COMPLETARE
-(data di rilascio della 1.82.0) restano nel nostro archivio, non visibili, finché non cancelli
-l'account.
+(data di rilascio della 1.82.0) non sono più visibili: ti scriviamo per dartele da esportare e le
+cancelliamo 30 giorni dopo l'avviso.
 
 **Decisioni automatizzate.** Non prendiamo decisioni che ti riguardano in modo solo automatico, né ti
 profiliamo (art. 22 GDPR).
@@ -84,7 +84,6 @@ I dati del web stanno su un server dei titolari **in Italia**. Il traffico passa
 | --- | --- | --- | --- |
 | **netcup GmbH** (Karlsruhe, Germania) | il traffico verso il web, che passa dal server di ingresso senza esservi registrato | Responsabile del trattamento (art. 28 GDPR) ⚠ DA COMPLETARE: accordo ex art. 28 stipulato? | Germania |
 | **Resend, Inc.** | la tua email e il testo dei messaggi di conferma e di reimpostazione della password | Responsabile del trattamento (art. 28 GDPR) | Stati Uniti: vedi sotto |
-| **OpenRouter, Inc.** e i fornitori dei modelli di IA | solo con MERL-T attivo: sezione 5 | ⚠ DA COMPLETARE | Stati Uniti |
 | **Gli altri utenti** | ciò che pubblichi nel Forum e nelle glosse, con il tuo nome utente | — | — |
 | **Le app di IA che colleghi tu** | ciò che scegli di far leggere loro | Titolari autonomi, secondo le condizioni che hai accettato con il loro fornitore | Dipende dal fornitore |
 
@@ -102,6 +101,8 @@ Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 | Dati | Quanto li teniamo |
 | --- | --- |
 | Account e tutto ciò che salvi | Finché tieni l'account. Quando lo cancelli, li cancelliamo |
+| Account mai confermati | 7 giorni dalla registrazione, se non confermi l'indirizzo |
+| Pratiche create nel web prima della 1.82.0 | 30 giorni dall'email con cui te lo diciamo |
 | Elementi nel cestino | 30 giorni, poi si cancellano |
 | Sessione | Si chiude dopo 7 giorni senza uso, e comunque dopo 30 giorni |
 | Link delle email (conferma, nuova password) | Valgono 24 ore (conferma) o 1 ora (password) e una volta sola |
@@ -119,23 +120,24 @@ Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 tuoi messaggi, le risposte degli altri perderebbero senso. Quando cancelli l'account, i tuoi messaggi
 restano senza il tuo nome, al posto del quale compare «utente cancellato». Se vuoi togliere anche il
 testo, dalle Impostazioni puoi usare «Togli i miei contributi…» prima di cancellare l’account.
-⚠ DA COMPLETARE: confermare la licenza dei contenuti pubblicati e citarla qui.
+Ciò che pubblichi nel Forum e nelle glosse è sotto licenza Creative Commons Attribuzione 4.0
+Internazionale (CC BY 4.0): altri possono riusarlo citando la fonte.
 
-## 5. MERL-T, solo se lo attivi
+## 5. MERL-T e l'intelligenza artificiale
 
-MERL-T è il nostro progetto di ricerca su come un'IA può aiutare a leggere le norme. Lo attivi tu,
-nelle Impostazioni, alla voce «Dati MERL-T», dove trovi la sua informativa completa, versione per
-versione. Base giuridica: il tuo **consenso** (art. 6, par. 1, lett. a), che puoi ritirare quando vuoi,
-senza toccare ciò che è stato fatto prima (art. 7, par. 3).
+MERL-T è il nostro progetto di ricerca su come un'IA può aiutare a leggere le norme. **Oggi è spento**:
+non raccoglie dati e non manda nulla a fornitori di modelli di IA. Lo riaccenderemo solo quando il
+fornitore dei modelli avrà sottoscritto con noi un accordo sul trattamento dei dati (art. 28 GDPR), e
+solo per chi lo attiva con il proprio **consenso** (art. 6, par. 1, lett. a), revocabile in ogni
+momento (art. 7, par. 3). Prima di allora aggiorneremo questa informativa e te lo diremo.
 
-- **Che cosa**: le domande all'assistente, le risposte e i tuoi giudizi (24 mesi); gli eventi di
-  lettura, evidenziazione e citazione (12 mesi); i documenti che carichi e le proposte per il grafo
-  (finché non chiedi di cancellarli). **Il testo delle tue note non arriva mai a MERL-T.**
-- **Chi li riceve**: le domande, i testi di legge e i brani dei documenti caricati vanno a OpenRouter,
-  Inc. (Stati Uniti), che li passa al modello di IA che risponde. Senza il tuo identificativo, e solo
-  verso modelli che si impegnano a non conservarli e a non usarli per l'addestramento.
-- **Ritiro**: MERL-T smette subito di raccogliere. Dalla stessa sezione puoi scaricare o cancellare ciò
-  che ha raccolto, senza cancellare l'account.
+Se hai usato MERL-T in passato, scrivi a privacy@lexcraft.it per averne una copia o per cancellare ciò
+che aveva raccolto: con MERL-T spento la sua sezione delle Impostazioni non è visibile. Quei dati si
+cancellano comunque nei termini fissati quando li hai dati (24 mesi per domande e giudizi, 12 mesi per
+gli eventi di lettura) o con il tuo account.
+
+Le proposte di passaggi e di glosse che vedi nel web, quando ci sono, vengono dall'app di IA che hai
+collegato tu (sezione 3), non da un nostro modello.
 
 ## 6. Cookie e memoria del browser
 
@@ -172,8 +174,7 @@ cui vivi o lavori (art. 77 GDPR).
 
 ## 8. Minori
 
-LexCraft è pensato per chi studia o pratica il diritto e non è rivolto ai minori di ⚠ DA COMPLETARE
-(18 anni?). Se scopriamo un account di un minore, lo cancelliamo.
+LexCraft è pensato per chi studia o pratica il diritto e non è rivolto ai minori di 18 anni. Se scopriamo un account di un minore, lo cancelliamo.
 
 ## 9. L'app da scrivania
 
