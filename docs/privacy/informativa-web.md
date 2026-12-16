@@ -163,7 +163,7 @@ Non usiamo cookie di profilazione, di statistica o di terze parti.
 Puoi chiederci in ogni momento di:
 
 - **accedere ai tuoi dati e riceverne una copia** in un formato leggibile da un computer (artt. 15 e 20
-  GDPR): dalle Impostazioni, «Scarica i miei dati». Ciò che la copia non contiene (per esempio i
+  GDPR): dalle Impostazioni, sezione «Dati e privacy», «Esporta i miei dati». Ciò che la copia non contiene (per esempio i
   suggerimenti, le sessioni, le app collegate) te lo mandiamo su richiesta;
 - **correggerli** (art. 16) e **cancellarli** (art. 17): dalle Impostazioni, «Elimina l’account…»;
 - **limitarne il trattamento** (art. 18);
