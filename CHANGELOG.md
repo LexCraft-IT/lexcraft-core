@@ -12,6 +12,23 @@ carries, beside it, a short note in Italian for the people who use VisuaLex.
 
 ## [Unreleased]
 
+## [1.83.2] - 2026-12-16
+
+A patch of the web: the privacy notice's tables at /privacy no longer break a word at any letter, and on a phone each
+card is titled by its first column. The legacy practices command ends by itself. No migration, no new setting.
+
+Pins: lexcraft-web v1.84.2 (the note 1.83.2), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Fixes
+
+- fix/legacy-practices-exit — the legacy practices command ends by itself (T197) (fac6cf1d)
+
+### Documentation
+
+- docs/sync-2026-12-16 — Brocardi out of the descriptions, the version and the deployment, the old frontend pages superseded (4e3dfa73)
+
+The web: the privacy notice's tables never break a word at any letter; phone cards titled by «Che cosa» (lexcraft-web #234).
+
 ## [1.83.1] - 2026-12-16
 
 A patch for the desktop app on Windows: the scrapers ship the time zone database (`tzdata`), which Windows lacks, so
