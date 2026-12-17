@@ -3,7 +3,7 @@ import type { WorkInsolvency } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import type { Insolvency } from '../contract';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
+import { assertUpdated, assertVersion, changedFields, inWork, logChanges, type WorkTx } from './common';
 import { liveProceeding } from './read';
 
 /**
@@ -49,7 +49,12 @@ export function getInsolvency(userId: string, code: string): Promise<Insolvency 
 }
 
 export function putInsolvency(userId: string, code: string, input: z.infer<typeof putInsolvencySchema>): Promise<Insolvency> {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, (tx, registerId) => putInsolvencyIn(tx, registerId, code, input));
+}
+
+/** `putInsolvency` inside the caller's transaction (the import writes them too). */
+export async function putInsolvencyIn(tx: WorkTx, registerId: string, code: string, input: z.infer<typeof putInsolvencySchema>): Promise<Insolvency> {
+  {
     const proceeding = await liveProceeding(tx, registerId, code);
     // Written whole: a field the body leaves out is emptied.
     const { version, ...given } = input;
@@ -71,7 +76,7 @@ export function putInsolvency(userId: string, code: string, input: z.infer<typeo
     assertUpdated((await tx.workInsolvency.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, ...back, version: { increment: 1 } } })).count);
     await logChanges(tx, registerId, 'insolvency', practiceCode, row, { ...diff, ...back });
     return serializeInsolvency(await tx.workInsolvency.findUniqueOrThrow({ where: { id: row.id } }), proceeding.code);
-  });
+  }
 }
 
 export function trashInsolvency(userId: string, code: string, version: number) {

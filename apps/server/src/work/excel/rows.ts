@@ -1,5 +1,12 @@
-import { SHEETS, dayToSerial, euroToCents, findColumns, normaliseHeader, serialToDay, serialToTime, valueOfLabel, type Column, type FoundColumns, type SheetId, type SheetLayout } from './layout';
+import { SHEETS, dayToSerial, euroToCents, findColumns, normaliseHeader, serialToDay, serialToTime, valueOfLabel, type Column, type FoundColumns, type SheetId } from './layout';
+import type { FirmSheetId } from './firmLayout';
 import type { RawCell, RawRow, RawWorkbook } from './read';
+
+/** The sheets a workbook is read into: LexCraft's, and the firm's accounting and insolvency ones. */
+export type ReadId = SheetId | FirmSheetId;
+
+/** What a sheet is read by: its id, the row of its headers, its columns (`SheetLayout` and the firm's `FirmSheetLayout` are both). */
+export type ReadLayout = { id: ReadId; headerRow: number; columns: readonly Column[] };
 
 /**
  * The rows of a read workbook in the layout's terms (spec §5.2, §5.10): each sheet found by its name, its columns by their
@@ -33,10 +40,17 @@ export type ImportRow = {
   present: Set<string>;
   problems: string[];
   cached: Record<string, RawCell>;
+  /**
+   * The firm's format (`firmPlan.ts`): the members this row names whom the plan could not match, by the field they go in (a written
+   * name, to be given an id by the lawyer's choice at the apply). Never set by the reader.
+   */
+  people?: Record<string, string>;
+  /** The firm's format: the day written in «Data» of an event that is computed (an origin and a rule), for the plan to compare with the computation. */
+  writtenDay?: string | null;
 };
 
 export type SheetRows = {
-  id: SheetId;
+  id: ReadId;
   /** The sheet's name in the file. */
   name: string;
   found: FoundColumns;
@@ -53,13 +67,13 @@ export type SheetRows = {
  * The columns an earlier layout had for what are now the parties of a practice and of a proceeding (the address book's):
  * a workbook that still has them is read without them, and the import never writes a party. By sheet, by header text.
  */
-export const RETIRED_COLUMNS: Readonly<Partial<Record<SheetId, readonly string[]>>> = {
+export const RETIRED_COLUMNS: Readonly<Partial<Record<ReadId, readonly string[]>>> = {
   practices: ['Cliente', 'Controparte', 'Avvocato controparte', 'PEC avvocato controparte'],
   proceedings: ['Giudice'],
 };
 
 export type ReadSheets = {
-  sheets: Partial<Record<SheetId, SheetRows>>;
+  sheets: Partial<Record<ReadId, SheetRows>>;
   /** The names of the sheets of the file that are not part of the layout, or are written by the app alone (the log). */
   ignored: string[];
 };
@@ -157,7 +171,7 @@ function convertCell(column: Column, cell: RawCell, date1904: boolean): Converte
 
 const isBlank = (row: RawRow): boolean => [...row.cells.values()].every((cell) => cell.value === null || (typeof cell.value === 'string' && cell.value.trim() === ''));
 
-function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow[], date1904: boolean, hidden: boolean): SheetRows {
+export function interpretSheet(layout: ReadLayout, name: string, rows: readonly RawRow[], date1904: boolean, hidden: boolean): SheetRows {
   const header = rows.find((row) => row.line === layout.headerRow);
   const headerCells: (string | null)[] = [];
   if (header) for (const [column, cell] of header.cells) headerCells[column] = cell.value === null ? null : String(cell.value);
@@ -199,7 +213,7 @@ function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow
 
 /** Every sheet of the workbook that is part of the layout, interpreted; the others are named in `ignored`. */
 export function interpretWorkbook(workbook: RawWorkbook): ReadSheets {
-  const sheets: Partial<Record<SheetId, SheetRows>> = {};
+  const sheets: Partial<Record<ReadId, SheetRows>> = {};
   const ignored: string[] = [];
   for (const raw of workbook.sheets) {
     const layout = SHEETS.find((candidate) => candidate.name.toLocaleLowerCase('it') === raw.name.trim().toLocaleLowerCase('it'));
