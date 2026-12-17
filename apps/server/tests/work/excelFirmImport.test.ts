@@ -783,7 +783,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
       { Codice: 'PP-005', Pratica: 'P-002', Tipo: 'Parcella', Data: { day: '2027-03-15' }, 'Importo totale (€)': 50, Stato: 'Emessa' },
     ];
     const res = await preview(api, fakeShell(), firm({ ...BASE, accounting: [...(rows.accounting as Record<string, Cell>[]).filter((row) => !['PP-003', 'PP-005'].includes(String(row.Codice))), ...asked] }));
-    const reasons = ["Il documento ha voci, righe o acconti fatti nell'app: lo stato e gli importi di questo documento si cambiano nell'app."];
+    const reasons = ["Questo documento è stato fatto nell'app con voci, righe o acconti: si cambia nell'app."];
     for (const code of [number, 'PP-003', 'PP-005']) expect(accountingReport(res, code), code).toMatchObject({ outcome: 'conflict', reasons });
     expect((await apply(api, res.body.previewId, {})).body).toMatchObject({ applied: true, created: 0, updated: 0 });
     expect(await prisma.workFeeDocument.findFirstOrThrow({ where: { number } })).toMatchObject({ status: 'draft', issuedOn: null });
@@ -1046,6 +1046,26 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-002' } })).responsibleMemberId).toBe(other);
   });
 
+  it('is idempotent when «Pratiche» has no responsible and «Fallimenti e passivo» names one: no update, no change-log row on a re-import', async () => {
+    const api = await lawyer();
+    const rows: Rows = {
+      practices: [{ Codice: 'P-002', Cliente: 'Gamma [PROVA]', Stato: 'Attiva' }],
+      proceedings: [(BASE.proceedings as Record<string, Cell>[])[1]],
+      insolvency: [{ ...INSOLVENCY, Responsabile: 'Persona Uno [PROVA]' }],
+    };
+    const first = await preview(api, fakeShell(), firm(rows));
+    expect((await apply(api, first.body.previewId, CHOOSE(first))).status).toBe(200);
+    const made = await prisma.workMember.findFirstOrThrow({ where: { name: 'Persona Uno [PROVA]' } });
+    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-002' } })).responsibleMemberId).toBe(made.id);
+    const logged = await prisma.workChange.count();
+    const again = await preview(api, fakeShell(), firm(rows));
+    expect(again.body.choices).toEqual({ people: [], subjects: [] });
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
+    expect((await apply(api, again.body.previewId, {})).body).toMatchObject({ applied: true, created: 0, updated: 0 });
+    expect(await prisma.workChange.count()).toBe(logged);
+    expect((await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-002' } })).responsibleMemberId).toBe(made.id);
+  });
+
   it('does not give a new quote the number of a fee note the file brought', async () => {
     const api = await lawyer();
     await imported(api, { ...BASE, accounting: [{ Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Da emettere', 'Importo totale (€)': 10 }] });
@@ -1060,5 +1080,19 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
       firm({ ...BASE, accounting: [{ Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Preventivo' }, { Codice: 'PP-002', Pratica: 'P-001', Tipo: 'Parcella', 'Importo totale (€)': 10, Stato: 'Da emettere' }] }),
     );
     expect(rowsOfAccounting(res).map((row) => [row.code, row.outcome])).toEqual([['PP-001', 'conflict'], ['PP-002', 'conflict']]);
+  });
+
+  it('reads the «Importo totale» of a fee note made in the app as its total, not its fee: the same total is unchanged, another a conflict', async () => {
+    const api = await lawyer();
+    await seeded(api, { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] });
+    const practice = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
+    await prisma.workFeeDocument.create({
+      data: { registerId: practice.registerId, practiceId: practice.id, kind: 'proforma', status: 'issued', number: 'P-001/09', seq: 9, issuedOn: '2027-04-01', amountCents: 100_000, totalCents: 122_000, netCents: 122_000, linesJson: '{"feeCents":100000}', taxRegime: 'ordinary' },
+    });
+    const row = (total: number): Record<string, Cell> => ({ Codice: 'P-001/09', Pratica: 'P-001', Tipo: 'Parcella', Data: { day: '2027-04-01' }, 'Importo totale (€)': total, Stato: 'Emessa' });
+    const same = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }], accounting: [row(1220)] }));
+    expect(same.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    const other = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }], accounting: [row(1000)] }));
+    expect(other.body.totals).toMatchObject({ conflict: 1 });
   });
 });

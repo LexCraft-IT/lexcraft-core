@@ -254,7 +254,7 @@ function feeReasons(layout: FirmSheetLayout, error: z.ZodError): string[] {
   return [...new Set(out)];
 }
 
-const NOT_THE_FILES = "Il documento ha voci, righe o acconti fatti nell'app: lo stato e gli importi di questo documento si cambiano nell'app.";
+const NOT_THE_FILES = "Questo documento è stato fatto nell'app con voci, righe o acconti: si cambia nell'app.";
 const CANCELLED_COPY = "Il documento è annullato: non si cambia da qui, si riapre nell'app.";
 const NUMBER_KEPT = "Una parcella emessa ha il suo numero: si cambia nell'app.";
 
@@ -310,7 +310,9 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
     if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [`Nell'app il documento è della pratica ${app.practice.code}: non si sposta.`]);
     const held = accounting.collections.get(app.id) ?? [];
     const heldSum = held.reduce((sum, entry) => sum + entry.amountCents, 0);
-    const current: Record<string, unknown> = { reason: app.reason, amountCents: app.amountCents, dueOn: app.dueOn, notes: app.notes, responsibleMemberId: app.responsibleMemberId, proceeding: app.proceeding?.code ?? null, invoiceNumber: app.invoiceNumber };
+    // The sheet's «Importo totale» is the document's total: for a note the file does not amount (made in the app, with lines of its own)
+    // that is its total and not the fee that `amountCents` holds, so the export's own file reads back as it was written.
+    const current: Record<string, unknown> = { reason: app.reason, amountCents: ownsAmounts(app, accounting) ? app.amountCents : (app.totalCents ?? app.amountCents), dueOn: app.dueOn, notes: app.notes, responsibleMemberId: app.responsibleMemberId, proceeding: app.proceeding?.code ?? null, invoiceNumber: app.invoiceNumber };
     const patch: Record<string, unknown> = {};
     const shown: Record<string, { before: unknown; after: unknown }> = {};
     for (const [key, value] of Object.entries(wanted)) {
@@ -548,6 +550,34 @@ function choicesOf(ledger: PeopleLedger, book: PartyBook): Choices {
   };
 }
 
+/**
+ * A practice whose «Responsabile» is empty in «Pratiche» while «Fallimenti e passivo» names one for it (a member it may be written
+ * for, or a name that waits for the lawyer's choice) is not cleared by the practice's row: the insolvency row is where the file says who
+ * answers for it (spec §2.6). Cleared and set back, the import would show two changes and log two on every run.
+ */
+function suppliedResponsibles(read: ReadSheets, state: State, proceedings: ReadonlyMap<string, string>): void {
+  const insolvency = read.sheets.insolvency;
+  const practices = read.sheets.practices;
+  if (!insolvency || insolvency.error || !practices || practices.error) return;
+  const filePractice = new Map((read.sheets.proceedings?.rows ?? []).flatMap((row) => (row.code !== null && typeof row.values.practice === 'string' ? [[row.code, row.values.practice] as const] : [])));
+  const supplied = new Set<string>();
+  for (const row of insolvency.rows) {
+    const code = row.values.proceeding;
+    const written = row.cached.responsibleName?.value;
+    if (typeof code !== 'string' || typeof written !== 'string' || cleanName(written) === null) continue;
+    const practice = proceedings.get(code) ?? filePractice.get(code);
+    const found = state.members.find(written);
+    if (practice !== undefined && ('pending' in found || ('id' in found && found.state !== 'left'))) supplied.add(practice);
+  }
+  for (const row of practices.rows) {
+    const empty = row.values.responsible === null || row.values.responsible === undefined || (typeof row.values.responsible === 'string' && cleanName(row.values.responsible) === null);
+    if (row.code !== null && supplied.has(row.code) && 'responsible' in row.values && empty) {
+      delete row.values.responsible;
+      row.present.delete('responsible');
+    }
+  }
+}
+
 // --- The plan ------------------------------------------------------------------------------------------------------------------------------
 
 export async function buildFirmPlan(tx: WorkTx, registerId: string, read: ReadSheets): Promise<Plan> {
@@ -591,6 +621,7 @@ export async function buildFirmPlan(tx: WorkTx, registerId: string, read: ReadSh
       return made;
     },
   });
+  suppliedResponsibles(read, state, proceedings);
   run('practices', (sheet, reporter) => planPractices(sheet, reporter, state, ops, practices, firmSheetOf('practices'), partyHooks(PRACTICE_PARTIES, 'practices', sheet, firmSheetOf('practices'))));
   run('proceedings', (sheet, reporter) => {
     costsCollected(sheet, state);

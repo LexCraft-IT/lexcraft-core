@@ -35,7 +35,7 @@ export type FeeNoteFields = {
   notes: string | null;
 };
 
-const NOT_THE_FILES = "Il documento ha voci, righe o acconti fatti nell'app: lo stato e gli importi di questo documento si cambiano nell'app.";
+const NOT_THE_FILES = "Questo documento è stato fatto nell'app con voci, righe o acconti: si cambia nell'app.";
 const INCOMPLETE = 'Una parcella emessa o annullata ha un importo e una data.';
 
 /** Whether a fee note is the file's own kind of record: an amount the lawyer wrote, nothing the app computes on it. */
