@@ -28,16 +28,19 @@ The contract moves first; the core and the web follow it.
 2. **The article** (`service.mark`): with `article` on, the whole text is registered (start 0) and the
    answer carries `article_text_surface: "article"`; otherwise the notes, as today.
 3. **Windows**: a region over `CITEX_MAX_CHARS` is read in windows cut at the last `\n` before the
-   ceiling (or at the ceiling when a block has none), one after the other under the same lock; the spans
-   are moved back by the window's start, and a span that would cross a cut cannot exist because each
-   window is read on its own. A second ceiling, `CITEX_MAX_TEXT_CHARS` (200,000), keeps `too_long`.
+   ceiling (or at the ceiling when a block has none), overlapping by one paragraph (up to 2,000
+   characters), one after the other under the same lock; the spans are moved back by the window's
+   start, and where two windows find the same words the first wins. The core's rules run once on the
+   joined spans of the whole text. A second ceiling, `CITEX_MAX_TEXT_CHARS` (200,000), keeps `too_long`.
 4. **Deduced references from citex** (`spans.keep_readable`, `_identity`): status `deduced` is kept.
    It is served as `deduced` (a link) when `model_agrees` is true or the rule is `same_article` or `ivi`,
-   and the norm is read again with VisuaLex's tables; otherwise `unresolved, not_certain`. The core's
+   and the norm is read again with VisuaLex's tables; otherwise `unresolved, not_certain`. This lands
+   in the same PR as the switch to `deduced: true`, never after it. The core's
    `context_act` is unchanged, and now runs over the whole text.
 5. **Decisions** (`fetch_decision`): with `decision` on, each block of `testo` is registered and
    `testo_sha256` is added beside `testo`. A decision's context names no act: `context_act` gives
-   nothing there.
+   nothing there. `Offsets` learns the blocks' edges (the decisions' projection strips each
+   block), with a test against the web's `decisionProjection` cases.
 6. **Tests**: `test_citex_spans.py` and the service tests: the article surface, windows (offsets in
    UTF-16 and projection across a cut, astral characters), the threshold, the cache key's mode, the
    decision blocks; the contract's examples read by the core's contract test.
