@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { givenCodes } from '../codes';
-import { nameKey } from '../names';
+import { cleanName, nameKey } from '../names';
 import type { WorkTx } from '../service/common';
 import { createDiarySchema } from '../service/diary';
 import { createEventSchema, updateEventSchema } from '../service/events';
@@ -78,6 +78,8 @@ export type Op = Where &
     | { kind: 'quote'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown>; people?: PeopleNames }
     | { kind: 'feeNote'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown>; state: 'draft' | 'issued' | 'cancelled'; issuedOn: string | null; collection: { cents: number; day: string } | null; people?: PeopleNames }
     | { kind: 'insolvency'; proceeding: string; input: Record<string, unknown> }
+    // What an insolvency row writes on its practice (spec §2.1, §2.6): the flag, and the responsible when the practice has none.
+    | { kind: 'insolvencyPractice'; practice: string; input: Record<string, unknown>; people?: PeopleNames }
   );
 
 /** The members a row names that the firm has none for, by the field they go in: the written names, which the apply's choices resolve. */
@@ -262,6 +264,15 @@ export class MemberBook {
     return this.names.get(id) ?? null;
   }
 
+  /** A name the firm has no member for, written in a row of this sheet: the lawyer is asked about it (the ledger counts the rows). */
+  asked(name: string, sheet: string): void {
+    const key = nameKey(name);
+    const entry = this.ledger?.get(key) ?? { name, rows: 0, sheets: new Set<string>() };
+    entry.rows += 1;
+    entry.sheets.add(sheet);
+    this.ledger?.set(key, entry);
+  }
+
   find(text: string): Found {
     const matches = [...new Map((this.live.get(nameKey(text)) ?? []).map((row) => [row.id, row])).values()];
     const shown = Array.from(text.trim()).slice(0, 80).join('');
@@ -284,7 +295,8 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
     const field = column.field as string;
     const written = row.values[column.key];
     delete row.values[column.key];
-    if (written === null || written === undefined || (typeof written === 'string' && written.trim() === '')) {
+    // In the firm's format a name with no letter or digit («-», «/», a zero-width space) is no name, as for `cleanName`: an empty cell.
+    if (written === null || written === undefined || (typeof written === 'string' && (written.trim() === '' || (book.ledger !== null && cleanName(written) === null)))) {
       row.values[field] = null;
       continue;
     }
@@ -292,11 +304,7 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
     if ('pending' in found) {
       // A name the firm has no member for: the row goes on without the field, and the choice made at the apply gives it its value.
       (row.people ??= {})[field] = found.pending;
-      const key = nameKey(found.pending);
-      const entry = book.ledger?.get(key) ?? { name: found.pending, rows: 0, sheets: new Set<string>() };
-      entry.rows += 1;
-      entry.sheets.add(layout.name);
-      book.ledger?.set(key, entry);
+      book.asked(found.pending, layout.name);
     } else if ('problem' in found) {
       problems.push(`${column.header}: ${found.problem}`);
     } else if (found.state === 'left' && found.id !== current(field)) {
@@ -651,6 +659,13 @@ export function planPractices(sheet: SheetRows, reporter: Reporter, state: State
     if (app) {
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], IDENTITY, state.members);
       const waiting = row.people !== undefined;
+      // The row is valid before the hooks see it: a hook that registers what the row names (a subject the import makes) must not do it
+      // for a row that is then refused, or a later row would point at what nobody creates.
+      const parsed = updatePracticeSchema.safeParse({ ...patch, version: 1 });
+      if (!parsed.success) {
+        reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+        continue;
+      }
       const extra = hooks?.parties(row, { practice: code, proceeding: null, isNew: false });
       if (extra && extra.problems.length > 0) {
         reporter.add(row, 'invalid', extra.problems);
@@ -661,13 +676,9 @@ export function planPractices(sheet: SheetRows, reporter: Reporter, state: State
         reporter.add(row, 'unchanged', [], [], extra?.notes ?? []);
         continue;
       }
-      const parsed = updatePracticeSchema.safeParse({ ...patch, version: 1 });
-      if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
-      else {
-        reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
-        if (Object.keys(patch).length > 0 || waiting) ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'update', code, input: patch, ...(waiting ? { people: row.people } : {}) });
-        ops.push(...(extra?.ops ?? []));
-      }
+      reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
+      if (Object.keys(patch).length > 0 || waiting) ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'update', code, input: patch, ...(waiting ? { people: row.people } : {}) });
+      ops.push(...(extra?.ops ?? []));
       continue;
     }
     if (state.given.practice.has(code)) {
@@ -737,6 +748,12 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
         continue;
       }
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], PROCEEDING_SKIP);
+      // Valid before the hooks see it (as for a practice).
+      const parsed = updateProceedingSchema.safeParse({ ...patch, version: 1 });
+      if (!parsed.success) {
+        reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+        continue;
+      }
       const extra = hooks?.parties(row, { practice, proceeding: code, isNew: false });
       if (extra && extra.problems.length > 0) {
         reporter.add(row, 'invalid', extra.problems);
@@ -746,13 +763,9 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
         reporter.add(row, 'unchanged', [], [], extra?.notes ?? []);
         continue;
       }
-      const parsed = updateProceedingSchema.safeParse({ ...patch, version: 1 });
-      if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
-      else {
-        reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
-        if (Object.keys(patch).length > 0) ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'update', code, practice, input: patch });
-        ops.push(...(extra?.ops ?? []));
-      }
+      reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
+      if (Object.keys(patch).length > 0) ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'update', code, practice, input: patch });
+      ops.push(...(extra?.ops ?? []));
       continue;
     }
     if (!practices.has(practice)) {

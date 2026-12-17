@@ -1,5 +1,6 @@
 import { cleanName, kindOfName, nameKey, searchNameOf } from '../names';
 import type { WorkTx } from '../service/common';
+import { createSubjectSchema } from '../service/subjects';
 import { LABELS, type Column } from './layout';
 import type { Change, Op, SubjectRef } from './plan';
 import type { ReadId } from './rows';
@@ -33,22 +34,29 @@ export type PartySpec = { key: string; role: string; pecKey?: string };
 
 const ROLE_LABEL = LABELS.partyRole as Record<string, string>;
 
-/** The names of a cell, split on «;» only, each cleaned; a name written twice in the cell is one. */
-export function splitNames(text: unknown): string[] {
-  if (typeof text !== 'string') return [];
+/**
+ * The parties of a cell and of the column of PECs beside it, as pairs: both are split on «;» only, and the n-th PEC goes with the n-th
+ * name by **position**, an empty piece included (so an empty name between two lawyers does not move the second one's address onto
+ * the first). A PEC with no name, in the middle or past the last name, is a subject named after the address (spec §3, rule 5). A pair
+ * written twice in the cell is one: the same name with another PEC is another lawyer (rule 4), and the same name with none is one.
+ */
+export function pairsOf(namesText: unknown, pecsText: unknown, withPec: boolean): { name: string; pec: string | null }[] {
+  const names = typeof namesText === 'string' ? namesText.split(';') : [];
+  const pecs = withPec && typeof pecsText === 'string' ? pecsText.split(';') : [];
   const seen = new Set<string>();
-  const out: string[] = [];
-  for (const piece of text.split(';')) {
-    const name = cleanName(piece);
-    if (name === null || seen.has(searchNameOf(name))) continue;
-    seen.add(searchNameOf(name));
-    out.push(name);
+  const out: { name: string; pec: string | null }[] = [];
+  for (let at = 0; at < Math.max(names.length, pecs.length); at += 1) {
+    const name = cleanName(names[at]);
+    const pec = cleanName(pecs[at]);
+    const pair = name === null ? (pec === null ? null : { name: pec, pec }) : { name, pec };
+    if (pair === null) continue;
+    const key = `${searchNameOf(pair.name)}|${pair.pec === null ? '' : nameKey(pair.pec)}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(pair);
   }
   return out;
 }
-
-/** The PECs of a cell in the order written; an empty piece keeps its place (the n-th PEC is the n-th lawyer's). */
-const pecsOf = (text: unknown): (string | null)[] => (typeof text === 'string' ? text.split(';').map((piece) => cleanName(piece)) : []);
 
 type Asked = { name: string; rows: number; candidates: Subject[] };
 
@@ -164,7 +172,11 @@ export class PartyBook {
   }
 }
 
-/** The parties a row's cells name, as the operations and the lines the preview shows. */
+/**
+ * The parties a row's cells name, as the operations and the lines the preview shows. A name or a PEC the address book would refuse
+ * (`createSubjectSchema`: a name up to 300 characters, a PEC up to 320) makes the row invalid, with the column's header, and nothing is
+ * asked of the book then: it registers a subject only for a row that stands.
+ */
 export function partiesOf(args: {
   book: PartyBook;
   practice: string;
@@ -176,21 +188,25 @@ export function partiesOf(args: {
   has: (key: string) => boolean;
   sheet: ReadId;
   line: number;
-}): { ops: Op[]; changes: Change[]; notes: string[] } {
+}): { ops: Op[]; changes: Change[]; notes: string[]; problems: string[] } {
   const ops: Op[] = [];
   const changes: Change[] = [];
   const notes: string[] = [];
+  const problems: string[] = [];
   const header = (key: string) => args.columns.find((column) => column.key === key)?.header ?? key;
+  const wantedOf = new Map<PartySpec, { name: string; pec: string | null }[]>();
   for (const spec of args.specs) {
     if (!args.has(spec.key)) continue;
-    const names = splitNames(args.cell(spec.key));
-    const pecs = spec.pecKey === undefined ? [] : pecsOf(args.cell(spec.pecKey));
-    // A PEC with no name is a subject named after the address; so is a PEC past the last name.
-    const wanted: { name: string; pec: string | null }[] = names.map((name, at) => ({ name, pec: pecs[at] ?? null }));
-    for (let at = names.length; at < pecs.length; at += 1) {
-      const pec = pecs[at];
-      if (pec !== null && pec !== undefined) wanted.push({ name: pec, pec });
+    const wanted = pairsOf(args.cell(spec.key), spec.pecKey === undefined ? undefined : args.cell(spec.pecKey), spec.pecKey !== undefined);
+    wantedOf.set(spec, wanted);
+    for (const entry of wanted) {
+      const parsed = createSubjectSchema.safeParse({ kind: kindOfName(entry.name), name: entry.name, ...(entry.pec === null ? {} : { pec: entry.pec }) });
+      if (parsed.success) continue;
+      for (const issue of parsed.error.issues) problems.push(`${header(issue.path[0] === 'pec' && spec.pecKey !== undefined ? spec.pecKey : spec.key)}: ${issue.message}`);
     }
+  }
+  if (problems.length > 0) return { ops, changes, notes, problems: [...new Set(problems)] };
+  for (const [spec, wanted] of wantedOf) {
     const kept = new Set<string>();
     for (const entry of wanted) {
       const subject = args.book.resolve(entry.name, entry.pec, spec.pecKey !== undefined, ops, { sheet: args.sheet, line: args.line });
@@ -203,7 +219,7 @@ export function partiesOf(args: {
     const missing = args.book.held(args.practice, args.proceeding, spec.role).filter((party) => !kept.has(party.subjectId));
     if (missing.length > 0) notes.push(`Nell'app ma non nel file (${ROLE_LABEL[spec.role] ?? spec.role}): ${missing.map((party) => args.book.nameOf(party.subjectId)).join('; ')}.`);
   }
-  return { ops, changes, notes };
+  return { ops, changes, notes, problems };
 }
 
 /** The live subjects and the live parties of the register, for the book. */

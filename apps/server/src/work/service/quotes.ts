@@ -160,13 +160,14 @@ export async function createQuoteIn(tx: WorkTx, registerId: string, input: z.inf
     const last = (await tx.workQuote.aggregate({ where: { registerId }, _max: { seq: true } }))._max.seq ?? 0;
     let seq = last + 1;
     let number = `PP-${String(seq).padStart(3, '0')}`;
-    // A number given by an import may sit above the counter's next: the next free one is taken.
-    while (input.number === undefined && (await tx.workQuote.findFirst({ where: { registerId, number }, select: { id: true } }))) {
+    // A number given by an import may sit above the counter's next: the next free one is taken. A fee note the firm's workbook brought
+    // carries a PP- code of its own, from the same numbering: a quote never takes one of those either.
+    while (input.number === undefined && ((await tx.workQuote.findFirst({ where: { registerId, number }, select: { id: true } })) || (await tx.workFeeDocument.findFirst({ where: { registerId, number }, select: { id: true } })))) {
       seq += 1;
       number = `PP-${String(seq).padStart(3, '0')}`;
     }
     if (input.number !== undefined) {
-      if (await tx.workQuote.findFirst({ where: { registerId, number: input.number }, select: { id: true } })) throw new AppError(409, 'Il numero di preventivo è già usato.', 'quote_number_taken');
+      if ((await tx.workQuote.findFirst({ where: { registerId, number: input.number }, select: { id: true } })) || (await tx.workFeeDocument.findFirst({ where: { registerId, number: input.number }, select: { id: true } }))) throw new AppError(409, 'Il numero di preventivo è già usato.', 'quote_number_taken');
       number = input.number;
       seq = Math.max(Number(input.number.slice(3)), 1);
     }

@@ -584,8 +584,19 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   create, which member it is, or leave empty; the preview itself runs the same operations with every open name left empty and every open
   subject new, and rolls back. A computed event with a day in «Data» is judged against the app's computation at the write
   (`settleWrittenDay`): the same day is no override. `firmApply.ts` runs the firm's own operations in the apply's transaction
-  (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections and
-  the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes), `excelFirmRows.test.ts` (pure).
+  (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections, the
+  entries that sit on a fee note and the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes),
+  `excelFirmRows.test.ts` (pure). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
+  file's own kind** (`ownsAmounts`, in `firmPlan.ts` and again in `feeNotes.ts`: no lines, entries, advance, proforma or deduction;
+  any other is a conflict, «si cambia nell'app»), a cancelled note is changed by nothing, an issued invoice keeps its number, an issued
+  or cancelled note has an amount above zero and a day, and a number written makes the note an invoice. The party hooks of `plan.ts`
+  run **after** a row's schema has passed (a subject the book registers for a refused row is one nobody creates); a party cell and its PEC
+  cell are read as pairs by position and deduplicated on (name, PEC); a name or a PEC the address book, and a field the fee note's or the
+  insolvency's schema, would refuse make the row invalid. A name with no letter or digit in a person cell is an empty cell. The
+  choices of the apply are settled **before** the preview is taken out of the store (`settlePeopleChoices`: a member who is gone, a short
+  name that cannot be given, two spellings for one member's one short name; a composite name never becomes a short name). An insolvency
+  row writes `insolvencyProcedure` on its practice and its «Responsabile» when the practice has none (`insolvencyPractice`, through the
+  practice service, logged as an import). A quote never takes the number of a fee note.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
