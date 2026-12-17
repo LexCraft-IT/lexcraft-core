@@ -41,10 +41,12 @@ import { columnLetters } from './xlsx';
  *   formats' formulas, and the chart series: a range over the sheet that runs from the first data row (or above it, for a
  *   header) to `L` ends at `L'`. The `sqref` of a validation, a conditional format, a protected range, the sheet's autofilter and its
  *   `dimension` grow the same way, and only the piece that ends at `L` (a broken `B3:B99 B101:B154` keeps its pieces). The panes stay.
- *   A format or a validation of the sheet with no piece ending at `L` is an orphan fragment (copy and paste leave them): it applies to
- *   none of the new rows, so it is left as it is and its formulas are not checked. In the formulas of one that does grow, a
- *   row-relative reference is relative to the top-left cell of its `sqref` (Excel's rule), never a «fixed cell of the data»: it
- *   needs no check and no rewrite, and only the anchored ranges that end at `L` move.
+ *   A format or a validation of the sheet whose every `sqref` piece lies inside the data, short of `L`, is an orphan fragment (copy and
+ *   paste leave them): it applies to none of the new rows, so its `sqref` stays and its formulas are read tolerantly (anchored ranges that
+ *   end at `L` still move; a range or cell of the data it does not follow is left, not a stop; INDIRECT, OFFSET, unsupported forms, a
+ *   reference past `L` still stop). Every other rule (a piece at `L`, past it, above the data, whole columns) takes the normal path. In the
+ *   formulas of a rule that grows, a row-relative reference is relative to the top-left cell of its `sqref` (Excel's rule), never a «fixed
+ *   cell of the data»: it needs no check and no rewrite, and only the anchored ranges that end at `L` move.
  * - **A running range is a relative reference.** `$AH$3:$AH3` is anchored at its start and not at its end, so in a row of the sheet
  *   it moves with the row, as fill-down moves it, and is never extended.
  * - **It stops, and nothing is returned,** when something over the sheet cannot be lengthened with certainty (`LengthenStop`, whose
@@ -148,6 +150,11 @@ type Host = {
    * (Excel's rule), the same offset for every cell it covers, so they are not «cells of the data» and need no rewrite.
    */
   anchored?: boolean;
+  /**
+   * A fragment of a format or validation that applies to none of the new rows: anchored ranges that end at the last row still move,
+   * but a range or a cell of the data it does not follow is left as it is instead of stopping.
+   */
+  tolerant?: boolean;
 };
 
 const where = (host: Host): string => (host.sheet === '' ? host.cell : /^[A-Z]{1,3}\d+$/.test(host.cell) ? `${host.sheet}!${host.cell}` : `${host.sheet} (${host.cell})`);
@@ -186,6 +193,8 @@ function classify(text: string, token: RefToken, host: Host, ctx: Context): { fr
   const hostInData = host.onTarget && host.row !== null && host.row >= F && host.row <= L;
   const sameRow = (c: Corner): boolean => hostInData && !c.rowAbs && c.row === host.row;
   const fail = (reason: StopReason, detail: string): never => stop(reason, `${where(host)} ${detail}`, host, text0);
+  // A tolerant host (an orphan fragment) lets the references it does not follow stay as they are; nothing else.
+  const tolerate = (reason: 'range_short' | 'fixed_cell', detail: string): null => (host.tolerant ? null : fail(reason, detail));
 
   // A shared or array formula is read once, from its first cell: only anchored rows mean the same in every cell it covers.
   if (host.shared && (!start.rowAbs || !end.rowAbs)) fail('shared_formula', `è una formula condivisa o a matrice che legge ${text0} con righe relative`);
@@ -198,22 +207,22 @@ function classify(text: string, token: RefToken, host: Host, ctx: Context): { fr
   }
   if (token.shape === 'cell') {
     if (sameRow(start)) return null;
-    return fail('fixed_cell', `legge ${text0}, una cella dei dati che le righe nuove non possono seguire`);
+    return tolerate('fixed_cell', `legge ${text0}, una cella dei dati che le righe nuove non possono seguire`);
   }
   if (eRow === L) {
     if (end.rowAbs || !hostInData) {
       // A range from the first data row (or a header above it) to the last: its end moves. Its start must stay or follow the row.
       if (sRow <= F && (start.rowAbs || !hostInData)) return { from: start, to: { ...end, row: ctx.newLast } };
       if (hostInData && sameRow(start)) return { from: start, to: { ...end, row: ctx.newLast } };
-      return fail('range_short', `legge ${text0}, che non parte dalla prima riga dei dati (${F})`);
+      return tolerate('range_short', `legge ${text0}, che non parte dalla prima riga dei dati (${F})`);
     }
     // A relative end in a row of the sheet that is its own row: a running range, which fill-down moves (and no extension would).
     if (eRow === host.row && ((start.rowAbs && sRow <= F) || sameRow(start))) return null;
-    return fail('range_short', `legge ${text0}, un intervallo con la fine relativa che non è quella della sua riga`);
+    return tolerate('range_short', `legge ${text0}, un intervallo con la fine relativa che non è quella della sua riga`);
   }
   // The end is inside the data, short of the last row: only a running range or a range over the row itself is understood.
   if (hostInData && !end.rowAbs && eRow === host.row && ((start.rowAbs && sRow <= F) || sameRow(start))) return null;
-  return fail('range_short', `legge ${text0}, che non arriva all'ultima riga (${L})`);
+  return tolerate('range_short', `legge ${text0}, che non arriva all'ultima riga (${L})`);
 }
 
 /**
@@ -288,6 +297,22 @@ function anchorRow(sqref: string): number | null {
   return top;
 }
 
+/**
+ * Whether a `sqref` is only a fragment inside the data: every piece lies between the first data row and the row before the last,
+ * so none of it is on a row the lengthening adds, whatever it is. A piece that ends at the last row, runs past it (a whole column),
+ * starts above the data (a header) or names whole columns is not: that rule applies to the new rows.
+ */
+function isFragment(sqref: string, ctx: Context): boolean {
+  const pieces = sqref.split(/\s+/).filter((piece) => piece !== '');
+  return (
+    pieces.length > 0 &&
+    pieces.every((piece) => {
+      const token = tokenize(piece)[0];
+      return tokenize(piece).length === 1 && token?.type === 'ref' && token.sheet === null && token.shape !== 'columns' && token.from.row !== null && token.to.row !== null && Math.min(token.from.row, token.to.row) >= ctx.first && Math.max(token.from.row, token.to.row) < ctx.last;
+    })
+  );
+}
+
 // --- The workbook -----------------------------------------------------------------------------------------------
 
 type CellCopy = { column: number; style: string | undefined; formula: { attrs: string; text: string } | null };
@@ -295,6 +320,10 @@ type CellCopy = { column: number; style: string | undefined; formula: { attrs: s
 type TargetFacts = { rowL: { tag: Tag; closeEnd: number; cells: CellCopy[] } | null; empties: Edit[] };
 
 type Budget = { cells: number; rows: number };
+
+/** The namespace of the elements Excel's extensions use for formulas and ranges (`xm:f`, `xm:sqref`), whatever prefix a file gives it. */
+const XM_NAMESPACE = 'http://schemas.microsoft.com/office/excel/2006/main';
+const XMLNS = /\sxmlns(?::([\w.-]+))?\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 
 /** One worksheet part: the edits it needs, and, for the lengthened sheet, what the new rows are made of. */
 function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): { edits: Edit[]; facts: TargetFacts | null } {
@@ -304,8 +333,8 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
   let root = true;
   let line = 0;
   let row: { r: number; tag: Tag; content: string | null; copies: CellCopy[] | null } | null = null;
-  // A validation or a conditional format of the lengthened sheet with no piece ending at its last row applies to none of the new rows
-  // (an orphan fragment left by copy and paste): it is left as it is, formulas included, and none of its formulas is checked.
+  // A validation or a conditional format of the lengthened sheet whose every piece lies inside the data, short of its last row, applies to none
+  // of the new rows (an orphan fragment left by copy and paste): its sqref stays, and its formulas are read in a tolerant way (`Host.tolerant`).
   let validation: { sqref: string; anchor: number | null; orphan: boolean } | null = null;
   let formatting: { sqref: string; anchor: number | null; orphan: boolean } | null = null;
   let cellColumn = -1;
@@ -319,10 +348,26 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
   const attrEdit = (tag: Tag, name: string, value: string | null): void => {
     if (value !== null) edits.push({ start: tag.start, end: tag.end, text: setAttr(xml.slice(tag.start, tag.end), name, value) });
   };
-  const hostAt = (cell: string, row0: number | null, shared = false, anchored = false): Host => ({ sheet: info.name, cell, onTarget: isTarget, row: row0, shared, anchored });
+  const hostAt = (cell: string, row0: number | null, shared = false, anchored = false, tolerant = false): Host => ({ sheet: info.name, cell, onTarget: isTarget, row: row0, shared, anchored, tolerant });
+
+  // The prefixes bound to the extension namespace, and the element that makes it the default one (its descendants without a prefix are in it).
+  const xmPrefixes = new Set<string>();
+  let xmDefault: Tag | null = null;
+  const isXm = (tag: Tag, local: string): boolean => {
+    if (localName(tag.name) !== local) return false;
+    const colon = tag.name.indexOf(':');
+    return colon < 0 ? xmDefault !== null : xmPrefixes.has(tag.name.slice(0, colon));
+  };
 
   scanXml(xml, {
     open: (tag, stack) => {
+      if (tag.attrs.includes('xmlns')) {
+        for (const declared of tag.attrs.matchAll(XMLNS)) {
+          if (decodeXml(declared[2] ?? declared[3] ?? '') !== XM_NAMESPACE) continue;
+          if (declared[1] === undefined) xmDefault ??= tag;
+          else xmPrefixes.add(declared[1]);
+        }
+      }
       if (root) {
         // Every element is read by its plain name below: a prefixed worksheet would be read as having no formulas.
         if (tag.name !== 'worksheet') throw new WorkbookRefusal(REFUSALS.unreadable);
@@ -351,7 +396,7 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
           const token = tokenize(piece)[0];
           if (token?.type === 'ref' && Math.max(token.from.row ?? 0, token.to.row ?? 0) >= ctx.first) stop('merge', `${info.name} ha celle unite (${ref}) sulle righe dei dati`, hostAt(ref, null), ref);
         }
-      } else if (isTarget && (tag.name === 'xm:sqref' || tag.name === 'xm:f')) {
+      } else if (isTarget && (isXm(tag, 'sqref') || isXm(tag, 'f'))) {
         stop('extension', `${info.name} ha convalide o formattazioni condizionali in un'estensione che non si allunga con certezza`, hostAt('estensione', null), tag.name);
       } else if (tag.name === 'dimension' && isTarget) {
         const extended = extendRanges(readAttr(tag.attrs, 'ref') ?? '', ctx);
@@ -362,24 +407,26 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
       } else if (tag.name === 'dataValidation') {
         const sqref = readAttr(tag.attrs, 'sqref') ?? '';
         const extended = isTarget ? extendRanges(sqref, ctx) : null;
-        validation = { sqref, anchor: anchorRow(sqref), orphan: isTarget && extended === null };
+        validation = { sqref, anchor: anchorRow(sqref), orphan: isTarget && isFragment(sqref, ctx) };
         if (extended !== null) attrEdit(tag, 'sqref', extended);
       } else if (tag.name === 'conditionalFormatting') {
         const sqref = readAttr(tag.attrs, 'sqref') ?? '';
         const extended = isTarget ? extendRanges(sqref, ctx) : null;
-        formatting = { sqref, anchor: anchorRow(sqref), orphan: isTarget && extended === null };
+        formatting = { sqref, anchor: anchorRow(sqref), orphan: isTarget && isFragment(sqref, ctx) };
         if (extended !== null) attrEdit(tag, 'sqref', extended);
       } else if (isTarget && (tag.name === 'protectedRange' || tag.name === 'ignoredError')) {
         const extended = extendRanges(readAttr(tag.attrs, 'sqref') ?? '', ctx);
         if (extended !== null) attrEdit(tag, 'sqref', extended);
-      } else if (tag.name === 'cfvo' && formatting !== null && !formatting.orphan && readAttr(tag.attrs, 'type') === 'formula') {
+      } else if (tag.name === 'cfvo' && formatting !== null && readAttr(tag.attrs, 'type') === 'formula') {
         const original = readAttr(tag.attrs, 'val') ?? '';
-        const next = rewriteFormula(original, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true), ctx);
+        const next = rewriteFormula(original, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true, formatting.orphan), ctx);
         if (next !== original) attrEdit(tag, 'val', next);
       }
     },
     close: (tag, closeStart, closeEnd, stack) => {
       const parent = stack[stack.length - 1];
+      // The default extension namespace ends with the element that declared it, after that element has been read as one of its own.
+      const endsDefault = xmDefault === tag;
       if (tag.name === 'f' && parent?.name === 'c' && row !== null) {
         const at = parseCellRef(readAttr(parent.attrs, 'r') ?? '');
         const type = readAttr(tag.attrs, 't');
@@ -393,10 +440,10 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
         }
         if (tag.selfClosing) {
           if (row.copies !== null && row.copies.length > 0) row.copies[row.copies.length - 1].formula = { attrs: tag.attrs, text: '' };
-          return;
+        } else {
+          const next = formulaEdit(tag, closeStart, hostAt(cell, row.r, shared));
+          if (row.copies !== null && row.copies.length > 0) row.copies[row.copies.length - 1].formula = { attrs: tag.attrs, text: next };
         }
-        const next = formulaEdit(tag, closeStart, hostAt(cell, row.r, shared));
-        if (row.copies !== null && row.copies.length > 0) row.copies[row.copies.length - 1].formula = { attrs: tag.attrs, text: next };
       } else if (tag.name === 'row' && parent?.name === 'sheetData' && row !== null) {
         if (isTarget && facts !== null) {
           if (row.r === ctx.last) facts.rowL = { tag: row.tag, closeEnd, cells: row.copies ?? [] };
@@ -406,16 +453,17 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
         }
         row = null;
       } else if ((localName(tag.name) === 'formula1' || localName(tag.name) === 'formula2') && validation !== null && parent?.name === 'dataValidation') {
-        if (!validation.orphan) formulaEdit(tag, closeStart, hostAt(`convalida ${validation.sqref}`, validation.anchor, false, true));
+        formulaEdit(tag, closeStart, hostAt(`convalida ${validation.sqref}`, validation.anchor, false, true, validation.orphan));
       } else if (tag.name === 'formula' && formatting !== null && parent?.name === 'cfRule') {
-        if (!formatting.orphan) formulaEdit(tag, closeStart, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true));
-      } else if (tag.name === 'xm:f' && !isTarget) {
+        formulaEdit(tag, closeStart, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true, formatting.orphan));
+      } else if (isXm(tag, 'f') && !isTarget) {
         formulaEdit(tag, closeStart, hostAt('estensione', null));
       } else if (tag.name === 'dataValidation') {
         validation = null;
       } else if (tag.name === 'conditionalFormatting') {
         formatting = null;
       }
+      if (endsDefault) xmDefault = null;
     },
   });
   return { edits, facts };

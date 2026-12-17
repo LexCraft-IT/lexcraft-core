@@ -283,3 +283,65 @@ describe('what it refuses', () => {
     expect(refused(dtd)).toBe(REFUSALS.dtd);
   });
 });
+
+describe('the calendar of the workbook', () => {
+  const in1904 = buildTemplateWith((parts) => {
+    parts['xl/workbook.xml'] = parts['xl/workbook.xml'].replace('<workbookPr/>', '<workbookPr date1904="1"/>');
+  });
+  const day = (value: string | number, source = in1904) => writeInPlace(source, [{ sheet: 'Eventi', row: 3, column: 2, value, kind: 'day' }]);
+
+  it('counts a day from 1904 when the workbook does, and the reader reads the same day back', () => {
+    const out = day('2026-12-31');
+    expect(cellXml(part(out, SHEET_PART.Eventi), 'C3')).toBe(`<c r="C3" s="1"><v>${46_387 - 1462}</v></c>`);
+    expect(readWorkbookBytes(out).date1904).toBe(true);
+    expect(cellOf(out, 'Eventi', 3, 2)?.value).toBe(46_387 - 1462);
+    // The 1900 calendar is as before, and a number is a serial of the workbook's own calendar.
+    expect(cellXml(part(writeInPlace(template, [{ sheet: 'Eventi', row: 3, column: 2, value: '2026-12-31', kind: 'day' }]), SHEET_PART.Eventi), 'C3')).toContain('<v>46387</v>');
+    expect(cellXml(part(day(44_925), SHEET_PART.Eventi), 'C3')).toContain('<v>44925</v>');
+  });
+
+  it('refuses a day the 1904 calendar cannot count', () => {
+    for (const early of ['1903-12-31', '1900-01-01']) {
+      try {
+        day(early);
+        throw new Error('expected a refusal');
+      } catch (error) {
+        expect(error).toMatchObject({ name: 'InPlaceRefusal', reason: 'bad_value', sheet: 'Eventi', cell: 'C3' });
+      }
+    }
+  });
+});
+
+describe('cells an array formula covers, and templates that are not workbooks', () => {
+  it('refuses a write inside an array formula, not only its first cell', () => {
+    const array = buildTemplateWith((parts) => {
+      parts[SHEET_PART.Leggimi] = parts[SHEET_PART.Leggimi].replace(
+        '</row>',
+        '<c r="B1"><f t="array" ref="B1:B3">1+1</f><v>2</v></c></row><row r="2"><c r="B2"><v>2</v></c></row><row r="3"><c r="B3"><v>2</v></c></row>',
+      );
+    });
+    for (const [row, cell] of [[1, 'B1'], [2, 'B2'], [3, 'B3']] as const) {
+      try {
+        writeInPlace(array, [{ sheet: 'Leggimi', row, column: 'B', value: 'x', kind: 'text' }]);
+        throw new Error('expected a refusal');
+      } catch (error) {
+        expect(error).toMatchObject({ name: 'InPlaceRefusal', reason: 'formula_cell', sheet: 'Leggimi', cell });
+      }
+    }
+    expect(cellOf(writeInPlace(array, [{ sheet: 'Leggimi', row: 2, column: 'C', value: 'ok', kind: 'text' }]), 'Leggimi', 2, 2)?.value).toBe('ok');
+    expect(cellOf(writeInPlace(array, [{ sheet: 'Leggimi', row: 4, column: 'B', value: 'ok', kind: 'text' }]), 'Leggimi', 4, 1)?.value).toBe('ok');
+  });
+
+  it('refuses an Excel template (.xltx) with a clear text', () => {
+    const xltx = buildTemplateWith((parts) => {
+      parts['[Content_Types].xml'] = parts['[Content_Types].xml'].replace('spreadsheetml.sheet.main+xml', 'spreadsheetml.template.main+xml');
+    });
+    try {
+      writeInPlace(xltx, [{ sheet: 'Eventi', row: 3, column: 0, value: 'x', kind: 'text' }]);
+      throw new Error('expected a refusal');
+    } catch (error) {
+      expect(error).toBeInstanceOf(WorkbookRefusal);
+      expect((error as WorkbookRefusal).message).toBe('È un modello di Excel (.xltx): salvarlo come cartella di lavoro .xlsx e sceglierlo di nuovo.');
+    }
+  });
+});

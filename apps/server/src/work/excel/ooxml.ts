@@ -29,7 +29,10 @@ export function openWorkbook(bytes: Uint8Array): Archive {
   const { parts, names } = openArchive(bytes, true);
   const types = parts.get('[Content_Types].xml');
   if (!types || !parts.has('xl/workbook.xml') || !parts.has('xl/_rels/workbook.xml.rels')) throw new WorkbookRefusal(REFUSALS.unreadable);
-  if (/macroEnabled/i.test(xmlTextOf(types))) throw new WorkbookRefusal(REFUSALS.macro);
+  const typesText = xmlTextOf(types);
+  if (/macroEnabled/i.test(typesText)) throw new WorkbookRefusal(REFUSALS.macro);
+  // An Excel template (.xltx) is not a workbook: Excel would open it as a new file, and what is written in it would be lost on save.
+  if (/spreadsheetml\.template\.main\+xml/i.test(typesText)) throw new WorkbookRefusal(REFUSALS.template);
   return { names, parts };
 }
 

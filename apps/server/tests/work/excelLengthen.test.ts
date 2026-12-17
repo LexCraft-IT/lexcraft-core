@@ -273,6 +273,62 @@ describe('conditional formats and validations that are fragments', () => {
   });
 });
 
+describe('a format or validation is a fragment only when it lies wholly inside the data', () => {
+  const withRules = (formats: string, validations = ''): Uint8Array =>
+    buildTemplateWith((parts) => {
+      parts[SHEET_PART.Eventi] = parts[SHEET_PART.Eventi].replace('<dataValidations count="3">', `${formats}<dataValidations count="3">`).replace('</dataValidations>', `${validations}</dataValidations>`);
+    });
+  const cf = (sqref: string, formula: string, priority = 10): string =>
+    `<conditionalFormatting sqref="${sqref}"><cfRule type="expression" dxfId="0" priority="${priority}"><formula>${formula.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</formula></cfRule></conditionalFormatting>`;
+
+  it('lengthens a format on the header and a validation on a cell above the data: they read the data, and the data grow', () => {
+    const xml = part(lengthen(withRules(cf('A1', 'COUNTIF($B$3:$B$102,"Udienza")>0'), '<dataValidation type="list" sqref="B1"><formula1>$A$3:$A$102</formula1></dataValidation>')).bytes, SHEET_PART.Eventi);
+    expect(xml).toContain('COUNTIF($B$3:$B$302,"Udienza")&gt;0');
+    expect(xml).toContain('<dataValidation type="list" sqref="B1"><formula1>$A$3:$A$302</formula1>');
+  });
+
+  it('lengthens a format on a whole column, which applies to the new rows, and stops on a fixed cell of the data there', () => {
+    const xml = part(lengthen(withRules(cf('A3:A1048576', 'COUNTIF($A$3:$A$102,$A3)>1'))).bytes, SHEET_PART.Eventi);
+    expect(xml).toContain('sqref="A3:A1048576"');
+    expect(xml).toContain('<formula>COUNTIF($A$3:$A$302,$A3)&gt;1</formula>');
+    expect(stopOf(withRules(cf('A3:A1048576', '$C$50="x"')))).toMatchObject({ reason: 'fixed_cell', sheet: 'Eventi' });
+    expect(lengthen(withRules(cf('A:A', 'COUNTIF($A$3:$A$102,$A3)>1'))).added).toBe(200);
+  });
+
+  it('reads a true fragment tolerantly: an anchored range that ends at the last row moves, INDIRECT or a row past it still stops', () => {
+    const xml = part(lengthen(withRules(cf('B58', 'COUNTIF($A$3:$A$102,$A58)>1'))).bytes, SHEET_PART.Eventi);
+    expect(xml).toContain('sqref="B58"');
+    expect(xml).toContain('<formula>COUNTIF($A$3:$A$302,$A58)&gt;1</formula>');
+    expect(stopOf(withRules(cf('B58', 'COUNTA(INDIRECT("A3:A102"))>1'))).reason).toBe('indirect');
+    expect(stopOf(withRules(cf('B58', 'COUNTA($A$3:$A$150)>1'))).reason).toBe('beyond_last');
+    expect(stopOf(withRules('', '<dataValidation type="list" sqref="B58"><formula1>OFFSET($A$3,0,0)</formula1></dataValidation>')).reason).toBe('indirect');
+  });
+});
+
+describe('extensions are recognised by their namespace, whatever the prefix', () => {
+  const XM = 'http://schemas.microsoft.com/office/excel/2006/main';
+  const extension = (prefixed: (name: string) => string, declaration: string, list: string): string =>
+    `<extLst><ext uri="{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}" xmlns:x14="http://schemas.microsoft.com/office/spreadsheetml/2009/9/main"><x14:dataValidations ${declaration} count="1"><x14:dataValidation type="list"><x14:formula1>${prefixed('f').replace('{LIST}', list)}</x14:formula1>${prefixed('sqref').replace('{LIST}', 'D1')}</x14:dataValidation></x14:dataValidations></ext></extLst>`;
+
+  it('stops on an extension of the lengthened sheet under another prefix', () => {
+    const bytes = buildTemplateWith((parts) => {
+      parts[SHEET_PART.Eventi] = parts[SHEET_PART.Eventi].replace('</worksheet>', `${extension((name) => `<m:${name}>{LIST}</m:${name}>`, `xmlns:m="${XM}"`, 'Liste!$A$2:$A$9')}</worksheet>`);
+    });
+    expect(stopOf(bytes).reason).toBe('extension');
+  });
+
+  it('lengthens the formula of an extension on another sheet under another prefix, or under the default namespace', () => {
+    const prefixed = buildTemplateWith((parts) => {
+      parts[SHEET_PART.Settimana] = parts[SHEET_PART.Settimana].replace('</worksheet>', `${extension((name) => `<m:${name}>{LIST}</m:${name}>`, `xmlns:m="${XM}"`, 'Eventi!$A$3:$A$102')}</worksheet>`);
+    });
+    expect(part(lengthen(prefixed).bytes, SHEET_PART.Settimana)).toContain('<m:f>Eventi!$A$3:$A$302</m:f>');
+    const byDefault = buildTemplateWith((parts) => {
+      parts[SHEET_PART.Settimana] = parts[SHEET_PART.Settimana].replace('</worksheet>', `${extension((name) => `<${name} xmlns="${XM}">{LIST}</${name}>`, '', 'Eventi!$A$3:$A$102')}</worksheet>`);
+    });
+    expect(part(lengthen(byDefault).bytes, SHEET_PART.Settimana)).toContain(`<f xmlns="${XM}">Eventi!$A$3:$A$302</f>`);
+  });
+});
+
 describe('what else it lengthens', () => {
   it('lengthens a chart series and an extension validation on another sheet, with the same rule', () => {
     const bytes = buildTemplateWith((parts) => {

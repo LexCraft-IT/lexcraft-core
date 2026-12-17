@@ -22,7 +22,7 @@ import {
   type Edit,
   type Tag,
 } from './ooxml';
-import { MAX_CELLS, REFUSALS, WorkbookRefusal } from './read';
+import { MAX_CELLS, REFUSALS, WorkbookRefusal, parseWorkbookXml } from './read';
 import { MAX_CELL_CHARS, xmlText } from './xlsx';
 
 /**
@@ -72,7 +72,7 @@ export class InPlaceRefusal extends Error {
   }
 }
 
-type Located = { write: CellWrite; column: number; ref: string };
+type Located = { write: CellWrite; column: number; ref: string; content: Content };
 
 type CellFact = { column: number; tag: Tag; closeEnd: number; formula: boolean };
 type RowFact = { row: number; tag: Tag; closeStart: number; closeEnd: number; cells: CellFact[] };
@@ -82,16 +82,22 @@ type SheetFacts = {
   dimension: Tag | null;
   /** The style of the cells of a column that has none of its own, by 0-based column. */
   columnStyles: { min: number; max: number; style: string }[];
+  /** The ranges array formulas cover (`<f t="array" ref="B1:B3">`, a dynamic array's spill too): the cells after the first hold no `<f>`. */
+  arrays: { minRow: number; maxRow: number; minColumn: number; maxColumn: number }[];
 };
 
+const inArray = (facts: SheetFacts, item: { write: CellWrite; column: number }): boolean =>
+  facts.arrays.some((range) => range.minRow <= item.write.row && item.write.row <= range.maxRow && range.minColumn <= item.column && item.column <= range.maxColumn);
+
 function scanFacts(xml: string): SheetFacts {
-  const facts: SheetFacts = { rows: [], sheetData: null, dimension: null, columnStyles: [] };
+  const facts: SheetFacts = { rows: [], sheetData: null, dimension: null, columnStyles: [], arrays: [] };
   let root = true;
   let line = 0;
   let row: RowFact | null = null;
   let cell: CellFact | null = null;
   let column = -1;
   let cells = 0;
+  const arraysOf = facts.arrays;
   scanXml(xml, {
     open: (tag, stack) => {
       if (root) {
@@ -113,6 +119,12 @@ function scanFacts(xml: string): SheetFacts {
         row.cells.push(cell);
       } else if (tag.name === 'f' && parent === 'c' && cell !== null) {
         cell.formula = true;
+        if (readAttr(tag.attrs, 't') === 'array') {
+          const [from, to] = (readAttr(tag.attrs, 'ref') ?? '').split(':').map((piece) => parseCellRef(piece));
+          const first = from ?? (row === null ? null : { column, row: row.row });
+          const last = to ?? first;
+          if (first && last) arraysOf.push({ minRow: Math.min(first.row, last.row), maxRow: Math.max(first.row, last.row), minColumn: Math.min(first.column, last.column), maxColumn: Math.max(first.column, last.column) });
+        }
       } else if (tag.name === 'dimension' && parent === 'worksheet') {
         facts.dimension = tag;
       } else if (tag.name === 'col' && parent === 'cols') {
@@ -142,21 +154,24 @@ function scanFacts(xml: string): SheetFacts {
 
 // --- The plan ---------------------------------------------------------------------------------------------------
 
-function locate(write: CellWrite): Located {
+function locate(write: CellWrite, date1904: boolean): Located {
   const column = typeof write.column === 'number' ? write.column : /^[A-Za-z]{1,3}$/.test(write.column) ? columnIndex(write.column) : -1;
   if (!Number.isInteger(write.row) || write.row < 1 || write.row > MAX_ROW || !Number.isInteger(column) || column < 0 || column > MAX_COLUMN) {
     throw new InPlaceRefusal('bad_cell', 'Una cella da scrivere nel modello non esiste.', write.sheet, `${String(write.column)}${write.row}`);
   }
-  return { write, column, ref: cellRef(column, write.row) };
+  const ref = cellRef(column, write.row);
+  return { write, column, ref, content: contentOf(write, ref, date1904) };
 }
+
+/** The days between the two calendars of a workbook: 1 January 1904 is serial 1462 of the 1900 calendar. */
+const DAYS_1904 = 1462;
 
 /** What a write puts in the cell: nothing, a text, or a value with its `t`. A value of the wrong kind is refused, never coerced. */
 type Content = { type: 'empty' } | { type: 'text'; text: string } | { type: 'number'; value: number } | { type: 'boolean'; value: boolean };
 
-function contentOf(item: Located): Content {
-  const { write } = item;
+function contentOf(write: CellWrite, ref: string, date1904: boolean): Content {
   const bad = (): never => {
-    throw new InPlaceRefusal('bad_value', 'Un valore da scrivere nel modello non è del tipo della sua colonna.', write.sheet, item.ref);
+    throw new InPlaceRefusal('bad_value', 'Un valore da scrivere nel modello non è del tipo della sua colonna.', write.sheet, ref);
   };
   if (write.kind === 'empty' || write.value === null || (write.kind === 'text' && write.value === '')) return { type: 'empty' };
   const { value } = write;
@@ -166,8 +181,10 @@ function contentOf(item: Located): Content {
     case 'number':
       return typeof value === 'number' && Number.isFinite(value) ? { type: 'number', value } : bad();
     case 'day': {
+      // A day written as `YYYY-MM-DD` is counted in the calendar the workbook has (`date1904`); a number is already a serial of that one.
       const serial = typeof value === 'string' ? dayToSerial(value) : value;
-      return typeof serial === 'number' && Number.isFinite(serial) ? { type: 'number', value: serial } : bad();
+      const counted = typeof serial === 'number' && typeof value === 'string' && date1904 ? serial - DAYS_1904 : serial;
+      return typeof counted === 'number' && Number.isFinite(counted) && counted >= 0 ? { type: 'number', value: counted } : bad();
     }
     case 'time': {
       const serial = typeof value === 'string' ? timeToSerial(value) : value;
@@ -255,6 +272,7 @@ function cellXml(ref: string, style: string | undefined, content: Content): stri
  */
 export function writeCells(archive: Archive, writes: readonly CellWrite[]): Archive {
   const sheets = listSheets(archive);
+  const date1904 = parseWorkbookXml(archive.parts.get('xl/workbook.xml') as Uint8Array).date1904;
   const bySheet = new Map<number, Located[]>();
   const seen = new Set<string>();
   for (const write of writes) {
@@ -262,11 +280,10 @@ export function writeCells(archive: Archive, writes: readonly CellWrite[]): Arch
     if (found === undefined || found.part === undefined || !archive.parts.has(found.part)) {
       throw new InPlaceRefusal('sheet_missing', `Il modello non ha il foglio ${write.sheet}.`, write.sheet, '');
     }
-    const item = locate(write);
+    const item = locate(write, date1904);
     const key = `${found.index}|${item.ref}`;
     if (seen.has(key)) throw new InPlaceRefusal('duplicate', `Il piano scrive due volte la cella ${write.sheet}!${item.ref}.`, write.sheet, item.ref);
     seen.add(key);
-    contentOf(item);
     const list = bySheet.get(found.index);
     if (list === undefined) bySheet.set(found.index, [item]);
     else list.push(item);
@@ -289,7 +306,10 @@ export function writeCells(archive: Archive, writes: readonly CellWrite[]): Arch
       if (cell?.formula) {
         throw new InPlaceRefusal('formula_cell', `Il modello ha una formula in ${sheet.name}!${item.ref}: LexCraft non la sovrascrive.`, sheet.name, item.ref);
       }
-      const content = contentOf(item);
+      if (inArray(facts, item)) {
+        throw new InPlaceRefusal('formula_cell', `Il modello ha una formula a matrice che copre ${sheet.name}!${item.ref}: LexCraft non la sovrascrive.`, sheet.name, item.ref);
+      }
+      const { content } = item;
       if (content.type === 'text' && startsFormula(content.text)) quoteSources.add(Number(baseStyle(facts, row, cell, item.column) ?? 0));
     }
     plans.push({ name: sheet.name, part: sheet.part, xml, facts, items });
@@ -317,7 +337,7 @@ export function writeCells(archive: Archive, writes: readonly CellWrite[]): Arch
       const made: { at: number; text: string }[] = [];
       const styleOf = (item: Located, cell: CellFact | undefined): string | undefined => {
         const base = baseStyle(facts, row, cell, item.column);
-        const content = contentOf(item);
+        const { content } = item;
         if (content.type !== 'text' || !startsFormula(content.text)) return base;
         const copy = quoted.get(Number(base ?? 0));
         return copy === undefined ? base : String(copy);
@@ -326,7 +346,7 @@ export function writeCells(archive: Archive, writes: readonly CellWrite[]): Arch
         bounds = { minColumn: Math.min(bounds.minColumn, item.column), maxColumn: Math.max(bounds.maxColumn, item.column), maxRow: Math.max(bounds.maxRow, rowNumber) };
         cells += 1;
         const existing = row?.cells.find((cell) => cell.column === item.column);
-        const text = cellXml(item.ref, styleOf(item, existing), contentOf(item));
+        const text = cellXml(item.ref, styleOf(item, existing), item.content);
         if (existing !== undefined) {
           edits.push({ start: existing.tag.start, end: existing.closeEnd, text });
         } else {
