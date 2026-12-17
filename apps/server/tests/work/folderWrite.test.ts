@@ -530,6 +530,11 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     expect(manifest.files).toContain('README.md');
     for (const own of ['Mia nota.md', 'Pratiche/Mie/contratto.docx']) expect(manifest.files).not.toContain(own);
     expect(manifest.files.some((file) => file.startsWith('_lexcraft/preesistenti'))).toBe(false);
+    // Every folder the layout made is named, to go when empty: a practice's empty «Compiti/» carries its title.
+    const practiceDirs = fs.readdirSync(path.join(root, 'Pratiche')).filter((name) => name !== 'Mie').map((name) => `Pratiche/${name}`);
+    expect(practiceDirs.length).toBeGreaterThan(0);
+    for (const dir of practiceDirs) expect(manifest.empty).toEqual(expect.arrayContaining([dir, `${dir}/Compiti`, `${dir}/Eventi`, `${dir}/Note`, `${dir}/Fonti`]));
+    expect(manifest.empty).not.toContain('Pratiche/Mie');
   });
 
   it('keeps two changed copies of a source made in the same instant, under different names', async () => {

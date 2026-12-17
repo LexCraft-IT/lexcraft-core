@@ -36,12 +36,15 @@ guards like every route, and the web's header as every write (`x-visualex-client
 - 400 `bad_confirm` unless `confirm` is exactly `CANCELLA` and `folders` a boolean;
 - 429 `too_soon` within 5 s of the last accepted request;
 - 500 `wipe_not_ready` when the manifest below could not be written (no line then);
-- else, with `folders` and a practices' folder, `wipe-manifest.json` in the data folder (`{ version: 1, files, dirs }`,
-  paths relative to the folder's root, `/`-separated), then one line on stdout, `LEXCRAFT_WIPE folders=<0|1>`, and 202.
+- else, with `folders` and a practices' folder, the folder's writer stopped and `wipe-manifest.json` written in the
+  data folder (`{ version: 1, files, dirs, empty }`, paths relative to the folder's root, `/`-separated), then one line
+  on stdout, `LEXCRAFT_WIPE folders=<0|1>`, and 202.
 
-The manifest lists only what LexCraft wrote: the files the folder writer recorded (`WorkFolderFile`, those it wrote and
-those it set aside in `_lexcraft/rimossi/`) and, whole, the folders of its copies of edited files
-(`_lexcraft/fonti-modificate/`, `_lexcraft/versioni-sostituite/`). A folder the lawyer chose may already hold a
+The manifest lists only what LexCraft wrote: `files`, the files the folder writer recorded (`WorkFolderFile`); `dirs`,
+removed whole, the folders where it keeps what it set aside (`_lexcraft/rimossi/`) and its copies of edited files
+(`_lexcraft/fonti-modificate/`, `_lexcraft/versioni-sostituite/`); `empty`, the folders the layout makes (the fixed ones,
+and each practice's folder with its four sub-folders, whose names carry the practice's title), removed only when empty,
+with the empty folders inside them (an empty folder holds nothing of the lawyer's). A folder the lawyer chose may already hold a
 `Pratiche/`, a `README.md` or an archive of their own: names alone would not tell them apart, so nothing is removed by
 name. Never `_lexcraft/preesistenti/`, the lawyer's own files the writer set aside before its first write there. The
 server deletes nothing: the shell stops it first.
@@ -61,8 +64,9 @@ On the line, from a thread of its own:
 3. **Key.** The online refresh token (revoked online when the network allows, deleted all the same) and the database key.
 4. **Folder**, only with `folders=1` and a folder configured: the manifest, read before step 2 (it is in the data folder),
    each path made only of plain names. Each listed file is removed if it is a file or a link (a link as a link); each
-   listed folder whole; never through a link on the way. Then the folders left empty, deepest first, and the root itself
-   only if it is then empty. What the lawyer added stays, and is said.
+   of `dirs` whole; never through a link on the way. Then the `empty` folders and the empty folders inside them, deepest
+   first, and the root itself only if it is then empty. A file that cannot be removed (open elsewhere) does not stop the
+   others: it is counted. What the lawyer added stays, and is said.
 5. **The window's storage** (`clear_all_browsing_data`), then **restart** (`AppHandle::restart`): the first launch again.
 
 **No mixed state.** The steps run in this order and the first one that fails stops the ones after it: data first, so a
