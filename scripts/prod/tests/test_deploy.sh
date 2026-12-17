@@ -411,6 +411,8 @@ outcome "$d" scripts/prod/preflight.sh env
 expect_status nonzero "more processors than the machine has are refused"
 expect_out "lower it" "saying so"
 grep -v '^CITEX_CPUS=\|^CITEX_THREADS=' "$d/infra/.env" >"$d/infra/.env.tmp" && mv "$d/infra/.env.tmp" "$d/infra/.env"
+# one processor: the deploy below must not depend on how many the machine running the tests has
+printf 'CITEX_CPUS=1\n' >>"$d/infra/.env"
 : >"$d/docker.log"
 outcome "$d" scripts/prod/deploy.sh --no-backup
 expect_status 0 "a deploy with citex on runs to the end"
