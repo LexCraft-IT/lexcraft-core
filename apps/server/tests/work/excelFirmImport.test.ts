@@ -601,7 +601,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     Curatore: 'Avv. Carlo Gialli [PROVA]',
     'PEC curatore': 'gialli@pec.example.invalid',
     Rango: 'privilegiato art. 2751-bis n. 2',
-    'Stato della domanda': 'Insinuata',
+    'Stato della domanda': 'Depositata',
     Note: 'Nota procedura [PROVA]',
   };
 
@@ -622,7 +622,37 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
     // A change of the claim's state is an update of its own data only.
     const changed = await preview(api, fakeShell(), firm({ ...BASE, insolvency: [{ ...INSOLVENCY, 'Stato della domanda': 'Ammessa' }] }));
-    expect(changed.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows[0]).toMatchObject({ outcome: 'update', changes: [{ field: 'Stato della domanda', before: 'Insinuata', after: 'Ammessa' }] });
+    expect(changed.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows[0]).toMatchObject({ outcome: 'update', changes: [{ field: 'Stato della domanda', before: 'Depositata', after: 'Ammessa' }] });
+  });
+
+  it('reads each of the template\'s eight claim states', async () => {
+    const api = await lawyer();
+    const states = ['Da depositare', 'Depositata', 'Tardiva da depositare', 'Tardiva depositata', 'Ammessa', 'Ammessa in parte', 'Esclusa', 'Chiuso'];
+    const values = ['to_file', 'filed', 'late_to_file', 'late_filed', 'admitted', 'partly_admitted', 'excluded', 'closed'];
+    for (const [at, state] of states.entries()) {
+      const shown = await preview(api, fakeShell(), firm({ ...BASE, insolvency: [{ ...INSOLVENCY, 'Stato della domanda': state }] }));
+      const row = shown.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows[0];
+      expect(row.outcome, state).toBe(at === 0 ? 'create' : 'update');
+      expect((await apply(api, shown.body.previewId, at === 0 ? CHOOSE(shown) : {})).status, state).toBe(200);
+      expect((await prisma.workInsolvency.findFirst())?.claimStatus, state).toBe(values[at]);
+    }
+    const bad = await preview(api, fakeShell(), firm({ ...BASE, insolvency: [{ ...INSOLVENCY, 'Stato della domanda': 'Insinuata' }] }));
+    expect(bad.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows[0].reasons).toEqual(['Stato della domanda: valore non previsto.']);
+  });
+
+  it('asks about a name when two subjects of the address book have the same name and the same PEC', async () => {
+    const api = await lawyer();
+    const one = await addSubject(api, 'Avv. Verdi [PROVA]', { pec: 'verdi@pec.example.invalid' });
+    const two = await addSubject(api, 'Avv. Verdi [PROVA]', { pec: 'VERDI@pec.example.invalid' });
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', 'Avvocato di controparte': 'Avv. Verdi [PROVA]', 'PEC avvocato controparte': 'verdi@pec.example.invalid', Stato: 'Attiva' }] }));
+    expect(shown.status).toBe(200);
+    expect(shown.body.choices.subjects).toHaveLength(1);
+    expect(shown.body.choices.subjects[0].candidates.map((entry: { id: string }) => entry.id).sort()).toEqual([one, two].sort());
+    expect((await apply(api, shown.body.previewId, {})).body.error).toBe('excel_choices_missing');
+    const key = shown.body.choices.subjects[0].key as string;
+    expect((await apply(api, shown.body.previewId, { subjects: [{ key, subjectId: two }] })).status).toBe(200);
+    expect((await prisma.workParty.findFirst({ where: { role: 'counterparty_lawyer' } }))?.subjectId).toBe(two);
+    expect(await prisma.workSubject.count()).toBe(2);
   });
 
   it('refuses an insolvency row of a proceeding that is not there or of a state that is not one, and says what the responsible would be', async () => {

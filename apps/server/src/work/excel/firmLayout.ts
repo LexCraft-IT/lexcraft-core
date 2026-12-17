@@ -48,14 +48,14 @@ export const FIRM_LABELS = {
   fee: { draft: 'Da emettere', issued: 'Emessa', part_collected: 'Pagata in parte', collected: 'Pagata', cancelled: 'Annullata' },
   documentKind: { quote: 'Preventivo', fee: 'Parcella' },
   claim: {
-    to_file: 'Da insinuare',
-    filed: 'Insinuata',
-    late_to_file: 'Da insinuare tardivamente',
-    late_filed: 'Insinuata tardivamente',
+    to_file: 'Da depositare',
+    filed: 'Depositata',
+    late_to_file: 'Tardiva da depositare',
+    late_filed: 'Tardiva depositata',
     admitted: 'Ammessa',
     partly_admitted: 'Ammessa in parte',
     excluded: 'Esclusa',
-    closed: 'Chiusa',
+    closed: 'Chiuso',
   },
 } as const satisfies Record<string, Readonly<Record<string, string>>>;
 
