@@ -1,7 +1,9 @@
-import { searchNameOf } from '../names';
+import { cleanName, searchNameOf } from '../names';
 import type { WorkTx } from '../service/common';
+import type { z } from 'zod';
+import { updateFeeDocumentSchema } from '../service/feeDocuments';
+import { putInsolvencySchema } from '../service/insolvency';
 import { createQuoteSchema, updateQuoteSchema } from '../service/quotes';
-import * as v from '../validation';
 import { FIRM_LABELS, firmSheetOf, type FirmSheetLayout } from './firmLayout';
 import { loadPartyBook, partiesOf, type PartyBook, type PartySpec } from './firmParties';
 import { fold, sheetOf, type Column } from './layout';
@@ -28,6 +30,7 @@ import {
   type Change,
   type Choices,
   type MemberBook,
+  type PeopleNames,
   type Op,
   type PeopleLedger,
   type Plan,
@@ -80,18 +83,24 @@ function valueOfState(labels: Readonly<Record<string, string>>, text: unknown): 
 // --- What the register holds, for the sheets only the firm's format has ------------------------------------------------------
 
 async function loadAccounting(tx: WorkTx, registerId: string) {
-  const [quotes, documents, collections, insolvencies] = await Promise.all([
+  const [quotes, documents, collections, insolvencies, entries] = await Promise.all([
     tx.workQuote.findMany({ where: { registerId }, include: { practice: { select: { code: true } }, proceeding: { select: { code: true } } } }),
     tx.workFeeDocument.findMany({ where: { registerId }, include: { practice: { select: { code: true } }, proceeding: { select: { code: true } } } }),
     tx.workCollection.findMany({ where: { registerId, deletedAt: null, feeDocumentId: { not: null } }, select: { id: true, feeDocumentId: true, date: true, amountCents: true } }),
     tx.workInsolvency.findMany({ where: { registerId }, include: { proceeding: { select: { code: true } } } }),
+    // The documents that hold entries of their own: the app's, which the import does not state or amount (`ownsAmounts`).
+    tx.workEntry.findMany({ where: { registerId, feeDocumentId: { not: null } }, select: { feeDocumentId: true } }),
   ]);
+  const withEntries = new Set(entries.map((row) => row.feeDocumentId as string));
+  const proformas = new Set(documents.flatMap((row) => (row.proformaId === null ? [] : [row.proformaId])));
   const collectionsOf = new Map<string, { id: string; date: string; amountCents: number }[]>();
   for (const row of collections) collectionsOf.set(row.feeDocumentId as string, [...(collectionsOf.get(row.feeDocumentId as string) ?? []), { id: row.id, date: row.date, amountCents: row.amountCents }]);
   return {
     quotes: new Map(quotes.map((row) => [row.number, row])),
     documents: new Map(documents.map((row) => [row.number, row])),
     collections: collectionsOf,
+    withEntries,
+    proformas,
     insolvencies: new Map(insolvencies.map((row) => [row.proceeding.code, row])),
   };
 }
@@ -217,6 +226,7 @@ function planQuote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout, 
     ops.push({ sheet: 'accounting', line: row.line, kind: 'quote', mode: 'update', code, practice, input: patch, ...(waiting ? { people: row.people } : {}) });
     return;
   }
+  if (accounting.documents.has(code)) return void reporter.add(row, 'conflict', ["Nell'app questo codice è di una parcella: non si cambia il tipo."]);
   const input = { ...forCreate(wanted, new Set()), practice, number: code };
   const parsed = createQuoteSchema.safeParse(input);
   if (!parsed.success) return void reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
@@ -230,6 +240,36 @@ function planQuote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout, 
 }
 
 const FEE_STATE: Record<string, 'draft' | 'issued' | 'cancelled'> = { draft: 'draft', issued: 'issued', part_collected: 'issued', collected: 'issued', cancelled: 'cancelled' };
+
+/** The fields of a fee note the file writes, held to the schema of the app's own fee document: its widths and its trimming. */
+const feeFieldsSchema = updateFeeDocumentSchema.omit({ version: true }).pick({ reason: true, amountCents: true, invoiceNumber: true, notes: true, proceeding: true, dueOn: true, responsibleMemberId: true });
+
+/** A fee note's reasons, with the header of the sheet's column (the fee note's `reason` is «Descrizione»). */
+function feeReasons(layout: FirmSheetLayout, error: z.ZodError): string[] {
+  const out = error.issues.map((issue) => {
+    const key = issue.path[0] === 'reason' ? 'description' : issue.path[0];
+    const column = typeof key === 'string' ? layout.columns.find((candidate) => candidate.key === key || candidate.field === key) : undefined;
+    return column ? `${column.header}: ${issue.message}` : issue.message;
+  });
+  return [...new Set(out)];
+}
+
+const NOT_THE_FILES = "Il documento ha voci, righe o acconti fatti nell'app: lo stato e gli importi di questo documento si cambiano nell'app.";
+const CANCELLED_COPY = "Il documento è annullato: non si cambia da qui, si riapre nell'app.";
+const NUMBER_KEPT = "Una parcella emessa ha il suo numero: si cambia nell'app.";
+
+/**
+ * Whether a fee note is the file's own kind of record: an amount the lawyer wrote, with no lines, no entries, no advance, no
+ * proforma it follows or is followed by and nothing deducted. Only such a document is stated or amounted by the import; any other
+ * was made in the app, where its lines and its advances say what it is worth (`feeNotes.ts` holds the same line at the write).
+ */
+function ownsAmounts(app: Accounting['documents'] extends Map<string, infer R> ? R : never, accounting: Accounting): boolean {
+  return app.linesJson === null && app.deductionsJson === null && app.advance === false && app.proformaId === null && !accounting.withEntries.has(app.id) && !accounting.proformas.has(app.id);
+}
+
+const FIXED_STATES: ReadonlySet<string> = new Set(['issued', 'cancelled']);
+const NO_AMOUNT = 'Importo totale (€): una parcella emessa o annullata ha un importo.';
+const NO_DAY = 'Data: una parcella emessa o annullata ha la sua data.';
 
 function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout, state: State, accounting: Accounting, ops: Op[], code: string, practice: string, proceeding: string | null): void {
   const statusText = row.values.status;
@@ -252,13 +292,17 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
   } else if (statusKey === 'collected' || statusKey === 'part_collected') {
     notes.push('La parcella è segnata come pagata, ma il file non dà un importo incassato: nessun incasso viene registrato.');
   }
-  const invoiceNumber = typeof row.values.invoiceNumber === 'string' && row.values.invoiceNumber.trim() !== '' ? row.values.invoiceNumber.trim() : null;
   const date = typeof row.values.date === 'string' ? row.values.date : null;
-  const wanted: Record<string, unknown> = {};
-  if ('description' in row.values) wanted.reason = row.values.description;
-  for (const key of ['amountCents', 'dueOn', 'notes', 'responsibleMemberId'] as const) if (key in row.values) wanted[key] = row.values[key];
-  if ('proceeding' in row.values) wanted.proceeding = proceeding;
-  if ('invoiceNumber' in row.values) wanted.invoiceNumber = invoiceNumber;
+  const asked: Record<string, unknown> = {};
+  if ('description' in row.values) asked.reason = row.values.description;
+  for (const key of ['amountCents', 'dueOn', 'notes', 'responsibleMemberId'] as const) if (key in row.values) asked[key] = row.values[key];
+  if ('proceeding' in row.values) asked.proceeding = proceeding;
+  if ('invoiceNumber' in row.values) asked.invoiceNumber = typeof row.values.invoiceNumber === 'string' && row.values.invoiceNumber.trim() !== '' ? row.values.invoiceNumber.trim() : null;
+  // What the file says, as the app's own fee document would take it (width, trimming): a row it would refuse is invalid, with its reason.
+  const checked = feeFieldsSchema.safeParse(asked);
+  if (!checked.success) return void reporter.add(row, 'invalid', feeReasons(layout, checked.error));
+  const wanted: Record<string, unknown> = checked.data;
+  const invoiceNumber = (wanted.invoiceNumber as string | null | undefined) ?? null;
   const label = (key: string, value: unknown) => (key === 'status' && typeof value === 'string' ? (FIRM_LABELS.fee as Record<string, string>)[value] : null);
 
   if (app) {
@@ -274,21 +318,37 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
       patch[key] = value;
       shown[key] = { before: current[key], after: value };
     }
+    const waiting = row.people !== undefined;
+    const moving = fileState !== undefined && fileState !== app.status;
+    // A cancelled document is changed by no field of the import: the app forbids it, and only a reopening (to a draft) makes it live.
+    if (app.status === 'cancelled') {
+      if (moving) return void reporter.add(row, 'conflict', ["Nell'app il documento è annullato: lo stato si cambia nell'app."]);
+      if (Object.keys(patch).length > 0 || waiting) return void reporter.add(row, 'conflict', [CANCELLED_COPY]);
+    }
+    // A document made in the app (entries, lines, an advance, a proforma) is stated and amounted there.
+    if (!ownsAmounts(app, accounting) && (Object.keys(patch).length > 0 || waiting || moving)) return void reporter.add(row, 'conflict', [NOT_THE_FILES]);
     // An issued note keeps its amount and its reason: they change in the app, by reopening it.
     if (app.status !== 'draft' && ('amountCents' in patch || 'reason' in patch)) {
       return void reporter.add(row, 'conflict', ["Il documento è emesso: l'importo e la descrizione si cambiano nell'app."]);
     }
+    // An issued invoice keeps its number, as the app's own update says.
+    if (app.status === 'issued' && app.kind === 'invoice' && 'invoiceNumber' in patch && patch.invoiceNumber === null) return void reporter.add(row, 'conflict', [NUMBER_KEPT]);
     let move: 'draft' | 'issued' | 'cancelled' | undefined;
-    if (fileState !== undefined && fileState !== app.status) {
+    if (moving) {
       if (app.status === 'draft' && fileState === 'issued') move = fileState;
       else if (app.status === 'issued' && fileState === 'cancelled' && held.length === 0) move = fileState;
       else return void reporter.add(row, 'conflict', [`Nell'app il documento è ${app.status === 'draft' ? 'una bozza' : app.status === 'issued' ? 'emesso' : 'annullato'}: lo stato si cambia nell'app.`]);
+    }
+    // A note issued has its amount and its day: what feesView counts (and a zero is no amount).
+    if (move === 'issued') {
+      const amount = 'amountCents' in patch ? (patch.amountCents as number | null) : app.amountCents;
+      const refused = [...(amount === null || amount <= 0 ? [NO_AMOUNT] : []), ...(date === null ? [NO_DAY] : [])];
+      if (refused.length > 0) return void reporter.add(row, 'invalid', refused);
     }
     if (collection !== null && held.length > 1 && heldSum !== collection.cents) {
       return void reporter.add(row, 'conflict', ["Nell'app ci sono più incassi su questo documento: si cambiano nell'app."]);
     }
     const collectionChanges = collection !== null && !(held.length === 1 ? held[0].amountCents === collection.cents && held[0].date === collection.day : heldSum === collection.cents && held.length > 0);
-    const waiting = row.people !== undefined;
     if (collection === null && held.length > 0 && collectedCents === null) notes.push(`Nell'app risultano incassati ${(heldSum / 100).toFixed(2).replace('.', ',')} €, il file non ne indica.`);
     if (Object.keys(patch).length === 0 && move === undefined && !collectionChanges && !waiting) return void reporter.add(row, 'unchanged', [], [], notes);
     const changes = changesOf(layout, shown, state.members, label);
@@ -304,8 +364,14 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
   }
 
   if (!QUOTE_CODE.test(code)) return void reporter.add(row, 'invalid', ['Il codice di una parcella si scrive PP-001.']);
+  if (accounting.quotes.has(code)) return void reporter.add(row, 'conflict', ["Nell'app questo codice è di un preventivo: non si cambia il tipo."]);
   const input: Record<string, unknown> = { proceeding: wanted.proceeding ?? null, reason: wanted.reason ?? null, amountCents: wanted.amountCents ?? null, invoiceNumber, dueOn: wanted.dueOn ?? null, responsibleMemberId: wanted.responsibleMemberId ?? null, notes: wanted.notes ?? null };
-  if (typeof input.amountCents === 'number' && !(v.money.safeParse(input.amountCents).success)) return void reporter.add(row, 'invalid', ["Importo totale (€): l'importo è troppo grande."]);
+  // A note that is issued or cancelled has its amount and its day: what feesView counts (and a zero is no amount).
+  if (FIXED_STATES.has(finalState)) {
+    const amount = input.amountCents as number | null;
+    const refused = [...(amount === null || amount <= 0 ? [NO_AMOUNT] : []), ...(date === null ? [NO_DAY] : [])];
+    if (refused.length > 0) return void reporter.add(row, 'invalid', refused);
+  }
   const created: Record<string, { before: unknown; after: unknown }> = {};
   for (const [key, value] of Object.entries(input)) if (value !== null && value !== undefined) created[key] = { before: null, after: value };
   const changes = changesOf(layout, created, state.members, label);
@@ -365,30 +431,102 @@ function planInsolvency(
         shown[key] = { before: have, after: value };
       }
     }
+    // What the insolvency service would take (its widths and its trimming), before anything is asked of the address book.
+    const parsed = putInsolvencySchema.safeParse({ ...whole, version: 0 });
+    if (!parsed.success) {
+      reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
+      continue;
+    }
+    for (const key of fields) {
+      const value = (parsed.data as Record<string, unknown>)[key] ?? null;
+      if (key in patch && same(value, appLive ? (appLive as Record<string, unknown>)[key] : null)) {
+        delete patch[key];
+        delete shown[key];
+      } else if (key in patch) {
+        patch[key] = value;
+        shown[key].after = value;
+      }
+      whole[key] = value;
+    }
     const extra = partiesOf({
       book, practice, proceeding, specs: INSOLVENCY_PARTIES, columns: layout.columns, line: row.line, sheet: 'insolvency',
       cell: (key) => row.cached[key]?.value,
       has: (key) => sheet.found.index.has(key),
     });
-    // The proceeding has no responsible of its own: a name that is not the practice's is said, never written.
-    const written = row.cached.responsibleName?.value;
-    const notes = [...extra.notes];
-    if (typeof written === 'string' && written.trim() !== '') {
-      const found = state.members.find(written);
-      const practiceRow = state.practices.get(practice);
-      if ('id' in found && practiceRow?.responsibleMemberId && found.id !== practiceRow.responsibleMemberId) notes.push("Il responsabile è diverso da quello della pratica: l'importazione non lo scrive.");
+    if (extra.problems.length > 0) {
+      reporter.add(row, 'invalid', extra.problems);
+      continue;
     }
+    const notes = [...extra.notes];
     const changes = [...changesOf(layout, shown, state.members, () => null), ...extra.changes];
+    // The practice of an insolvency proceeding is one in an insolvency (spec §2.1), and has the sheet's responsible when it has none (§2.6).
+    const onPractice = practiceWrite(row, layout, state, ops, practice, notes, changes);
     const created = appLive === undefined && Object.values(whole).some((value) => value !== null);
-    if (Object.keys(patch).length === 0 && !created && extra.ops.length === 0) {
+    const writes = Object.keys(patch).length > 0 || created;
+    if (!writes && extra.ops.length === 0 && onPractice === null) {
       reporter.add(row, 'unchanged', [], [], notes);
       continue;
     }
-    const outcome = appLive === undefined ? 'create' : 'update';
-    reporter.add(row, extra.ops.length > 0 || Object.keys(patch).length > 0 || created ? outcome : 'unchanged', [], changes, notes);
-    if (Object.keys(patch).length > 0 || created) ops.push({ sheet: 'insolvency', line: row.line, kind: 'insolvency', proceeding, input: whole });
+    reporter.add(row, appLive === undefined ? 'create' : 'update', [], changes, notes);
+    if (writes) ops.push({ sheet: 'insolvency', line: row.line, kind: 'insolvency', proceeding, input: whole });
     ops.push(...extra.ops);
+    if (onPractice !== null) ops.push({ sheet: 'insolvency', line: row.line, kind: 'insolvencyPractice', practice, ...onPractice });
   }
+}
+
+/**
+ * What an insolvency row writes on its practice, or null: `insolvencyProcedure` when it is not yet set, and the row's «Responsabile»
+ * when the practice has none (after what the file's other sheets already write on it). A name that is not the practice's responsible is
+ * only said; a name that is no member waits for the lawyer's choice like any other (`people`).
+ */
+function practiceWrite(
+  row: ImportRow,
+  layout: FirmSheetLayout,
+  state: State,
+  ops: readonly Op[],
+  practice: string,
+  notes: string[],
+  changes: Change[],
+): { input: Record<string, unknown>; people?: PeopleNames } | null {
+  const input: Record<string, unknown> = {};
+  const app = state.practices.get(practice);
+  let flagged = app?.insolvencyProcedure === true;
+  // What the plan already writes on this practice: the file's own row of it, or an earlier insolvency row.
+  let responsible: string | null = app?.responsibleMemberId ?? null;
+  let named = false;
+  for (const op of ops) {
+    if ((op.kind === 'practice' && op.code === practice) || (op.kind === 'insolvencyPractice' && op.practice === practice)) {
+      if (op.input.insolvencyProcedure === true) flagged = true;
+      if (op.input.responsibleMemberId !== undefined) responsible = op.input.responsibleMemberId as string | null;
+      if (op.people?.responsibleMemberId !== undefined) named = true;
+    }
+  }
+  if (!flagged) {
+    input.insolvencyProcedure = true;
+    changes.push({ field: 'Procedura concorsuale', before: 'No', after: 'Sì' });
+  }
+  let people: PeopleNames | undefined;
+  const written = row.cached.responsibleName?.value;
+  if (typeof written === 'string' && cleanName(written) !== null) {
+    const found = state.members.find(written);
+    const has = responsible !== null || named;
+    if ('problem' in found) notes.push(`Il responsabile non si può scrivere sulla pratica: ${found.problem}`);
+    else if ('pending' in found) {
+      if (has) notes.push("Il responsabile è diverso da quello della pratica: l'importazione non lo scrive.");
+      else {
+        state.members.asked(found.pending, layout.name);
+        people = { responsibleMemberId: found.pending };
+        changes.push({ field: 'Responsabile della pratica', before: null, after: `${found.pending} (da scegliere)` });
+      }
+    } else if (!has) {
+      if (found.state === 'left') notes.push(`Il responsabile ha lasciato lo studio: l'importazione non lo scrive sulla pratica.`);
+      else {
+        input.responsibleMemberId = found.id;
+        changes.push({ field: 'Responsabile della pratica', before: null, after: state.members.nameOf(found.id) });
+      }
+    } else if (found.id !== responsible) notes.push("Il responsabile è diverso da quello della pratica: l'importazione non lo scrive.");
+  }
+  return Object.keys(input).length === 0 && people === undefined ? null : { input, ...(people ? { people } : {}) };
 }
 
 // --- The names the lawyer is asked about ----------------------------------------------------------------------------------------------
@@ -450,7 +588,7 @@ export async function buildFirmPlan(tx: WorkTx, registerId: string, read: ReadSh
         cell: (key) => row.cached[key]?.value,
         has: (key) => sheet.found.index.has(key),
       });
-      return { ...made, problems: [] };
+      return made;
     },
   });
   run('practices', (sheet, reporter) => planPractices(sheet, reporter, state, ops, practices, firmSheetOf('practices'), partyHooks(PRACTICE_PARTIES, 'practices', sheet, firmSheetOf('practices'))));

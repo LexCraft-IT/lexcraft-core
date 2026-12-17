@@ -4,7 +4,7 @@ import type { ActivityData } from '../activity';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
 import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type FirmApply, type NextCheck } from './applyOps';
-import { firmApply, firmFingerprint, type Decisions } from './firmApply';
+import { firmApply, firmFingerprint, settlePeopleChoices, type Decisions } from './firmApply';
 import { FIRM_FORMAT_NAME, firmSheetOf, recogniseFormat } from './firmLayout';
 import { buildFirmPlan } from './firmPlan';
 import { interpretFirmWorkbook } from './firmRows';
@@ -284,7 +284,7 @@ async function applyHeld(userId: string, previewId: string, body: ApplyBody) {
     throw excelRefusal('excel_blocked', BLOCKED_COPY);
   }
   // The choices come first: a missing one leaves the preview where it is, for the page to ask again.
-  const firm = current.format === 'firm' ? firmApplyOf(current.plan.choices, body) : undefined;
+  const firm = current.format === 'firm' ? await firmApplyOf(userId, current.plan.choices, body) : undefined;
   // Taken out of the store: a second apply of the same preview, however fast, finds nothing.
   held = null;
   try {
@@ -327,9 +327,11 @@ function namesOf(choices: Choices | undefined): Map<string, string> {
 
 /**
  * The apply's body against what the preview left open: every name and every question answered, a name that is composite or a party's
- * never made a member by a click. A refusal is a 409 and the preview stays held.
+ * never made a member by a click, and each choice held against what the apply would do with it (`settlePeopleChoices`: a member that
+ * is gone, a short name that cannot be given). A refusal is a 409 (400 for a member that is not there) and the preview stays held:
+ * everything that can be known before the apply runs is refused here, before the preview is taken out of the store.
  */
-function firmApplyOf(choices: Choices | undefined, body: ApplyBody): FirmApply {
+async function firmApplyOf(userId: string, choices: Choices | undefined, body: ApplyBody): Promise<FirmApply> {
   const people = new Map<string, Decisions['people'] extends ReadonlyMap<string, infer C> ? C : never>();
   for (const choice of body.people ?? []) {
     const { name, ...rest } = choice;
@@ -347,5 +349,6 @@ function firmApplyOf(choices: Choices | undefined, body: ApplyBody): FirmApply {
     if (choice === undefined) throw excelRefusal('excel_choices_missing', MISSING_CHOICES_COPY);
     if (choice.subjectId !== null && !entry.candidates.some((candidate) => candidate.id === choice.subjectId)) throw excelRefusal('excel_choices_invalid', INVALID_CHOICES_COPY);
   }
-  return firmApply({ people, subjects, dryRun: false }, namesOf(choices));
+  const settled = (choices?.people.length ?? 0) === 0 ? new Map() : await inWork(userId, (tx) => settlePeopleChoices(tx, choices?.people ?? [], people));
+  return firmApply({ people: settled, subjects, dryRun: false }, namesOf(choices));
 }
