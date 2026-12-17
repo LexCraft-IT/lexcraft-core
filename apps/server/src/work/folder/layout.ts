@@ -40,10 +40,14 @@ export type Pins = { folders?: ReadonlyMap<string, string>; stems?: ReadonlyMap<
 /** Where the app's own files sit. */
 export const APP_DIR = '_lexcraft';
 export const SCHEMA_DIR = `${APP_DIR}/schema`;
+/** Where the writer keeps what was in the folder before it wrote over it (`writer.ts`): the lawyer's own files. */
+export const PREEXISTING_DIR = `${APP_DIR}/preesistenti`;
 export const SCADENZARIO = 'Scadenzario';
 export const PRACTICES_DIR = 'Pratiche';
 /** The anchored notes, one file each, beside `Pratiche/`: a note is the lawyer's, not one practice's (it has no dossier, only an article's key). */
 export const ANCHORED_DIR = 'Note ancorate';
+/** The folders made in every practice's folder. */
+export const PRACTICE_SUBDIRS: readonly string[] = ['Eventi', 'Compiti', 'Note', 'Fonti'];
 
 /** The marks around what the app writes inside a file a person also edits (the practice's file). */
 export const BLOCK_BEGIN = (name: string): string => `<!-- lexcraft:begin ${name} -->`;
@@ -215,7 +219,7 @@ function diaryBody(p: PracticeData): string {
 function practiceFiles(p: PracticeData, names: NameStyle, pins: Pins, anchoredStems: ReadonlyMap<string, string>, files: FolderFile[], dirs: string[]): void {
   const base = `${PRACTICES_DIR}/${practiceFolder(p, names, pins)}`;
   const pinned = (entity: string, ids: readonly string[]): Map<string, string> => new Map(ids.flatMap((id) => (pins.stems?.has(`${entity}:${id}`) ? [[id, pins.stems.get(`${entity}:${id}`) as string] as [string, string]] : [])));
-  for (const sub of ['Eventi', 'Compiti', 'Note', 'Fonti']) dirs.push(`${base}/${sub}`);
+  for (const sub of PRACTICE_SUBDIRS) dirs.push(`${base}/${sub}`);
   dirs.push(base);
 
   // Sources first: the anchored notes and the highlights link to their files.
