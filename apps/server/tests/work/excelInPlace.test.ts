@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { InPlaceRefusal, writeInPlace, type CellWrite } from '../../src/work/excel/inPlace';
 import { REFUSALS, WorkbookRefusal, readWorkbookBytes } from '../../src/work/excel/read';
 import { INPUT, SHEET_PART, buildTemplate, buildTemplateWith, bytesOfParts, formulasOf, textOf } from './support.firmTemplate';

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import ExcelJS from 'exceljs';
 import { zipSync } from 'fflate';
 import { sheetOf } from '../../src/work/excel/layout';

@@ -1,5 +1,6 @@
 import ExcelJS from 'exceljs';
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { SHEETS, headerText, sheetOf } from '../../src/work/excel/layout';
 import { MAX_CELL_CHARS, MAX_DATA_ROWS, WorkbookTooLargeError, columnLetters, instantToSerial, writeWorkbook, xmlText, type Row } from '../../src/work/excel/xlsx';
 import { cellOf, headers, parts, readWorkbook } from './support.excel';
