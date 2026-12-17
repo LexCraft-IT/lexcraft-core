@@ -50,6 +50,8 @@ export interface LocalServerOptions {
   mcp?: McpChannel | null;
   /** Writes a line for the shell: «Cancella i dati di questo computer» (T201). Null: the route is absent. */
   shellLine?: ((line: string) => void) | null;
+  /** Before that line, the manifest of the practices' folder (`wipe.ts`). */
+  prepareWipe?: (folders: boolean) => Promise<void>;
 }
 
 /**
@@ -57,7 +59,7 @@ export interface LocalServerOptions {
  * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
  * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null, prepareWipe }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -87,7 +89,7 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
   local.use(onlineStatus(online?.access ?? null));
   // «Cancella i dati di questo computer» (T201): the shell deletes; the route only tells it, behind the same guards.
-  if (shellLine) local.use(wipeRoute({ write: shellLine }));
+  if (shellLine) local.use(wipeRoute({ write: shellLine, prepare: prepareWipe }));
   // The page's view of the connected AI applications, behind the same guards: it asks, the shell's dialog decides.
   // They read the file, so they wait for it as the app does.
   const mcpPage = whenReady(ready, mcpRoutes(mcp));

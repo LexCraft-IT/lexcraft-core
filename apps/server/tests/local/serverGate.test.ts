@@ -85,7 +85,7 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     // So is the wipe: it reads no file, and with the window it tells the shell.
     const wipe = await call(port, { method: 'POST', path: '/api/local/wipe', headers: { ...window(), 'x-visualex-client': 'web' }, body: { confirm: 'CANCELLA', folders: false } });
     expect(wipe.status).toBe(202);
-    expect(shellLines).toEqual([expect.stringMatching(/^LEXCRAFT_WIPE folders=0 entries=/)]);
+    expect(shellLines).toEqual(["LEXCRAFT_WIPE folders=0\n"]);
     // The health check is answered here, with or without an online origin (G-678 §6 #7).
     expect((await call(port, { path: '/health', headers: window() })).status).toBe(200);
     expect(passes).toBe(1);

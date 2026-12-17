@@ -1,18 +1,18 @@
 // «Cancella i dati di questo computer» (T201, spec 2026-12-17-desktop-wipe-local-data-design): the page asks, the
-// server checks and tells the shell, which stops it and deletes.
+// server writes the manifest and tells the shell, which stops it and deletes.
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WIPE_KEEP, WIPE_WINDOW_MS, wipeLine, wipeRoute } from '../../src/local/wipe';
-import { ROOT_ENTRIES } from '../../src/work/folder/layout';
+import { WIPE_WINDOW_MS, wipeLine, wipeRoute } from '../../src/local/wipe';
+import { wipeManifestOf } from '../../src/work/folder/wipeManifest';
 import { call } from './http';
 
 let server: http.Server | null = null;
 
-async function start(lines: string[], now: () => number): Promise<number> {
+async function start(lines: string[], now: () => number, prepare?: (folders: boolean) => Promise<void>): Promise<number> {
   const app = express();
-  app.use(wipeRoute({ write: (line) => { lines.push(line); }, now }));
+  app.use(wipeRoute({ write: (line) => { lines.push(line); }, now, prepare }));
   server = http.createServer(app);
   await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve));
   return (server.address() as AddressInfo).port;
@@ -28,21 +28,27 @@ afterEach(() => new Promise<void>((resolve) => {
 const WEB = { 'x-visualex-client': 'web' };
 
 describe('the line for the shell', () => {
-  it('says whether the folders go, and names the folder\'s own entries, percent-encoded', () => {
-    expect(wipeLine(true)).toBe(`LEXCRAFT_WIPE folders=1 entries=${ROOT_ENTRIES.map(encodeURIComponent).join(',')} keep=_lexcraft%2Fpreesistenti\n`);
-    expect(wipeLine(false)).toMatch(/^LEXCRAFT_WIPE folders=0 entries=_lexcraft,Pratiche,Note%20ancorate,[^ ]+ keep=[^ ]+\n$/);
+  it('says whether the practices\' folder goes too, and nothing else', () => {
+    expect(wipeLine(true)).toBe('LEXCRAFT_WIPE folders=1\n');
+    expect(wipeLine(false)).toBe('LEXCRAFT_WIPE folders=0\n');
   });
+});
 
-  it('keeps the lawyer\'s own files the writer set aside, inside an entry it names', () => {
-    expect(WIPE_KEEP).toEqual(['_lexcraft/preesistenti']);
-    for (const kept of WIPE_KEEP) expect(ROOT_ENTRIES).toContain(kept.split('/')[0]);
+describe('the manifest of the practices\' folder', () => {
+  it('lists the files the writer recorded, and its folders of copies, never the lawyer\'s own files set aside', () => {
+    expect(wipeManifestOf(['Pratiche/P-001/P-001.md', 'README.md', 'Pratiche/P-001/P-001.md', '_lexcraft/rimossi/Pratiche/P-002/P-002.md', '_lexcraft/preesistenti/README.md', '_lexcraft/preesistenti'])).toEqual({
+      version: 1,
+      files: ['Pratiche/P-001/P-001.md', 'README.md', '_lexcraft/rimossi/Pratiche/P-002/P-002.md'],
+      dirs: ['_lexcraft/fonti-modificate', '_lexcraft/versioni-sostituite'],
+    });
   });
 });
 
 describe('POST /api/local/wipe', () => {
-  it('tells the shell once confirmed with CANCELLA, with the web\'s header only', async () => {
+  it('tells the shell once confirmed with CANCELLA, with the web\'s header only, after the manifest', async () => {
     const lines: string[] = [];
-    const port = await start(lines, () => 1_000_000);
+    const prepared: boolean[] = [];
+    const port = await start(lines, () => 1_000_000, async (folders) => { prepared.push(folders); lines.push(`prepared ${folders}`); });
     const ask = (body: unknown, headers: Record<string, string> = WEB) => call(port, { method: 'POST', path: '/api/local/wipe', headers, body });
 
     expect((await ask({ confirm: 'CANCELLA', folders: false }, {})).status).toBe(403);
@@ -55,6 +61,20 @@ describe('POST /api/local/wipe', () => {
 
     const answer = await ask({ confirm: 'CANCELLA', folders: true });
     expect(answer.status).toBe(202);
+    expect(lines).toEqual(['prepared true', wipeLine(true)]);
+  });
+
+  it('writes no line when the manifest could not be written, and may be asked again at once', async () => {
+    const lines: string[] = [];
+    let fail = true;
+    const port = await start(lines, () => 1_000_000, async () => { if (fail) throw new Error('disk'); });
+    const ask = () => call(port, { method: 'POST', path: '/api/local/wipe', headers: WEB, body: { confirm: 'CANCELLA', folders: true } });
+    const refused = await ask();
+    expect(refused.status).toBe(500);
+    expect(JSON.parse(refused.text)).toEqual({ code: 'wipe_not_ready' });
+    expect(lines).toEqual([]);
+    fail = false;
+    expect((await ask()).status).toBe(202);
     expect(lines).toEqual([wipeLine(true)]);
   });
 
