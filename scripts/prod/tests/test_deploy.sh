@@ -399,6 +399,18 @@ expect_status nonzero "CITEX_ENABLED without an image and weights is refused"
 expect_out "CITEX_IMAGE" "naming the image"; expect_out "CITEX_WEIGHTS_DIR" "and the weights"
 mkdir -p "$d/bin/weights"
 printf 'CITEX_IMAGE=citex:test\nCITEX_WEIGHTS_DIR=%s\n' "$d/bin/weights" >>"$d/infra/.env"
+printf 'CITEX_CPUS=1.5\n' >>"$d/infra/.env"
+outcome "$d" scripts/prod/preflight.sh env
+expect_status nonzero "CITEX_CPUS with decimals and no CITEX_THREADS is refused"
+expect_out "set CITEX_THREADS" "saying what to set"
+printf 'CITEX_THREADS=1\n' >>"$d/infra/.env"
+outcome "$d" scripts/prod/preflight.sh env
+expect_status 0 "and accepted with CITEX_THREADS set"
+printf 'CITEX_CPUS=100000\nCITEX_THREADS=\n' >>"$d/infra/.env"
+outcome "$d" scripts/prod/preflight.sh env
+expect_status nonzero "more processors than the machine has are refused"
+expect_out "lower it" "saying so"
+grep -v '^CITEX_CPUS=\|^CITEX_THREADS=' "$d/infra/.env" >"$d/infra/.env.tmp" && mv "$d/infra/.env.tmp" "$d/infra/.env"
 : >"$d/docker.log"
 outcome "$d" scripts/prod/deploy.sh --no-backup
 expect_status 0 "a deploy with citex on runs to the end"
