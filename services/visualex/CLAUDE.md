@@ -921,8 +921,9 @@ prints, the position when the article prints none, null for an unprinted comma a
 
 A refusal of one article that is not in the act (`code: article_not_in_act`, 404) carries beside `error` and
 `code`, when the act's tree could be read, `last_article` (the last of the part looked in, «840-sexiesdecies») and
-`nearest_article` (only an article a single slip away: a key pressed twice, two swapped, one dropped, added or
-changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
+`nearest_article` (for an article with a Latin ordinal, its own number with no ordinal, else the same number with
+the closest ordinal, T203; otherwise only an article a single slip away: a key pressed twice, two swapped, one
+dropped, added or changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a

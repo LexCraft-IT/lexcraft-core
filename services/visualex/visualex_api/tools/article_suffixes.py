@@ -23,8 +23,9 @@ Two spellings circulate for 9, 15, 16, 18 and 19 ("novies" / "nonies",
 / "duodevicies", "noviesdecies" / "undevicies"); both are listed because
 Normattiva returns both — "nonies" in art. 21-nonies l. 241/1990 and art.
 25-nonies d.lgs. 231/2001 (tests/fixtures/akn), which a table that knew only
-"novies" read as art. 21 and art. 25. The table covers 2 to 20 — a suffix past that needs a new entry here and
-nowhere else.
+"novies" read as art. 21 and art. 25. The table covers 2 to 50 («quinquagies»): 21 to 50 in the one-word
+forms that estrai_numero_da_estensione reads («vicessemel», «duodequinquagies»). A suffix past that needs
+a new entry here and nowhere else (and in the mirrors the tests hold to it).
 
 This module imports nothing of the project on purpose (the standard library's ``re`` only): every
 layer (services, tools, the controller) reads it, so it must stay a leaf.
@@ -44,7 +45,38 @@ ARTICLE_ORDINAL_SUFFIXES = (
     "nonies", "quindecies", "sexdecies", "duodevicies", "undevicies", "vices",
     # second word of the compound forms ("vicies semel", 21)
     "semel",
+    # 21-50, written in one word as estrai_numero_da_estensione (text_op) reads them (T203)
+    "vicessemel", "vicesbis", "vicester", "vicesquater", "vicesquinquies", "vicessexies",
+    "vicessepties", "duodetricies", "undetricies", "tricies",
+    "triciessemel", "triciesbis", "triciester", "triciesquater", "triciesquinquies",
+    "triciessexies", "triciessepties", "duodequadragies", "undequadragies", "quadragies",
+    "quadragiessemel", "quadragiesbis", "quadragiester", "quadragiesquater",
+    "quadragiesquinquies", "quadragiessexies", "quadragiessepties", "duodequinquagies",
+    "undequinquagies", "quinquagies",
 )
+
+# The number each ordinal stands for: 2 for bis, 50 for quinquagies; both spellings of one number
+# have it. «semel» alone is no ordinal. The one table of values: estrai_numero_da_estensione reads it,
+# and the refusal of a missing article orders the same number's suffixes by it (article_hints).
+ARTICLE_ORDINAL_VALUES = {
+    suffix: value
+    for value, spellings in enumerate((
+        (), (), ("bis",), ("ter",), ("quater",), ("quinquies",), ("sexies",), ("septies",),
+        ("octies",), ("novies", "nonies"), ("decies",), ("undecies",), ("duodecies",),
+        ("terdecies",), ("quaterdecies",), ("quinquiesdecies", "quindecies"),
+        ("sexiesdecies", "sexdecies"), ("septiesdecies",), ("octiesdecies", "duodevicies"),
+        ("noviesdecies", "undevicies"), ("vicies", "vices"),
+        ("vicessemel",), ("vicesbis",), ("vicester",), ("vicesquater",), ("vicesquinquies",),
+        ("vicessexies",), ("vicessepties",), ("duodetricies",), ("undetricies",), ("tricies",),
+        ("triciessemel",), ("triciesbis",), ("triciester",), ("triciesquater",),
+        ("triciesquinquies",), ("triciessexies",), ("triciessepties",), ("duodequadragies",),
+        ("undequadragies",), ("quadragies",), ("quadragiessemel",), ("quadragiesbis",),
+        ("quadragiester",), ("quadragiesquater",), ("quadragiesquinquies",),
+        ("quadragiessexies",), ("quadragiessepties",), ("duodequinquagies",),
+        ("undequinquagies",), ("quinquagies",),
+    ))
+    for suffix in spellings
+}
 
 # The alternation, LONGEST FIRST. In a regex alternation the first branch that
 # matches wins, so "ter" listed before "terdecies" claims the head of the longer

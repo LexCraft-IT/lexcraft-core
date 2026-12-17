@@ -34,7 +34,7 @@ def test_the_search_reads_the_conventions_spellings(case):
     assert params.get("article") == case["article"]["value"]
 
 
-@pytest.mark.parametrize("suffix", ARTICLE_ORDINAL_SUFFIXES[:-1])  # «semel» is the second word of a compound
+@pytest.mark.parametrize("suffix", [s for s in ARTICLE_ORDINAL_SUFFIXES if s != "semel"])  # «semel» is no ordinal alone
 @pytest.mark.parametrize("spelling", ["{n} {s}", "{n}{s}", "{n}-{s}", "{n} - {s}", "{n}‑{s}", "{n} – {s}", "{n} {S}"])
 def test_every_suffix_of_the_table_in_every_spelling(suffix, spelling):
     typed = spelling.format(n="25", s=suffix, S=suffix.upper())
