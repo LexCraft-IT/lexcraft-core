@@ -512,6 +512,31 @@ describe.skipIf(!onLocalFile)('the practice folder: names, links and what was th
     expect(tree(root).filter((file) => file.startsWith('_lexcraft/preesistenti/'))).toHaveLength(2);
   });
 
+  // T201: «Cancella anche le cartelle delle pratiche» removes only what the manifest lists.
+  it('lists for a wipe the files it wrote, never the lawyer\'s own or the copies of what was there before', async () => {
+    const api = await lawyer();
+    await made(api, { name: 'Vault' });
+    const root = temp();
+    fs.mkdirSync(path.join(root, 'Pratiche', 'Mie'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'Pratiche', 'Mie', 'contratto.docx'), 'mio\n');
+    fs.writeFileSync(path.join(root, 'README.md'), 'IL MIO README\n');
+    fs.writeFileSync(path.join(root, 'Mia nota.md'), 'una nota mia\n');
+    const { job: running } = start(api, root);
+    await running.idle();
+    const { folderWipeManifest } = await import('../../src/work/folder/wipeManifest');
+    const manifest = await folderWipeManifest();
+    const written = tree(root).filter((file) => !file.startsWith('_lexcraft/preesistenti/') && file !== 'Mia nota.md' && !file.startsWith('Pratiche/Mie/'));
+    expect(manifest.files).toEqual(expect.arrayContaining(written));
+    expect(manifest.files).toContain('README.md');
+    for (const own of ['Mia nota.md', 'Pratiche/Mie/contratto.docx']) expect(manifest.files).not.toContain(own);
+    expect(manifest.files.some((file) => file.startsWith('_lexcraft/preesistenti'))).toBe(false);
+    // Every folder the layout made is named, to go when empty: a practice's empty «Compiti/» carries its title.
+    const practiceDirs = fs.readdirSync(path.join(root, 'Pratiche')).filter((name) => name !== 'Mie').map((name) => `Pratiche/${name}`);
+    expect(practiceDirs.length).toBeGreaterThan(0);
+    for (const dir of practiceDirs) expect(manifest.empty).toEqual(expect.arrayContaining([dir, `${dir}/Compiti`, `${dir}/Eventi`, `${dir}/Note`, `${dir}/Fonti`]));
+    expect(manifest.empty).not.toContain('Pratiche/Mie');
+  });
+
   it('keeps two changed copies of a source made in the same instant, under different names', async () => {
     const api = await lawyer();
     const { practice } = await made(api, { name: 'Copie' });
