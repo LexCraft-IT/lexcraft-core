@@ -2552,6 +2552,8 @@ model WorkRegister {
   branches     WorkRegister[]  @relation("WorkRegisterBranches")
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
+  insolvencies WorkInsolvency[]
   collections  WorkCollection[]
   documents    WorkDocument[]
   documentVersions WorkDocumentVersion[]
@@ -2620,6 +2622,7 @@ model WorkPractice {
   group       WorkGroup?       @relation(fields: [groupId], references: [id], onDelete: NoAction)
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
   collections  WorkCollection[]
   documents    WorkDocument[]
   proceedings WorkProceeding[]
@@ -2672,6 +2675,9 @@ model WorkProceeding {
   parties  WorkParty[]
   entries  WorkEntry[]
   documents WorkDocument[]
+  feeDocuments WorkFeeDocument[]
+  quotes   WorkQuote[]
+  insolvency WorkInsolvency?
 
   @@unique([registerId, code])
   @@index([practiceId])
@@ -2713,6 +2719,9 @@ model WorkEvent {
   hearingOutcome      String?   @map("hearing_outcome") /// class: pseudonymisable; mirror: pseudonymise
   channel             String? /// class: non-personal; mirror: yes
   receiptsComplete    Boolean   @default(false) @map("receipts_complete") /// class: non-personal; mirror: yes
+  // The firm's «Ricevute complete: Anomalia» (spec 2026-12-17-work-firm-workbook-format-design §5): a receipt says the
+  // filing went wrong. It raises its own alarm, whatever `receiptsComplete` says.
+  receiptsAnomaly     Boolean   @default(false) @map("receipts_anomaly") /// class: non-personal; mirror: yes
   receiptsArchived    Boolean   @default(false) @map("receipts_archived") /// class: non-personal; mirror: yes
   receiptsArchivedOn  String?   @map("receipts_archived_on") /// class: personal; mirror: confirm
   // For an event that starts from a PEC notification (spec §4.5).
@@ -3067,6 +3076,8 @@ model WorkMember {
   entries        WorkEntry[]
   documentVersions WorkDocumentVersion[]
   templateVersions WorkDocumentTemplateVersion[]
+  feeDocuments     WorkFeeDocument[] @relation("WorkFeeDocumentResponsible")
+  quotes           WorkQuote[]       @relation("WorkQuoteResponsible")
 
   @@index([organisationId, position])
   @@map("work_members")
@@ -3206,6 +3217,11 @@ model WorkFeeDocument {
   advance            Boolean   @default(false) /// class: non-personal; mirror: yes
   settledCents       Int       @default(0) @map("settled_cents") /// class: personal; mirror: confirm
   deductionsJson     String?   @map("deductions_json") /// class: personal; mirror: confirm
+  // The firm's workbook (spec 2026-12-17-work-firm-workbook-format-design §2.5, §5): the proceeding a fee note is for,
+  // the day it is due by («Entro il»), and the member who follows it. In the order the migration adds them.
+  proceedingId        String?  @map("proceeding_id") /// class: non-personal; mirror: yes
+  dueOn               String?  @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?  @map("responsible_member_id") /// class: personal; mirror: never
   version            Int       @default(1) /// class: non-personal; mirror: yes
   createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
@@ -3219,6 +3235,8 @@ model WorkFeeDocument {
   invoices  WorkFeeDocument[] @relation("WorkFeeDocumentProforma")
   // NoAction: a subject is never deleted from under a document, live or in the trash; it is merged or trashed instead.
   recipient WorkSubject?     @relation(fields: [recipientSubjectId], references: [id], onDelete: NoAction)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember? @relation("WorkFeeDocumentResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
   entries     WorkEntry[]
   collections WorkCollection[]
 
@@ -3226,6 +3244,8 @@ model WorkFeeDocument {
   @@index([registerId, status])
   @@index([proformaId])
   @@index([recipientSubjectId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
   @@map("work_fee_documents")
 }
 
@@ -3484,4 +3504,62 @@ model WorkLetterhead {
   updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
 
   @@map("work_letterheads")
+}
+
+/// A quote («Preventivo», spec 2026-12-17-work-firm-workbook-format-design, the owner's answer 2): a document of the
+/// accounting, apart from the fee documents, which carry lines, entries and the accounts' totals a quote never enters.
+/// `number` is the firm's code, PP-001, one counter per register (`seq`), as the firm's workbook numbers them. The
+/// practice's quote status and amount are its latest live quote's (by date, then number), written by the service.
+model WorkQuote {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId          String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId          String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId        String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  number              String /// class: non-personal; mirror: yes
+  seq                 Int /// class: non-personal; mirror: yes
+  date                String? /// class: personal; mirror: confirm
+  description         String? /// class: pseudonymisable; mirror: pseudonymise
+  amountCents         Int?      @map("amount_cents") /// class: personal; mirror: confirm
+  status              String    @default("to_do") /// class: non-personal; mirror: yes
+  dueOn               String?   @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?   @map("responsible_member_id") /// class: personal; mirror: never
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register          WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice          WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding        WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember?     @relation("WorkQuoteResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+
+  @@unique([registerId, number])
+  @@index([practiceId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
+  @@map("work_quotes")
+}
+
+/// An insolvency proceeding's own data (spec 2026-12-17-work-firm-workbook-format-design §2.6): the four columns of the
+/// firm's «Fallimenti e passivo» that nothing else computes. One per proceeding; the debtor and the curator are parties,
+/// the credit is the proceeding's value, the dates are events. It follows its proceeding into the trash and back.
+model WorkInsolvency {
+  id            String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String    @map("register_id") /// class: non-personal; mirror: yes
+  proceedingId  String    @unique @map("proceeding_id") /// class: non-personal; mirror: yes
+  procedureType String?   @map("procedure_type") /// class: non-personal; mirror: yes
+  rank          String? /// class: pseudonymisable; mirror: pseudonymise
+  claimStatus   String?   @map("claim_status") /// class: non-personal; mirror: yes
+  notes         String? /// class: pseudonymisable; mirror: pseudonymise
+  version       Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt     DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister   @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding @relation(fields: [proceedingId], references: [id], onDelete: Cascade)
+
+  @@index([registerId])
+  @@map("work_insolvencies")
 }

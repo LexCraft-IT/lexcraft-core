@@ -157,6 +157,7 @@ async function loadPractices(tx: WorkTx, userId: string, registerId: string, tod
       hearingOutcome: view.hearingOutcome,
       channel: view.channel,
       receiptsComplete: view.receiptsComplete,
+      receiptsAnomaly: view.receiptsAnomaly,
       receiptsArchived: view.receiptsArchived,
       receiptsArchivedOn: view.receiptsArchivedOn,
       receivedAtTime: view.receivedAtTime,

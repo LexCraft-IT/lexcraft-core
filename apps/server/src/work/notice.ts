@@ -59,6 +59,8 @@ export function noticeText(items: readonly NoticeItem[]): string {
   if (missing > 0) parts.push(`${missing} ${missing === 1 ? 'deposito' : 'depositi'} senza accettazione`);
   const toArchive = of(['receipt_to_archive']).length;
   if (toArchive > 0) parts.push(`${toArchive} ${toArchive === 1 ? 'ricevuta' : 'ricevute'} da archiviare`);
+  const anomalies = of(['receipt_anomaly']).length;
+  if (anomalies > 0) parts.push(`${anomalies} ${anomalies === 1 ? 'anomalia' : 'anomalie'} nelle ricevute`);
 
   return parts.join(', ');
 }

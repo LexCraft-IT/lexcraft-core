@@ -92,6 +92,7 @@ const PARTY_ROLE_LABELS: Record<string, string> = {
   judge: 'Giudice',
   expert: 'Consulente tecnico',
   third_party: 'Terzo',
+  trustee: 'Curatore',
   other: 'Altro',
 };
 
@@ -163,6 +164,7 @@ function eventFront(practice: string, e: EventData): FrontMatter {
     esito_udienza: e.hearingOutcome,
     canale: e.channel,
     ricevute_complete: e.receiptsComplete,
+    ricevute_anomalia: e.receiptsAnomaly,
     ricevute_archiviate: e.receiptsArchived,
     ricevute_archiviate_il: e.receiptsArchivedOn,
     ora_ricezione: e.receivedAtTime,

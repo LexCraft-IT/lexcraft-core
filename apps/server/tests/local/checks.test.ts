@@ -54,6 +54,8 @@ const VALID: Record<string, Record<string, unknown>> = {
   // Time, expenses and fee documents (spec 2026-12-07-work-time-fees-design §2, §4, §5).
   work_entries: { kind: 'time', minutes: 60 },
   work_fee_documents: { kind: 'proforma', status: 'draft' },
+  work_quotes: { status: 'to_do', seq: 1, date: '2027-03-10', due_on: '2027-04-10' },
+  work_insolvencies: { claim_status: 'filed' },
   work_collections: { amount_cents: 100 },
   // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
   work_mcp_connections: { client: 'claude-desktop', token_hash: 'a'.repeat(64) },
@@ -148,6 +150,12 @@ const BREAKS: Record<string, Record<string, unknown>> = {
   work_fee_documents_status_check: { status: 'paid' },
   work_fee_documents_amount_check: { amount_cents: -1 },
   work_fee_documents_proforma_check: { proforma_id: 'a-proforma-of-a-proforma' },
+  work_fee_documents_due_on_check: { due_on: '2027-02-30' },
+  work_quotes_status_check: { status: 'not_needed' },
+  work_quotes_amount_check: { amount_cents: -1 },
+  work_quotes_seq_check: { seq: 0 },
+  work_quotes_day_format_check: { date: '15/04/2027' },
+  work_insolvencies_claim_status_check: { claim_status: 'won' },
   work_collections_amount_check: { amount_cents: 0 },
   work_mcp_connections_client_check: { client: 'chatgpt' },
   work_mcp_connections_token_hash_check: { token_hash: 'a'.repeat(63) },
