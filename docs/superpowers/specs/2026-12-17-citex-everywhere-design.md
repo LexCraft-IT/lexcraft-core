@@ -42,7 +42,7 @@ parsers above; «—» means nothing.
 | Massimario: massime | none | — in the text; the decision via `DecisionLink` | no | the norms and decisions cited inside the massima |
 | Massimario: rassegne | **yes**: the portal's norm links are kept (`massimario/paragraphs.py`) and its URNs read; decisions by a `Rv.` grammar (`massimario/citations.py`) | server spans as non-clickable `<mark>` (`RassegnaPassage.tsx:22`); decisions as chips | no | the norm marks are not links; decisions cited without `Rv.` |
 | Garante, CONSOB | link to the measure's page; no reader (G-531: never an archive) | — | no | out of scope: the text is read at the source |
-| Forum glosses and discussions | user-written | — (`GlossCard.tsx`, `CommunityThreadView.tsx`, plain text) | no | every link |
+| Forum glosses and discussions | user-written | — (`ArticleDiscussionPanel.tsx`, `CommunityThreadView.tsx`, plain text) | no | every link (an application's note on a passage, `GlossCard.tsx`, is the user's own: out, question 3) |
 | User notes (dossier, anchored notes) | user-written | — («No link is ever drawn from a note», `NoteText.tsx:17`) | no | stays out of citex (question 3) |
 | Learn: tracce | none | — (`TracePage.tsx`) | no | every link (the trace's `normeRiferimento` are a list, not links in the text) |
 | Learn: corrections | — | not shown in the web (made by the user's own AI app) | no | out of scope on the web |

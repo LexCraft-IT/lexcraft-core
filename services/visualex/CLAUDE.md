@@ -151,6 +151,19 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
     never runs the model. On Normattiva's notes there is one small
     comparison with the web's parser (30 notes, one reader's key, #863), not a blind measure: say so beside its figures.
+    **`community`** (spec §5), the glosses and discussion messages: not served by this service but sent by the web's
+    server when it saves one, `POST /citations_register {text}` (a string of 1 to `CITEX_MAX_TEXT_CHARS`, else 400) →
+    `{sha256}`, `{sha256, status: "disabled"}` with nothing registered while the switch or the surface is off; the
+    reading starts in the background at once, through the same queue and lock. `POST /citations_forget {sha256}` →
+    `{forgotten}` deletes the entry and the text in memory, whatever the switch. Internal: the ingress's list and Vite's
+    proxy do not hold them (`test_citex_spans.py` reads the Caddyfile). The reading is kept under
+    `community|deduced|<sha256>` (`community|<sha256>` when `CITEX_DEDUCED` is off), **no engine id in the key**, as
+    `{engine, spans, text}`: the public text beside its spans, so a restart answers from the cache
+    (`_recalled`, put back only when its sha256 is the key) and an entry read by another engine is read again. A
+    user's text has its own slot in memory (`community|<sha256>`), apart from a served text with the same words. A text
+    forgotten while it is being read is not stored. No act is being read (context forced to `{surface: "community"}`).
+    The same words in two glosses share one entry: deleting one forgets it for both until the other is registered
+    again (the one-off command, or an edit).
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves

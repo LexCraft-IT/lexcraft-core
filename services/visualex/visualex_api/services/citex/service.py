@@ -8,6 +8,11 @@ citex answered is kept on disk per engine and text; the answer for a reader is c
 each time, since it depends on the act being read. A text longer than one reading (`CITEX_MAX_CHARS`)
 is read in windows, one after the other, and the spans are joined as if it had been read whole.
 
+A text a user wrote (a gloss, a discussion message: the surface `community`) is not served by this
+service: the web's server sends it when it is saved (`register_community`), and takes it back when it is
+edited or deleted (`forget_community`). It is public, so its reading is kept with the text beside the spans,
+under a key that holds no engine id: one deletion is enough, and a restart answers from the stored text.
+
 Every failure is an item status the web answers with its own parser, never an error.
 """
 from __future__ import annotations
@@ -47,6 +52,12 @@ ENGINE_TTL = 60.0
 # Characters two consecutive windows share, so that the antecedent of «ivi», «cit.» or `same_act` is read
 # beside the reference that needs it (the window starts at the beginning of the line that holds the edge).
 WINDOW_OVERLAP = 2000
+# The surface of the texts users write; kept apart from the served ones in memory and on disk.
+COMMUNITY = "community"
+# What was forgotten is remembered as forgotten for a while, so that a read of the cache already under way when the
+# text left cannot bring it back: bounded in number and in time (the race lasts seconds).
+FORGOTTEN_MAX = 10_000
+FORGOTTEN_TTL = 3600.0
 
 
 def sha256(text: str) -> str:
@@ -149,7 +160,8 @@ def join_windows(readings: list[tuple[int, list, Optional[int]]]) -> list:
 @dataclass(frozen=True)
 class Served:
     """A text as served, from which code point on citex reads it, and what it is: `surface` is
-    `note`, `article` or `decision` (a block of a decision, whose projection strips its edges)."""
+    `note`, `article`, `decision` (a block of a decision, whose projection strips its edges) or
+    `community` (a gloss or a message, registered when written)."""
     text: str
     start: int
     surface: str = "note"
@@ -171,6 +183,8 @@ class CitexService:
         self._engine_until = 0.0
         self._engine_lock = asyncio.Lock()
         self._down_until = 0.0
+        self._beginnings: set[asyncio.Task] = set()
+        self._forgotten: OrderedDict[str, float] = OrderedDict()
 
     @property
     def client(self) -> CitexClient:
@@ -188,12 +202,19 @@ class CitexService:
 
     # ── serving ─────────────────────────────────────────────────
 
+    @staticmethod
+    def _slot(sha: str, surface: str) -> str:
+        """Where a text is held in memory. A user's text has a slot of its own: the same words may also be a
+        served article's, and forgetting the one must never drop the other."""
+        return f"{COMMUNITY}|{sha}" if surface == COMMUNITY else sha
+
     def _register(self, text: str, start: int, surface: str = "note") -> str:
         key = sha256(text)
-        if key in self._served:
-            self._served.move_to_end(key)
+        slot = self._slot(key, surface)
+        if slot in self._served:
+            self._served.move_to_end(slot)
             return key
-        self._served[key] = Served(text, start, surface)
+        self._served[slot] = Served(text, start, surface)
         self._served_chars += len(text)
         while self._served_chars > SERVED_MAX_CHARS and len(self._served) > 1:
             _, oldest = self._served.popitem(last=False)
@@ -242,6 +263,79 @@ class CitexService:
         if keys:
             payload["testo_sha256"] = keys
 
+    # ── texts users write ───────────────────────────────────────
+
+    @staticmethod
+    def _community_key(sha: str) -> str:
+        """What a user's text is kept under: no engine id, so that forgetting it is one deletion whatever
+        engine read it (the stored entry says which one did)."""
+        return f"{COMMUNITY}|deduced|{sha}" if config.CITEX_DEDUCED else f"{COMMUNITY}|{sha}"
+
+    async def register_community(self, text: str) -> dict:
+        """A gloss or a message, public, as the server saved it: its fingerprint, and its reading started
+        in the background at once, through the queue every reading goes through. Nothing is registered
+        while the surface is off. The caller never waits for the reading."""
+        sha = sha256(text)
+        if not self.surface_on(COMMUNITY):
+            return {"sha256": sha, "status": "disabled"}
+        self._forgotten.pop(sha, None)  # written again: no longer forgotten
+        self._register(text, 0, COMMUNITY)
+        task = asyncio.create_task(self._begin(sha))
+        self._beginnings.add(task)
+        task.add_done_callback(self._beginnings.discard)
+        return {"sha256": sha}
+
+    async def _begin(self, sha: str) -> None:
+        try:
+            await self._now({"sha256": sha, "context": {"surface": COMMUNITY}})
+        except Exception as exc:  # noqa: BLE001 - a reading that did not start is asked for again by the reader
+            log.warning("Citations not read", **failure(exc))
+
+    async def forget_community(self, sha: str) -> bool:
+        """A user's text is gone (deleted, edited, removed): its entry on disk, in either mode, and its place
+        in memory. Whether the surface is on or not: a text that left must not stay. A reading in flight ends
+        and is not stored (`_read` checks the text is still held). True when something was there."""
+        sha = sha.lower()
+        found = False
+        self._mark_forgotten(sha)  # before anything is deleted: a read of the cache under way finds the mark
+        for key in (f"{COMMUNITY}|deduced|{sha}", f"{COMMUNITY}|{sha}"):
+            if await self.cache.get(key) is not None:
+                await self.cache.delete(key)
+                found = True
+        held = self._served.pop(self._slot(sha, COMMUNITY), None)
+        if held is not None:
+            self._served_chars -= len(held.text)
+            found = True
+        return found
+
+    def _mark_forgotten(self, sha: str) -> None:
+        self._forgotten.pop(sha, None)
+        self._forgotten[sha] = time.monotonic()
+        while len(self._forgotten) > FORGOTTEN_MAX:
+            self._forgotten.popitem(last=False)
+
+    def _is_forgotten(self, sha: str) -> bool:
+        since = self._forgotten.get(sha)
+        if since is None:
+            return False
+        if time.monotonic() - since > FORGOTTEN_TTL:
+            del self._forgotten[sha]
+            return False
+        return True
+
+    async def _recalled(self, sha: str) -> Optional[Served]:
+        """A user's text this process no longer holds (a restart, the memory's ceiling), from the entry kept
+        beside its reading: put back only when its text is the one the fingerprint names, and it has not been
+        forgotten since (also while the entry was being read: the mark is checked after the read)."""
+        if self._is_forgotten(sha):
+            return None
+        stored = await self.cache.get(self._community_key(sha))
+        text = stored.get("text") if isinstance(stored, dict) else None
+        if not isinstance(text, str) or not text or sha256(text) != sha or self._is_forgotten(sha):
+            return None
+        self._register(text, 0, COMMUNITY)
+        return self._served.get(self._slot(sha, COMMUNITY))
+
     # ── answering ───────────────────────────────────────────────
 
     async def answer(self, items: list[dict]) -> list[dict]:
@@ -253,7 +347,7 @@ class CitexService:
             if answers[index] is None:
                 waiting.append(index)
         if waiting:
-            tasks = {self._readings[key] for key in (self._region_key(items[i]) for i in waiting) if key in self._readings}
+            tasks = {self._readings[key] for key in (self._reading_of(items[i]) for i in waiting) if key in self._readings}
             if tasks:
                 await asyncio.wait(tasks, timeout=PATIENCE)
             for index in waiting:
@@ -268,8 +362,15 @@ class CitexService:
         them (and the entries of before stay valid for the mode they were made in)."""
         return f"deduced|{sha256(region)}" if config.CITEX_DEDUCED else sha256(region)
 
-    def _region_key(self, item: dict) -> str:
-        return self._reading_key(self._served[item["sha256"]].region) if item["sha256"] in self._served else ""
+    def _reading_of(self, item: dict) -> str:
+        """What the reading of an item's text is called while it is going on, or an empty string."""
+        served = self._served.get(self._slot(item["sha256"], item["context"]["surface"]))
+        return self._key_of(served) if served is not None else ""
+
+    def _key_of(self, served: Served) -> str:
+        if served.surface == COMMUNITY:
+            return self._community_key(sha256(served.text))
+        return self._reading_key(served.region)
 
     async def _now(self, item: dict, start: bool = True) -> Optional[dict]:
         """The answer there is now, or None while the text is being read."""
@@ -278,17 +379,23 @@ class CitexService:
 
         if not self.surface_on(item["context"]["surface"]):
             return status("disabled")
-        served = self._served.get(item["sha256"])
+        surface = item["context"]["surface"]
+        served = self._served.get(self._slot(item["sha256"], surface))
+        if served is None and surface == COMMUNITY:
+            served = await self._recalled(item["sha256"])
         if served is None:
             return status("unknown")
-        if item["context"]["surface"] != served.surface:
+        if surface != served.surface:
             return status("disabled")  # the reader asks for a surface this text was not served for
         region = served.region
         if len(region) > config.CITEX_MAX_TEXT_CHARS:
             return status("too_long")
-        key = self._reading_key(region)
+        key = self._key_of(served)
         engine = await self._current_engine()
-        stored = await self.cache.get(f"{engine['id']}|{key}") if engine else None
+        stored = await self.cache.get(key if served.surface == COMMUNITY else f"{engine['id']}|{key}") if engine else None
+        if (served.surface == COMMUNITY and isinstance(stored, dict)
+                and (stored.get("engine") or {}).get("id") != engine["id"]):
+            stored = None  # read by another engine: read again
         if isinstance(stored, dict) and isinstance(stored.get("spans"), list):
             return await asyncio.to_thread(self._ready, item, served, region, stored)
         if key in self._readings:
@@ -297,15 +404,15 @@ class CitexService:
             return status("unavailable")
         if len(self._readings) >= MAX_WAITING or not start:
             return status("busy") if start else status("unavailable")
-        self._readings[key] = asyncio.create_task(self._read(key, region, config.CITEX_DEDUCED))
+        self._readings[key] = asyncio.create_task(self._read(key, region, config.CITEX_DEDUCED, served.surface == COMMUNITY))
         return None
 
     @staticmethod
     def _ready(item: dict, served: Served, region: str, stored: dict) -> dict:
         decision = served.surface == "decision"
         offsets = Offsets(served.text, strip_edges=decision)
-        # A decision names no act being read, whatever the reader sent.
-        context = {"surface": "decision"} if decision else item["context"]
+        # A decision, a gloss or a message names no act being read, whatever the reader sent.
+        context = {"surface": served.surface} if served.surface in ("decision", COMMUNITY) else item["context"]
         spans, counts = contract_spans(offsets, region, served.start, stored["spans"], context)
         length = offsets.utf16(len(served.text))
         return {"sha256": item["sha256"], "status": "ready", "engine": stored["engine"],
@@ -327,7 +434,7 @@ class CitexService:
                 log.warning("citex does not answer", **failure(exc))
             return self._engine
 
-    async def _read(self, key: str, region: str, deduced: bool) -> None:
+    async def _read(self, key: str, region: str, deduced: bool, community: bool = False) -> None:
         """Read a region, in windows when it is longer than `CITEX_MAX_CHARS`, one after the other (citex
         reads one window at a time, whoever asks), and keep what citex found. A window that fails fails
         the whole reading: nothing is stored, so a text is never kept half read."""
@@ -348,7 +455,14 @@ class CitexService:
                 hard = high < len(region) and region[high - 1] != "\n"
                 readings.append((low, spans, high - low if hard else None))
             kept, dropped = await asyncio.to_thread(lambda: keep_readable(region, join_windows(readings)))
-            await self.cache.set(f"{engine['id']}|{key}", {"engine": engine, "spans": kept})
+            if not community:
+                await self.cache.set(f"{engine['id']}|{key}", {"engine": engine, "spans": kept})
+            elif self._slot(sha256(region), COMMUNITY) in self._served:
+                # The text beside its spans: it is public, and it is what answers after a restart. Not when
+                # it was forgotten while being read: nothing of it stays.
+                await self.cache.set(key, {"engine": engine, "spans": kept, "text": region})
+                if self._slot(sha256(region), COMMUNITY) not in self._served:
+                    await self.cache.delete(key)  # forgotten while the entry was being written
             self._engine, self._engine_until = engine, time.monotonic() + ENGINE_TTL
             log.info("Citations read", spans=len(kept), dropped=dropped, windows=len(cuts),
                      duration=round(time.monotonic() - began, 3))

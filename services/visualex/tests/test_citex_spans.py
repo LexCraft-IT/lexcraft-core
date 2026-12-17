@@ -66,6 +66,9 @@ class MemoryCache(dict):
     async def set(self, key, value):
         self[key] = json.loads(json.dumps(value))
 
+    async def delete(self, key):
+        self.pop(key, None)
+
 
 @pytest.fixture
 def on(monkeypatch):
@@ -76,7 +79,7 @@ def on(monkeypatch):
 @pytest.fixture
 def everywhere(monkeypatch):
     monkeypatch.setattr(config, "CITEX_ENABLED", True)
-    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article", "decision"}))
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article", "decision", "community"}))
 
 
 def served(service, text):
@@ -106,6 +109,8 @@ def serve_example(service, example):
     surface = example["context"]["surface"]
     if surface == "decision":
         return served_block(service, example["text"])
+    if surface == "community":
+        return service._register(example["text"], 0, "community")
     return served_article(service, example["text"]) if surface == "article" else served(service, example["text"])
 
 
@@ -963,3 +968,291 @@ def test_a_lieutenancy_decree_keeps_its_own_type():
     kept, _ = keep_readable(note, [raw(note, name, "norma", "resolved", None, norm), raw(note, "4) l", articles=["4"], text="4", end=note.index("4) l") + 1)])
     spans, _ = contract_spans(Offsets(note), note, 0, kept, CP)
     assert [s["norm"]["tipo_atto"] for s in spans] == ["decreto legislativo luogotenenziale"] * 2
+
+
+# ── glosses and discussion messages (the surface community) ─────
+
+GLOSS = "Secondo me l'art. 2043 c.c. basta; vedi anche l'art. 7 e la sentenza Cass. civ., Sez. III, n. 1234/2020."
+COMMUNITY = {"surface": "community"}
+HEX = "a" * 64
+
+
+def reads_gloss(text):
+    return [raw(text, "art. 2043 c.c.", kind="norma", status="resolved", reason=None,
+                norm={"tipo_atto": "codice civile", "data": None, "numero_atto": None, "numero_articolo": "2043", "allegato": None},
+                articles=["2043"]),
+            raw(text, "art. 7", articles=["7"])]
+
+
+async def settle(service):
+    """Wait for the readings the registrations started in the background."""
+    await asyncio.gather(*service._beginnings)
+    await asyncio.gather(*service._readings.values())
+
+
+def community_key(sha, deduced=True):
+    return f"community|deduced|{sha}" if deduced else f"community|{sha}"
+
+
+@pytest.mark.asyncio
+async def test_a_gloss_is_read_in_the_background_when_it_is_registered_and_kept_with_its_text(everywhere):
+    client, cache = FakeClient(reads_gloss), MemoryCache()
+    service = CitexService(client, cache)
+    assert await service.register_community(GLOSS) == {"sha256": sha256(GLOSS)}
+    assert client.read == []                                                # it did not wait for the reading
+    await settle(service)
+    assert client.read == [GLOSS]
+    assert list(cache) == [community_key(sha256(GLOSS))]                    # no engine id in the key
+    stored = cache[community_key(sha256(GLOSS))]
+    assert stored["text"] == GLOSS and stored["engine"] == ENGINE and len(stored["spans"]) == 2
+    [answer] = await service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer["status"] == "ready" and len(client.read) == 1            # answered from the reading made at once
+    assert [span["text"] for span in answer["spans"]] == ["art. 2043 c.c.", "art. 7"]
+
+
+@pytest.mark.asyncio
+async def test_the_key_holds_the_mode_and_no_engine(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_DEDUCED", False)
+    cache = MemoryCache()
+    service = CitexService(FakeClient(), cache)
+    await service.register_community(GLOSS)
+    await settle(service)
+    assert list(cache) == [community_key(sha256(GLOSS), deduced=False)]
+
+
+@pytest.mark.asyncio
+async def test_a_gloss_names_no_act_whatever_the_reader_sends(everywhere):
+    service = CitexService(FakeClient(reads_gloss), MemoryCache())
+    await service.register_community(GLOSS)
+    await settle(service)
+    context = {**COMMUNITY, "tipo_atto": "codice penale", "numero_articolo": "241"}
+    [answer] = await service.answer([{"sha256": sha256(GLOSS), "context": context}])
+    bare = answer["spans"][1]
+    assert (bare["status"], bare["reason"], bare["norm"]) == ("unresolved", "act_named_elsewhere", None)
+
+
+@pytest.mark.asyncio
+async def test_forgetting_a_text_deletes_the_entry_and_a_later_ask_is_unknown(everywhere):
+    cache = MemoryCache()
+    service = CitexService(FakeClient(reads_gloss), cache)
+    await service.register_community(GLOSS)
+    await settle(service)
+    assert await service.forget_community(sha256(GLOSS).upper()) is True
+    assert dict(cache) == {} and not service._served and service._served_chars == 0
+    [answer] = await service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer == {"sha256": sha256(GLOSS), "status": "unknown"}
+    assert await service.forget_community(sha256(GLOSS)) is False
+
+
+@pytest.mark.asyncio
+async def test_forgetting_deletes_the_entry_of_either_mode(everywhere):
+    cache = MemoryCache({community_key(HEX): {"text": "x"}, community_key(HEX, deduced=False): {"text": "x"}})
+    assert await CitexService(FakeClient(), cache).forget_community(HEX) is True
+    assert dict(cache) == {}
+
+
+@pytest.mark.asyncio
+async def test_a_text_forgotten_while_it_is_being_read_is_not_stored(everywhere):
+    gate = asyncio.Event()
+    cache = MemoryCache()
+    service = CitexService(FakeClient(reads_gloss, gate=gate), cache)
+    await service.register_community(GLOSS)
+    while not service._readings:
+        await asyncio.sleep(0)
+    await asyncio.sleep(0.01)
+    assert await service.forget_community(sha256(GLOSS)) is True
+    gate.set()
+    await settle(service)
+    assert dict(cache) == {}
+
+
+@pytest.mark.asyncio
+async def test_the_same_words_as_an_article_are_forgotten_apart(everywhere):
+    service = CitexService(FakeClient(), MemoryCache())
+    article = served_article(service, GLOSS)
+    await service.register_community(GLOSS)
+    await settle(service)
+    assert await service.forget_community(article) is True
+    assert service._served[article].surface == "article"
+    [answer] = await service.answer([{"sha256": article, "context": {**CP, "surface": "article"}}])
+    assert answer["status"] == "ready"
+    [asked] = await service.answer([{"sha256": article, "context": COMMUNITY}])
+    assert asked["status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_after_a_restart_the_stored_text_answers_with_no_new_reading(everywhere):
+    cache = MemoryCache()
+    first = CitexService(FakeClient(reads_gloss), cache)
+    await first.register_community(GLOSS)
+    await settle(first)
+    client = FakeClient(reads_gloss)
+    second = CitexService(client, cache)                                    # a new process, the same disk
+    [answer] = await second.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer["status"] == "ready" and client.read == []
+    assert second._served[f"community|{sha256(GLOSS)}"].text == GLOSS
+
+
+@pytest.mark.asyncio
+async def test_an_entry_whose_text_is_not_the_fingerprints_is_never_served(everywhere):
+    cache = MemoryCache({community_key(HEX): {"engine": ENGINE, "spans": [], "text": "another text"}})
+    service = CitexService(FakeClient(), cache)
+    [answer] = await service.answer([{"sha256": HEX, "context": COMMUNITY}])
+    assert answer["status"] == "unknown" and not service._served
+
+
+@pytest.mark.asyncio
+async def test_an_entry_read_by_another_engine_is_read_again(everywhere):
+    cache = MemoryCache()
+    first = CitexService(FakeClient(reads_gloss), cache)
+    await first.register_community(GLOSS)
+    await settle(first)
+    cache[community_key(sha256(GLOSS))]["engine"] = {**ENGINE, "id": "citex/1.0.0+old"}
+    cache[community_key(sha256(GLOSS))]["spans"] = []
+    client = FakeClient(reads_gloss)
+    [answer] = await CitexService(client, cache).answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer["status"] == "ready" and client.read == [GLOSS] and len(answer["spans"]) == 2
+    assert cache[community_key(sha256(GLOSS))]["engine"] == ENGINE
+
+
+@pytest.mark.asyncio
+async def test_off_registers_nothing_and_says_so(monkeypatch):
+    monkeypatch.setattr(config, "CITEX_ENABLED", True)
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article", "decision"}))   # community not in it
+    client, cache = FakeClient(), MemoryCache()
+    service = CitexService(client, cache)
+    assert await service.register_community(GLOSS) == {"sha256": sha256(GLOSS), "status": "disabled"}
+    assert not service._served and not service._beginnings and client.read == [] and dict(cache) == {}
+    monkeypatch.setattr(config, "CITEX_ENABLED", False)
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"community"}))
+    assert (await service.register_community(GLOSS))["status"] == "disabled"
+    [answer] = await service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer["status"] == "disabled"
+
+
+@pytest.mark.asyncio
+async def test_a_text_goes_even_when_the_switch_is_off(monkeypatch):
+    monkeypatch.setattr(config, "CITEX_ENABLED", False)
+    cache = MemoryCache({community_key(HEX): {"engine": ENGINE, "spans": [], "text": "x"}})
+    assert await CitexService(FakeClient(), cache).forget_community(HEX) is True
+    assert dict(cache) == {}
+
+
+@pytest.mark.asyncio
+async def test_the_internal_routes_check_what_they_are_sent(everywhere, monkeypatch):
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(reads_gloss), MemoryCache())
+    post = lambda path, body: controller.app.test_client().post(path, json=body)
+    monkeypatch.setattr(config, "CITEX_MAX_TEXT_CHARS", 50)
+    for wrong in (None, {}, {"text": 5}, {"text": ""}, {"text": ["segreto"]}, {"text": "segreto" * 20}, {"text": None}):
+        refused = await post("/citations_register", wrong)
+        assert refused.status_code == 400 and "segreto" not in json.dumps(await refused.get_json())
+    answer = await post("/citations_register", {"text": "x" * 50})
+    assert answer.status_code == 200 and (await answer.get_json()) == {"sha256": sha256("x" * 50)}
+    for wrong in (None, {}, {"sha256": 5}, {"sha256": "a" * 63}, {"sha256": "g" * 64}, {"sha256": "a" * 64 + "\n"}, {"sha256": ["a" * 64]}):
+        assert (await post("/citations_forget", wrong)).status_code == 400
+    await settle(controller.citex)
+    forgotten = await post("/citations_forget", {"sha256": sha256("x" * 50)})
+    assert forgotten.status_code == 200 and (await forgotten.get_json()) == {"forgotten": True}
+    again = await post("/citations_forget", {"sha256": sha256("x" * 50)})
+    assert (await again.get_json()) == {"forgotten": False}
+
+
+@pytest.mark.asyncio
+async def test_the_routes_answer_disabled_when_the_surface_is_off(on):
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(), MemoryCache())
+    answer = await controller.app.test_client().post("/citations_register", json={"text": GLOSS})
+    assert answer.status_code == 200 and (await answer.get_json()) == {"sha256": sha256(GLOSS), "status": "disabled"}
+
+
+def test_the_ingress_does_not_route_the_internal_routes():
+    """The ingress lists the routes it passes on, by prefix: neither is under one of them."""
+    caddy = (Path(__file__).resolve().parents[3] / "infra" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
+    [listed] = re.findall(r"@legal \{\s*path ([^\n]+)", caddy)
+    prefixes = [entry.rstrip("*") for entry in listed.split()]
+    for path in ("/citations_register", "/citations_forget"):
+        assert not any(path.startswith(prefix) for prefix in prefixes), path
+
+
+@pytest.mark.asyncio
+async def test_no_text_reaches_the_log_at_info(everywhere, caplog):
+    import logging
+    caplog.set_level(logging.INFO)
+    secret = "riservatissimo-zxq"
+    text = f"Nota {secret}: vedi l'art. 2043 c.c."
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(error=RuntimeError(text)), MemoryCache())
+    post = lambda path, body: controller.app.test_client().post(path, json=body)
+    assert (await post("/citations_register", {"text": text})).status_code == 200
+    await settle(controller.citex)
+    await post("/citations_forget", {"sha256": sha256(text)})
+    ok = CitexService(FakeClient(lambda t: [raw(t, "art. 2043 c.c.", articles=["2043"])]), MemoryCache())
+    await ok.register_community(text)
+    await settle(ok)
+    written = [record.getMessage() + " " + " ".join(map(str, record.args or ())) for record in caplog.records
+               if record.levelno >= logging.INFO]
+    assert any("Community text" in line for line in written)
+    assert not [line for line in written if secret in line or "2043" in line or "Nota" in line], written
+
+
+class GatedCache(MemoryCache):
+    """A cache whose next `get` has read its value and then waits: a read already under way when a text is forgotten."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.gate = None
+
+    async def get(self, key):
+        value = dict.get(self, key)
+        gate, self.gate = self.gate, None                                    # only the first read waits
+        if gate is not None:
+            await gate.wait()
+        return value
+
+
+@pytest.mark.asyncio
+async def test_a_read_of_the_cache_under_way_when_a_text_is_forgotten_does_not_bring_it_back(everywhere):
+    first_cache = MemoryCache()
+    first = CitexService(FakeClient(reads_gloss), first_cache)
+    await first.register_community(GLOSS)
+    await settle(first)
+    cache = GatedCache(first_cache)
+    client = FakeClient(reads_gloss)
+    service = CitexService(client, cache)                                   # a restarted process: the text is on disk only
+    gate = asyncio.Event()
+    cache.gate = gate
+    asking = asyncio.create_task(service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}]))
+    await asyncio.sleep(0.01)                                               # the read of the entry has its value, and waits
+    assert await service.forget_community(sha256(GLOSS)) is True
+    gate.set()
+    [answer] = await asking
+    assert answer == {"sha256": sha256(GLOSS), "status": "unknown"}
+    assert not service._served and client.read == [] and not service._readings
+
+
+@pytest.mark.asyncio
+async def test_a_forgotten_text_stays_forgotten_until_it_is_registered_again(everywhere):
+    cache = MemoryCache()
+    service = CitexService(FakeClient(reads_gloss), cache)
+    await service.register_community(GLOSS)
+    await settle(service)
+    await service.forget_community(sha256(GLOSS))
+    cache[community_key(sha256(GLOSS))] = {"engine": ENGINE, "spans": [], "text": GLOSS}    # a delete that did not take
+    [answer] = await service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert answer["status"] == "unknown" and not service._served
+    await service.register_community(GLOSS)                                  # written again (A, B, A)
+    await settle(service)
+    [again] = await service.answer([{"sha256": sha256(GLOSS), "context": COMMUNITY}])
+    assert again["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_the_forgotten_are_bounded_in_number_and_in_time(everywhere, monkeypatch):
+    monkeypatch.setattr(service_module, "FORGOTTEN_MAX", 3)
+    service = CitexService(FakeClient(), MemoryCache())
+    for n in range(5):
+        await service.forget_community(f"{n:064x}")
+    assert list(service._forgotten) == [f"{n:064x}" for n in (2, 3, 4)]
+    monkeypatch.setattr(service_module, "FORGOTTEN_TTL", -1.0)
+    assert service._is_forgotten(f"{4:064x}") is False and f"{4:064x}" not in service._forgotten

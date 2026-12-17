@@ -67,7 +67,8 @@ FETCH_QUEUE_DELAY = float(os.getenv("FETCH_QUEUE_DELAY", 0.3))
 # (services/citex). Off by default: then no answer changes and nothing is contacted.
 CITEX_ENABLED = os.getenv("CITEX_ENABLED", "false").strip().lower() in {"true", "1", "yes"}
 # The surfaces it is on for, comma separated: «note», the «AGGIORNAMENTO (N)» notes (G-626);
-# «article», the whole text of a Normattiva article; «decision», each block of a decision's text.
+# «article», the whole text of a Normattiva article; «decision», each block of a decision's text;
+# «community», the glosses and discussion messages the server registers when they are written.
 CITEX_SURFACES = frozenset(s.strip() for s in (os.getenv("CITEX_SURFACES") or "note").split(",") if s.strip())
 CITEX_URL = (os.getenv("CITEX_URL") or "").strip()
 CITEX_TOKEN = os.getenv("CITEX_TOKEN") or ""
