@@ -1,3 +1,4 @@
+import { FIRM_SHEETS, WRITTEN_ALL, type FirmSheetId } from '../../src/work/excel/firmLayout';
 import { dayToSerial, timeToSerial } from '../../src/work/excel/layout';
 import { craft } from './support.excel';
 
@@ -7,7 +8,7 @@ import { craft } from './support.excel';
  * headers and the labels are the spec's. A day is written as a serial under a date format, as Excel keeps it.
  */
 
-export type Cell = string | number | boolean | null | { day: string } | { time: string } | { formula: string; value?: string | number };
+export type Cell = string | number | boolean | null | { day: string } | { time: string } | { formula: string; value?: string | number } | { blank: 'text' | 'day' | 'time' | 'euro' };
 
 export type FirmSheet = { name: string; headerRow: number; headers: string[]; rows: Cell[][]; hidden?: boolean };
 
@@ -19,6 +20,7 @@ function cellXml(ref: string, cell: Cell): string {
   if (typeof cell === 'string') return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${esc(cell)}</t></is></c>`;
   if (typeof cell === 'number') return `<c r="${ref}"><v>${cell}</v></c>`;
   if (typeof cell === 'boolean') return `<c r="${ref}" t="b"><v>${cell ? 1 : 0}</v></c>`;
+  if ('blank' in cell) return `<c r="${ref}" s="${{ text: 0, day: 1, time: 2, euro: 3 }[cell.blank]}"/>`;
   if ('day' in cell) return `<c r="${ref}" s="1"><v>${dayToSerial(cell.day)}</v></c>`;
   if ('time' in cell) return `<c r="${ref}" s="2"><v>${timeToSerial(cell.time)}</v></c>`;
   const value = cell.value === undefined ? '' : typeof cell.value === 'number' ? `<v>${cell.value}</v>` : `<v>${esc(cell.value)}</v>`;
@@ -29,7 +31,7 @@ const STYLES =
   '<numFmts count="2"><numFmt numFmtId="164" formatCode="dd/mm/yyyy"/><numFmt numFmtId="165" formatCode="hh:mm"/></numFmts>' +
   '<fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills>' +
   '<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>' +
-  '<cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>';
+  '<cellXfs count="4"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/><xf numFmtId="164" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="165" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/><xf numFmtId="4" fontId="0" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"/></cellXfs>';
 
 /** The bytes of a workbook with these sheets. */
 export function firmWorkbook(sheets: readonly FirmSheet[], extra: { sheets?: [string, string][] } = {}): Uint8Array {
@@ -45,5 +47,58 @@ export function firmWorkbook(sheets: readonly FirmSheet[], extra: { sheets?: [st
     sheets: [...made, ...(extra.sheets ?? [])],
     styles: STYLES,
     workbookPr: '',
+  });
+}
+
+// --- The firm's template, empty or filled ------------------------------------------------------------------------------------------------
+
+/** The columns the model has and the template does not: values the export derives, which are no header of the file. */
+const NOT_IN_FILE = new Set(['costsCollectedCents', 'receiptsComplete', 'receiptsAnomaly']);
+
+export type TemplateOptions = {
+  /** The prepared rows of each input sheet (the template has hundreds; the tests need few). */
+  prepared?: number;
+  /** Values the template already holds: by sheet, the rows from the first data row, by header. A «filled» template. */
+  filled?: Partial<Record<FirmSheetId, Record<string, Cell>[]>>;
+  /** Sheets that are not there. */
+  without?: FirmSheetId[];
+};
+
+/** A synthetic template with the firm's sheets: prepared rows with styled empty input cells and a formula in each computed column. */
+export function firmTemplate(options: TemplateOptions = {}): Uint8Array {
+  const prepared = options.prepared ?? 6;
+  const sheets: FirmSheet[] = [];
+  for (const layout of FIRM_SHEETS) {
+    if (options.without?.includes(layout.id)) continue;
+    if (layout.id === 'lists') {
+      const rows = options.filled?.lists ?? [
+        { Persone: 'Persona 1 [PROVA]', Competenza: 'Tribunale [PROVA]', 'Tipo procedimento': 'Giudizio [PROVA]', 'Ambito del tipo': 'Giudiziale', Rito: 'Ordinario [PROVA]', 'Ruolo del cliente': 'Attore [PROVA]', Grado: 'Primo grado [PROVA]' },
+      ];
+      const headers = ['Persone', 'Competenza', 'Tipo procedimento', 'Ambito del tipo', 'Rito', 'Ruolo del cliente', 'Grado'];
+      sheets.push({ name: layout.name, headerRow: 1, headers, rows: Array.from({ length: 12 }, (_, at) => headers.map((header) => rows[at]?.[header] ?? { blank: 'text' as const })) });
+      continue;
+    }
+    const columns = layout.columns.filter((column) => !NOT_IN_FILE.has(column.key));
+    const headers = columns.map((column) => column.header);
+    const count = layout.id === 'rules' || layout.id === 'holidays' ? Math.max(prepared, 8) : prepared;
+    const filled = options.filled?.[layout.id] ?? [];
+    const rows: Cell[][] = Array.from({ length: Math.max(count, filled.length) }, (_, at) => {
+      const line = layout.headerRow + 1 + at;
+      return columns.map((column): Cell => {
+        const given = filled[at]?.[column.header];
+        if (given !== undefined) return given;
+        if (column.kind === 'computed' && !WRITTEN_ALL.has(column.key)) return { formula: `IF(A${line}<>"",1,"")` };
+        return { blank: column.type === 'day' ? 'day' : column.type === 'time' ? 'time' : column.type === 'cents' ? 'euro' : 'text' };
+      });
+    });
+    sheets.push({ name: layout.name, headerRow: layout.headerRow, headers, rows });
+  }
+  // A view that reads the events through its range, and a sheet the export never touches.
+  const last = 2 + prepared;
+  return firmWorkbook(sheets, {
+    sheets: [
+      ['Settimana', `<row r="1"><c r="A1"><f>COUNTA(Eventi!$A$3:$A$${last})</f></c></row>`],
+      ['Leggimi', '<row r="1"><c r="A1" t="inlineStr"><is><t>[PROVA] guida del modello</t></is></c></row>'],
+    ],
   });
 }

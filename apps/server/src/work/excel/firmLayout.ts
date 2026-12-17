@@ -243,6 +243,11 @@ const HOLIDAYS: FirmSheetLayout = {
   columns: [input({ key: 'date', header: 'Data', type: 'day', required: true }), input({ key: 'label', header: 'Festività', type: 'text', required: true, width: 30 })],
 };
 
+/** The party columns: declared `computed` so that the reader keeps them out of a row's fields (see above), and written all the same by the export. */
+export const PARTY_KEYS: ReadonlySet<string> = new Set(['client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec', 'judge', 'debtor', 'trustee', 'trusteePec']);
+/** The columns of the template that are no formula though the layout reads them as computed: the parties, and a rule's «Validata», which the export writes. */
+export const WRITTEN_ALL: ReadonlySet<string> = new Set([...PARTY_KEYS, 'validated']);
+
 /** The sheet of the lists is read by its own reader (a column per list, `LIST_COLUMNS`): it has no columns of this kind. */
 const LISTS: FirmSheetLayout = { id: 'lists', name: 'Liste', headerRow: 1, columns: [] };
 

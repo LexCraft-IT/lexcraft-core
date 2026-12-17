@@ -9,6 +9,7 @@ import { hasNoNul } from '../lingo/noNul';
 import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
 import { exportSchema, exportWorkbook } from './excel/export';
+import { exportFirmWorkbook, firmExportSchema } from './excel/firmExport';
 import { applyBodySchema, applyImport, previewBodySchema, previewImport } from './excel/import';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
@@ -767,6 +768,12 @@ router.get('/excel', (req, res) => {
 router.post('/excel/export', async (req, res) => {
   noQuerySchema.parse(req.query);
   res.json(await exportWorkbook(who(req), exportSchema.parse(req.body ?? {})));
+});
+// The export into the firm's own template (spec 2026-12-17-work-firm-workbook-format-design §6): the template and the file to save are
+// chosen with the shell's dialog, the body holds no path (`changeTemplate` asks for another template) and the answer is the report.
+router.post('/excel/firm/export', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await exportFirmWorkbook(who(req), firmExportSchema.parse(req.body ?? {})));
 });
 
 // The import (spec §5.10): the preview asks the shell for the file and holds a plan; the apply runs it in one transaction.

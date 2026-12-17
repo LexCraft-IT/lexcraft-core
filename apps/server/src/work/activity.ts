@@ -116,7 +116,19 @@ export const ACTIVITY = {
   /** An export to a workbook (spec §5.10), however it ended. `ms` is the work after the dialog, not the wait for a choice: 0 when no file was chosen. */
   excel_exported: {
     version: 1,
-    schema: z.object({ result: excelResult, includeLog: z.boolean(), rows: excelSheets(count), bytes: count, ms: count }).strict(),
+    schema: z
+      .object({
+        result: excelResult,
+        includeLog: z.boolean(),
+        rows: excelSheets(count),
+        bytes: count,
+        ms: count,
+        // The export into the firm's template (spec 2026-12-17 §6): which format, the rows its template was given and the events whose date the template computes otherwise.
+        format: z.enum(['lexcraft', 'firm']).optional(),
+        lengthened: count.optional(),
+        differentDates: count.optional(),
+      })
+      .strict(),
   },
   /**
    * A file chosen for an import and what it would do (spec §5.10), or why it was refused. `preview` is the random id its

@@ -1,5 +1,5 @@
 import { sheetOf, valueOfLabel, fold } from './layout';
-import { FIRM_SHEETS, LIST_COLUMNS, TYPE_AREA_HEADER, type FirmSheetLayout } from './firmLayout';
+import { FIRM_SHEETS, LIST_COLUMNS, PARTY_KEYS, TYPE_AREA_HEADER, type FirmSheetLayout } from './firmLayout';
 import { normaliseHeader } from './layout';
 import type { RawCell, RawRow, RawWorkbook } from './read';
 import { interpretSheet, type ImportRow, type ReadSheets, type SheetRows } from './rows';
@@ -77,7 +77,7 @@ function adjust(layout: FirmSheetLayout, rows: ImportRow[]): void {
   }
 }
 
-const PARTY_KEYS = new Set(['client', 'counterparty', 'counterpartyLawyer', 'counterpartyLawyerPec', 'judge', 'debtor', 'trustee', 'trusteePec']);
+
 
 // --- Liste ------------------------------------------------------------------------------------------------------------
 
