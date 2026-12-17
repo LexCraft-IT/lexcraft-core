@@ -67,6 +67,39 @@ def dated_page_ttl(urn) -> "int | None":
     return None
 
 
+# The five codes' articles in force (T195, owner 17/12/2026): another machine reads all of them again
+# every week, and the whole code the night its act's update date changes, and lays them in this cache;
+# so their text in force is kept CODE_ARTICLE_TTL instead of the namespace's day. A week and a day:
+# the machine's rotation comes back to an article every seven nights, and its copy is laid hours after
+# it was written. Matched on the act's part of the URN, as `urngenerator` writes it for the code names.
+CODE_ARTICLE_TTL = 8 * 24 * 3600
+CODE_ACTS = frozenset({
+    # Each code with its annex, as a request naming the code writes it (app.py gives the annex from
+    # the table before any tree is read). The bare decree is the decree's own articles, «;262:1» the
+    # preleggi: neither is the code.
+    "regio.decreto:1942-03-16;262:2",                             # codice civile
+    "regio.decreto:1930-10-19;1398:1",                            # codice penale
+    "regio.decreto:1940-10-28;1443:1",                            # codice di procedura civile
+    "decreto.del.presidente.della.repubblica:1988-09-22;447",     # codice di procedura penale
+})
+_STATE_PREFIX = "urn:nir:stato:"
+
+
+def code_article_ttl(urn) -> "int | None":
+    """`CODE_ARTICLE_TTL` for the text in force of an article of the Costituzione or of the four
+    codes (`CODE_ACTS`), None (the namespace's day) for anything else: a dated or original text,
+    another act, an act's whole address, any key with a mark («#commi…», «#frammento», «#indice»).
+    A fragment's extras are stored under their own key with the article's lifetime: the caller asks
+    with the article's URN."""
+    if not isinstance(urn, str) or "~art" not in urn or "#" in urn or "@originale" in urn or _DATED.search(urn):
+        return None
+    act = urn.split("~art", 1)[0]
+    if _STATE_PREFIX not in act:
+        return None
+    act = act.split(_STATE_PREFIX, 1)[1]
+    return CODE_ARTICLE_TTL if act in CODE_ACTS or act == "costituzione" or act.startswith("costituzione:") else None
+
+
 async def store_page(cache, key: str, page: str, urn) -> None:
     """Keep a Normattiva page under `key`, with the lifetime `dated_page_ttl(urn)` gives; an
     undated page is stored as it always was."""
@@ -142,6 +175,7 @@ class NormattivaScraper(BaseScraper):
 
         cache_key = urn
         keep_long = False
+        code_ttl = None
         html_content: str = await self.cache.get(cache_key)
         if html_content:
             log.info("Cache hit", source="normattiva_persistent")
@@ -152,6 +186,9 @@ class NormattivaScraper(BaseScraper):
             if html_content is None:
                 html_content = await self.read_act_page(urn)
                 await self.cache.set(cache_key, html_content)
+                # A code's article page is kept its week and a day only once the extractor found
+                # the article's text in it (below), as a dated page is.
+                code_ttl = code_article_ttl(urn)
         else:
             html_content = await self.request_document(urn, source="normattiva")
             # A dated article's page is kept 30 days only once the extractor found its text in
@@ -200,6 +237,8 @@ class NormattivaScraper(BaseScraper):
 
             if keep_long:
                 await store_page(self.cache, cache_key, html_content, urn)
+            elif code_ttl is not None:
+                await self.cache.set(cache_key, html_content, ttl=code_ttl)
             return document_text, urn
         else:
             log.info("Returning full document text")
@@ -263,8 +302,8 @@ class NormattivaScraper(BaseScraper):
             "act_updated": read_act_updated(index_page),
             "parts": await asyncio.to_thread(extract_parts, index_page, article=nv.numero_articolo),
         }
-        await self.cache.set(urn, piece)
-        await self.cache.set(fragment_meta_key(urn), meta)
+        await self.cache.set(urn, piece, ttl=code_article_ttl(urn))
+        await self.cache.set(fragment_meta_key(urn), meta, ttl=code_article_ttl(urn))
         log.info("Article read from the fragment", bytes=len(piece))
         return piece
 
