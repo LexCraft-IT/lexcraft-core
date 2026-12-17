@@ -223,6 +223,56 @@ describe('lengthening from 100 to 300 rows', () => {
   });
 });
 
+describe('conditional formats and validations that are fragments', () => {
+  /** `Eventi` with extra formats and validations before the first validation list, as copy and paste leave them. */
+  const fragments = (extraFormats: string, extraValidations: string): Uint8Array =>
+    buildTemplateWith((parts) => {
+      parts[SHEET_PART.Eventi] = parts[SHEET_PART.Eventi]
+        .replace('<dataValidations count="3">', `${extraFormats}<dataValidations count="3">`)
+        .replace('</dataValidations>', `${extraValidations}</dataValidations>`);
+    });
+  const cf = (sqref: string, formula: string, priority: number): string =>
+    `<conditionalFormatting sqref="${sqref}"><cfRule type="expression" dxfId="0" priority="${priority}"><formula>${formula.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</formula></cfRule></conditionalFormatting>`;
+
+  it('leaves an orphan fragment as it is, formulas included, and does not stop on what it reads', () => {
+    const orphans = [
+      cf('B71:B73 A73', 'LEFT($H69,6)="Chiusa"', 10),
+      cf('A72:A73', 'LEFT($H72,6)="Chiusa"', 11),
+      cf('B69 B74', '$AB69="Chiuso"', 12),
+      cf('B58', '$O58="Chiuso"', 13),
+    ].join('');
+    const validations =
+      '<dataValidation type="list" sqref="B94 B96:B98 B100:B101"><formula1>$A$3:$A$90</formula1></dataValidation><dataValidation type="whole" sqref="B100"><formula1>$H69</formula1></dataValidation>';
+    const result = lengthen(fragments(orphans, validations));
+    expect(result.added).toBe(200);
+    const xml = part(result.bytes, SHEET_PART.Eventi);
+    for (const kept of ['sqref="B71:B73 A73"', 'sqref="A72:A73"', 'sqref="B69 B74"', 'sqref="B58"', 'LEFT($H69,6)="Chiusa"', '$AB69="Chiuso"', 'sqref="B94 B96:B98 B100:B101"', 'sqref="B100"', '<formula1>$A$3:$A$90</formula1>', '<formula1>$H69</formula1>']) {
+      expect(xml, kept).toContain(kept);
+    }
+    // The main formats and validations of the sheet grow as before.
+    expect(xml).toContain('<conditionalFormatting sqref="A3:M302">');
+    expect(xml).toContain('sqref="B3:B53 B55:B302"');
+  });
+
+  it('grows only the piece that ends at the last row of a fragmented format, and keeps its formula text', () => {
+    const fragmented = [cf('B71:B73 A73 A75:V102', 'LEFT($H75,6)="Chiusa"', 10), cf('A3:A50 B3:B102', '$H3="x"', 11)].join('');
+    const validation = '<dataValidation type="list" sqref="B94 B96:B98 B100:B102"><formula1>Liste!$A$2:$A$10</formula1></dataValidation>';
+    const xml = part(lengthen(fragments(fragmented, validation)).bytes, SHEET_PART.Eventi);
+    expect(xml).toContain('sqref="B71:B73 A73 A75:V302"');
+    expect(xml).toContain('<formula>LEFT($H75,6)="Chiusa"</formula>');
+    expect(xml).toContain('sqref="A3:A50 B3:B302"');
+    expect(xml).toContain('<formula>$H3="x"</formula>');
+    expect(xml).toContain('sqref="B94 B96:B98 B100:B302"');
+    // A relative reference in a format's formula is relative to the format's top-left cell: it is no fixed cell of the data.
+    expect(lengthen(fragments(cf('A75:V102', '$H75="x"', 10), '')).added).toBe(200);
+  });
+
+  it('still stops on an anchored cell inside the data read by a format that grows', () => {
+    const stop = stopOf(fragments(cf('A75:V102', '$H$80="x"', 10), ''));
+    expect(stop).toMatchObject({ reason: 'fixed_cell', sheet: 'Eventi' });
+  });
+});
+
 describe('what else it lengthens', () => {
   it('lengthens a chart series and an extension validation on another sheet, with the same rule', () => {
     const bytes = buildTemplateWith((parts) => {

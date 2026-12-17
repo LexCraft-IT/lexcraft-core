@@ -41,6 +41,10 @@ import { columnLetters } from './xlsx';
  *   formats' formulas, and the chart series: a range over the sheet that runs from the first data row (or above it, for a
  *   header) to `L` ends at `L'`. The `sqref` of a validation, a conditional format, a protected range, the sheet's autofilter and its
  *   `dimension` grow the same way, and only the piece that ends at `L` (a broken `B3:B99 B101:B154` keeps its pieces). The panes stay.
+ *   A format or a validation of the sheet with no piece ending at `L` is an orphan fragment (copy and paste leave them): it applies to
+ *   none of the new rows, so it is left as it is and its formulas are not checked. In the formulas of one that does grow, a
+ *   row-relative reference is relative to the top-left cell of its `sqref` (Excel's rule), never a «fixed cell of the data»: it
+ *   needs no check and no rewrite, and only the anchored ranges that end at `L` move.
  * - **A running range is a relative reference.** `$AH$3:$AH3` is anchored at its start and not at its end, so in a row of the sheet
  *   it moves with the row, as fill-down moves it, and is never extended.
  * - **It stops, and nothing is returned,** when something over the sheet cannot be lengthened with certainty (`LengthenStop`, whose
@@ -139,6 +143,11 @@ type Host = {
   row: number | null;
   /** A shared or array formula: the cells that share it are not read one by one. */
   shared: boolean;
+  /**
+   * A conditional format's or a validation's formula: its relative references are relative to the top-left cell of the `sqref`
+   * (Excel's rule), the same offset for every cell it covers, so they are not «cells of the data» and need no rewrite.
+   */
+  anchored?: boolean;
 };
 
 const where = (host: Host): string => (host.sheet === '' ? host.cell : /^[A-Z]{1,3}\d+$/.test(host.cell) ? `${host.sheet}!${host.cell}` : `${host.sheet} (${host.cell})`);
@@ -165,6 +174,8 @@ function sheetOf(token: RefToken, host: Host, ctx: Context): 'target' | 'other' 
  */
 function classify(text: string, token: RefToken, host: Host, ctx: Context): { from: Corner; to: Corner } | null {
   if (token.shape === 'columns') return null;
+  // A relative end in a format's own formula moves with the cell the format is applied to: nothing to check, nothing to rewrite.
+  if (host.anchored && host.onTarget && !token.to.rowAbs && !token.from.rowAbs) return null;
   const { first: F, last: L } = ctx;
   let start = token.from;
   let end = token.to;
@@ -265,12 +276,16 @@ function extendRanges(value: string, ctx: Context): string | null {
   return changed ? pieces.join(' ') : null;
 }
 
-/** The first row of a `sqref`: what the relative references of a validation or a conditional format count from. */
+/** The top row of a `sqref`: what the relative references of a validation or a conditional format count from. */
 function anchorRow(sqref: string): number | null {
-  const first = sqref.split(/\s+/).find((piece) => piece !== '');
-  const token = first === undefined ? undefined : tokenize(first)[0];
-  if (token === undefined || token.type !== 'ref' || token.from.row === null) return null;
-  return Math.min(token.from.row, token.to.row ?? token.from.row);
+  let top: number | null = null;
+  for (const piece of sqref.split(/\s+/)) {
+    const token = piece === '' ? undefined : tokenize(piece)[0];
+    if (token === undefined || token.type !== 'ref' || token.from.row === null) continue;
+    const row = Math.min(token.from.row, token.to.row ?? token.from.row);
+    top = top === null ? row : Math.min(top, row);
+  }
+  return top;
 }
 
 // --- The workbook -----------------------------------------------------------------------------------------------
@@ -289,8 +304,10 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
   let root = true;
   let line = 0;
   let row: { r: number; tag: Tag; content: string | null; copies: CellCopy[] | null } | null = null;
-  let validation: { sqref: string; anchor: number | null } | null = null;
-  let formatting: { sqref: string; anchor: number | null } | null = null;
+  // A validation or a conditional format of the lengthened sheet with no piece ending at its last row applies to none of the new rows
+  // (an orphan fragment left by copy and paste): it is left as it is, formulas included, and none of its formulas is checked.
+  let validation: { sqref: string; anchor: number | null; orphan: boolean } | null = null;
+  let formatting: { sqref: string; anchor: number | null; orphan: boolean } | null = null;
   let cellColumn = -1;
 
   const formulaEdit = (tag: Tag, closeStart: number, host: Host): string => {
@@ -302,7 +319,7 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
   const attrEdit = (tag: Tag, name: string, value: string | null): void => {
     if (value !== null) edits.push({ start: tag.start, end: tag.end, text: setAttr(xml.slice(tag.start, tag.end), name, value) });
   };
-  const hostAt = (cell: string, row0: number | null, shared = false): Host => ({ sheet: info.name, cell, onTarget: isTarget, row: row0, shared });
+  const hostAt = (cell: string, row0: number | null, shared = false, anchored = false): Host => ({ sheet: info.name, cell, onTarget: isTarget, row: row0, shared, anchored });
 
   scanXml(xml, {
     open: (tag, stack) => {
@@ -344,20 +361,20 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
         if (extended !== null) attrEdit(tag, 'ref', extended);
       } else if (tag.name === 'dataValidation') {
         const sqref = readAttr(tag.attrs, 'sqref') ?? '';
-        validation = { sqref, anchor: anchorRow(sqref) };
         const extended = isTarget ? extendRanges(sqref, ctx) : null;
+        validation = { sqref, anchor: anchorRow(sqref), orphan: isTarget && extended === null };
         if (extended !== null) attrEdit(tag, 'sqref', extended);
       } else if (tag.name === 'conditionalFormatting') {
         const sqref = readAttr(tag.attrs, 'sqref') ?? '';
-        formatting = { sqref, anchor: anchorRow(sqref) };
         const extended = isTarget ? extendRanges(sqref, ctx) : null;
+        formatting = { sqref, anchor: anchorRow(sqref), orphan: isTarget && extended === null };
         if (extended !== null) attrEdit(tag, 'sqref', extended);
       } else if (isTarget && (tag.name === 'protectedRange' || tag.name === 'ignoredError')) {
         const extended = extendRanges(readAttr(tag.attrs, 'sqref') ?? '', ctx);
         if (extended !== null) attrEdit(tag, 'sqref', extended);
-      } else if (tag.name === 'cfvo' && formatting !== null && readAttr(tag.attrs, 'type') === 'formula') {
+      } else if (tag.name === 'cfvo' && formatting !== null && !formatting.orphan && readAttr(tag.attrs, 'type') === 'formula') {
         const original = readAttr(tag.attrs, 'val') ?? '';
-        const next = rewriteFormula(original, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor), ctx);
+        const next = rewriteFormula(original, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true), ctx);
         if (next !== original) attrEdit(tag, 'val', next);
       }
     },
@@ -389,9 +406,9 @@ function scanSheet(info: SheetInfo, xml: string, ctx: Context, budget: Budget): 
         }
         row = null;
       } else if ((localName(tag.name) === 'formula1' || localName(tag.name) === 'formula2') && validation !== null && parent?.name === 'dataValidation') {
-        formulaEdit(tag, closeStart, hostAt(`convalida ${validation.sqref}`, validation.anchor));
+        if (!validation.orphan) formulaEdit(tag, closeStart, hostAt(`convalida ${validation.sqref}`, validation.anchor, false, true));
       } else if (tag.name === 'formula' && formatting !== null && parent?.name === 'cfRule') {
-        formulaEdit(tag, closeStart, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor));
+        if (!formatting.orphan) formulaEdit(tag, closeStart, hostAt(`formato condizionale ${formatting.sqref}`, formatting.anchor, false, true));
       } else if (tag.name === 'xm:f' && !isTarget) {
         formulaEdit(tag, closeStart, hostAt('estensione', null));
       } else if (tag.name === 'dataValidation') {
