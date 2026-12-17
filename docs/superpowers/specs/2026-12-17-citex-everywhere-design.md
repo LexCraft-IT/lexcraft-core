@@ -23,8 +23,8 @@ answers (§9). citex itself is not touched while its 1.1.1 (the shared suffix ta
   Normattiva's links (`normattiva_scraper.get_link_dict`) but no route asks for them. So «a link the
   source does not give» is, today, every link in the reading text.
 - **The desktop app** has no citex: G-761 (12 December) puts its weights in the self-hosted app with the
-  deduced references on, but the brief of 10 December holds the weights until the two points of
-  the owners' note of 10 December on the weights are closed (§6, question 1).
+  deduced references on; the owners' note of 10 December held them on two points, now closed (§10,
+  question 1).
 
 ## 2. Inventory
 
@@ -158,7 +158,12 @@ Two ways the app gets citex links, in this order:
      weights' `SHA256SUMS` (as the host's switch-on list does); it refuses any other file, and
      citex itself refuses wrong weights (`WrongWeights`). A new citex release is a new app release with
      the new digest.
-   - **Not built before question 1 is answered.**
+   - **The weights are the 1.1.0 ones as they are** (question 1, answer (c)), given only to users who
+     have logged in, from our server. The risk the EDPB's Opinion 28/2024 (§§ 38, 43-44) describes, that
+     direct access to the weights may disclose something of the training corpus (here, word pieces of
+     the reduced vocabulary), was weighed by the controller, who checked and found no intelligible
+     way to get personal data from them.
+   - **Built after the articles and the decisions** (§9).
 
 ## 7. The deduced references, «al massimo»
 
@@ -206,13 +211,15 @@ One small PR per surface, each with tests, an independent review and green CI:
 5. Core and web: decisions.
 6. Glosses and discussions on the web (not one's own notes: question 3).
 7. App: spans by fingerprint from the server for a linked account.
-8. If question 1 allows it: the local citex, measured on the owner's Mac and on Windows first.
+8. The local citex (question 1: the 1.1.0 weights, from our server), measured on the owner's Mac and
+   on Windows first.
 9. After a measurement: EU acts and recitals; then massime and rassegne.
 
 ## 10. Questions for the owner, and the answers
 
-Answers of 17 December, through the orchestrating session: **2 (a)**, **3 (b)**, **4 (a)**. Question 1
-is open: it is being explained again to the owner, and only the app's local citex waits for it.
+Answers of 17 December, through the orchestrating session: **1 (c)**, **2 (a)**, **3 (b)**, **4 (a)**.
+On question 1 the owner's words: «c, ho controllato io non ci sono modi intellegibili». The point on
+Anthropic's terms is closed by G-761.
 
 
 1. **citex's weights outside our servers** (the app's local citex, §6). G-761 (12 December) says «non
