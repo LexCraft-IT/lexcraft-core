@@ -1,7 +1,7 @@
 import { recordActivity, type ActivityData } from '../activity';
 import { workDb } from '../db';
 import type { Op, Plan, Outcome } from './plan';
-import type { SheetId } from './layout';
+import type { ReadId } from './rows';
 
 /**
  * The typed events of the workbook (`src/work/activity.ts`): an export, a preview, an import, each recorded once, however it
@@ -21,7 +21,7 @@ export async function recordExcel<T extends ExcelEvent>(userId: string, type: T,
 }
 
 /** The rows of each sheet by what the plan makes of them, for the sheets the file has. */
-export function sheetCounts(plan: Plan): Partial<Record<SheetId, Record<Outcome, number>>> {
+export function sheetCounts(plan: Plan): Partial<Record<ReadId, Record<Outcome, number>>> {
   return Object.fromEntries(plan.reports.map((report) => [report.id, { ...report.counts }]));
 }
 
@@ -35,12 +35,12 @@ export function fieldsChanged(ops: readonly Op[]): Record<string, number> {
     out[`${kind}.${field}`] = (out[`${kind}.${field}`] ?? 0) + 1;
   };
   for (const op of ops) {
-    if (op.kind === 'diary' || op.mode !== 'update') continue;
+    if (!('mode' in op) || op.mode !== 'update') continue;
     if (op.kind === 'holiday') add(op.kind, 'label');
     else if (op.kind === 'list') {
       if (op.position !== undefined) add(op.kind, 'position');
       if (op.area !== undefined) add(op.kind, 'area');
-    } else {
+    } else if ('input' in op) {
       for (const field of Object.keys(op.input)) add(op.kind, field);
       if (op.kind === 'event' && op.status !== undefined) add(op.kind, 'status');
     }
