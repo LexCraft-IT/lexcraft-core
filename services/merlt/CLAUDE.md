@@ -1,21 +1,21 @@
-# CLAUDE.md: MERL-T (vendored in VisuaLexAPI)
+# CLAUDE.md: MERL-T (vendored in lexcraft-core)
 
 Guidance for agents working under `services/merlt/`. Keep it true of the code: if the code
 contradicts a line here, fix the line in the same change.
 
 ## What this directory is
 
-`services/merlt/` is the **vendored MERL-T sidecar** of VisuaLexAPI (on
+`services/merlt/` is the **vendored MERL-T sidecar** of lexcraft-core (on
 `develop` since the unification; the old `visualex-merlt-main` line is the tag
 `archive/visualex-merlt-main`). It started as a selective copy of the upstream research
 monorepo `ALIS_CORE/merlt` and has since diverged. **This copy is the source of
-truth** for the code VisuaLex runs. `docs/merlt/upstream-sync.md` records what
+truth** for the code LexCraft runs. `docs/merlt/upstream-sync.md` records what
 was copied, how to sync, and the local divergences.
 
 It is not a PyPI package and it has no standalone workflow here. It runs as the
 `merlt-api` and `merlt-worker` containers of `infra/compose.yml` (profile
 `merlt`), started by the root `start.sh`. `services/merlt/docker-compose.dev.yml`
-and `services/merlt/start_dev.sh` are upstream leftovers that VisuaLex does not use.
+and `services/merlt/start_dev.sh` are upstream leftovers that LexCraft does not use.
 
 Read first:
 
@@ -64,7 +64,7 @@ services/merlt/
 ├── config/                RLCF training YAML (`rlcf_training.yaml`)
 ├── scripts/               utility scripts
 ├── data/                  seeds + dumps, mounted read-only at /app/data in the containers
-├── docs/                  upstream MERL-T docs (historical; VisuaLex docs live in docs/merlt/)
+├── docs/                  upstream MERL-T docs (historical; LexCraft's docs live in docs/merlt/)
 ├── Dockerfile             multi-stage, python:3.11-slim, torch CPU + spaCy it_core_news_lg
 └── pyproject.toml         deps; extras [dev]; pytest addopts excludes the `integration` marker
 ```
@@ -84,7 +84,7 @@ services/merlt/
 | `worker/` | RQ tasks: `tasks.py` (article ingest), `extraction_tasks.py` (`extract_to_staging`), `mechanical_ingest_tasks.py`, `massimario_tasks.py` (a promoted Massimario batch's vectors and bridge rows, 100 paragraphs a job, chained on `merlt_bulk`), `ner_training_tasks.py` |
 | `ner/` | spaCy model, feedback buffer, training data conversion |
 | `disagreement/` | the companion `LegalDisagreementNet` classifier (not part of the policy gradient) |
-| `citation/`, `clients/`, `config/`, `core/`, `utils/`, `scripts/`, `benchmark/` | URN parsing/formatting; the client to the VisuaLex Python API; `RuntimeConfig`; `LegalKnowledgeGraph`; `urn_labels.py`, `urngenerator.py`, ordinals, maps; the seed loader and backfills; the RAG benchmark |
+| `citation/`, `clients/`, `config/`, `core/`, `utils/`, `scripts/`, `benchmark/` | URN parsing/formatting; the client to the core's Python API; `RuntimeConfig`; `LegalKnowledgeGraph`; `urn_labels.py`, `urngenerator.py`, ordinals, maps; the seed loader and backfills; the RAG benchmark |
 | `models/`, `services/`, `sources/` | mappings; empty placeholder packages |
 
 ## HTTP API
@@ -173,7 +173,7 @@ The RQ worker has no lifespan: every task that touches the enrichment DB calls
 
 ## Personal data
 
-MERL-T keeps the VisuaLex user id in clear, next to what the person did and
+MERL-T keeps the LexCraft user id in clear, next to what the person did and
 wrote: it is personal data, collected only with the user's consent, which the
 BFF checks (`merlt_user_preferences`). `merlt/privacy/` holds the obligations:
 
@@ -336,7 +336,7 @@ that stack's own database, and the tests write rows. The Dockerfile copies
 
 - Async everywhere (FastAPI, SQLAlchemy async, FalkorDB client). Log with
   `structlog`.
-- `user_id` is the VisuaLex user id, a `varchar(100)` string in clear, never a
+- `user_id` is the LexCraft user id, a `varchar(100)` string in clear, never a
   foreign key. It is personal data, not an anonymous or pseudonymous id: every
   table, column or store that keeps it is listed in `privacy/user_data.py`
   (`USER_COLUMNS`), which the per-user export and erasure walk. A new one goes
@@ -370,7 +370,7 @@ that stack's own database, and the tests write rows. The Dockerfile copies
 - Do not change the authority algorithm or the synthesizer's contract without
   the owner's approval.
 - Normattiva's update notes («AGGIORNAMENTO (N)», G-386) are never part of an
-  article's text. VisuaLex answers them beside it (`note_aggiornamento`,
+  article's text. The core's Python API answers them beside it (`note_aggiornamento`,
   `note_non_lette`, `note_nel_testo`); `clients/visualex_client.py` carries them in
   `ArticleResult` (`get_article`) and `update_notes_block` labels them for a model;
   likewise `parti` / `testo_parziale` for an article Normattiva splits into parts
@@ -380,7 +380,7 @@ that stack's own database, and the tests write rows. The Dockerfile copies
   («773»), G-387 (a); the graph keeps one node per article and ingestion reads
   the first part, as before (G-389 Q4).
   `get_document` still gives the text alone, which is what ingestion stores; it
-  raises on a text VisuaLex marks `text_source: "akn"` (the AKN export served when
+  raises on a text the Python API marks `text_source: "akn"` (the AKN export served when
   Normattiva's HTML could not be read, scan A.7: not the article's text), and the
   mechanical ingestion's `VisualexTreeAdapter` skips such an article as unread. Only
   `tools/search.ArticleFetchTool` puts the notice and the block after the text it
@@ -389,7 +389,7 @@ that stack's own database, and the tests write rows. The Dockerfile copies
   (`api/engine_bootstrap.py`): the experts read articles through mcp-legal-it's
   `fetch_law_article`, whose notes come with the submodule at 3.0.x.
 - Brocardi is no longer a source (D-078). MERL-T does not fetch from it: the
-  VisuaLex client's `fetch_brocardi_info` returns nothing without a call,
+  Python API's client's `fetch_brocardi_info` returns nothing without a call,
   `include_brocardi` defaults to False, no expert is granted `cerca_brocardi`
   (it stays out of `BaseExpert.LIVE_LEGAL_TOOLS`, or the per-expert filter would
   hand it to every expert), and `cite_law` never gets `include_annotations`

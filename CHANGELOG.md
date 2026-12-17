@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in VisuaLex, release by release. The format follows
+What changed in LexCraft (VisuaLex before the rename), release by release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), grouped by area
 rather than by kind of change: a reader looks for what moved in the part they
 use. Versions and the release steps are in `docs/git-workflow.md`.
@@ -8,7 +8,7 @@ use. Versions and the release steps are in `docs/git-workflow.md`.
 Each section is written from the merge titles of its release
 (`sh scripts/release-notes.sh <previous tag> origin/develop`), when the
 release is prepared. The GitHub release
-carries, beside it, a short note in Italian for the people who use VisuaLex.
+carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
