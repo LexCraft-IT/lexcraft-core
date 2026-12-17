@@ -6,7 +6,7 @@
 // - node_modules/better-sqlite3, the encrypted SQLite driver (better-sqlite3-multiple-ciphers): its JavaScript and
 //   the one native addon of this platform, nothing else.
 //   npm run build:local        (after `npx prisma generate` and `npm run local:generate`)
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -34,6 +34,8 @@ const shared = {
   external: ['better-sqlite3', 'pg-native', '*.node'],
   // The class comments of the Work fragment travel inside the bundle as text (src/work/classes.ts).
   loader: { '.prisma': 'text' },
+  // The core's version for the local `/version` (src/local/sources.ts), from the repository's version.txt.
+  define: { __LEXCRAFT_CORE_VERSION__: JSON.stringify(readFileSync(path.join(root, '../../version.txt'), 'utf8').trim()) },
   logLevel: 'warning',
 };
 const result = await build({ ...shared, entryPoints: [path.join(root, 'src/local/main.ts')], outfile: path.join(OUT, 'main.cjs'), metafile: true });

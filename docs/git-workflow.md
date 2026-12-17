@@ -100,7 +100,7 @@ and what patch, minor and major mean for the contract, are lexcraft-contracts' R
 Each release has a section in `CHANGELOG.md`, in English, written from the
 merge titles (`sh scripts/release-notes.sh vPREVIOUS origin/develop` lists
 them, after a `git fetch`),
-and a short note in Italian for the people who use VisuaLex: what changed in
+and a short note in Italian for the people who use LexCraft: what changed in
 the parts they use, by area, without technical terms, never naming a doctrine
 source («una fonte esterna di dottrina»). The note is a file of the web app,
 `app/src/content/novita/X.Y.Z.md` in lexcraft-web (`apps/web/app/src/content/novita/` here), named

@@ -121,7 +121,7 @@ node --test '.claude/hooks/*.test.mjs'
 
 The web's and the MCP server's suites run in their repositories (their `CLAUDE.md`).
 
-## 8. Claude Code on your VisuaLex account (the MCP server)
+## 8. Claude Code on your LexCraft account (the MCP server)
 
 `./start.sh` also runs the MCP server on `http://localhost:3002/mcp`
 (`apps/mcp/CLAUDE.md`): Claude Code, or LibreLex, can then read your dossiers,
@@ -129,10 +129,10 @@ create one and add norms to it by name ("put arts. 2043 and 2059 c.c. in the
 dossier Prova"). Connect Claude Code once:
 
 ```bash
-claude mcp add --transport http visualex http://localhost:3002/mcp
+claude mcp add --transport http lexcraft-web http://localhost:3002/mcp
 ```
 
-The first time a tool is used, Claude Code opens the browser on VisuaLex's
+The first time a tool is used, Claude Code opens the browser on LexCraft's
 **Collegare un'applicazione** page (sign in if asked): it names the
 application, says it registered itself and nobody verified it, and lists what
 it may do. **Autorizza** returns to Claude Code. The connection lasts until you
@@ -181,7 +181,7 @@ stack, with an active user: `E2E_EMAIL=… E2E_PASSWORD=… node apps/mcp/script
 | An install step fails (venv, pip, `npm ci`, Chromium) | Run that command by hand (section 4), fix what it says, `./start.sh` again: a step whose result exists is skipped. |
 | `vendor/mcp-legal-it`, `apps/web`, `apps/mcp` or `conventions` is empty | `git submodule update --init --recursive` |
 | MERL-T not healthy after 60 s | Its first build may still be running: `docker compose -f infra/compose.yml --profile merlt logs -f merlt-api` |
-| Claude Code says the MCP server needs authentication and nothing opens | Run `/mcp` in Claude Code and choose the `visualex` server to sign in; check that `:3002` and `:3001` are up. |
+| Claude Code says the MCP server needs authentication and nothing opens | Run `/mcp` in Claude Code and choose the `lexcraft-web` server to sign in; check that `:3002` and `:3001` are up. |
 | An MCP tool answers that the connection was revoked or expired | Connect again from `/mcp` in Claude Code; revoked connections are not revived. |
 | The server tests refuse to run | They need a database whose name contains `test`: `apps/server/.env.test` points at `visualex_test` on port 5436. |
 

@@ -338,7 +338,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     no URL is visited, by the client or the browser, unless `is_allowed` and its host is
     Normattiva's or EUR-Lex's (`_source_of`): `POST /fetch_tree` passes the caller's URL here
   - `text_op.py` — text parsing **and** date handling (see Date System)
-  - `article_suffixes.py` — the ordinal table (`bis` … `vicies`) every
+  - `article_suffixes.py` — the ordinal table (`bis` … `quinquagies`, 2 to 50) every
     article-number regex reads, longest-first so a short entry cannot claim the
     head of a longer one. A leaf module, imported by `nl_parser`,
     `citation_linker`, `alias_resolver` and `services/akn_parser`; mirrored by
@@ -874,7 +874,7 @@ POST unless noted, JSON bodies.
 - `POST /parse_decision {"citazioni": [...]}` — internal (the server's `POST /api/dossiers/:id/decisions`;
   not routed by the ingress, not proxied by Vite): 1–10 decisions cited in words (at most 300
   characters each) → one reading each, in order: `{riferimento}` (what `/fetch_decision` takes),
-  `{corte_non_supportata: "<court>"}` (a court recognised that VisuaLex cannot read: the Consiglio di
+  `{corte_non_supportata: "<court>"}` (a court recognised that LexCraft cannot read: the Consiglio di
   Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
   A measure of an authority is read first, by `authorities/citation.py`, and answered as
   `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
@@ -1007,7 +1007,7 @@ whose handler answers every failure with `esito` and never with the exception's 
 The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
 `bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
 (`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
-and an exception of no VisuaLex class is `internal_error`. The web words its notice from the code (what
+and an exception of no `VisuaLexError` class is `internal_error`. The web words its notice from the code (what
 happened, why, what to do), never from the status alone; the message stays as it was, which the server's
 `resolveReference.ts` reads («non presente»).
 What the handler does not write is not its own, on that route too: the per-IP rate

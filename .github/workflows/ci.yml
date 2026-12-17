@@ -19,6 +19,9 @@ jobs:
   visualex:
     name: Python API (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    # The suite runs in about 2 minutes; a hung run used to hold the queue for hours (17/12, three times).
+    # Failing at 20 minutes frees the runner and shows the hang; a rerun usually passes.
+    timeout-minutes: 20
     strategy:
       matrix:
         python-version: ['3.12', '3.14']

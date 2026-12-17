@@ -1,4 +1,4 @@
-# VisuaLex Web/API
+# LexCraft core
 
 > **Intelligent Legal Visualization and Research**
 
@@ -7,7 +7,9 @@
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
 ![License](https://img.shields.io/badge/license-MPL--2.0-orange)
 
-VisuaLex is an advanced web application designed to research, visualize, and study legal texts from **Normattiva** and **EUR-Lex**, and the decisions of Italian and European courts. It combines a powerful async Python backend with a rich React-based frontend to transform complex regulations into interactive knowledge graphs and structured views.
+LexCraft is an advanced web application designed to research, visualize, and study legal texts from **Normattiva** and **EUR-Lex**, and the decisions of Italian and European courts. It combines a powerful async Python backend with a rich React-based frontend to transform complex regulations into interactive knowledge graphs and structured views.
+
+«VisuaLex» is the product's old name. It stays in the technical names that cannot change without breaking something: the Python package `visualex_api` and its folder `services/visualex`, the containers, volumes and stack name `visualex`, the databases (`visualex_platform`), the repository's local folder `VisuaLexAPI`, keys already stored.
 
 ---
 
@@ -21,7 +23,7 @@ VisuaLex is an advanced web application designed to research, visualize, and stu
 | **[Node.js Backend](docs/backend/node_backend.md)** | Platform services & Prisma schema |
 | **[Frontend Setup](docs/frontend/setup.md)** | Installation & development |
 | **[Component Library](docs/frontend/component_library.md)** | Reusable UI components |
-| **[User Guide](docs/user_guide.md)** | End-user documentation |
+| **[User Guide](docs/user_guide.md)** | An early end-user guide, superseded (history) |
 | **[Setup](docs/setup.md)** | From clone to a running stack and green suites |
 | **[Git workflow](docs/git-workflow.md)** | `develop` and `main`, pull requests, review, versions and releases, hotfixes |
 | **[Changelog](CHANGELOG.md)** | What changed, release by release |
