@@ -2,7 +2,7 @@
 
 ## Where your queries go
 
-VisuaLex sends no telemetry and has no analytics endpoint. These are the only
+LexCraft sends no telemetry and has no analytics endpoint. These are the only
 hosts the server is *meant* to contact — read the next section for how far that
 is actually enforced today:
 
@@ -74,10 +74,10 @@ If you are evaluating this server for client work, treat the table above as the
 list of sources it consults on its own initiative, and this section as the list
 of ways a crafted request could still make it fetch something else.
 
-## MERL-T (branch `visualex-merlt-main` only)
+## MERL-T (`MERLT_ENABLED=true` only)
 
 Everything above describes the product on `main`, and it still holds for the
-Python API on this branch. On `visualex-merlt-main`, with `MERLT_ENABLED=true`,
+Python API when MERL-T is on. With `MERLT_ENABLED=true`,
 user data also leaves the Node BFF for the MERL-T sidecar, and from there for
 two more destinations. None of them is in `egress.py`, and `is_allowed()`
 checks none of them.
@@ -99,7 +99,7 @@ under an older version, collects nothing until the person answers again
 - **Any level, including `none` (reading is free).**
   - Opening the graph side rail or `/grafo` sends the article URN and any graph
     search terms to MERL-T, without a user id.
-  - The hub's profile card sends the VisuaLex user id
+  - The hub's profile card sends the LexCraft user id
     (`/api/v1/profile/full?user_id=`).
 - **`basic`.**
   - The five tracking signals, each with the user id and the cached authority
@@ -142,7 +142,7 @@ community took up (approved proposals, votes, reports) with the link to the
 person cut (`services/merlt/merlt/privacy/user_data.py`). Activity events
 expire after `MERLT_TRACKING_RETENTION_DAYS`.
 
-On the VisuaLex side, the BFF keeps:
+On LexCraft's side, the BFF keeps:
 
 - `merlt_qa_jobs`: the question and the full result. Finished rows are purged
   after `MERLT_QA_RETENTION_DAYS`, default 30.
@@ -166,7 +166,7 @@ BFF must carry `X-Internal-Secret`.
 Certificate verification is enabled for every outbound request.
 
 One host needs help to be verified. `www.italgiure.giustizia.it` serves an incomplete chain:
-it omits the intermediate "TI Trust Technologies OV CA". VisuaLex ships that intermediate
+it omits the intermediate "TI Trust Technologies OV CA". LexCraft ships that intermediate
 (`services/visualex/visualex_api/tools/certs/titrust_ov_ca.der`) and trusts it only when its
 SHA-256 matches the pin in `visualex_api/tools/tls.py`; nothing is downloaded at run time and
 verification is never switched off. The rotation procedure is in that file.

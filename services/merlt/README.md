@@ -1,7 +1,8 @@
-# MERL-T: Multi-Expert Reasoning with Legal Texts (vendored in VisuaLexAPI)
+# MERL-T: Multi-Expert Reasoning with Legal Texts (vendored in lexcraft-core)
 
-> **This is a vendored fork.** VisuaLexAPI (branch `visualex-merlt-main`) runs this code as the
-> MERL-T sidecar, started by the repo-root `start.sh` through `docker-compose.merlt.yml`. It is not
+> **This is a vendored fork.** lexcraft-core runs this code as the MERL-T sidecar: the
+> `merlt-api` and `merlt-worker` containers of `infra/compose.yml` (profile `merlt`), started by the
+> repo-root `start.sh` with `MERLT_ENABLED=true`. It is not
 > installed from PyPI, and the upstream standalone flow (`start_dev.sh`,
 > `docker-compose.dev.yml`) is not used here. For the architecture, the runbook and the agent
 > guidance, see:
@@ -31,7 +32,7 @@ pruned.
 ## Architecture
 
 ```
-            BFF (VisuaLex Node, /api/merlt/*)
+            BFF (LexCraft Node, /api/merlt/*)
                          |
                   merlt-api :8000  (merlt.app:app)
                          |
@@ -47,7 +48,7 @@ pruned.
 
 The package layout, the router list and the boot sequence are in [`CLAUDE.md`](CLAUDE.md).
 
-## Quick start (inside VisuaLexAPI)
+## Quick start (inside lexcraft-core)
 
 From the repo root:
 

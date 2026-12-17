@@ -401,11 +401,11 @@ calls the BFF back at `/api/merlt/internal/job-callback`.
 The worker's `_urn_to_ingest_params` (`services/merlt/merlt/worker/tasks.py`)
 turns the article URN into the arguments of `ingest_norm`:
 
-- A code or the Constitution travels by its VisuaLex name. The annex picks the
+- A code or the Constitution travels by its name in the Python API. The annex picks the
   code: `262:1` is the preleggi, `262:2` the civil code. A table name the URN
   generator cannot resolve (it has capitals, such as the disp. att. c.c.)
   makes the act travel as an ordinary act.
-- Any other act travels by type, date, number and annex. Without them VisuaLex
+- Any other act travels by type, date, number and annex. Without them the Python API
   asked Normattiva for `legge:None;None`, and every ordinary act failed.
 - Before any request, the worker rebuilds the URN the pipeline will write
   (`NormaMetadata.to_urn`). That URN must equal the one asked for, so the text
@@ -502,7 +502,7 @@ turns the article URN into the arguments of `ingest_norm`:
    Sidebar entry, and renders `/grafo` as "Grafo non disponibile".
 5. **The URN version-marker trap.** The seed keys Normattiva URNs by the full
    URL form (`https://www.normattiva.it/uri-res/N2Ls?urn:nir:…~art2043`), with
-   no version marker. VisuaLex urns carry `!vig=`, `!orig=…` or `@originale`.
+   no version marker. The Python API's urns carry `!vig=`, `!orig=…` or `@originale`.
    - `graphClient.normalizeGraphUrn()` cuts from the first `!` or `@`, and
      every urn-keyed graph call, the lazy-ingest key, the subgraph cache key
      and the `/grafo` center matcher go through it.
@@ -691,7 +691,7 @@ per-item review → promotion to RLCF `pending_*` → community vote.
 1. **MERL-T `parse_document` has two paths.** The legacy sync path writes
    straight to `pending_*`, and it is unchanged. The staging path is async.
 2. **`user_id` is a varchar(100) string everywhere toward MERL-T.** It is the
-   VisuaLex id, never an FK.
+   LexCraft id, never an FK.
 3. **The copyright gate is re-checked server-side.** The client cannot supply
    the verbatim.
 4. **RQ job ids cannot contain `:`.** They must match `[A-Za-z0-9_-]`. Use
@@ -1027,11 +1027,11 @@ gates it at inference.
 systems on a 20 % hash split:
 
 - `baseline`: the query analyzer's `ARTICLE_PATTERNS` spans joined with the
-  VisuaLex `extract_citations` offsets;
+  the Python API's `extract_citations` offsets;
 - `learned`: the fine-tuned model;
 - `combined`: baseline ∪ learned, which is what the flag turns on.
 
-When VisuaLex is unreachable, `baseline` is null, `baseline_available` is
+When the Python API is unreachable, `baseline` is null, `baseline_available` is
 false and `baseline_status.reason` says why. Training still runs.
 
 The report keeps `test_examples`, `baseline` and `learned`. It adds:
