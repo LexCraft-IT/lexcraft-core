@@ -51,6 +51,10 @@ let prisma: Client = localRun
 // A guarded name exported by the shell, or anywhere else outside `.env.test`.
 dropDevelopmentEnv();
 
+// The Community's texts are handed to citex through the Python API (`src/citex/community.ts`): no test reaches a real
+// one. The two files that test it turn the calls back on and answer them with a recorder.
+process.env.CITEX_COMMUNITY_CALLS = 'off';
+
 // The OAuth endpoints' own rate limits are per address, and the whole suite
 // comes from 127.0.0.1: lift them here (the flood test builds its own router
 // with a low one), and give the MCP server's credential a test value.

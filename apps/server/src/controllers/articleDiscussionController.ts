@@ -15,6 +15,7 @@ import {
 } from '../forum/views';
 import { castVote, voteSummaryOf } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
+import { registerCitations } from '../citex/community';
 
 export { parseItalian };
 
@@ -347,6 +348,8 @@ export const createThread = async (req: Request, res: Response) => {
     include: THREAD_INCLUDE,
     });
   }));
+  // Public as it is written: citex reads it in the background, after the commit (a failure never fails the write).
+  void registerCitations(thread.body);
   res.status(201).json(threadView(thread, req.user!.id, await readAuthors(prisma, [thread.userId])));
 };
 
@@ -392,6 +395,7 @@ export const createComment = async (req: Request, res: Response) => {
     else if (thread.deletedAt === null) await notify(tx, { to: thread.userId, by: userId, kind: 'reply', threadId: thread.id, commentId: created.id });
     return created;
   }));
+  void registerCitations(comment.body);
   res.status(201).json(commentView(comment, userId, await readAuthors(prisma, [comment.userId])));
 };
 

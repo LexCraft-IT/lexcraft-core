@@ -25,6 +25,7 @@ from visualex_api.tools.config import (
     FETCH_QUEUE_WORKERS,
     FETCH_QUEUE_DELAY,
 )
+from visualex_api.tools import config as tools_config
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
@@ -828,6 +829,10 @@ class NormaController:
         # Internal: the server's POST /api/dossiers/:id/decisions only (design 2026-10-12 §2.1).
         # Not routed by the ingress (/parse_query* does not cover it) nor proxied by Vite.
         self.app.add_url_rule('/parse_decision', view_func=self.parse_decision, methods=['POST'])
+        # Internal: the server's glosses and discussions (spec 2026-12-17-citex-everywhere §5). A text a user wrote is
+        # registered when saved and forgotten when it goes; the ingress's list does not hold these (nor Vite's proxy).
+        self.app.add_url_rule('/citations_register', view_func=self.citations_register, methods=['POST'])
+        self.app.add_url_rule('/citations_forget', view_func=self.citations_forget, methods=['POST'])
         # No /history nor /dossiers here (item 15 of the security inventory): they were global, with no
         # login, one search history and one set of dossiers for whoever reached the port; nothing called
         # them. The history and the dossiers are the server's, per user (/api/history, /api/dossiers).
@@ -2486,6 +2491,38 @@ class NormaController:
             risultati.append({'provvedimento': provvedimento} if provvedimento is not None
                              else read_decision_citation(citazione).to_dict())
         return jsonify({'risultati': risultati})
+
+    async def citations_register(self):
+        """A gloss or a discussion message, as the server saved it → its fingerprint, and citex's reading
+        started in the background (spec 2026-12-17-citex-everywhere §5). Internal route, never routed by
+        the ingress nor proxied by Vite. `{text}`: a string of 1 to `CITEX_MAX_TEXT_CHARS` characters (a 400
+        otherwise, never repeating it). 200 `{sha256}`, or `{sha256, status: "disabled"}` with nothing registered
+        while the switch or the surface is off. The text is never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        text = body.get('text') if isinstance(body, dict) else None
+        if not isinstance(text, str) or not 1 <= len(text) <= tools_config.CITEX_MAX_TEXT_CHARS:
+            return jsonify({'error': f'text must be a string of 1 to {tools_config.CITEX_MAX_TEXT_CHARS} characters'}), 400
+        answer = await self.citex.register_community(text)
+        log.info("Community text registered", route='citations_register', status=answer.get('status', 'registered'))
+        return jsonify(answer)
+
+    async def citations_forget(self):
+        """A gloss or a message is gone (deleted, edited, removed) → its reading and its text are deleted from
+        the cache and the memory. Internal, as `/citations_register`. `{sha256}`: 64 hexadecimal characters
+        (a 400 otherwise). 200 `{forgotten}`, true when something was there. Works whatever the switch."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        sha = body.get('sha256') if isinstance(body, dict) else None
+        if not isinstance(sha, str) or re.fullmatch(r'[0-9a-fA-F]{64}', sha) is None:
+            return jsonify({'error': 'sha256 must be 64 hexadecimal characters'}), 400
+        forgotten = await self.citex.forget_community(sha)
+        log.info("Community text forgotten", route='citations_forget', status='forgotten' if forgotten else 'absent')
+        return jsonify({'forgotten': forgotten})
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""

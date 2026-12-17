@@ -8,6 +8,24 @@ MERL-T integration across server and web (routes, gates, guards, surfaces, slice
 
 Express + Prisma. Auth, and the persistence for every user-owned slice.
 
+- `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
+  §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
+  `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,
+  never throwing, logging the outcome and never a text; `CITEX_COMMUNITY_CALLS=off` makes them no-ops (the suite's
+  `tests/setup.ts` sets it, so no test reaches a real Python API; the two citex test files turn it on with a recorder); `CitationEffects` collects what a write wants and `flush()`
+  asks **after the commit** (forgets first), never inside a transaction. Every path that writes or removes the body of
+  a glossa or a reply goes through it: create (`articleDiscussionController`), edit and the author's deletion
+  (`communityController`, `deleteOwnThreadIn`/`deleteOwnCommentIn` take the collector, so «remove my contributions»
+  passes its own), moderation (`forumModerationController`: hide, show, a report's «hide», an administrator's empty),
+  an appeal upheld (`forumCommunitiesController`). A glossa hidden takes its replies out of sight: all its texts are
+  forgotten, and shown again the visible ones are registered (`communityTexts.ts`). The cache keeps an entry a year
+  (the `citex` namespace's TTL). A forget that fails is retried in this process, after 1 s, 5 s and 30 s, then given up
+  (`FORGET_BACKOFF`); **residual risk**: one lost to a restart or to a Python API that stays down is not made up, and
+  the text of a deleted glossa stays in the cache up to a year, addressable only by the hash of the whole text (it is
+  never listed, and the web asks for it by hash). Two glosse with the same words share one entry: forgetting one
+  forgets it for both until the other is edited or the one-off command is run again. A new write path on
+  `article_threads` or `article_comments` must do the same (`tests/citexCommunity.test.ts`). `registerExisting.ts` is
+  the one-off command for the texts written before: `node dist/citex/registerExisting.js`, one at a time, counts only.
 - `src/lib/prisma.ts` — the one `PrismaClient`; every module under `src/`
   imports `prisma` from it. Each client owns a connection pool, and until
   September 2026 the server loaded eighteen, one per module — eighteen pools

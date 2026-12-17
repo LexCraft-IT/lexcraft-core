@@ -42,7 +42,7 @@ parsers above; «—» means nothing.
 | Massimario: massime | none | — in the text; the decision via `DecisionLink` | no | the norms and decisions cited inside the massima |
 | Massimario: rassegne | **yes**: the portal's norm links are kept (`massimario/paragraphs.py`) and its URNs read; decisions by a `Rv.` grammar (`massimario/citations.py`) | server spans as non-clickable `<mark>` (`RassegnaPassage.tsx:22`); decisions as chips | no | the norm marks are not links; decisions cited without `Rv.` |
 | Garante, CONSOB | link to the measure's page; no reader (G-531: never an archive) | — | no | out of scope: the text is read at the source |
-| Forum glosses and discussions | user-written | — (`GlossCard.tsx`, `CommunityThreadView.tsx`, plain text) | no | every link |
+| Forum glosses and discussions | user-written | — (`ArticleDiscussionPanel.tsx`, `CommunityThreadView.tsx`, plain text) | no | every link (an application's note on a passage, `GlossCard.tsx`, is the user's own: out, question 3) |
 | User notes (dossier, anchored notes) | user-written | — («No link is ever drawn from a note», `NoteText.tsx:17`) | no | stays out of citex (question 3) |
 | Learn: tracce | none | — (`TracePage.tsx`) | no | every link (the trace's `normeRiferimento` are a list, not links in the text) |
 | Learn: corrections | — | not shown in the web (made by the user's own AI app) | no | out of scope on the web |
@@ -151,9 +151,21 @@ Glosses, discussions and notes are written by users and are not «texts the serv
 G-623 lets citex read only those. Reading them means changing G-623. The owner's answer (question 3, 17 December): **glosses and
 discussions only**, which are public; one's own notes stay out of citex. So:
 
-- **When it is written, not when it is read**: the server sends the text to the scrapers' citex route
-  when a gloss or a discussion message is saved or edited, and keeps the spans beside it in the
-  database (the text's fingerprint and the engine with them; a later edit reads again).
+- **When it is written, not when it is read**: the server sends the text to the scrapers when a gloss
+  or a discussion message is saved or edited (an internal route, `POST /citations_register`, that the
+  ingress does not route), and the scrapers start citex's reading at once, in the background. The text
+  is public, so its reading is kept in the scrapers' `citex` cache like a public source's, under the
+  surface `community` and the text's fingerprint, **with the text beside the spans** (and the engine),
+  so that it is answered after a restart too: no migration, nothing in the database. An edit is a new
+  text and a new fingerprint (the owners, through the orchestrating session, 17 December).
+- **Gone with the text**: when a gloss or a message is deleted, edited, removed by moderation or by
+  the deletion of its author's contributions, the server calls `POST /citations_forget` with the old
+  text's fingerprint and the entry is deleted. The key holds no engine id for this surface, so one
+  deletion is enough whatever engine read it; an entry read by another engine is read again.
+- **The web asks as for the articles**: it computes the text's SHA-256 itself and asks
+  `/extract_citations_spans` with the surface `community`; until the answer is ready, plain text as
+  today. A text written before this change has no reading until the server's one-off command
+  registers the existing glosses and messages.
 - Only on the web's server, only through the internal network; the text is never logged, as for
   Normattiva's notes today.
 - **Never a practice's text, never the app's documents** (§6).
