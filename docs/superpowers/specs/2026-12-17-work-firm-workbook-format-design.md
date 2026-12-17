@@ -15,6 +15,18 @@ format, **the firm's format**, in both directions, without losing a field on the
 Nothing of the firm's file is in this repository: no name, no row, and not the template itself until the owner decides
 (§7, question 1). Examples below are invented.
 
+## The owner's answers (17 December)
+
+The owner, in his words: «sì alle consigliate». So:
+
+1. **(a)** The export writes into the firm's own template, chosen once in the shell's dialog. No template enters this
+   repository, and §6.3's generated template is not built.
+2. **(a)** A «Preventivo» is a document of the accounting, beside proforma and invoice, with its four states; the
+   practice's quote status and amount are those of its latest quote, as the template's formulas show them.
+3. **(a)** A full sheet stops the export and says how many rows are needed.
+4. Every addition of §5 goes into the model.
+5. Several parties in one cell are separated by «;».
+
 ## The firm's workbook, as measured
 
 The template is the firm's «v3», one workbook of 22 sheets. Measured on the empty template, by its structure only:
