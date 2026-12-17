@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { FIRM_LABELS, recogniseFormat } from '../../src/work/excel/firmLayout';
 import { interpretFirmWorkbook } from '../../src/work/excel/firmRows';
 import { SHEETS } from '../../src/work/excel/layout';

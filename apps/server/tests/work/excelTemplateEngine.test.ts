@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { templateDay, type TemplateRule } from '../../src/work/excel/templateEngine';
 
 /**

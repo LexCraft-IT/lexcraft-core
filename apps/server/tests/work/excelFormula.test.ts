@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { fillDown, functionName, tokenize, type RefToken, type Token } from '../../src/work/excel/formula';
 
 /** The tokenizer of the formulas of a workbook (`formula.ts`): pure, no workbook needed. */

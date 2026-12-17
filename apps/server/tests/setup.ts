@@ -100,6 +100,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // A file of pure tests (`tests/noDatabase.ts`) has nothing to empty.
+  if ((globalThis as { __lexcraftNoDatabase?: boolean }).__lexcraftNoDatabase) return;
   if (database.local) {
     // Foreign keys off outside the transaction (a pragma has no effect inside one), every table emptied in one
     // transaction, so one sync instead of one per table.
