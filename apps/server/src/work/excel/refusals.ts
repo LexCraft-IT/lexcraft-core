@@ -47,6 +47,10 @@ export const EXCEL_REFUSALS = [
   // The choices a firm's workbook leaves to the lawyer (spec 2026-12-17 §3, §4): missing at the apply, or not allowed.
   'excel_choices_missing',
   'excel_choices_invalid',
+  // The export into the firm's template: not the firm's file, a template that cannot be lengthened, the template as the target.
+  'excel_template',
+  'excel_template_lengthen',
+  'excel_template_target',
 ] as const;
 
 export type ExcelRefusal = (typeof EXCEL_REFUSALS)[number];
