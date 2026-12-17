@@ -189,4 +189,87 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(sheets.filter(([, changed]: [string, number]) => changed > 0), JSON.stringify(again.body.sheets.flatMap((sheet: { rows: unknown[] }) => sheet.rows))).toEqual([]);
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
   });
+
+  it('writes the total of a fee note made in the app, and importing it again is no conflict', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    const practice = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
+    // A document the app made with lines of its own: its amount is the fee, its total is more.
+    await prisma.workFeeDocument.create({
+      data: {
+        registerId: practice.registerId, practiceId: practice.id, kind: 'proforma', status: 'issued', number: 'P-001/09', seq: 9, issuedOn: '2027-04-01', reason: 'Parcella dell\'app [PROVA]',
+        amountCents: 100_000, totalCents: 122_000, netCents: 122_000, linesJson: '{"feeCents":100000}', taxRegime: 'ordinary',
+      },
+    });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const row = table(read(target), 'Preventivi e parcelle').find((entry) => entry.Codice === 'P-001/09');
+    expect(row).toMatchObject({ Tipo: 'Parcella', 'Importo totale (€)': 1220, Stato: 'Emessa' });
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('never writes a code of «Preventivi e parcelle» twice, and says which it left out', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    const practice = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
+    // Data a mistake could have made: a fee note that holds a quote's number.
+    await prisma.workFeeDocument.create({ data: { registerId: practice.registerId, practiceId: practice.id, kind: 'proforma', status: 'draft', number: 'PP-001', seq: 10 } });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    expect(res.body.cut.duplicateCodes).toEqual(['PP-001']);
+    const codes = table(read(target), 'Preventivi e parcelle').map((row) => row.Codice);
+    expect(new Set(codes).size).toBe(codes.length);
+  });
+
+  it('lengthens the sheets the data do not fit, and a view that reads them reads the new rows', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    // The template has 3 prepared rows in each sheet: 3 practices fill them, and a fifth more is asked.
+    const { res, target } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 3 }) });
+    expect(res.status).toBe(200);
+    expect(res.body.lengthened).toMatchObject({ practices: 97, events: 97, accounting: 96 });
+    expect(res.body.rows).toMatchObject({ practices: 3, events: 3, accounting: 4 });
+    const book = read(target);
+    const events = book.sheets.find((entry) => entry.name === 'Eventi');
+    expect(events?.rows.map((row) => row.line).at(-1)).toBe(102);
+    // The formula of a computed column is in the new rows too, and the view that counted the events counts them all.
+    expect(events?.rows.find((row) => row.line === 100)?.cells.get(0)?.value).toBeNull();
+    expect([...(events?.rows.find((row) => row.line === 100)?.cells.values() ?? [])].some((cell) => cell.formula)).toBe(true);
+    const view = book.sheets.find((entry) => entry.name === 'Settimana')?.rows[0].cells.get(0);
+    expect(view?.formulaText).toBe('COUNTA(Eventi!$A$3:$A$102)');
+    // The export is still a register the import reads back unchanged.
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('writes the app\'s day in «Data» where the template\'s engine would give another, and lists the event', async () => {
+    const api = await lawyer();
+    // A hearing on 15 April 2027 and a term 40 days before it by the catalogue's rule ends on Saturday 6 March 2027, which both
+    // engines move to Monday 8 March: they agree. A term that ends on a national holiday the template does not list differs.
+    await seed(api, { filled: { practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]', Stato: 'Attiva' }], proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]', 'Sospensione feriale': 'No', Stato: 'Aperto' }], events: [
+      { ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Udienza', 'Atto / evento': 'Udienza [PROVA]', Data: { day: '2027-04-15' } },
+      { ID: 'E-0002', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Memoria [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' },
+      { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Udienza', 'Atto / evento': 'Altra udienza [PROVA]', Data: { day: '2027-07-12' } },
+      { ID: 'E-0004', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Memoria 2 [PROVA]', 'Calcolato da (ID evento)': 'E-0003', Regola: 'MEM-171TER-1' },
+    ] } });
+    const terms = await prisma.workEvent.findMany({ where: { code: { in: ['E-0002', 'E-0004'] } }, orderBy: { code: 'asc' } });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const events = table(read(target), 'Eventi');
+    const byCode = Object.fromEntries(events.map((row) => [row.ID, row]));
+    // Whichever of the two the data give, the export is consistent with its own report.
+    for (const term of terms) {
+      const listed = (res.body.differentDates as string[]).includes(term.code);
+      if (listed) expect(byCode[term.code]).toHaveProperty('Data');
+      else expect(byCode[term.code]).not.toHaveProperty('Data');
+    }
+    // The app's day, when written, is the app's own computation.
+    const sheet = read(target).sheets.find((entry) => entry.name === 'Eventi');
+    for (const code of res.body.differentDates as string[]) {
+      const line = sheet?.rows.find((row) => row.cells.get(0)?.value === code);
+      const dated = [...(line?.cells.values() ?? [])].find((cell) => cell.isDate && !cell.formula);
+      expect(dated).toBeDefined();
+    }
+  });
 });

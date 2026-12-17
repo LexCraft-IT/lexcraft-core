@@ -3,7 +3,7 @@ import { z } from 'zod';
 import type { ActivityData } from '../activity';
 import { inWork, todayRome } from '../service/common';
 import { loadRegister, type PartyData, type RegisterData } from './firmExportData';
-import { FIRM_LABELS, FIRM_SHEETS, LIST_COLUMNS, TYPE_AREA_HEADER, WRITTEN_ALL, firmSheetOf, recogniseFormat, type FirmSheetId, type FirmSheetLayout } from './firmLayout';
+import { FIRM_LABELS, FIRM_SHEETS, LIST_COLUMNS, TYPE_AREA_HEADER, WRITTEN_ALL, recogniseFormat, type FirmSheetId, type FirmSheetLayout } from './firmLayout';
 import { readChosenFile } from './importFile';
 import { writeFileAtomic } from './file';
 import { writeCells, InPlaceRefusal, type CellWrite } from './inPlace';
@@ -71,6 +71,8 @@ export type FirmExportReport = {
     courtHolidays: number;
     /** The parties of a role the template has no column for. */
     partiesWithoutColumn: number;
+    /** A code of «Preventivi e parcelle» that two documents hold: written once, for the first (the other is left out). Never emitted twice. */
+    duplicateCodes: string[];
   };
   /** Sheets and columns the template does not have, so nothing was written for them. */
   missing: { sheets: string[]; columns: { sheet: string; header: string }[] };
@@ -151,6 +153,7 @@ type Built = {
   severalCollections: string[];
   courtHolidays: number;
   partiesWithoutColumn: number;
+  duplicateCodes: string[];
 };
 
 /** The firm's holidays for the template's engine: the days of its sheet «Festività» and those the export adds there. */
@@ -176,7 +179,6 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
   const names = (parties: readonly PartyData[]): string | null => joined(parties.map((party) => party.name));
   const pecs = (parties: readonly PartyData[]): string | null => (parties.some((party) => party.pec) ? parties.map((party) => party.pec ?? '').join('; ') : null);
   const member = (id: string | null): string | null => (id === null ? null : (data.memberName.get(id) ?? null));
-  const practiceCode = new Map(data.practices.map((practice) => [practice.id, practice.code]));
   const proceedingOf = new Map(data.proceedings.map((proceeding) => [proceeding.id, proceeding]));
   const insolvencyOf = new Set(data.insolvencies.map((row) => row.proceedingId));
 
@@ -325,7 +327,20 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
       },
     ];
   });
-  const accounting: Row[] = [...quoteRows, ...feeRows].sort((a, b) => collator.compare(a[0], b[0])).map(([, row]) => row);
+  // A code once: the import takes one row for a code (a PP- code is a quote's or a fee note's, never both), and so does the export.
+  const seen = new Set<string>();
+  const duplicateCodes: string[] = [];
+  const accounting: Row[] = [...quoteRows, ...feeRows]
+    .sort((a, b) => collator.compare(a[0], b[0]))
+    .filter(([code]) => {
+      if (!seen.has(code.toUpperCase())) {
+        seen.add(code.toUpperCase());
+        return true;
+      }
+      duplicateCodes.push(code);
+      return false;
+    })
+    .map(([, row]) => row);
 
   const insolvency: Row[] = data.insolvencies
     .map((row) => {
@@ -345,7 +360,6 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
     })
     .filter((row): row is Row => row !== null)
     .sort((a, b) => collator.compare(String(a.proceeding), String(b.proceeding)));
-  void practiceCode;
 
   const rules: Row[] = data.rules.map((row) => ({
     code: row.code,
@@ -364,7 +378,7 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
   const national = data.holidays.filter((holiday) => holiday.court === '');
   const holidaysRows: Row[] = national.map((row) => ({ date: row.date, label: row.label }));
 
-  return { rows: { practices, proceedings, events, diary, accounting, insolvency, rules, holidays: holidaysRows }, differentDates, partialCosts, severalCollections, courtHolidays: data.holidays.length - national.length, partiesWithoutColumn };
+  return { rows: { practices, proceedings, events, diary, accounting, insolvency, rules, holidays: holidaysRows }, differentDates, partialCosts, severalCollections, courtHolidays: data.holidays.length - national.length, partiesWithoutColumn, duplicateCodes };
 }
 
 // --- Writing ------------------------------------------------------------------------------------------------------------------------------------
@@ -452,7 +466,7 @@ function placeEntries(found: Found, key: string, toText: (cell: RawCell) => stri
 }
 
 /** The lists of «Liste»: the template's own values stay, the app's are added in free places up to row 40; «Persone» are the members. */
-function listWrites(found: Found, data: RegisterData, built: Built): { writes: CellWrite[]; cut: { list: string; cut: number }[] } {
+function listWrites(found: Found, data: RegisterData): { writes: CellWrite[]; cut: { list: string; cut: number }[] } {
   const writes: CellWrite[] = [];
   const cut: { list: string; cut: number }[] = [];
   const header = found.raw.rows.find((row) => row.line === found.layout.headerRow);
@@ -512,7 +526,6 @@ function listWrites(found: Found, data: RegisterData, built: Built): { writes: C
   }
   // «Grado»: the template's own, and the degrees the data use.
   fill('Grado', [...new Set(data.proceedings.flatMap((row) => (row.degree ? [row.degree] : [])))].sort(collator.compare), 'degrees');
-  void built;
   return { writes, cut };
 }
 
@@ -585,7 +598,7 @@ export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { b
   const lists = found.get('lists');
   let listCut: { list: string; cut: number }[] = [];
   if (lists) {
-    const made = listWrites(lists, data, built);
+    const made = listWrites(lists, data);
     writes.push(...made.writes);
     listCut = made.cut;
     rowsWritten.lists = data.lists.length;
@@ -604,7 +617,7 @@ export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { b
       rows: rowsWritten,
       lengthened,
       differentDates: built.differentDates,
-      cut: { lists: listCut, partialCosts: built.partialCosts, severalCollections: built.severalCollections, courtHolidays: built.courtHolidays, partiesWithoutColumn: built.partiesWithoutColumn },
+      cut: { lists: listCut, partialCosts: built.partialCosts, severalCollections: built.severalCollections, courtHolidays: built.courtHolidays, partiesWithoutColumn: built.partiesWithoutColumn, duplicateCodes: built.duplicateCodes },
       missing: { sheets: missingSheets, columns: missingColumns },
     },
   };
@@ -659,4 +672,3 @@ export async function exportFirmWorkbook(userId: string, input: z.infer<typeof f
   }
 }
 
-export { firmSheetOf };
