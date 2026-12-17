@@ -189,6 +189,10 @@ def test_after_a_failed_refresh_the_old_index_keeps_serving(tmp_path):
         assert (await idx.search(mask, None, None, 1))["totale"] == 1   # the old index serves
         with contextlib.suppress(OSError):                 # the refresh fails behind the search: wait for it,
             await idx._building                            # not for a fixed time (a slow runner missed 50 ms)
+        for _ in range(100):                               # a task already done when awaited resumes us before
+            if idx._failed_at is not None:                 # its done-callback has run: give the loop its turns
+                break
+            await asyncio.sleep(0)
         assert idx._failed_at is not None
         assert (await idx.search(mask, None, None, 1))["totale"] == 1   # and keeps serving, no new build
     run(scenario())
