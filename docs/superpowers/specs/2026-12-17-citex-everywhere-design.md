@@ -24,7 +24,7 @@ answers (§9). citex itself is not touched while its 1.1.1 (the shared suffix ta
   source does not give» is, today, every link in the reading text.
 - **The desktop app** has no citex: G-761 (12 December) puts its weights in the self-hosted app with the
   deduced references on, but the brief of 10 December holds the weights until the two points of
-  the owners' note of 10 December on the weights are closed (§7, question 1).
+  the owners' note of 10 December on the weights are closed (§6, question 1).
 
 ## 2. Inventory
 
@@ -119,11 +119,11 @@ asks** and **how much is read**.
 ## 5. Texts written by users
 
 Glosses, discussions and notes are written by users and are not «texts the service has served»:
-G-623 lets citex read only those. Reading them means changing G-623 (question 3). If the owner says
-yes:
+G-623 lets citex read only those. Reading them means changing G-623. The owner's answer (question 3, 17 December): **glosses and
+discussions only**, which are public; one's own notes stay out of citex. So:
 
 - **When it is written, not when it is read**: the server sends the text to the scrapers' citex route
-  when a gloss, a discussion message or a note is saved or edited, and keeps the spans beside it in the
+  when a gloss or a discussion message is saved or edited, and keeps the spans beside it in the
   database (the text's fingerprint and the engine with them; a later edit reads again).
 - Only on the web's server, only through the internal network; the text is never logged, as for the
   notes today.
@@ -173,8 +173,8 @@ runs on the whole text with the surface `article`. With:
   text itself. Otherwise it is text, with the dotted underline of today's `citation-open` and its
   reason in the tooltip. A reference that is not resolved with certainty is never a link.
 - **A distinct look**: a certain link keeps today's style; a deduced one has a dashed underline, and its
-  preview opens with one line saying why («Il testo non nomina l'atto: …» and the rule in words). The
-  owner chooses between this and the same look for both (question 2).
+  preview opens with one line saying why («Il testo non nomina l'atto: …» and the rule in words). This is the
+  owner's choice (question 2, 17 December).
 - Measured per rule on the notes and the first precomputed articles before the threshold is final;
   the figures go in the PR.
 
@@ -204,12 +204,16 @@ One small PR per surface, each with tests, an independent review and green CI:
    drawn as the main reader.
 4. The night's preparation: citex beside the codes' cache, delivered with it (with the session of T195).
 5. Core and web: decisions.
-6. If question 3 is yes: glosses, discussions, notes on the web.
+6. Glosses and discussions on the web (not one's own notes: question 3).
 7. App: spans by fingerprint from the server for a linked account.
 8. If question 1 allows it: the local citex, measured on the owner's Mac and on Windows first.
 9. After a measurement: EU acts and recitals; then massime and rassegne.
 
-## 10. Questions for the owner
+## 10. Questions for the owner, and the answers
+
+Answers of 17 December, through the orchestrating session: **2 (a)**, **3 (b)**, **4 (a)**. Question 1
+is open: it is being explained again to the owner, and only the app's local citex waits for it.
+
 
 1. **citex's weights outside our servers** (the app's local citex, §6). G-761 (12 December) says «non
    siamo in conflitto con anthropic» and to put the weights in the app; the brief of 10 December still
