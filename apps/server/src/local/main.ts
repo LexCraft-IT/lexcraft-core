@@ -67,8 +67,10 @@
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
  * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
- *   src/local/wipe.ts, T201): `LEXCRAFT_WIPE folders=<0|1> entries=<names>`, at most one per 5 s. The shell stops this
- *   server and deletes the data folder, the keys and, with `folders=1`, the named entries at the practices' folder's root;
+ *   src/local/wipe.ts, T201): `LEXCRAFT_WIPE folders=<0|1> entries=<names> keep=<paths>`, at most one per 5 s, each item
+ *   percent-encoded and each list comma-separated. The shell stops this server and deletes the data folder, the keys and,
+ *   with `folders=1`, the named entries at the practices' folder's root, except the `keep` paths below them (relative to
+ *   the root, `/`-separated: the lawyer's own files the folder writer set aside);
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog

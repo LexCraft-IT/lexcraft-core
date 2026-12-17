@@ -35,11 +35,13 @@ guards like every route, and the web's header as every write (`x-visualex-client
 
 - 400 `bad_confirm` unless `confirm` is exactly `CANCELLA` and `folders` a boolean;
 - 429 `too_soon` within 5 s of the last accepted request;
-- else one line on stdout, `LEXCRAFT_WIPE folders=<0|1> entries=<names>`, and 202.
+- else one line on stdout, `LEXCRAFT_WIPE folders=<0|1> entries=<names> keep=<paths>`, and 202.
 
 `entries` are the names, at the folder's root, of what the folder writer owns (`layout.ts`): `_lexcraft`, `Pratiche`,
-`Note ancorate`, `Scadenzario`, `AGENTS.md`, `CLAUDE.md`, `README.md`, comma-separated, percent-encoded. They are sent
-even with `folders=0`, so the line has one shape. The server deletes nothing: the shell stops it first.
+`Note ancorate`, `Scadenzario`, `AGENTS.md`, `CLAUDE.md`, `README.md`. `keep` are the paths below them that stay:
+`_lexcraft/preesistenti`, where the writer set aside the lawyer's own files that were in the folder before LexCraft wrote
+there; they were never LexCraft's. Each item percent-encoded, the lists comma-separated, sent even with `folders=0`, so
+the line has one shape. The server deletes nothing: the shell stops it first.
 
 ### The shell (lexcraft-app)
 
@@ -52,8 +54,8 @@ On the line, from a thread of its own:
    atomic step: from then on the app never reads it), then removed. The practices' folder path is read before.
 3. **Key.** The online refresh token (revoked online when the network allows, deleted all the same) and the database key.
 4. **Folder**, only with `folders=1` and a folder configured: inside the root, only the entries the server named, each a
-   plain name (no separator, not `.` or `..`); a symbolic link is removed as a link, never followed. The root itself only
-   if it is then empty. Anything else at the root stays, and is said.
+   plain name (no separator, not `.` or `..`), except the `keep` paths and the folders that lead to them; a symbolic
+   link is removed as a link, never followed. The root itself only if it is then empty. Anything else stays, and is said.
 5. **The window's storage** (`clear_all_browsing_data`), then **restart** (`AppHandle::restart`): the first launch again.
 
 **No mixed state.** The steps run in this order and the first one that fails stops the ones after it: data first, so a

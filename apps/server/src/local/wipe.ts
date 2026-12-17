@@ -1,5 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import { ROOT_ENTRIES } from '../work/folder/layout';
+import { PREEXISTING_DIR } from '../work/folder/writer';
 
 /** The web's header on every write (middleware/csrfGuard.ts). */
 const WEB_HEADER = 'x-visualex-client';
@@ -9,12 +10,22 @@ export const WIPE_CONFIRM = 'CANCELLA';
 export const WIPE_WINDOW_MS = 5000;
 
 /**
+ * What stays inside the entries: the lawyer's own files that were in the folder before LexCraft wrote over them, set
+ * aside by the writer (`PREEXISTING_DIR`). They were never LexCraft's, so «Cancella anche le cartelle delle pratiche»
+ * leaves them, and the root with them.
+ */
+export const WIPE_KEEP: readonly string[] = [PREEXISTING_DIR];
+
+const list = (paths: readonly string[]): string => paths.map(encodeURIComponent).join(',');
+
+/**
  * The line that tells the shell to delete this computer's data (spec 2026-12-17-desktop-wipe-local-data-design):
- * `LEXCRAFT_WIPE folders=<0|1> entries=<names>`. The entries are what the folder writer owns at the practices' folder's
- * root, percent-encoded and comma-separated, sent whatever `folders` says so the line has one shape.
+ * `LEXCRAFT_WIPE folders=<0|1> entries=<names> keep=<paths>`. The entries are what the folder writer owns at the
+ * practices' folder's root; `keep` the paths below them that stay (`WIPE_KEEP`, relative to the root, `/`-separated).
+ * Each is percent-encoded and the lists comma-separated, sent whatever `folders` says so the line has one shape.
  */
 export function wipeLine(folders: boolean): string {
-  return `LEXCRAFT_WIPE folders=${folders ? 1 : 0} entries=${ROOT_ENTRIES.map(encodeURIComponent).join(',')}\n`;
+  return `LEXCRAFT_WIPE folders=${folders ? 1 : 0} entries=${list(ROOT_ENTRIES)} keep=${list(WIPE_KEEP)}\n`;
 }
 
 export interface WipeOptions {

@@ -4,7 +4,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
-import { WIPE_WINDOW_MS, wipeLine, wipeRoute } from '../../src/local/wipe';
+import { WIPE_KEEP, WIPE_WINDOW_MS, wipeLine, wipeRoute } from '../../src/local/wipe';
 import { ROOT_ENTRIES } from '../../src/work/folder/layout';
 import { call } from './http';
 
@@ -29,9 +29,13 @@ const WEB = { 'x-visualex-client': 'web' };
 
 describe('the line for the shell', () => {
   it('says whether the folders go, and names the folder\'s own entries, percent-encoded', () => {
-    expect(wipeLine(true)).toBe(`LEXCRAFT_WIPE folders=1 entries=${ROOT_ENTRIES.map(encodeURIComponent).join(',')}\n`);
-    expect(wipeLine(false)).toMatch(/^LEXCRAFT_WIPE folders=0 entries=_lexcraft,Pratiche,Note%20ancorate,/);
-    expect(wipeLine(false)).not.toMatch(/ entries=.* /);
+    expect(wipeLine(true)).toBe(`LEXCRAFT_WIPE folders=1 entries=${ROOT_ENTRIES.map(encodeURIComponent).join(',')} keep=_lexcraft%2Fpreesistenti\n`);
+    expect(wipeLine(false)).toMatch(/^LEXCRAFT_WIPE folders=0 entries=_lexcraft,Pratiche,Note%20ancorate,[^ ]+ keep=[^ ]+\n$/);
+  });
+
+  it('keeps the lawyer\'s own files the writer set aside, inside an entry it names', () => {
+    expect(WIPE_KEEP).toEqual(['_lexcraft/preesistenti']);
+    for (const kept of WIPE_KEEP) expect(ROOT_ENTRIES).toContain(kept.split('/')[0]);
   });
 });
 
