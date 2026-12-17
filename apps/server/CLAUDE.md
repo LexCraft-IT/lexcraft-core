@@ -561,6 +561,16 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `pick` lines the access holder does not take. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
   `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
+  The firm's template (T199, spec `2026-12-17-work-firm-workbook-format-design.md` §6) is edited in place by pure modules, never
+  loaded and saved by a library: `ooxml.ts` (the archive's parts, a scanner that gives each element's offsets, edits as «replace
+  these characters»), `inPlace.ts` (`writeInPlace`: only the cells a plan names change, a cell keeps its `s`, text is an inline
+  string with a `quotePrefix` copy of the style when it looks like a formula, a cell holding a formula is never written and is an
+  `InPlaceRefusal`, `fullCalcOnLoad` is set and the calc chain dropped, every other part is copied byte for byte), `formula.ts`
+  (an A1 tokenizer and `fillDown`) and `lengthen.ts` (`lengthenWorkbook`: an input sheet is given the data and a fifth more rows
+  to the next hundred, by copying its last prepared row, moving every range over it in every sheet, name, validation, conditional
+  format, autofilter and chart; what it cannot read with certainty is a `LengthenStop` with an Italian message, and nothing is
+  returned). `read.ts`'s `openArchive` is the one place that opens an archive under the limits. Their tests build a synthetic
+  template in code (`tests/work/support.firmTemplate.ts`), never a firm's file.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
