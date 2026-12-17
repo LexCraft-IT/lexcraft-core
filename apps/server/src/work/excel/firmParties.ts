@@ -8,7 +8,7 @@ import type { ReadId } from './rows';
 /**
  * The parties of the firm's workbook (spec 2026-12-17-work-firm-workbook-format-design §3): the cells of names a practice, a
  * proceeding or an insolvency holds, turned into subjects of the address book and parties, by the rules of the one-time step
- * `subjects_from_names` (`upgrade/subjectsFromNames.ts`), which this file takes up for the firm's own words:
+ * the one-time step `subjects_from_names` (in the upgrade folder), which this file takes up for the firm's own words:
  *
  * - **One cell, several names**: split on «;» only (never on «e», «,» or «/», which are in company names); the n-th PEC goes to the n-th
  *   lawyer. A PEC with no lawyer's name is a subject named after the address, for the lawyer to rename.
