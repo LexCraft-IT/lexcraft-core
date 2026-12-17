@@ -32,7 +32,9 @@ import { createTemplate, createTemplateSchema, deleteTemplateForGood, listTempla
 import { getLetterhead, getLogo, letterheadSchema, logoQuerySchema, MAX_LOGO_BYTES, putLetterhead, putLogo, removeLogo } from './service/letterhead';
 import { TEMPLATE_FIELDS } from './templates/fields';
 import { builtinSummaries, copySchema, copyTemplate, exportTemplate, fromTemplateSchema, isBuiltin, makeDocument, previewTemplate, readTemplate, TEMPLATE_NAMES_PEOPLE, templateId, templateUseSchema } from './service/templateUse';
-import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
+import { getInsolvency, putInsolvency, putInsolvencySchema, trashInsolvency } from './service/insolvency';
+import { createQuote, createQuoteSchema, getQuote, listQuotes, quoteQuerySchema, restoreQuote, trashQuote, updateQuote, updateQuoteSchema } from './service/quotes';
+import { FEE_DOCUMENT_INCOMPLETE, cancelFeeDocument, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
@@ -90,7 +92,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId', 'quoteId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -436,7 +438,8 @@ router.get('/views/hours', async (req, res) => {
 });
 
 // --- Fee documents, collections and the totals (spec 2026-12-07 §4–§6, §8) ----------------------------------------
-// Records only (G-687): no tax, no page, no fiscal number, no payment deadline; no money moves through LexCraft.
+// Records only (G-687): no fiscal number; no money moves through LexCraft. A document may say the day it is due by
+// (T199, the firm's «Entro il»), which raises nothing of its own.
 
 router.get('/fee-documents', async (req, res) => {
   res.json(await listFeeDocuments(who(req), feeDocumentQuerySchema.parse(req.query)));
@@ -462,11 +465,43 @@ router.post('/fee-documents/:feeDocumentId/issue', async (req, res) => {
 router.post('/fee-documents/:feeDocumentId/reopen', async (req, res) => {
   res.json(await reopenFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
 });
+router.post('/fee-documents/:feeDocumentId/cancel', async (req, res) => {
+  res.json(await cancelFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
 router.delete('/fee-documents/:feeDocumentId', async (req, res) => {
   res.json(await trashFeeDocument(who(req), req.params.feeDocumentId, versionOf(req)));
 });
 router.post('/fee-documents/:feeDocumentId/restore', async (req, res) => {
   res.json(await restoreFeeDocument(who(req), req.params.feeDocumentId, versionQuerySchema.parse(req.body).version));
+});
+// --- Quotes and an insolvency proceeding's data (spec 2026-12-17-work-firm-workbook-format-design §2.5, §2.6) -----
+
+router.get('/quotes', async (req, res) => {
+  res.json(await listQuotes(who(req), quoteQuerySchema.parse(req.query)));
+});
+router.post('/quotes', async (req, res) => {
+  created(res, await createQuote(who(req), createQuoteSchema.parse(req.body)));
+});
+router.get('/quotes/:quoteId', async (req, res) => {
+  res.json(await getQuote(who(req), req.params.quoteId));
+});
+router.patch('/quotes/:quoteId', async (req, res) => {
+  res.json(await updateQuote(who(req), req.params.quoteId, updateQuoteSchema.parse(req.body)));
+});
+router.delete('/quotes/:quoteId', async (req, res) => {
+  res.json(await trashQuote(who(req), req.params.quoteId, versionOf(req)));
+});
+router.post('/quotes/:quoteId/restore', async (req, res) => {
+  res.json(await restoreQuote(who(req), req.params.quoteId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/proceedings/:code/insolvency', async (req, res) => {
+  res.json({ insolvency: await getInsolvency(who(req), req.params.code) });
+});
+router.put('/proceedings/:code/insolvency', async (req, res) => {
+  res.json(await putInsolvency(who(req), req.params.code, putInsolvencySchema.parse(req.body)));
+});
+router.delete('/proceedings/:code/insolvency', async (req, res) => {
+  res.json(await trashInsolvency(who(req), req.params.code, versionOf(req)));
 });
 router.get('/collections', async (req, res) => {
   res.json(await listCollections(who(req), collectionQuerySchema.parse(req.query)));

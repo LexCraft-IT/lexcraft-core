@@ -256,6 +256,58 @@ describe('the migration of a document\'s lines (T169), on a file with documents 
   });
 });
 
+describe('the migration of the firm\'s workbook (T199), on a file with a firm\'s work in it', () => {
+  const FIRM = SHIPPED.find((name) => name.endsWith('_work_firm_workbook')) ?? 'no work_firm_workbook migration';
+  const rows = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+
+  it('keeps every row of the four tables it rebuilds, value by value, gives the new columns their empty value, and takes the new values', () => {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    const before = SHIPPED.filter((name) => name < FIRM);
+    shipInto(sqlDir, before);
+    expect(migrateLocal(local).applied).toEqual(before);
+    seed(local);
+    const db0 = open(local);
+    insert(db0, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(db0, 'work_practices', { id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', status: 'waiting', quote_status: 'sent', quote_amount_cents: 120000, notes: '[PROVA] nota', version: 4, updated_at: NOW });
+    insert(db0, 'work_proceedings', { id: 'a-1', register_id: 'r-1', practice_id: 'p-1', code: 'P-001-A', updated_at: NOW });
+    insert(db0, 'work_events', { id: 'e-1', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0001', type: 'deadline', title: '[PROVA] Deposito', date: '2026-12-10', status: 'filed', channel: 'telematic', receipts_complete: 1, done_date: '2026-12-10', version: 2, updated_at: NOW });
+    insert(db0, 'work_subjects', { id: 's-1', kind: 'person', name: '[PROVA] Rossi', search_name: 'prova rossi', updated_at: NOW });
+    insert(db0, 'work_parties', { id: 'pa-1', register_id: 'r-1', practice_id: 'p-1', subject_id: 's-1', role: 'client', side: 'ours', position: 0, updated_at: NOW });
+    insert(db0, 'work_fee_documents', { id: 'f-1', register_id: 'r-1', practice_id: 'p-1', kind: 'proforma', status: 'issued', number: 'P-001/01', seq: 1, amount_cents: 92000, total_cents: 92000, net_cents: 92000, issued_on: '2026-12-10', updated_at: NOW });
+    const tables = ['work_practices', 'work_events', 'work_parties', 'work_fee_documents'] as const;
+    const kept = Object.fromEntries(tables.map((table) => [table, rows(db0, table)]));
+    db0.close();
+
+    shipInto(sqlDir, [FIRM]);
+    expect(migrateLocal(local).applied).toEqual([FIRM]);
+    const db = open(local);
+    const added: Record<string, Record<string, unknown>> = {
+      work_practices: {},
+      work_events: { receipts_anomaly: 0 },
+      work_parties: {},
+      work_fee_documents: { proceeding_id: null, due_on: null, responsible_member_id: null },
+    };
+    for (const table of tables) expect({ table, rows: rows(db, table) }).toEqual({ table, rows: kept[table].map((row) => ({ ...row, ...added[table] })) });
+    // The new values are taken, and the old guards hold.
+    db.prepare(`UPDATE work_practices SET quote_status = 'rejected' WHERE id = 'p-1'`).run();
+    db.prepare(`UPDATE work_events SET channel = 'unep', receipts_anomaly = 1 WHERE id = 'e-1'`).run();
+    db.prepare(`UPDATE work_parties SET role = 'trustee' WHERE id = 'pa-1'`).run();
+    db.prepare(`UPDATE work_fee_documents SET status = 'cancelled', proceeding_id = 'a-1', due_on = '2027-01-10' WHERE id = 'f-1'`).run();
+    expect(() => db.prepare(`UPDATE work_practices SET quote_status = 'lost' WHERE id = 'p-1'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_events SET channel = 'fax' WHERE id = 'e-1'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_parties SET role = 'witness' WHERE id = 'pa-1'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_fee_documents SET due_on = '10/01/2027' WHERE id = 'f-1'`).run()).toThrow(/CHECK/);
+    insert(db, 'work_quotes', { id: 'q-1', register_id: 'r-1', practice_id: 'p-1', number: 'PP-001', seq: 1, status: 'accepted', updated_at: NOW });
+    insert(db, 'work_insolvencies', { id: 'i-1', register_id: 'r-1', proceeding_id: 'a-1', claim_status: 'filed', updated_at: NOW });
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db_integrity(db)).toBe('ok');
+    db.close();
+  });
+});
+
 describe('the migration of subjects and members, on a file with a firm\'s work in it', () => {
   const REBUILT = ['tasks', 'work_practices', 'work_events', 'work_rules', 'work_diary_entries', 'work_changes'];
   /** What each rebuilt table gains, with the value an old row gets. */

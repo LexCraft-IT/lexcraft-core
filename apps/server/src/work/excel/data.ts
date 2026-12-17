@@ -154,6 +154,7 @@ export async function collectWorkbookRows(tx: WorkTx, registerId: string, today:
       hearingOutcome: event.hearingOutcome,
       channel: event.channel,
       receiptsComplete: event.receiptsComplete,
+      receiptsAnomaly: event.receiptsAnomaly,
       receiptsArchived: event.receiptsArchived,
       receiptsArchivedOn: event.receiptsArchivedOn,
       receivedAtTime: event.receivedAtTime,

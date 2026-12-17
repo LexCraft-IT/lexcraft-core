@@ -38,6 +38,7 @@ export type EventData = {
   hearingOutcome: string | null;
   channel: string | null;
   receiptsComplete: boolean;
+  receiptsAnomaly: boolean;
   receiptsArchived: boolean;
   receiptsArchivedOn: string | null;
   receivedAtTime: string | null;

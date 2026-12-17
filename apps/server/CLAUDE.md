@@ -213,6 +213,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
   `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
   `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
+- The firm's own workbook (T199, `docs/superpowers/specs/2026-12-17-work-firm-workbook-format-design.md` §5, plan
+  `docs/superpowers/plans/2026-12-17-work-firm-workbook-format.md`). A **quote** is `WorkQuote` (`service/quotes.ts`,
+  `/quotes`), apart from the fee documents so that no total of theirs meets it; numbered `PP-001` per register; after
+  each write the practice's `quoteStatus` and `quoteAmountCents` become its latest live quote's. A fee document names a
+  proceeding (by code), a due day and a responsible member, and may be **cancelled** (`POST …/cancel`): it keeps its
+  lines and counts nowhere, its entries leave it, and only a reopen (to a draft) changes it. An insolvency proceeding's
+  own data is `WorkInsolvency` (`service/insolvency.ts`, `/proceedings/:code/insolvency`, written whole by `PUT`). An
+  event's channel may be `unep` or `other`, and `receiptsAnomaly` raises `receipt_anomaly` on a telematic filing or a
+  PEC. A party's role may be `trustee` («Curatore»).
 - A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
   `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
   from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
