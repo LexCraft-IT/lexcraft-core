@@ -46,7 +46,7 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     port = (server.address() as AddressInfo).port;
     const { buildLocalServer } = await import('../../src/local/server');
-    server.on('request', buildLocalServer({ port, webDir, launchSecret, profileId: profile.id, ready: () => { passes += 1; return ready; }, shellLine: (line) => { shellLines.push(line); } }));
+    server.on('request', buildLocalServer({ port, webDir, launchSecret, profileId: profile.id, ready: () => { passes += 1; return ready; }, shellLine: (line) => { shellLines.push(line); }, account: { online: true, choices: () => ({ sources: 'local', glosse: null }), setMode: () => {}, sourcesDir: webDir } }));
   }
   afterAll(async () => {
     open();
@@ -63,6 +63,9 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     }
     // «Cancella i dati di questo computer» (T201) is behind the same guards: no line for the shell without the window.
     expect((await call(port, { method: 'POST', path: '/api/local/wipe', headers: { 'x-visualex-client': 'web' }, body: { confirm: 'CANCELLA', folders: false } })).status).toBe(403);
+    // So is connecting an account (T201): the choices, the sign-out.
+    expect((await call(port, { path: '/api/local/choices' })).status).toBe(403);
+    expect((await call(port, { method: 'POST', path: '/api/local/online/sign-out', headers: { 'x-visualex-client': 'web' }, body: {} })).status).toBe(403);
     expect(shellLines).toEqual([]);
     // Nor does an exchange that is refused.
     expect((await call(port, { method: 'POST', path: SESSION_PATH, headers: { authorization: `Bearer ${randomBytes(32).toString('base64url')}` } })).status).toBe(403);
@@ -86,6 +89,9 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     const wipe = await call(port, { method: 'POST', path: '/api/local/wipe', headers: { ...window(), 'x-visualex-client': 'web' }, body: { confirm: 'CANCELLA', folders: false } });
     expect(wipe.status).toBe(202);
     expect(shellLines).toEqual(["LEXCRAFT_WIPE folders=0\n"]);
+    expect(JSON.parse((await call(port, { path: '/api/local/choices', headers: window() })).text)).toEqual({ sources: 'local', glosse: 'unset' });
+    expect((await call(port, { method: 'POST', path: '/api/local/online/sign-out', headers: { ...window(), 'x-visualex-client': 'web' }, body: {} })).status).toBe(202);
+    expect(shellLines.at(-1)).toBe('LEXCRAFT_SIGN_OUT\n');
     // The health check is answered here, with or without an online origin (G-678 §6 #7).
     expect((await call(port, { path: '/health', headers: window() })).status).toBe(200);
     expect(passes).toBe(1);
