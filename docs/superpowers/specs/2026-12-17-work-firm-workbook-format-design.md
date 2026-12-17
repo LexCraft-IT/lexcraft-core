@@ -344,10 +344,8 @@ LibreOffice without repair, the views fill, «Controllo calcolo» is empty where
 
 ### 6.3 What may enter the repository
 
-The template as it is: no (§ «as measured», three reasons). If the owner wants the app to carry a template (question 1),
-it is **generated** by a script kept in the repository: from the firm's structure, with neutral lists (no courts, people
-«Persona 1…3»), regular validation ranges, no frozen panes, no migration column, its own Leggimi. The script's output is
-checked cell by cell for names, PECs, e-mail addresses and fiscal codes by a test.
+No template: not the firm's (§ «as measured», three reasons), and none generated from it (answer 1). The tests build
+their synthetic templates in code, with «[PROVA]» rows and invented lists.
 
 ### 6.4 Lengthening the template (the owner's answer 3)
 
