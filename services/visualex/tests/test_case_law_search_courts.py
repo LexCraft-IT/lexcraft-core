@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import time
 from datetime import date
@@ -186,7 +187,8 @@ def test_after_a_failed_refresh_the_old_index_keeps_serving(tmp_path):
             raise OSError("down")
         reader._records = broken                           # the reader now raises
         assert (await idx.search(mask, None, None, 1))["totale"] == 1   # the old index serves
-        await asyncio.sleep(0.05)                          # the refresh fails behind the search
+        with contextlib.suppress(OSError):                 # the refresh fails behind the search: wait for it,
+            await idx._building                            # not for a fixed time (a slow runner missed 50 ms)
         assert idx._failed_at is not None
         assert (await idx.search(mask, None, None, 1))["totale"] == 1   # and keeps serving, no new build
     run(scenario())
