@@ -1,6 +1,6 @@
-# VisuaLex Architecture
+# LexCraft Architecture
 
-VisuaLex is a full-stack web application for advanced legal research and visualization. This document provides a comprehensive technical overview of the system architecture, data flow, and component interactions.
+LexCraft is a full-stack web application for advanced legal research and visualization. This document provides a comprehensive technical overview of the system architecture, data flow, and component interactions.
 
 ---
 
@@ -147,7 +147,7 @@ Retrieves and processes legal texts from external sources.
 
 ## MERL-T Sidecar (Optional Subsystem)
 
-When `MERLT_ENABLED=true`, VisuaLex runs an additional **MERL-T** stack (`infra/compose.yml`) — a legal knowledge-graph + RLCF subsystem whose Python is source-vendored in `services/merlt/` (a selective copy of upstream `ALIS_CORE/merlt`).
+When `MERLT_ENABLED=true`, LexCraft runs an additional **MERL-T** stack (`infra/compose.yml`) — a legal knowledge-graph + RLCF subsystem whose Python is source-vendored in `services/merlt/` (a selective copy of upstream `ALIS_CORE/merlt`).
 
 ```mermaid
 graph LR

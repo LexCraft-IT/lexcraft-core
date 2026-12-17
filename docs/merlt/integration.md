@@ -1,6 +1,6 @@
 # MERL-T: runbook di integrazione
 
-MERL-T è il sidecar FastAPI (grafo giuridico + RLCF). Dal 27 settembre 2026 fa parte di `develop` come il resto di VisuaLex; la vecchia linea separata è il tag `archive/visualex-merlt-main`. Il browser non lo chiama mai: tutto passa dal BFF Node su `/api/merlt/*`.
+MERL-T è il sidecar FastAPI (grafo giuridico + RLCF). Dal 27 settembre 2026 fa parte di `develop` come il resto di LexCraft; la vecchia linea separata è il tag `archive/visualex-merlt-main`. Il browser non lo chiama mai: tutto passa dal BFF Node su `/api/merlt/*`.
 
 Questo documento porta da un clone vuoto a uno stack funzionante e spiega come verificare ogni superficie. Per il resto:
 

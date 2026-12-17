@@ -1,4 +1,4 @@
-# VisuaLex development stack.
+# LexCraft development stack (the stack keeps the technical name `visualex`).
 #
 #   default profile   postgres, redis, falkordb, qdrant — the stores
 #   profile "merlt"   mcp-legal-it, merlt-api, merlt-worker

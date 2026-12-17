@@ -292,7 +292,7 @@ limit is 1 MB, and the ingress's own page answers).
 | `errore_interno` | 500 | nothing else: an unexpected failure, whose details stay in the log |
 
 **`trovata`** carries:
-- `identita`: `{corte, numero, anno, archivio?}`, what VisuaLex resolved. `archivio` is always
+- `identita`: `{corte, numero, anno, archivio?}`, what the API resolved. `archivio` is always
   there for the Cassazione. Its key is `cassazione:<archivio>:<numero>:<anno>` or
   `corte_costituzionale:<numero>:<anno>`.
 - `attributi`: the particulars the source has, and only those: `sezione`, `tipo` (sentenza,

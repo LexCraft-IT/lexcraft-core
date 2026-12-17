@@ -1,4 +1,4 @@
-# Running VisuaLex on the deployment host
+# Running LexCraft on the deployment host
 
 The runbook for the production stack (`./start.sh --prod`) on a Linux machine.
 The design behind it: `docs/superpowers/specs/2026-09-29-modular-deployment-design.md`
@@ -64,8 +64,8 @@ publishes it:
    people.
 3. `tailscale serve --bg --https=8443 http://127.0.0.1:8091`.
 4. On another device of the tailnet:
-   `claude mcp add --transport http visualex https://<host>.ts.net:8443/mcp`, then sign in
-   with a VisuaLex account.
+   `claude mcp add --transport http lexcraft-web https://<host>.ts.net:8443/mcp`, then sign in
+   with a LexCraft account.
 
 **Check once that a client cannot forge its address.** The login limit counts each
 device at its own address. From another device, send six logins with a wrong password
@@ -151,7 +151,7 @@ published ports and the private DNS resolvers Docker forwards to.
 **Every rule matches only traffic whose source is the stack's own `app` subnet**
 (`-s $APP_SUBNET`). Other programs' containers on the same machine, on their own Docker
 networks, are never matched: neither their outgoing traffic nor their replies. The one
-effect on them is the intended one: VisuaLex's containers cannot open connections to them.
+effect on them is the intended one: LexCraft's containers cannot open connections to them.
 
 **This is the last step, and on a shared machine it needs the machine owner's agreement.**
 

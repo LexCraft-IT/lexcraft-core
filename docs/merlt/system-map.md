@@ -10,10 +10,10 @@
 >
 > Lo stato verificato sul codice è in [blueprint.md](./blueprint.md) e nelle sezioni MERL-T di `CLAUDE.md`. Questa mappa resta la vista d'insieme «esistente vs. target».
 
-**Scopo.** Documentare **il progetto `VisuaLexAPI`** (questo repository): (a) **cosa è implementato** qui oggi e (b) **come dovrebbe diventare** integrando, slice per slice, le capacità del sottosistema MERL-T. È una mappa di lettura, non un piano di lavoro.
+**Scopo.** Documentare **il progetto `lexcraft-core`** (questo repository): (a) **cosa è implementato** qui oggi e (b) **come dovrebbe diventare** integrando, slice per slice, le capacità del sottosistema MERL-T. È una mappa di lettura, non un piano di lavoro.
 
 **I due repo (per non confonderli).**
-- **`VisuaLexAPI`** (questo repo — **il soggetto di questo documento**) = il **prodotto** rivolto all'avvocato (Quart API + Node BFF + React) + il **sidecar MERL-T** con il codice Python vendorizzato in `services/merlt/` + il **BFF** che lo integra. È dove i loop vengono *cablati e chiusi*.
+- **`lexcraft-core`** (questo repo — **il soggetto di questo documento**) = il **prodotto** rivolto all'avvocato (Quart API + Node BFF + React) + il **sidecar MERL-T** con il codice Python vendorizzato in `services/merlt/` + il **BFF** che lo integra. È dove i loop vengono *cablati e chiusi*.
 - **`ALIS_CORE`** (un checkout accanto a questo, `../ALIS_CORE`) = monorepo di ricerca **upstream**, *solo riferimento*: da lì provengono la visione, la teoria RLCF (tesi), il PRD/UX BMAD e la libreria `services/merlt/` che copiamo selettivamente (vedi `upstream-sync.md`). Non ci sviluppiamo: lo leggiamo per sapere dove andare.
 
 > ⚠️ Questa mappa è **doc-grounded**: sintetizza la documentazione (che ha diverse derive di versione, vedi §8). Le righe marcate ✅ sono verificate nel nostro repo (CLAUDE.md + chiusura loop 2026-05-28); le righe 📦/🧪/📐/🐞 sono asserzioni dei doc di `ALIS_CORE` da verificare contro il codice prima di costruirci sopra.
@@ -22,8 +22,8 @@
 
 | Simbolo | Significato |
 |---|---|
-| ✅ | Implementato **e integrato** in VisuaLex (verificato E2E) |
-| 📦 | Costruito nella **libreria `ALIS_CORE/merlt`**, NON integrato nel prodotto VisuaLex |
+| ✅ | Implementato **e integrato** in LexCraft (verificato E2E) |
+| 📦 | Costruito nella **libreria `ALIS_CORE/merlt`**, NON integrato nel prodotto LexCraft |
 | 🧪 | Sperimentale / non in produzione |
 | 📐 | Progettato (v2 o vision), non costruito |
 | 🐞 | Costruito ma con **bug noti** che ne compromettono la qualità |
@@ -36,16 +36,16 @@ MERL-T è un **«IDE per giuristi»**: l'avvocato pone una domanda giuridica, **
 
 Ma «RLCF» qui si manifesta in **due loop distinti** che condividono authority + consenso:
 
-- **Loop α — Arricchimento del grafo / co-autorialità.** La comunità *costruisce il corpus*: propone nodi/relazioni, vota, e al consenso il nodo entra nel grafo. **Chiuso E2E in VisuaLex.**
-- **Loop β — Ragionamento / qualità delle risposte.** La comunità *addestra il modello*: valuta le risposte Q&A su tre livelli e un policy-gradient aggiorna i pesi di gating/traversal/tool. **Integrato in VisuaLex su `/grafo`** (Slice 4): Q&A asincrona progressiva, canali di feedback e training manuale da admin. Restano aperti gap di qualità (§5, §8.8).
+- **Loop α — Arricchimento del grafo / co-autorialità.** La comunità *costruisce il corpus*: propone nodi/relazioni, vota, e al consenso il nodo entra nel grafo. **Chiuso E2E in LexCraft.**
+- **Loop β — Ragionamento / qualità delle risposte.** La comunità *addestra il modello*: valuta le risposte Q&A su tre livelli e un policy-gradient aggiorna i pesi di gating/traversal/tool. **Integrato in LexCraft su `/grafo`** (Slice 4): Q&A asincrona progressiva, canali di feedback e training manuale da admin. Restano aperti gap di qualità (§5, §8.8).
 
 La co-autorialità (la nostra UX) vive nel **Loop α**. Il **Loop β** è integrato; la frontiera ora è la sua qualità (fonti citate non verificate contro quelle recuperate, steering per nodo, authority per dominio).
 
 ---
 
-## 1. Il progetto VisuaLexAPI (e cosa integra da MERL-T)
+## 1. Il progetto lexcraft-core (e cosa integra da MERL-T)
 
-### 1.1 Cosa eseguiamo (runtime di VisuaLexAPI)
+### 1.1 Cosa eseguiamo (runtime di lexcraft-core)
 - **Python API — Quart, :5000** (`app.py`, `services/visualex/visualex_api/`): ricerca norme, scraping Normattiva/EUR-Lex (Brocardi spento, D-078), export PDF. È il cuore storico del prodotto.
 - **Node BFF — Express + Prisma, :3001** (`apps/server/`): auth, dati utente, e **tutto il traffico MERL-T via `/api/merlt/*`** — il frontend non chiama mai il sidecar `:8000` direttamente.
 - **Frontend — React + Vite, :5173** (`apps/web/app/`, the submodule lexcraft-web): SPA. Le superfici MERL-T sono `/grafo` (grafo + Q&A), `/merlt` (hub «Assistente»), `/merlt/valida`, `/merlt/contribuisci` e la tab «Ingestione» in `/admin`. Il tracking e il side rail passano dal *plugin host*; `ArticleTabContent` importa comunque alcune parti MERL-T in modo diretto. Tutto è dietro i flag `VITE_FEATURE_MERLT` / `VITE_FEATURE_MERLT_GRAPH`.
@@ -56,7 +56,7 @@ La co-autorialità (la nostra UX) vive nel **Loop α**. Il **Loop β** è integr
 - **Criteri di successo (PRD upstream):** 100% risposte con reasoning trace Expert→Source→URN; zero affermazioni non fontate; authority accurata ±10%.
 - **Permessi:** *non* RBAC tradizionale — *«authority score determines influence, not role hierarchy»*.
 
-> VisuaLexAPI adotta questa direzione **selettivamente, slice per slice**: Slice 1→2c, Slice 3 (UX e consenso), Slice 4 (dibattito sul grafo), Loop β (Q&A e NER) e ingestion governance sono fatte. Tutto ciò che segue marca sempre cosa è già **in VisuaLexAPI** (✅) e cosa è ancora solo **upstream** (📦/📐/🧪).
+> lexcraft-core adotta questa direzione **selettivamente, slice per slice**: Slice 1→2c, Slice 3 (UX e consenso), Slice 4 (dibattito sul grafo), Loop β (Q&A e NER) e ingestion governance sono fatte. Tutto ciò che segue marca sempre cosa è già **in lexcraft-core** (✅) e cosa è ancora solo **upstream** (📦/📐/🧪).
 
 ---
 
@@ -93,7 +93,7 @@ flowchart TB
 
 ## 3. Architettura del sottosistema MERL-T (target upstream)
 
-> Questa è l'architettura *interna* del sidecar MERL-T come la definisce `ALIS_CORE`. VisuaLexAPI ne accende le capacità un pezzo per volta (vedi stato ✅/📦 nelle §4–§7); **non tutto è attivo nel nostro runtime**.
+> Questa è l'architettura *interna* del sidecar MERL-T come la definisce `ALIS_CORE`. lexcraft-core ne accende le capacità un pezzo per volta (vedi stato ✅/📦 nelle §4–§7); **non tutto è attivo nel nostro runtime**.
 
 ### 3.1 Layer
 
@@ -163,7 +163,7 @@ Il loop che l'avvocato *guida*. **Chiuso E2E con dati reali il 2026-05-28** (ved
 | 4 | Validazione / voto | voti **pesati per authority** (approve/reject/edit) | FE `ValidationPage` + BFF `validate` → merlt `validate-entity/relation` | ✅ | **vota le proposte dei colleghi** |
 | 5 | Aggregazione / consenso | net_score ≥ ±2.0 → `consensus_reached` (trigger PG) | merlt `consensus_triggers.py` + `enrichment_router:1217` | ✅ (A2 — *root cause: i trigger PG non erano installati*) | — |
 | 6 | Promozione nel grafo | scrittura nodo/arco in FalkorDB, dedup 3 livelli; navigabile su `/grafo` | merlt `entity_writer.py` → FalkorDB; FE `graph/` | ✅ (A3) | **rilegge il nodo su `/grafo`** |
-| 7 | Authority post-esito | delta authority a contributore + votanti concordi; cache lato VisuaLex | merlt `authority.py`/`orchestrator.py`; BFF `authorityCache` | ✅ (A4) | vede authority aggiornata su `/merlt` |
+| 7 | Authority post-esito | delta authority a contributore + votanti concordi; cache lato LexCraft | merlt `authority.py`/`orchestrator.py`; BFF `authorityCache` | ✅ (A4) | vede authority aggiornata su `/merlt` |
 
 **Verifica E2E reale (2026-05-28):** note → 21 entità + 11 relazioni → candidato «Risoluzione del contratto per inadempimento» promosso → 4 voti (authority 0.5) → net_score 2.0 → nodo `:Concetto` collegato `[:DISCIPLINA]` all'art. 1453 c.c. in FalkorDB.
 
@@ -173,7 +173,7 @@ Il loop che l'avvocato *guida*. **Chiuso E2E con dati reali il 2026-05-28** (ved
 
 ## 5. Loop β — Ragionamento / qualità risposte ✅ (con gap)
 
-Il cuore accademico RLCF. **Integrato in VisuaLex** su `/grafo` (Slice 4, decisione A «assorbi»): Q&A sincrona e asincrona progressiva (`MerltQaJob`), feedback multicanale e training RLCF avviato a mano da admin. Il contratto è in `qa-async-progressive-contract.md`. Le righe sotto segnano cosa resta aperto.
+Il cuore accademico RLCF. **Integrato in LexCraft** su `/grafo` (Slice 4, decisione A «assorbi»): Q&A sincrona e asincrona progressiva (`MerltQaJob`), feedback multicanale e training RLCF avviato a mano da admin. Il contratto è in `qa-async-progressive-contract.md`. Le righe sotto segnano cosa resta aperto.
 
 | # | Fase | Meccanismo | Stato | Gap principale |
 |---|---|---|---|---|
@@ -192,7 +192,7 @@ Il cuore accademico RLCF. **Integrato in VisuaLex** su `/grafo` (Slice 4, decisi
 
 ## 6. Infrastruttura condivisa (dettaglio)
 
-- **Authority**: **calcolata da MERL-T** (`/api/v1/profile/full`) e messa in cache dal BFF (`authorityCache.ts`, TTL 1 h, aggiornata quando un voto chiude il consenso). Il BFF la allega (`user_authority`) solo agli eventi di tracking (`eventMapper.ts`); voti e feedback portano solo `user_id` e MERL-T la ricalcola da sé. VisuaLex non ha un percorso per impostare la qualifica, quindi il `B_u` resta al default. **Decadimento temporale (`λ=0.95`) specificato ma non implementato** nel modello live (somma statica). Calibrazione debole (EXP-023).
+- **Authority**: **calcolata da MERL-T** (`/api/v1/profile/full`) e messa in cache dal BFF (`authorityCache.ts`, TTL 1 h, aggiornata quando un voto chiude il consenso). Il BFF la allega (`user_authority`) solo agli eventi di tracking (`eventMapper.ts`); voti e feedback portano solo `user_id` e MERL-T la ricalcola da sé. LexCraft non ha un percorso per impostare la qualifica, quindi il `B_u` resta al default. **Decadimento temporale (`λ=0.95`) specificato ma non implementato** nel modello live (somma statica). Calibrazione debole (EXP-023).
 - **Consenso/disaccordo** — due regimi: net_score ±2.0 (arricchimento) e entropia δ/τ con tassonomia legale a 6 tipi (ANT/LAC/MET/OVR/GER/SPE, `DISAGREEMENT_DETECTION_SPEC`, 📐 non addestrato).
 - **Governance** — tetti costituzionali (credenziali ≤ 0.6, soglia ≥ 0.1), audit log, ciclo di training a 14 giorni (📐).
 
@@ -200,7 +200,7 @@ Il cuore accademico RLCF. **Integrato in VisuaLex** su `/grafo` (Slice 4, decisi
 
 ## 7. Matrice ESISTENTE vs TARGET
 
-| Capability | Libreria `ALIS_CORE` | Integrato in VisuaLex | Note / gap |
+| Capability | Libreria `ALIS_CORE` | Integrato in LexCraft | Note / gap |
 |---|---|---|---|
 | Consenso & privacy | 3 livelli Basic/Learning/Research | ✅ none/basic/full | **enum diversi** (§8) |
 | 5 segnali d'uso (tracking) | adapter feedback | ✅ persistiti (A1) | tassonomia 17 interazioni parzialmente superata |
@@ -224,11 +224,11 @@ Il cuore accademico RLCF. **Integrato in VisuaLex** su `/grafo` (Slice 4, decisi
 
 ## 8. Contraddizioni / incongruenze da risolvere
 
-1. **Enum consenso:** ALIS = `Basic/Learning/Research`; VisuaLex = `none/basic/full`. ✅ *Risolto:* mappa in `glossary.md` (Learning≈basic, Research≈full); verso MERL-T il BFF manda `anonymous/basic/full`.
+1. **Enum consenso:** ALIS = `Basic/Learning/Research`; LexCraft = `none/basic/full`. ✅ *Risolto:* mappa in `glossary.md` (Learning≈basic, Research≈full); verso MERL-T il BFF manda `anonymous/basic/full`.
 2. **`check-article`:** doc vecchi `in_graph: bool`; doc/codice attuali `exists: bool`. Il nostro `graphClient` usa `exists` (corretto).
 3. **Porte MERL-T:** doc oscillano tra `:8000` e `:8001`; il nostro compose espone `:8000` dall'host. Regola ferma: **il FE non chiama mai `:8000`**, tutto via BFF `/api/merlt/*`.
 4. **Authority pesi `α/β/γ`:** `0.4/0.4/0.2` (RLCF.md) vs `0.3/0.5/0.2` (tesi/impl). Scegliere il canonico.
-5. **Esperti v1 vs v2:** in VisuaLex girano gli esperti v1, ma con il ciclo ReAct e i tool registrati (inclusi quelli di `mcp-legal-it`) quando `MERLT_REACT_ENABLED` è attivo (default `true` in compose). La classe `ExpertWithTools` della v2 non esiste.
+5. **Esperti v1 vs v2:** in LexCraft girano gli esperti v1, ma con il ciclo ReAct e i tool registrati (inclusi quelli di `mcp-legal-it`) quando `MERLT_REACT_ENABLED` è attivo (default `true` in compose). La classe `ExpertWithTools` della v2 non esiste.
 6. **`merlt/contract-matrix.md`** dichiarava ~44 endpoint «implementato» che il BFF non monta. ✅ *Risolto il 2026-09-25:* la matrice è stata rigenerata dai router montati (il banner precedente era a sua volta superato).
 7. **`merlt/integration.md`** aveva un `MERLT_ROOT=…/ALIS_CORE/merlt` hardcoded e descriveva superfici mai montate. ✅ *Risolto il 2026-09-25:* riscritto come runbook da zero.
 8. **Bug pipeline (β):** ⚠️ *In parte risolto.* `GraphSearchTool` ora usa `.query()`; gli esperti lavorano in ReAct con i propri tool. Resta aperto il grounding: le fonti citate dall'LLM non sono verificate contro quelle recuperate e non hanno provenance.
@@ -258,7 +258,7 @@ Il **Loop β** è ora sul grafo stesso (Slice 4). La sua co-autorialità passa d
 - `services/merlt/docs/experiments/EXP-021…`, `EXP-023…` — validazione empirica del loop.
 - `services/merlt/docs/MERL_T_IMPLEMENTATION_STATUS.md`, `PIANO_DEFINITIVO_INTEGRAZIONE.md`, `architecture/PIPELINE_ANALYSIS.md` — stato e bug.
 
-**Implementazione (VisuaLexAPI):**
+**Implementazione (lexcraft-core):**
 - `blueprint.md`: architettura verificata sul codice.
 - `CLAUDE.md` (sezioni MERL-T, da Slice 1 a Loop β #2): verità del nostro repo.
 - `slices/rlcf-loop/sprint-plan.md` — chiusura Loop α E2E.
