@@ -310,7 +310,9 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
     if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [`Nell'app il documento è della pratica ${app.practice.code}: non si sposta.`]);
     const held = accounting.collections.get(app.id) ?? [];
     const heldSum = held.reduce((sum, entry) => sum + entry.amountCents, 0);
-    const current: Record<string, unknown> = { reason: app.reason, amountCents: app.amountCents, dueOn: app.dueOn, notes: app.notes, responsibleMemberId: app.responsibleMemberId, proceeding: app.proceeding?.code ?? null, invoiceNumber: app.invoiceNumber };
+    // The sheet's «Importo totale» is the document's total: for a note the file does not amount (made in the app, with lines of its own)
+    // that is its total and not the fee that `amountCents` holds, so the export's own file reads back as it was written.
+    const current: Record<string, unknown> = { reason: app.reason, amountCents: ownsAmounts(app, accounting) ? app.amountCents : (app.totalCents ?? app.amountCents), dueOn: app.dueOn, notes: app.notes, responsibleMemberId: app.responsibleMemberId, proceeding: app.proceeding?.code ?? null, invoiceNumber: app.invoiceNumber };
     const patch: Record<string, unknown> = {};
     const shown: Record<string, { before: unknown; after: unknown }> = {};
     for (const [key, value] of Object.entries(wanted)) {

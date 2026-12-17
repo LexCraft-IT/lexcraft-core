@@ -1081,4 +1081,18 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     );
     expect(rowsOfAccounting(res).map((row) => [row.code, row.outcome])).toEqual([['PP-001', 'conflict'], ['PP-002', 'conflict']]);
   });
+
+  it('reads the «Importo totale» of a fee note made in the app as its total, not its fee: the same total is unchanged, another a conflict', async () => {
+    const api = await lawyer();
+    await seeded(api, { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] });
+    const practice = await prisma.workPractice.findFirstOrThrow({ where: { code: 'P-001' } });
+    await prisma.workFeeDocument.create({
+      data: { registerId: practice.registerId, practiceId: practice.id, kind: 'proforma', status: 'issued', number: 'P-001/09', seq: 9, issuedOn: '2027-04-01', amountCents: 100_000, totalCents: 122_000, netCents: 122_000, linesJson: '{"feeCents":100000}', taxRegime: 'ordinary' },
+    });
+    const row = (total: number): Record<string, Cell> => ({ Codice: 'P-001/09', Pratica: 'P-001', Tipo: 'Parcella', Data: { day: '2027-04-01' }, 'Importo totale (€)': total, Stato: 'Emessa' });
+    const same = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }], accounting: [row(1220)] }));
+    expect(same.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    const other = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }], accounting: [row(1000)] }));
+    expect(other.body.totals).toMatchObject({ conflict: 1 });
+  });
 });
