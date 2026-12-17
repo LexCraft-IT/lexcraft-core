@@ -24,7 +24,7 @@ answers (§9). citex itself is not touched while its 1.1.1 (the shared suffix ta
   source does not give» is, today, every link in the reading text.
 - **The desktop app** has no citex: G-761 (12 December) puts its weights in the self-hosted app with the
   deduced references on, but the brief of 10 December holds the weights until the two points of
-  `.superpowers/2026-12-10-citex-pesi-dati-personali-e-termini.md` are closed (§7, question 1).
+  the owners' note of 10 December on the weights are closed (§7, question 1).
 
 ## 2. Inventory
 
@@ -75,7 +75,7 @@ Each text was fetched from the host's own cache in under 3 s.
 What follows from them:
 
 - **4 to 6 ms per character on the host** (2 CPUs), in line with the 4.5 ms of the
-  30,000-character reading on Teodora in November (`citex-accensione.md`). A short article of the Civil Code takes a few seconds, a long article of the Code of
+  30,000-character reading on a test machine in November. A short article of the Civil Code takes a few seconds, a long article of the Code of
   Civil Procedure half a minute, and a decision three minutes.
 - So **nothing but the notes can be read while the reader waits**, as today. Everything else is read
   before (public texts, §4) or after (texts written by users, §5), and the parser's links stay until
@@ -97,10 +97,10 @@ asks** and **how much is read**.
    first character; `note` stays for the notes of the formats that keep them outside the text. A text
    over `CITEX_MAX_CHARS` is read in windows cut at a paragraph break, the spans moved back to the
    whole text's offsets (the core's `Offsets` already counts both UTF-16 and the projection).
-2. **Read before anyone asks.** Palazzo, which prepares the codes' cache every night (T195), reads the
+2. **Read before anyone asks.** The machine that prepares the codes' cache every night (T195) reads the
    same articles with citex and delivers the answers with the texts, under the same key. Since the key
    is the text's fingerprint, a night reads only what is new or changed: the first night reads the
-   prepared list, the following ones almost nothing. Palazzo runs the same citex image at the same tag
+   prepared list, the following ones almost nothing. It runs the same citex image at the same tag
    as the host (the engine id is in the key: a different engine simply misses).
 3. **While a reader waits**, nothing changes: a text whose answer is not on disk gets the parser's
    links and, if it is short (the notes, the ceiling of today), a reading starts for the next reader.
@@ -155,7 +155,7 @@ Two ways the app gets citex links, in this order:
    - **Where it is downloaded from**: our server, behind the account's login, and not the GitHub release
      of the private `LexCraft-IT/citex` repository (a user cannot read a private release, and a token in
      the app would give everyone the repository). The app carries in its signed code the SHA-256 of the
-     weights' `SHA256SUMS` (as `citex-accensione.md` does for the host); it refuses any other file, and
+     weights' `SHA256SUMS` (as the host's switch-on list does); it refuses any other file, and
      citex itself refuses wrong weights (`WrongWeights`). A new citex release is a new app release with
      the new digest.
    - **Not built before question 1 is answered.**
@@ -202,7 +202,7 @@ One small PR per surface, each with tests, an independent review and green CI:
    with the threshold; the edges file.
 3. Web: the whole article drawn from citex's spans, the deduced look; the dossier reader and Study Mode
    drawn as the main reader.
-4. Palazzo: citex beside the codes' cache, delivered with it (with the palazzo-cache session).
+4. The night's preparation: citex beside the codes' cache, delivered with it (with the palazzo-cache session).
 5. Core and web: decisions.
 6. If question 3 is yes: glosses, discussions, notes on the web.
 7. App: spans by fingerprint from the server for a linked account.
@@ -222,6 +222,6 @@ One small PR per surface, each with tests, an independent review and green CI:
 3. **Texts written by users** (§5), which G-623 keeps out of citex: (a) glosses and discussions (public)
    and one's own notes on the web, read when saved — recommended; (b) only glosses and discussions;
    (c) none.
-4. **How many articles to precompute** (§4): (a) the list Palazzo already prepares, growing with the
+4. **How many articles to precompute** (§4): (a) the list the night's preparation already covers, growing with the
    reading counts — recommended; (b) the whole codes once (Costituzione, c.c., c.p.c., c.p., c.p.p.),
    which costs Normattiva hours of polite reading the first time and little after.
