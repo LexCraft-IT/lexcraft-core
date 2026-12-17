@@ -138,7 +138,12 @@ export function getQuote(userId: string, id: string): Promise<Quote> {
 }
 
 export function createQuote(userId: string, input: z.infer<typeof createQuoteSchema>): Promise<Quote> {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId) => answer(tx, await createQuoteIn(tx, registerId, input)));
+}
+
+/** A quote made inside the caller's transaction (the import makes them too): the row. */
+export async function createQuoteIn(tx: WorkTx, registerId: string, input: z.infer<typeof createQuoteSchema>): Promise<WorkQuote> {
+  {
     const practice = await livePractice(tx, registerId, input.practice);
     const data = {
       proceedingId: (await proceedingIdOf(tx, practice.id, input.proceeding)) ?? null,
@@ -168,25 +173,30 @@ export function createQuote(userId: string, input: z.infer<typeof createQuoteSch
     const row = await tx.workQuote.create({ data: { ...data, registerId, practiceId: practice.id, number, seq } });
     await logChanges(tx, registerId, 'quote', practice.code, null, { ...data, number });
     await followLatestQuote(tx, registerId, practice.id);
-    return answer(tx, row);
-  });
+    return row;
+  }
 }
 
 export function updateQuote(userId: string, id: string, input: z.infer<typeof updateQuoteSchema>): Promise<Quote> {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId) => answer(tx, await updateQuoteIn(tx, registerId, id, input)));
+}
+
+/** `updateQuote` inside the caller's transaction: the row as it is after the write. */
+export async function updateQuoteIn(tx: WorkTx, registerId: string, id: string, input: z.infer<typeof updateQuoteSchema>): Promise<WorkQuote> {
+  {
     const row = await liveQuote(tx, registerId, id);
     assertVersion(row.version, input.version);
     const { version: _version, proceeding, ...rest } = input;
     const patch = { ...rest, ...(proceeding !== undefined ? { proceedingId: await proceedingIdOf(tx, row.practiceId, proceeding) } : {}) };
     const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return answer(tx, row);
+    if (Object.keys(diff).length === 0) return row;
     await assertAssignable(tx, patch.responsibleMemberId, row.responsibleMemberId);
     assertUpdated((await tx.workQuote.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
     const code = (await tx.workPractice.findUniqueOrThrow({ where: { id: row.practiceId }, select: { code: true } })).code;
     await logChanges(tx, registerId, 'quote', code, row, diff);
     await followLatestQuote(tx, registerId, row.practiceId);
-    return answer(tx, await tx.workQuote.findUniqueOrThrow({ where: { id: row.id } }));
-  });
+    return tx.workQuote.findUniqueOrThrow({ where: { id: row.id } });
+  }
 }
 
 export function trashQuote(userId: string, id: string, version: number) {

@@ -8,8 +8,8 @@ import { createPracticeSchema, updatePracticeSchema } from '../service/practices
 import { createProceedingSchema, updateProceedingSchema } from '../service/proceedings';
 import { COMPUTING_SETTINGS, createRuleSchema, updateRuleSchema } from '../service/rules';
 import * as v from '../validation';
-import { SHEETS, labelOf, sheetOf, type Column, type SheetId, type SheetLayout } from './layout';
-import type { ImportRow, ReadSheets, SheetRows } from './rows';
+import { SHEETS, labelOf, sheetOf, type Column, type SheetId } from './layout';
+import type { ImportRow, ReadId, ReadSheets, SheetRows } from './rows';
 
 /**
  * The plan of an import (spec §5.10): what each row of the workbook would do to the register, decided before anything is
@@ -40,11 +40,14 @@ import type { ImportRow, ReadSheets, SheetRows } from './rows';
  * event's write, never by this plan: it has no row here.
  */
 
+/** What the plan needs of a sheet's layout: LexCraft's own, or the firm's (`firmLayout.ts`). */
+export type PlanLayout = { name: string; columns: readonly Column[] };
+
 export type Outcome = 'create' | 'update' | 'unchanged' | 'conflict' | 'invalid';
 export type Change = { field: string; before: string | null; after: string | null };
 export type RowReport = { line: number; code: string | null; outcome: Outcome; reasons: string[]; notes: string[]; changes: Change[] };
 export type SheetReport = {
-  id: SheetId;
+  id: ReadId;
   name: string;
   /** Why the sheet cannot be read at all, or null. */
   error: string | null;
@@ -57,20 +60,56 @@ export type SheetReport = {
 };
 
 /** What the apply does, in the order it does it. `sheet` and `line` name the row, for a refusal midway. */
-type Where = { sheet: SheetId; line: number };
+type Where = { sheet: ReadId; line: number };
 export type Op = Where &
   (
     | { kind: 'rule'; mode: 'create' | 'update'; code: string; input: Record<string, unknown> }
     | { kind: 'holiday'; mode: 'create' | 'update'; date: string; court: string; label: string }
     | { kind: 'list'; mode: 'create' | 'update'; list: string; value: string; position?: number; area?: string | null }
-    | { kind: 'practice'; mode: 'create' | 'update'; code: string; input: Record<string, unknown> }
+    | { kind: 'practice'; mode: 'create' | 'update'; code: string; input: Record<string, unknown>; people?: PeopleNames }
     | { kind: 'proceeding'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown> }
-    | { kind: 'event'; mode: 'create' | 'update'; code: string; proceeding: string; input: Record<string, unknown>; manualOverride?: string | null; status?: string }
-    | { kind: 'diary'; practice: string; input: Record<string, unknown> }
+    | { kind: 'event'; mode: 'create' | 'update'; code: string; proceeding: string; input: Record<string, unknown>; manualOverride?: string | null; status?: string; people?: PeopleNames; writtenDay?: string | null }
+    | { kind: 'diary'; practice: string; input: Record<string, unknown>; people?: PeopleNames }
+    // The firm's format (`firmPlan.ts`): subjects of the address book, the parties of a practice or of a proceeding, quotes, fee
+    // notes, an insolvency's own data.
+    | { kind: 'subject'; mode: 'create'; ref: string; name: string; subjectKind: 'person' | 'organisation'; pec: string | null }
+    | { kind: 'subject'; mode: 'pec'; id: string; pec: string }
+    | { kind: 'party'; practice: string; proceeding: string | null; role: string; subject: SubjectRef }
+    | { kind: 'quote'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown>; people?: PeopleNames }
+    | { kind: 'feeNote'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown>; state: 'draft' | 'issued' | 'cancelled'; issuedOn: string | null; collection: { cents: number; day: string } | null; people?: PeopleNames }
+    | { kind: 'insolvency'; proceeding: string; input: Record<string, unknown> }
   );
 
+/** The members a row names that the firm has none for, by the field they go in: the written names, which the apply's choices resolve. */
+export type PeopleNames = Record<string, string>;
+/** The subject a party is of: one of the address book, or one the same import makes (`ref`, the key of the `subject` operation). */
+export type SubjectRef = { id: string } | { ref: string };
+
+/**
+ * What the firm's format adds to the row of a practice or of a proceeding (spec 2026-12-17 §3): the parties its cells name. Asked once
+ * a row is known to be valid, for a row that is new as for one the register has, and answered with what the row would change
+ * (`changes`), what the lawyer should know (`notes`), the operations that write it, and the reasons the row is refused for.
+ */
+export type RowHooks = {
+  parties(row: ImportRow, at: { practice: string; proceeding: string | null; isNew: boolean }): { changes: Change[]; notes: string[]; ops: Op[]; problems: string[] };
+};
+
 /** `eventCodes`: every well-formed event code the file names, on a row that is skipped too: the app gives none of them to an event of its own. */
-export type Plan = { eventCodes: string[]; reports: SheetReport[]; ops: Op[]; ignored: string[]; blocking: string[] };
+export type Plan = {
+  eventCodes: string[];
+  reports: SheetReport[];
+  ops: Op[];
+  ignored: string[];
+  blocking: string[];
+  /** The firm's format: what waits for the lawyer's choice (`firmPlan.ts`). */
+  choices?: Choices;
+};
+
+/** What a firm's workbook leaves to the lawyer: the names that are no member, and the subjects a name could be (spec §3, §4). */
+export type Choices = {
+  people: { key: string; name: string; rows: number; sheets: string[]; reason: 'composite' | 'party' | null }[];
+  subjects: { key: string; name: string; rows: number; candidates: { id: string; name: string; pec: string | null; kind: string }[] }[];
+};
 
 export const MAX_REPORTED = 500;
 /**
@@ -86,18 +125,18 @@ const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data s
 /** The highest «Posizione» of a list value. */
 export const MAX_POSITION = 100_000;
 
-const emptyCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
+export const emptyCounts = (): Record<Outcome, number> => ({ create: 0, update: 0, unchanged: 0, conflict: 0, invalid: 0 });
 
 // --- Showing a value in the layout's words -----------------------------------------------------------------------
 
-const euro = (cents: number): string => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
+export const euro = (cents: number): string => `${(cents / 100).toFixed(2).replace('.', ',')} €`;
 export const italianDay = (day: string): string => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
 
 /** The key a column's value has among the model's fields: a member column is written as its member's id. */
-const keyOf = (column: Column): string => (column.member ? (column.field as string) : column.key);
+export const keyOf = (column: Column): string => (column.member ? (column.field as string) : column.key);
 
 /** A stored value as the lawyer reads it: a label for a fixed list, `Sì`/`No`, euro, a day as GG/MM/AAAA. Long text is cut. A member's id is the member's name. */
-function show(column: Column, value: unknown, book?: MemberBook): string | null {
+export function show(column: Column, value: unknown, book?: MemberBook): string | null {
   if (value === null || value === undefined) return null;
   if (column.member) return typeof value === 'string' ? (book?.nameOf(value) ?? null) : null;
   if (typeof value === 'boolean') return value ? 'Sì' : 'No';
@@ -110,7 +149,7 @@ function show(column: Column, value: unknown, book?: MemberBook): string | null 
 const same = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
 
 /** The fields of a row that differ from what the app has: the patch (model values) and the changes (shown). */
-function diffRow(sheet: SheetLayout, row: ImportRow, current: (key: string) => unknown, skip: ReadonlySet<string>, book?: MemberBook): { patch: Record<string, unknown>; changes: Change[] } {
+export function diffRow(sheet: PlanLayout, row: ImportRow, current: (key: string) => unknown, skip: ReadonlySet<string>, book?: MemberBook): { patch: Record<string, unknown>; changes: Change[] } {
   const patch: Record<string, unknown> = {};
   const changes: Change[] = [];
   for (const column of sheet.columns) {
@@ -126,7 +165,7 @@ function diffRow(sheet: SheetLayout, row: ImportRow, current: (key: string) => u
 }
 
 /** What a new row would hold, column by column, in the layout's words: the input columns that have a value, `include` ones only. */
-function createdChanges(sheet: SheetLayout, input: Record<string, unknown>, include: (column: Column) => boolean, book?: MemberBook): Change[] {
+export function createdChanges(sheet: PlanLayout, input: Record<string, unknown>, include: (column: Column) => boolean, book?: MemberBook): Change[] {
   return sheet.columns.filter((column) => column.kind === 'input' && include(column) && input[keyOf(column)] != null).map((column) => ({ field: column.header, before: null, after: show(column, input[keyOf(column)], book) }));
 }
 
@@ -134,12 +173,12 @@ function createdChanges(sheet: SheetLayout, input: Record<string, unknown>, incl
  * What names a new row of a sheet whose rows have no code (a holiday's day and court, a list and its value, a diary entry's
  * practice and day), in the layout's words: without it the preview would say only the line of the file.
  */
-function namedBy(sheet: SheetLayout, values: Record<string, unknown>): Change[] {
+export function namedBy(sheet: PlanLayout, values: Record<string, unknown>): Change[] {
   return createdChanges(sheet, values, (column) => column.key in values);
 }
 
 /** The reasons a schema gives for a refusal, with the header of the column each is about. The messages are fixed text. */
-function reasonsOf(sheet: SheetLayout, error: z.ZodError): string[] {
+export function reasonsOf(sheet: PlanLayout, error: z.ZodError): string[] {
   const out = error.issues.map((issue) => {
     const key = issue.path[0];
     const column = typeof key === 'string' ? sheet.columns.find((candidate) => candidate.key === key || candidate.field === key) : undefined;
@@ -149,12 +188,12 @@ function reasonsOf(sheet: SheetLayout, error: z.ZodError): string[] {
 }
 
 /** The row's values without the nulls, for a row that is new: nothing is cleared that was never there. */
-const forCreate = (values: Record<string, unknown>, drop: ReadonlySet<string>): Record<string, unknown> =>
+export const forCreate = (values: Record<string, unknown>, drop: ReadonlySet<string>): Record<string, unknown> =>
   Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== null && value !== undefined && !drop.has(key)));
 
 // --- What the register holds ----------------------------------------------------------------------------------------
 
-async function loadState(tx: WorkTx, registerId: string) {
+export async function loadState(tx: WorkTx, registerId: string, ledger: PeopleLedger | null = null) {
   const [rules, holidays, lists, practices, proceedings, events, diary, members] = await Promise.all([
     tx.workRule.findMany({}),
     tx.workHoliday.findMany({ where: { deletedAt: null } }),
@@ -171,7 +210,7 @@ async function loadState(tx: WorkTx, registerId: string) {
     event: new Set(await givenCodes(tx, registerId, 'event')),
   };
   return {
-    members: new MemberBook(members),
+    members: new MemberBook(members, ledger),
     rules: new Map(rules.map((row) => [row.code, row])),
     holidays: new Map(holidays.map((row) => [`${row.court}|${row.date}`, row])),
     lists: new Map(lists.map((row) => [`${row.list}|${row.value}`, row])),
@@ -183,12 +222,12 @@ async function loadState(tx: WorkTx, registerId: string) {
     given,
   };
 }
-type State = Awaited<ReturnType<typeof loadState>>;
+export type State = Awaited<ReturnType<typeof loadState>>;
 
 // --- The firm's members, by name ---------------------------------------------------------------------------------------
 
 type MemberRow = { id: string; name: string; shortName: string | null; state: string; deletedAt: Date | null };
-type Found = { id: string; state: string } | { problem: string };
+type Found = { id: string; state: string } | { problem: string } | { pending: string };
 
 /**
  * The members of the firm as a workbook names them (spec 2026-12-03-work-soggetti-members-design §4): a written name is a
@@ -196,11 +235,18 @@ type Found = { id: string; state: string } | { problem: string };
  * the trash) are looked for. Two members it could be, or none, is a refusal of the row: a name is never guessed and a member
  * is never made by an import.
  */
-class MemberBook {
+/**
+ * The names a firm's workbook gives to members that the firm does not have (spec 2026-12-17 §4), by `nameKey`: the name as first
+ * written, how many rows use it, and in which sheets. The preview lists them; the lawyer chooses for each.
+ */
+export type PeopleLedger = Map<string, { name: string; rows: number; sheets: Set<string> }>;
+
+export class MemberBook {
   private readonly live = new Map<string, MemberRow[]>();
   private readonly names = new Map<string, string>();
 
-  constructor(rows: readonly MemberRow[]) {
+  /** With a ledger a name that is no member is not a refusal of the row: it is written in the ledger, and the row waits for a choice. */
+  constructor(rows: readonly MemberRow[], readonly ledger: PeopleLedger | null = null) {
     for (const row of rows) {
       // The name of a member, trashed ones too: «before» of a change may name one.
       this.names.set(row.id, row.name);
@@ -219,6 +265,7 @@ class MemberBook {
   find(text: string): Found {
     const matches = [...new Map((this.live.get(nameKey(text)) ?? []).map((row) => [row.id, row])).values()];
     const shown = Array.from(text.trim()).slice(0, 80).join('');
+    if (matches.length === 0 && this.ledger !== null && shown.trim() !== '') return { pending: shown };
     if (matches.length === 0) return { problem: `«${shown}» non è un membro dello studio: l'importazione non crea membri.` };
     if (matches.length > 1) return { problem: `«${shown}» corrisponde a più membri dello studio: scrivere il nome per esteso.` };
     return { id: matches[0].id, state: matches[0].state };
@@ -230,7 +277,7 @@ class MemberBook {
  * (an id, or null for an empty cell). Returns the reasons the row is refused for: a name that is no one, that is two, or a
  * member who left the firm and is not the one the row already has (`current`). A column the sheet does not have is not touched.
  */
-function resolveMembers(layout: SheetLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): string[] {
+export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): string[] {
   const problems: string[] = [];
   for (const column of layout.columns) {
     if (!column.member || !(column.key in row.values)) continue;
@@ -242,7 +289,15 @@ function resolveMembers(layout: SheetLayout, row: ImportRow, current: (field: st
       continue;
     }
     const found = book.find(String(written));
-    if ('problem' in found) {
+    if ('pending' in found) {
+      // A name the firm has no member for: the row goes on without the field, and the choice made at the apply gives it its value.
+      (row.people ??= {})[field] = found.pending;
+      const key = nameKey(found.pending);
+      const entry = book.ledger?.get(key) ?? { name: found.pending, rows: 0, sheets: new Set<string>() };
+      entry.rows += 1;
+      entry.sheets.add(layout.name);
+      book.ledger?.set(key, entry);
+    } else if ('problem' in found) {
       problems.push(`${column.header}: ${found.problem}`);
     } else if (found.state === 'left' && found.id !== current(field)) {
       problems.push(`${column.header}: ${book.nameOf(found.id)} ha lasciato lo studio.`);
@@ -255,7 +310,7 @@ function resolveMembers(layout: SheetLayout, row: ImportRow, current: (field: st
 
 // --- Reporting ----------------------------------------------------------------------------------------------------
 
-class Reporter {
+export class Reporter {
   readonly rows: RowReport[] = [];
   readonly counts = emptyCounts();
   private truncated = false;
@@ -263,7 +318,8 @@ class Reporter {
 
   add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
     this.counts[outcome] += 1;
-    if (outcome === 'unchanged') return;
+    // A row with nothing to do is not listed, unless it has something to say (the firm's parties the app has and the file does not).
+    if (outcome === 'unchanged' && notes.length === 0) return;
     // An update that moves a date, an origin, a rule or a state is never left out of the list for want of room.
     const always = outcome === 'update' && changes.some((change) => ALWAYS_REPORTED.has(change.field));
     if (this.rows.length >= MAX_REPORTED && !always) {
@@ -281,13 +337,13 @@ class Reporter {
   }
 }
 
-const NO_CODE = 'Riga senza codice: non viene importata.';
+export const NO_CODE = 'Riga senza codice: non viene importata.';
 const TWICE = 'Il codice compare più volte nel foglio: nessuna delle righe viene importata.';
-const TRASHED = "La riga è nel cestino dell'app: ripristinarla prima.";
-const USED_BEFORE = 'Il codice è stato usato in passato: non si riusa.';
+export const TRASHED = "La riga è nel cestino dell'app: ripristinarla prima.";
+export const USED_BEFORE = 'Il codice è stato usato in passato: non si riusa.';
 
 /** The rows with a code that is not alone in the sheet. */
-function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) => string | null): Set<string> {
+export function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) => string | null): Set<string> {
   const seen = new Map<string, number>();
   for (const row of rows) {
     const key = keyOf(row);
@@ -297,7 +353,7 @@ function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) => strin
 }
 
 /** The refusals every row shares: a cell that cannot be read, no code, a code twice. Null when the row goes on. */
-function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: string[] } | null {
+export function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: string[] } | null {
   if (row.problems.length > 0) return { outcome: 'invalid', reasons: row.problems };
   if (needsCode && row.code === null) return { outcome: 'invalid', reasons: [NO_CODE] };
   if (needsCode && row.code !== null && twice.has(row.code)) return { outcome: 'conflict', reasons: [TWICE] };
@@ -311,7 +367,7 @@ const BACKWARD_MONTHS = 'Un termine a ritroso si conta solo in giorni.';
  * gives, the highest plus one, is computed exactly (a longer run of digits is not a safe integer). An event's code is also
  * held to its format here, so one malformed row is a row refused and not an import stopped.
  */
-function numberedRefusal(kind: 'practice' | 'proceeding' | 'event', code: string): string | null {
+export function numberedRefusal(kind: 'practice' | 'proceeding' | 'event', code: string): string | null {
   if (kind === 'event' && !v.EVENT_CODE.test(code)) return 'Codice evento non valido (esempio: E-0001).';
   if (/\d{7,}/.test(code)) return 'Il codice ha troppe cifre: al massimo sei dopo il prefisso.';
   return null;
@@ -398,8 +454,8 @@ const RULE_DEFAULTS = { summerSuspension: false, holidayPolicy: 'extend', saturd
 const NOT_VALIDATED_NEW = "Nel file è segnata come validata: arriva non validata, la validazione si fa nell'app.";
 const NOT_VALIDATED_KEPT = "Nel file è segnata come validata, ma la validazione si fa solo nell'app: resta non validata.";
 
-function planRules(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>): void {
-  const layout = sheetOf('rules');
+export function planRules(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>, layoutOverride?: PlanLayout): void {
+  const layout = layoutOverride ?? sheetOf('rules');
   const twice = duplicated(sheet.rows, (row) => row.code);
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -458,8 +514,8 @@ function planRules(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
 
 const holidaySchema = z.object({ date: v.day, label: v.shortText.min(1, { message: "L'etichetta è obbligatoria." }), court: v.text(200) });
 
-function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]): void {
-  const layout = sheetOf('holidays');
+export function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], layoutOverride?: PlanLayout): void {
+  const layout = layoutOverride ?? sheetOf('holidays');
   const keyOf = (row: ImportRow): string | null => (typeof row.values.date === 'string' ? `${(row.values.court as string | null) ?? ''}|${row.values.date}` : null);
   const twice = duplicated(sheet.rows, keyOf);
   for (const row of sheet.rows) {
@@ -494,8 +550,8 @@ function planHolidays(sheet: SheetRows, reporter: Reporter, state: State, ops: O
   }
 }
 
-function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]): void {
-  const layout = sheetOf('lists');
+export function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], layoutOverride?: PlanLayout): void {
+  const layout = layoutOverride ?? sheetOf('lists');
   const keyOf = (row: ImportRow): string | null => (typeof row.values.list === 'string' && typeof row.values.value === 'string' ? `${row.values.list}|${row.values.value.trim()}` : null);
   const twice = duplicated(sheet.rows, keyOf);
   const position = layout.columns.find((column) => column.key === 'position') as Column;
@@ -565,8 +621,8 @@ function planLists(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
 
 const IDENTITY = new Set(['code']);
 
-function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>): void {
-  const layout = sheetOf('practices');
+export function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], available: Set<string>, layoutOverride?: PlanLayout, hooks?: RowHooks): void {
+  const layout = layoutOverride ?? sheetOf('practices');
   const twice = duplicated(sheet.rows, (row) => row.code);
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -592,15 +648,23 @@ function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: 
     }
     if (app) {
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], IDENTITY, state.members);
-      if (Object.keys(patch).length === 0) {
-        reporter.add(row, 'unchanged');
+      const waiting = row.people !== undefined;
+      const extra = hooks?.parties(row, { practice: code, proceeding: null, isNew: false });
+      if (extra && extra.problems.length > 0) {
+        reporter.add(row, 'invalid', extra.problems);
+        continue;
+      }
+      if (waiting) changes.push(...pendingChanges(layout, row, (field) => (app as Record<string, unknown>)[field], state.members));
+      if (Object.keys(patch).length === 0 && !waiting && !extra?.ops.length) {
+        reporter.add(row, 'unchanged', [], [], extra?.notes ?? []);
         continue;
       }
       const parsed = updatePracticeSchema.safeParse({ ...patch, version: 1 });
       if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
       else {
-        reporter.add(row, 'update', [], changes);
-        ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'update', code, input: patch });
+        reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
+        if (Object.keys(patch).length > 0 || waiting) ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'update', code, input: patch, ...(waiting ? { people: row.people } : {}) });
+        ops.push(...(extra?.ops ?? []));
       }
       continue;
     }
@@ -614,16 +678,34 @@ function planPractices(sheet: SheetRows, reporter: Reporter, state: State, ops: 
       reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
       continue;
     }
+    const extra = hooks?.parties(row, { practice: code, proceeding: null, isNew: true });
+    if (extra && extra.problems.length > 0) {
+      reporter.add(row, 'invalid', extra.problems);
+      continue;
+    }
     available.add(code);
-    reporter.add(row, 'create', [], createdChanges(layout, input, (column) => column.key !== 'code', state.members));
-    ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'create', code, input: parsed.data });
+    reporter.add(row, 'create', [], [...createdChanges(layout, input, (column) => column.key !== 'code', state.members), ...pendingChanges(layout, row, () => null, state.members), ...(extra?.changes ?? [])], extra?.notes ?? []);
+    ops.push({ sheet: 'practices', line: row.line, kind: 'practice', mode: 'create', code, input: parsed.data, ...(row.people ? { people: row.people } : {}) });
+    ops.push(...(extra?.ops ?? []));
   }
+}
+
+/** What a member column waiting for a choice would change, as the preview says it: the written name, and what the row has now. */
+function pendingChanges(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): Change[] {
+  const out: Change[] = [];
+  for (const column of layout.columns) {
+    const field = column.field as string;
+    const written = column.member && row.people ? row.people[field] : undefined;
+    if (written === undefined) continue;
+    out.push({ field: column.header, before: show(column, current(field), book), after: `${written} (da scegliere)` });
+  }
+  return out;
 }
 
 const PROCEEDING_SKIP = new Set(['code', 'practice']);
 
-function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>, available: Map<string, string>): void {
-  const layout = sheetOf('proceedings');
+export function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>, available: Map<string, string>, layoutOverride?: PlanLayout, hooks?: RowHooks): void {
+  const layout = layoutOverride ?? sheetOf('proceedings');
   const twice = duplicated(sheet.rows, (row) => row.code);
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -653,15 +735,21 @@ function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops
         continue;
       }
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], PROCEEDING_SKIP);
-      if (Object.keys(patch).length === 0) {
-        reporter.add(row, 'unchanged');
+      const extra = hooks?.parties(row, { practice, proceeding: code, isNew: false });
+      if (extra && extra.problems.length > 0) {
+        reporter.add(row, 'invalid', extra.problems);
+        continue;
+      }
+      if (Object.keys(patch).length === 0 && !extra?.ops.length) {
+        reporter.add(row, 'unchanged', [], [], extra?.notes ?? []);
         continue;
       }
       const parsed = updateProceedingSchema.safeParse({ ...patch, version: 1 });
       if (!parsed.success) reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
       else {
-        reporter.add(row, 'update', [], changes);
-        ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'update', code, practice, input: patch });
+        reporter.add(row, 'update', [], [...changes, ...(extra?.changes ?? [])], extra?.notes ?? []);
+        if (Object.keys(patch).length > 0) ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'update', code, practice, input: patch });
+        ops.push(...(extra?.ops ?? []));
       }
       continue;
     }
@@ -683,9 +771,15 @@ function planProceedings(sheet: SheetRows, reporter: Reporter, state: State, ops
       reporter.add(row, 'invalid', reasonsOf(layout, parsed.error));
       continue;
     }
+    const extra = hooks?.parties(row, { practice, proceeding: code, isNew: true });
+    if (extra && extra.problems.length > 0) {
+      reporter.add(row, 'invalid', extra.problems);
+      continue;
+    }
     available.set(code, practice);
-    reporter.add(row, 'create', [], createdChanges(layout, input, (column) => !PROCEEDING_SKIP.has(column.key)));
+    reporter.add(row, 'create', [], [...createdChanges(layout, input, (column) => !PROCEEDING_SKIP.has(column.key)), ...(extra?.changes ?? [])], extra?.notes ?? []);
     ops.push({ sheet: 'proceedings', line: row.line, kind: 'proceeding', mode: 'create', code, practice, input: parsed.data });
+    ops.push(...(extra?.ops ?? []));
   }
 }
 
@@ -714,10 +808,13 @@ type EventCandidate = {
   status?: string;
   notes: string[];
   fallback: EventFinal | null;
+  /** The firm's format: the members waiting for a choice, and the day written beside an origin and a rule (`ImportRow`). */
+  people?: PeopleNames;
+  writtenDay?: string | null;
 };
 
-function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], rules: ReadonlySet<string>, proceedings: ReadonlyMap<string, string>): void {
-  const layout = sheetOf('events');
+export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], rules: ReadonlySet<string>, proceedings: ReadonlyMap<string, string>, layoutOverride?: PlanLayout): void {
+  const layout = layoutOverride ?? sheetOf('events');
   const twice = duplicated(sheet.rows, (row) => row.code);
   const appFinal = (code: string): EventFinal | null => {
     const app = state.events.get(code);
@@ -803,6 +900,17 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
       link('date', final.date, current?.date ?? null, 'Data');
       link('origin', final.origin, current?.origin ?? null, 'Evento di partenza');
       link('rule', final.rule, current?.rule ?? null, 'Regola');
+      // The firm's format: a day written beside an origin and a rule is the computed date, or a day written by hand over it. Which one
+      // is known when the date is computed: here it is judged against the app's computation as it stands.
+      let writtenChange = false;
+      if (row.writtenDay !== undefined && final.origin !== null && !('manualOverride' in row.values)) {
+        const wanted = row.writtenDay !== null && row.writtenDay !== (app.computedDate ?? null) ? row.writtenDay : null;
+        if (wanted !== (app.manualOverride ?? null)) {
+          writtenChange = true;
+          changes.push({ field: 'Data scritta a mano', before: app.manualOverride ? italianDay(app.manualOverride) : null, after: wanted ? italianDay(wanted) : null });
+        }
+      }
+      if (row.people !== undefined) changes.push(...pendingChanges(layout, row, (field) => (app as Record<string, unknown>)[field], state.members));
       if ('manualOverride' in row.values && manual !== (app.manualOverride ?? null)) {
         patch.manualOverride = manual;
         const column = layout.columns.find((candidate) => candidate.key === 'manualOverride') as Column;
@@ -814,7 +922,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         const column = layout.columns.find((candidate) => candidate.key === 'status') as Column;
         changes.push({ field: column.header, before: show(column, app.status), after: show(column, statusChange) });
       }
-      if (Object.keys(patch).length === 0 && statusChange === undefined) {
+      if (Object.keys(patch).length === 0 && statusChange === undefined && !writtenChange && row.people === undefined) {
         settled.set(row, { outcome: 'unchanged', reasons: [] });
         continue;
       }
@@ -826,7 +934,7 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
         continue;
       }
-      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: recordedNotes(statusChange, row.values.type ?? app.type), fallback: current });
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: recordedNotes(statusChange, row.values.type ?? app.type), fallback: current, people: row.people, writtenDay: row.writtenDay });
     } else {
       const base = forCreate(row.values, EVENT_SKIP);
       const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
@@ -848,7 +956,9 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
         const column = layout.columns.find((candidate) => candidate.key === 'status') as Column;
         changes.push({ field: column.header, before: null, after: show(column, laterStatus) });
       }
-      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: recordedNotes(laterStatus, row.values.type), fallback: null });
+      if (row.people !== undefined) changes.push(...pendingChanges(layout, row, () => null, state.members));
+      if (row.writtenDay) changes.push({ field: 'Data nel file', before: null, after: italianDay(row.writtenDay) });
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: recordedNotes(laterStatus, row.values.type), fallback: null, people: row.people, writtenDay: row.writtenDay });
     }
   }
 
@@ -910,7 +1020,11 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
   const written = candidates.filter((candidate) => standing.has(candidate.code));
   for (const hand of [true, false]) {
     for (const candidate of written.filter((entry) => (entry.final.origin === null) === hand)) {
-      ops.push({ sheet: 'events', line: candidate.row.line, kind: 'event', mode: candidate.mode, code: candidate.code, proceeding: candidate.final.proceeding, input: candidate.input, manualOverride: candidate.manualOverride, status: candidate.status });
+      ops.push({
+        sheet: 'events', line: candidate.row.line, kind: 'event', mode: candidate.mode, code: candidate.code, proceeding: candidate.final.proceeding, input: candidate.input, manualOverride: candidate.manualOverride, status: candidate.status,
+        ...(candidate.people ? { people: candidate.people } : {}),
+        ...(candidate.writtenDay !== undefined ? { writtenDay: candidate.writtenDay } : {}),
+      });
     }
   }
 }
@@ -924,8 +1038,8 @@ function planEvents(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[
  * diary is updated or deleted by an import. Its author is the member the file names (a name that is no member refuses the
  * row), or nobody: an entry the file gives no author is not put under the member who runs the import.
  */
-function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>): void {
-  const layout = sheetOf('diary');
+export function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[], practices: ReadonlySet<string>, layoutOverride?: PlanLayout): void {
+  const layout = layoutOverride ?? sheetOf('diary');
   const seen = new Set(state.diary);
   for (const row of sheet.rows) {
     if (row.problems.length > 0) {
@@ -971,7 +1085,8 @@ function planDiary(sheet: SheetRows, reporter: Reporter, state: State, ops: Op[]
     seen.add(key);
     const changes = namedBy(layout, { practice, date, text });
     if (author !== null) changes.push({ field: 'Autore', before: null, after: state.members.nameOf(author) });
+    if (row.people?.authorMemberId) changes.push({ field: 'Autore', before: null, after: `${row.people.authorMemberId} (da scegliere)` });
     reporter.add(row, 'create', [], changes);
-    ops.push({ sheet: 'diary', line: row.line, kind: 'diary', practice, input: { ...parsed.data, authorMemberId: author } });
+    ops.push({ sheet: 'diary', line: row.line, kind: 'diary', practice, input: { ...parsed.data, authorMemberId: author }, ...(row.people ? { people: row.people } : {}) });
   }
 }

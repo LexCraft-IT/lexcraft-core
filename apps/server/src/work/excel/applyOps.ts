@@ -15,7 +15,7 @@ import { liveEvent } from '../service/read';
 import { createRuleIn, updateRuleIn } from '../service/rules';
 import type { z } from 'zod';
 import type { Op, Plan } from './plan';
-import type { SheetId } from './layout';
+import type { ReadId } from './rows';
 
 /**
  * The apply of an import (spec §5.10): the operations of the plan, in its order, through the services' own write paths, in
@@ -30,7 +30,7 @@ import type { SheetId } from './layout';
 /** A refusal in the middle of the operations, naming the row it came from. */
 export class ImportOpError extends Error {
   constructor(
-    readonly sheet: SheetId,
+    readonly sheet: ReadId,
     readonly line: number,
     readonly code: string | null,
     readonly reason: string,
@@ -45,6 +45,17 @@ export class ImportOpError extends Error {
  * 2026). `after` is the check of the file, `code`, `title` and `date` the one the register gets and the file does not name.
  */
 export type NextCheck = { after: string; line: number; code: string; title: string; date: string | null };
+
+/** What the firm's format adds to the apply: the choices made (`firmApply.ts`). */
+export type FirmApply = {
+  /** Before the first operation: the members the lawyer chose to create, and the short names given. */
+  before(tx: WorkTx, registerId: string): Promise<void>;
+  /** An operation with the names of its members given their ids. */
+  prepare(tx: WorkTx, op: Op): Promise<Op>;
+  /** Whether the operation is one of the firm's own (subject, party, quote, fee note, insolvency). */
+  owns(op: Op): boolean;
+  run(tx: WorkTx, userId: string, registerId: string, op: Op): Promise<'created' | 'updated'>;
+};
 
 /** What the apply wrote: the rows of the file created and updated, and, counted apart, the checks made by the ones that repeat. */
 export type Counts = { created: number; updated: number; nextChecks: NextCheck[] };
@@ -107,9 +118,9 @@ type EventOp = Extract<Op, { kind: 'event' }>;
  * What the operations of one plan share: the courts whose events may move, the next task position of each dossier, and the
  * checks whose state is written last (`executePlan`).
  */
-type Scope = { courts: Set<string>; positions: Map<string | null, number>; checks: (EventOp & { status: string })[] };
+export type Scope = { courts: Set<string>; positions: Map<string | null, number>; checks: (EventOp & { status: string })[] };
 
-async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { courts, positions, checks }: Scope): Promise<'created' | 'updated'> {
+export async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { courts, positions, checks }: Scope): Promise<'created' | 'updated'> {
   switch (op.kind) {
     case 'rule': {
       if (op.mode === 'create') {
@@ -180,6 +191,7 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { cou
         if (op.manualOverride) await updateEventIn(tx, userId, registerId, op.code, { manualOverride: op.manualOverride, version: created.version });
         // …and a state past to do: a fact the file records, written as it is (`writeEvent`, without the hearing's action).
         if (op.status) await writeRecordedState(tx, userId, registerId, op.code, op.status);
+        if (op.writtenDay !== undefined) await settleWrittenDay(tx, userId, registerId, op.code, op.writtenDay);
         return 'created';
       }
       const row = await liveEvent(tx, registerId, op.code);
@@ -188,12 +200,28 @@ async function run(tx: WorkTx, userId: string, registerId: string, op: Op, { cou
         if ((op.input.type ?? row.type) === 'check') checks.push({ ...op, status: op.status });
         else await writeRecordedState(tx, userId, registerId, op.code, op.status);
       }
+      if (op.writtenDay !== undefined) await settleWrittenDay(tx, userId, registerId, op.code, op.writtenDay);
       return 'updated';
     }
     case 'diary':
       await createDiaryEntryIn(tx, registerId, null, op.input as never);
       return 'created';
+    default:
+      // The firm's format has operations of its own (`firmApply.ts`), which its apply runs before it gets here.
+      throw new Error(`an operation of the firm's format reached the apply of LexCraft's: ${op.kind}`);
   }
+}
+
+/**
+ * A computed event whose «Data» the firm's workbook writes (spec 2026-12-17 §2.3): the day is the app's own computation, which the
+ * export wrote, or a day written by hand over it. Judged once the event is made or changed, against what the services computed:
+ * the same day is no override (and clears one), another is `manualOverride`.
+ */
+async function settleWrittenDay(tx: WorkTx, userId: string, registerId: string, code: string, written: string | null): Promise<void> {
+  const row = await liveEvent(tx, registerId, code);
+  if (row.originEventId === null) return;
+  const wanted = written !== null && written !== row.computedDate ? written : null;
+  if (wanted !== (row.manualOverride ?? null)) await updateEventIn(tx, userId, registerId, code, { manualOverride: wanted, version: row.version });
 }
 
 /** Runs `work` for `op`: a refusal of the services becomes one that names the row. */
@@ -213,12 +241,15 @@ async function forRow<T>(op: Op, work: () => Promise<T>): Promise<T> {
  * whose day counts from this one's. Its code is past every code the file names, on a skipped row too: the row, corrected and
  * imported again, must not find the app's own check under its code.
  */
-export async function executePlan(tx: WorkTx, userId: string, registerId: string, plan: Plan): Promise<Counts> {
+export async function executePlan(tx: WorkTx, userId: string, registerId: string, plan: Plan, firm?: FirmApply): Promise<Counts> {
   const counts: Counts = { created: 0, updated: 0, nextChecks: [] };
   const scope: Scope = { courts: new Set<string>(), positions: new Map(), checks: [] };
   await writingFrom('import', async () => {
+    await firm?.before(tx, registerId);
     for (const op of plan.ops) {
-      counts[await forRow(op, () => run(tx, userId, registerId, op, scope))] += 1;
+      // The firm's format: its own operations, and the members its rows name, are given by the lawyer's choices (`firmApply.ts`).
+      const given = firm ? await firm.prepare(tx, op) : op;
+      counts[await forRow(op, () => (firm?.owns(given) ? firm.run(tx, userId, registerId, given) : run(tx, userId, registerId, given, scope)))] += 1;
     }
     // The firm's own holidays move the dates computed for the courts they name (spec §4.6).
     // A filter on a relation, ordered, is one Prisma does not split past 999 values (`../chunks`): the courts go in pieces, and a
