@@ -35,7 +35,7 @@ def test_the_search_reads_the_conventions_spellings(case):
 
 
 @pytest.mark.parametrize("suffix", ARTICLE_ORDINAL_SUFFIXES[:-1])  # «semel» is the second word of a compound
-@pytest.mark.parametrize("spelling", ["{n} {s}", "{n}{s}", "{n}-{s}", "{n} - {s}", "{n}‑{s}", "{n} {S}"])
+@pytest.mark.parametrize("spelling", ["{n} {s}", "{n}{s}", "{n}-{s}", "{n} - {s}", "{n}‑{s}", "{n} – {s}", "{n} {S}"])
 def test_every_suffix_of_the_table_in_every_spelling(suffix, spelling):
     typed = spelling.format(n="25", s=suffix, S=suffix.upper())
     assert canonical_article_spelling(typed) == f"25-{suffix}"
@@ -49,6 +49,32 @@ def test_what_is_not_one_article_with_its_ordinal_is_left_as_typed(typed):
     assert canonical_article_spelling(f"  {typed} ") == typed
 
 
+@pytest.mark.parametrize("query, expected", [
+    ("codice appalti 2006", {"act_number": "163"}),      # a numbered act read from its name
+    ("cpa allegato 1", {"annex": "1"}),                   # an annex, not an article
+    ("cost. 1 comma 2", {}),                              # two numbers: none is guessed
+    ("cp 575 e 576", {}),
+    ("c.p. 575, 576", {}),
+    ("c.p. 5 bis 1", {}),
+    ("codice civile 12 dicembre 2020", {}),
+])
+def test_a_bare_number_is_not_read_where_the_words_say_more(query, expected):
+    params, _ = read_norm_query(query)
+    params = params or {}
+    assert params.get("article") is None, query
+    for key, value in expected.items():
+        assert params.get(key) == value, query
+
+
+@pytest.mark.parametrize("spaces", [100, 2000])
+def test_a_long_run_of_spaces_costs_no_backtracking(spaces):
+    import time
+    start = time.perf_counter()
+    for query in ("c.c." + " " * spaces + "1" + " " * spaces + "-", " " * spaces + "1" + " " * spaces + "c.c. -"):
+        read_norm_query(query)
+    assert time.perf_counter() - start < 0.5
+
+
 @pytest.mark.parametrize("query", [
     "l. 241/1990",       # a numbered act: its number is the act's, never an article
     "legge 241 1990",
@@ -60,10 +86,10 @@ def test_a_bare_number_is_an_article_only_beside_an_act_with_no_number(query):
     assert not (params or {}).get("article"), query
 
 
-def test_a_code_with_a_typed_year_is_not_read_as_an_article():
-    # «c.c. 1942 2043»: two numbers, which one is the article is not guessed
+def test_two_numbers_beside_a_code_name_no_article():
+    # «c.c. 1942 2043»: which one is the article is not guessed
     params, _ = read_norm_query("c.c. 1942 2043")
-    assert (params or {}).get("article") in (None, "2043") or params.get("article") != "1942"
+    assert (params or {}).get("article") is None
 
 
 @pytest.mark.parametrize("text, article", [
@@ -73,6 +99,8 @@ def test_a_code_with_a_typed_year_is_not_read_as_an_article():
     ("Si veda l'art. 615 TER c.p. in materia.", "615-ter"),
     ("Si veda l'art. 669 terdecies c.p.c. in materia.", "669-terdecies"),
     ("Si veda l'art. 2, bis c.c. in materia.", "2"),
+    ("Si veda l'art. 615\u2011ter c.p. in materia.", "615-ter"),
+    ("Si veda l'art. 615 \u2013 ter c.p. in materia.", "615-ter"),
 ])
 def test_the_linker_reads_the_same_spellings_in_a_text(text, article):
     assert [c.article for c in extract_citations(text)][:1] == [article]
