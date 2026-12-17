@@ -105,8 +105,7 @@ asks** and **how much is read**.
 2. **Read before anyone asks.** The machine that prepares the codes' cache every night (T195) reads the
    same articles with citex and delivers the answers with the texts, under the same key. Since the key
    is the text's fingerprint, a night reads only what is new or changed: the first night reads the
-   prepared list, the following ones almost nothing. It runs the same citex image at the same tag
-   as the host (the engine id is in the key: a different engine simply misses).
+   prepared list, the following ones almost nothing. How, in §4.7.
 3. **While a reader waits**, nothing changes: a text whose answer is not on disk gets the parser's
    links and, if it is short (the notes, the ceiling of today), a reading starts for the next reader.
    Long texts (decisions, long articles) go to a queue read when the host is quiet, one at a time, so
@@ -122,6 +121,29 @@ asks** and **how much is read**.
    measurement on a sample of articles and recitals is poor, they keep the parser.
 6. **Massime and rassegne** come last: the rassegne already carry the portal's links, which win over
    citex wherever both mark the same words.
+7. **The night** (the owner, 17 December, through the orchestrating session: the machine that prepares
+   the cache every night takes this half of the work). The host keeps citex for what was not read the night before; the night machine reads
+   the rest, and the host never computes it again.
+   - **Same engine, same key.** The night machine runs citex outside a container, at the host's
+     version, with the same weights checked by the digest of their `SHA256SUMS`. It cannot run the
+     image's PyTorch (2.14: no build for its processor) and runs 2.2.2. On 24 texts read on both
+     machines (articles of the four codes and of the Costituzione, from 98 to 8,142 characters) the
+     spans are identical, field by field, with 2 and with 6 threads. Its engine therefore declares the
+     host's id, and a new citex release is measured again before the two ids may match.
+   - **The core writes the entries.** The night machine already runs the scrapers' API at the host's
+     tag over a staging cache. That API is started with `CITEX_ENABLED`, `CITEX_SURFACES=note,article`
+     and `CITEX_URL` pointing at the local engine (loopback only). After the night's articles are read,
+     a step asks the API for the spans of each of them, as the web would: the API writes the `citex`
+     entries itself, so key and format are the core's to the byte. They travel with the night's
+     package and the host lays them in its cache like the pages. Nothing else is written.
+   - **Bounded.** The step stops at a fixed hour before the package leaves; what is not read goes
+     the next night, and what was read is never read again (the key is the text's fingerprint). It
+     never stops the cache: an error of citex is counted, never fatal. The night's message carries
+     four counts (texts, read, skipped, errors), never a text or a norm.
+   - **Measured** on the night machine (an eight-core Intel i9, 17 December): 258 characters a
+     second with 2 threads, 419 with 6, against about 200 on the host with 2. An ordinary night
+     (a few hundred articles) takes minutes; a night that reads three whole codes (about 3,000
+     articles) takes about three hours and may run over into the next night.
 
 ## 5. Texts written by users
 
@@ -222,7 +244,7 @@ One small PR per surface, each with tests, an independent review and green CI:
    with the threshold; the edges file.
 3. Web: the whole article drawn from citex's spans, the deduced look; the dossier reader and Study Mode
    drawn as the main reader.
-4. The night's preparation: citex beside the codes' cache, delivered with it (with the session of T195).
+4. The night's preparation: citex beside the codes' cache, delivered with it (with the session of T195; §4.7).
 5. Core and web: decisions.
 6. Glosses and discussions on the web (not one's own notes: question 3).
 7. App: spans by fingerprint from the server for a linked account.
