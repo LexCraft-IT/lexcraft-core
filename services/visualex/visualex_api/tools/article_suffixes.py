@@ -26,9 +26,11 @@ Normattiva returns both — "nonies" in art. 21-nonies l. 241/1990 and art.
 "novies" read as art. 21 and art. 25. The table covers 2 to 20 — a suffix past that needs a new entry here and
 nowhere else.
 
-This module imports nothing on purpose: every layer (services, tools, the
-controller) reads it, so it must stay a leaf.
+This module imports nothing of the project on purpose (the standard library's ``re`` only): every
+layer (services, tools, the controller) reads it, so it must stay a leaf.
 """
+
+import re
 
 ARTICLE_ORDINAL_SUFFIXES = (
     # 2-10
@@ -86,3 +88,25 @@ def other_ordinal_spelling(key: str):
     if other is None:
         return None
     return f"{number}-{other}{dot}{tail}"
+
+
+
+# «615 ter», «615ter», «615-TER», «615 - ter», «615‑ter» (a non-breaking hyphen): one article.
+_NUMBER_AND_SUFFIX = re.compile(
+    r"^(\d+)\s*[-\u2010\u2011\u2013\u2014]?\s*(" + ARTICLE_SUFFIX_ALTERNATION + r")\b(\.\d+)?$",
+    re.IGNORECASE,
+)
+
+
+def canonical_article_spelling(raw: str) -> str:
+    """An article number as a request writes it: the ordinal joined by a hyphen, in lower case.
+
+    «615 ter», «615ter», «615 - TER», «615‑ter» → «615-ter»; «25 quindecies.1» → «25-quindecies.1».
+    The ordinal keeps its spelling («21-nonies» stays nonies: `other_ordinal_spelling` compares the
+    two). Anything else («2043», «1-10», a list) comes back trimmed and otherwise as given.
+    """
+    text = raw.strip()
+    found = _NUMBER_AND_SUFFIX.match(text)
+    if not found:
+        return text
+    return f"{found.group(1)}-{found.group(2).lower()}{found.group(3) or ''}"

@@ -10,9 +10,9 @@ import re
 from datetime import date
 from typing import Optional
 
-from .act_identity import identifies_act
+from .act_identity import NUMBERED_ACT_TYPES, identifies_act
 from .act_resolver import ambiguous_act, known_act_names, resolve_atto
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
 from .alias_resolver import get_all_presets, resolve_alias, split_article
 from .nl_parser import parse_nl_query
 from .recital_clause import split_recital_clause
@@ -50,7 +50,55 @@ def _number_only_notice(query: str, params: dict) -> Optional[str]:
             f"numero: per un’altra scrivi anche l’anno (l. {number}/AAAA).")
 
 
+# A number with no «art.» at either end of the words, with its ordinal if any: «2043 c.c.», «615-ter c.p.»,
+# «615ter cp», «cp 615 ter». The words are first squeezed to single spaces and capped, and no two `\s*` touch:
+# a long run of spaces costs no backtracking.
+_BARE_MAX = 200
+_BARE_NUMBER = (r"(\d{1,5}(?: ?(?:[-\u2010\u2011\u2013\u2014] ?)?(?:" + ARTICLE_SUFFIX_ALTERNATION
+                + r")\b)?)")
+_BARE_ARTICLE_FIRST = re.compile(r"^" + _BARE_NUMBER + r"(?![\d/.]) (\D.*)$", re.IGNORECASE)
+_BARE_ARTICLE_LAST = re.compile(r"^(\D*) " + _BARE_NUMBER + r"$", re.IGNORECASE)
+
+
+def _read_bare_article(query: str, day: Optional[date]) -> Optional[tuple[dict, str]]:
+    """«2043 c.c.», «615-ter c.p.», «cp 615 ter»: an act with no number or year of its own (a code,
+    the Constitution) and one number beside it with no «art.»: the number is the article, never a
+    year or an act number (the owners' walkthrough, 12 December 2026: «se io inverto cc e 2043 non lo
+    piglia»; the web's search reads it so too). None when the rest names a numbered act, or holds a
+    digit of its own («cp 575 e 576», «cost. 1 comma 2»: which number is the article is not guessed)."""
+    words = " ".join(query.split())
+    if len(words) > _BARE_MAX:
+        return None
+    found = _BARE_ARTICLE_FIRST.match(words)
+    if found:
+        number, rest = found.group(1), found.group(2)
+    else:
+        found = _BARE_ARTICLE_LAST.match(words)
+        if not found:
+            return None
+        rest, number = found.group(1), found.group(2)
+    if re.search(r"\d", rest):
+        return None
+    params, source = _read_named(rest, day)
+    if (not params or not params.get("act_type") or params.get("article") or params.get("annex")
+            or str(params["act_type"]).casefold() in NUMBERED_ACT_TYPES):
+        return None
+    return {**params, "article": canonical_article_spelling(number)}, source
+
+
 def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
+    params, source = _read_named(query, day)
+    # Only where the first reading named no article and no annex, and no numbered act: «codice appalti 2006»
+    # is the d.lgs. 163/2006, «cpa allegato 1» the c.p.a.'s annex, never an article.
+    if params is None or not (params.get("article") or params.get("annex")
+                              or str(params.get("act_type") or "").casefold() in NUMBERED_ACT_TYPES):
+        bare = _read_bare_article(query, day)
+        if bare is not None:
+            return bare
+    return params, source
+
+
+def _read_named(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params = resolve_alias(query, day)
     if params:
         notice = _number_only_notice(query, params)
