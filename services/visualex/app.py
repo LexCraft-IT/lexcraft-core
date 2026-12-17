@@ -2345,6 +2345,7 @@ class NormaController:
             log.error("Decision lookup failed", corte=reference.corte, **failure(exc))
             log.debug("Decision lookup failed", numero=reference.numero, anno=reference.anno)
             return jsonify({'esito': 'errore_interno'}), 500
+        self.citex.mark_decision(payload)  # the blocks' fingerprints beside `testo`, with `CITEX_SURFACES` holding `decision`
         status = 404 if outcome.esito == 'non_trovata' else 200
         return jsonify(payload), status
 

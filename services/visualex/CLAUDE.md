@@ -128,11 +128,20 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     they stopped (D-078).
   - `citex/` — the citation spans of the public texts this service serves, read by citex, a model in a
     container of its own (`citex-service/1`). Off by default (`CITEX_ENABLED`): then no answer changes.
-    On, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256`
-    (a note outside the text, `testo_sha256`), and `POST /extract_citations_spans` gives the spans of a
-    fingerprint: never of a text sent in (G-623). `service.py` reads a text once, one at a time, when
-    it is first asked for, and keeps citex's raw answer in the `citex` cache per engine and region;
-    every failure is an item `status` the web answers with its own parser. `spans.py` converts code
+    On, the surfaces in `CITEX_SURFACES` (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`):
+    `note`, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256` (a note
+    outside the text, `testo_sha256`); `article`, every Normattiva article (never an EU one) carries the
+    fingerprint of its whole text; `decision`, a decision found carries `testo_sha256`, one fingerprint per block
+    of `testo`. `article_text_surface` says which, and a request whose surface is not the one the text was
+    registered with is `disabled`. `POST /extract_citations_spans` gives the spans of a fingerprint: never of a
+    text sent in (G-623). `service.py` reads a text once, when it is first asked for, in windows of
+    `CITEX_MAX_CHARS` that overlap by up to `WINDOW_OVERLAP` and are cut at a line's end, one window at a time
+    (so a note waits at most a window behind a long decision), up to `CITEX_MAX_TEXT_CHARS`; it keeps citex's
+    raw answer in the `citex` cache per engine, mode and region (`|deduced|` when `CITEX_DEDUCED`, on by
+    default); every failure is an item `status` the web answers with its own parser. citex's own deduced
+    references are links only when its model agrees or the rule is `same_article` or `ivi`; otherwise
+    `unresolved`, `not_certain`. A decision block's projection strips its ASCII edges, as the decisions'
+    reader does (`Offsets(strip_edges=True)`). `spans.py` converts code
     points to UTF-16 and the rule-23 projection, reads each norm again with `identifies_act` and the
     codes table (not identified: no link), and holds the core's two rules. **The amending act**: the
     article of «La L. … ha disposto (con l'art. N)» goes to that act (`resolved`, `source: context`) when it

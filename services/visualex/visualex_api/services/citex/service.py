@@ -1,10 +1,12 @@
 """What citex reads and when: only texts this service has served (G-623), one at a time, once.
 
 A text is registered as it is served: its SHA-256 goes beside it in the answer, the text stays
-in this process. The browser then asks for the spans by fingerprint, and that request starts the
+in this process. What is registered depends on the surfaces that are on (`CITEX_SURFACES`): the
+notes of an article, the whole text of a Normattiva article, each block of a decision. The browser then asks for the spans by fingerprint, and that request starts the
 reading. Nothing is read for a caller that never asks (MERL-T, the archive, an export). What
 citex answered is kept on disk per engine and text; the answer for a reader is computed from it
-each time, since it depends on the act being read.
+each time, since it depends on the act being read. A text longer than one reading (`CITEX_MAX_CHARS`)
+is read in windows, one after the other, and the spans are joined as if it had been read whole.
 
 Every failure is an item status the web answers with its own parser, never an error.
 """
@@ -13,9 +15,11 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import time
+from bisect import bisect_left
 from collections import OrderedDict
 from dataclasses import dataclass
 from typing import Optional
+from urllib.parse import urlparse
 
 import structlog
 
@@ -40,17 +44,115 @@ RETRY_AFTER_MS = 1500
 # After a failure citex is left alone this long: a reader never waits on a model that is down.
 COOLDOWN = 30.0
 ENGINE_TTL = 60.0
+# Characters two consecutive windows share, so that the antecedent of «ivi», «cit.» or `same_act` is read
+# beside the reference that needs it (the window starts at the beginning of the line that holds the edge).
+WINDOW_OVERLAP = 2000
 
 
 def sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
+def windows(text: str, size: Optional[int] = None, overlap: Optional[int] = None) -> list[tuple[int, int]]:
+    """`(start, end)` of the consecutive windows a text is read in, in code points.
+
+    A text that fits in `size` (`CITEX_MAX_CHARS`) is one window. A longer one is cut after the last `\\n`
+    before `start + size` (the break stays in the window), or exactly at `start + size` when the stretch has
+    none (a hard cut). The next window begins at the first line that starts at or after `end - overlap`, or
+    at `end - overlap` itself, in the middle of a line, when no line starts between there and the end of the
+    window (a paragraph longer than the overlap): so two windows share at most `overlap` characters, and
+    never a whole long paragraph. A window always begins after the one before began and no later than where
+    it ended, so no stretch is left unread; and when the window that would follow could only end where this
+    one ended (a short stretch before a long line), it begins where this one ended, with no overlap."""
+    size = size or config.CITEX_MAX_CHARS
+    overlap = WINDOW_OVERLAP if overlap is None else overlap
+
+    def end_of(start: int) -> int:
+        limit = start + size
+        if limit >= len(text):
+            return len(text)
+        cut = text.rfind("\n", start + 1, limit)
+        return cut + 1 if cut >= 0 else limit
+
+    out, start = [], 0
+    while True:
+        end = end_of(start)
+        out.append((start, end))
+        if end >= len(text):
+            return out
+        edge = max(end - overlap, start + 1)
+        if text[edge - 1] == "\n":
+            start = edge
+        else:
+            line = text.find("\n", edge, end - 1)
+            start = line + 1 if line >= 0 else edge
+        if end_of(start) <= end:  # it would only read again what this window read: no overlap here
+            start = end
+
+
+def _moved(span: dict, by: int, window: int) -> dict:
+    """A span of a window, in the whole region's code points. What it carries that counts positions
+    (`citation`, `deduced.from`) moves with it; the UTF-16 positions of the window are of no use after.
+    Its `group` is the window's own (every window numbers its groups from `g1`): past the first window it
+    is written `w<window>:<group>`, so two windows never share a group."""
+    def shift(place):
+        if not (isinstance(place, dict) and type(place.get("start")) is int and type(place.get("end")) is int):
+            return place
+        return {**{k: v for k, v in place.items() if k not in ("start_utf16", "end_utf16")},
+                "start": place["start"] + by, "end": place["end"] + by}
+
+    out = {**{k: v for k, v in span.items() if k not in ("start_utf16", "end_utf16")},
+           "start": span["start"] + by, "end": span["end"] + by}
+    if window and span.get("group"):
+        out["group"] = f"w{window}:{span['group']}"
+    if "citation" in out:
+        out["citation"] = shift(out["citation"])
+    if isinstance(out.get("deduced"), dict) and "from" in out["deduced"]:
+        out["deduced"] = {**out["deduced"], "from": shift(out["deduced"]["from"])}
+    return out
+
+
+def join_windows(readings: list[tuple[int, list, Optional[int]]]) -> list:
+    """The spans of the windows as one answer: `(window start, its raw spans, hard cut)` in order → raw
+    spans of the whole region. `hard cut` is where the window was cut in the middle of a line, relative
+    to its start, or None: a span that ends exactly there may be the head of a longer one («art. 12» of
+    «art. 123»), so it is left to the next window, which overlaps. Where two windows find the same words,
+    or words that overlap, the first window's span stays: citex's primary spans of one window never
+    overlap, so the ones already taken are in order and none over another. What is not a primary span
+    with a position is passed on as it is, for `keep_readable` to count."""
+    taken: list[dict] = []
+    out: list = []
+    for window, (by, found, hard_cut) in enumerate(readings):
+        fresh = []
+        starts = [span["start"] for span in taken]
+        for span in found:
+            if not isinstance(span, dict):
+                out.append(span)  # `keep_readable` counts it
+                continue
+            if span.get("primary") is not True:
+                continue  # a second reading of words another span covers
+            if type(span.get("start")) is not int or type(span.get("end")) is not int:
+                out.append(span)  # `keep_readable` counts it
+                continue
+            if hard_cut is not None and span["end"] == hard_cut:
+                continue  # may be cut short: the next window reads it whole
+            span = _moved(span, by, window)
+            before = bisect_left(starts, span["end"]) - 1
+            if before >= 0 and taken[before]["end"] > span["start"]:
+                continue
+            fresh.append(span)
+        taken = sorted(taken + fresh, key=lambda span: span["start"])
+        out.extend(fresh)
+    return out
+
+
 @dataclass(frozen=True)
 class Served:
-    """A text as served, and from which code point on citex reads it."""
+    """A text as served, from which code point on citex reads it, and what it is: `surface` is
+    `note`, `article` or `decision` (a block of a decision, whose projection strips its edges)."""
     text: str
     start: int
+    surface: str = "note"
 
     @property
     def region(self) -> str:
@@ -86,12 +188,12 @@ class CitexService:
 
     # ── serving ─────────────────────────────────────────────────
 
-    def _register(self, text: str, start: int) -> str:
+    def _register(self, text: str, start: int, surface: str = "note") -> str:
         key = sha256(text)
         if key in self._served:
             self._served.move_to_end(key)
             return key
-        self._served[key] = Served(text, start)
+        self._served[key] = Served(text, start, surface)
         self._served_chars += len(text)
         while self._served_chars > SERVED_MAX_CHARS and len(self._served) > 1:
             _, oldest = self._served.popitem(last=False)
@@ -99,21 +201,46 @@ class CitexService:
         return key
 
     def mark(self, answer: dict) -> None:
-        """Put the fingerprints beside an article answer's texts, in place. Adds nothing when the
-        switch is off or the article has no notes, and never touches a text (rule 23)."""
-        if not self.surface_on("note"):
+        """Put the fingerprints beside an article answer's texts, in place, and never touch a text (rule 23).
+
+        With the surface `article` on, a Normattiva article's whole text is registered from its first
+        character (`article_text_surface: "article"`). An EU act stays out: its text is read after a
+        measurement of its own (spec §4.5). Otherwise, with `note` on, the text is registered from its
+        «AGGIORNAMENTO (N)» notes when it holds some (`article_text_surface: "note"`), and the notes of
+        an answer that keeps them apart each by themselves. Nothing is added when the switch is off."""
+        article, note = self.surface_on("article"), self.surface_on("note")
+        if not (article or note):
             return
         text = answer.get("article_text")
         if isinstance(text, str):
-            start = notes_start(text)
-            if start is not None:
-                answer["article_text_sha256"] = self._register(text, start)
+            if article and text and _is_normattiva(answer.get("url")):
+                answer["article_text_sha256"] = self._register(text, 0, "article")
+                answer["article_text_surface"] = "article"
+            elif note:
+                start = notes_start(text)
+                if start is not None:
+                    answer["article_text_sha256"] = self._register(text, start, "note")
+                    answer["article_text_surface"] = "note"
         notes = answer.get("note_aggiornamento")
         # In the codes' format the text holds the notes already: one reading, not two.
-        if notes and not answer.get("note_nel_testo"):
+        if note and notes and not answer.get("note_nel_testo"):
             answer["note_aggiornamento"] = [
-                {**note, "testo_sha256": self._register(note["testo"], 0)} if note.get("testo") else note
-                for note in notes]
+                {**item, "testo_sha256": self._register(item["testo"], 0, "note")} if item.get("testo") else item
+                for item in notes]
+
+    def mark_decision(self, payload: dict) -> None:
+        """Put `testo_sha256` beside a decision's `testo`, in place: one fingerprint per block that has
+        words (epigrafe, motivazione, dispositivo), each read apart. Only for a decision found, with the
+        surface `decision` on; a decision names no act, so none is ever being read. The text is never touched."""
+        if not self.surface_on("decision") or payload.get("esito") != "trovata":
+            return
+        blocks = payload.get("testo")
+        if not isinstance(blocks, dict):
+            return
+        keys = {name: self._register(block, 0, "decision") for name, block in blocks.items()
+                if isinstance(block, str) and block}
+        if keys:
+            payload["testo_sha256"] = keys
 
     # ── answering ───────────────────────────────────────────────
 
@@ -134,8 +261,15 @@ class CitexService:
                     "sha256": items[index]["sha256"], "status": "pending", "retry_after_ms": RETRY_AFTER_MS}
         return answers
 
+    @staticmethod
+    def _reading_key(region: str) -> str:
+        """What a reading is kept under, beside the engine: the region's fingerprint, and the mode when the
+        deduced references are on, so that a reading made without them never answers for one made with
+        them (and the entries of before stay valid for the mode they were made in)."""
+        return f"deduced|{sha256(region)}" if config.CITEX_DEDUCED else sha256(region)
+
     def _region_key(self, item: dict) -> str:
-        return sha256(self._served[item["sha256"]].region) if item["sha256"] in self._served else ""
+        return self._reading_key(self._served[item["sha256"]].region) if item["sha256"] in self._served else ""
 
     async def _now(self, item: dict, start: bool = True) -> Optional[dict]:
         """The answer there is now, or None while the text is being read."""
@@ -147,10 +281,12 @@ class CitexService:
         served = self._served.get(item["sha256"])
         if served is None:
             return status("unknown")
+        if item["context"]["surface"] != served.surface:
+            return status("disabled")  # the reader asks for a surface this text was not served for
         region = served.region
-        if len(region) > config.CITEX_MAX_CHARS:
+        if len(region) > config.CITEX_MAX_TEXT_CHARS:
             return status("too_long")
-        key = sha256(region)
+        key = self._reading_key(region)
         engine = await self._current_engine()
         stored = await self.cache.get(f"{engine['id']}|{key}") if engine else None
         if isinstance(stored, dict) and isinstance(stored.get("spans"), list):
@@ -161,13 +297,16 @@ class CitexService:
             return status("unavailable")
         if len(self._readings) >= MAX_WAITING or not start:
             return status("busy") if start else status("unavailable")
-        self._readings[key] = asyncio.create_task(self._read(key, region))
+        self._readings[key] = asyncio.create_task(self._read(key, region, config.CITEX_DEDUCED))
         return None
 
     @staticmethod
     def _ready(item: dict, served: Served, region: str, stored: dict) -> dict:
-        offsets = Offsets(served.text)
-        spans, counts = contract_spans(offsets, region, served.start, stored["spans"], item["context"])
+        decision = served.surface == "decision"
+        offsets = Offsets(served.text, strip_edges=decision)
+        # A decision names no act being read, whatever the reader sent.
+        context = {"surface": "decision"} if decision else item["context"]
+        spans, counts = contract_spans(offsets, region, served.start, stored["spans"], context)
         length = offsets.utf16(len(served.text))
         return {"sha256": item["sha256"], "status": "ready", "engine": stored["engine"],
                 "text_length_utf16": length, "region": {"start": offsets.utf16(served.start), "end": length},
@@ -188,17 +327,31 @@ class CitexService:
                 log.warning("citex does not answer", **failure(exc))
             return self._engine
 
-    async def _read(self, key: str, region: str) -> None:
+    async def _read(self, key: str, region: str, deduced: bool) -> None:
+        """Read a region, in windows when it is longer than `CITEX_MAX_CHARS`, one after the other (citex
+        reads one window at a time, whoever asks), and keep what citex found. A window that fails fails
+        the whole reading: nothing is stored, so a text is never kept half read."""
         try:
-            async with self._one_at_a_time:
-                if self._down_until > time.monotonic():
-                    return
-                began = time.monotonic()
-                engine, spans = await self.client.extract(region)
-            kept, dropped = await asyncio.to_thread(keep_readable, region, spans)
+            began = time.monotonic()
+            cuts = windows(region)
+            engine, readings = None, []
+            for low, high in cuts:
+                # The lock is taken for one window, not for the whole text: a note asked for meanwhile
+                # waits for the window being read, not for the rest of a decision.
+                async with self._one_at_a_time:
+                    if self._down_until > time.monotonic():
+                        return
+                    found_by, spans = await self.client.extract(region[low:high], deduced=deduced)
+                if engine is not None and found_by["id"] != engine["id"]:
+                    raise CitexUnavailable("the engine changed during a reading")
+                engine = found_by
+                hard = high < len(region) and region[high - 1] != "\n"
+                readings.append((low, spans, high - low if hard else None))
+            kept, dropped = await asyncio.to_thread(lambda: keep_readable(region, join_windows(readings)))
             await self.cache.set(f"{engine['id']}|{key}", {"engine": engine, "spans": kept})
             self._engine, self._engine_until = engine, time.monotonic() + ENGINE_TTL
-            log.info("Citations read", spans=len(kept), dropped=dropped, duration=round(time.monotonic() - began, 3))
+            log.info("Citations read", spans=len(kept), dropped=dropped, windows=len(cuts),
+                     duration=round(time.monotonic() - began, 3))
         except (CitexBusy, CitexTooLong) as exc:
             log.info("Citations not read", **failure(exc))
         except Exception as exc:  # noqa: BLE001 - the web keeps its own links
@@ -212,6 +365,15 @@ class CitexService:
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def _is_normattiva(url) -> bool:
+    """Whether an answer's `url` is a Normattiva page: its host, never a substring of the address."""
+    try:
+        host = (urlparse(url).hostname or "") if isinstance(url, str) else ""
+    except ValueError:
+        return False
+    return host == "normattiva.it" or host.endswith(".normattiva.it")
 
 
 def request_error(data) -> Optional[str]:
