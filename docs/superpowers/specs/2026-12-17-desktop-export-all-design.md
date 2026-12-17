@@ -21,7 +21,7 @@ One file, `LexCraft-tutto-<date>.zip`, written where the lawyer chooses in the s
 | `LEGGIMI.txt` | What is in the archive, in Italian; how to open it without LexCraft; the table from each document's name in the archive to its real name, practice and version. |
 | `lexcraft-work.json` | All of Work, complete and versioned (below). It is what «Importa tutto» reads. |
 | `documenti/<practice code>/<document number>-v<version>.<ext>` | Each version of each practice's document, decrypted, by the practice's code: `documenti/P-001/D-003-v2.pdf`. The atti's files (`PraticaFile`) the same way, under `documenti/<practice code>/atti/`. |
-| `scadenzario.xlsx` | The register in the app's Excel format (`collectWorkbookRows` + `writeWorkbook`, the bytes of «Esporta in Excel», with no dialog of its own), readable with Excel or LibreOffice. The firm's workbook format is scadenzario-studio's (T199) and is not part of this archive. |
+| `scadenzario.xlsx` | The register in the app's Excel format (`excel/layout.ts`, `LAYOUT_VERSION` 1): `collectWorkbookRows(tx, registerId, today, includeLog)` then `writeWorkbook(rows)`, inside the export's own read, not `exportWorkbook` (which adds the dialog). Readable with Excel or LibreOffice. The firm's workbook format is scadenzario-studio's (T199), a separate export, not part of this archive. |
 | `dati-personali.json` | What «Esporta i miei dati» copies today (`/auth/export`), so that «tutto» is everything this computer holds of the lawyer. Not imported. |
 
 Names inside a zip can be read without the password even when the contents are encrypted. So no entry name carries a
@@ -43,7 +43,8 @@ hold the codes already given, `codes.ts`, so that a code is never given twice af
 
 The tables: the register (`WorkRegister`), practices, proceedings, insolvency, events, diary, changes, rules, holidays,
 lists, task templates, subjects, aliases, parties, the organisation, members, groups, entries, fee documents,
-collections, quotes, documents and their versions, document templates and their versions, the letterhead, the practices'
+collections, quotes (`WorkQuote`, `PP-001`) and insolvencies (`WorkInsolvency`, both from migration
+`20261217085449_work_firm_workbook`, with the new columns of fee documents and events), documents and their versions, document templates and their versions, the letterhead, the practices'
 dossiers and their items, their tasks, atti and instructions and their files' metadata, the anchored notes of those
 practices. A test lists every model of `prisma/local/schema.prisma` and fails on one that is neither exported nor named
 as left out, so a table added later cannot be forgotten.
