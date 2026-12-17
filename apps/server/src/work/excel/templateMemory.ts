@@ -1,16 +1,27 @@
-/**
- * The template the lawyer chose for the export in the firm's format (spec 2026-12-17-work-firm-workbook-format-design §6.2), kept for
- * the next export of the same session so that the dialog is not asked again.
- *
- * It is remembered **in memory only**, by user, and forgotten when the app closes: the path of a file is personal (a folder's name may be a
- * client's) and Work keeps nothing of the kind in its tables, so remembering it for good would need a column of its own and a migration,
- * which this change does not make. The export says «Cambia modello» (`changeTemplate`) when the lawyer wants another one, and asks again
- * on its own when the file has gone.
- */
-const chosen = new Map<string, string>();
+import type { WorkTx } from '../service/common';
+import { organisationOf } from '../service/members';
 
-export const remember = (userId: string, templatePath: string): void => {
-  chosen.set(userId, templatePath);
-};
-export const remembered = (userId: string): string | null => chosen.get(userId) ?? null;
-export const forgetTemplates = (): void => chosen.clear();
+/**
+ * The template the lawyer chose for the export in the firm's format (spec 2026-12-17-work-firm-workbook-format-design §6.2, the owner's
+ * answer 1a: «scelto una volta»), kept for the next export: the path, in `WorkOrganisation.firmTemplatePath`.
+ *
+ * - **It is personal** (a folder's name may be a client's) and lives only in the encrypted local file: never mirrored, never logged (no row of
+ *   the change log is written for it, which would repeat it), never sent to the page (the organisation's answer names its fields one by one),
+ *   and no message of the export repeats it.
+ * - **It is written without a new version of the organisation**: it is no field of the firm's settings, and a page that holds the version
+ *   it read must not be told its card changed because a template was chosen.
+ * - **Cleared** by `changeTemplate` before the dialog is asked again, and by an export that finds the file gone or no longer the firm's.
+ */
+
+/** The remembered path, or null (none chosen, or the firm's organisation is not set up yet). */
+export async function rememberedTemplate(tx: WorkTx): Promise<string | null> {
+  const row = await tx.workOrganisation.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { firmTemplatePath: true } });
+  return row?.firmTemplatePath ?? null;
+}
+
+/** Keeps `templatePath` for the next export, or forgets the one kept (null). */
+export async function rememberTemplate(tx: WorkTx, templatePath: string | null): Promise<void> {
+  const organisation = await organisationOf(tx);
+  if (organisation.firmTemplatePath === templatePath) return;
+  await tx.workOrganisation.update({ where: { id: organisation.id }, data: { firmTemplatePath: templatePath } });
+}

@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
-import { forgetTemplates } from '../../src/work/excel/templateMemory';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { readWorkbookBytes, type RawWorkbook } from '../../src/work/excel/read';
 import { addMember, lawyer, onLocalFile, prisma, resetClockAfterEach, type Lawyer } from './support';
@@ -22,7 +21,6 @@ afterEach(() => {
   if (!onLocalFile) return;
   detachShellPicker();
   clearHeldPreview();
-  forgetTemplates();
   cleanFolders();
 });
 
@@ -54,7 +52,7 @@ async function seed(api: Lawyer, filled: Parameters<typeof firmTemplate>[0] = {}
 }
 
 /** The export: asks, answers the shell's two dialogs (the template, then the file to save), and gives the response and the written file. */
-async function exportFirm(api: Lawyer, shell: Shell, options: { template?: Uint8Array | string; target?: string; body?: unknown; templateFirst?: boolean } = {}) {
+async function exportFirm(api: Lawyer, shell: Shell, options: { template?: Uint8Array | string; target?: string; body?: unknown; templateFirst?: boolean; /** The template is refused at once: no second dialog. */ refusedAtTemplate?: boolean } = {}) {
   const dir = tempFolder();
   const templatePath = typeof options.template === 'string' ? options.template : path.join(dir, 'modello.xlsx');
   if (typeof options.template !== 'string') fs.writeFileSync(templatePath, options.template ?? firmTemplate());
@@ -66,6 +64,7 @@ async function exportFirm(api: Lawyer, shell: Shell, options: { template?: Uint8
     expect(shell.pick().mode).toBe('open');
     shell.choose(templatePath);
   }
+  if (options.refusedAtTemplate) return { res: await answered, target, templatePath };
   await wait(() => shell.lines.length === before + (options.templateFirst === false ? 1 : 2), 'the save dialog');
   expect(shell.pick().mode).toBe('save');
   shell.choose(target);
@@ -369,7 +368,7 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     const dir = tempFolder();
     // A workbook of LexCraft's own: not the firm's.
     const { writeWorkbook } = await import('../../src/work/excel/xlsx');
-    const own = await exportFirm(api, fakeShell(), { template: writeWorkbook({ practices: [{ code: 'P-009' }] }), target: path.join(dir, 'x.xlsx') });
+    const own = await exportFirm(api, fakeShell(), { template: writeWorkbook({ practices: [{ code: 'P-009' }] }), target: path.join(dir, 'x.xlsx'), refusedAtTemplate: true });
     expect(own.res.status).toBe(409);
     expect(own.res.body.error).toBe('excel_template');
     expect(fs.existsSync(own.target)).toBe(false);
@@ -383,7 +382,7 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(Buffer.from(fs.readFileSync(templatePath)).equals(Buffer.from(firmTemplate()))).toBe(true);
     // An input cell that holds a formula is never written over.
     const formula = firmTemplate({ prepared: 6, filled: { practices: [{ Codice: { formula: '"P-X"' } }] } });
-    const refused = await exportFirm(api, fakeShell(), { template: formula, target: path.join(dir, 'y.xlsx') });
+    const refused = await exportFirm(api, fakeShell(), { template: formula, target: path.join(dir, 'y.xlsx'), body: { changeTemplate: true } });
     expect(refused.res.status).toBe(409);
     expect(refused.res.body.error).toBe('excel_template');
     expect(fs.existsSync(refused.target)).toBe(false);
@@ -405,26 +404,85 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(fs.existsSync(target)).toBe(false);
   });
 
-  it('remembers the template for the session: the next export asks only where to save, and «changeTemplate» asks again', async () => {
+  const savedPath = async () => (await prisma.workOrganisation.findFirst())?.firmTemplatePath ?? null;
+
+  it('remembers the template once chosen, in the encrypted file: the next export asks only where to save, and «changeTemplate» forgets it and asks again', async () => {
     const api = await lawyer();
     await seed(api, { filled: { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] } });
     const dir = tempFolder();
     const template = path.join(dir, 'modello.xlsx');
     fs.writeFileSync(template, firmTemplate());
+    expect(await savedPath()).toBeNull();
     const first = await exportFirm(api, fakeShell(), { template, target: path.join(dir, 'uno.xlsx') });
     expect(first.res.status).toBe(200);
+    expect(await savedPath()).toBe(template);
     const shell = fakeShell();
     const second = await exportFirm(api, shell, { templateFirst: false, target: path.join(dir, 'due.xlsx') });
     expect(second.res.status).toBe(200);
     expect(shell.lines).toHaveLength(1);
-    const third = await exportFirm(api, fakeShell(), { template, target: path.join(dir, 'tre.xlsx'), body: { changeTemplate: true } });
+    // Asked to change: the old one is forgotten at once, and the new one remembered.
+    const other = path.join(dir, 'altro-modello.xlsx');
+    fs.writeFileSync(other, firmTemplate());
+    const third = await exportFirm(api, fakeShell(), { template: other, target: path.join(dir, 'tre.xlsx'), body: { changeTemplate: true } });
     expect(third.res.status).toBe(200);
-    // The template that went is asked for again.
+    expect(await savedPath()).toBe(other);
+    // A change asked and a dialog cancelled leaves none.
+    const cancelled = fakeShell();
+    const asked = api.post('/excel/firm/export', { changeTemplate: true }).then((res) => res);
+    await wait(() => cancelled.lines.length === 1, 'the template dialog');
+    cancelled.cancel();
+    expect((await asked).status).toBe(409);
+    expect(await savedPath()).toBeNull();
+  });
+
+  it('asks again when the remembered file is gone or is no longer the firm\'s, and remembers no file that is not', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] } });
+    const dir = tempFolder();
+    const template = path.join(dir, 'modello.xlsx');
+    fs.writeFileSync(template, firmTemplate());
+    await exportFirm(api, fakeShell(), { template, target: path.join(dir, 'uno.xlsx') });
+    // The file went: the dialog is asked again, and the new one is remembered.
     fs.rmSync(template);
     const other = path.join(dir, 'altro-modello.xlsx');
     fs.writeFileSync(other, firmTemplate());
-    const fourth = await exportFirm(api, fakeShell(), { template: other, target: path.join(dir, 'quattro.xlsx') });
-    expect(fourth.res.status).toBe(200);
+    const gone = await exportFirm(api, fakeShell(), { template: other, target: path.join(dir, 'due.xlsx') });
+    expect(gone.res.status).toBe(200);
+    expect(await savedPath()).toBe(other);
+    // The file is another workbook now: asked again.
+    const { writeWorkbook } = await import('../../src/work/excel/xlsx');
+    fs.writeFileSync(other, writeWorkbook({ practices: [{ code: 'P-009' }] }));
+    const third = path.join(dir, 'terzo-modello.xlsx');
+    fs.writeFileSync(third, firmTemplate());
+    const changed = await exportFirm(api, fakeShell(), { template: third, target: path.join(dir, 'tre.xlsx') });
+    expect(changed.res.status).toBe(200);
+    expect(await savedPath()).toBe(third);
+    // A file that is not the firm's is refused and not kept.
+    const bad = path.join(dir, 'non-e-un-modello.xlsx');
+    fs.writeFileSync(bad, writeWorkbook({ practices: [{ code: 'P-009' }] }));
+    const refused = await exportFirm(api, fakeShell(), { template: bad, target: path.join(dir, 'quattro.xlsx'), body: { changeTemplate: true }, refusedAtTemplate: true });
+    expect(refused.res.status).toBe(409);
+    expect(await savedPath()).toBeNull();
+  });
+
+  it('never repeats the path of the template: not to the page, not in the change log, not in the events', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    const dir = tempFolder();
+    const template = path.join(dir, 'modello-riservato-CANARIO.xlsx');
+    fs.writeFileSync(template, firmTemplate());
+    const { res } = await exportFirm(api, fakeShell(), { template, target: path.join(dir, 'uscita.xlsx') });
+    expect(res.status).toBe(200);
+    expect(await savedPath()).toBe(template);
+    expect(JSON.stringify(res.body)).not.toContain('CANARIO');
+    expect(JSON.stringify((await api.get('/org')).body)).not.toContain('CANARIO');
+    expect(JSON.stringify((await api.get('/org')).body)).not.toContain('firmTemplatePath');
+    const log = await prisma.workChange.findMany({ where: { OR: [{ after: { contains: 'CANARIO' } }, { before: { contains: 'CANARIO' } }] } });
+    expect(log).toEqual([]);
+    const events = JSON.stringify((await prisma.workActivity.findMany()).map((row) => row.data));
+    expect(events).not.toContain('CANARIO');
+    // The firm's own card is not made stale by it: the version the page read is still the version.
+    expect((await api.get('/org')).body.version).toBe(1);
   });
 
   it('takes a body of no path, and a cancelled dialog writes nothing', async () => {

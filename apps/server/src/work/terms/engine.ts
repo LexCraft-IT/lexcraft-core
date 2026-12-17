@@ -124,8 +124,8 @@ function forwardMonthsSuspended(start: number, months: number): number {
   }
 }
 
-/** The end of the term before the holidays are looked at (`templateEngine.ts` of the firm's workbook counts the same way). */
-export function rawEnd(start: number, rule: TermRule, suspended: boolean): number {
+/** The end of the term before the holidays are looked at. */
+function rawEnd(start: number, rule: TermRule, suspended: boolean): number {
   if (rule.direction === 'backward') {
     return suspended ? backwardDaysSuspended(start, rule.quantity) : start - rule.quantity;
   }

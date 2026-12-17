@@ -15,7 +15,7 @@ import { readWorkbookBytes, refusalCode, WorkbookRefusal, type RawCell, type Raw
 import { recordExcel } from './record';
 import { excelRefusal, resultOf } from './refusals';
 import { templateDay } from './templateEngine';
-import { remembered, remember } from './templateMemory';
+import { rememberTemplate, rememberedTemplate } from './templateMemory';
 
 /**
  * The export into the firm's own template (spec 2026-12-17-work-firm-workbook-format-design §2 ←, §6, §8). The template is the firm's
@@ -242,7 +242,7 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
         rule && event.originEvent?.date
           ? templateDay({
               originDay: event.originEvent.date,
-              rule: { direction: rule.direction as 'forward' | 'backward', quantity: rule.unit === 'years' ? rule.quantity * 12 : rule.quantity, unit: rule.unit === 'years' ? 'months' : (rule.unit as 'days' | 'months'), summerSuspension: rule.summerSuspension, holidayPolicy: rule.holidayPolicy as 'extend' | 'anticipate' },
+              rule: { direction: rule.direction as 'forward' | 'backward', quantity: rule.unit === 'years' ? rule.quantity * 12 : rule.quantity, unit: rule.unit === 'years' ? 'months' : (rule.unit as 'days' | 'months'), summerSuspension: rule.summerSuspension },
               suspension: event.proceeding.summerSuspension === 'yes' ? 'yes' : event.proceeding.summerSuspension === 'no' ? 'no' : null,
               holidays,
             })
@@ -539,16 +539,22 @@ const SUPPORT_SHEETS: readonly { id: 'rules' | 'holidays'; key: string; toText: 
   { id: 'holidays', key: 'date', toText: dayText },
 ];
 
-/** The template filled with the register's data: the bytes, and what the report says (without the name of the file). */
-export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { bytes: Uint8Array; report: Omit<FirmExportReport, 'written' | 'name'> } {
+/** Whether these bytes are the firm's workbook (its header rows say so), or the refusal that says it is not. */
+function checkTemplate(bytes: Uint8Array): void {
   let raw: RawWorkbook;
   try {
-    raw = readWorkbookBytes(templateBytes);
+    raw = readWorkbookBytes(bytes);
   } catch (error) {
     if (error instanceof WorkbookRefusal) throw excelRefusal(refusalCode(error.message), error.message);
     throw error;
   }
   if (recogniseFormat(raw, SHEETS.map((sheet) => sheet.name)).format !== 'firm') throw excelRefusal('excel_template', TEMPLATE_COPY);
+}
+
+/** The template filled with the register's data: the bytes, and what the report says (without the name of the file). */
+export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { bytes: Uint8Array; report: Omit<FirmExportReport, 'written' | 'name'> } {
+  checkTemplate(templateBytes);
+  const raw = readWorkbookBytes(templateBytes);
   const { found, missingSheets } = discover(raw);
   const missingColumns: { sheet: string; header: string }[] = [];
   for (const layout of FIRM_SHEETS) {
@@ -639,27 +645,35 @@ export async function exportFirmWorkbook(userId: string, input: z.infer<typeof f
     recordExcel(userId, 'excel_exported', { result, includeLog: false, rows: counted, bytes: size, ms: chosenAt === null ? 0 : Math.round(performance.now() - chosenAt), format: 'firm', ...extra });
   try {
     await inWork(userId, async () => undefined);
-    // The template: the one chosen before, while the file is still there, or the one the lawyer chooses now.
-    let templatePath = input.changeTemplate === true ? null : remembered(userId);
+    // The template: the one chosen before, while the file is still there and is still the firm's, or the one the lawyer chooses now
+    // (`changeTemplate` forgets the old one first). It is remembered once it has been checked, before the second dialog.
+    let templatePath: string | null = null;
     let bytes: Buffer | null = null;
+    if (input.changeTemplate === true) await inWork(userId, (tx) => rememberTemplate(tx, null));
+    else templatePath = await inWork(userId, (tx) => rememberedTemplate(tx));
     if (templatePath !== null) {
       try {
         bytes = readChosenFile(templatePath);
+        checkTemplate(bytes);
       } catch {
+        // Gone, unreadable or no longer the firm's: asked again.
         templatePath = null;
+        bytes = null;
+        await inWork(userId, (tx) => rememberTemplate(tx, null));
       }
     }
     if (templatePath === null || bytes === null) {
       templatePath = await requestPick({ mode: 'open', name: 'Scadenzario-modello.xlsx', ext: 'xlsx', cancelled: 'Esportazione annullata.' });
       bytes = readChosenFile(templatePath);
+      checkTemplate(bytes);
+      const chosen = templatePath;
+      await inWork(userId, (tx) => rememberTemplate(tx, chosen));
     }
     const target = await requestPick({ mode: 'save', name: suggestedFirmName(todayRome()), ext: 'xlsx', cancelled: 'Esportazione annullata.' });
     chosenAt = performance.now();
     if (sameFile(target, templatePath)) throw excelRefusal('excel_template_target', 'Il file di destinazione è il modello: scegliere un altro nome, il modello non si sovrascrive.');
     const data = await inWork(userId, (tx, registerId) => loadRegister(tx, registerId));
     const filled = fillTemplate(bytes, data);
-    // Only a template that was a good one is remembered.
-    remember(userId, templatePath);
     size = filled.bytes.length;
     counted = filled.report.rows;
     extra = { lengthened: Object.values(filled.report.lengthened).reduce((sum, count) => sum + count, 0), differentDates: filled.report.differentDates.length };

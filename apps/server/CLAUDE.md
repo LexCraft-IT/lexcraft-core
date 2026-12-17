@@ -597,6 +597,21 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   name that cannot be given, two spellings for one member's one short name; a composite name never becomes a short name). An insolvency
   row writes `insolvencyProcedure` on its practice and its «Responsabile» when the practice has none (`insolvencyPractice`, through the
   practice service, logged as an import). A quote never takes the number of a fee note.
+  The export into the firm's template (T199, PR E, `POST /excel/firm/export`, body `{ changeTemplate? }`, never a path): `firmExport.ts` asks
+  the shell for the template (`mode=open`; once it is the firm's it is remembered in `WorkOrganisation.firmTemplatePath`, `templateMemory.ts`:
+  personal, never mirrored, logged or sent to the page, written without a new version of the organisation; `changeTemplate` forgets it, and a
+  file gone or no longer the firm's is asked for again) and for the file to save, refuses the template as the target, checks its headers with
+  `recogniseFormat`, discovers each sheet's columns by header text and its prepared rows, lengthens (`lengthenArchive`) every sheet the data and
+  a fifth more do not fit, and writes the register's input cells in place (`writeCells`: never a formula, the prepared rows after the data
+  emptied, every other part the template's bytes). The register is read by `firmExportData.ts`; the support sheets (Regole, Festività, Liste)
+  are merged with what the template has (its national holidays, courts, rules), «Persone» is the members. A computed event is written with an
+  empty «Data» and its origin and rule; `templateEngine.ts` is the template's own engine, the formulas of its sheet «Eventi» (Base, Grezza,
+  ConFer, DataCalc: the suspension by rule and proceeding, the prudent «Sì» back when the proceeding says nothing, WORKDAY over weekends and the
+  sheet «Festività» whatever the rule's «Se cade di festivo»), and where it gives another day than the app's the app's day goes in «Data» and the
+  event is in `differentDates` (codes). A fee note's «Importo totale» is its total. The report counts what the template cannot say (lists past
+  39 values, partial costs, several collections, court holidays, parties with no column, a code twice); the typed event keeps counts only.
+  `tests/work/excelFirmExport.test.ts` (routes, with a round trip through the import), `excelTemplateEngine.test.ts` (the engine, days worked
+  out by hand from the formulas).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
