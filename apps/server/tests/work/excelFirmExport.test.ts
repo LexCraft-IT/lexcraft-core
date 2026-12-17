@@ -225,9 +225,11 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     const api = await lawyer();
     await seed(api, { filled: SEED });
     // The template has 3 prepared rows in each sheet: 3 practices fill them, and a fifth more is asked.
-    const { res, target } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 3 }) });
+    const { res, target } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 3, supportRows: 200 }) });
     expect(res.status).toBe(200);
-    expect(res.body.lengthened).toMatchObject({ practices: 97, events: 97, accounting: 97 });
+    // Three practices, proceedings, events and diary entries and four documents in three prepared rows: each is given a hundred (from row 3 to 102);
+    // the insolvency sheet holds its one row and a fifth more, and the support sheets have the margin: none of them is touched.
+    expect(res.body.lengthened).toEqual({ practices: 97, proceedings: 97, events: 97, diary: 97, accounting: 97 });
     expect(res.body.rows).toMatchObject({ practices: 3, events: 3, accounting: 4 });
     const book = read(target);
     const events = book.sheets.find((entry) => entry.name === 'Eventi');
@@ -240,6 +242,78 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     // The export is still a register the import reads back unchanged.
     const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('leaves a sheet that has its margin as it is: an empty register lengthens nothing, the support sheets included', async () => {
+    const api = await lawyer();
+    await api.get('/practices');
+    const { res } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 20, supportRows: 300, tester: true }) });
+    expect(res.status).toBe(200);
+    expect(res.body.lengthened).toEqual({});
+  });
+
+  it('does not take a tester beside the rules for the rules: the firm\'s rules below it stay, and the app\'s go in free places', async () => {
+    const api = await lawyer();
+    await api.get('/practices');
+    const own = (code: string, description: string): Record<string, Cell> => ({ Codice: code, Descrizione: description, Direzione: 'avanti', Quantità: 7, Unità: 'giorni' });
+    // Rows 4 and 5 hold the tester's formulas (columns K and L, outside the table); the firm's rules start well below, at rows 9 and 10.
+    const filled = [{}, {}, {}, {}, {}, own('STUDIO-1', 'Regola dello studio [PROVA]'), own('STUDIO-2', 'Altra regola dello studio [PROVA]')];
+    const { res, target } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 4, supportRows: 8, tester: true, filled: { rules: filled } }) });
+    expect(res.status).toBe(200);
+    const book = read(target);
+    const rules = table(book, 'Regole', 3);
+    expect(rules.find((row) => row.Codice === 'STUDIO-1')).toMatchObject({ Descrizione: 'Regola dello studio [PROVA]', Quantità: 7 });
+    expect(rules.find((row) => row.Codice === 'STUDIO-2')).toMatchObject({ Descrizione: 'Altra regola dello studio [PROVA]' });
+    // Every rule of the app is there too, once, and no code is written over another.
+    const codes = rules.map((row) => row.Codice);
+    expect(new Set(codes).size).toBe(codes.length);
+    expect(codes).toContain('MEM-171TER-1');
+    // The tester is where it was.
+    const sheet = book.sheets.find((entry) => entry.name === 'Regole');
+    expect([...(sheet?.rows.find((row) => row.line === 4)?.cells.values() ?? [])].filter((cell) => cell.formula)).toHaveLength(2);
+    expect([...(sheet?.rows.find((row) => row.line === 5)?.cells.values() ?? [])].filter((cell) => cell.formula)).toHaveLength(2);
+    // It was lengthened (the rules of the app are more than the template holds), from its last row of the table, without a stop on the tester.
+    expect(res.body.lengthened.rules).toBeGreaterThan(0);
+  });
+
+  it('says when the events open are more than a view can show, by view and count', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    // Three events, E-0001 and E-0002 and E-0003, are open. A view that lists two rows shows fewer; the one that lists ten does not.
+    const { res } = await exportFirm(api, fakeShell(), { template: firmTemplate({ prepared: 8, supportRows: 200, views: { 'Scadenzario atti': 10, Settimana: 2 } }) });
+    expect(res.status).toBe(200);
+    expect(res.body.cut.views).toEqual([{ view: 'Settimana', open: 3, shown: 2 }]);
+    // An event that is closed, and one of a closed practice, are not open.
+    await prisma.workEvent.updateMany({ where: { code: 'E-0001' }, data: { status: 'done' } });
+    await prisma.workPractice.updateMany({ where: { code: 'P-002' }, data: { status: 'closed' } });
+    const again = await exportFirm(api, fakeShell(), { templateFirst: false, template: undefined, target: path.join(tempFolder(), 'secondo.xlsx') });
+    expect(again.res.status).toBe(200);
+    expect(again.res.body.cut.views).toEqual([]);
+  });
+
+  it('never replaces the template through another spelling of its folder: a link to it is the same file', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] } });
+    const dir = tempFolder();
+    fs.mkdirSync(path.join(dir, 'vera'));
+    fs.symlinkSync(path.join(dir, 'vera'), path.join(dir, 'collegamento'));
+    const template = path.join(dir, 'vera', 'modello.xlsx');
+    fs.writeFileSync(template, firmTemplate());
+    const before = Buffer.from(fs.readFileSync(template));
+    const { res } = await exportFirm(api, fakeShell(), { template, target: path.join(dir, 'collegamento', 'modello.xlsx') });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('excel_template_target');
+    expect(Buffer.from(fs.readFileSync(template)).equals(before)).toBe(true);
+  });
+
+  it('refuses a template whose sheet has its header and no prepared row, naming the sheet', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: { practices: [{ Codice: 'P-001', Stato: 'Attiva' }] } });
+    const { res, target } = await exportFirm(api, fakeShell(), { template: firmTemplate({ headerOnly: ['diary'] }) });
+    expect(res.status).toBe(409);
+    expect(res.body.error).toBe('excel_template');
+    expect(res.body.detail).toBe('Nel modello il foglio Diario non ha righe preparate: ripristinare il modello dello studio.');
+    expect(fs.existsSync(target)).toBe(false);
   });
 
   it('writes the app\'s day in «Data» where the template\'s engine gives another, lists the event, and leaves the others empty to be computed', async () => {

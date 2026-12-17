@@ -1,6 +1,8 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
 import type { ActivityData } from '../activity';
+import { isOpenEvent } from '../alarms';
 import { inWork, todayRome } from '../service/common';
 import { loadRegister, type PartyData, type RegisterData } from './firmExportData';
 import { FIRM_LABELS, FIRM_SHEETS, LIST_COLUMNS, TYPE_AREA_HEADER, WRITTEN_ALL, recogniseFormat, type FirmSheetId, type FirmSheetLayout } from './firmLayout';
@@ -73,6 +75,8 @@ export type FirmExportReport = {
     partiesWithoutColumn: number;
     /** A code of «Preventivi e parcelle» that two documents hold: written once, for the first (the other is left out). Never emitted twice. */
     duplicateCodes: string[];
+    /** The views of the template that show fewer rows than the events open (spec §6.4): the view, the open events, the rows it shows. */
+    views: { view: string; open: number; shown: number }[];
   };
   /** Sheets and columns the template does not have, so nothing was written for them. */
   missing: { sheets: string[]; columns: { sheet: string; header: string }[] };
@@ -107,8 +111,12 @@ function discover(raw: RawWorkbook): { found: Map<FirmSheetId, Found>; missingSh
     if (header) for (const [at, cell] of header.cells) cells[at] = cell.value === null ? null : String(cell.value);
     const columns = findColumns(layout, cells);
     const below = sheet.rows.filter((row) => row.line > layout.headerRow);
+    // The prepared rows of an input sheet end at its last formula (every row of it has the computed columns' formulas). A support sheet's end is its
+    // last row with a cell in a column of the layout: its formulas, if any, are somebody's tester beside the table («Prova un calcolo»), not its rows.
+    const own = new Set(columns.index.values());
+    const support = layout.id === 'rules' || layout.id === 'holidays';
     const withFormula = below.filter((row) => [...row.cells.values()].some((cell) => cell.formula));
-    const lines = (withFormula.length > 0 ? withFormula : below).map((row) => row.line);
+    const lines = (support ? below.filter((row) => [...row.cells.keys()].some((at) => own.has(at))) : withFormula.length > 0 ? withFormula : below).map((row) => row.line);
     found.set(layout.id, { layout, name: sheet.name, columns, raw: sheet, firstRow: layout.headerRow + 1, lastRow: lines.length === 0 ? layout.headerRow : Math.max(...lines) });
   }
   return { found, missingSheets };
@@ -154,6 +162,8 @@ type Built = {
   courtHolidays: number;
   partiesWithoutColumn: number;
   duplicateCodes: string[];
+  /** The events the template counts as open: not closed by their state, not of a closed practice. */
+  openEvents: number;
 };
 
 /** The firm's holidays for the template's engine: the days of its sheet «Festività» and those the export adds there. */
@@ -229,6 +239,9 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
     };
   });
 
+  const practiceStatus = new Map(data.practices.map((practice) => [practice.id, practice.status]));
+  const practiceOfProceeding = new Map(data.proceedings.map((proceeding) => [proceeding.id, proceeding.practiceId]));
+  const openEvents = data.events.filter((event) => isOpenEvent(event, { status: practiceStatus.get(practiceOfProceeding.get(event.proceedingId) ?? '') ?? 'active' })).length;
   const rulesByCode = new Map(data.rules.map((rule) => [rule.code, rule]));
   const differentDates: string[] = [];
   const events: Row[] = data.events.map((event) => {
@@ -378,7 +391,7 @@ function build(data: RegisterData, holidays: ReadonlySet<string>, hasInsolvencyS
   const national = data.holidays.filter((holiday) => holiday.court === '');
   const holidaysRows: Row[] = national.map((row) => ({ date: row.date, label: row.label }));
 
-  return { rows: { practices, proceedings, events, diary, accounting, insolvency, rules, holidays: holidaysRows }, differentDates, partialCosts, severalCollections, courtHolidays: data.holidays.length - national.length, partiesWithoutColumn, duplicateCodes };
+  return { rows: { practices, proceedings, events, diary, accounting, insolvency, rules, holidays: holidaysRows }, differentDates, partialCosts, severalCollections, courtHolidays: data.holidays.length - national.length, partiesWithoutColumn, duplicateCodes, openEvents };
 }
 
 // --- Writing ------------------------------------------------------------------------------------------------------------------------------------
@@ -440,8 +453,9 @@ function placeEntries(found: Found, key: string, toText: (cell: RawCell) => stri
     for (const row of found.raw.rows) if (row.line >= found.firstRow && row.cells.get(keyAt) && toText(row.cells.get(keyAt) as RawCell) !== '') hasKey.add(row.line);
     for (let line = found.firstRow; line <= found.lastRow; line += 1) if (!hasKey.has(line)) free.push(line);
   }
+  // The last row the template already gives a key to counts whatever the app brings: those lines are the sheet's, and nothing is written over.
   let next = found.lastRow + 1;
-  let top = found.firstRow - 1;
+  let top = Math.max(found.firstRow - 1, ...taken.values());
   const columns = writable(found);
   const writes: CellWrite[] = [];
   for (const entry of entries) {
@@ -451,6 +465,8 @@ function placeEntries(found: Found, key: string, toText: (cell: RawCell) => stri
     if (line === undefined) {
       line = free.shift();
       if (line === undefined) {
+        // Past the prepared rows, skipping any that carries a key (the template's own entry is never overwritten).
+        while (used.has(next)) next += 1;
         line = next;
         next += 1;
       }
@@ -462,7 +478,8 @@ function placeEntries(found: Found, key: string, toText: (cell: RawCell) => stri
       writes.push({ sheet: found.name, row: line, column: at, value: cell.value, kind: cell.kind });
     }
   }
-  return { writes, lines: Math.max(top, found.lastRow) - found.firstRow + 1 };
+  // The rows it takes: up to the last one that carries a key, the template's or the app's, not the prepared ones.
+  return { writes, lines: Math.max(0, top - found.firstRow + 1) };
 }
 
 /** The lists of «Liste»: the template's own values stay, the app's are added in free places up to row 40; «Persone» are the members. */
@@ -551,6 +568,27 @@ function checkTemplate(bytes: Uint8Array): void {
   if (recogniseFormat(raw, SHEETS.map((sheet) => sheet.name)).format !== 'firm') throw excelRefusal('excel_template', TEMPLATE_COPY);
 }
 
+/** The rows each computed view of the template shows at most when the template has no sheet to count them in (spec §6.4). */
+const VIEW_LIMITS: readonly { view: string; shown: number }[] = [
+  { view: 'Scadenzario atti', shown: 300 },
+  { view: 'Settimana', shown: 150 },
+];
+
+/**
+ * The views that cannot show every open event: a view lists at most its own prepared rows (the rows of the sheet that carry formulas, when the
+ * template has it; the limits of the firm's template otherwise), and the events open are not lengthened into it. By view and count.
+ */
+function viewsOf(raw: RawWorkbook, open: number): { view: string; open: number; shown: number }[] {
+  const out: { view: string; open: number; shown: number }[] = [];
+  for (const { view, shown: limit } of VIEW_LIMITS) {
+    const sheet = raw.sheets.find((candidate) => fold(candidate.name) === fold(view));
+    const prepared = sheet ? sheet.rows.filter((row) => [...row.cells.values()].some((cell) => cell.formula)).length : 0;
+    const shown = prepared > 0 ? prepared : limit;
+    if (open > shown) out.push({ view, open, shown });
+  }
+  return out;
+}
+
 /** The template filled with the register's data: the bytes, and what the report says (without the name of the file). */
 export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { bytes: Uint8Array; report: Omit<FirmExportReport, 'written' | 'name'> } {
   checkTemplate(templateBytes);
@@ -560,6 +598,8 @@ export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { b
   for (const layout of FIRM_SHEETS) {
     const sheet = found.get(layout.id);
     if (!sheet || layout.id === 'lists') continue;
+    // A sheet with its header and no prepared row has nothing to copy a row from (its formulas, its formats): the template is refused, not guessed at.
+    if (sheet.lastRow < sheet.firstRow) throw excelRefusal('excel_template', `Nel modello il foglio ${layout.name} non ha righe preparate: ripristinare il modello dello studio.`);
     if (sheet.columns.missingRequired.length > 0) throw excelRefusal('excel_template', `Nel modello manca una colonna del foglio ${layout.name}: ${sheet.columns.missingRequired.map((column) => column.header).join(', ')}.`);
     for (const column of layout.columns) if ((column.kind === 'input' || WRITTEN_ALL.has(column.key)) && !sheet.columns.index.has(column.key) && !['costsCollectedCents', 'receiptsComplete', 'receiptsAnomaly'].includes(column.key)) missingColumns.push({ sheet: layout.name, header: column.header });
   }
@@ -623,7 +663,7 @@ export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { b
       rows: rowsWritten,
       lengthened,
       differentDates: built.differentDates,
-      cut: { lists: listCut, partialCosts: built.partialCosts, severalCollections: built.severalCollections, courtHolidays: built.courtHolidays, partiesWithoutColumn: built.partiesWithoutColumn, duplicateCodes: built.duplicateCodes },
+      cut: { views: viewsOf(raw, built.openEvents), lists: listCut, partialCosts: built.partialCosts, severalCollections: built.severalCollections, courtHolidays: built.courtHolidays, partiesWithoutColumn: built.partiesWithoutColumn, duplicateCodes: built.duplicateCodes },
       missing: { sheets: missingSheets, columns: missingColumns },
     },
   };
@@ -633,7 +673,15 @@ export function fillTemplate(templateBytes: Uint8Array, data: RegisterData): { b
 
 /** Whether two paths are the same file (the result must never overwrite the template). */
 function sameFile(a: string, b: string): boolean {
-  return path.resolve(a) === path.resolve(b) || path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase();
+  if (path.resolve(a) === path.resolve(b)) return true;
+  // Two spellings of one file (a folder that is a link, a synced folder under another name): the same device and inode, when both are there.
+  try {
+    const first = fs.statSync(a);
+    const second = fs.statSync(b);
+    return first.dev === second.dev && first.ino === second.ino;
+  } catch {
+    return false;
+  }
 }
 
 export async function exportFirmWorkbook(userId: string, input: z.infer<typeof firmExportSchema>): Promise<FirmExportReport> {

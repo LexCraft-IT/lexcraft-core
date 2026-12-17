@@ -62,6 +62,14 @@ export type TemplateOptions = {
   filled?: Partial<Record<FirmSheetId, Record<string, Cell>[]>>;
   /** Sheets that are not there. */
   without?: FirmSheetId[];
+  /** The prepared rows of Regole and Festività (default: as the other sheets, at least 8). */
+  supportRows?: number;
+  /** A tester beside the rules' table, as the firm's «Prova un calcolo»: formulas in two columns outside the layout's, in the first rows. */
+  tester?: boolean;
+  /** The rows a view lists, as formula rows: «Scadenzario atti» and «Settimana» (by default «Settimana» has one). */
+  views?: { 'Scadenzario atti'?: number; Settimana?: number };
+  /** Sheets that have their header and no prepared row. */
+  headerOnly?: FirmSheetId[];
 };
 
 /** A synthetic template with the firm's sheets: prepared rows with styled empty input cells and a formula in each computed column. */
@@ -79,25 +87,32 @@ export function firmTemplate(options: TemplateOptions = {}): Uint8Array {
       continue;
     }
     const columns = layout.columns.filter((column) => !NOT_IN_FILE.has(column.key));
-    const headers = columns.map((column) => column.header);
-    const count = layout.id === 'rules' || layout.id === 'holidays' ? Math.max(prepared, 8) : prepared;
-    const filled = options.filled?.[layout.id] ?? [];
+    const tester = options.tester === true && layout.id === 'rules';
+    const headers = [...columns.map((column) => column.header), ...(tester ? ['Prova un calcolo: giorni', 'Prova un calcolo: data'] : [])];
+    const support = layout.id === 'rules' || layout.id === 'holidays';
+    const headerOnly = options.headerOnly?.includes(layout.id) === true;
+    const count = headerOnly ? 0 : support ? (options.supportRows ?? Math.max(prepared, 8)) : prepared;
+    const filled = headerOnly ? [] : (options.filled?.[layout.id] ?? []);
     const rows: Cell[][] = Array.from({ length: Math.max(count, filled.length) }, (_, at) => {
       const line = layout.headerRow + 1 + at;
-      return columns.map((column): Cell => {
+      const beside: Cell[] = tester ? [at < 2 ? { formula: `A${line}&"x"` } : null, at < 2 ? { formula: `K${line}&"y"` } : null] : [];
+      return [...columns.map((column): Cell => {
         const given = filled[at]?.[column.header];
         if (given !== undefined) return given;
         if (column.kind === 'computed' && !WRITTEN_ALL.has(column.key)) return { formula: `IF(A${line}<>"",1,"")` };
         return { blank: column.type === 'day' ? 'day' : column.type === 'time' ? 'time' : column.type === 'cents' ? 'euro' : 'text' };
-      });
+      }), ...beside];
     });
     sheets.push({ name: layout.name, headerRow: layout.headerRow, headers, rows });
   }
   // A view that reads the events through its range, and a sheet the export never touches.
   const last = 2 + prepared;
+  const views = options.views ?? {};
+  const viewRows = (count: number): string => Array.from({ length: count }, (_, at) => `<row r="${at + 2}"><c r="A${at + 2}"><f>A1</f></c></row>`).join('');
   return firmWorkbook(sheets, {
     sheets: [
-      ['Settimana', `<row r="1"><c r="A1"><f>COUNTA(Eventi!$A$3:$A$${last})</f></c></row>`],
+      ...(views['Scadenzario atti'] ? ([['Scadenzario atti', viewRows(views['Scadenzario atti'])]] as [string, string][]) : []),
+      ['Settimana', `<row r="1"><c r="A1"><f>COUNTA(Eventi!$A$3:$A$${last})</f></c></row>${viewRows((views.Settimana ?? 1) - 1)}`],
       ['Leggimi', '<row r="1"><c r="A1" t="inlineStr"><is><t>[PROVA] guida del modello</t></is></c></row>'],
     ],
   });
