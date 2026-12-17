@@ -171,7 +171,9 @@ const same = (a: unknown, b: unknown): boolean => (a ?? null) === (b ?? null);
 /** A row's changes in the layout's words: each field with its before and after, as the preview shows them. */
 function changesOf(layout: FirmSheetLayout, items: Record<string, { before: unknown; after: unknown }>, book: MemberBook, text: (key: string, value: unknown) => string | null): Change[] {
   return Object.entries(items).map(([key, { before, after }]) => {
-    const col = layout.columns.find((candidate) => candidate.key === key || candidate.field === key) as Column;
+    // A fee note's `reason` is the sheet's «Descrizione».
+    const own = key === 'reason' ? 'description' : key;
+    const col = layout.columns.find((candidate) => candidate.key === own || candidate.field === own) as Column;
     const shown = (value: unknown) => text(key, value) ?? show(col, value, book);
     return { field: col.header, before: shown(before), after: shown(after) };
   });

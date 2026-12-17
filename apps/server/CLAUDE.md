@@ -571,6 +571,21 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   format, autofilter and chart; what it cannot read with certainty is a `LengthenStop` with an Italian message, and nothing is
   returned). `read.ts`'s `openArchive` is the one place that opens an archive under the limits. Their tests build a synthetic
   template in code (`tests/work/support.firmTemplate.ts`), never a firm's file.
+  The import of the firm's own workbook (T199, PR D, spec `2026-12-17-work-firm-workbook-format-design.md` §1–§8): `recogniseFormat`
+  (`firmLayout.ts`) tells the firm's format from LexCraft's by the header rows (row 2 of Pratiche, Procedimenti, Eventi), never by the
+  file's name, and both at once is `excel_unknown_format`. `firmLayout.ts` declares the firm's sheets and columns by header text (Regole
+  and Festività have theirs in row 3, Liste in row 1, read by column: `firmRows.ts`); `firmPlan.ts` plans them: the sheets both formats
+  have through `plan.ts` with the firm's layout (the plan functions take a layout and, for practices and proceedings, hooks for the
+  parties), the parties in `firmParties.ts` (the rules of `subjects_from_names`: cells split on «;», the n-th PEC to the n-th lawyer, the
+  search name, a name that is several subjects of the address book is asked), «Preventivi e parcelle» (a quote with `quotes.ts`, a fee note
+  written whole by `feeNotes.ts` with its one collection), «Fallimenti e passivo». A name that is no member (a practice's responsible…)
+  does not refuse its row: the preview lists it (`choices.people`, with the rows that use it and, for a composite name or one that is
+  also a party's, the reason it is never made a member by a click) and the apply's strict body (`applyBodySchema`) says what to do for each:
+  create, which member it is, or leave empty; the preview itself runs the same operations with every open name left empty and every open
+  subject new, and rolls back. A computed event with a day in «Data» is judged against the app's computation at the write
+  (`settleWrittenDay`): the same day is no override. `firmApply.ts` runs the firm's own operations in the apply's transaction
+  (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections and
+  the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes), `excelFirmRows.test.ts` (pure).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

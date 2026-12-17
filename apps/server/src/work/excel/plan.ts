@@ -465,7 +465,9 @@ export function planRules(sheet: SheetRows, reporter: Reporter, state: State, op
     }
     const code = row.code as string;
     const app = state.rules.get(code);
-    const markedValidated = row.cached.validated?.value === true;
+    // «Validata» is a boolean in LexCraft's file and «Sì» in the firm's: either way an import never validates.
+    const marked = row.cached.validated?.value;
+    const markedValidated = marked === true || (typeof marked === 'string' && ['sì', 'si', 'vero', 'true'].includes(marked.trim().toLocaleLowerCase('it')));
     if (app) {
       if (app.deletedAt !== null) {
         reporter.add(row, 'conflict', [TRASHED]);

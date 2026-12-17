@@ -122,24 +122,20 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(own.body.choices).toEqual({ people: [], subjects: [] });
   });
 
-  it('refuses a workbook that is both formats, with its text and name', async () => {
+  it('refuses a workbook that is both formats, and one that is neither, with their texts and names', async () => {
     const api = await lawyer();
-    // «Codice» in row 1 as well as the firm's row 2 of Pratiche.
+    // «Codice» in row 1 of Pratiche (LexCraft's) and in row 2 (the firm's), with the firm's other sheets.
     const both = firmWorkbook([
-      { name: 'Pratiche', headerRow: 1, headers: ['Codice'], rows: [[null]] },
+      { name: 'Pratiche', headerRow: 1, headers: ['Codice'], rows: [['Codice']] },
       { name: 'Procedimenti', headerRow: 2, headers: ['Codice', 'Pratica'], rows: [] },
       { name: 'Eventi', headerRow: 2, headers: ['ID', 'Atto / evento'], rows: [] },
     ]);
-    // Row 2 of Pratiche too: «Codice» is on both lines of the same sheet.
-    const sheets = firmWorkbook([
-      { name: 'Pratiche', headerRow: 2, headers: ['Codice'], rows: [] },
-      { name: 'Procedimenti', headerRow: 2, headers: ['Codice', 'Pratica'], rows: [] },
-      { name: 'Eventi', headerRow: 2, headers: ['ID', 'Atto / evento'], rows: [] },
-    ]);
-    expect(both.length).toBeGreaterThan(0);
-    const ok = await preview(api, fakeShell(), sheets);
-    expect(ok.status).toBe(200);
-    expect(ok.body.format.id).toBe('firm');
+    const res = await preview(api, fakeShell(), both);
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: 'excel_unknown_format', detail: 'Il file non è né nel formato di LexCraft né in quello dello scadenzario dello studio.' });
+    const neither = await preview(api, fakeShell(), firmWorkbook([{ name: 'Altro', headerRow: 1, headers: ['x'], rows: [] }]));
+    expect(neither.status).toBe(409);
+    expect(neither.body.error).toBe('excel_no_known_sheet');
   });
 
   it('writes nothing in the preview, and lists the names that are no member, with their rows and what stops a click', async () => {
@@ -247,5 +243,484 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(subjects.find((subject) => subject.name === 'Avv. Giulia Verdi [PROVA]')?.pec).toBe('verdi@pec.example.invalid');
     const sides = await prisma.workParty.findMany({ where: { practice: { code: 'P-001' }, proceedingId: null }, orderBy: { position: 'asc' } });
     expect(sides.map((party) => party.side)).toEqual(['ours', 'ours', 'theirs', 'theirs']);
+  });
+
+  // --- The parties' matching (§3) -------------------------------------------------------------------------------------------------
+
+  it('matches a name to the address book by its search name, asks when it could be more than one, and never guesses', async () => {
+    const api = await lawyer();
+    const first = await addSubject(api, 'Mario Rossi [PROVA]');
+    const second = await addSubject(api, 'MARIO ROSSI [PROVA]');
+    // One subject answers to «Gamma» only (a title and a case apart): it is that one, and takes the PEC the file gives it.
+    const gamma = await addSubject(api, 'avv. gamma [prova]');
+    const bytes = firm({
+      practices: [
+        { Codice: 'P-001', Cliente: 'Mario Rossi [PROVA]', 'Avvocato di controparte': 'Gamma [PROVA]', 'PEC avvocato controparte': 'gamma@pec.example.invalid', Responsabile: null, Stato: 'Attiva' },
+        { Codice: 'P-002', Cliente: 'mario rossi [prova]', Stato: 'Attiva' },
+      ],
+    });
+    const shown = await preview(api, fakeShell(), bytes);
+    expect(shown.status).toBe(200);
+    expect(shown.body.choices.subjects).toHaveLength(1);
+    expect(shown.body.choices.subjects[0]).toMatchObject({ name: 'Mario Rossi [PROVA]', rows: 2 });
+    expect(shown.body.choices.subjects[0].candidates.map((entry: { id: string }) => entry.id).sort()).toEqual([first, second].sort());
+    expect(await prisma.workSubject.count()).toBe(3);
+    // Without an answer the apply does not run; an id that is not one of the candidates is no answer.
+    expect((await apply(api, shown.body.previewId, {})).body.error).toBe('excel_choices_missing');
+    const key = shown.body.choices.subjects[0].key as string;
+    expect((await apply(api, shown.body.previewId, { subjects: [{ key, subjectId: gamma }] })).body.error).toBe('excel_choices_invalid');
+    const done = await apply(api, shown.body.previewId, { subjects: [{ key, subjectId: second }] });
+    expect(done.status).toBe(200);
+    const clients = await prisma.workParty.findMany({ where: { role: 'client' }, orderBy: { createdAt: 'asc' } });
+    expect(clients.map((party) => party.subjectId)).toEqual([second, second]);
+    expect(await prisma.workSubject.count()).toBe(3);
+    expect((await prisma.workSubject.findUnique({ where: { id: gamma } }))?.pec).toBe('gamma@pec.example.invalid');
+    expect((await prisma.workParty.findFirst({ where: { role: 'counterparty_lawyer' } }))?.subjectId).toBe(gamma);
+  });
+
+  it('makes a new subject when the lawyer answers «a new one»', async () => {
+    const api = await lawyer();
+    await addSubject(api, 'Mario Rossi [PROVA]');
+    await addSubject(api, 'Mario Rossi [PROVA]');
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Cliente: 'Mario Rossi [PROVA]', Stato: 'Attiva' }] }));
+    const key = shown.body.choices.subjects[0].key as string;
+    expect((await apply(api, shown.body.previewId, { subjects: [{ key, subjectId: null }] })).status).toBe(200);
+    expect(await prisma.workSubject.count({ where: { name: 'Mario Rossi [PROVA]' } })).toBe(3);
+  });
+
+  it('tells two lawyers of one name by the PEC, takes the n-th PEC for the n-th lawyer, and a name written in two rows as one subject', async () => {
+    const api = await lawyer();
+    const bytes = firm({
+      practices: [
+        { Codice: 'P-001', 'Avvocato di controparte': 'Avv. Verdi [PROVA]; Avv. Gialli [PROVA]', 'PEC avvocato controparte': 'verdi@pec.example.invalid; gialli@pec.example.invalid', Stato: 'Attiva' },
+        { Codice: 'P-002', 'Avvocato di controparte': 'Avv. Verdi [PROVA]', 'PEC avvocato controparte': 'altro@pec.example.invalid', Stato: 'Attiva' },
+        { Codice: 'P-003', 'Avvocato di controparte': 'Avv. Verdi [PROVA]', Stato: 'Attiva' },
+        { Codice: 'P-004', Controparte: 'Rossi e Bianchi [PROVA] S.r.l.; Delta [PROVA]', 'PEC avvocato controparte': 'solo@pec.example.invalid', Stato: 'Attiva' },
+        { Codice: 'P-005', Controparte: 'delta [prova]', Stato: 'Attiva' },
+      ],
+    });
+    const shown = await preview(api, fakeShell(), bytes);
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).status).toBe(200);
+    const lawyers = async (practice: string) => (await prisma.workParty.findMany({ where: { role: 'counterparty_lawyer', practice: { code: practice } }, include: { subject: true }, orderBy: { position: 'asc' } })).map((party) => [party.subject.name, party.subject.pec, party.subjectId] as const);
+    const [verdi, gialli] = await lawyers('P-001');
+    expect([verdi.slice(0, 2), gialli.slice(0, 2)]).toEqual([['Avv. Verdi [PROVA]', 'verdi@pec.example.invalid'], ['Avv. Gialli [PROVA]', 'gialli@pec.example.invalid']]);
+    // The same name with another PEC is another subject; with no PEC it is the first one; a PEC alone is a subject named after it.
+    const [other] = await lawyers('P-002');
+    expect(other[1]).toBe('altro@pec.example.invalid');
+    expect(other[2]).not.toBe(verdi[2]);
+    expect((await lawyers('P-003'))[0][2]).toBe(verdi[2]);
+    expect(await lawyers('P-004')).toEqual([['solo@pec.example.invalid', 'solo@pec.example.invalid', expect.any(String)]]);
+    // Split on «;» only: «e» is in a company's name. A name in two rows is one subject.
+    expect(await names('counterparty', 'P-004')).toEqual(['Rossi e Bianchi [PROVA] S.r.l.', 'Delta [PROVA]']);
+    const delta = await prisma.workParty.findMany({ where: { role: 'counterparty', practice: { code: { in: ['P-004', 'P-005'] } }, subject: { name: 'Delta [PROVA]' } } });
+    expect(new Set(delta.map((party) => party.subjectId)).size).toBe(1);
+    expect(await prisma.workSubject.count({ where: { searchName: 'delta [prova]' } })).toBe(1);
+  });
+
+  it('on a second import leaves the parties alone, adds a name the practice lacks, and says what the app has that the file does not, deleting nothing', async () => {
+    const api = await lawyer();
+    const shown1 = await preview(api, fakeShell(), firm(BASE));
+    expect((await apply(api, shown1.body.previewId, CHOOSE(shown1))).status).toBe(200);
+    // The same file again: nothing to do, nothing to choose (the member exists now), nothing listed.
+    const again = await preview(api, fakeShell(), firm(BASE));
+    expect(again.body.choices).toEqual({ people: [], subjects: [] });
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
+    const parties = await prisma.workParty.count();
+    expect((await apply(api, again.body.previewId, {})).body).toMatchObject({ applied: true, created: 0, updated: 0 });
+    expect(await prisma.workParty.count()).toBe(parties);
+    // A client is dropped from the cell and another is added: the new one comes, the old one stays and is named.
+    const changed = firm({ ...BASE, practices: [{ ...(BASE.practices?.[0] as Record<string, Cell>), Cliente: 'Mario Rossi [PROVA]; Nuovo [PROVA]' }, BASE.practices?.[1] as Record<string, Cell>] });
+    const next = await preview(api, fakeShell(), changed);
+    const row = next.body.sheets.find((sheet: { id: string }) => sheet.id === 'practices').rows.find((entry: { code: string }) => entry.code === 'P-001');
+    expect(row.outcome).toBe('update');
+    expect(row.changes).toContainEqual({ field: 'Cliente', before: null, after: 'Nuovo [PROVA]' });
+    expect(row.notes).toContain("Nell'app ma non nel file (Cliente): Alfa [PROVA] S.r.l..");
+    expect((await apply(api, next.body.previewId, {})).status).toBe(200);
+    expect(await names('client', 'P-001')).toEqual(['Mario Rossi [PROVA]', 'Alfa [PROVA] S.r.l.', 'Nuovo [PROVA]']);
+  });
+
+  it('says the same party twice in a cell once, and addresses a name that is a member\'s short name without asking', async () => {
+    const api = await lawyer();
+    const member = await addMember(api, 'Persona Uno [PROVA]', { shortName: 'P1' });
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]; mario [prova]', Responsabile: 'p1', Stato: 'Attiva' }] }));
+    expect(shown.body.choices.people).toEqual([]);
+    expect((await apply(api, shown.body.previewId, {})).status).toBe(200);
+    expect((await prisma.workPractice.findFirst({ where: { code: 'P-001' } }))?.responsibleMemberId).toBe(member);
+    expect(await names('client', 'P-001')).toEqual(['Mario [PROVA]']);
+  });
+
+  // --- Dates, costs, the diary ----------------------------------------------------------------------------------------------
+
+  /** The register of BASE, imported with every open name made a member. */
+  async function seeded(api: Lawyer, rows: Rows = BASE) {
+    const shown = await preview(api, fakeShell(), firm(rows));
+    expect(shown.status).toBe(200);
+    const done = await apply(api, shown.body.previewId, CHOOSE(shown));
+    expect(done.status).toBe(200);
+    return done;
+  }
+  const eventRow = (res: { body: { sheets: { id: string; rows: { code: string; outcome: string; changes: { field: string; before: string | null; after: string | null }[]; notes: string[] }[] }[] } }, code: string) =>
+    res.body.sheets.find((sheet) => sheet.id === 'events')?.rows.find((row) => row.code === code);
+
+  it('imports a computed event with an empty «Data» as computed, and its origin as hand-dated', async () => {
+    const api = await lawyer();
+    await seeded(api);
+    const hand = await prisma.workEvent.findFirst({ where: { code: 'E-0001' } });
+    const computed = await prisma.workEvent.findFirst({ where: { code: 'E-0002' } });
+    expect(hand).toMatchObject({ date: '2027-09-10', time: '09:30', mode: 'written' });
+    expect(computed).toMatchObject({ date: null, ruleCode: 'MEM-171TER-1', manualOverride: null });
+    expect(computed?.computedDate).not.toBeNull();
+  });
+
+  it('takes a «Data» that is the computed date as no override, and another as a day written by hand, both ways', async () => {
+    const api = await lawyer();
+    await seeded(api);
+    const computedDate = (await prisma.workEvent.findFirst({ where: { code: 'E-0002' } }))?.computedDate as string;
+    const withDay = (day: string | null): Rows => ({
+      ...BASE,
+      events: [(BASE.events as Record<string, Cell>[])[0], { ...(BASE.events as Record<string, Cell>[])[1], Data: day === null ? null : { day } }],
+    });
+    // The date the export wrote, the app's own: not an override, nothing to do.
+    const same = await preview(api, fakeShell(), firm(withDay(computedDate)));
+    expect(same.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // Another day over it: a day written by hand.
+    const other = '2027-07-23';
+    expect(other).not.toBe(computedDate);
+    const moved = await preview(api, fakeShell(), firm(withDay(other)));
+    expect(eventRow(moved, 'E-0002')).toMatchObject({ outcome: 'update', changes: [{ field: 'Data scritta a mano', before: null, after: '23/07/2027' }] });
+    expect((await apply(api, moved.body.previewId, {})).status).toBe(200);
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0002' } })).toMatchObject({ manualOverride: other, computedDate });
+    // The same file again is unchanged; the file with the computed date takes the override off; an empty cell too.
+    expect((await preview(api, fakeShell(), firm(withDay(other)))).body.totals).toMatchObject({ create: 0, update: 0 });
+    const back = await preview(api, fakeShell(), firm(withDay(computedDate)));
+    expect(eventRow(back, 'E-0002')).toMatchObject({ outcome: 'update', changes: [{ field: 'Data scritta a mano', before: '23/07/2027', after: null }] });
+    expect((await apply(api, back.body.previewId, {})).status).toBe(200);
+    expect((await prisma.workEvent.findFirst({ where: { code: 'E-0002' } }))?.manualOverride).toBeNull();
+  });
+
+  it('writes a new computed event with a day beside it as an override when it is not the computation', async () => {
+    const api = await lawyer();
+    await seeded(api);
+    // The same origin and rule as E-0002 give its computation: a day other than that one is written by hand.
+    const computedDate = (await prisma.workEvent.findFirst({ where: { code: 'E-0002' } }))?.computedDate as string;
+    const written = computedDate === '2027-07-05' ? '2027-07-06' : '2027-07-05';
+    const bytes = firm({
+      ...BASE,
+      events: [
+        ...(BASE.events as Record<string, Cell>[]),
+        { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Replica [PROVA]', Data: { day: written }, 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' },
+      ],
+    });
+    const shown = await preview(api, fakeShell(), bytes);
+    expect(shown.body.totals).toMatchObject({ create: 1, invalid: 0 });
+    expect((await apply(api, shown.body.previewId, {})).status).toBe(200);
+    const row = await prisma.workEvent.findFirst({ where: { code: 'E-0003' } });
+    expect(row).toMatchObject({ computedDate, manualOverride: written });
+  });
+
+  it('refuses a computed event whose rule or origin is not there, as the app does', async () => {
+    const api = await lawyer();
+    const res = await preview(api, fakeShell(), firm({ ...BASE, events: [...(BASE.events as Record<string, Cell>[]), { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'x', 'Calcolato da (ID evento)': 'E-0001', Regola: 'NON-C-È' }] }));
+    expect(eventRow(res, 'E-0003')).toMatchObject({ outcome: 'invalid' });
+  });
+
+  it('turns «Incassate» into an amount, keeps a partial one the file cannot say, and clears a whole one the file denies', async () => {
+    const api = await lawyer();
+    await seeded(api);
+    const proceeding = () => prisma.workProceeding.findFirst({ where: { code: 'P-001-A' } });
+    expect((await proceeding())).toMatchObject({ costsAwardedCents: 50_000, costsCollectedCents: 50_000 });
+    // A part collected in the app: «No» is how the export says it, and it stays.
+    await prisma.workProceeding.updateMany({ where: { code: 'P-001-A' }, data: { costsCollectedCents: 20_000 } });
+    const no = (value: string | null): Rows => ({ ...BASE, proceedings: [{ ...(BASE.proceedings as Record<string, Cell>[])[0], Incassate: value }, (BASE.proceedings as Record<string, Cell>[])[1]] });
+    expect((await preview(api, fakeShell(), firm(no('No')))).body.totals).toMatchObject({ update: 0, create: 0 });
+    // The whole amount in the app and «No» in the file: none.
+    await prisma.workProceeding.updateMany({ where: { code: 'P-001-A' }, data: { costsCollectedCents: 50_000 } });
+    const cleared = await preview(api, fakeShell(), firm(no('No')));
+    expect(cleared.body.sheets.find((sheet: { id: string }) => sheet.id === 'proceedings').rows[0]).toMatchObject({ code: 'P-001-A', outcome: 'update' });
+    expect((await apply(api, cleared.body.previewId, {})).status).toBe(200);
+    expect((await proceeding())?.costsCollectedCents).toBeNull();
+    // «Sì» without the amount awarded is a refusal of the row.
+    const bad = await preview(api, fakeShell(), firm({ ...BASE, proceedings: [{ ...(BASE.proceedings as Record<string, Cell>[])[0], 'Spese liquidate': null, Incassate: 'Sì' }] }));
+    expect(bad.body.sheets.find((sheet: { id: string }) => sheet.id === 'proceedings').rows[0].reasons).toEqual(['Incassate: «Sì» senza le spese liquidate.']);
+  });
+
+  it('puts a diary entry without an author when the name is a source, and takes the kind from a mark', async () => {
+    const api = await lawyer();
+    const rows: Rows = {
+      ...BASE,
+      diary: [
+        { Data: { day: '2027-01-02' }, Pratica: 'P-001', Autore: 'Persona Uno [PROVA]', Testo: 'Una nota [PROVA]', 'Riga vecchio foglio': 12 },
+        { Data: { day: '2027-01-03' }, Pratica: 'P-001', Autore: 'Migrazione', Testo: 'Voce vecchia [PROVA]' },
+        { Data: { day: '2027-01-04' }, Pratica: 'P-001', Autore: 'Fusione dei file', Testo: '[Esito] Chiusa [PROVA]' },
+      ],
+    };
+    const shown = await preview(api, fakeShell(), firm(rows));
+    expect(shown.body.choices.people.map((entry: { name: string }) => entry.name)).toEqual(['Persona Uno [PROVA]']);
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).status).toBe(200);
+    const entries = await prisma.workDiaryEntry.findMany({ orderBy: { date: 'asc' } });
+    expect(entries.map((entry) => [entry.text, entry.kind, entry.authorMemberId === null])).toEqual([
+      ['Una nota [PROVA]', 'note', false],
+      ['Migrazione: Voce vecchia [PROVA]', 'note', true],
+      ['Fusione dei file: Chiusa [PROVA]', 'outcome', true],
+    ]);
+    // Again: the same three entries are the same entries.
+    const again = await preview(api, fakeShell(), firm(rows));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+  });
+
+  it('imports the rules, the holidays and the lists of the firm, a rule never validated', async () => {
+    const api = await lawyer();
+    const extra: FirmSheet[] = [
+      { name: 'Regole', headerRow: 3, headers: ['Codice', 'Descrizione', 'Riferimento', 'Direzione', 'Quantità', 'Unità', 'Sospensione feriale', 'Se cade di festivo', 'Validata', 'Note'], rows: [['STUDIO-1', 'Memoria [PROVA]', 'art. 1', 'indietro', 20, 'giorni', 'Sì', 'Anticipa', 'Sì', null]] },
+      { name: 'Festività', headerRow: 3, headers: ['Data', 'Festività'], rows: [[{ day: '2027-04-21' }, 'Festa di prova']] },
+      { name: 'Liste', headerRow: 1, headers: ['Persone', 'Competenza', 'Tipo procedimento', 'Ambito del tipo'], rows: [['Persona X', 'Tribunale di Prova', 'Giudizio [PROVA]', 'Giudiziale']] },
+    ];
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }] }, extra));
+    expect(shown.status).toBe(200);
+    const rule = shown.body.sheets.find((sheet: { id: string }) => sheet.id === 'rules').rows[0];
+    expect(rule).toMatchObject({ code: 'STUDIO-1', outcome: 'create' });
+    expect(rule.notes).toEqual(["Nel file è segnata come validata: arriva non validata, la validazione si fa nell'app."]);
+    expect((await apply(api, shown.body.previewId, {})).status).toBe(200);
+    expect(await prisma.workRule.findFirst({ where: { code: 'STUDIO-1' } })).toMatchObject({ direction: 'backward', unit: 'days', quantity: 20, summerSuspension: true, holidayPolicy: 'anticipate', origin: 'imported', validatedAt: null });
+    expect(await prisma.workHoliday.findFirst({ where: { date: '2027-04-21' } })).toMatchObject({ label: 'Festa di prova', court: '' });
+    expect(await prisma.workListItem.findFirst({ where: { list: 'courts', value: 'Tribunale di Prova' } })).not.toBeNull();
+    expect((await prisma.workListItem.findFirst({ where: { list: 'proceeding_types', value: 'Giudizio [PROVA]' } }))?.extra).toEqual({ area: 'judicial' });
+  });
+
+  // --- Quotes, fee notes, collections --------------------------------------------------------------------------------------------
+
+  const ACCOUNTING: Record<string, Cell>[] = [
+    { Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Preventivo', Data: { day: '2027-01-10' }, Descrizione: 'Preventivo [PROVA]', 'Importo totale (€)': 2000, Stato: 'Inviato', 'Entro il': { day: '2027-02-10' }, Note: 'Nota preventivo [PROVA]' },
+    { Codice: 'PP-002', Pratica: 'P-001', Procedimento: 'P-001-A', Tipo: 'Parcella', Data: { day: '2027-03-01' }, Descrizione: 'Parcella [PROVA]', 'Importo totale (€)': 3000, Stato: 'Pagata', 'N. fattura': '5/2027', 'Entro il': { day: '2027-03-31' }, 'Incassato (€)': 3000, 'Data incasso': { day: '2027-03-20' } },
+    { Codice: 'PP-003', Pratica: 'P-001', Tipo: 'Parcella', Data: { day: '2027-03-02' }, Descrizione: 'Emessa [PROVA]', 'Importo totale (€)': 100, Stato: 'Emessa' },
+    { Codice: 'PP-004', Pratica: 'P-001', Tipo: 'Parcella', Data: { day: '2027-03-03' }, 'Importo totale (€)': 200, Stato: 'Annullata' },
+    { Codice: 'PP-005', Pratica: 'P-002', Tipo: 'Parcella', 'Importo totale (€)': 50, Stato: 'Da emettere' },
+    { Codice: 'PP-006', Pratica: 'P-002', Tipo: 'Preventivo', Data: { day: '2027-05-01' }, 'Importo totale (€)': 700, Stato: 'Rifiutato' },
+  ];
+  const rowsOfAccounting = (res: { body: { sheets: { id: string; rows: unknown[] }[] } }) => res.body.sheets.find((sheet) => sheet.id === 'accounting')?.rows as { code: string; outcome: string; reasons: string[]; notes: string[]; changes: { field: string; before: string | null; after: string | null }[] }[];
+
+  it('imports quotes and fee notes: the quote with its states, the practice that follows the latest, the note with its invoice, its state and its collection', async () => {
+    const api = await lawyer();
+    const rows: Rows = { ...BASE, accounting: ACCOUNTING };
+    const shown = await preview(api, fakeShell(), firm(rows));
+    expect(shown.status).toBe(200);
+    expect(rowsOfAccounting(shown).map((row) => [row.code, row.outcome])).toEqual([['PP-001', 'create'], ['PP-002', 'create'], ['PP-003', 'create'], ['PP-004', 'create'], ['PP-005', 'create'], ['PP-006', 'create']]);
+    expect(rowsOfAccounting(shown)[1].changes).toContainEqual({ field: 'Stato', before: null, after: 'Pagata' === 'Pagata' ? 'Emessa' : '' });
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).body).toMatchObject({ applied: true });
+    const quote = await prisma.workQuote.findFirst({ where: { number: 'PP-001' }, include: { practice: true } });
+    expect(quote).toMatchObject({ date: '2027-01-10', description: 'Preventivo [PROVA]', amountCents: 200_000, status: 'sent', dueOn: '2027-02-10', notes: 'Nota preventivo [PROVA]', practice: { code: 'P-001' } });
+    // The practice's quote status and amount are those of its latest quote.
+    expect(await prisma.workPractice.findFirst({ where: { code: 'P-001' } })).toMatchObject({ quoteStatus: 'sent', quoteAmountCents: 200_000 });
+    expect(await prisma.workPractice.findFirst({ where: { code: 'P-002' } })).toMatchObject({ quoteStatus: 'rejected', quoteAmountCents: 70_000 });
+    const invoice = await prisma.workFeeDocument.findFirst({ where: { number: 'PP-002' }, include: { proceeding: true, recipient: true } });
+    expect(invoice).toMatchObject({ kind: 'invoice', status: 'issued', invoiceNumber: '5/2027', issuedOn: '2027-03-01', amountCents: 300_000, dueOn: '2027-03-31', reason: 'Parcella [PROVA]', proceeding: { code: 'P-001-A' }, recipient: { name: 'Mario Rossi [PROVA]' } });
+    const collections = await prisma.workCollection.findMany({ where: { feeDocumentId: invoice?.id } });
+    expect(collections).toMatchObject([{ date: '2027-03-20', amountCents: 300_000 }]);
+    expect(await prisma.workFeeDocument.findFirst({ where: { number: 'PP-003' } })).toMatchObject({ kind: 'proforma', status: 'issued', amountCents: 10_000 });
+    expect(await prisma.workFeeDocument.findFirst({ where: { number: 'PP-004' } })).toMatchObject({ status: 'cancelled', amountCents: 20_000 });
+    expect(await prisma.workFeeDocument.findFirst({ where: { number: 'PP-005' } })).toMatchObject({ status: 'draft', issuedOn: null });
+    // Everything an import wrote is logged as one.
+    const sources = await prisma.workChange.findMany({ where: { entity: { in: ['quote', 'feeDocument', 'collection'] } } });
+    expect(new Set(sources.map((row) => row.source))).toEqual(new Set(['import']));
+  });
+
+  it('finds the same quote and fee note by their number: a second import is unchanged, and a change is an update', async () => {
+    const api = await lawyer();
+    const rows: Rows = { ...BASE, accounting: ACCOUNTING };
+    const first = await preview(api, fakeShell(), firm(rows));
+    await apply(api, first.body.previewId, CHOOSE(first));
+    const again = await preview(api, fakeShell(), firm(rows));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0, conflict: 0 });
+    const changed = (ACCOUNTING as Record<string, Cell>[]).map((row) => {
+      if (row.Codice === 'PP-001') return { ...row, Stato: 'Accettato', 'Importo totale (€)': 2500 };
+      if (row.Codice === 'PP-005') return { ...row, Stato: 'Emessa', Data: { day: '2027-06-01' }, 'N. fattura': '9/2027' };
+      if (row.Codice === 'PP-003') return { ...row, Stato: 'Annullata' };
+      if (row.Codice === 'PP-002') return { ...row, 'Incassato (€)': 2500 };
+      return row;
+    });
+    const next = await preview(api, fakeShell(), firm({ ...BASE, accounting: changed }));
+    const byCode = Object.fromEntries(rowsOfAccounting(next).map((row) => [row.code, row]));
+    expect(byCode['PP-001']).toMatchObject({ outcome: 'update', changes: [{ field: 'Importo totale (€)', before: '2000,00 €', after: '2500,00 €' }, { field: 'Stato', before: 'Inviato', after: 'Accettato' }] });
+    expect(byCode['PP-005']).toMatchObject({ outcome: 'update' });
+    expect(byCode['PP-003']).toMatchObject({ outcome: 'update', changes: [{ field: 'Stato', before: 'Emessa', after: 'Annullata' }] });
+    expect(byCode['PP-002'].outcome).toBe('update');
+    expect(byCode['PP-004']).toBeUndefined();
+    expect((await apply(api, next.body.previewId, {})).body).toMatchObject({ applied: true });
+    expect(await prisma.workQuote.findFirst({ where: { number: 'PP-001' } })).toMatchObject({ status: 'accepted', amountCents: 250_000 });
+    expect(await prisma.workPractice.findFirst({ where: { code: 'P-001' } })).toMatchObject({ quoteStatus: 'accepted', quoteAmountCents: 250_000 });
+    expect(await prisma.workFeeDocument.findFirst({ where: { number: 'PP-005' } })).toMatchObject({ status: 'issued', issuedOn: '2027-06-01', invoiceNumber: '9/2027' });
+    expect(await prisma.workFeeDocument.findFirst({ where: { number: 'PP-003' } })).toMatchObject({ status: 'cancelled' });
+    const invoice = await prisma.workFeeDocument.findFirst({ where: { number: 'PP-002' } });
+    expect(await prisma.workCollection.findMany({ where: { feeDocumentId: invoice?.id, deletedAt: null } })).toMatchObject([{ amountCents: 250_000 }]);
+    expect(await prisma.workCollection.count()).toBe(1);
+  });
+
+  it('refuses a document row that cannot be written, and leaves an issued note\'s amount to the app', async () => {
+    const api = await lawyer();
+    const first = await preview(api, fakeShell(), firm({ ...BASE, accounting: ACCOUNTING }));
+    await apply(api, first.body.previewId, CHOOSE(first));
+    const bad: Record<string, Cell>[] = [
+      { Codice: 'PP-010', Pratica: 'P-009', Tipo: 'Preventivo' },
+      { Codice: 'PP-011', Pratica: 'P-001', Tipo: 'Preventivo', Stato: 'Inventato' },
+      { Codice: 'PP-012', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Da emettere', 'Incassato (€)': 10, 'Data incasso': { day: '2027-04-01' } },
+      { Codice: 'PP-013', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Emessa', 'Incassato (€)': 10 },
+      { Codice: 'XX-1', Pratica: 'P-001', Tipo: 'Preventivo' },
+      { Codice: 'PP-014', Pratica: 'P-001', Procedimento: 'P-002-A', Tipo: 'Preventivo' },
+      { Codice: 'PP-015', Pratica: 'P-001', Tipo: 'Altro' },
+      // An issued fee note: its amount changes in the app, and a state moves only the two ways the app lets it.
+      { Codice: 'PP-003', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Emessa', 'Importo totale (€)': 999 },
+      { Codice: 'PP-004', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Emessa', 'Importo totale (€)': 200 },
+      { Codice: 'PP-001', Pratica: 'P-002', Tipo: 'Preventivo' },
+    ];
+    const res = await preview(api, fakeShell(), firm({ ...BASE, accounting: bad }));
+    const byCode = rowsOfAccounting(res);
+    expect(byCode.map((row) => row.outcome)).toEqual(['invalid', 'invalid', 'invalid', 'invalid', 'invalid', 'invalid', 'invalid', 'conflict', 'conflict', 'conflict']);
+    expect(byCode[0].reasons).toEqual(["La pratica P-009 non esiste (né nell'app né nel file)."]);
+    expect(byCode[2].reasons).toEqual(['Incassato: si registra solo su una parcella emessa.']);
+    expect(byCode[3].reasons).toEqual(['Data incasso: manca il valore.']);
+    expect(byCode[7].reasons).toEqual(["Il documento è emesso: l'importo e la descrizione si cambiano nell'app."]);
+    expect(byCode[8].reasons).toEqual(["Nell'app il documento è annullato: lo stato si cambia nell'app."]);
+    expect(byCode[9].reasons).toEqual(["Nell'app il preventivo è della pratica P-001: non si sposta."]);
+    // The rows that stand are still imported: nothing of what was refused is written.
+    expect((await apply(api, res.body.previewId, {})).body).toMatchObject({ applied: true, created: 0, updated: 0 });
+    expect(await prisma.workQuote.count()).toBe(2);
+  });
+
+  it('does not take a fee note\'s state «Pagata» without an amount collected for a payment, and says so', async () => {
+    const api = await lawyer();
+    const res = await preview(api, fakeShell(), firm({ ...BASE, accounting: [{ Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Parcella', Stato: 'Pagata', 'Importo totale (€)': 10 }] }));
+    expect(rowsOfAccounting(res)[0]).toMatchObject({ outcome: 'create', notes: ['La parcella è segnata come pagata, ma il file non dà un importo incassato: nessun incasso viene registrato.'] });
+  });
+
+  // --- Insolvency ------------------------------------------------------------------------------------------------------------------
+
+  const INSOLVENCY: Record<string, Cell> = {
+    Procedimento: 'P-002-A',
+    Debitore: 'Delta [PROVA] S.r.l.',
+    'Tipo di procedura': 'Liquidazione giudiziale',
+    Curatore: 'Avv. Carlo Gialli [PROVA]',
+    'PEC curatore': 'gialli@pec.example.invalid',
+    Rango: 'privilegiato art. 2751-bis n. 2',
+    'Stato della domanda': 'Insinuata',
+    Note: 'Nota procedura [PROVA]',
+  };
+
+  it('imports an insolvency: its own data, the debtor as the other side, the curator as a trustee with his PEC; again, nothing', async () => {
+    const api = await lawyer();
+    const rows: Rows = { ...BASE, insolvency: [INSOLVENCY] };
+    const shown = await preview(api, fakeShell(), firm(rows));
+    expect(shown.status).toBe(200);
+    const report = shown.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency');
+    expect(report.rows[0]).toMatchObject({ code: null, outcome: 'create' });
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).status).toBe(200);
+    expect(await prisma.workInsolvency.findFirst({ include: { proceeding: true } })).toMatchObject({ procedureType: 'Liquidazione giudiziale', rank: 'privilegiato art. 2751-bis n. 2', claimStatus: 'filed', notes: 'Nota procedura [PROVA]', proceeding: { code: 'P-002-A' } });
+    const debtor = await prisma.workParty.findFirst({ where: { role: 'counterparty', proceeding: { code: 'P-002-A' } }, include: { subject: true } });
+    expect(debtor).toMatchObject({ side: 'theirs', subject: { name: 'Delta [PROVA] S.r.l.', kind: 'organisation' } });
+    const trustee = await prisma.workParty.findFirst({ where: { role: 'trustee' }, include: { subject: true, proceeding: true } });
+    expect(trustee).toMatchObject({ side: 'neutral', proceeding: { code: 'P-002-A' }, subject: { name: 'Avv. Carlo Gialli [PROVA]', pec: 'gialli@pec.example.invalid' } });
+    const again = await preview(api, fakeShell(), firm(rows));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // A change of the claim's state is an update of its own data only.
+    const changed = await preview(api, fakeShell(), firm({ ...BASE, insolvency: [{ ...INSOLVENCY, 'Stato della domanda': 'Ammessa' }] }));
+    expect(changed.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows[0]).toMatchObject({ outcome: 'update', changes: [{ field: 'Stato della domanda', before: 'Insinuata', after: 'Ammessa' }] });
+  });
+
+  it('refuses an insolvency row of a proceeding that is not there or of a state that is not one, and says what the responsible would be', async () => {
+    const api = await lawyer();
+    const res = await preview(
+      api,
+      fakeShell(),
+      firm({ ...BASE, insolvency: [{ ...INSOLVENCY, Procedimento: 'P-009-A' }, { ...INSOLVENCY, 'Stato della domanda': 'Boh' }] }),
+    );
+    const rows = res.body.sheets.find((sheet: { id: string }) => sheet.id === 'insolvency').rows;
+    expect(rows[0].reasons).toEqual(["Il procedimento P-009-A non esiste (né nell'app né nel file)."]);
+    expect(rows[1].reasons).toEqual(['Stato della domanda: valore non previsto.']);
+  });
+
+  // --- The preview, the apply ----------------------------------------------------------------------------------------------
+
+  it('rolls everything back when a choice is refused midway: no practice, no member', async () => {
+    const api = await lawyer();
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Responsabile: 'Persona Uno [PROVA]', Collaboratore: 'Persona Due [PROVA]', Stato: 'Attiva' }] }));
+    await api.get('/practices');
+    const before = await prisma.workMember.count();
+    const done = await apply(api, shown.body.previewId, {
+      people: [
+        { name: 'Persona Uno [PROVA]', action: 'create' },
+        { name: 'Persona Due [PROVA]', action: 'member', memberId: '00000000-0000-4000-8000-000000000000' },
+      ],
+    });
+    expect(done.status).toBe(400);
+    expect(await prisma.workMember.count()).toBe(before);
+    expect(await prisma.workPractice.count()).toBe(0);
+  });
+
+  it('is stale when the register changed after the preview, and writes nothing', async () => {
+    const api = await lawyer();
+    const shown = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }] }));
+    await addSubject(api, 'Un altro [PROVA]');
+    const done = await apply(api, shown.body.previewId, {});
+    expect(done.status).toBe(409);
+    expect(done.body.error).toBe('excel_preview_stale');
+    expect(await prisma.workPractice.count()).toBe(0);
+  });
+
+  it('keeps nothing of the file in the events it records: counts and closed names only', async () => {
+    const api = await lawyer();
+    await addParty(api, (await api.post('/practices', {})).body.code, await addSubject(api, 'Xx [PROVA]'), 'client');
+    const rows: Rows = { ...BASE, accounting: ACCOUNTING, insolvency: [INSOLVENCY] };
+    const shown = await preview(api, fakeShell(), firm(rows));
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).status).toBe(200);
+    const events = await prisma.workActivity.findMany({ where: { type: { in: ['excel_import_previewed', 'excel_imported'] } } });
+    expect(events.length).toBe(2);
+    const text = JSON.stringify(events.map((row) => row.data));
+    for (const secret of ['PROVA', 'pec.example', 'Rossi', 'P-001', 'PP-00', 'scadenzario']) expect(text).not.toContain(secret);
+    const imported = events.find((row) => row.type === 'excel_imported')?.data as Record<string, unknown>;
+    expect(imported).toMatchObject({ result: 'done' });
+    const previewed = events.find((row) => row.type === 'excel_import_previewed')?.data as { sheets: Record<string, unknown> };
+    expect(Object.keys(previewed.sheets).sort()).toEqual(['accounting', 'diary', 'events', 'insolvency', 'practices', 'proceedings'].filter((key) => key in previewed.sheets).sort());
+  });
+
+  it('asks about a new name on rows the register already has: a practice, an event, a quote; «leave» keeps what they have', async () => {
+    const api = await lawyer();
+    const owner = await addMember(api, 'Persona Uno [PROVA]');
+    const rows: Rows = {
+      practices: [{ ...(BASE.practices as Record<string, Cell>[])[0], Responsabile: 'Persona Uno [PROVA]' }],
+      proceedings: [(BASE.proceedings as Record<string, Cell>[])[0]],
+      events: [{ ...(BASE.events as Record<string, Cell>[])[0], Responsabile: 'Persona Uno [PROVA]' }],
+      accounting: [{ Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Preventivo', 'Importo totale (€)': 10, Responsabile: 'Persona Uno [PROVA]' }],
+    };
+    const first = await preview(api, fakeShell(), firm(rows));
+    expect(first.body.choices.people).toEqual([]);
+    expect((await apply(api, first.body.previewId, CHOOSE(first))).status).toBe(200);
+    // The file now names somebody else in each: that name is no member, and each row is an update that waits for the choice.
+    const renamed: Rows = {
+      practices: [{ ...(rows.practices as Record<string, Cell>[])[0], Responsabile: 'Persona Nuova [PROVA]' }],
+      proceedings: rows.proceedings,
+      events: [{ ...(rows.events as Record<string, Cell>[])[0], Responsabile: 'Persona Nuova [PROVA]' }],
+      accounting: [{ ...(rows.accounting as Record<string, Cell>[])[0], Responsabile: 'Persona Nuova [PROVA]' }],
+    };
+    const second = await preview(api, fakeShell(), firm(renamed));
+    expect(second.body.choices.people).toMatchObject([{ name: 'Persona Nuova [PROVA]', rows: 3, sheets: ['Eventi', 'Pratiche', 'Preventivi e parcelle'] }]);
+    const practice = second.body.sheets.find((sheet: { id: string }) => sheet.id === 'practices').rows[0];
+    expect(practice).toMatchObject({ outcome: 'update', changes: [{ field: 'Responsabile', before: 'Persona Uno [PROVA]', after: 'Persona Nuova [PROVA] (da scegliere)' }] });
+    const left = await apply(api, second.body.previewId, { people: [{ name: 'Persona Nuova [PROVA]', action: 'leave' }] });
+    expect(left.status).toBe(200);
+    expect((await prisma.workPractice.findFirst({ where: { code: 'P-001' } }))?.responsibleMemberId).toBe(owner);
+    const third = await preview(api, fakeShell(), firm(renamed));
+    expect((await apply(api, third.body.previewId, { people: [{ name: 'Persona Nuova [PROVA]', action: 'create' }] })).status).toBe(200);
+    const made = (await prisma.workMember.findFirst({ where: { name: 'Persona Nuova [PROVA]' } }))?.id;
+    expect(made).toBeDefined();
+    expect((await prisma.workPractice.findFirst({ where: { code: 'P-001' } }))?.responsibleMemberId).toBe(made);
+    expect((await prisma.workEvent.findFirst({ where: { code: 'E-0001' } }))?.responsibleMemberId).toBe(made);
+    expect((await prisma.workQuote.findFirst({ where: { number: 'PP-001' } }))?.responsibleMemberId).toBe(made);
+  });
+
+  it('keeps a name that is a member\'s short name, and a member who left, as the other format does: refused with its reason', async () => {
+    const api = await lawyer();
+    const gone = await addMember(api, 'Persona Partita [PROVA]');
+    await api.patch(`/members/${gone}`, { state: 'left', version: 1 });
+    const res = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Responsabile: 'Persona Partita [PROVA]', Stato: 'Attiva' }] }));
+    expect(res.body.sheets.find((sheet: { id: string }) => sheet.id === 'practices').rows[0]).toMatchObject({ outcome: 'invalid', reasons: ['Responsabile: Persona Partita [PROVA] ha lasciato lo studio.'] });
   });
 });
