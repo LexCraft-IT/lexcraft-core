@@ -134,7 +134,10 @@ describe.skipIf(!onLocalFile)('a fee document of the firm\'s workbook', () => {
     const cancelled = (await api.post(`/fee-documents/${invoice.id}/cancel`, { version: invoice.version })).body;
     expect(cancelled.status).toBe('cancelled');
     expect((await api.get(`/fee-documents/${proforma.id}`)).body.state).toBe('issued');
-    expect((await api.post('/fee-documents', { practice: practice.code, kind: 'invoice', proformaId: proforma.id })).status).toBe(201);
+    const second = await api.post('/fee-documents', { practice: practice.code, kind: 'invoice', proformaId: proforma.id });
+    expect(second.status).toBe(201);
+    // The proforma names the invoice that follows it now, not the cancelled one.
+    expect((await api.get(`/fee-documents/${proforma.id}`)).body.invoice).toMatchObject({ id: second.body.id, state: 'draft' });
     expect((await api.del(`/fee-documents/${invoice.id}?version=${cancelled.version}`)).status).toBe(200);
     expect((await api.get('/fee-documents?trashed=true')).body.documents.map((d: { id: string }) => d.id)).toEqual([invoice.id]);
   });

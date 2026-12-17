@@ -222,7 +222,9 @@ async function standingOf(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise
   const invoiceOf = new Map<string, WorkFeeDocument>();
   for (const part of chunks([...all.keys()])) {
     for (const row of await tx.workFeeDocument.findMany({ where: { proformaId: { in: part }, deletedAt: null } })) {
-      invoiceOf.set(row.proformaId as string, row);
+      // A cancelled invoice (T199) stands for its proforma only while no other does: the one that is not cancelled wins.
+      const held = invoiceOf.get(row.proformaId as string);
+      if (!held || held.status === 'cancelled') invoiceOf.set(row.proformaId as string, row);
       if (!all.has(row.id)) all.set(row.id, row);
     }
   }
