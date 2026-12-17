@@ -76,7 +76,7 @@ of ways a crafted request could still make it fetch something else.
 
 ## MERL-T (`MERLT_ENABLED=true` only)
 
-Everything above describes the product on `main`, and it still holds for the
+Everything above describes the product with MERL-T off, and it still holds for the
 Python API when MERL-T is on. With `MERLT_ENABLED=true`,
 user data also leaves the Node BFF for the MERL-T sidecar, and from there for
 two more destinations. None of them is in `egress.py`, and `is_allowed()`
@@ -84,7 +84,7 @@ checks none of them.
 
 | Destination | What it is | What it receives |
 |---|---|---|
-| MERL-T (`merlt-api`, `merlt-worker`) | FastAPI + RQ containers on the same host (`docker-compose.merlt.yml`). Every port is bound to `127.0.0.1` | Everything listed per consent level below, stored in its own Postgres, FalkorDB, Qdrant and the `merlt_uploads` volume |
+| MERL-T (`merlt-api`, `merlt-worker`) | FastAPI + RQ containers on the same host (`infra/compose.yml`, profile `merlt`). Every port is bound to `127.0.0.1` | Everything listed per consent level below, stored in its own Postgres, FalkorDB, Qdrant and the `merlt_uploads` volume |
 | OpenRouter (`openrouter.ai`) | The LLM API the experts, the synthesizer and the note extractor call, with `OPENROUTER_API_KEY`. Every call asks for providers that neither train on the text nor keep it (`provider.data_collection: "deny"`, `provider.zdr: true`, G-456); a model with no such provider is refused | Q&A questions with the retrieved legal context, and the text of uploaded notes during extraction |
 | `mcp-legal-it` | An MCP server of Italian legal tools, vendored as the git submodule `vendor/mcp-legal-it` and run as a container | Tool arguments the LLM derives from the question (search terms, references). The public sources it queries in turn are defined by the submodule, not by this repository |
 

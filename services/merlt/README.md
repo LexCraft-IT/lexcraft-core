@@ -54,16 +54,15 @@ From the repo root:
 
 ```bash
 git submodule update --init --recursive vendor/mcp-legal-it   # or let start.sh do it
-cp backend/.env.example backend/.env                          # then set MERLT_API_KEY, DATABASE_URL, JWT_SECRET
-MERLT_ENABLED=true ./start.sh                                 # builds and starts the 7-service stack
+MERLT_ENABLED=true ./start.sh                                 # prepares the env files, builds and starts the 7-service stack
 curl -s http://localhost:8000/health
 ```
 
 After changing any code under `merlt/`, rebuild and recreate: the code is baked into the image.
 
 ```bash
-docker compose -f docker-compose.merlt.yml --profile api-in-docker build merlt-api merlt-worker
-docker compose -f docker-compose.merlt.yml --profile api-in-docker up -d --force-recreate merlt-api merlt-worker
+docker compose -f infra/compose.yml --profile merlt build merlt-api merlt-worker
+docker compose -f infra/compose.yml --profile merlt up -d --force-recreate merlt-api merlt-worker
 ```
 
 To use the engine from Python, go through the HTTP API (`POST /api/v1/experts/query` and friends).

@@ -331,7 +331,7 @@ La Q&A vive su `/grafo`; `/merlt/chiedi` e `/merlt/qa` reindirizzano lì. **Per 
 - [ ] `GET /api/merlt/ner/feedback/stats` → 200 `{total, untrained, by_type, by_surface}`.
 - [ ] `POST /api/merlt/ner/training/start {nIter:5, onlyUntrained:true}` → 202 `{task_id, status:'queued'}`.
 - [ ] Polling di `GET /api/merlt/ner/training/jobs/:task_id`: lo stato passa da `queued` a `started` a `finished`.
-- [ ] Il risultato ha `trained=true`, `checkpoint_path` e un `ab_report` con `baseline` (spans di `ARTICLE_PATTERNS` più gli offset di `extract_citations` di LexCraft), `learned`, `combined` e `by_surface`. Se LexCraft non è raggiungibile, `baseline` è `null`, `baseline_available` è `false`, `baseline_status.reason` spiega perché, e il training gira lo stesso.
+- [ ] Il risultato ha `trained=true`, `checkpoint_path` e un `ab_report` con `baseline` (spans di `ARTICLE_PATTERNS` più gli offset di `extract_citations` della Python API), `learned`, `combined` e `by_surface`. Se la Python API non è raggiungibile, `baseline` è `null`, `baseline_available` è `false`, `baseline_status.reason` spiega perché, e il training gira lo stesso.
 - [ ] Report persistito: `docker exec visualex-merlt-worker ls /app/models/legal_ner_reports/` mostra `latest.json`; `curl http://localhost:8000/api/v1/ner/training/report/latest` lo restituisce (404 `no_report` prima del primo run).
 
 ---
