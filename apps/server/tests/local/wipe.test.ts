@@ -5,8 +5,11 @@ import type { AddressInfo } from 'node:net';
 import express from 'express';
 import { afterEach, describe, expect, it } from 'vitest';
 import { WIPE_WINDOW_MS, wipeLine, wipeRoute } from '../../src/local/wipe';
-import { wipeManifestOf } from '../../src/work/folder/wipeManifest';
+import { isLocalRun } from '../localRun';
 import { call } from './http';
+
+// `src/work` refuses to load online (src/work/db.ts): the server job, which skips the manifest's test, must not import it.
+const manifestModule = isLocalRun() ? await import('../../src/work/folder/wipeManifest') : null;
 
 let server: http.Server | null = null;
 
@@ -34,9 +37,9 @@ describe('the line for the shell', () => {
   });
 });
 
-describe('the manifest of the practices\' folder', () => {
+describe.skipIf(!isLocalRun())('the manifest of the practices\' folder', () => {
   it('lists the files the writer recorded, and its folders of copies, never the lawyer\'s own files set aside', () => {
-    expect(wipeManifestOf(['Pratiche/P-001 Rossi/P-001.md', 'README.md', 'Pratiche/P-001 Rossi/P-001.md', '_lexcraft/rimossi/Pratiche/P-002/P-002.md', '_lexcraft/preesistenti/README.md', '_lexcraft/preesistenti'])).toEqual({
+    expect(manifestModule!.wipeManifestOf(['Pratiche/P-001 Rossi/P-001.md', 'README.md', 'Pratiche/P-001 Rossi/P-001.md', '_lexcraft/rimossi/Pratiche/P-002/P-002.md', '_lexcraft/preesistenti/README.md', '_lexcraft/preesistenti'])).toEqual({
       version: 1,
       files: ['Pratiche/P-001 Rossi/P-001.md', 'README.md', '_lexcraft/rimossi/Pratiche/P-002/P-002.md'],
       dirs: ['_lexcraft/rimossi', '_lexcraft/fonti-modificate', '_lexcraft/versioni-sostituite'],
