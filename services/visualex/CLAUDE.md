@@ -495,7 +495,12 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     recent date keeps the day;
     `normattiva_scraper.dated_page_ttl`, `store_page`), but only once the extractor found the
     article's text in it (a part's page once `_part_text` checked it); the text in force and a
-    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow.
+    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow,
+    except the text in force of an article of the Costituzione, c.c., c.p., c.p.c. and c.p.p.
+    (a whole page once the extractor found the text in it; a fragment and its extras), as a request
+    naming the code writes it, with its annex: `CODE_ARTICLE_TTL`, 8 days
+    (`code_article_ttl`, owner 17/12/2026). Another machine reads those codes again every week, and
+    a whole code the night its act's update date changes, and lays them in this cache (T195).
     `stamp(key)` reads an entry's write time from its head (None when `get` would answer
     nothing; it counts as a use for the prune): it names the stored value. `tools/page_memo.py`
     keeps, in memory and bounded, what a stored page says under that stamp, so a Normattiva

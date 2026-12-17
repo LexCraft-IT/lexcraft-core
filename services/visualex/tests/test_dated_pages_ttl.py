@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 
 from visualex_api.services import normattiva_scraper as scraper_module
-from visualex_api.services.normattiva_scraper import DATED_PAGE_TTL, NormattivaScraper, dated_page_ttl
+from visualex_api.services.normattiva_scraper import CODE_ARTICLE_TTL, DATED_PAGE_TTL, NormattivaScraper, dated_page_ttl
 from visualex_api.tools import cache as cache_module
 from visualex_api.tools.cache import PersistentCache
 from visualex_api.tools.cache_manager import get_cache_manager
@@ -126,15 +126,16 @@ def stored_ttl(cache, key):
     return json.loads(cache._path_for_key(key).read_text()).get("ttl")
 
 
-async def test_a_page_at_a_past_day_is_stored_for_30_days_and_today_s_for_a_day(today, scraper, cache):
+async def test_a_page_at_a_past_day_is_stored_for_30_days_and_today_s_for_its_own_rule(today, scraper, cache):
     dated = NormaVisitata(norma=Norma(tipo_atto="codice civile"), numero_articolo="1284",
                           versione="vigente", data_versione="2010-01-01")
-    current = NormaVisitata(norma=Norma(tipo_atto="codice civile"), numero_articolo="1284")
+    current = NormaVisitata(norma=Norma(tipo_atto="codice civile"), allegato="2", numero_articolo="1284")
     _, dated_url = await scraper.get_document(dated)
     _, current_url = await scraper.get_document(current)
     assert "!vig=2010-01-01" in dated_url
     assert stored_ttl(cache, dated_url) == DATED_PAGE_TTL
-    assert stored_ttl(cache, current_url) is None
+    # The text in force of a code's article has its own week and a day (test_code_articles_ttl.py).
+    assert stored_ttl(cache, current_url) == CODE_ARTICLE_TTL
 
 
 async def test_a_dated_page_without_the_article_s_text_is_kept_a_day_as_before(today, scraper, cache):

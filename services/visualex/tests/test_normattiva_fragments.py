@@ -6,6 +6,7 @@ validity differs only in `act_updated`, taken from the index. These tests hold t
 session per act, the link the index gives, the checks, and every way back to the whole page.
 """
 import asyncio
+import json
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -151,6 +152,22 @@ async def test_the_first_article_from_the_whole_page_the_next_from_the_fragment(
     assert meta["parts"] == extract_parts(WHOLE_2043, article="2044")
     validity = await read_validity(scraper.cache, url, article="2044")
     assert validity["act_updated"] == "2026-11-18" and validity["valid_from"] == "2019-05-18"
+
+
+async def test_a_code_s_fragment_and_its_extras_are_kept_a_week_and_a_day(scraper):
+    """T195: the c.c. as a request names it (annex 2); the whole page and the fragment and its extras
+    carry CODE_ARTICLE_TTL, which `code_article_ttl` gives the article's URN."""
+    source = Normattiva()
+    scraper.request_document = source.request_document
+    with patch.object(scraper_module.http_client, "request", source.request):
+        _, first = await scraper.get_document(cc("2043", allegato="2"))
+        _, url = await scraper.get_document(cc("2044", allegato="2"))
+    assert ";262:2~art2044" in url and len(source.fragments) == 1
+
+    def ttl(key):
+        return json.loads(scraper.cache._path_for_key(key).read_text()).get("ttl")
+
+    assert ttl(first) == ttl(url) == ttl(fragment_meta_key(url)) == scraper_module.CODE_ARTICLE_TTL
 
 
 async def test_the_extras_of_a_fragment_take_the_parts_from_the_index(scraper, monkeypatch):
