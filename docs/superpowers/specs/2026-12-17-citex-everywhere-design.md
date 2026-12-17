@@ -43,7 +43,7 @@ parsers above; «—» means nothing.
 | Massimario: rassegne | **yes**: the portal's norm links are kept (`massimario/paragraphs.py`) and its URNs read; decisions by a `Rv.` grammar (`massimario/citations.py`) | server spans as non-clickable `<mark>` (`RassegnaPassage.tsx:22`); decisions as chips | no | the norm marks are not links; decisions cited without `Rv.` |
 | Garante, CONSOB | link to the measure's page; no reader (G-531: never an archive) | — | no | out of scope: the text is read at the source |
 | Forum glosses and discussions | user-written | — (`GlossCard.tsx`, `CommunityThreadView.tsx`, plain text) | no | every link |
-| User notes (dossier, anchored notes) | user-written | — («No link is ever drawn from a note», `NoteText.tsx:17`) | no | every link |
+| User notes (dossier, anchored notes) | user-written | — («No link is ever drawn from a note», `NoteText.tsx:17`) | no | stays out of citex (question 3) |
 | Learn: tracce | none | — (`TracePage.tsx`) | no | every link (the trace's `normeRiferimento` are a list, not links in the text) |
 | Learn: corrections | — | not shown in the web (made by the user's own AI app) | no | out of scope on the web |
 | «Analizza documento» | the file's own links are kept in the DOCX (`already_linked`) | parser, then `/parse_query_batch` and `/fetch_norm_links`; decisions found but not linked | no (G-445's design is on an unmerged branch) | the parser's misses; decisions in the output |
@@ -74,13 +74,13 @@ Each text was fetched from the host's own cache in under 3 s.
 
 What follows from them:
 
-- **4 to 6 ms per character on the host** (2 CPUs), in line with the 4.5 ms of the
+- **3.4 to 7 ms per character on the host** (2 CPUs), in line with the 4.5 ms of the
   30,000-character reading on a test machine in November. A short article of the Civil Code takes a few seconds, a long article of the Code of
   Civil Procedure half a minute, and a decision three minutes.
 - So **nothing but the notes can be read while the reader waits**, as today. Everything else is read
   before (public texts, §4) or after (texts written by users, §5), and the parser's links stay until
   citex's arrive.
-- **citex's own deduced references add almost nothing here**: 2 spans out of 142 in the decision
+- **citex's own deduced references add almost nothing here**: 2 spans out of 150 in the decision
   and none in the articles. The 39 «rinvii» of art. 183 c.p.c. («art. 116, secondo comma») are
   `unresolved, act_named_elsewhere` for citex, which does not know which act is being read. The core's
   `context_act` rule resolves them, and today it does so only in the notes. So «al massimo» means,
@@ -96,7 +96,12 @@ asks** and **how much is read**.
 1. **The whole article, not only its notes.** A new surface `article` reads `article_text` from its
    first character; `note` stays for the notes of the formats that keep them outside the text. A text
    over `CITEX_MAX_CHARS` is read in windows cut at a paragraph break, the spans moved back to the
-   whole text's offsets (the core's `Offsets` already counts both UTF-16 and the projection).
+   whole text's offsets (the core's `Offsets` already counts both UTF-16 and the projection). The
+   windows overlap by one paragraph (up to 2,000 characters), so that the antecedent of «ivi», «cit.»
+   or `same_act` is read with the reference; where two windows find the same span, the first wins.
+   What is still lost at a cut is measured on the decisions of §3 and written in the PR. The core's
+   own rules (`contract_spans`, `context_act`, the amending act) run once on the whole text, after the
+   windows are joined, not per window.
 2. **Read before anyone asks.** The machine that prepares the codes' cache every night (T195) reads the
    same articles with citex and delivers the answers with the texts, under the same key. Since the key
    is the text's fingerprint, a night reads only what is new or changed: the first night reads the
@@ -107,8 +112,10 @@ asks** and **how much is read**.
    Long texts (decisions, long articles) go to a queue read when the host is quiet, one at a time, so
    the second reader gets them.
 4. **Decisions** get the surface `decision`: the text the reader serves (`testo`: epigrafe, motivazione,
-   dispositivo), fingerprinted as served and read in windows. Their projection is the one of
-   `decisionRender.ts` (each block stripped, joined, `\n` removed). Decisions are kept 30 days in the
+   dispositivo), one fingerprint per block, each read in windows. Their projection is the one of
+   `decisionRender.ts` (each block stripped at its edges, joined, `\n` removed): `Offsets` hides only
+   `\n` today, so it learns the blocks' edges, and a contract test checks its projection against the
+   web's `decisionProjection` on the same cases. Decisions are kept 30 days in the
    cache and never archived; their citex answers follow the same key and live as long as the text does.
 5. **EU acts and recitals** come after a measurement: citex was trained on Italian national texts, and
    the Italian version of an EU act cites other acts in its own way («regolamento (UE) 2016/679»). If the
@@ -125,8 +132,8 @@ discussions only**, which are public; one's own notes stay out of citex. So:
 - **When it is written, not when it is read**: the server sends the text to the scrapers' citex route
   when a gloss or a discussion message is saved or edited, and keeps the spans beside it in the
   database (the text's fingerprint and the engine with them; a later edit reads again).
-- Only on the web's server, only through the internal network; the text is never logged, as for the
-  notes today.
+- Only on the web's server, only through the internal network; the text is never logged, as for
+  Normattiva's notes today.
 - **Never a practice's text, never the app's documents** (§6).
 
 ## 6. The desktop app
@@ -139,7 +146,11 @@ Two ways the app gets citex links, in this order:
 1. **From the server, for public texts only**, when the account is linked. The app's local scrapers
    serve the same article text the server serves; the app asks the server for the spans by the text's
    fingerprint, the server answers from its disk (the precomputed reading of §4), and nothing is read
-   for the app. The app sends only the fingerprints of public source texts it has just read from its
+   for the app. Today an answer needs the text the process served (`_ready` computes the offsets and
+   the act being read from it) and a fingerprint it has not served is `unknown`. So the reading kept on
+   disk holds the text beside the spans (public texts only), and `unknown` comes to mean «a
+   fingerprint whose text is neither served nor read»: a change of the contract's wording, not of its
+   shape. The app sends only the fingerprints of public source texts it has just read from its
    own scrapers, never anything of a practice. Without a linked account: no citex links, the parser's
    as today.
 2. **A local citex, optional** (the owner's addition of 17 December). Downloaded on request, outside
@@ -175,8 +186,11 @@ runs on the whole text with the surface `article`. With:
 
 - **A threshold**: a deduced span becomes a link only if citex's model agrees with the rule
   (`model_agrees`) or the rule is one of `same_article`, `ivi`, `context_act`, whose ground is in the
-  text itself. Otherwise it is text, with the dotted underline of today's `citation-open` and its
-  reason in the tooltip. A reference that is not resolved with certainty is never a link.
+  text itself. Otherwise it is served as `unresolved` with a new reason, `not_certain`, and drawn as
+  text with the dotted underline of today's `citation-open` and its reason in the tooltip: in the
+  contract `deduced` always means a link. citex returns its deduced references with the status
+  `deduced`, which `keep_readable` drops today: it learns to keep them before the core asks with
+  `deduced: true`, or they would vanish without a sign. A reference that is not resolved with certainty is never a link.
 - **A distinct look**: a certain link keeps today's style; a deduced one has a dashed underline, and its
   preview opens with one line saying why («Il testo non nomina l'atto: …» and the rule in words). This is the
   owner's choice (question 2, 17 December).
@@ -190,7 +204,8 @@ runs on the whole text with the surface `article`. With:
   `decisionRender.test.ts` and the contract's anchors stay green, and the new surfaces get the same
   contract tests as `note` (`citationSpans.contract.test.ts`). Where citex and the parser disagree on
   the same words, citex wins; where citex is silent, the parser stays.
-- **The contract** grows by additions only: surfaces `article` and `decision`, nothing removed, so a
+- **The contract** grows by additions only: surfaces `article` and `decision`, the fields
+  `article_text_surface` and a decision's `testo_sha256`, the reason `not_certain`, nothing removed, so a
   minor of lexcraft-contracts (README, «Versions»), the core alone moving with it.
 - **The edges.** Every resolved or deduced span of a public text is an edge: from the article or decision
   read, to the article or decision cited, with the rule and the engine. They go in a SQLite file of the
