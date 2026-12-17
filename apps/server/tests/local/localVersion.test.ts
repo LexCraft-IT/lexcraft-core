@@ -7,7 +7,8 @@ describe('the local /version', () => {
     const about = localAbout({ LEXCRAFT_APP_VERSION: '0.4.2', LEXCRAFT_APP_BUILT: '2026-12-17' }, '1.83.2');
     expect(about).toEqual({ app: '0.4.2', built: '2026-12-17', core: '1.83.2' });
     const body = localVersion('local', about);
-    expect(body.version).toBe('0.4.2');
+    // the product's version, which the users' notes are named after; the app's own is in `app`
+    expect(body.version).toBe('1.83.2');
     expect(body.app).toEqual(about);
     // the online shape the web's settings read stays
     expect(typeof body.git.branch).toBe('string');
@@ -15,8 +16,8 @@ describe('the local /version', () => {
     expect(body.changelog).toEqual([]);
   });
 
-  it('falls back to the core\'s version, then to the caller\'s, and echoes nothing that is not a version or a day', () => {
-    expect(localVersion('local', localAbout({}, '1.83.2')).version).toBe('1.83.2');
+  it('falls back to the caller\'s version without the core\'s, and echoes nothing that is not a version or a day', () => {
+    expect(localVersion('local', localAbout({ LEXCRAFT_APP_VERSION: '0.4.2' }, '1.83.2')).version).toBe('1.83.2');
     expect(localVersion('local', localAbout({}, null)).version).toBe('local');
     expect(localAbout({ LEXCRAFT_APP_VERSION: '<script>', LEXCRAFT_APP_BUILT: 'ieri' }, 'x')).toEqual({ app: null, built: null, core: null });
   });

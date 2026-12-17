@@ -624,7 +624,6 @@ function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS,
   });
 }
 
-/** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
 // The core's version, written into the bundle by `scripts/build-local.mjs` from `version.txt`; absent when the server runs
 // from its sources (the tests, a development run).
 declare const __LEXCRAFT_CORE_VERSION__: string | undefined;
@@ -644,11 +643,13 @@ export function localAbout(env: NodeJS.ProcessEnv = process.env, core: string | 
   return { app, built, core: core && DOTTED.test(core) ? core : null };
 }
 
+/** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
 export function localVersion(version: string, about = localAbout()) {
   const unknown = 'unknown';
   return {
-    // The app's version where the shell gave it, else the core's, else what the caller passed.
-    version: about.app ?? about.core ?? version,
+    // The product's version, which the users' notes are named after (the web's «Novità», `useVersionCheck`): the core's,
+    // else what the caller passed. The app's own is in `app.app`.
+    version: about.core ?? version,
     // The shape of the online `/version` stays: the web reads `git.branch` and `git.commit.hash`.
     git: { branch: 'local', commit: { hash: unknown, hash_full: unknown, author: unknown, date: unknown, message: unknown } },
     changelog: [],
