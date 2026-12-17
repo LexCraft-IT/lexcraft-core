@@ -202,7 +202,7 @@ One small PR per surface, each with tests, an independent review and green CI:
    with the threshold; the edges file.
 3. Web: the whole article drawn from citex's spans, the deduced look; the dossier reader and Study Mode
    drawn as the main reader.
-4. The night's preparation: citex beside the codes' cache, delivered with it (with the palazzo-cache session).
+4. The night's preparation: citex beside the codes' cache, delivered with it (with the session of T195).
 5. Core and web: decisions.
 6. If question 3 is yes: glosses, discussions, notes on the web.
 7. App: spans by fingerprint from the server for a linked account.
