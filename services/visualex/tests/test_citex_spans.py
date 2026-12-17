@@ -4,6 +4,7 @@ reader gets when citex is off, slow, full or down (conventions/contract/citation
 No test runs the model: a fake container answers `citex-service/1`."""
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 
@@ -14,7 +15,8 @@ from aiohttp.test_utils import TestServer
 from app import NormaController
 from visualex_api.services.citex import service as service_module
 from visualex_api.services.citex.client import CitexBusy, CitexClient, CitexTooLong, CitexUnavailable
-from visualex_api.services.citex.service import CitexService, sha256
+from tests.test_decisions_text_frozen import projection as decision_projection
+from visualex_api.services.citex.service import CitexService, join_windows, sha256, windows
 from visualex_api.services.citex.spans import Offsets, contract_spans, keep_readable, notes_start, read_norm
 from visualex_api.tools import config
 
@@ -39,7 +41,7 @@ class FakeClient:
 
     def __init__(self, spans=lambda text: [], error=None, gate=None):
         self.spans, self.error, self.gate = spans, error, gate
-        self.read, self.asked = [], 0
+        self.read, self.deduced, self.asked = [], [], 0
 
     async def health(self):
         self.asked += 1
@@ -47,8 +49,9 @@ class FakeClient:
             raise self.error
         return ENGINE
 
-    async def extract(self, text):
+    async def extract(self, text, deduced=False):
         self.read.append(text)
+        self.deduced.append(deduced)
         if self.gate:
             await self.gate.wait()
         if self.error:
@@ -70,16 +73,52 @@ def on(monkeypatch):
     monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note"}))
 
 
+@pytest.fixture
+def everywhere(monkeypatch):
+    monkeypatch.setattr(config, "CITEX_ENABLED", True)
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article", "decision"}))
+
+
 def served(service, text):
     answer = {"article_text": text, "note_nel_testo": True}
     service.mark(answer)
     return answer["article_text_sha256"]
 
 
+NORMATTIVA = "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:codice.civile:1942-03-16;262~art12"
+EUR_LEX = "https://eur-lex.europa.eu/legal-content/IT/TXT/HTML/?uri=CELEX:32016R0679"
+
+
+def served_article(service, text, url=NORMATTIVA):
+    answer = {"article_text": text, "note_nel_testo": True, "url": url}
+    service.mark(answer)
+    return answer["article_text_sha256"]
+
+
+def served_block(service, text, name="motivazione"):
+    payload = {"esito": "trovata", "testo": {name: text}}
+    service.mark_decision(payload)
+    return payload["testo_sha256"][name]
+
+
+def serve_example(service, example):
+    """The example's text registered the way the surface it is for is served."""
+    surface = example["context"]["surface"]
+    if surface == "decision":
+        return served_block(service, example["text"])
+    return served_article(service, example["text"]) if surface == "article" else served(service, example["text"])
+
+
 # ── the contract ────────────────────────────────────────────────
 
+LAW_50 = {"tipo_atto": "legge", "data": "2001-03-02", "numero_atto": "50", "allegato": None}
+
+
 def as_citex_wrote_it(example):
-    """The container's answer behind a contract example: code points of the region, no act being read."""
+    """The container's answer behind a contract example: code points of the region, no act being read.
+    What citex deduced itself (source citex, status deduced) comes as it wrote it, with its `deduced`
+    object; a reference the core held back (`not_certain`) is what citex wrote, deduced by a rule with
+    a model that does not agree."""
     text, answer = example["text"], example["answer"]
     units = text.encode("utf-16-le")
     point = lambda unit: len(units[:unit * 2].decode("utf-16-le"))
@@ -87,17 +126,24 @@ def as_citex_wrote_it(example):
     spans = []
     for span in answer["spans"]:
         by_core = span["source"] == "context"
-        spans.append({**span, "primary": True, "start": point(span["start"]) - base, "end": point(span["end"]) - base,
-                      "status": "unresolved" if by_core else span["status"], "norm": None if by_core else span["norm"],
-                      "reason": "act_named_elsewhere" if by_core else span["reason"], "deduced": None})
+        wrote = {**span, "primary": True, "start": point(span["start"]) - base, "end": point(span["end"]) - base,
+                 "status": "unresolved" if by_core else span["status"], "norm": None if by_core else span["norm"],
+                 "reason": "act_named_elsewhere" if by_core else span["reason"], "deduced": None}
+        if not by_core and span["status"] == "deduced":
+            wrote["deduced"] = span["deduced"]
+        if span["reason"] == "not_certain":
+            wrote.update(status="deduced", reason=None, norm={**LAW_50, "numero_articolo": span["locators"]["articles"][0]},
+                         deduced={"rule": "same_act", "model_agrees": False})
+        spans.append(wrote)
     return spans
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("example", CONTRACT["examples"], ids=lambda e: e["id"])
-async def test_the_contracts_examples_come_out_of_the_service(on, example):
+async def test_the_contracts_examples_come_out_of_the_service(everywhere, example):
     service = CitexService(FakeClient(lambda text: as_citex_wrote_it(example)), MemoryCache())
-    key = served(service, example["text"])
+    key = serve_example(service, example)
+    assert key == example["answer"]["sha256"]
     [answer] = await service.answer([{"sha256": key, "context": example["context"]}])
     assert answer.pop("engine") == ENGINE
     assert answer == example["answer"]
@@ -106,7 +152,9 @@ async def test_the_contracts_examples_come_out_of_the_service(on, example):
 def test_the_codes_words_are_the_contracts():
     from visualex_api.services.citex import spans
     assert set(spans.KINDS) == set(CONTRACT["kinds"])
-    assert spans.CITEX_REASONS | {"not_identified_by_visualex"} == set(CONTRACT["reasons"])
+    assert spans.CITEX_REASONS | spans.CORE_REASONS == set(CONTRACT["reasons"])
+    assert spans.DEDUCED_RULES | {"context_act"} == set(CONTRACT["deduced_rules"])  # the core's own rule is not citex's
+    assert spans.CERTAIN_RULES <= spans.DEDUCED_RULES
     assert service_module.MAX_ITEMS == CONTRACT["max_items"]
     assert service_module.CONTRACT == CONTRACT["contract"]
 
@@ -255,7 +303,7 @@ def test_marks_only_what_holds_notes_and_never_the_text(on):
     service = CitexService(FakeClient(), MemoryCache())
     code = {"article_text": NOTE, "note_aggiornamento": [{"testo": "x"}], "note_nel_testo": True}
     service.mark(code)
-    assert code == {"article_text": NOTE, "article_text_sha256": sha256(NOTE),
+    assert code == {"article_text": NOTE, "article_text_sha256": sha256(NOTE), "article_text_surface": "note",
                     "note_aggiornamento": [{"testo": "x"}], "note_nel_testo": True}
     law = {"article_text": "Testo.", "note_aggiornamento": [{"testo": "La L."}], "note_nel_testo": False}
     service.mark(law)
@@ -295,7 +343,7 @@ async def test_each_way_back_to_the_webs_own_parser(on, monkeypatch):
 
     assert await status(FakeClient(), key="0" * 64) == "unknown"
     assert await status(FakeClient(), surface="article") == "disabled"
-    assert await status(FakeClient(), text=NOTE + " e" * config.CITEX_MAX_CHARS) == "too_long"
+    assert await status(FakeClient(), text=NOTE + " e" * config.CITEX_MAX_TEXT_CHARS) == "too_long"
     assert await status(FakeClient(error=CitexUnavailable())) == "unavailable"
     assert await status(FakeClient(error=CitexBusy())) == "unavailable"
     assert await status(FakeClient(gate=asyncio.Event())) == "pending"
@@ -321,6 +369,457 @@ async def test_the_texts_kept_have_a_ceiling(on, monkeypatch):
     assert list(service._served) == keys[2:]
 
 
+# ── the whole article ───────────────────────────────────────────
+
+ARTICLE = "Art. 12.\n\nSi applicano le disposizioni dell'art. 7 e poi:\n\n" + NOTE
+
+
+def test_the_article_surface_marks_every_normattiva_text_and_never_an_eu_one(everywhere):
+    service = CitexService(FakeClient(), MemoryCache())
+    for text in (ARTICLE, "Art. 3.\n\nTesto senza note.", NOTE):
+        answer = {"article_text": text, "url": NORMATTIVA}
+        service.mark(answer)
+        assert answer == {"article_text": text, "url": NORMATTIVA, "article_text_sha256": sha256(text),
+                          "article_text_surface": "article"}
+        assert service._served[sha256(text)].start == 0
+    # A part of an article (its url opens the article), and a Normattiva address on a sibling host.
+    part = {"article_text": ARTICLE, "url": NORMATTIVA + "#commi701-800"}
+    service.mark(part)
+    assert part["article_text_surface"] == "article"
+    for url in (EUR_LEX, "https://example.org/?x=www.normattiva.it", "https://evilnormattiva.it/x", None, ""):
+        eu = {"article_text": "Articolo 5\n\nI dati sono trattati.", "url": url}
+        service.mark(eu)
+        assert eu == {"article_text": "Articolo 5\n\nI dati sono trattati.", "url": url}, url
+    # An EU text with «AGGIORNAMENTO» notes would still be read as notes, as before the article surface.
+    fresh = CitexService(FakeClient(), MemoryCache())
+    held = {"article_text": NOTE, "url": EUR_LEX}
+    fresh.mark(held)
+    assert held["article_text_surface"] == "note" and fresh._served[sha256(NOTE)].start == notes_start(NOTE)
+
+
+def test_an_empty_text_is_not_an_article_and_the_notes_stay_apart(everywhere):
+    service = CitexService(FakeClient(), MemoryCache())
+    answer = {"article_text": "", "url": NORMATTIVA, "note_aggiornamento": [{"testo": "La L."}], "note_nel_testo": False}
+    service.mark(answer)
+    assert "article_text_sha256" not in answer
+    assert answer["note_aggiornamento"] == [{"testo": "La L.", "testo_sha256": sha256("La L.")}]
+    only_articles = CitexService(FakeClient(), MemoryCache())
+    config.CITEX_SURFACES = frozenset({"article"})  # restored by the fixture's monkeypatch
+    law = {"article_text": "Testo.", "url": NORMATTIVA, "note_aggiornamento": [{"testo": "La L."}], "note_nel_testo": False}
+    only_articles.mark(law)
+    assert law["article_text_surface"] == "article" and law["note_aggiornamento"] == [{"testo": "La L."}]
+
+
+@pytest.mark.asyncio
+async def test_the_whole_article_is_read_from_its_first_character_and_its_context_act_runs_over_it(everywhere):
+    client = FakeClient(lambda text: [raw(text, "art. 7", articles=["7"]), raw(text, "art. 99", articles=["99"])])
+    service = CitexService(client, MemoryCache())
+    text = "Art. 12.\n\nSi applica l'art. 7 e poi.\n\n" + NOTE
+    context = {"surface": "article", "tipo_atto": "codice civile", "numero_articolo": "12"}
+    [answer] = await service.answer([{"sha256": served_article(service, text), "context": context}])
+    assert client.read == [text] and answer["region"] == {"start": 0, "end": len(text)}
+    body, note = answer["spans"]
+    assert (body["status"], body["source"], body["deduced"]["rule"]) == ("deduced", "context", "context_act")
+    assert body["norm"]["tipo_atto"] == "codice civile" and body["norm"]["numero_articolo"] == "7"
+    assert (note["status"], note["source"]) == ("deduced", "context")
+
+
+# ── windows ─────────────────────────────────────────────────────
+
+def lines(count, astral_at=2):
+    """A text of numbered lines, each with a reference to find; one holds a character outside the BMP."""
+    return "".join(f"Riga {n:02d} 𝑁 vedi art. 99 oltre.\n" if n == astral_at else f"Riga {n:02d} vedi art. 99 oltre.\n"
+                   for n in range(count))
+
+
+def check_windows(text, size, overlap):
+    """What every set of windows holds: it covers the text, each starts after the one before and no later
+    than it ended, none repeats, two share at most the overlap, and so the characters read stay within the
+    text and one overlap per cut."""
+    cuts = windows(text, size, overlap)
+    assert cuts[0][0] == 0 and cuts[-1][1] == len(text) and len(set(cuts)) == len(cuts)
+    assert all(0 < high - low <= size for low, high in cuts)
+    for (low, high), (next_low, next_high) in zip(cuts, cuts[1:]):
+        assert low < next_low <= high and high < next_high
+        assert high - next_low <= overlap                             # at most the overlap is read twice
+        assert text[next_low - 1] == "\n" or "\n" not in text[next_low:high - 1]   # a line start, or none to start at
+    assert sum(high - low for low, high in cuts) <= len(text) + (len(cuts) - 1) * overlap
+    return cuts
+
+
+def test_windows_cut_at_a_line_break_and_overlap(monkeypatch):
+    text = lines(40)
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 200)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 60)
+    cuts = check_windows(text, 200, 60)
+    assert len(cuts) > 3 and cuts == windows(text)
+    for (low, high), (next_low, next_high) in zip(cuts, cuts[1:]):
+        assert text[high - 1] == "\n"                                  # cut at a line break, the break kept
+        assert text[next_low - 1] == "\n"                              # the next begins at the start of a line
+        assert 0 < high - next_low <= 60                              # sharing a line or two, never more than the overlap
+
+
+def test_a_paragraph_longer_than_the_overlap_is_not_read_twice_over():
+    text = "a" * 100 + "\n" + "b" * 9000 + "\n" + "c" * 5000
+    assert check_windows(text, 12000, 2000) == [(0, 9102), (7102, 14102)]
+    for size, overlap in ((12000, 2000), (3000, 500), (50, 20), (7, 3)):
+        for pieces in ([100, 9000, 5000], [3000] * 6, [1, 4000, 1, 1, 8000, 2], [10] * 400, [20000]):
+            check_windows("\n".join("x" * n for n in pieces), size, overlap)
+    # No line break, lines shorter than the window but longer than the overlap, and a break just inside the edge.
+    check_windows("x" * 100 + "\n" + "y" * 20000, 12000, 2000)       # a short line, then a long one
+    check_windows("x" * 150 + "\n" + "y" * 400, 200, 120)
+    check_windows("x" * 500, 100, 30)
+    check_windows(("x" * 70 + "\n") * 40, 100, 30)
+    check_windows(("x" * 28 + "\n") * 40, 100, 30)
+
+
+def test_windows_always_move_forward_even_with_no_line_break(monkeypatch):
+    for text in ("x" * 200, "x" * 3 + "\n" + "x" * 200, "\n" * 100, "ab\n" * 50):
+        cuts = check_windows(text, 30, 10)
+        assert all(c <= b for (_, b), (c, _) in zip(cuts, cuts[1:]))   # no stretch left unread
+    assert check_windows("x" * 100, 30, 0) == [(0, 30), (30, 60), (60, 90), (90, 100)]
+    assert windows("short", 30, 10) == [(0, 5)]
+    assert windows("x" * 30, 30, 10) == [(0, 30)]
+
+
+@pytest.mark.asyncio
+async def test_a_long_text_is_read_in_windows_and_comes_back_whole(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 200)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 60)
+    text = lines(40)
+    client = FakeClient(lambda window: [raw(window, "art. 99", articles=["99"], start=m, end=m + 7)
+                                        for m in range(len(window)) if window.startswith("art. 99", m)])
+    service = CitexService(client, MemoryCache())
+    context = {"surface": "article", "tipo_atto": "codice civile", "numero_articolo": "12"}
+    [answer] = await service.answer([{"sha256": served_article(service, text), "context": context}])
+    assert answer["status"] == "ready" and len(client.read) == len(windows(text)) > 3
+    assert all(len(window) <= 200 for window in client.read) and client.deduced == [True] * len(client.read)
+    assert "".join(client.read) != text and all(window in text for window in client.read)
+    # Every reference once, though the overlaps showed some to two windows, and each one is the slice it claims.
+    spans, units = answer["spans"], text.encode("utf-16-le")
+    assert len(spans) == text.count("art. 99") == 40
+    assert len({(span["start"], span["end"]) for span in spans}) == 40
+    flat = text.replace("\n", "").encode("utf-16-le")
+    for span in spans:
+        assert units[span["start"] * 2:span["end"] * 2].decode("utf-16-le") == "art. 99" == span["text"]
+        assert flat[span["projection_start"] * 2:span["projection_end"] * 2].decode("utf-16-le") == "art. 99"
+    # Past the astral character of the third line the UTF-16 offsets are one unit further than the code points.
+    after = spans[-1]
+    assert after["start"] == text.rindex("art. 99") + 1 and after["projection_start"] == after["start"] - 39
+
+
+@pytest.mark.asyncio
+async def test_a_window_that_fails_stores_nothing(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 200)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 60)
+
+    class Breaks(FakeClient):
+        async def extract(self, text, deduced=False):
+            if len(self.read) == 2:
+                raise CitexUnavailable("down")
+            return await super().extract(text, deduced)
+
+    cache, client = MemoryCache(), Breaks(lambda window: [raw(window, "art. 99", articles=["99"])])
+    service = CitexService(client, cache)
+    context = {"surface": "article", "tipo_atto": "codice civile", "numero_articolo": "12"}
+    [answer] = await service.answer([{"sha256": served_article(service, lines(40)), "context": context}])
+    await service.close()
+    assert answer["status"] in ("pending", "unavailable") and len(client.read) == 2 and cache == {}
+
+
+def test_two_windows_that_find_the_same_words_give_one_span_and_the_first_wins():
+    def span(start, end, **more):
+        return {"primary": True, "group": "g1", "start": start, "end": end, "text": "x" * (end - start), **more}
+
+    first = [span(10, 20, tag="first"), span(40, 50, citation={"start": 40, "end": 50, "start_utf16": 1, "end_utf16": 2})]
+    second = [span(0, 10, tag="same"), span(5, 15, tag="over"), span(10, 20, tag="duplicate"), span(25, 30, tag="new"),
+              dict(span(0, 3), primary=False), "x", {"primary": True, "start": "1", "end": 2}]
+    joined = join_windows([(0, first, None), (30, second, None)])
+    assert [(s["start"], s["end"]) for s in joined if isinstance(s, dict) and ("tag" in s or "citation" in s)] == [
+        (10, 20), (40, 50), (30, 40), (55, 60)]
+    assert [s.get("tag") for s in joined if isinstance(s, dict)][:2] == ["first", None]
+    assert "x" in joined and {"primary": True, "start": "1", "end": 2} in joined      # left for keep_readable to count
+    assert not any(isinstance(s, dict) and s.get("tag") == "duplicate" for s in joined)
+    assert joined[1]["citation"] == {"start": 40, "end": 50}                          # the window's UTF-16 are of no use
+
+
+def test_a_group_is_the_windows_own_and_never_collides_with_another_windows():
+    def span(start, group):
+        return {"primary": True, "group": group, "start": start, "end": start + 2, "text": "xx"}
+
+    joined = join_windows([(0, [span(0, "g1"), span(10, "g2"), span(20, None)], None),
+                           (100, [span(0, "g1"), span(10, "g2")], None), (200, [span(0, "g1")], None)])
+    assert [s["group"] for s in joined] == ["g1", "g2", None, "w1:g1", "w1:g2", "w2:g1"]
+    assert [s["start"] for s in joined] == [0, 10, 20, 100, 110, 200]
+
+
+@pytest.mark.asyncio
+async def test_groups_of_two_windows_come_out_distinct(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 200)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 60)
+    client = FakeClient(lambda window: [raw(window, "art. 99", articles=["99"], start=m, end=m + 7, group=f"g{n}")
+                                        for n, m in enumerate((m for m in range(len(window)) if window.startswith("art. 99", m)), 1)])
+    service = CitexService(client, MemoryCache())
+    [answer] = await service.answer([{"sha256": served_article(service, lines(40)), "context": {"surface": "article"}}])
+    groups = [span["group"] for span in answer["spans"]]
+    assert len(groups) == len(set(groups)) == 40 and groups[0] == "g1" and groups[-1].startswith("w")
+
+
+@pytest.mark.asyncio
+async def test_a_reference_across_a_hard_cut_is_left_to_the_window_that_reads_it_whole(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 50)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 20)
+    text = "z" * 44 + "art. 123" + "w" * 60                          # no line break: the first window ends in «art. 1»
+    assert windows(text)[0] == (0, 50) and text[:50].endswith("art. 1")
+    client = FakeClient(lambda window: [raw(window, found.group(), articles=[found.group()[5:]], start=found.start(), end=found.end())
+                                        for found in re.finditer(r"art\. \d+", window)])
+    service = CitexService(client, MemoryCache())
+    [answer] = await service.answer([{"sha256": served_article(service, text), "context": {"surface": "article"}}])
+    assert [(span["text"], span["start"]) for span in answer["spans"]] == [("art. 123", 44)]
+
+
+# ── how much is read ────────────────────────────────────────────
+
+@pytest.mark.asyncio
+async def test_too_long_only_above_the_ceiling_of_the_whole_text(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 100)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 20)
+    monkeypatch.setattr(service_module, "PATIENCE", 2.0)
+    text = lines(10)                                  # over one window, under the ceiling
+    assert 100 < len(text) <= 300
+    monkeypatch.setattr(config, "CITEX_MAX_TEXT_CHARS", len(text))
+    service = CitexService(FakeClient(), MemoryCache())
+    item = lambda t: {"sha256": served_article(service, t), "context": {"surface": "article"}}
+    assert (await service.answer([item(text)]))[0]["status"] == "ready"
+    assert (await service.answer([item(text + "x")]))[0]["status"] == "too_long"
+
+
+@pytest.mark.asyncio
+async def test_the_cache_key_holds_the_mode_only_when_the_deduced_references_are_on(everywhere, monkeypatch):
+    cache, client = MemoryCache(), FakeClient()
+    service = CitexService(client, cache)
+    item = {"sha256": served(service, NOTE), "context": CP}
+    monkeypatch.setattr(config, "CITEX_DEDUCED", False)
+    assert (await service.answer([item]))[0]["status"] == "ready"
+    assert list(cache) == [f"{ENGINE['id']}|{sha256(NOTE[notes_start(NOTE):])}"] and client.deduced == [False]
+    monkeypatch.setattr(config, "CITEX_DEDUCED", True)
+    assert (await service.answer([item]))[0]["status"] == "ready"          # not answered by the reading without them
+    assert sorted(cache) == sorted([f"{ENGINE['id']}|{sha256(NOTE[notes_start(NOTE):])}",
+                                    f"{ENGINE['id']}|deduced|{sha256(NOTE[notes_start(NOTE):])}"])
+    assert client.deduced == [False, True] and len(client.read) == 2
+    await service.answer([item])
+    assert len(client.read) == 2                                            # each mode keeps its own
+
+
+@pytest.mark.asyncio
+async def test_a_reader_asking_for_another_surface_starts_no_reading(everywhere):
+    client = FakeClient()
+    service = CitexService(client, MemoryCache())
+    article, note, block = served_article(service, ARTICLE), served(service, NOTE + "!"), served_block(service, "Il ricorso.")
+    asked = lambda key, surface: {"sha256": key, "context": {**CP, "surface": surface}}
+    answers = await service.answer([asked(article, "note"), asked(note, "article"), asked(block, "article"), asked(article, "decision")])
+    assert [a["status"] for a in answers] == ["disabled"] * 4 and client.read == [] and not service._readings
+    answers = await service.answer([asked(article, "article"), asked(block, "decision")])
+    assert [a["status"] for a in answers] == ["ready"] * 2
+
+
+@pytest.mark.asyncio
+async def test_a_decision_never_has_an_act_being_read_whatever_the_reader_sends(everywhere):
+    block = "Si veda l'art. 99 e basta."
+    client = FakeClient(lambda text: [raw(text, "art. 99", articles=["99"])])
+    service = CitexService(client, MemoryCache())
+    context = {"surface": "decision", "tipo_atto": "codice civile", "numero_articolo": "12"}
+    [answer] = await service.answer([{"sha256": served_block(service, block), "context": context}])
+    [span] = answer["spans"]
+    assert (span["status"], span["reason"], span["norm"], span["source"]) == ("unresolved", "act_named_elsewhere", None, "citex")
+    # The same words in an article being read do go to its act.
+    [other] = await service.answer([{"sha256": served_article(service, "Art. 12.\n\n" + block),
+                                     "context": {**context, "surface": "article"}}])
+    assert other["spans"][0]["deduced"]["rule"] == "context_act"
+
+
+@pytest.mark.asyncio
+async def test_the_lock_is_a_window_long_and_a_note_does_not_wait_for_a_whole_decision(everywhere, monkeypatch):
+    monkeypatch.setattr(config, "CITEX_MAX_CHARS", 200)
+    monkeypatch.setattr(service_module, "WINDOW_OVERLAP", 60)
+    monkeypatch.setattr(service_module, "PATIENCE", 0.02)
+    permits = asyncio.Queue()
+
+    class OneByOne(FakeClient):
+        async def extract(self, text, deduced=False):
+            self.read.append(text)
+            await permits.get()                                      # a window is read when the test lets it
+            return ENGINE, []
+
+    client = OneByOne()
+    service = CitexService(client, MemoryCache())
+    long_text = lines(40)
+    cuts = windows(long_text)
+    assert len(cuts) > 3
+    long_item = {"sha256": served_article(service, long_text), "context": {"surface": "article"}}
+    note_item = {"sha256": served(service, NOTE), "context": CP}
+
+    async def settle():
+        for _ in range(5):
+            await asyncio.sleep(0.01)
+
+    await service.answer([long_item])
+    await settle()
+    assert client.read == [long_text[cuts[0][0]:cuts[0][1]]]         # the first window is being read
+    await service.answer([note_item])
+    await settle()
+    assert len(client.read) == 1                                     # it waits for the lock, which is held
+    permits.put_nowait(None)                                         # the first window is done
+    await settle()
+    assert client.read[1] == NOTE[notes_start(NOTE):]                # the note comes before the second window
+    permits.put_nowait(None)                                         # the note is done
+    await settle()
+    assert client.read[2] == long_text[cuts[1][0]:cuts[1][1]]
+    for _ in cuts:
+        permits.put_nowait(None)
+    await settle()
+    assert len(client.read) == len(cuts) + 1 and not service._readings
+    [done] = await service.answer([long_item])
+    assert done["status"] == "ready"
+
+
+# ── the deduced references of citex ─────────────────────────────
+
+DEDUCED_TEXT = "La L. 2 marzo 2001, n. 50 dispone. Si applica l'art. 4 ivi previsto."
+
+
+def deduced_span(rule, agrees, norm=None, kind="rinvio", **more):
+    return raw(DEDUCED_TEXT, "art. 4", kind, "deduced", None, {**LAW_50, "numero_articolo": "4"} if norm is None else norm,
+               articles=["4"], deduced={"rule": rule, "model_agrees": agrees,
+                                        "from": {"start": 3, "end": 25, "start_utf16": 3, "end_utf16": 25, "text": "x"}}, **more)
+
+
+def read_deduced(span):
+    kept, dropped = keep_readable(DEDUCED_TEXT, [span])
+    assert dropped == 0
+    [out], counts = contract_spans(Offsets(DEDUCED_TEXT), DEDUCED_TEXT, 0, kept, {"surface": "article"})
+    return out, counts
+
+
+@pytest.mark.parametrize("rule, agrees", [("same_act", True), ("single_act", True), ("definition", True),
+                                          ("ivi", True), ("ivi", False), ("ivi", None), ("same_article", False)])
+def test_a_deduced_reference_over_the_threshold_is_a_link(rule, agrees):
+    span, counts = read_deduced(deduced_span(rule, agrees))
+    assert (span["status"], span["source"], span["reason"]) == ("deduced", "citex", None)
+    assert span["deduced"] == {"rule": rule, "model_agrees": agrees}        # nothing of citex's `from`
+    assert span["norm"] == {**LAW_50, "numero_articolo": "4"} and counts["deduced"] == 1
+
+
+@pytest.mark.parametrize("rule, agrees", [("same_act", False), ("same_act", None), ("single_act", False), ("definition", None),
+                                          ("context_act", True), ("a_rule_nobody_knows", True), (None, True)])
+def test_a_deduced_reference_under_it_is_found_and_no_link(rule, agrees):
+    span, counts = read_deduced(deduced_span(rule, agrees))
+    assert (span["status"], span["reason"], span["norm"], span["deduced"]) == ("unresolved", "not_certain", None, None)
+    assert counts["unresolved"] == 1 and counts["deduced"] == 0
+
+
+@pytest.mark.parametrize("rule, agrees, status", [("same_act", False, "unresolved"), ("same_act", True, "deduced"), ("ivi", None, "deduced")])
+def test_the_act_being_read_never_takes_a_reference_citex_deduced(rule, agrees, status):
+    """`context_act` reads only the rinvii citex left `unresolved, act_named_elsewhere`: one citex deduced
+    keeps what citex gave it (or none), whatever act is being read."""
+    text = "Si applica l'art. 4 ivi previsto."
+    deduced = {"rule": rule, "model_agrees": agrees}
+    span = raw(text, "art. 4", "rinvio", "deduced", None, {**LAW_50, "numero_articolo": "4"}, articles=["4"], deduced=deduced)
+    kept, _ = keep_readable(text, [span])
+    [out], _ = contract_spans(Offsets(text), text, 0, kept, {"surface": "article", "tipo_atto": "codice civile"})
+    assert (out["status"], out["source"]) == (status, "citex")
+    assert out["deduced"] in (None, deduced) and (out["norm"] or LAW_50)["tipo_atto"] == "legge"
+
+
+def test_a_deduced_norm_visualex_does_not_identify_is_never_a_link():
+    bad = {"tipo_atto": "deliberazione", "data": "1999", "numero_atto": "5", "numero_articolo": "4", "allegato": None}
+    for norm in (bad, None, "x"):
+        span = deduced_span("ivi", True)
+        span["norm"] = norm
+        out, _ = read_deduced(span)
+        assert (out["status"], out["reason"], out["norm"], out["deduced"]) == ("unresolved", "not_identified_by_visualex", None, None)
+
+
+def test_only_a_norm_or_a_rinvio_is_deduced():
+    span = deduced_span("ivi", True, kind="giurisprudenza")
+    assert keep_readable(DEDUCED_TEXT, [span]) == ([], 1)
+
+
+# ── decisions ───────────────────────────────────────────────────
+
+DECISION = {"esito": "trovata", "identita": {"corte": "cassazione"},
+            "testo": {"epigrafe": "\n REPUBBLICA ITALIANA\n", "motivazione": "Il ricorso 𝑁 è infondato.\n\nSi veda l'art. 2043 c.c.\n ",
+                      "dispositivo": ""}, "fonte": {}}
+
+
+def test_a_decision_found_gets_one_fingerprint_per_block_and_its_text_is_never_touched(everywhere):
+    service = CitexService(FakeClient(), MemoryCache())
+    payload = json.loads(json.dumps(DECISION))
+    service.mark_decision(payload)
+    assert payload["testo_sha256"] == {"epigrafe": sha256(DECISION["testo"]["epigrafe"]),
+                                       "motivazione": sha256(DECISION["testo"]["motivazione"])}
+    assert {**payload, "testo_sha256": None} == {**DECISION, "testo_sha256": None}
+    assert all(service._served[key].surface == "decision" and service._served[key].start == 0
+               for key in payload["testo_sha256"].values())
+    for other in ({"esito": "ambigua", "candidati": []}, {"esito": "non_trovata", "motivo": "inesistente"},
+                  {"esito": "trovata", "testo": {}}, {"esito": "trovata", "testo": {"motivazione": ""}},
+                  {"esito": "trovata", "testo": None}, {"esito": "trovata"}):
+        before = json.dumps(other)
+        service.mark_decision(other)
+        assert json.dumps(other) == before
+
+
+def test_off_adds_nothing_to_any_surface(monkeypatch):
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article", "decision"}))
+    service = CitexService(FakeClient(), MemoryCache())
+    payload, article = json.loads(json.dumps(DECISION)), {"article_text": ARTICLE, "url": NORMATTIVA, "note_aggiornamento": [{"testo": "x"}]}
+    before = json.dumps(payload), json.dumps(article)
+    service.mark_decision(payload)
+    service.mark(article)
+    assert config.CITEX_ENABLED is False and (json.dumps(payload), json.dumps(article)) == before
+    monkeypatch.setattr(config, "CITEX_ENABLED", True)
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note"}))
+    service.mark_decision(payload)
+    assert json.dumps(payload) == before[0]                                 # the surface is not on
+
+
+BLOCKS = ["\n  Epigrafe 𝑁 uno\ndue \t\n", " \nMotivazione con 𝑁 e\n\nrighe\n 𝑁 ", "P.Q.M.\r\n", "senza margini\na capo", "  \n\t ", "\f\vx\v"]
+
+
+@pytest.mark.parametrize("block", BLOCKS)
+def test_a_decision_blocks_projection_is_the_frozen_one(block):
+    flat = decision_projection({"motivazione": block})                       # the freeze's own: stripped, `\n` removed
+    units, offsets = flat.encode("utf-16-le"), Offsets(block, strip_edges=True)
+    assert offsets.projection(len(block)) * 2 == len(units) and offsets.projection(0) == 0
+    for low in range(len(block)):
+        for high in range(low, len(block) + 1):
+            inside = block[low:high]
+            projected = units[offsets.projection(low) * 2:offsets.projection(high) * 2].decode("utf-16-le")
+            stripped = block.strip(" \t\n\r\f\v")
+            lo = len(block) - len(block.lstrip(" \t\n\r\f\v"))
+            assert projected == block[max(low, lo):max(min(high, lo + len(stripped)), max(low, lo))].replace("\n", "")
+            if low >= lo and high <= lo + len(stripped):
+                assert projected == inside.replace("\n", "")
+    assert Offsets(block).projection(len(block)) == len(block.encode("utf-16-le")) // 2 - block.count("\n")   # plain: as before
+
+
+@pytest.mark.asyncio
+async def test_a_decision_block_comes_out_in_the_projection_of_its_reader(everywhere):
+    block = " \n" + DECISION["testo"]["motivazione"]          # two characters of margin the projection strips
+    client = FakeClient(lambda text: [raw(text, "art. 2043 c.c.", "norma", "resolved", None,
+                                          {"tipo_atto": "codice civile", "data": None, "numero_atto": None,
+                                           "numero_articolo": "2043", "allegato": None})])
+    service = CitexService(client, MemoryCache())
+    context = {"surface": "decision"}
+    [answer] = await service.answer([{"sha256": served_block(service, block), "context": context}])
+    [span] = answer["spans"]
+    assert client.read == [block] and span["text"] == "art. 2043 c.c."
+    assert block.encode("utf-16-le")[span["start"] * 2:span["end"] * 2].decode("utf-16-le") == span["text"]
+    flat = decision_projection({"motivazione": block}).encode("utf-16-le")
+    assert flat[span["projection_start"] * 2:span["projection_end"] * 2].decode("utf-16-le") == span["text"]
+    assert span["projection_start"] == span["start"] - 2 - 2 and answer["text_length_utf16"] == len(block.encode("utf-16-le")) // 2
+
+
 # ── the client and the route ────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -344,6 +843,8 @@ async def test_the_client_speaks_citex_service_1():
         reply["body"] = {"contract": "citex-service/1", "engine": ENGINE, "spans": []}
         assert await client.extract(" testo \n") == (ENGINE, [])
         assert seen == [("Bearer segreto", {"text": " testo \n", "deduced": False})]
+        assert await client.extract("x", deduced=True) == (ENGINE, [])
+        assert seen[-1] == ("Bearer segreto", {"text": "x", "deduced": True})
         for status, error in ((413, CitexTooLong), (503, CitexBusy), (401, CitexUnavailable), (302, CitexUnavailable)):
             reply.update(status=status)
             with pytest.raises(error):
@@ -371,6 +872,30 @@ async def test_the_route(on):
                   {"contract": "citations/1", "items": [{"sha256": "a" * 64, "context": {"surface": ["segreto"]}}]}):
         refused = await post(wrong)
         assert refused.status_code == 400 and "segreto" not in json.dumps(await refused.get_json())
+
+
+@pytest.mark.asyncio
+async def test_the_decision_route_carries_the_fingerprints_and_the_text_as_it_was(everywhere, monkeypatch):
+    from visualex_api.services.decisions.model import Decision, Identity
+    from visualex_api.services.decisions.resolver import Outcome
+
+    testo = {"epigrafe": " REPUBBLICA ITALIANA\n", "motivazione": "Il ricorso è infondato.\n\nVedi l'art. 2043 c.c."}
+    decision = Decision(identita=Identity("cassazione", 10787, 2024, "civile"), testo=dict(testo), fonte={"nome": "f"})
+
+    class Resolver:
+        async def resolve(self, reference):
+            return Outcome("trovata", decisione=decision)
+
+    monkeypatch.setattr("app.get_resolver", lambda: Resolver())
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(), MemoryCache())
+    answer = await controller.app.test_client().post("/fetch_decision", json={"corte": "cassazione", "numero": 10787, "anno": 2024})
+    body = await answer.get_json()
+    assert body["testo"] == testo
+    assert body["testo_sha256"] == {name: sha256(block) for name, block in testo.items()}
+    monkeypatch.setattr(config, "CITEX_SURFACES", frozenset({"note", "article"}))
+    body = await (await controller.app.test_client().post("/fetch_decision", json={"corte": "cassazione", "numero": 10787, "anno": 2024})).get_json()
+    assert "testo_sha256" not in body and body["testo"] == testo
 
 
 # ── the amending act ────────────────────────────────────────────
