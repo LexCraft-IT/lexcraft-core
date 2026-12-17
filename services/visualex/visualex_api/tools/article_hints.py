@@ -11,6 +11,10 @@ swapped): an article merely close in value is no guess at what the lawyer meant,
 suggestion is worse than none. Of several, a key pressed twice comes first, then two keys
 swapped, then the article closest in value. Past the part's last article only the first two
 count: «art. 2043 c.p.c.» gets no «243».
+
+An article with a Latin ordinal that is not there (T203) is first offered its own number: «art.
+2059-bis c.c.» gets art. 2059, not the swapped 2509-bis. With no article of that number alone, the
+same number with the closest ordinal is offered (the lower of two as close), and only then a slip.
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ import re
 from typing import Iterable, Optional
 
 from ..services.akn_parser import comparable_article_key
+from .article_suffixes import ARTICLE_ORDINAL_VALUES
 
 _LEADING_NUMBER = re.compile(r"\d+")
 
@@ -57,6 +62,28 @@ def _spelled(numero) -> str:
     return '-'.join(str(numero).split())
 
 
+def _same_number(wanted: str, rows: list) -> Optional[str]:
+    """For «2059-bis», the article 2059 when the part has it, else the article of number 2059 whose
+    ordinal is the closest to bis (the lower first); None for an article with no ordinal, or when no
+    article of the part has its number."""
+    number, dash, rest = wanted.partition('-')
+    asked = ARTICLE_ORDINAL_VALUES.get(rest.split('.')[0]) if dash else None
+    if asked is None:
+        return None
+    best = None
+    for entry in rows:
+        key = comparable_article_key(str(entry['numero']))
+        head, has_suffix, suffix = key.partition('-')
+        if head != number or key == wanted:
+            continue
+        if not has_suffix:
+            return _spelled(entry['numero'])
+        value = ARTICLE_ORDINAL_VALUES.get(suffix.split('.')[0])
+        if value is not None and (best is None or (abs(value - asked), value) < best[0]):
+            best = ((abs(value - asked), value), _spelled(entry['numero']))
+    return best[1] if best else None
+
+
 def _value(key: str) -> Optional[int]:
     found = _LEADING_NUMBER.match(key)
     return int(found.group()) if found else None
@@ -83,6 +110,10 @@ def article_hints(entries: Iterable[dict], article: str, scope: Optional[str]) -
 
     wanted = comparable_article_key(article)
     wanted_value = _value(wanted)
+    same_number = _same_number(wanted, rows)
+    if same_number is not None:
+        hints['nearest_article'] = same_number
+        return hints
     # A one-character number is one edit from every other one-character number: no guess there.
     if len(wanted) < 2:
         return hints

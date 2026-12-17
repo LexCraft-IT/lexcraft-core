@@ -93,3 +93,21 @@ class TestParseArticleInput:
         assert await parse_article_input("25-undecies, 25 terdecies", "urn:x") == [
             "25-undecies", "25-terdecies",
         ]
+
+
+def test_every_ordinal_of_the_table_has_its_value_and_back():
+    # T203: one table of values, 2 to 50; «semel» alone is no ordinal
+    from visualex_api.tools.article_suffixes import ARTICLE_ORDINAL_SUFFIXES, ARTICLE_ORDINAL_VALUES
+    from visualex_api.tools.text_op import estrai_numero_da_estensione
+    assert set(ARTICLE_ORDINAL_VALUES) == set(ARTICLE_ORDINAL_SUFFIXES) - {"semel"}
+    assert sorted(set(ARTICLE_ORDINAL_VALUES.values())) == list(range(2, 51))
+    # a few values written out, so that two entries swapped in the table do not pass
+    assert {k: ARTICLE_ORDINAL_VALUES[k] for k in ("bis", "nonies", "quindecies", "undevicies", "vicies",
+            "vicessemel", "vicesbis", "duodetricies", "tricies", "undequadragies", "quadragiessepties",
+            "quinquagies")} == {"bis": 2, "nonies": 9, "quindecies": 15, "undevicies": 19, "vicies": 20,
+            "vicessemel": 21, "vicesbis": 22, "duodetricies": 28, "tricies": 30, "undequadragies": 39,
+            "quadragiessepties": 47, "quinquagies": 50}
+    for suffix, value in ARTICLE_ORDINAL_VALUES.items():
+        assert estrai_numero_da_estensione(suffix) == value
+    assert (estrai_numero_da_estensione("tris"), estrai_numero_da_estensione("quinques")) == (3, 5)
+    assert estrai_numero_da_estensione(None) == 0 and estrai_numero_da_estensione("pippo") == 0
