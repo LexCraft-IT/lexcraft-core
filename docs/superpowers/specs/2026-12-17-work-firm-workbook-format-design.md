@@ -23,7 +23,9 @@ The owner, in his words: «sì alle consigliate». So:
    repository, and §6.3's generated template is not built.
 2. **(a)** A «Preventivo» is a document of the accounting, beside proforma and invoice, with its four states; the
    practice's quote status and amount are those of its latest quote, as the template's formulas show them.
-3. **(a)** A full sheet stops the export and says how many rows are needed.
+3. **(b), changed by the owner the same day**: «e scusa togliamo il limite». No ceiling on rows: when the data do not
+   fit, the export lengthens the template in the sheets that need it, with at least 20% of prepared empty rows after
+   the data, and stops, naming what, when it meets a structure it cannot lengthen with certainty (§6.4).
 4. Every addition of §5 goes into the model.
 5. Several parties in one cell are separated by «;».
 
@@ -330,16 +332,15 @@ How it writes:
 - the file is written where the shell's dialog chose, atomically (`file.ts`), and the template file is never written.
 
 **Proven by tests**, on a synthetic template built in the test with the same structure (formulas, validations,
-protection, a hidden sheet): every part not touched is byte-identical; no cell with `<f>` changed; a round trip
+protection, a hidden sheet): every part not touched is byte-identical; no formula changed but the range ends of §6.4; a round trip
 export → import gives the same register. **By hand once**, in the first task: the exported file opens in Excel and
 LibreOffice without repair, the views fill, «Controllo calcolo» is empty where the engines agree.
 
 ### 6.2 Which template, and how many rows
 
 - **The firm's own template**, chosen in the shell's dialog when the lawyer exports for the first time (as a linked
-  workbook is), or LexCraft's clean template (question 1). The app checks its headers (§1) before writing anything.
-- **A sheet that is full is refused**, not cut: «Il foglio Eventi del modello ha posto per 1.000 righe: servono 1.240».
-  The template's ranges are fixed (§ «as measured»), so making room is changing the template: question 3.
+  workbook is) and remembered (answer 1). The app checks its headers (§1) before writing anything.
+- **A sheet that is too short is lengthened** (§6.4), never cut and never refused for its size alone.
 
 ### 6.3 What may enter the repository
 
@@ -347,6 +348,59 @@ The template as it is: no (§ «as measured», three reasons). If the owner want
 it is **generated** by a script kept in the repository: from the firm's structure, with neutral lists (no courts, people
 «Persona 1…3»), regular validation ranges, no frozen panes, no migration column, its own Leggimi. The script's output is
 checked cell by cell for names, PECs, e-mail addresses and fiscal codes by a test.
+
+### 6.4 Lengthening the template (the owner's answer 3)
+
+When a sheet's data need more rows than its range has, the export lengthens that sheet first, in memory, then fills it.
+The file is written only when both are done: a lengthening that stops leaves nothing written.
+
+**How long.** The new range holds the data and at least 20% more prepared empty rows, rounded up to the next hundred:
+1,240 events give a range of 1,500 rows (1,240 × 1.2 = 1,488). A sheet that already has that margin is not touched.
+A sheet whose data fit but leave less than 20% free is lengthened too, so the lawyer can keep writing in Excel.
+
+**What moves, for a sheet `S` whose last prepared row goes from `L` to `L'`:**
+
+1. **The rows.** Rows `L+1 … L'` are copies of row `L`: each cell's style, and its formula as Excel's fill-down gives it
+   (a relative row reference moves by the row's distance, an absolute one stays). Input cells stay empty. Row
+   attributes (height, hidden, style) are copied.
+2. **The ranges over `S`'s rows**, in every formula of every sheet, the blue views' included: a reference to `S` whose
+   rows start at `S`'s first data row and end at `L` (`Eventi!$AH$3:$AH$1002`, `$A$3:$A$1002` inside `S`) ends at
+   `L'`. A running range anchored at the first row (`$AH$3:$AH3`) is a relative reference and moves with step 1.
+3. **Defined names** (and the print areas, which are defined names) whose range over `S` ends at `L`.
+4. **Data validations** of `S`: each piece of an `sqref` that ends at `L` ends at `L'`, and so does a list source
+   that is such a range. A broken `sqref` (`B3:B99 B101:B154 …`) keeps its pieces; only the last grows.
+5. **Conditional formats** of `S`: their `sqref` as above; their formulas as in 2.
+6. **The autofilter** of `S`, and the sheet's `dimension`.
+7. **Frozen panes** are a view, not a range: they stay where the template has them; one that would fall below `L'`
+   cannot, since `L'` only grows.
+
+**What stops it.** Lengthening is safe only where every reference is understood. The export reads every formula of the
+workbook with a tokenizer (strings, quoted sheet names, A1 references and ranges, whole columns, functions) and stops,
+naming the sheet, the cell and the reference, when it finds:
+
+- a reference into `S`'s data rows that is neither a same-row reference, nor a range from the first data row to `L`,
+  nor a single absolute cell above the data (a header, a yellow cell);
+- a reference to a row of `S` after `L`, which would be overwritten;
+- a shared formula (`t="shared"`) or an array formula over `S`'s rows, a table (`tableParts`), an R1C1 or structured
+  reference, an external workbook, `INDIRECT` or `OFFSET` over `S`: forms whose reach cannot be read from the text.
+
+Message: «Il modello non si può allungare con certezza: Settimana!C5 legge Eventi!$A$3:$A$800, che non arriva all'ultima
+riga (1002)». No file is written.
+
+**The views have rows of their own.** A blue view lists at most its own rows (300 in «Scadenzario atti», 150 in
+«Settimana»). Those are not data ranges: they are not lengthened. When the open events are more than a view can show,
+the export's report says so, by view and count.
+
+**Proof.** Two kinds of test:
+
+- **Automated**, on a synthetic template built in the test with the same shapes: rows pre-built with formulas, ranges
+  read from other sheets, a running range, broken validation `sqref`s, conditional formats, an autofilter, frozen panes
+  low in the sheet, a hidden support sheet. Lengthened from 100 to 300 rows: every formula is compared with the one
+  expected; each «stop» case above has its test and leaves no file.
+- **Once, by hand, outside the repository**, on the firm's empty template: lengthened from 1,000 to 3,000 event rows,
+  one «[PROVA]» event written on row 2,999, recalculated by LibreOffice without a window (`soffice --headless`), and the
+  views checked to show it (Scadenzario atti, Settimana, Quadro completo, Scheda pratica). The result is noted in the
+  pull request by counts only; the file stays in a scratch folder and is deleted.
 
 ## 7. The import
 
@@ -381,7 +435,7 @@ As LexCraft's import today (Work spec §5.10, `import.ts`), with the firm's layo
 After the owner's answers. Core first, then web; each with tests on «[PROVA]» data and an independent review.
 
 1. Core: the migration of §5 and the services that use it (reserved first).
-2. Core: `firmLayout.ts`, format recognition, the in-place writer with its round-trip tests.
+2. Core: `firmLayout.ts`, format recognition, the in-place writer with its round-trip tests, and the lengthening of §6.4.
 3. Core: the import (parties, people, accounting, insolvency) and its preview.
 4. Core: the export, its date cross-check and report.
 5. Web: «Importa» that takes both formats, the preview with the names of §4, «Esporta nel formato dello studio».
@@ -399,10 +453,7 @@ After the owner's answers. Core first, then web; each with tests on «[PROVA]» 
    - (a) **Un documento «Preventivo» nella Contabilità** (proposta), accanto a proforma e fattura, con i suoi stati; lo
      stato e l'importo della pratica diventano quelli dell'ultimo, come fa il foglio.
    - (b) Solo l'ultimo preventivo, nei campi della pratica; gli altri nel diario.
-3. **I fogli pieni.** Il foglio Eventi del modello ha posto per 1.000 eventi e quello dello studio ci è vicino.
-   - (a) **L'app rifiuta e dice quante righe servono** (proposta per la prima versione); allungare il modello è un
-     lavoro a parte, da fare una volta con uno script e da controllare a mano in Excel.
-   - (b) L'app allunga da sola il modello mentre esporta (formule e intervalli riscritti): più comodo, più rischioso.
+3. **I fogli pieni.** Risposta cambiata da Guglielmo: niente tetto, l'esportazione allunga il modello (§6.4).
 4. **Le aggiunte al modello (§5)**: canale UNEP e Altro, anomalia delle ricevute, parcella per procedimento con «Entro
    il» e «Annullata», ruolo «Curatore», dati della procedura concorsuale. **Tutte** (proposta), o qualcuna resta
    testo nelle note?
