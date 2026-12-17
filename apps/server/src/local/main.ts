@@ -66,6 +66,9 @@
  *   line ignores it;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
+ * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
+ *   src/local/wipe.ts, T201): `LEXCRAFT_WIPE folders=<0|1> entries=<names>`, at most one per 5 s. The shell stops this
+ *   server and deletes the data folder, the keys and, with `folders=1`, the named entries at the practices' folder's root;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
@@ -407,7 +410,7 @@ async function main(): Promise<void> {
     void channel.apply(parsed);
     return true;
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel }));
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line) }));
   // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
   const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
   onShellLine = (line) => {

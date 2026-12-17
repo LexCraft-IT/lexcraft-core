@@ -2,7 +2,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import YAML from 'yaml';
 import { isFlat, parseDocument, renderDocument } from '../../src/work/folder/frontMatter';
-import { layoutFolder, practiceFolder, type FolderFile } from '../../src/work/folder/layout';
+import { ROOT_ENTRIES, layoutFolder, practiceFolder, type FolderFile } from '../../src/work/folder/layout';
 import { AGENTS_MD, README_MD } from '../../src/work/folder/guide';
 import { KEYS, KINDS, SCHEMA_FILES, schemaFor } from '../../src/work/folder/keys';
 import type { EventData, FolderModel, PracticeData } from '../../src/work/folder/model';
@@ -72,6 +72,12 @@ describe('the layout (spec §8.1)', () => {
       'Pratiche/P-001 Rossi c. Mondo S.r.l/P-001.md',
     ].sort());
     expect(dirs).toEqual(expect.arrayContaining(['_lexcraft', '_lexcraft/schema', 'Scadenzario', 'Pratiche', 'Pratiche/P-001 Rossi c. Mondo S.r.l/Note', 'Pratiche/P-001 Rossi c. Mondo S.r.l/Fonti']));
+  });
+
+  // T201: «Cancella anche le cartelle delle pratiche» removes, at the root, only these names (the shell, LEXCRAFT_WIPE).
+  it('writes nothing at the root but the entries it names as its own', () => {
+    const top = new Set([...files.map((file) => file.path), ...dirs].map((entry) => entry.split('/')[0]));
+    expect([...top].sort()).toEqual([...ROOT_ENTRIES].sort());
   });
 
   it('names the folder by code and short title, or by code alone when the setting says so', () => {

@@ -45,6 +45,12 @@ export const PRACTICES_DIR = 'Pratiche';
 /** The anchored notes, one file each, beside `Pratiche/`: a note is the lawyer's, not one practice's (it has no dossier, only an article's key). */
 export const ANCHORED_DIR = 'Note ancorate';
 
+/**
+ * Everything the layout puts at the folder's root (the guides beside the folders): the only names «Cancella anche le
+ * cartelle delle pratiche» removes there (T201, `src/local/wipe.ts`); the root itself and anything else stay.
+ */
+export const ROOT_ENTRIES: readonly string[] = [APP_DIR, PRACTICES_DIR, ANCHORED_DIR, SCADENZARIO, 'AGENTS.md', 'CLAUDE.md', 'README.md'];
+
 /** The marks around what the app writes inside a file a person also edits (the practice's file). */
 export const BLOCK_BEGIN = (name: string): string => `<!-- lexcraft:begin ${name} -->`;
 export const BLOCK_END = '<!-- lexcraft:end -->';
