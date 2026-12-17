@@ -319,3 +319,23 @@ def test_a_long_latin_suffix_names_this_article(asked):
 def test_a_long_latin_suffix_is_not_its_head_or_a_neighbour(article):
     got = read_unconstitutionality([NOTE_253], article, TWO, code="codice di procedura civile")
     assert got["pronunce"][0]["diretta"] is False
+
+
+def test_a_paragraph_with_a_long_suffix_is_not_its_head():
+    # «comma 2 quinquies» is not paragraph 2: before, only bis, ter and quater were kept apart.
+    for suffix in ("quinquies", "terdecies"):
+        got = read_unconstitutionality([note(
+            f"La Corte costituzionale, con sentenza 1 marzo 2020, n. 5, ha dichiarato l'illegittimità costituzionale "
+            f"dell'art. 669, comma 2 {suffix}, del codice di procedura civile.")], "669", TWO, code="codice di procedura civile")
+        # never paragraph 2; a paragraph not read leaves the judgment on the prudent side
+        assert got["pronunce"][0]["commi"] is None, suffix
+        assert got["intero"] is False and got["pronunce"][0]["parziale"] is True
+
+
+@pytest.mark.parametrize(("written", "asked"), [("391-novies", "391-nonies"), ("391-nonies", "391 novies")])
+def test_the_two_spellings_of_an_ordinal_are_one_article(written, asked):
+    got = read_unconstitutionality([note(
+        f"La Corte costituzionale, con sentenza 1 marzo 2020, n. 5, ha dichiarato l'illegittimità costituzionale "
+        f"dell'art. {written} del codice di procedura penale, nella parte in cui non prevede l'avviso.")],
+        asked, TWO, code="codice di procedura penale")
+    assert got["pronunce"][0]["diretta"] is True
