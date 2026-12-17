@@ -158,6 +158,21 @@ check_env() {
     weights="$(env_get "$infra" CITEX_WEIGHTS_DIR)"
     [ -n "$weights" ] && [ -d "$weights" ] || { err "CITEX_ENABLED is true but CITEX_WEIGHTS_DIR in infra/.env is not a folder of this machine"; bad=1; }
     check_secret "$infra" CITEX_TOKEN infra/.env || bad=1
+    # Docker refuses more processors than the machine has, and citex reads its threads as a whole
+    # number: both would stop the deploy at `up --wait`, after the build and the migrations.
+    cpus="$(env_get "$infra" CITEX_CPUS)"; cpus="${cpus:-4}"
+    threads="$(env_get "$infra" CITEX_THREADS)"
+    have="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 0)"
+    if ! printf '%s' "$cpus" | grep -Eq '^[0-9]+([.][0-9]+)?$' || awk -v c="$cpus" 'BEGIN { exit !(c <= 0) }'; then
+      err "CITEX_CPUS in infra/.env must be a positive number of processors, not '$cpus'"; bad=1
+    elif [ "$have" -gt 0 ] && awk -v c="$cpus" -v h="$have" 'BEGIN { exit !(c > h) }'; then
+      err "CITEX_CPUS is $cpus (4 when unset) but this machine has $have processors: lower it in infra/.env"; bad=1
+    fi
+    if [ -n "$threads" ]; then
+      printf '%s' "$threads" | grep -Eq '^[1-9][0-9]*$' || { err "CITEX_THREADS in infra/.env must be a whole number, not '$threads'"; bad=1; }
+    elif ! printf '%s' "$cpus" | grep -Eq '^[1-9][0-9]*$'; then
+      err "CITEX_CPUS is $cpus and citex's threads follow it, but they must be a whole number: set CITEX_THREADS in infra/.env too"; bad=1
+    fi
   fi
 
   # The MCP module, when it is on: its addresses are what clients compare tokens against.
