@@ -28,10 +28,10 @@ const codes = z.array(code).max(20);
 /** How an export or an import of the workbook ended: done, one of its refusals (`excel/refusals.ts`), or `failed`. */
 const excelResult = z.enum(['done', ...EXCEL_REFUSALS, 'failed']);
 const excelSheets = <T extends z.ZodType>(value: T) =>
-  z.object({ practices: value, proceedings: value, events: value, diary: value, rules: value, holidays: value, lists: value, log: value }).partial().strict();
+  z.object({ practices: value, proceedings: value, events: value, diary: value, rules: value, holidays: value, lists: value, log: value, accounting: value, insolvency: value }).partial().strict();
 const excelRows = z.object({ create: count, update: count, unchanged: count, conflict: count, invalid: count }).strict();
 /** A field of a Work model, as the code names it (`event.status`). */
-const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event)\.[A-Za-z]{1,40}$/);
+const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event|quote|feeNote)\.[A-Za-z]{1,40}$/);
 
 /** How an action on a document ended: done, one of its refusals (`documents/refusals.ts`), or `failed`. */
 const documentResult = z.enum(['done', ...DOCUMENT_REFUSALS, 'failed']);

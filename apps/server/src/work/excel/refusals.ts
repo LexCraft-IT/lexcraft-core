@@ -36,6 +36,7 @@ export const EXCEL_REFUSALS = [
   'excel_disorder',
   'excel_no_sheets',
   'excel_no_known_sheet',
+  'excel_unknown_format',
   // The register and the preview.
   'excel_register_too_big',
   'excel_import_too_big',
@@ -43,6 +44,9 @@ export const EXCEL_REFUSALS = [
   'excel_preview_stale',
   'excel_blocked',
   'excel_row_refused',
+  // The choices a firm's workbook leaves to the lawyer (spec 2026-12-17 §3, §4): missing at the apply, or not allowed.
+  'excel_choices_missing',
+  'excel_choices_invalid',
 ] as const;
 
 export type ExcelRefusal = (typeof EXCEL_REFUSALS)[number];

@@ -51,10 +51,11 @@ export type FirmApply = {
   /** Before the first operation: the members the lawyer chose to create, and the short names given. */
   before(tx: WorkTx, registerId: string): Promise<void>;
   /** An operation with the names of its members given their ids. */
-  prepare(tx: WorkTx, op: Op): Promise<Op>;
+  prepare(tx: WorkTx, registerId: string, op: Op): Promise<Op>;
   /** Whether the operation is one of the firm's own (subject, party, quote, fee note, insolvency). */
   owns(op: Op): boolean;
-  run(tx: WorkTx, userId: string, registerId: string, op: Op): Promise<'created' | 'updated'>;
+  /** What the operation did to a row of the file: nothing for a subject or a party, which are not rows of it. */
+  run(tx: WorkTx, userId: string, registerId: string, op: Op): Promise<'created' | 'updated' | null>;
 };
 
 /** What the apply wrote: the rows of the file created and updated, and, counted apart, the checks made by the ones that repeat. */
@@ -248,8 +249,9 @@ export async function executePlan(tx: WorkTx, userId: string, registerId: string
     await firm?.before(tx, registerId);
     for (const op of plan.ops) {
       // The firm's format: its own operations, and the members its rows name, are given by the lawyer's choices (`firmApply.ts`).
-      const given = firm ? await firm.prepare(tx, op) : op;
-      counts[await forRow(op, () => (firm?.owns(given) ? firm.run(tx, userId, registerId, given) : run(tx, userId, registerId, given, scope)))] += 1;
+      const given = firm ? await forRow(op, () => firm.prepare(tx, registerId, op)) : op;
+      const done = await forRow(op, () => (firm?.owns(given) ? firm.run(tx, userId, registerId, given) : run(tx, userId, registerId, given, scope)));
+      if (done !== null) counts[done] += 1;
     }
     // The firm's own holidays move the dates computed for the courts they name (spec §4.6).
     // A filter on a relation, ordered, is one Prisma does not split past 999 values (`../chunks`): the courts go in pieces, and a

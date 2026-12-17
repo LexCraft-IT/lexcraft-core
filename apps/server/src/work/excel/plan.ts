@@ -72,7 +72,7 @@ export type Op = Where &
     | { kind: 'diary'; practice: string; input: Record<string, unknown>; people?: PeopleNames }
     // The firm's format (`firmPlan.ts`): subjects of the address book, the parties of a practice or of a proceeding, quotes, fee
     // notes, an insolvency's own data.
-    | { kind: 'subject'; mode: 'create'; ref: string; name: string; subjectKind: 'person' | 'organisation'; pec: string | null }
+    | { kind: 'subject'; mode: 'create'; ref: string; name: string; subjectKind: 'person' | 'organisation'; pec: string | null; /** A name more than one subject answers to: made only if the lawyer's choice says «a new one». */ ask?: { key: string } }
     | { kind: 'subject'; mode: 'pec'; id: string; pec: string }
     | { kind: 'party'; practice: string; proceeding: string | null; role: string; subject: SubjectRef }
     | { kind: 'quote'; mode: 'create' | 'update'; code: string; practice: string; input: Record<string, unknown>; people?: PeopleNames }

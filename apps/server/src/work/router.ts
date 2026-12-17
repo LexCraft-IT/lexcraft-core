@@ -9,7 +9,7 @@ import { hasNoNul } from '../lingo/noNul';
 import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
 import { exportSchema, exportWorkbook } from './excel/export';
-import { applyImport, previewBodySchema, previewImport } from './excel/import';
+import { applyBodySchema, applyImport, previewBodySchema, previewImport } from './excel/import';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
 import { folderJob, type FolderJob } from './folder/job';
@@ -777,9 +777,9 @@ router.post('/excel/import/preview', async (req, res) => {
 });
 router.post('/excel/import/:previewId/apply', async (req, res) => {
   noQuerySchema.parse(req.query);
-  previewBodySchema.parse(req.body ?? {});
+  const body = applyBodySchema.parse(req.body ?? {});
   if (!/^[0-9a-f-]{36}$/.test(req.params.previewId)) throw new AppError(404, 'Anteprima non trovata o scaduta: rifarla.');
-  res.json(await applyImport(who(req), req.params.previewId));
+  res.json(await applyImport(who(req), req.params.previewId, body));
 });
 
 // A dossier with a live practice is not deleted from under it (src/trash/dossierGuard.ts).

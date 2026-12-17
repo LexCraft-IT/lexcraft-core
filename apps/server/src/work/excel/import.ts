@@ -3,11 +3,17 @@ import { z } from 'zod';
 import type { ActivityData } from '../activity';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
-import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type NextCheck } from './applyOps';
+import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type FirmApply, type NextCheck } from './applyOps';
+import { firmApply, firmFingerprint, type Decisions } from './firmApply';
+import { FIRM_FORMAT_NAME, firmSheetOf, recogniseFormat } from './firmLayout';
+import { buildFirmPlan } from './firmPlan';
+import { interpretFirmWorkbook } from './firmRows';
+import { nameKey } from '../names';
+import * as v from '../validation';
 import { readChosenFile } from './importFile';
 import { SHEETS } from './layout';
 import { requestPick } from './pick';
-import { buildPlan, italianDay, MAX_REPORTED, type Outcome, type Plan, type SheetReport } from './plan';
+import { buildPlan, italianDay, MAX_REPORTED, type Choices, type Outcome, type Plan, type SheetReport } from './plan';
 import { readWorkbookBytes, refusalCode, WorkbookRefusal } from './read';
 import { fieldsChanged, recordExcel, sheetCounts } from './record';
 import { excelRefusal, resultOf } from './refusals';
@@ -44,7 +50,29 @@ export const PREVIEW_TTL_MS = 15 * 60_000;
 
 export const previewBodySchema = z.object({}).strict();
 
-type Held = { id: string; userId: string; shownAt: number; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean };
+/**
+ * The apply's body. An import of LexCraft's own format takes none. One of the firm's (spec 2026-12-17 §3, §4) takes the lawyer's
+ * choices: for each name that is no member, to make one, to say which member it is, or to leave it empty; for each name that could be
+ * several subjects of the address book, which one, or a new one. Every field is closed and every list bounded.
+ */
+export const applyBodySchema = z
+  .object({
+    people: z
+      .array(
+        z.discriminatedUnion('action', [
+          z.object({ name: v.name, action: z.literal('create') }).strict(),
+          z.object({ name: v.name, action: z.literal('member'), memberId: v.uuid }).strict(),
+          z.object({ name: v.name, action: z.literal('leave') }).strict(),
+        ]),
+      )
+      .max(500)
+      .optional(),
+    subjects: z.array(z.object({ key: z.string().min(1).max(400), subjectId: v.uuid.nullable() }).strict()).max(500).optional(),
+  })
+  .strict();
+export type ApplyBody = z.infer<typeof applyBodySchema>;
+
+type Held = { id: string; userId: string; shownAt: number; expiresAt: number; fingerprint: string; plan: Plan; nextChecks: NextCheck[]; canApply: boolean; format: 'lexcraft' | 'firm' };
 let held: Held | null = null;
 
 /** Forgets the held preview (a test, or a shutdown). */
@@ -52,6 +80,7 @@ export function clearHeldPreview(): void {
   held = null;
 }
 
+export const UNKNOWN_FORMAT_COPY = 'Il file non è né nel formato di LexCraft né in quello dello scadenzario dello studio.';
 export const TOO_BIG_COPY = "Il file è troppo grande per un'importazione sola: dividerlo in più file.";
 
 /**
@@ -99,7 +128,7 @@ function noteNextChecks(plan: Plan, nextChecks: readonly NextCheck[]): void {
 }
 
 function describeOpError(error: ImportOpError): string {
-  const sheet = SHEETS.find((candidate) => candidate.id === error.sheet)?.name ?? error.sheet;
+  const sheet = SHEETS.find((candidate) => candidate.id === error.sheet)?.name ?? firmSheetOf(error.sheet as never)?.name ?? error.sheet;
   return `${sheet}, riga ${error.line}${error.code ? ` (${error.code})` : ''}: ${error.reason}`;
 }
 
@@ -140,8 +169,14 @@ async function previewChosen(userId: string, seen: Seen) {
   seen.bytes = bytes.length;
   const sha256 = crypto.createHash('sha256').update(bytes).digest('hex');
   let sheets;
+  let format: 'lexcraft' | 'firm' = 'lexcraft';
   try {
-    sheets = interpretWorkbook(readWorkbookBytes(bytes));
+    const raw = readWorkbookBytes(bytes);
+    // By the header rows, never by the name of the file (spec §1).
+    const recognised = recogniseFormat(raw, SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name));
+    if (recognised.format === 'both') throw excelRefusal('excel_unknown_format', UNKNOWN_FORMAT_COPY);
+    format = recognised.format === 'firm' ? 'firm' : 'lexcraft';
+    sheets = format === 'firm' ? interpretFirmWorkbook(raw) : interpretWorkbook(raw);
   } catch (error) {
     if (error instanceof WorkbookRefusal) throw excelRefusal(refusalCode(error.message), error.message);
     throw error;
@@ -156,15 +191,15 @@ async function previewChosen(userId: string, seen: Seen) {
   let outcome: DryRunDone;
   try {
     await inWork(userId, async (tx, registerId) => {
-      const fingerprint = await stateFingerprint(tx, registerId);
-      const plan = await buildPlan(tx, registerId, sheets);
+      const fingerprint = format === 'firm' ? await firmFingerprint(tx, registerId) : await stateFingerprint(tx, registerId);
+      const plan = format === 'firm' ? await buildFirmPlan(tx, registerId, sheets) : await buildPlan(tx, registerId, sheets);
       const blocking = [...plan.blocking];
       let moved: MovedDate[] = [];
       let nextChecks: NextCheck[] = [];
       if (blocking.length === 0) {
         try {
           const before = await effectiveDays(tx, registerId);
-          ({ nextChecks } = await executePlan(tx, userId, registerId, plan));
+          ({ nextChecks } = await executePlan(tx, userId, registerId, plan, format === 'firm' ? firmApply({ people: new Map(), subjects: new Map(), dryRun: true }, namesOf(plan.choices)) : undefined));
           noteNextChecks(plan, nextChecks);
           // The dates the import moves without the file saying so: a holiday, a rule, a court or a suspension that changes.
           const named = namedDirectly(plan);
@@ -191,13 +226,16 @@ async function previewChosen(userId: string, seen: Seen) {
   const id = crypto.randomUUID();
   const expiresAt = workNow().getTime() + PREVIEW_TTL_MS;
   const canApply = outcome.blocking.length === 0;
-  held = { id, userId, shownAt: workNow().getTime(), expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply };
+  held = { id, userId, shownAt: workNow().getTime(), expiresAt, fingerprint: outcome.fingerprint, plan: outcome.plan, nextChecks: outcome.nextChecks, canApply, format };
   const totals = zeroCounts();
   for (const report of outcome.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
   const answer = {
     previewId: id,
     expiresAt: new Date(expiresAt).toISOString(),
     file: { sha256, bytes: bytes.length },
+    format: format === 'firm' ? { id: 'firm' as const, name: FIRM_FORMAT_NAME } : { id: 'lexcraft' as const, name: 'LexCraft' },
+    // What a firm's workbook leaves to the lawyer: sent back, chosen, with the apply (`applyBodySchema`).
+    choices: outcome.plan.choices ?? { people: [], subjects: [] },
     canApply,
     blocking: outcome.blocking,
     ignoredSheets: outcome.plan.ignored,
@@ -216,7 +254,7 @@ async function previewChosen(userId: string, seen: Seen) {
 
 const NOT_FOUND = 'Anteprima non trovata o scaduta: rifarla.';
 
-export async function applyImport(userId: string, previewId: string) {
+export async function applyImport(userId: string, previewId: string, body: ApplyBody = {}) {
   const started = performance.now();
   // The preview of this id and this user, if it is the one held: what the event can say of it, whatever the apply answers.
   const shown = held && held.id === previewId && held.userId === userId ? held : null;
@@ -224,7 +262,7 @@ export async function applyImport(userId: string, previewId: string) {
   const record = (data: Omit<ActivityData<'excel_imported'>, 'preview' | 'heldMs' | 'ms'>) =>
     recordExcel(userId, 'excel_imported', { ...data, preview: shown?.id ?? null, heldMs, ms: Math.round(performance.now() - started) });
   try {
-    const answer = await applyHeld(userId, previewId);
+    const answer = await applyHeld(userId, previewId, body);
     await record({ result: 'done', created: answer.created, updated: answer.updated, unchanged: answer.unchanged, ...answer.skipped, nextChecks: answer.nextChecks.count });
     return answer;
   } catch (error) {
@@ -233,7 +271,7 @@ export async function applyImport(userId: string, previewId: string) {
   }
 }
 
-async function applyHeld(userId: string, previewId: string) {
+async function applyHeld(userId: string, previewId: string, body: ApplyBody) {
   const current = held;
   // Not the preview of this id and this user: nothing is touched, the owner's preview stays.
   if (!current || current.id !== previewId || current.userId !== userId) throw excelRefusal('excel_preview_gone', NOT_FOUND, 404);
@@ -241,13 +279,19 @@ async function applyHeld(userId: string, previewId: string) {
     held = null;
     throw excelRefusal('excel_preview_gone', NOT_FOUND, 404);
   }
-  // Taken out of the store first: a second apply of the same preview, however fast, finds nothing.
+  if (!current.canApply) {
+    held = null;
+    throw excelRefusal('excel_blocked', BLOCKED_COPY);
+  }
+  // The choices come first: a missing one leaves the preview where it is, for the page to ask again.
+  const firm = current.format === 'firm' ? firmApplyOf(current.plan.choices, body) : undefined;
+  // Taken out of the store: a second apply of the same preview, however fast, finds nothing.
   held = null;
-  if (!current.canApply) throw excelRefusal('excel_blocked', BLOCKED_COPY);
   try {
     const counts = await inWork(userId, async (tx, registerId) => {
-      if ((await stateFingerprint(tx, registerId)) !== current.fingerprint) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
-      const done = await executePlan(tx, userId, registerId, current.plan);
+      const fingerprint = current.format === 'firm' ? await firmFingerprint(tx, registerId) : await stateFingerprint(tx, registerId);
+      if (fingerprint !== current.fingerprint) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
+      const done = await executePlan(tx, userId, registerId, current.plan, firm);
       // The repetition sits on the check's task, and its next day may count from today: neither is in the fingerprint. What was
       // not shown is not written.
       if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
@@ -269,4 +313,39 @@ async function applyHeld(userId: string, previewId: string) {
     if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);
     throw error;
   }
+}
+
+// --- The choices of a firm's workbook ---------------------------------------------------------------------------------
+
+const MISSING_CHOICES_COPY = 'Mancano delle scelte: per ogni nome che non è un membro dello studio e per ogni soggetto incerto va indicato che cosa fare.';
+const INVALID_CHOICES_COPY = 'Una scelta non è ammessa: un nome composto o uguale a quello di una parte si assegna a un membro o si lascia vuoto.';
+
+/** The spellings the preview gave to the names that are no member, by key: what a member made for one is called. */
+function namesOf(choices: Choices | undefined): Map<string, string> {
+  return new Map((choices?.people ?? []).map((entry) => [entry.key, entry.name]));
+}
+
+/**
+ * The apply's body against what the preview left open: every name and every question answered, a name that is composite or a party's
+ * never made a member by a click. A refusal is a 409 and the preview stays held.
+ */
+function firmApplyOf(choices: Choices | undefined, body: ApplyBody): FirmApply {
+  const people = new Map<string, Decisions['people'] extends ReadonlyMap<string, infer C> ? C : never>();
+  for (const choice of body.people ?? []) {
+    const { name, ...rest } = choice;
+    people.set(nameKey(name), rest as never);
+  }
+  const subjects = new Map<string, { subjectId: string | null }>();
+  for (const choice of body.subjects ?? []) subjects.set(choice.key, { subjectId: choice.subjectId });
+  for (const entry of choices?.people ?? []) {
+    const choice = people.get(entry.key);
+    if (choice === undefined) throw excelRefusal('excel_choices_missing', MISSING_CHOICES_COPY);
+    if (entry.reason !== null && choice.action === 'create') throw excelRefusal('excel_choices_invalid', INVALID_CHOICES_COPY);
+  }
+  for (const entry of choices?.subjects ?? []) {
+    const choice = subjects.get(entry.key);
+    if (choice === undefined) throw excelRefusal('excel_choices_missing', MISSING_CHOICES_COPY);
+    if (choice.subjectId !== null && !entry.candidates.some((candidate) => candidate.id === choice.subjectId)) throw excelRefusal('excel_choices_invalid', INVALID_CHOICES_COPY);
+  }
+  return firmApply({ people, subjects, dryRun: false }, namesOf(choices));
 }
