@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, List, Optional, TypedDict
 
+from ..tools.article_suffixes import ARTICLE_SUFFIX_ALTERNATION
 from .akn_parser import comparable_article_key
 
 _NOTE_MAX = 4000  # a note longer than this is read up to here: every pattern stays cheap
@@ -65,7 +66,8 @@ _NUM = rf"(?:\d{{1,2}}(?![\d-]|\s*(?:bis|ter|quater)\b)|{_ORDINAL})"
 _LIST = rf"{_NUM}(?:\s*(?:,|e)\s*(?:(?:del|dei|il|i)\s+)?{_NUM}){{0,12}}"
 # «del primo e del secondo comma», «dei commi 2 e 3», «comma terzo», «secondo comma».
 _PARAGRAPHS = rf"(?:(?:(?:del|dei|il|i)\s+)?(?P<before>{_LIST})\s+comm[ai]|comm[ai]\s+(?P<after>{_LIST})\b)"
-_ART_SUFFIX = r"(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies)\b)?"
+# The shared table: numbering goes past «decies» («669-terdecies» c.p.c. read as «669» named another article).
+_ART_SUFFIX = rf"(?:\s*-?\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b)?"
 _PREP = r"(?:(?:del|dei|degli|della|dello|dell['’]|il|lo|la|i|gli|l['’])\s*)?"
 _LEAD = rf"^\s*,?\s*(?:(?:in\s+via\s+consequenziale|tra\s+l['’]altro|altres[iì]|anche)\s*,?\s*)?{_PREP}"
 _THIS_ARTICLE = re.compile(
