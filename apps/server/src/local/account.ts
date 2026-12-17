@@ -18,8 +18,8 @@ export interface AccountOptions {
   online: boolean;
   /** The lawyer's choices, read at each request. */
   choices: () => { sources: SourcesMode | null; glosse: Switch | null };
-  /** Takes the lawyer's answer about the sources, as the shell's `sources-mode=` line does: kept, then announced. */
-  setMode: (mode: SourcesMode) => void;
+  /** Takes the lawyer's answer about the sources, as the shell's `sources-mode=` line does: resolves once kept. */
+  setMode: (mode: SourcesMode) => Promise<void> | void;
   /** Writes a line on stdout, for the shell. */
   write: (line: string) => void;
   /** The local sources' data folder (the data folder's `sources/`). */
@@ -56,7 +56,8 @@ export async function folderBytes(dir: string): Promise<number> {
  * - `POST /api/local/online/sign-out`: the shell signs out of LexCraft online only (`LEXCRAFT_SIGN_OUT`); the local
  *   profile and its practices are not touched. 409 `online_unavailable` in a build without an origin;
  * - `POST /api/local/sources/mode` `{ mode: 'local'|'online' }`: the lawyer's click, taken as the shell's `sources-mode=`
- *   line is (kept, announced, the shell starts or stops the scrapers). 400 `bad_mode`;
+ *   line is (kept, announced, the shell starts or stops the scrapers), answered once kept. 400 `bad_mode`; 409
+ *   `online_unavailable` for `online` in a build without an origin;
  * - `POST /api/local/sources/choose`: the shell opens «Fonti e dati…» (`LEXCRAFT_SOURCES_CHOOSE`);
  * - `GET /api/local/sources/space`: `{ bytes }`, the size of the local sources' data;
  * - `POST /api/local/sources/clear`: the shell stops the scrapers and removes that data (`LEXCRAFT_SOURCES_CLEAR`); only
@@ -93,11 +94,13 @@ export function accountRoutes({ online, choices, setMode, write, sourcesDir, now
     write(SIGN_OUT_LINE);
     res.status(202).json({});
   });
-  router.post('/api/local/sources/mode', express.json({ limit: '1kb' }), (req, res) => {
+  router.post('/api/local/sources/mode', express.json({ limit: '1kb' }), async (req, res) => {
     if (!fromPage(req, res)) return;
     const mode = (req.body as { mode?: unknown } | undefined)?.mode;
     if (mode !== 'local' && mode !== 'online') return void res.status(400).json({ code: 'bad_mode' });
-    setMode(mode);
+    if (mode === 'online' && !online) return void res.status(409).json({ code: 'online_unavailable' });
+    // Answered once kept: a «Rimuovi» right after must find the sources online.
+    await setMode(mode);
     res.status(202).json({});
   });
   router.post('/api/local/sources/choose', (req, res) => {

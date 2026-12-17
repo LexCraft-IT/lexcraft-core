@@ -81,9 +81,19 @@ describe('the sources', () => {
     expect(rig.modes).toEqual(['online']);
   });
 
+  it('refuses the sources online in a build without an origin', async () => {
+    const rig = await start(false);
+    const answer = await call(rig.port, { method: 'POST', path: '/api/local/sources/mode', headers: WEB, body: { mode: 'online' } });
+    expect(answer.status).toBe(409);
+    expect(rig.modes).toEqual([]);
+    expect((await call(rig.port, { method: 'POST', path: '/api/local/sources/mode', headers: WEB, body: { mode: 'local' } })).status).toBe(202);
+  });
+
   it('opens «Fonti e dati…» in the shell', async () => {
     const rig = await start();
-    expect((await call(rig.port, { method: 'POST', path: '/api/local/sources/choose', headers: WEB, body: {} })).status).toBe(202);
+    const choose = () => call(rig.port, { method: 'POST', path: '/api/local/sources/choose', headers: WEB, body: {} });
+    expect((await choose()).status).toBe(202);
+    expect((await choose()).status).toBe(429);
     expect(rig.lines).toEqual([CHOOSE_LINE]);
   });
 
@@ -101,6 +111,7 @@ describe('the sources', () => {
     expect(JSON.parse(refused.text)).toEqual({ code: 'sources_local' });
     rig.state.sources = 'online';
     expect((await clear()).status).toBe(202);
+    expect((await clear()).status).toBe(429);
     expect(rig.lines).toEqual([CLEAR_LINE]);
     fs.rmSync(dir, { recursive: true, force: true });
   });

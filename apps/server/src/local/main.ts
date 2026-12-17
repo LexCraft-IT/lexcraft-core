@@ -449,7 +449,10 @@ async function main(): Promise<void> {
     online: Boolean(onlineOrigin),
     choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
     // The lawyer's click in the page, taken as the shell's own line is.
-    setMode: (mode) => void sourcesMode.apply(`sources-mode=${mode}`),
+    setMode: (mode) => {
+      sourcesMode.apply(`sources-mode=${mode}`);
+      return sourcesMode.settled();
+    },
     sourcesDir: path.join(dataDir, 'sources'),
   } }));
   // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.

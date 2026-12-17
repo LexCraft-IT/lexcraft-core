@@ -36,13 +36,14 @@ The connection exists (the app's menu Impostazioni → «Accedi a LexCraft onlin
 
 ### The local server (core)
 
-- `GET /api/local/online` also says the lawyer's choices and the local sources: `{ available, signedIn, glosse,
-  choices: { sources: 'unset'|'local'|'online', glosse: 'unset'|'on'|'off' }, localSources: boolean }` (`localSources`:
-  this build carries the scrapers).
+- `GET /api/local/choices`: `{ sources: 'unset'|'local'|'online', glosse: 'unset'|'on'|'off' }`, the lawyer's choices,
+  beside `GET /api/local/online` (which keeps its shape). Whether this build carries the scrapers is the shell's to know
+  (it holds the program): it says it when the account is left (below).
 - `POST /api/local/online/sign-out`: the shell is told (`LEXCRAFT_SIGN_OUT`) and signs out of LexCraft online only (its
   existing «Esci da LexCraft online»). The local profile is not touched.
 - `POST /api/local/sources/mode` `{ mode: 'online'|'local' }`: the same as the shell's `sources-mode=` line, the lawyer's
-  answer kept and announced (`LEXCRAFT_SOURCES_SETTINGS`), so the shell starts or stops the scrapers.
+  answer kept and announced (`LEXCRAFT_SOURCES_SETTINGS`), so the shell starts or stops the scrapers; answered once kept.
+  `online` in a build without an origin is refused (409 `online_unavailable`).
 - `POST /api/local/sources/choose`: the shell opens «Fonti e dati…» (`LEXCRAFT_SOURCES_CHOOSE`), where the glosse' choice
   is changed.
 - `GET /api/local/sources/space` → `{ bytes }`: the size of the local sources' data (the data folder's `sources/`);
