@@ -40,6 +40,8 @@ export type Pins = { folders?: ReadonlyMap<string, string>; stems?: ReadonlyMap<
 /** Where the app's own files sit. */
 export const APP_DIR = '_lexcraft';
 export const SCHEMA_DIR = `${APP_DIR}/schema`;
+/** Where the writer keeps what was in the folder before it wrote over it (`writer.ts`): the lawyer's own files. */
+export const PREEXISTING_DIR = `${APP_DIR}/preesistenti`;
 export const SCADENZARIO = 'Scadenzario';
 export const PRACTICES_DIR = 'Pratiche';
 /** The anchored notes, one file each, beside `Pratiche/`: a note is the lawyer's, not one practice's (it has no dossier, only an article's key). */

@@ -1,6 +1,5 @@
 import express, { Router, type Request, type Response } from 'express';
-import { ROOT_ENTRIES } from '../work/folder/layout';
-import { PREEXISTING_DIR } from '../work/folder/writer';
+import { PREEXISTING_DIR, ROOT_ENTRIES } from '../work/folder/layout';
 
 /** The web's header on every write (middleware/csrfGuard.ts). */
 const WEB_HEADER = 'x-visualex-client';
