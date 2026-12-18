@@ -2,7 +2,7 @@
 
 **Scope:** verifica manuale end-to-end di ogni superficie MERL-T (Slice 1 → Slice 4, Loop β, NER, ops, ingestion).
 **Quando:** dopo ogni modifica che tocca una superficie, e prima di dichiarare «fatto» un lavoro MERL-T.
-**Ambiente:** dev locale (VisuaLex più il sidecar MERL-T in Docker, profilo Compose `merlt`).
+**Ambiente:** dev locale (LexCraft più il sidecar MERL-T in Docker, profilo Compose `merlt`).
 
 Questa è la copia canonica. `docs/merlt-smoke-checklist.md` è solo un puntatore. Il runbook di avvio è [integration.md](./integration.md); le route con guard e flag sono in [contract-matrix.md](./contract-matrix.md).
 
@@ -331,7 +331,7 @@ La Q&A vive su `/grafo`; `/merlt/chiedi` e `/merlt/qa` reindirizzano lì. **Per 
 - [ ] `GET /api/merlt/ner/feedback/stats` → 200 `{total, untrained, by_type, by_surface}`.
 - [ ] `POST /api/merlt/ner/training/start {nIter:5, onlyUntrained:true}` → 202 `{task_id, status:'queued'}`.
 - [ ] Polling di `GET /api/merlt/ner/training/jobs/:task_id`: lo stato passa da `queued` a `started` a `finished`.
-- [ ] Il risultato ha `trained=true`, `checkpoint_path` e un `ab_report` con `baseline` (spans di `ARTICLE_PATTERNS` più gli offset di `extract_citations` di VisuaLex), `learned`, `combined` e `by_surface`. Se VisuaLex non è raggiungibile, `baseline` è `null`, `baseline_available` è `false`, `baseline_status.reason` spiega perché, e il training gira lo stesso.
+- [ ] Il risultato ha `trained=true`, `checkpoint_path` e un `ab_report` con `baseline` (spans di `ARTICLE_PATTERNS` più gli offset di `extract_citations` della Python API), `learned`, `combined` e `by_surface`. Se la Python API non è raggiungibile, `baseline` è `null`, `baseline_available` è `false`, `baseline_status.reason` spiega perché, e il training gira lo stesso.
 - [ ] Report persistito: `docker exec visualex-merlt-worker ls /app/models/legal_ner_reports/` mostra `latest.json`; `curl http://localhost:8000/api/v1/ner/training/report/latest` lo restituisce (404 `no_report` prima del primo run).
 
 ---

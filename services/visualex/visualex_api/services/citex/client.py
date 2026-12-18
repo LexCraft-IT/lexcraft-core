@@ -67,11 +67,14 @@ class CitexClient:
         """The engine that would answer now."""
         return _engine(await self._call("GET", "/health", 3))
 
-    async def extract(self, text: str) -> tuple[dict, list]:
-        """`(engine, spans)` of `text`, read as it is. The rinvii citex can deduce stay off (G-449)."""
+    async def extract(self, text: str, deduced: bool = False) -> tuple[dict, list]:
+        """`(engine, spans)` of `text`, read as it is. With `deduced` citex also resolves the rinvii by the
+        text's own words, at the cost of one more model call each. They were off while G-449 held them
+        back; the owner's answer 2(a) of 17 December 2026 turns them on, and the core keeps a deduced
+        reference as a link only above a threshold (`spans.CERTAIN_RULES`)."""
         headers = {"Authorization": f"Bearer {self.token}"} if self.token else {}
         body = await self._call("POST", "/extract", self.timeout, headers=headers,
-                                json={"text": text, "deduced": False})
+                                json={"text": text, "deduced": bool(deduced)})
         engine = _engine(body)
         if not isinstance(body.get("spans"), list):
             raise CitexUnavailable("no spans")

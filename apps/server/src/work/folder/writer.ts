@@ -2,7 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { WorkDb } from '../db';
-import { ANCHORED_DIR, anchoredCodeName, noteCodeName, PRACTICES_DIR, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
+import { ANCHORED_DIR, anchoredCodeName, noteCodeName, PREEXISTING_DIR, PRACTICES_DIR, type FolderFile, type FolderPlan, type NameStyle, type Pins } from './layout';
 import { carryObsidianKeys, sameDocument } from './merge';
 import { resolveInside } from './names';
 import { MAX_FILE_BYTES, readRegular } from './safeRead';
@@ -50,7 +50,7 @@ import { MAX_FILE_BYTES, readRegular } from './safeRead';
 export const SOURCES_CHANGED_DIR = '_lexcraft/fonti-modificate';
 /** The text of an editable file the lawyer chose to replace with the app's version, kept as it was. */
 export const REPLACED_DIR = '_lexcraft/versioni-sostituite';
-export const PREEXISTING_DIR = '_lexcraft/preesistenti';
+export { PREEXISTING_DIR };
 /** The files of what is in the app's trash, each under the path it had (`copia-<n>/` before it when that name is taken). */
 export const REMOVED_DIR = '_lexcraft/rimossi';
 

@@ -6,7 +6,11 @@ import { Router, type Request, type Response } from 'express';
  */
 
 export const ONLINE_COPY = "Sezione online: in questa versione dell'app non è disponibile senza il server.";
-export const SIGN_IN_COPY = "Nell'app sul computer non serve accedere.";
+/**
+ * The answer to a sign-in, a sign-out or a password in the app (T201): the local profile opens without a password and
+ * never closes, and the page's «Entra nel profilo locale» leads back into it; LexCraft online is the app menu's.
+ */
+export const SIGN_IN_COPY = "Nell'app il profilo locale si apre senza password: premi «Entra nel profilo locale». L'account LexCraft online si collega dal menu Impostazioni dell'app.";
 
 /** The online sections: the Forum and its moderation, Learn, the experts, OAuth and MCP, administration, feedback. */
 export const ONLINE_SECTIONS = [

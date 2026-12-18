@@ -66,6 +66,12 @@
  *   line ignores it;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
+ * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
+ *   src/local/wipe.ts, T201): `LEXCRAFT_WIPE folders=<0|1>`, at most one per 5 s. With `folders=1` and a practice folder,
+ *   `wipe-manifest.json` in the data folder is written first: `{ version: 1, files, dirs, empty }`, paths relative to the
+ *   folder's root, `/`-separated: the files the folder writer recorded, the `_lexcraft/` folders of its copies (whole), the
+ *   folders the layout makes (only when empty). The folder's writer stops before. The shell reads it,
+ *   stops this server and deletes the data folder, the keys and, with `folders=1`, only what the manifest lists;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
@@ -407,16 +413,6 @@ async function main(): Promise<void> {
     void channel.apply(parsed);
     return true;
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel }));
-  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
-  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
-  onShellLine = (line) => {
-    if (line.trimStart().startsWith('mcp-')) return mcpLine(line);
-    return sourcesMode.apply(line) || shellPicker.handleLine(line);
-  };
-  process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
-  sourcesMode.announce();
-  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
   // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
   // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.
@@ -429,6 +425,31 @@ async function main(): Promise<void> {
     if (problem) process.stderr.write(`[lexcraft] ${problem}\n`);
     else folderOptions = { root, names: process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles' };
   }
+  // «Cancella anche le cartelle delle pratiche» (T201): the files the folder writer recorded, listed for the shell in the
+  // data folder before the line; without the box, or without a folder, no list (and none left from before).
+  const { WIPE_MANIFEST_FILE } = await import('./wipe');
+  const { localFolderWipeManifest } = await import('./work');
+  const prepareWipe = async (folders: boolean): Promise<void> => {
+    const file = path.join(dataDir, WIPE_MANIFEST_FILE);
+    if (!folders || !folderOptions) return void fs.rmSync(file, { force: true });
+    await gate.pass();
+    if (!(await gate.passed)) throw new Error('work not ready');
+    // The folder's writer stops first: a file it wrote after the list would not be in it.
+    folderJob?.stop();
+    folderJob = null;
+    const manifest = await localFolderWipeManifest()();
+    fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
+  };
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => {
+    if (line.trimStart().startsWith('mcp-')) return mcpLine(line);
+    return sourcesMode.apply(line) || shellPicker.handleLine(line);
+  };
+  process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
+  sourcesMode.announce();
+  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   let noticeJob: { stop: () => void } | null = null;
   let folderJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {

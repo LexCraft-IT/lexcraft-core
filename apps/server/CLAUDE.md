@@ -8,6 +8,28 @@ MERL-T integration across server and web (routes, gates, guards, surfaces, slice
 
 Express + Prisma. Auth, and the persistence for every user-owned slice.
 
+- `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
+  §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
+  `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,
+  never throwing, logging the outcome and never a text; `CITEX_COMMUNITY_CALLS=off` makes them no-ops (the suite's
+  `tests/setup.ts` sets it, so no test reaches a real Python API; the two citex test files turn it on with a recorder); `CitationEffects` collects what a write wants and `flush()`
+  asks **after the commit** (forgets first), never inside a transaction. Every path that writes or removes the body of
+  a glossa or a reply goes through it: create (`articleDiscussionController`), edit and the author's deletion
+  (`communityController`, `deleteOwnThreadIn`/`deleteOwnCommentIn` take the collector, so «remove my contributions»
+  passes its own), moderation (`forumModerationController`: hide, show, a report's «hide», an administrator's empty),
+  an appeal upheld (`forumCommunitiesController`). A glossa hidden takes its replies out of sight: all its texts are
+  forgotten, and shown again the visible ones are registered (`communityTexts.ts`). The cache keeps an entry a year
+  (the `citex` namespace's TTL). A forget that fails is retried in this process, after 1 s, 5 s and 30 s, then given up
+  (`FORGET_BACKOFF`); one lost to a restart or to a Python API that stays down is made up
+  the same night: `communitySweep.ts` sends, once a night (03:00-04:59 Rome time, a check every twenty minutes, started
+  by `index.ts`), the SHA-256 of every public glossa body and reply (`PUBLIC_THREAD` and `PUBLIC_REPLY` in
+  `communityTexts.ts`, the rule of the per-item functions as a filter) in one call, `complete: true`, to the Python
+  API's `/citations_community_keep`, which deletes the entries of every other text: a lost forget lasts a day at most.
+  The list is sent only whole (a database error midway sends nothing), is skipped with `CITEX_COMMUNITY_CALLS=off` and in
+  the desktop app, and logs counts only. Two glosse with the same words share one entry: forgetting one
+  forgets it for both until the other is edited or the one-off command is run again. A new write path on
+  `article_threads` or `article_comments` must do the same (`tests/citexCommunity.test.ts`). `registerExisting.ts` is
+  the one-off command for the texts written before: `node dist/citex/registerExisting.js`, one at a time, counts only.
 - `src/lib/prisma.ts` — the one `PrismaClient`; every module under `src/`
   imports `prisma` from it. Each client owns a connection pool, and until
   September 2026 the server loaded eighteen, one per module — eighteen pools
@@ -213,6 +235,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
   `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
   `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
+- The firm's own workbook (T199, `docs/superpowers/specs/2026-12-17-work-firm-workbook-format-design.md` §5, plan
+  `docs/superpowers/plans/2026-12-17-work-firm-workbook-format.md`). A **quote** is `WorkQuote` (`service/quotes.ts`,
+  `/quotes`), apart from the fee documents so that no total of theirs meets it; numbered `PP-001` per register; after
+  each write the practice's `quoteStatus` and `quoteAmountCents` become its latest live quote's. A fee document names a
+  proceeding (by code), a due day and a responsible member, and may be **cancelled** (`POST …/cancel`): it keeps its
+  lines and counts nowhere, its entries leave it, and only a reopen (to a draft) changes it. An insolvency proceeding's
+  own data is `WorkInsolvency` (`service/insolvency.ts`, `/proceedings/:code/insolvency`, written whole by `PUT`). An
+  event's channel may be `unep` or `other`, and `receiptsAnomaly` raises `receipt_anomaly` on a telematic filing or a
+  PEC. A party's role may be `trustee` («Curatore»).
 - A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
   `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
   from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
@@ -552,6 +583,57 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `pick` lines the access holder does not take. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
   4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
   `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
+  The firm's template (T199, spec `2026-12-17-work-firm-workbook-format-design.md` §6) is edited in place by pure modules, never
+  loaded and saved by a library: `ooxml.ts` (the archive's parts, a scanner that gives each element's offsets, edits as «replace
+  these characters»), `inPlace.ts` (`writeInPlace`: only the cells a plan names change, a cell keeps its `s`, text is an inline
+  string with a `quotePrefix` copy of the style when it looks like a formula, a cell holding a formula is never written and is an
+  `InPlaceRefusal`, `fullCalcOnLoad` is set and the calc chain dropped, every other part is copied byte for byte), `formula.ts`
+  (an A1 tokenizer and `fillDown`) and `lengthen.ts` (`lengthenWorkbook`: an input sheet is given the data and a fifth more rows
+  to the next hundred, by copying its last prepared row, moving every range over it in every sheet, name, validation, conditional
+  format, autofilter and chart; what it cannot read with certainty is a `LengthenStop` with an Italian message, and nothing is
+  returned). `read.ts`'s `openArchive` is the one place that opens an archive under the limits. Their tests build a synthetic
+  template in code (`tests/work/support.firmTemplate.ts`), never a firm's file.
+  The import of the firm's own workbook (T199, PR D, spec `2026-12-17-work-firm-workbook-format-design.md` §1–§8): `recogniseFormat`
+  (`firmLayout.ts`) tells the firm's format from LexCraft's by the header rows (row 2 of Pratiche, Procedimenti, Eventi), never by the
+  file's name, and both at once is `excel_unknown_format`. `firmLayout.ts` declares the firm's sheets and columns by header text (Regole
+  and Festività have theirs in row 3, Liste in row 1, read by column: `firmRows.ts`); `firmPlan.ts` plans them: the sheets both formats
+  have through `plan.ts` with the firm's layout (the plan functions take a layout and, for practices and proceedings, hooks for the
+  parties), the parties in `firmParties.ts` (the rules of `subjects_from_names`: cells split on «;», the n-th PEC to the n-th lawyer, the
+  search name, a name that is several subjects of the address book is asked), «Preventivi e parcelle» (a quote with `quotes.ts`, a fee note
+  written whole by `feeNotes.ts` with its one collection), «Fallimenti e passivo». A name that is no member (a practice's responsible…)
+  does not refuse its row: the preview lists it (`choices.people`, with the rows that use it and, for a composite name or one that is
+  also a party's, the reason it is never made a member by a click) and the apply's strict body (`applyBodySchema`) says what to do for each:
+  create, which member it is, or leave empty; the preview itself runs the same operations with every open name left empty and every open
+  subject new, and rolls back. A computed event with a day in «Data» is judged against the app's computation at the write
+  (`settleWrittenDay`): the same day is no override. `firmApply.ts` runs the firm's own operations in the apply's transaction
+  (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections, the
+  entries that sit on a fee note and the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes),
+  `excelFirmRows.test.ts` (pure). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
+  file's own kind** (`ownsAmounts`, in `firmPlan.ts` and again in `feeNotes.ts`: no lines, entries, advance, proforma or deduction;
+  any other is a conflict, «si cambia nell'app»), a cancelled note is changed by nothing, an issued invoice keeps its number, an issued
+  or cancelled note has an amount above zero and a day, and a number written makes the note an invoice. The party hooks of `plan.ts`
+  run **after** a row's schema has passed (a subject the book registers for a refused row is one nobody creates); a party cell and its PEC
+  cell are read as pairs by position and deduplicated on (name, PEC); a name or a PEC the address book, and a field the fee note's or the
+  insolvency's schema, would refuse make the row invalid. A name with no letter or digit in a person cell is an empty cell. The
+  choices of the apply are settled **before** the preview is taken out of the store (`settlePeopleChoices`: a member who is gone, a short
+  name that cannot be given, two spellings for one member's one short name; a composite name never becomes a short name). An insolvency
+  row writes `insolvencyProcedure` on its practice and its «Responsabile» when the practice has none (`insolvencyPractice`, through the
+  practice service, logged as an import). A quote never takes the number of a fee note.
+  The export into the firm's template (T199, PR E, `POST /excel/firm/export`, body `{ changeTemplate? }`, never a path): `firmExport.ts` asks
+  the shell for the template (`mode=open`; once it is the firm's it is remembered in `WorkOrganisation.firmTemplatePath`, `templateMemory.ts`:
+  personal, never mirrored, logged or sent to the page, written without a new version of the organisation; `changeTemplate` forgets it, and a
+  file gone or no longer the firm's is asked for again) and for the file to save, refuses the template as the target, checks its headers with
+  `recogniseFormat`, discovers each sheet's columns by header text and its prepared rows, lengthens (`lengthenArchive`) every sheet the data and
+  a fifth more do not fit, and writes the register's input cells in place (`writeCells`: never a formula, the prepared rows after the data
+  emptied, every other part the template's bytes). The register is read by `firmExportData.ts`; the support sheets (Regole, Festività, Liste)
+  are merged with what the template has (its national holidays, courts, rules), «Persone» is the members. A computed event is written with an
+  empty «Data» and its origin and rule; `templateEngine.ts` is the template's own engine, the formulas of its sheet «Eventi» (Base, Grezza,
+  ConFer, DataCalc: the suspension by rule and proceeding, the prudent «Sì» back when the proceeding says nothing, WORKDAY over weekends and the
+  sheet «Festività» whatever the rule's «Se cade di festivo»), and where it gives another day than the app's the app's day goes in «Data» and the
+  event is in `differentDates` (codes). A fee note's «Importo totale» is its total. The report counts what the template cannot say (lists past
+  39 values, partial costs, several collections, court holidays, parties with no column, a code twice); the typed event keeps counts only.
+  `tests/work/excelFirmExport.test.ts` (routes, with a round trip through the import), `excelTemplateEngine.test.ts` (the engine, days worked
+  out by hand from the formulas).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

@@ -15,6 +15,11 @@
 #    for version 1.0 and on another machine: the figures of this version on this host are owed. No
 #    swap: a model that swaps slows every other module. At the ceiling only this container dies, and
 #    the app goes on with its own links.
+#  - Four processors and four threads by default, the fastest of 2, 3, 4, 6 and 8 measured on the
+#    deployment host (4 cores, 8 threads) with citex 1.1.0 on 17 December 2026: against two, a
+#    5,250-character article 20 s -> 13 s, a 44,631-character decision 88 s -> 55-56 s, the same spans;
+#    more threads than cores were slower. Its peak there was 1.4-1.7 GB. CITEX_THREADS follows
+#    CITEX_CPUS unless it is set itself: more threads than processors only queue behind each other.
 
 services:
   citex:
@@ -28,7 +33,7 @@ services:
       CITEX_PORT: "8765"
       CITEX_TOKEN: &token "${CITEX_TOKEN:?CITEX_TOKEN is not set in infra/.env (./start.sh --prod creates it)}"
       CITEX_MODEL_DIR: "/model"
-      CITEX_THREADS: "2"
+      CITEX_THREADS: "${CITEX_THREADS:-${CITEX_CPUS:-4}}"
     volumes:
       - type: bind
         source: "${CITEX_WEIGHTS_DIR:?CITEX_WEIGHTS_DIR is not set in infra/.env, and CITEX_ENABLED is true}"
@@ -40,7 +45,7 @@ services:
     tmpfs: [/tmp]
     mem_limit: ${CITEX_MEM_LIMIT:-2g}
     memswap_limit: ${CITEX_MEM_LIMIT:-2g}
-    cpus: ${CITEX_CPUS:-2}
+    cpus: ${CITEX_CPUS:-4}
     pids_limit: 128
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

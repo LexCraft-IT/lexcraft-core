@@ -209,3 +209,23 @@ def test_an_administrative_citation_is_read_quickly(words):
     start = time.perf_counter()
     read_decision_citation(words, TODAY)
     assert time.perf_counter() - start < 0.2
+
+
+# The Corte costituzionale numbers by the year of deposit (T202): Normattiva's notes write the days as a range,
+# decided to deposited, and the year read is the last date written before the number. The web reads the same
+# (`depositDate`); the golden holds the range, these the edges around it.
+@pytest.mark.parametrize(("words", "numero", "anno"), [
+    ("Corte Costituzionale con sentenza 20-23 giugno 1994, n. 253", 253, 1994),
+    ("Corte costituzionale, sentenza 4/12/2013 - 13/01/2014, n. 1", 1, 2014),
+    ("Corte costituzionale, sentenza 13 gennaio 2013, n. 1", 1, 2013),
+    ("Corte costituzionale, sentenza n. 1 del 13 gennaio 2014", 1, 2014),
+    ("Corte cost. n. 253/1994", 253, 1994),
+])
+def test_the_court_reads_the_year_of_deposit(words, numero, anno):
+    reading = read_decision_citation(words, today=date(2026, 12, 17))
+    assert reading.riferimento == {"corte": "corte_costituzionale", "numero": numero, "anno": anno}
+
+
+def test_the_cassazione_keeps_its_own_rule():
+    reading = read_decision_citation("Cass. civ., sez. III, 4 dicembre 2013 - 13 gennaio 2014, n. 1", today=date(2026, 12, 17))
+    assert reading.riferimento["anno"] == 2013

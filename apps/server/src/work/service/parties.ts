@@ -89,17 +89,23 @@ export function listParties(userId: string, code: string): Promise<PartyList> {
   return inWork(userId, async (tx, registerId) => partyList(tx, registerId, await livePractice(tx, registerId, code)));
 }
 
+/** A party given to a practice inside the caller's transaction (the import gives them too): the party's id. */
+export async function createPartyIn(tx: WorkTx, registerId: string, code: string, input: z.infer<typeof createPartySchema>): Promise<string> {
+  const practice = await livePractice(tx, registerId, code);
+  if (!(await tx.workSubject.findFirst({ where: { id: input.subjectId, deletedAt: null }, select: { id: true } }))) throw new AppError(400, 'Il soggetto indicato non esiste.');
+  const proceeding = input.proceeding ? await proceedingIn(tx, practice.id, input.proceeding) : null;
+  const data = { subjectId: input.subjectId, proceedingId: proceeding?.id ?? null, role: input.role, side: input.side ?? v.DEFAULT_SIDE[input.role], label: input.label ?? null };
+  await assertNoTwin(tx, { ...data, practiceId: practice.id });
+  const last = await tx.workParty.findFirst({ where: { practiceId: practice.id }, orderBy: { position: 'desc' }, select: { position: true } });
+  const row = await tx.workParty.create({ data: { ...data, registerId, practiceId: practice.id, position: (last?.position ?? -1) + 1 } });
+  await logChanges(tx, registerId, 'party', practice.code, null, { subjectId: data.subjectId, role: data.role, side: data.side, proceeding: proceeding?.code ?? null, label: data.label });
+  return row.id;
+}
+
 export function createParty(userId: string, code: string, input: z.infer<typeof createPartySchema>): Promise<Party> {
   return inWork(userId, async (tx, registerId) => {
-    const practice = await livePractice(tx, registerId, code);
-    if (!(await tx.workSubject.findFirst({ where: { id: input.subjectId, deletedAt: null }, select: { id: true } }))) throw new AppError(400, 'Il soggetto indicato non esiste.');
-    const proceeding = input.proceeding ? await proceedingIn(tx, practice.id, input.proceeding) : null;
-    const data = { subjectId: input.subjectId, proceedingId: proceeding?.id ?? null, role: input.role, side: input.side ?? v.DEFAULT_SIDE[input.role], label: input.label ?? null };
-    await assertNoTwin(tx, { ...data, practiceId: practice.id });
-    const last = await tx.workParty.findFirst({ where: { practiceId: practice.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const row = await tx.workParty.create({ data: { ...data, registerId, practiceId: practice.id, position: (last?.position ?? -1) + 1 } });
-    await logChanges(tx, registerId, 'party', practice.code, null, { subjectId: data.subjectId, role: data.role, side: data.side, proceeding: proceeding?.code ?? null, label: data.label });
-    return serializeParty(await loadParty(tx, row.id), practice.code);
+    const id = await createPartyIn(tx, registerId, code, input);
+    return serializeParty(await loadParty(tx, id), code);
   });
 }
 

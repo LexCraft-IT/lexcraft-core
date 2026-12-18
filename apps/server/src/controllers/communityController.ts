@@ -20,6 +20,8 @@ import {
 } from '../forum/views';
 import { castVote, voteSummary, voteSummaryOf, type VoteValue } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
+import { CitationEffects } from '../citex/community';
+import { registerCommentText } from '../citex/communityTexts';
 import { COMMENT_MAX, REPLY_MAX, materiaSchema, parsePaging } from './articleDiscussionController';
 
 // The Forum's Community (spec docs/superpowers/specs/2026-10-20-forum-community-glosse-design.md): the
@@ -367,6 +369,7 @@ export const editThread = async (req: Request, res: Response) => {
   const data = parseItalian(editThreadSchema, req.body);
   const userId = req.user!.id;
   await maybeSweepCommunity();
+  const effects = new CitationEffects();
   const answer = await withDailyLimit('edit', userId, () => prisma.$transaction(async (tx) => {
     if (!(await lockThread(tx, req.params.threadId))) throw new AppError(404, 'Glossa non trovata');
     const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: req.params.threadId } });
@@ -394,8 +397,11 @@ export const editThread = async (req: Request, res: Response) => {
     const validationsWithdrawn = materiaChanged
       ? await withdrawValidations(tx, { threadId: thread.id, withReplies: true })
       : textChanged ? await withdrawValidations(tx, { threadId: thread.id }) : 0;
+    // An edit is a new text: the old reading goes, the new one starts (never inside the transaction).
+    effects.replace(thread.body, updated.body);
     return { id: updated.id, title: updated.title, body: updated.body, materia: updated.materia, editedAt: updated.editedAt, validationsWithdrawn };
   }));
+  void effects.flush();
   res.json(answer);
 };
 
@@ -403,6 +409,7 @@ export const editComment = async (req: Request, res: Response) => {
   const data = parseItalian(editCommentSchema, req.body);
   const userId = req.user!.id;
   await maybeSweepCommunity();
+  const effects = new CitationEffects();
   const answer = await withDailyLimit('edit', userId, () => prisma.$transaction(async (tx) => {
     const found = await tx.articleComment.findUnique({ where: { id: req.params.commentId }, select: { threadId: true } });
     if (!found || !(await lockThread(tx, found.threadId)) || !(await lockComment(tx, req.params.commentId))) {
@@ -420,8 +427,15 @@ export const editComment = async (req: Request, res: Response) => {
       data: { body: data.body, ...(data.body !== comment.body ? { editedAt: new Date() } : {}) },
     });
     const validationsWithdrawn = data.body !== comment.body ? await withdrawValidations(tx, { commentId: comment.id }) : 0;
+    // The old text leaves; the new one is public only if the reply is visible and its glossa is not hidden (a reply may
+    // be edited under a hidden glossa).
+    if (updated.body !== comment.body) {
+      effects.forget(comment.body);
+      await registerCommentText(tx, effects, comment.id);
+    }
     return { id: updated.id, body: updated.body, editedAt: updated.editedAt, validationsWithdrawn };
   }));
+  void effects.flush();
   res.json(answer);
 };
 
@@ -433,12 +447,19 @@ export const editComment = async (req: Request, res: Response) => {
  */
 export const deleteThread = async (req: Request, res: Response) => {
   await maybeSweepCommunity();
-  const outcome = await prisma.$transaction((tx) => deleteOwnThreadIn(tx, req.user!.id, req.params.threadId));
+  const effects = new CitationEffects();
+  const outcome = await prisma.$transaction((tx) => deleteOwnThreadIn(tx, req.user!.id, req.params.threadId, effects));
+  void effects.flush();
   res.json({ outcome });
 };
 
-/** The rule of `deleteThread`, inside a transaction: also used by the account's «remove my contributions» (G-558). */
-export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: string, threadId: string): Promise<'deleted' | 'emptied'> {
+/**
+ * The rule of `deleteThread`, inside a transaction: also used by the account's «remove my contributions» (G-558).
+ * The texts that leave go into `effects`, for citex to forget once the caller has committed.
+ */
+export async function deleteOwnThreadIn(
+  tx: Prisma.TransactionClient, userId: string, threadId: string, effects: CitationEffects,
+): Promise<'deleted' | 'emptied'> {
   if (!(await lockThread(tx, threadId))) throw new AppError(404, 'Glossa non trovata');
   const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: threadId } });
   if (thread.deletedAt !== null || (thread.isHidden && !isOwn(thread.userId, userId))) throw new AppError(404, 'Glossa non trovata');
@@ -448,10 +469,14 @@ export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: st
   // appeals, an emptied one its own.
   if (others === 0) {
     await tx.forumAppeal.deleteMany({ where: { threadId: thread.id } });
+    // The glossa takes its author's own replies with it: their texts leave too.
+    effects.forget(thread.body);
+    for (const reply of await tx.articleComment.findMany({ where: { threadId: thread.id }, select: { body: true } })) effects.forget(reply.body);
     await tx.articleThread.delete({ where: { id: thread.id } });
     return 'deleted';
   }
   await tx.forumAppeal.deleteMany({ where: { targetKind: 'thread', targetId: thread.id } });
+  effects.forget(thread.body);
   await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', deletedAt: new Date() } });
   // What was validated is gone (§C); the replies keep theirs.
   await withdrawValidations(tx, { threadId: thread.id });
@@ -464,12 +489,16 @@ export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: st
  */
 export const deleteComment = async (req: Request, res: Response) => {
   await maybeSweepCommunity();
-  const outcome = await prisma.$transaction((tx) => deleteOwnCommentIn(tx, req.user!.id, req.params.commentId));
+  const effects = new CitationEffects();
+  const outcome = await prisma.$transaction((tx) => deleteOwnCommentIn(tx, req.user!.id, req.params.commentId, effects));
+  void effects.flush();
   res.json({ outcome });
 };
 
 /** The rule of `deleteComment`, inside a transaction: also used by the account's «remove my contributions» (G-558). */
-export async function deleteOwnCommentIn(tx: Prisma.TransactionClient, userId: string, commentId: string): Promise<'deleted' | 'emptied'> {
+export async function deleteOwnCommentIn(
+  tx: Prisma.TransactionClient, userId: string, commentId: string, effects: CitationEffects,
+): Promise<'deleted' | 'emptied'> {
   const found = await tx.articleComment.findUnique({ where: { id: commentId }, select: { threadId: true } });
   if (!found || !(await lockThread(tx, found.threadId)) || !(await lockComment(tx, commentId))) {
     throw new AppError(404, 'Risposta non trovata');
@@ -479,6 +508,7 @@ export async function deleteOwnCommentIn(tx: Prisma.TransactionClient, userId: s
   if (!isOwn(comment.userId, userId)) throw new AppError(403, 'Puoi cancellare solo le tue risposte');
   // Deleted or emptied by its author, an appeal against its hiding is pointless (§C).
   await tx.forumAppeal.deleteMany({ where: { targetKind: 'comment', targetId: comment.id } });
+  effects.forget(comment.body);
   const under = await tx.articleComment.count({ where: { parentId: comment.id } });
   if (under === 0 && comment.thread.acceptedCommentId !== comment.id) {
     await tx.articleComment.delete({ where: { id: comment.id } });

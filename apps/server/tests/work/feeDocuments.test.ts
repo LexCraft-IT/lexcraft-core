@@ -58,8 +58,8 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     });
     expect(draft.entries.map((entry) => entry.billing)).toEqual(['drafted', 'drafted', 'drafted']);
     expect(Object.keys(draft).sort()).toEqual([
-      'advance', 'advanceLeftCents', 'advanceSettledCents', 'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'deductions', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
-      'issuedOn', 'kind', 'lines', 'missing', 'netCents', 'notes', 'number', 'outstandingCents', 'ownRates', 'practice', 'proforma', 'rates', 'reason', 'recipient', 'regime', 'stamp', 'state', 'status', 'totalCents', 'updatedAt', 'version', 'withholding',
+      'advance', 'advanceLeftCents', 'advanceSettledCents', 'amountCents', 'amountSet', 'collectedCents', 'collectedOn', 'collections', 'createdAt', 'deductions', 'dueOn', 'entries', 'entriesCents', 'entriesCount', 'entriesMinutes', 'id', 'invoice', 'invoiceNumber', 'invoicedOn',
+      'issuedOn', 'kind', 'lines', 'missing', 'netCents', 'notes', 'number', 'outstandingCents', 'ownRates', 'practice', 'proceeding', 'proforma', 'rates', 'reason', 'recipient', 'regime', 'responsible', 'stamp', 'state', 'status', 'totalCents', 'updatedAt', 'version', 'withholding',
     ]);
     // The list answers the same document, without its entries and its collections.
     const page = (await api.get('/fee-documents')).body;
@@ -256,8 +256,9 @@ describe.skipIf(!onLocalFile)('a fee document', () => {
     expect((await api.patch(`/fee-documents/${doc.id}`, { version: doc.version + 1, invoiceNumber: '' })).body.error).toBe('fee_document_incomplete');
     expect((await api.post(`/fee-documents/${doc.id}/take`, { version: doc.version + 1 })).body.error).toBe('fee_document_issued');
     expect((await api.del(`/fee-documents/${doc.id}?version=${doc.version + 1}`)).body.error).toBe('fee_document_issued');
-    // What cannot be, and what is not there.
-    for (const body of [{ practice, kind: 'quote' }, { practice, kind: 'proforma', amountCents: -1 }, { practice, kind: 'proforma', dueOn: '2027-04-15' }, { kind: 'proforma' }, { practice, kind: 'proforma', recipientSubjectId: '00000000-0000-4000-8000-000000000000' }]) {
+    // What cannot be, and what is not there. A due day is no longer refused: the owner asked for the firm's «Entro il» (T199,
+    // 17 December), after G-687; a quote is a document of its own (`/quotes`), never a fee document's kind.
+    for (const body of [{ practice, kind: 'quote' }, { practice, kind: 'proforma', amountCents: -1 }, { practice, kind: 'proforma', dueOn: '15/04/2027' }, { kind: 'proforma' }, { practice, kind: 'proforma', recipientSubjectId: '00000000-0000-4000-8000-000000000000' }]) {
       expect({ body, status: (await api.post('/fee-documents', body)).status }).toEqual({ body, status: 400 });
     }
     expect((await api.post('/fee-documents', { practice: 'P-999', kind: 'proforma' })).status).toBe(404);

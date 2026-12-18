@@ -77,12 +77,18 @@ export const eventCode = z.string().regex(EVENT_CODE, { message: 'Codice evento 
 export const ruleCode = z.string().regex(RULE_CODE, { message: 'Codice regola non valido (lettere maiuscole, cifre e trattini).' });
 
 export const PRACTICE_STATUSES = ['active', 'in_decision', 'waiting', 'suspended', 'closed'] as const;
-export const QUOTE_STATUSES = ['to_do', 'sent', 'accepted', 'not_needed'] as const;
+/** A practice's quote status: its latest quote's, or typed when it has none. «Rifiutato» since the firm's workbook (T199). */
+export const QUOTE_STATUSES = ['to_do', 'sent', 'accepted', 'rejected', 'not_needed'] as const;
+/** A quote document's states (spec 2026-12-17-work-firm-workbook-format-design §2.5). */
+export const QUOTE_DOCUMENT_STATUSES = ['to_do', 'sent', 'accepted', 'rejected'] as const;
+/** The claim's state in an insolvency proceeding (the firm's «Stato della domanda», spec 2026-12-17 §2.6). */
+export const CLAIM_STATUSES = ['to_file', 'filed', 'late_to_file', 'late_filed', 'admitted', 'partly_admitted', 'excluded', 'closed'] as const;
 export const PROCEEDING_STATUSES = ['open', 'closed'] as const;
 export const EVENT_TYPES = ['hearing', 'deadline', 'check'] as const;
 export const EVENT_STATUSES = ['to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due'] as const;
 export const EVENT_MODES = ['in_person', 'written', 'remote'] as const;
-export const EVENT_CHANNELS = ['telematic', 'pec'] as const;
+/** How a filing or a notice went: «Notifica UNEP» and «Altro» since the firm's workbook (T199); they have no receipts to follow. */
+export const EVENT_CHANNELS = ['telematic', 'pec', 'unep', 'other'] as const;
 export const RULE_DIRECTIONS = ['forward', 'backward'] as const;
 export const RULE_UNITS = ['days', 'months', 'years'] as const;
 export const HOLIDAY_POLICIES = ['extend', 'anticipate'] as const;
@@ -118,10 +124,10 @@ export const TAX_REGIMES = ['ordinary', 'flat_rate'] as const;
 export const basisPoints = z.number().int({ message: 'Una percentuale è in centesimi di punto, un numero intero.' }).min(0, { message: 'La percentuale non può essere negativa.' }).max(10000, { message: 'La percentuale non supera il 100%.' });
 export const ENTRY_BILLINGS = ['not_billable', 'to_bill', 'drafted', 'billed'] as const;
 export const FEE_DOCUMENT_KINDS = ['proforma', 'invoice'] as const;
-export const FEE_DOCUMENT_STATES = ['draft', 'issued', 'part_collected', 'collected', 'invoiced'] as const;
+export const FEE_DOCUMENT_STATES = ['draft', 'issued', 'part_collected', 'collected', 'invoiced', 'cancelled'] as const;
 export const SUBJECT_KINDS = ['person', 'organisation'] as const;
 /** The parties' roles, each with its default side (spec 2026-12-03 §2.2). The tables' CHECKs hold the same sets. */
-export const PARTY_ROLES = ['client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'] as const;
+export const PARTY_ROLES = ['client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'trustee', 'other'] as const;
 export const PARTY_SIDES = ['ours', 'theirs', 'neutral'] as const;
 export const DEFAULT_SIDE: Record<(typeof PARTY_ROLES)[number], (typeof PARTY_SIDES)[number]> = {
   client: 'ours',
@@ -132,6 +138,7 @@ export const DEFAULT_SIDE: Record<(typeof PARTY_ROLES)[number], (typeof PARTY_SI
   judge: 'neutral',
   expert: 'neutral',
   third_party: 'neutral',
+  trustee: 'neutral',
   other: 'neutral',
 };
 

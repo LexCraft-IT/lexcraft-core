@@ -40,6 +40,7 @@ const fields = {
   hearingOutcome: v.longText.nullable(),
   doneDate: v.day.nullable(),
   receiptsComplete: z.boolean(),
+  receiptsAnomaly: z.boolean(),
   receiptsArchived: z.boolean(),
   receiptsArchivedOn: v.day.nullable(),
 };

@@ -1,7 +1,8 @@
-# MERL-T: Multi-Expert Reasoning with Legal Texts (vendored in VisuaLexAPI)
+# MERL-T: Multi-Expert Reasoning with Legal Texts (vendored in lexcraft-core)
 
-> **This is a vendored fork.** VisuaLexAPI (branch `visualex-merlt-main`) runs this code as the
-> MERL-T sidecar, started by the repo-root `start.sh` through `docker-compose.merlt.yml`. It is not
+> **This is a vendored fork.** lexcraft-core runs this code as the MERL-T sidecar: the
+> `merlt-api` and `merlt-worker` containers of `infra/compose.yml` (profile `merlt`), started by the
+> repo-root `start.sh` with `MERLT_ENABLED=true`. It is not
 > installed from PyPI, and the upstream standalone flow (`start_dev.sh`,
 > `docker-compose.dev.yml`) is not used here. For the architecture, the runbook and the agent
 > guidance, see:
@@ -31,7 +32,7 @@ pruned.
 ## Architecture
 
 ```
-            BFF (VisuaLex Node, /api/merlt/*)
+            BFF (LexCraft Node, /api/merlt/*)
                          |
                   merlt-api :8000  (merlt.app:app)
                          |
@@ -47,22 +48,21 @@ pruned.
 
 The package layout, the router list and the boot sequence are in [`CLAUDE.md`](CLAUDE.md).
 
-## Quick start (inside VisuaLexAPI)
+## Quick start (inside lexcraft-core)
 
 From the repo root:
 
 ```bash
 git submodule update --init --recursive vendor/mcp-legal-it   # or let start.sh do it
-cp backend/.env.example backend/.env                          # then set MERLT_API_KEY, DATABASE_URL, JWT_SECRET
-MERLT_ENABLED=true ./start.sh                                 # builds and starts the 7-service stack
+MERLT_ENABLED=true ./start.sh                                 # prepares the env files, builds and starts the 7-service stack
 curl -s http://localhost:8000/health
 ```
 
 After changing any code under `merlt/`, rebuild and recreate: the code is baked into the image.
 
 ```bash
-docker compose -f docker-compose.merlt.yml --profile api-in-docker build merlt-api merlt-worker
-docker compose -f docker-compose.merlt.yml --profile api-in-docker up -d --force-recreate merlt-api merlt-worker
+docker compose -f infra/compose.yml --profile merlt build merlt-api merlt-worker
+docker compose -f infra/compose.yml --profile merlt up -d --force-recreate merlt-api merlt-worker
 ```
 
 To use the engine from Python, go through the HTTP API (`POST /api/v1/experts/query` and friends).

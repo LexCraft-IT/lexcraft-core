@@ -90,6 +90,7 @@ export const KEYS: Record<Kind, Record<string, KeyDef>> = {
     esito_udienza: text('The outcome of a hearing.'),
     canale: closed(v.EVENT_CHANNELS, 'The channel of a filing.'),
     ricevute_complete: flag('Whether the receipts of a telematic filing are complete.'),
+    ricevute_anomalia: flag('Whether a receipt says the filing or the notice went wrong (the firm\'s «Anomalia»).'),
     ricevute_archiviate: flag('Whether the receipts are archived.'),
     ricevute_archiviate_il: date('The day the receipts were archived.'),
     ora_ricezione: time('The time a notification by PEC was received.'),

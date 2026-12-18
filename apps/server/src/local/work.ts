@@ -54,3 +54,12 @@ export function localMcpStore(): import('./mcp').McpStore {
 export function localMcpFileTarget(userId: string): import('./mcpFiles').FileTarget {
   return (require('../work/mcp') as { mcpFileTarget: (userId: string) => import('./mcpFiles').FileTarget }).mcpFileTarget(userId);
 }
+
+/**
+ * What «Cancella anche le cartelle delle pratiche» may remove (T201, `src/work/folder/wipeManifest.ts`), reached the same
+ * way: the files the folder writer recorded, never the lawyer's own.
+ */
+export type LocalWipeManifest = { version: 1; files: string[]; dirs: string[]; empty: string[] };
+export function localFolderWipeManifest(): () => Promise<LocalWipeManifest> {
+  return (require('../work/folder/wipeManifest') as { folderWipeManifest: () => Promise<LocalWipeManifest> }).folderWipeManifest;
+}

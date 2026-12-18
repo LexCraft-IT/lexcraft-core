@@ -96,6 +96,7 @@ const SPECS: Record<Entity, Spec> = {
       tipo: text('type', true), titolo: text('title', true), data: text('date'), ora: text('time'), regola: text('rule'), data_manuale: text('manualOverride'), modalita: text('mode'),
       perentorio: text('peremptory', true), responsabile: member('responsibleMemberId'), preavviso_giorni: text('noticeDays'), da_verificare: text('toVerify', true), stato: text('status', true),
       data_adempimento: text('doneDate'), ricontrollo: text('recheckOn'), esito_udienza: text('hearingOutcome'), canale: text('channel'), ricevute_complete: text('receiptsComplete', true),
+      ricevute_anomalia: text('receiptsAnomaly'),
       ricevute_archiviate: text('receiptsArchived', true), ricevute_archiviate_il: text('receiptsArchivedOn'), ora_ricezione: text('receivedAtTime'),
       importo_atteso: money('expectedAmountCents'), importo_pagato: money('paidAmountCents'),
     },

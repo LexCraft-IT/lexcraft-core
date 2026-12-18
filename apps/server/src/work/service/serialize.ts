@@ -134,6 +134,7 @@ export function serializeEvent(row: WorkEvent, context: EventContext) {
     hearingOutcome: row.hearingOutcome,
     channel: row.channel,
     receiptsComplete: row.receiptsComplete,
+    receiptsAnomaly: row.receiptsAnomaly,
     receiptsArchived: row.receiptsArchived,
     receiptsArchivedOn: row.receiptsArchivedOn,
     receivedAtTime: row.receivedAtTime,
