@@ -37,10 +37,12 @@ function counter(): (bytes: number) => Buffer {
 async function writeGolden(file: string, forceZip64 = false): Promise<void> {
   const when = new Date(2026, 11, 18, 10, 0, 0);
   const writer = await AesZipWriter.create(file, PASSWORD, { random: counter(), forceZip64 });
-  await writer.add('LEGGIMI.txt', LEGGIMI, { modified: when });
-  await writer.add('documenti/P-001/D-001-v1.txt', RIGHE, { modified: when });
+  // Stored, not deflated: zlib's output differs between Node's versions (24 in CI, 26 here), so a deflated entry's bytes
+  // could not be compared. Deflated entries are read back by the reader and by the three tools when recorded.
+  await writer.add('LEGGIMI.txt', LEGGIMI, { compress: false, modified: when });
+  await writer.add('documenti/P-001/D-001-v1.txt', RIGHE, { compress: false, modified: when });
   await writer.add('documenti/P-001/D-002-v1.bin', Buffer.from(Array.from({ length: 2048 }, (_, i) => i & 0xff)), { compress: false, modified: when });
-  await writer.add('vuoto.txt', '', { modified: when });
+  await writer.add('vuoto.txt', '', { compress: false, modified: when });
   await writer.add('documenti/P-001/D-003-v1.bin', CASUALE, { compress: false, modified: when });
   await writer.close();
 }
@@ -189,7 +191,7 @@ describe('the writer', () => {
     const writer = await AesZipWriter.create(path.join(sub, 'a.zip'), 'x'.repeat(16));
     await writer.add('a.txt', 'a');
     expect(await readdir(sub)).toEqual(['a.zip']);
-    expect((await stat(path.join(sub, 'a.zip'))).mode & 0o077).toBe(0);
+    if (process.platform !== 'win32') expect((await stat(path.join(sub, 'a.zip'))).mode & 0o077).toBe(0);
     await writer.abort();
     expect(await readdir(sub)).toEqual([]);
     await writeFile(path.join(sub, 'there.zip'), 'già qui');
