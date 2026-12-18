@@ -12,6 +12,18 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.84.1] - 2026-12-18
+
+A patch of the deployment: `CITEX_SURFACES` and `CITEX_DEDUCED` reach the Python API from `infra/.env`. In 1.84.0
+compose.citex.yml gave the scrapers only the switch, the address and the token, so citex read the notes only, whatever
+the surfaces named. No migration, no new setting.
+
+Pins: lexcraft-web v1.85.1 (the note 1.84.1), lexcraft-mcp v1.74.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Fixes
+
+- hotfix/citex-surfaces-to-scrapers — CITEX_SURFACES and CITEX_DEDUCED reach the Python API from infra/.env (T206) (705c1cce)
+
 ## [1.84.0] - 2026-12-18
 
 citex wherever a link is missing: over whole articles and decision blocks, in overlapping windows, with the references it
