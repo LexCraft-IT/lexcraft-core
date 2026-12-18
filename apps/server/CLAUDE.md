@@ -654,10 +654,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `"<profile>"`, another user as null); `tests/work/archiveTables.test.ts` holds both lists to the schema, so a new table
   is decided in the change that adds it. `collect.ts` reads every row in one transaction (the Work tables whole; of the
   others, the practices' dossiers, their items, snapshots, atti, instructions and files' metadata, the tasks of those
-  dossiers and of events with their subtasks, the notes and highlights on their sources), then `export.ts` reads the
+  dossiers and of events with their subtasks (one moved to a study dossier comes back in the general list), the notes and
+  highlights on their sources, their assistant's note versions, the trash entries of those dossiers), then `export.ts` reads the
   files after it, one at a time, each checked against its `sha256` (a version is written once, so it is the same moment);
   a file that does not read refuses the whole export. Entries are named by codes and numbers only
-  (`documenti/P-001/D-001-v1.pdf`, `documenti/P-001/atti/F-001-v1.pdf`); the real names are in the encrypted
+  (`documenti/P-001/D-001-v1.pdf`, `documenti/P-001/atti/F-001-v1.pdf`; an extension only if it is a known type, else
+  `bin`, since «Procura Avv.Bianchi» ends in a name); `lexcraft-work.json` indexes each file by its row's id (`files`);
+  the real names are in the encrypted
   `LEGGIMI.txt` (`leggimi.ts`). The password is checked before the dialog (`passwords.ts`: 16 characters or four words,
   not known, not one run repeated; the phrase is five of BIP-39's 2,048 Italian words, `wordsIt.ts`, MIT), never stored
   or logged, and handed to the shell's keychain only when asked (`LEXCRAFT_ARCHIVE_PASSWORD`, `src/local/main.ts`). The

@@ -4,6 +4,7 @@ import type { SheetId } from '../excel/layout';
 import type { Row as WorkbookRow } from '../excel/xlsx';
 import { wireKeyOfEntry } from '../folder/load';
 import { inWork, type WorkTx } from '../service/common';
+import { archiveRefusal } from './refusals';
 import { EXPORTED, EXPORTED_MODELS, PROFILE, type ExportedModel, type ExportedTable } from './tables';
 
 /**
@@ -34,8 +35,8 @@ export type Collected = {
   tables: Record<ExportedModel, ArchiveTable>;
   files: ArchiveFile[];
   workbook: Partial<Record<SheetId, WorkbookRow[]>>;
-  /** The practices' codes and clients, for the notice (`LEGGIMI.txt`). */
-  practices: Array<{ code: string; client: string | null }>;
+  /** The practices' codes, clients (from their parties) and whether in the trash, for the notice (`LEGGIMI.txt`). */
+  practices: Array<{ code: string; client: string | null; trashed: boolean }>;
 };
 
 type AnyRow = Record<string, unknown> & { id?: string };
@@ -52,6 +53,14 @@ async function inChunks(ids: readonly string[], read: (part: string[]) => Promis
  * `parentId` either way, so that no exported task points to one left out.
  */
 export function practiceTasks(all: readonly AnyRow[], dossierIds: ReadonlySet<string>): AnyRow[] {
+  return linkedTasks(all, dossierIds).map((task) =>
+    // A task made from an event may have been moved to a study dossier: that dossier is not in the archive, so the task
+    // comes back in the general list.
+    task.dossierId != null && !dossierIds.has(task.dossierId as string) ? { ...task, dossierId: null, dossierItemId: null } : task,
+  );
+}
+
+function linkedTasks(all: readonly AnyRow[], dossierIds: ReadonlySet<string>): AnyRow[] {
   const byId = new Map(all.map((task) => [task.id as string, task]));
   const kept = new Set(all.filter((task) => dossierIds.has(task.dossierId as string) || task.workEventId != null).map((task) => task.id as string));
   for (let grew = true; grew; ) {
@@ -87,6 +96,17 @@ async function readRows(tx: WorkTx): Promise<Record<ExportedModel, AnyRow[]>> {
       case 'Task':
         out[model] = practiceTasks((await tx.task.findMany()) as AnyRow[], new Set(dossierIds));
         break;
+      case 'TrashEntry':
+        out[model] = await inChunks(dossierIds, (part) => tx.trashEntry.findMany({ where: { dossierId: { in: part } } }) as Promise<AnyRow[]>);
+        break;
+      case 'AssistantNoteVersion': {
+        const highlights = out.Highlight.map((row) => row.id as string);
+        const items = out.DossierItem.map((row) => row.id as string);
+        const byHighlight = await inChunks(highlights, (part) => tx.assistantNoteVersion.findMany({ where: { highlightId: { in: part } } }) as Promise<AnyRow[]>);
+        const byItem = await inChunks(items, (part) => tx.assistantNoteVersion.findMany({ where: { dossierItemId: { in: part } } }) as Promise<AnyRow[]>);
+        out[model] = [...new Map([...byHighlight, ...byItem].map((row) => [row.id as string, row])).values()];
+        break;
+      }
       case 'Annotation':
       case 'Highlight': {
         const items = (out.DossierItem ?? []) as Array<{ itemType: string; content: unknown }>;
@@ -125,11 +145,19 @@ export function archiveRow(model: ExportedModel, row: AnyRow, profileId: string,
   return out;
 }
 
+const FILE_WITHOUT_ROW = 'Un documento delle pratiche non ha più la sua pratica: l’archivio non è stato scritto.';
 const NUMBER = (n: number): string => String(n).padStart(3, '0');
-/** A file's extension for its entry: a few letters or digits of its own name, lower case, or `bin`. */
+/**
+ * The extensions an entry may carry: the document types the app knows. Any other ending of a name the lawyer gave
+ * («Procura Avv.Bianchi») could be a name, and an entry's name is read without the password: it becomes `bin`.
+ */
+const KNOWN_EXTENSIONS = new Set(['pdf', 'p7m', 'doc', 'docx', 'odt', 'rtf', 'txt', 'xls', 'xlsx', 'ods', 'csv', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'heic', 'gif', 'bmp', 'webp', 'eml', 'msg', 'zip', '7z', 'rar', 'pptx', 'odp', 'xml', 'html']);
+
+/** A file's extension for its entry: one of the known ones, lower case, or `bin`. */
 export function extensionOf(name: string): string {
   const match = /\.([A-Za-z0-9]{1,8})$/.exec(name);
-  return match ? match[1].toLowerCase() : 'bin';
+  const ext = match ? match[1].toLowerCase() : 'bin';
+  return KNOWN_EXTENSIONS.has(ext) ? ext : 'bin';
 }
 
 /**
@@ -165,7 +193,8 @@ export function listFiles(rows: Record<ExportedModel, AnyRow[]>): ArchiveFile[] 
   const documents = new Map(rows.WorkDocument.map((document) => [document.id as string, document]));
   for (const version of [...rows.WorkDocumentVersion].sort((a, b) => String(a.documentId).localeCompare(String(b.documentId)) || (a.number as number) - (b.number as number))) {
     const document = documents.get(version.documentId as string);
-    if (!document) continue;
+    // Never an archive without a file its JSON lists.
+    if (!document) throw archiveRefusal('archive_file_missing', FILE_WITHOUT_ROW);
     const practice = folderOf.get(document.practiceId as string) as string;
     files.push({
       kind: 'document',
@@ -190,8 +219,15 @@ export function listFiles(rows: Record<ExportedModel, AnyRow[]>): ArchiveFile[] 
   }
   for (const file of [...rows.PraticaFile].sort(byMade)) {
     const practiceId = practiceOfDossier.get(file.dossierId as string);
-    const n = originals.get((file.versioneDi as string | null) ?? (file.id as string));
-    if (!practiceId || n === undefined) continue;
+    if (!practiceId) throw archiveRefusal('archive_file_missing', FILE_WITHOUT_ROW);
+    const group = (file.versioneDi as string | null) ?? (file.id as string);
+    // A version whose original is gone for good is numbered as an original of its own.
+    if (!originals.has(group)) {
+      const next = (perDossier.get(file.dossierId as string) ?? 0) + 1;
+      perDossier.set(file.dossierId as string, next);
+      originals.set(group, next);
+    }
+    const n = originals.get(group) as number;
     const practice = folderOf.get(practiceId) as string;
     files.push({
       kind: 'atto',
@@ -234,9 +270,15 @@ export function collectArchive(userId: string, today: string): Promise<Collected
       const out = rows[model].map((row) => archiveRow(model, row, userId, dates, bytes));
       tables[model] = { dates: [...dates].sort(), bytes: [...bytes].sort(), rows: out };
     }
-    const practices = rows.WorkPractice.filter((practice) => practice.deletedAt == null)
-      .map((practice) => ({ code: String(practice.code), client: (practice.client as string | null) ?? null }))
-      .sort((a, b) => a.code.localeCompare(b.code));
+    const subjects = new Map(rows.WorkSubject.map((subject) => [subject.id as string, String(subject.name)]));
+    const clientsOf = (practiceId: string) =>
+      rows.WorkParty.filter((party) => party.practiceId === practiceId && party.proceedingId == null && party.role === 'client' && party.deletedAt == null)
+        .map((party) => subjects.get(party.subjectId as string))
+        .filter((name): name is string => !!name);
+    const practices = rows.WorkPractice.map((practice) => {
+      const clients = clientsOf(practice.id as string);
+      return { code: String(practice.code), client: clients.length > 0 ? clients.join('; ') : ((practice.client as string | null) ?? null), trashed: practice.deletedAt != null };
+    }).sort((a, b) => a.code.localeCompare(b.code));
     return { profileId: userId, migration, tables, files, workbook, practices };
   });
 }

@@ -9,7 +9,7 @@ import type { ArchiveFile } from './collect';
 export type NoticeInput = {
   exportedAt: Date;
   appVersion: string | null;
-  practices: Array<{ code: string; client: string | null }>;
+  practices: Array<{ code: string; client: string | null; trashed: boolean }>;
   files: readonly ArchiveFile[];
   /** False when the register was too large for a workbook and the archive has no `scadenzario.xlsx`. */
   workbook: boolean;
@@ -49,7 +49,7 @@ export function noticeText(input: NoticeInput): string {
   lines.push('LE PRATICHE');
   lines.push('');
   if (input.practices.length === 0) lines.push('Nessuna pratica.');
-  for (const practice of input.practices) lines.push(`${practice.code}${practice.client ? `  ${oneLine(practice.client)}` : ''}`);
+  for (const practice of input.practices) lines.push(`${practice.code}${practice.client ? `  ${oneLine(practice.client)}` : ''}${practice.trashed ? '  (nel cestino)' : ''}`);
   lines.push('');
 
   lines.push('I DOCUMENTI');

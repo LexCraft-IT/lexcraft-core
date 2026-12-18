@@ -16,6 +16,7 @@ import { AesZipWriter } from './aesZip';
 import { collectArchive, type ArchiveFile, type Collected } from './collect';
 import { noticeText } from './leggimi';
 import { passwordProblem } from './passwords';
+import { takeArchiveLock, releaseArchiveLock } from './lock';
 import { archiveRefusal, archiveResultOf } from './refusals';
 import { EXPORTED_MODELS } from './tables';
 
@@ -47,8 +48,6 @@ const APP_VERSION = typeof __LEXCRAFT_CORE_VERSION__ === 'string' ? __LEXCRAFT_C
 /** The line that asks the shell to keep the password (`src/local/main.ts` documents it). */
 export const keychainLine = (name: string, password: string): string =>
   `LEXCRAFT_ARCHIVE_PASSWORD name=${Buffer.from(name, 'utf8').toString('base64')} secret=${Buffer.from(password, 'utf8').toString('base64')}\n`;
-
-let running = false;
 
 /** `lexcraft-work.json`, a table at a time. */
 function* workJson(collected: Collected, exportedAt: Date): Generator<string> {
@@ -93,12 +92,11 @@ async function readFile(file: ArchiveFile): Promise<Buffer> {
   return plain;
 }
 
-export async function exportArchive(userId: string, input: z.infer<typeof exportArchiveSchema>): Promise<{ written: true; name: string; practices: number; documents: number }> {
+export async function exportArchive(userId: string, input: z.infer<typeof exportArchiveSchema>): Promise<{ written: true; name: string; practices: number; documents: number; attiFiles: number; keychain: boolean }> {
   const problem = passwordProblem(input.password);
   if (problem) throw archiveRefusal('archive_password', problem, 400);
-  if (running) throw archiveRefusal('archive_busy', 'Un’esportazione o un’importazione è già in corso.');
-  running = true;
-  const event: ActivityData<'archive_exported'> = { result: 'failed', rows: 0, practices: 0, documents: 0, attiFiles: 0, bytes: 0, workbook: false, keychain: false, ms: 0 };
+  takeArchiveLock();
+  const event: ActivityData<'archive_exported'> = { result: 'failed', rows: 0, practices: 0, documents: 0, attiFiles: 0, kilobytes: 0, workbook: false, keychain: false, ms: 0 };
   let chosenAt: number | null = null;
   let registerId: string | null = null;
   let temp: string | null = null;
@@ -149,10 +147,10 @@ export async function exportArchive(userId: string, input: z.infer<typeof export
     writer = null;
     placeFile(temp, target);
     temp = null;
-    event.bytes = (await stat(target)).size;
+    event.kilobytes = Math.ceil((await stat(target)).size / 1024);
     if (input.savePassword === true) event.keychain = tellShell(keychainLine(path.basename(target), input.password));
     event.result = 'done';
-    return { written: true, name: path.basename(target), practices: event.practices, documents: collected.files.length };
+    return { written: true, name: path.basename(target), practices: event.practices, documents: event.documents, attiFiles: event.attiFiles, keychain: event.keychain };
   } catch (error) {
     event.result = archiveResultOf(error);
     throw error;
@@ -162,6 +160,6 @@ export async function exportArchive(userId: string, input: z.infer<typeof export
     else if (temp) await rm(temp, { force: true }).catch(() => undefined);
     event.ms = chosenAt === null ? 0 : Math.round(performance.now() - chosenAt);
     if (registerId) await recordActivity(workDb, registerId, 'archive_exported', event);
-    running = false;
+    releaseArchiveLock();
   }
 }

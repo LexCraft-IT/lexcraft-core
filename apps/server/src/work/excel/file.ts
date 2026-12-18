@@ -67,7 +67,7 @@ function checkTarget(target: string): fs.Stats | null {
     throw error;
   }
   if (stat.isSymbolicLink()) throw excelRefusal('excel_link', 'Il file scelto è un collegamento: sceglierne uno vero.');
-  if (!stat.isFile()) throw excelRefusal('excel_path', PATH_COPY);
+  if (!stat.isFile()) throw excelRefusal('excel_path', target.toLowerCase().endsWith('.zip') ? ZIP_PATH_COPY : PATH_COPY);
   return stat;
 }
 

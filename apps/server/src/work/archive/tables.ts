@@ -23,8 +23,10 @@ export type ExportedTable = {
 };
 
 /**
- * In the order the import writes them (a table after those it points to). The rows of every Work table are all the
- * profile's; the others are those of the practices' dossiers (`collect.ts`).
+ * In the order the import writes them (a table after those it points to; the rows of a table that points to itself are in
+ * no order, and the import checks the foreign keys at its commit). The rows of every Work table are all the profile's; the
+ * others are partial, those of the practices' dossiers (`collect.ts`), and `collect.ts` writes as null a link of theirs
+ * to a row it leaves out (a task moved to a study dossier).
  */
 export const EXPORTED = {
   WorkOrganisation: {},
@@ -63,13 +65,16 @@ export const EXPORTED = {
   PraticaFile: { omit: ['chiaveCifrata'], users: ['userId'] },
   Annotation: { nulled: ['bookmarkId', 'sourceSuggestionId', 'originalAuthorId'], users: ['userId'] },
   Highlight: { nulled: ['bookmarkId', 'sourceSuggestionId', 'originalAuthorId'], users: ['userId'] },
+  AssistantNoteVersion: { users: ['userId'] },
+  TrashEntry: { users: ['userId'] },
 } as const satisfies Record<string, ExportedTable>;
 
 export type ExportedModel = keyof typeof EXPORTED;
 export const EXPORTED_MODELS = Object.keys(EXPORTED) as ExportedModel[];
 
 const ONLINE = 'not Work (sign-in, Forum, Learn, MERL-T, the authorisation server): the archive carries Work only';
-const PERSONAL = 'the profile\'s own data, not Work: in dati-personali.json, not imported';
+const PERSONAL = "the profile's own data, not Work: in dati-personali.json, not imported";
+const OWN = "the profile's own, not Work: not in the archive (a new computer starts without it)";
 
 /** Every other model, with the reason it is not in `lexcraft-work.json`. */
 export const LEFT_OUT: Record<string, string> = {
@@ -85,17 +90,15 @@ export const LEFT_OUT: Record<string, string> = {
   UsernameHold: ONLINE,
   WebSession: ONLINE,
   AppSwitch: 'a switch of this installation',
-  TrashEntry: PERSONAL,
   Folder: PERSONAL,
   Bookmark: PERSONAL,
   SearchHistory: PERSONAL,
   QuickNorm: PERSONAL,
   CustomAlias: PERSONAL,
   Environment: PERSONAL,
-  NormaWatch: PERSONAL,
-  NormaChangeNotification: PERSONAL,
-  Feedback: PERSONAL,
-  AssistantNoteVersion: PERSONAL,
+  NormaWatch: OWN,
+  NormaChangeNotification: OWN,
+  Feedback: OWN,
   MerltUserPreference: ONLINE,
   MerltConsentAudit: ONLINE,
   MerltErasureRequest: ONLINE,

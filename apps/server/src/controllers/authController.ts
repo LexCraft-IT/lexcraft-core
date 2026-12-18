@@ -784,8 +784,7 @@ async function othersIn(contents: unknown[], own: { id: string; email: string })
  * Only what the user wrote or what is about them: no other person's id, name
  * or text. Under the user's discussions, the replies of others travel as a
  * count; a row the user took from someone else says so, not from whom.
- */
-/**
+ *
  * What «Esporta i miei dati» gives, for the account named: the route below, and «Esporta tutto» in the desktop app
  * (`src/work/archive/export.ts`, as `dati-personali.json`).
  */

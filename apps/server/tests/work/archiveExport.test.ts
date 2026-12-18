@@ -87,6 +87,9 @@ describe('a row as the archive holds it', () => {
       { id: 'e', dossierId: null, parentId: null, workEventId: null },
     ];
     expect(practiceTasks(all, new Set(['D'])).map((task) => task.id)).toEqual(['a', 'b', 'c', 'd']);
+    // A task made from an event, moved to a study dossier: kept, back in the general list, never pointing out of the archive.
+    const moved = practiceTasks([{ id: 'm', dossierId: 'STUDIO', dossierItemId: 'I', parentId: null, workEventId: 'E' }], new Set(['D']));
+    expect(moved).toEqual([{ id: 'm', dossierId: null, dossierItemId: null, parentId: null, workEventId: 'E' }]);
   });
 
   it('names a file by a few letters of its own extension', () => {
@@ -94,10 +97,13 @@ describe('a row as the archive holds it', () => {
     expect(extensionOf('senza estensione')).toBe('bin');
     expect(extensionOf('strano.estensionelunga')).toBe('bin');
     expect(extensionOf('../../x.p7m')).toBe('p7m');
+    // An ending that is not a known type may be a name, and the names of a zip are read without the password.
+    expect(extensionOf('Procura Avv.Bianchi')).toBe('bin');
+    expect(extensionOf('Ricorso_Sig.Rossi')).toBe('bin');
   });
 
   it('records counts and closed values only', () => {
-    const data = { result: 'done', rows: 10, practices: 1, documents: 1, attiFiles: 1, bytes: 100, workbook: true, keychain: false, ms: 5 };
+    const data = { result: 'done', rows: 10, practices: 1, documents: 1, attiFiles: 1, kilobytes: 100, workbook: true, keychain: false, ms: 5 };
     expect(ACTIVITY.archive_exported.schema.safeParse(data).success).toBe(true);
     expect(ACTIVITY.archive_exported.schema.safeParse({ ...data, name: 'x.zip' }).success).toBe(false);
     expect(ACTIVITY.archive_exported.schema.safeParse({ ...data, result: 'archive_file_missing' }).success).toBe(true);
@@ -153,7 +159,7 @@ describe.skipIf(!onLocalFile)('POST /api/work/archive/export', () => {
     const target = path.join(folder, 'Archivio [PROVA].zip');
     const { res, shell } = await exportTo(api, target, { password: PASSWORD, savePassword: true });
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ written: true, name: 'Archivio [PROVA].zip', practices: 1, documents: 2 });
+    expect(res.body).toEqual({ written: true, name: 'Archivio [PROVA].zip', practices: 1, documents: 1, attiFiles: 1, keychain: true });
     // Only the archive is in the folder: no temporary file is left.
     expect(fs.readdirSync(folder)).toEqual(['Archivio [PROVA].zip']);
     // The keychain line, asked for, is the last.
@@ -205,7 +211,7 @@ describe.skipIf(!onLocalFile)('POST /api/work/archive/export', () => {
 
     const [recorded] = await events();
     expect(recorded).toMatchObject({ result: 'done', practices: 1, documents: 1, attiFiles: 1, workbook: true, keychain: true });
-    expect(recorded.bytes).toBe(fs.statSync(target).size);
+    expect(recorded.kilobytes).toBe(Math.ceil(fs.statSync(target).size / 1024));
     expect(JSON.stringify(recorded)).not.toContain('CANARIO');
   });
 
