@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, stat, statfs } from 'node:fs/promises';
 import { z } from 'zod';
-import { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { removeBlob, storeConfig, writeBlob } from '../../pratica/fileStore';
 import { recordActivity, type ActivityData } from '../activity';
@@ -14,8 +13,9 @@ import { inWork, type WorkTx } from '../service/common';
 import { AesZipReader, ZipFormatError, ZipIntegrityError, ZipPasswordError } from './aesZip';
 import { adaptWork, WorkFormatError, type WorkArchive } from './format';
 import { releaseArchiveLock, takeArchiveLock } from './lock';
+import { revive } from './revive';
 import { archiveRefusal, archiveResultOf } from './refusals';
-import { EXPORTED_MODELS, PROFILE, type ExportedModel } from './tables';
+import { EXPORTED_MODELS, type ExportedModel } from './tables';
 
 /**
  * «Importa tutto» (spec 2026-12-17-desktop-export-all-design.md, «Importa tutto»; plan 2026-12-18): an archive of
@@ -52,8 +52,6 @@ const HOLD_MS = 15 * 60_000;
 const MAX_JSON_BYTES = 128 * 1024 * 1024;
 /** The transaction of the apply: the whole of Work, written at once into an app nobody is using. */
 const APPLY_TX = { timeout: 10 * 60_000, maxWait: 60_000 } as const;
-/** Json columns that may hold null: Prisma writes those as `DbNull`, never as a JSON `null`. */
-export const NULLABLE_JSON: Partial<Record<ExportedModel, readonly string[]>> = { DossierItem: ['content'] };
 
 type Held = { id: string; userId: string; path: string; size: number; mtimeMs: number; password: string; work: WorkArchive; until: number };
 let held: Held | null = null;
@@ -219,30 +217,6 @@ export async function previewArchiveImport(userId: string, input: z.infer<typeof
 }
 
 const rowCount = (work: WorkArchive): number => EXPORTED_MODELS.reduce((sum, model) => sum + work.tables[model].rows.length, 0);
-
-/** A row of the archive as the database takes it: instants and bytes revived, the profile made this one, null JSON as `DbNull`. */
-export function revive(model: ExportedModel, row: Record<string, unknown>, dates: readonly string[], bytes: readonly string[], userId: string): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  const jsonNulls = NULLABLE_JSON[model] ?? [];
-  for (const [column, value] of Object.entries(row)) {
-    if (value === PROFILE) out[column] = userId;
-    else if (value !== null && typeof value === 'object') out[column] = profileAt(value, userId);
-    else if (value === null) out[column] = jsonNulls.includes(column) ? Prisma.DbNull : null;
-    else if (dates.includes(column) && typeof value === 'string') out[column] = new Date(value);
-    else if (bytes.includes(column) && typeof value === 'string') out[column] = Buffer.from(value, 'base64');
-    else out[column] = value;
-  }
-  return out;
-}
-
-/** A JSON column's value with every `"<profile>"`, at any depth, made this profile's id. */
-function profileAt(value: unknown, userId: string): unknown {
-  if (value === PROFILE) return userId;
-  if (Array.isArray(value)) return value.map((item) => profileAt(item, userId));
-  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, profileAt(item, userId)]));
-  return value;
-}
-
 
 type Delegate = { createMany: (args: { data: unknown[] }) => Promise<unknown>; deleteMany: (args?: unknown) => Promise<unknown> };
 const delegate = (tx: WorkTx, model: ExportedModel): Delegate => (tx as unknown as Record<string, Delegate>)[model.charAt(0).toLowerCase() + model.slice(1)];

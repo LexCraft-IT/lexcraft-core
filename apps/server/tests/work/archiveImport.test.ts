@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { AesZipReader, AesZipWriter } from '../../src/work/archive/aesZip';
 import { adaptWork, CURRENT, upgrade, WorkFormatError } from '../../src/work/archive/format';
-import { NULLABLE_JSON, revive } from '../../src/work/archive/import';
+import { NULLABLE_JSON, revive } from '../../src/work/archive/revive';
 import { EXPORTED, EXPORTED_MODELS, PROFILE } from '../../src/work/archive/tables';
 import { ACTIVITY } from '../../src/work/activity';
 import { detachShellPicker } from '../../src/work/excel/pick';
