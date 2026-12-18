@@ -613,7 +613,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   are not content; the parties and a rule's «Validata», typed all the same, are: `WRITTEN_ALL`), so the template's prepared rows are neither
   counted nor «senza codice» — a row with any typed cell and no code still is; «Da verificare» (`Column.freeText`) is «Sì», «No», or a text
   of the firm's own that reads as yes and is appended to the event's notes as a paragraph «Da verificare: …» (`keepVerifyText` in `plan.ts`:
-  once, and not again where the notes already hold it; the export still writes «Sì»/«No» and the notes as they are); an event with neither a
+  once, and not again where the notes already hold it; the export still writes «Sì»/«No» and the notes as they are); an «Atto / evento» longer than the title's limit (300) becomes the title cut with «…» and its whole text a paragraph «Atto / evento (testo intero): …» of the notes, once (`keepLongTitle`); an origin that is a refused row of the file says «L'evento di partenza è tra le righe non importate.» (`ORIGIN_NOT_IMPORTED`), one that is nowhere «non esiste»; an event with neither a
   day nor a computation is refused in the firm's format with its own reason (`NO_DATE_FIRM`: the template allows it, the app's
   `work_events_date_xor_check` does not); each sheet's report has `refusedBy` (`{ reason, rows }` over ALL refused rows, the reason with its
   codes and names taken out: `groupedReason`), and each of `choices.people` a `suggested` (`create` for a name that answers for something,

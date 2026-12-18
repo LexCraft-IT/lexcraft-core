@@ -1206,8 +1206,50 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(events.counts).toMatchObject({ create: 2, invalid: 3 });
     expect(reasonOf('E-0004')).toBe("Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.");
     expect(reasonOf('E-0003')).toMatch(/non ha una data scritta a mano/);
-    expect(reasonOf('E-0005')).toMatch(/non ha una data scritta a mano|non esiste/);
+    // Its origin is a row of the file that is refused: not missing, not imported.
+    expect(reasonOf('E-0005')).toBe("L'evento di partenza è tra le righe non importate.");
+    // An origin that is nowhere keeps «non esiste», and the two are grouped apart, without the codes.
+    const nowhere = await preview(api, fakeShell(), firm({ ...BASE, events: [...rows.events!, hand('E-0006', { 'Calcolato da (ID evento)': 'E-0777', Regola: 'MEM-171TER-1' })] }));
+    expect(sheetReport(nowhere, 'events').rows.find((row) => row.code === 'E-0006')?.reasons).toEqual(["L'evento di partenza E-0777 non esiste."]);
+    expect(sheetReport(nowhere, 'events').refusedBy).toEqual(
+      expect.arrayContaining([
+        { reason: "L'evento di partenza è tra le righe non importate.", rows: 1 },
+        { reason: "L'evento di partenza non esiste.", rows: 1 },
+      ]),
+    );
     expect(events.refusedBy.map((entry) => entry.reason)).toEqual(expect.arrayContaining(["Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro."]));
+  });
+
+  it('keeps a title longer than the app\'s limit: cut with «…» at the limit, the whole text in the notes once, a second import unchanged', async () => {
+    const api = await lawyer();
+    const long = `${'Atto molto lungo [PROVA] '.repeat(20)}fine`;
+    expect(long.length).toBeGreaterThan(300);
+    const events = (extra: Record<string, Cell> = {}): Rows => ({
+      ...BASE,
+      events: [...(BASE.events as Record<string, Cell>[]), { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': long, Data: { day: '2027-10-01' }, ...extra }],
+    });
+    const first = await preview(api, fakeShell(), firm(events()));
+    expect(first.body.totals).toMatchObject({ create: 7, invalid: 0 });
+    expect((await apply(api, first.body.previewId, CHOOSE(first))).status).toBe(200);
+    const row = await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0003' } });
+    expect(row.title.length).toBe(300);
+    expect(row.title.endsWith('…')).toBe(true);
+    expect(long.startsWith(row.title.slice(0, -1).trimEnd())).toBe(true);
+    expect(row.notes).toBe(`Atto / evento (testo intero): ${long}`);
+    // Its task says the same title.
+    expect((await prisma.task.findFirst({ where: { workEventId: row.id, isEventTask: true } }))?.title).toBe(row.title);
+    // The same file: nothing to do. With a note of the file's own, and «Da verificare» too: both paragraphs follow it, once.
+    expect((await preview(api, fakeShell(), firm(events()))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    const both = events({ Note: 'Nota [PROVA]', 'Da verificare': 'Controllare [PROVA]' });
+    const second = await preview(api, fakeShell(), firm(both));
+    expect(second.body.totals).toMatchObject({ update: 1, invalid: 0 });
+    expect((await apply(api, second.body.previewId, CHOOSE(second))).status).toBe(200);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0003' } })).notes).toBe(`Nota [PROVA]\n\nAtto / evento (testo intero): ${long}\n\nDa verificare: Controllare [PROVA]`);
+    expect((await preview(api, fakeShell(), firm(both))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // A title at the limit is not touched.
+    const exact = 'x'.repeat(300);
+    const same = await preview(api, fakeShell(), firm(events({ 'Atto / evento': exact })));
+    expect(eventRow(same, 'E-0003')?.notes).toEqual([]);
   });
 
   it('counts every refused row by its reason, listed or not, with no code or name of the file in the reason', async () => {

@@ -843,6 +843,27 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
 
 // --- Events --------------------------------------------------------------------------------------------------------------
 
+/** The longest title an event has (`v.shortText`). */
+const TITLE_MAX = 300;
+
+/**
+ * The firm's «Atto / evento» may be longer than the title the app holds. Nothing is lost: the title is the text cut at the limit with
+ * «…», and the whole text is appended to the notes as a paragraph «Atto / evento (testo intero): …», once (a second import finds it there
+ * and changes nothing, as for «Da verificare»). A sheet without a «Note» column adds to the notes the app has.
+ */
+function keepLongTitle(row: ImportRow, appNotes: string | null): void {
+  const title = row.values.title;
+  if (typeof title !== 'string' || title.length <= TITLE_MAX) return;
+  let cut = title.slice(0, TITLE_MAX - 1);
+  // Never in the middle of a character made of two units.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  row.values.title = `${cut.trimEnd()}…`;
+  const paragraph = `Atto / evento (testo intero): ${title}`;
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
 /** The paragraph of an event's notes that keeps what the firm wrote in «Da verificare» when it is a text and not yes or no. */
 export const verifyParagraph = (text: string): string => `Da verificare: ${text}`;
 
@@ -862,6 +883,7 @@ function keepVerifyText(row: ImportRow, appNotes: string | null): void {
 }
 
 const XOR_ROW = 'Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.';
+export const ORIGIN_NOT_IMPORTED = "L'evento di partenza è tra le righe non importate.";
 export const NO_DATE_FIRM = "Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.";
 
 /** What an event is once the import is done: where it sits and how its date is given. */
@@ -942,6 +964,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       refuse(row, 'invalid', unknownMember);
       continue;
     }
+    if (layoutOverride !== undefined) keepLongTitle(row, app?.notes ?? null);
     keepVerifyText(row, app?.notes ?? null);
     const final: EventFinal = {
       proceeding: fileProceeding,
@@ -1054,6 +1077,9 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
   const practiceOf = (proceeding: string): string | undefined => proceedings.get(proceeding);
   const standing = new Set(candidates.map((candidate) => candidate.code));
   const failed = new Map<string, string[]>();
+  // The codes of the file's rows that are refused before the checks: an origin among them is not missing, it is not imported.
+  const refusedCodes = new Set<string>();
+  for (const [row, verdict] of settled) if (row.code !== null && (verdict.outcome === 'invalid' || verdict.outcome === 'conflict')) refusedCodes.add(row.code);
   for (let changed = true; changed; ) {
     changed = false;
     for (const candidate of candidates) {
@@ -1065,7 +1091,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       if (final.rule !== null && !rules.has(final.rule)) reasons.push(`La regola ${final.rule} non esiste.`);
       if (final.origin !== null) {
         const origin = states.get(final.origin);
-        if (!origin) reasons.push(`L'evento di partenza ${final.origin} non esiste.`);
+        if (!origin) reasons.push(refusedCodes.has(final.origin) || failed.has(final.origin) ? ORIGIN_NOT_IMPORTED : `L'evento di partenza ${final.origin} non esiste.`);
         else if (origin.origin !== null || origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
         else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
       }

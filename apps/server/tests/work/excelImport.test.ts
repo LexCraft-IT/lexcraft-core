@@ -290,9 +290,9 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(why('E-0019').reasons[0]).toMatch(/non entrambe, non nessuna/);
     // Two computed events that name each other have no origin written by hand: both fall.
     expect(why('E-0020').reasons[0]).toMatch(/non ha una data scritta a mano/);
-    expect(why('E-0021').reasons[0]).toMatch(/non esiste|non ha una data scritta a mano/);
+    expect(why('E-0021').reasons[0]).toMatch(/non ha una data scritta a mano|tra le righe non importate/);
     // An event computed from one that falls (its proceeding does not exist) falls with it.
-    expect(why('E-0022')).toMatchObject({ outcome: 'invalid', reasons: ["L'evento di partenza E-0023 non esiste."] });
+    expect(why('E-0022')).toMatchObject({ outcome: 'invalid', reasons: ["L'evento di partenza è tra le righe non importate."] });
     expect(why('E-0023').outcome).toBe('invalid');
     expect(why('E-0025')).toMatchObject({ outcome: 'invalid', reasons: ['Ora: non è un orario (si scrive HH:MM).'] });
     expect(why('E-0026').reasons).toEqual(["Ora: si indica solo con una data scritta a mano."]);
