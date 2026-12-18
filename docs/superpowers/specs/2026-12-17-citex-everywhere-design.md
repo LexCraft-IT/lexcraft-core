@@ -162,6 +162,10 @@ discussions only**, which are public; one's own notes stay out of citex. So:
   the deletion of its author's contributions, the server calls `POST /citations_forget` with the old
   text's fingerprint and the entry is deleted. The key holds no engine id for this surface, so one
   deletion is enough whatever engine read it; an entry read by another engine is read again.
+- **A lost forget lasts a day at most** (T204): once a night, 03:00-04:59 in Rome, the server sends the scrapers
+  the fingerprints of every glossa and message that still exists and is public, in one complete list
+  (`POST /citations_community_keep`), and the entries of every other text are deleted; what is an hour old or less is
+  left alone. A forget that fails is also retried in the process, after 1, 5 and 30 seconds.
 - **The web asks as for the articles**: it computes the text's SHA-256 itself and asks
   `/extract_citations_spans` with the surface `community`; until the answer is ready, plain text as
   today. A text written before this change has no reading until the server's one-off command

@@ -20,9 +20,13 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   an appeal upheld (`forumCommunitiesController`). A glossa hidden takes its replies out of sight: all its texts are
   forgotten, and shown again the visible ones are registered (`communityTexts.ts`). The cache keeps an entry a year
   (the `citex` namespace's TTL). A forget that fails is retried in this process, after 1 s, 5 s and 30 s, then given up
-  (`FORGET_BACKOFF`); **residual risk**: one lost to a restart or to a Python API that stays down is not made up, and
-  the text of a deleted glossa stays in the cache up to a year, addressable only by the hash of the whole text (it is
-  never listed, and the web asks for it by hash). Two glosse with the same words share one entry: forgetting one
+  (`FORGET_BACKOFF`); one lost to a restart or to a Python API that stays down is made up
+  the same night: `communitySweep.ts` sends, once a night (03:00-04:59 Rome time, a check every twenty minutes, started
+  by `index.ts`), the SHA-256 of every public glossa body and reply (`PUBLIC_THREAD` and `PUBLIC_REPLY` in
+  `communityTexts.ts`, the rule of the per-item functions as a filter) in one call, `complete: true`, to the Python
+  API's `/citations_community_keep`, which deletes the entries of every other text: a lost forget lasts a day at most.
+  The list is sent only whole (a database error midway sends nothing), is skipped with `CITEX_COMMUNITY_CALLS=off` and in
+  the desktop app, and logs counts only. Two glosse with the same words share one entry: forgetting one
   forgets it for both until the other is edited or the one-off command is run again. A new write path on
   `article_threads` or `article_comments` must do the same (`tests/citexCommunity.test.ts`). `registerExisting.ts` is
   the one-off command for the texts written before: `node dist/citex/registerExisting.js`, one at a time, counts only.

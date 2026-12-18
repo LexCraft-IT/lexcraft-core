@@ -9,6 +9,16 @@ import type { CitationEffects } from './community';
 
 type Tx = Prisma.TransactionClient;
 
+/**
+ * The same rule as the three functions below, as a database filter, for the code that reads every public text at once
+ * (the one-off command and the nightly comparison): a glossa that is not hidden nor emptied, and a reply or a comment
+ * that is neither, under a glossa that is not hidden. An emptied glossa's replies stay public, its own text is ''.
+ */
+export const PUBLIC_THREAD = { isHidden: false, deletedAt: null, body: { not: '' } } satisfies Prisma.ArticleThreadWhereInput;
+export const PUBLIC_REPLY = {
+  isHidden: false, deletedAt: null, body: { not: '' }, thread: { isHidden: false },
+} satisfies Prisma.ArticleCommentWhereInput;
+
 const isVisible = (item: { isHidden: boolean; deletedAt: Date | null }): boolean => !item.isHidden && item.deletedAt === null;
 
 async function readThread(tx: Tx, threadId: string) {

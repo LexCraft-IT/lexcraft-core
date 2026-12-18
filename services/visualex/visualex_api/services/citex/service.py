@@ -58,6 +58,9 @@ COMMUNITY = "community"
 # text left cannot bring it back: bounded in number and in time (the race lasts seconds).
 FORGOTTEN_MAX = 10_000
 FORGOTTEN_TTL = 3600.0
+# The nightly comparison with the glosses that still exist (`keep_community`) leaves alone what is younger than this:
+# the server computed its list a moment before, and a text written since is not in it.
+KEEP_GRACE = 3600.0
 
 
 def sha256(text: str) -> str:
@@ -185,6 +188,7 @@ class CitexService:
         self._down_until = 0.0
         self._beginnings: set[asyncio.Task] = set()
         self._forgotten: OrderedDict[str, float] = OrderedDict()
+        self._registered: OrderedDict[str, float] = OrderedDict()   # when each user's text was last registered
 
     @property
     def client(self) -> CitexClient:
@@ -279,6 +283,10 @@ class CitexService:
         if not self.surface_on(COMMUNITY):
             return {"sha256": sha, "status": "disabled"}
         self._forgotten.pop(sha, None)  # written again: no longer forgotten
+        self._registered.pop(sha, None)
+        self._registered[sha] = time.time()
+        while len(self._registered) > FORGOTTEN_MAX:
+            self._registered.popitem(last=False)
         self._register(text, 0, COMMUNITY)
         task = asyncio.create_task(self._begin(sha))
         self._beginnings.add(task)
@@ -298,6 +306,7 @@ class CitexService:
         sha = sha.lower()
         found = False
         self._mark_forgotten(sha)  # before anything is deleted: a read of the cache under way finds the mark
+        self._registered.pop(sha, None)  # a text that left is not one «written lately»
         for key in (f"{COMMUNITY}|deduced|{sha}", f"{COMMUNITY}|{sha}"):
             if await self.cache.get(key) is not None:
                 await self.cache.delete(key)
@@ -307,6 +316,59 @@ class CitexService:
             self._served_chars -= len(held.text)
             found = True
         return found
+
+    @staticmethod
+    def _community_sha(digest: str, data) -> Optional[str]:
+        """The fingerprint of a user's text if this entry of the cache is one, else None. A file does not keep its
+        key, so an entry is recognised by its own value: a text whose key, in either mode, is the file's name. That
+        is exact (no entry of another surface has such a name) and holds for the entries written before they
+        carried `surface`."""
+        text = data.get("text") if isinstance(data, dict) else None
+        if not isinstance(text, str) or not text:
+            return None
+        sha = sha256(text)
+        keys = (f"{COMMUNITY}|deduced|{sha}", f"{COMMUNITY}|{sha}")
+        return sha if digest in {hashlib.sha256(key.encode("utf-8")).hexdigest() for key in keys} else None
+
+    async def keep_community(self, shas: set[str]) -> dict:
+        """The server's nightly list of the fingerprints of the glosses and messages that still exist and are public,
+        `complete`: every entry of a user's text whose fingerprint is not in it goes, from disk (either mode), from
+        memory, and is marked forgotten, so a forget that was lost lasts a day at most. Left alone: an entry younger
+        than `KEEP_GRACE` and a text registered within it (the list may be older than they are), and every entry of
+        another surface. The cache is read one entry at a time, in a thread. Counts only. Needs the filesystem
+        cache (`NotImplementedError` otherwise: the server answers 501)."""
+        scan = getattr(self.cache, "entries", None)
+        if scan is None:
+            raise NotImplementedError("the cache cannot be listed")
+        now = time.time()
+        recent = {sha for sha, at in self._registered.items() if now - at < KEEP_GRACE}
+
+        def doomed() -> tuple[int, list[tuple[str, str]]]:
+            kept, going = 0, []
+            for digest, written, data in scan():
+                sha = self._community_sha(digest, data)
+                if sha is None:
+                    continue
+                if sha in shas or sha in recent or now - written < KEEP_GRACE:
+                    kept += 1
+                else:
+                    going.append((digest, sha))
+            return kept, going
+
+        kept, going = await asyncio.to_thread(doomed)
+        # What was registered while the cache was being read is not in the list either: asked again here, with no
+        # await before the marks, so that nothing can register between the question and the answer.
+        now = time.time()
+        recent = {sha for sha, at in self._registered.items() if now - at < KEEP_GRACE}
+        kept += sum(1 for _, sha in going if sha in recent)
+        going = [(digest, sha) for digest, sha in going if sha not in recent]
+        for _, sha in going:
+            self._mark_forgotten(sha)  # first: a read of the cache under way finds the mark
+            held = self._served.pop(self._slot(sha, COMMUNITY), None)
+            if held is not None:
+                self._served_chars -= len(held.text)
+        removed = await asyncio.to_thread(lambda: sum(self.cache.delete_digest(digest) for digest, _ in going))
+        return {"kept": kept, "forgotten": removed}
 
     def _mark_forgotten(self, sha: str) -> None:
         self._forgotten.pop(sha, None)
@@ -460,7 +522,7 @@ class CitexService:
             elif self._slot(sha256(region), COMMUNITY) in self._served:
                 # The text beside its spans: it is public, and it is what answers after a restart. Not when
                 # it was forgotten while being read: nothing of it stays.
-                await self.cache.set(key, {"engine": engine, "spans": kept, "text": region})
+                await self.cache.set(key, {"engine": engine, "spans": kept, "text": region, "surface": COMMUNITY})
                 if self._slot(sha256(region), COMMUNITY) not in self._served:
                     await self.cache.delete(key)  # forgotten while the entry was being written
             self._engine, self._engine_until = engine, time.monotonic() + ENGINE_TTL

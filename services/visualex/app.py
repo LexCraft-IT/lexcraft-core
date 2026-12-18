@@ -833,6 +833,7 @@ class NormaController:
         # registered when saved and forgotten when it goes; the ingress's list does not hold these (nor Vite's proxy).
         self.app.add_url_rule('/citations_register', view_func=self.citations_register, methods=['POST'])
         self.app.add_url_rule('/citations_forget', view_func=self.citations_forget, methods=['POST'])
+        self.app.add_url_rule('/citations_community_keep', view_func=self.citations_community_keep, methods=['POST'])
         # No /history nor /dossiers here (item 15 of the security inventory): they were global, with no
         # login, one search history and one set of dossiers for whoever reached the port; nothing called
         # them. The history and the dossiers are the server's, per user (/api/history, /api/dossiers).
@@ -2523,6 +2524,31 @@ class NormaController:
         forgotten = await self.citex.forget_community(sha)
         log.info("Community text forgotten", route='citations_forget', status='forgotten' if forgotten else 'absent')
         return jsonify({'forgotten': forgotten})
+
+    async def citations_community_keep(self):
+        """The nightly comparison (spec 2026-12-17-citex-everywhere §5): the server's complete list of the
+        fingerprints of the glosses and messages that still exist and are public → every entry of a user's text
+        not in it is deleted (`CitexService.keep_community`). Internal, as `/citations_register`.
+        `{sha256s: [64 hexadecimal characters], complete: true}`: `complete` must be true (a partial list would
+        delete what exists), the list may be empty, at most 200,000 (a 400 otherwise, never repeating a value).
+        200 `{kept, forgotten}`, counts only; 501 where the cache cannot be listed (Redis)."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        shas = body.get('sha256s') if isinstance(body, dict) else None
+        if (not isinstance(body, dict) or body.get('complete') is not True or not isinstance(shas, list)
+                or len(shas) > 200_000
+                or not all(isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{64}', sha) for sha in shas)):
+            return jsonify({'error': 'sha256s must be a list of at most 200000 fingerprints of 64 hexadecimal characters, '
+                                     'and complete must be true'}), 400
+        try:
+            counts = await self.citex.keep_community({sha.lower() for sha in shas})
+        except NotImplementedError:
+            return jsonify({'error': 'the cache cannot be listed'}), 501
+        log.info("Community texts compared", route='citations_community_keep', count=len(shas),
+                 removed=counts['forgotten'], kept=counts['kept'])
+        return jsonify(counts)
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""

@@ -13,6 +13,7 @@
 import dotenv from 'dotenv';
 import { prisma } from '../lib/prisma';
 import { postLegalApi } from '../norms/resolveReference';
+import { PUBLIC_REPLY, PUBLIC_THREAD } from './communityTexts';
 import { citationsFingerprint, registerCitations } from './community';
 
 dotenv.config();
@@ -47,8 +48,8 @@ async function waitForReading(text: string): Promise<'ready' | 'off' | 'not_read
 async function* publicBodies(): AsyncGenerator<string> {
   for (let after: string | undefined; ;) {
     const page = await prisma.articleThread.findMany({
-      where: { isHidden: false, deletedAt: null, body: { not: '' } },
-      select: { id: true, body: true }, orderBy: { id: 'asc' }, take: PAGE, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      where: { ...PUBLIC_THREAD, ...(after ? { id: { gt: after } } : {}) },
+      select: { id: true, body: true }, orderBy: { id: 'asc' }, take: PAGE,
     });
     if (!page.length) break;
     for (const row of page) yield row.body;
@@ -56,8 +57,8 @@ async function* publicBodies(): AsyncGenerator<string> {
   }
   for (let after: string | undefined; ;) {
     const page = await prisma.articleComment.findMany({
-      where: { isHidden: false, deletedAt: null, body: { not: '' }, thread: { isHidden: false } },
-      select: { id: true, body: true }, orderBy: { id: 'asc' }, take: PAGE, ...(after ? { cursor: { id: after }, skip: 1 } : {}),
+      where: { ...PUBLIC_REPLY, ...(after ? { id: { gt: after } } : {}) },
+      select: { id: true, body: true }, orderBy: { id: 'asc' }, take: PAGE,
     });
     if (!page.length) break;
     for (const row of page) yield row.body;

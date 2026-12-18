@@ -1256,3 +1256,164 @@ async def test_the_forgotten_are_bounded_in_number_and_in_time(everywhere, monke
     assert list(service._forgotten) == [f"{n:064x}" for n in (2, 3, 4)]
     monkeypatch.setattr(service_module, "FORGOTTEN_TTL", -1.0)
     assert service._is_forgotten(f"{4:064x}") is False and f"{4:064x}" not in service._forgotten
+
+
+# ── the nightly comparison with the glosses that still exist ────
+
+@pytest.fixture
+def disk(tmp_path, monkeypatch):
+    """A real filesystem cache (its files are named by the key's digest), in a folder of the test's."""
+    from visualex_api.tools import cache as cache_module
+    monkeypatch.setattr(cache_module, "PERSISTENT_CACHE_DIR", str(tmp_path))
+    monkeypatch.setattr(service_module, "KEEP_GRACE", 0.0)
+    return cache_module.PersistentCache("citex")
+
+
+def shas_of(*texts):
+    return {sha256(text) for text in texts}
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_list_deletes_the_entries_of_texts_that_are_gone_in_both_modes(everywhere, disk, monkeypatch):
+    service = CitexService(FakeClient(), disk)
+    gone, kept = "Una glossa poi cancellata, art. 2043 c.c.", "Una glossa ancora lì, art. 2043 c.c."
+    for text in (gone, kept):
+        await service.register_community(text)
+    await settle(service)
+    monkeypatch.setattr(config, "CITEX_DEDUCED", False)                       # the other mode too
+    for text in (gone, kept):
+        service._served.pop(f"community|{sha256(text)}")
+        await service.register_community(text)
+    await settle(service)
+    assert {await disk.get(community_key(sha256(t), deduced=d)) is not None for t in (gone, kept) for d in (True, False)} == {True}
+
+    assert await service.keep_community(shas_of(kept)) == {"kept": 2, "forgotten": 2}
+    for deduced in (True, False):
+        assert await disk.get(community_key(sha256(gone), deduced)) is None
+        assert (await disk.get(community_key(sha256(kept), deduced)))["text"] == kept
+    assert f"community|{sha256(gone)}" not in service._served and f"community|{sha256(kept)}" in service._served
+    assert service._is_forgotten(sha256(gone)) and not service._is_forgotten(sha256(kept))
+    [answer] = await service.answer([{"sha256": sha256(gone), "context": COMMUNITY}])
+    assert answer["status"] == "unknown"
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_list_never_touches_another_surface_nor_anything_that_is_not_a_users_text(everywhere, disk):
+    service = CitexService(FakeClient(lambda text: [raw(text, "art. 99", articles=["99"])]), disk)
+    note = served(service, NOTE)
+    article = served_article(service, ARTICLE)
+    block = served_block(service, "Il ricorso è accolto, art. 99.")
+    await service.answer([{"sha256": note, "context": CP},
+                          {"sha256": article, "context": {**CP, "surface": "article"}},
+                          {"sha256": block, "context": {"surface": "decision"}}])
+    # What else a namespace may hold: a text whose key is not a community key, and a value that is no text at all.
+    await disk.set("another|key", {"engine": ENGINE, "spans": [], "text": "Un testo di un'altra superficie"})
+    await disk.set("number", 5)
+    before = sorted(path.name for path in disk.directory.glob("*.json"))
+    assert len(before) >= 5
+    assert await service.keep_community(set()) == {"kept": 0, "forgotten": 0}
+    assert sorted(path.name for path in disk.directory.glob("*.json")) == before
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_list_recognises_an_entry_written_before_it_carried_its_surface(everywhere, disk):
+    text = "Una glossa del primo giro"
+    await disk.set(community_key(sha256(text)), {"engine": ENGINE, "spans": [], "text": text})
+    assert "surface" not in await disk.get(community_key(sha256(text)))
+    assert await CitexService(FakeClient(), disk).keep_community(set()) == {"kept": 0, "forgotten": 1}
+    assert await disk.get(community_key(sha256(text))) is None
+    # And a new entry carries it.
+    service = CitexService(FakeClient(reads_gloss), disk)
+    await service.register_community(GLOSS)
+    await settle(service)
+    assert (await disk.get(community_key(sha256(GLOSS))))["surface"] == "community"
+
+
+@pytest.mark.asyncio
+async def test_what_is_younger_than_the_grace_is_kept_whatever_the_list_says(everywhere, disk, monkeypatch):
+    monkeypatch.setattr(service_module, "KEEP_GRACE", 3600.0)
+    service = CitexService(FakeClient(reads_gloss), disk)
+    await service.register_community(GLOSS)
+    await settle(service)
+    assert await service.keep_community(set()) == {"kept": 1, "forgotten": 0}              # written a moment ago
+    # An old entry whose text was registered a moment ago (written again after the list was made) stays too.
+    path = next(disk.directory.glob("*.json"))
+    old = json.loads(path.read_text())
+    old["timestamp"] -= 7200
+    path.write_text(json.dumps(old))
+    assert await service.keep_community(set()) == {"kept": 1, "forgotten": 0}
+    service._registered.clear()                                                            # a process that has not seen it lately
+    assert await service.keep_community(set()) == {"kept": 0, "forgotten": 1}
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_list_reads_the_namespace_one_entry_at_a_time(everywhere, disk):
+    for n in range(30):
+        await disk.set(f"engine|{n}", {"engine": ENGINE, "spans": []})
+    live = 0
+    peak = 0
+    original = disk.entries
+
+    def watching():
+        nonlocal live, peak
+        for item in original():
+            live += 1
+            peak = max(peak, live)
+            yield item
+            live -= 1
+    disk.entries = watching
+    await CitexService(FakeClient(), disk).keep_community(set())
+    assert peak == 1
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_list_route_checks_what_it_is_sent(everywhere, disk):
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(reads_gloss), disk)
+    post = lambda body: controller.app.test_client().post("/citations_community_keep", json=body)
+    for wrong in (None, {}, [], {"sha256s": []}, {"sha256s": [], "complete": False}, {"sha256s": [], "complete": "true"},
+                  {"complete": True}, {"sha256s": "a" * 64, "complete": True}, {"sha256s": ["segreto"], "complete": True},
+                  {"sha256s": ["a" * 63], "complete": True}, {"sha256s": [5], "complete": True},
+                  {"sha256s": ["a" * 64] * 200_001, "complete": True}):
+        refused = await post(wrong)
+        assert refused.status_code == 400 and "segreto" not in json.dumps(await refused.get_json())
+    assert (await (await post({"sha256s": [], "complete": True})).get_json()) == {"kept": 0, "forgotten": 0}
+    await controller.citex.register_community(GLOSS)
+    await settle(controller.citex)
+    answer = await post({"sha256s": [sha256(GLOSS).upper()], "complete": True})
+    assert answer.status_code == 200 and (await answer.get_json()) == {"kept": 1, "forgotten": 0}
+
+
+@pytest.mark.asyncio
+async def test_a_cache_that_cannot_be_listed_is_a_501(everywhere):
+    controller = NormaController()
+    controller.citex = CitexService(FakeClient(), MemoryCache())              # no `entries`
+    answer = await controller.app.test_client().post("/citations_community_keep", json={"sha256s": [], "complete": True})
+    assert answer.status_code == 501
+
+
+def test_the_ingress_does_not_route_the_nightly_comparison_either():
+    caddy = (Path(__file__).resolve().parents[3] / "infra" / "ingress" / "Caddyfile").read_text(encoding="utf-8")
+    [listed] = re.findall(r"@legal \{\s*path ([^\n]+)", caddy)
+    prefixes = [entry.rstrip("*") for entry in listed.split()]
+    assert not any("/citations_community_keep".startswith(prefix) for prefix in prefixes)
+
+
+@pytest.mark.asyncio
+async def test_a_text_registered_while_the_cache_is_being_read_is_not_deleted(everywhere, disk, monkeypatch):
+    monkeypatch.setattr(service_module, "KEEP_GRACE", 3600.0)
+    service = CitexService(FakeClient(), disk)
+    text = "Una glossa scritta di nuovo mentre la notte conta"
+    await disk.set(community_key(sha256(text)), {"engine": ENGINE, "spans": [], "text": text, "surface": "community"})
+    path = next(disk.directory.glob("*.json"))
+    old = json.loads(path.read_text())
+    old["timestamp"] -= 7200                                                   # old enough: the list says it is gone
+    path.write_text(json.dumps(old))
+    original = disk.entries
+
+    def registered_meanwhile():
+        yield from original()
+        service._registered[sha256(text)] = time.time()                       # registered while the scan was running
+    disk.entries = registered_meanwhile
+    assert await service.keep_community(set()) == {"kept": 1, "forgotten": 0}
+    assert (await disk.get(community_key(sha256(text))))["text"] == text and not service._is_forgotten(sha256(text))
