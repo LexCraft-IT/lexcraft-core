@@ -1,6 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, stat, statfs } from 'node:fs/promises';
-import path from 'node:path';
 import { z } from 'zod';
 import { Prisma } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
@@ -91,7 +90,7 @@ export function countsOf(work: WorkArchive): Record<string, number> {
 
 /** What first start makes, untouched: one main register, one firm, its self member, the catalogue's rules (and the log). */
 const FIRST_START: Partial<Record<ExportedModel, (tx: WorkTx, userId: string) => Promise<number>>> = {
-  WorkRegister: (tx, userId) => tx.workRegister.count({ where: { NOT: { userId, kind: 'main', parentId: null, deletedAt: null } } }),
+  WorkRegister: (tx, userId) => tx.workRegister.count({ where: { OR: [{ NOT: { userId, kind: 'main', parentId: null, deletedAt: null } }, { version: { not: 1 } }] } }),
   WorkOrganisation: (tx) => tx.workOrganisation.count({ where: { version: { not: 1 } } }).then(async (edited) => edited + Math.max(0, (await tx.workOrganisation.count()) - 1)),
   WorkMember: (tx, userId) => tx.workMember.count({ where: { OR: [{ userId: { not: userId } }, { userId: null }, { version: { not: 1 } }] } }),
   WorkRule: (tx) => tx.workRule.count({ where: { OR: [{ origin: { notIn: ['lexcraft', 'example'] } }, { version: { not: 1 } }] } }),
@@ -310,8 +309,8 @@ export async function applyArchiveImport(userId: string, previewId: string): Pro
       for (const file of work.files) {
         const data = await readChecked(reader, file);
         if (data === null) throw archiveRefusal('archive_file_missing', 'Un documento dell’archivio non corrisponde a quello esportato: l’importazione non è stata fatta.');
-        // A file already in a store under that id is not this archive's to replace (an archive made up to overwrite one).
-        if (await stored(file, userId, documentStore?.dir, attoRows)) throw archiveRefusal('archive_not_archive', NOT_ARCHIVE);
+        // A file a row of this computer points to is not this archive's to replace (an archive made up to overwrite one).
+        if (await stored(file)) throw archiveRefusal('archive_not_archive', NOT_ARCHIVE);
         if (file.kind === 'document' && documentStore) {
           keys.set(file.id, await writeVersionFile(documentStore, file.id, data));
           written.push(() => removeVersionFile(documentStore, file.id));
@@ -343,14 +342,14 @@ export async function applyArchiveImport(userId: string, previewId: string): Pro
   }
 }
 
-/** Whether a file with that id is in this computer's store already. */
-async function stored(file: WorkArchive['files'][number], userId: string, documents: string | undefined, attoRows: Map<string, Record<string, unknown>>): Promise<boolean> {
-  const config = storeConfig();
-  const where =
-    file.kind === 'document'
-      ? documents && path.join(documents, file.id)
-      : config && attoRows.get(file.id) && path.join(config.dir, userId, String(attoRows.get(file.id)?.dossierId), file.id);
-  return where ? stat(where).then(() => true, () => false) : false;
+/**
+ * Whether a row of this computer already uses that file's id. A file in a store with no row is an orphan (an apply cut
+ * short before its commit) and may be written over; a file a row points to never is.
+ */
+async function stored(file: WorkArchive['files'][number]): Promise<boolean> {
+  const where = { where: { id: file.id }, select: { id: true } } as const;
+  const row = file.kind === 'document' ? await workDb.workDocumentVersion.findUnique(where) : await workDb.praticaFile.findUnique(where);
+  return row !== null;
 }
 
 const pick = (counts: Record<string, number>) => ({ practices: counts.practices, documents: counts.documents, attiFiles: counts.attiFiles });

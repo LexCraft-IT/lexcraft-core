@@ -165,6 +165,13 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     // The preview wrote nothing.
     expect(await prisma.workPractice.count()).toBe(0);
 
+    // An orphan left by an apply cut short before its commit, under a version's id: written over, never in the way.
+    const reader = await AesZipReader.open(archive, PASSWORD, { strict: true });
+    const work = JSON.parse((await reader.read(reader.entry('lexcraft-work.json')!, 50_000_000)).toString('utf8'));
+    await reader.close();
+    fs.mkdirSync(process.env.WORK_FILES_DIR as string, { recursive: true });
+    fs.writeFileSync(path.join(process.env.WORK_FILES_DIR as string, work.files[0].id), 'orfano');
+
     const applied = await api.post(`/archive/import/${preview.body.previewId}/apply`, {});
     expect(applied.status).toBe(200);
     expect(applied.body).toMatchObject({ imported: true, counts: { practices: 1 } });
