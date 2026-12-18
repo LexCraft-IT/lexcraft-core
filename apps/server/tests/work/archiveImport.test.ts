@@ -66,6 +66,7 @@ describe('the format of lexcraft-work.json', () => {
     const row = revive('WorkLetterhead', { id: 'l', logo: 'AQID', createdAt: '2026-12-18T10:00:00.000Z', userish: PROFILE, logoType: null }, ['createdAt'], ['logo'], 'nuovo');
     expect(row).toEqual({ id: 'l', logo: Buffer.from([1, 2, 3]), createdAt: new Date('2026-12-18T10:00:00.000Z'), userish: 'nuovo', logoType: null });
     expect(String(revive('DossierItem', { content: null }, [], [], 'x').content)).toMatch(/DbNull/);
+    expect(revive('TrashEntry', { payload: { items: [{ proposedBy: PROFILE }] } }, [], [], 'nuovo')).toEqual({ payload: { items: [{ proposedBy: 'nuovo' }] } });
   });
 
   it('knows every nullable JSON column of the archive', () => {
