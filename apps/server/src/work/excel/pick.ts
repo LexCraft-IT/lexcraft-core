@@ -19,6 +19,9 @@ import { excelRefusal } from './refusals';
  * - stdin, the answer, exactly one line per request:
  *   `pick id=<uuid> path=<base64 of the UTF-8 absolute path>`  the lawyer chose a file;
  *   `pick id=<uuid> cancel`                                    the lawyer closed the dialog.
+ *   For an archive opened (`mode=open ext=zip`, «Importa tutto»), the shell may add ` saved=<base64 of the UTF-8 password>`
+ *   after the path: the password its keychain keeps for an archive of that file name. It is ignored on any other request,
+ *   kept only for the request it answers (`requestPickWithSaved`), never logged.
  *   Base64 is the standard alphabet with padding. An answer for an id that is not pending (late, or invented) is ignored.
  *   An answer whose path is empty, not absolute, has a `..` segment or does not end in the extension asked (for `open`
  *   of a workbook, a macro or binary workbook, `.xlsm`, `.xlsb`, `.xls`, is refused with its own reason) is refused with a
@@ -42,9 +45,14 @@ export type PickRequest = {
   cancelled: string;
 };
 
+/** What the shell answered: the path, and for an archive opened the password its keychain keeps for that name, if any. */
+export type Picked = { path: string; saved: string | null };
+
 export type ShellPicker = {
   /** Asks the shell for a path: resolves to a path `assertWorkbookPath` accepted, or rejects with a 409. */
   request: (request: PickRequest) => Promise<string>;
+  /** The same, with the saved password the shell may send for an archive opened. */
+  requestPicked: (request: PickRequest) => Promise<Picked>;
   /** A line read from the shell's stdin: true when it was a well-formed answer (whether or not a request was waiting for it). */
   handleLine: (line: string) => boolean;
   /** Whether a request is waiting for the shell. */
@@ -53,10 +61,10 @@ export type ShellPicker = {
   close: () => void;
 };
 
-type Waiting = { id: string; request: PickRequest; settle: (outcome: { path: string } | { error: AppError }) => void; timer: ReturnType<typeof setTimeout> };
+type Waiting = { id: string; request: PickRequest; settle: (outcome: Picked | { error: AppError }) => void; timer: ReturnType<typeof setTimeout> };
 
 const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
-const ANSWER = new RegExp(`^pick id=(${UUID}) (?:(cancel)|path=([A-Za-z0-9+/]*={0,2}))$`);
+const ANSWER = new RegExp(`^pick id=(${UUID}) (?:(cancel)|path=([A-Za-z0-9+/]*={0,2})(?: saved=([A-Za-z0-9+/]+={0,2}))?)$`);
 
 const b64 = (text: string): string => Buffer.from(text, 'utf8').toString('base64');
 
@@ -82,7 +90,7 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
   const { write, timeoutMs = PICK_TIMEOUT_MS, newId = () => crypto.randomUUID() } = options;
   let waiting: Waiting | null = null;
 
-  const finish = (outcome: { path: string } | { error: AppError }) => {
+  const finish = (outcome: Picked | { error: AppError }) => {
     const current = waiting;
     if (!current) return;
     waiting = null;
@@ -90,21 +98,24 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
     current.settle(outcome);
   };
 
+  const requestPicked = (request: PickRequest): Promise<Picked> => {
+    if (waiting) return Promise.reject(excelRefusal('excel_choice_pending', 'Una scelta di file è già in corso: completarla o annullarla.'));
+    return new Promise<Picked>((resolve, reject) => {
+      const id = newId();
+      const timer = setTimeout(() => finish({ error: excelRefusal('excel_no_choice', 'Nessun file scelto.') }), timeoutMs);
+      timer.unref?.();
+      waiting = { id, request, timer, settle: (outcome) => ('path' in outcome ? resolve(outcome) : reject(outcome.error)) };
+      try {
+        write(`LEXCRAFT_PICK id=${id} mode=${request.mode} name=${b64(request.name)} ext=${request.ext}\n`);
+      } catch {
+        finish({ error: excelRefusal('excel_no_shell', 'La scelta del file non è disponibile.', 503) });
+      }
+    });
+  };
+
   return {
-    request(request) {
-      if (waiting) return Promise.reject(excelRefusal('excel_choice_pending', 'Una scelta di file è già in corso: completarla o annullarla.'));
-      return new Promise<string>((resolve, reject) => {
-        const id = newId();
-        const timer = setTimeout(() => finish({ error: excelRefusal('excel_no_choice', 'Nessun file scelto.') }), timeoutMs);
-        timer.unref?.();
-        waiting = { id, request, timer, settle: (outcome) => ('path' in outcome ? resolve(outcome.path) : reject(outcome.error)) };
-        try {
-          write(`LEXCRAFT_PICK id=${id} mode=${request.mode} name=${b64(request.name)} ext=${request.ext}\n`);
-        } catch {
-          finish({ error: excelRefusal('excel_no_shell', 'La scelta del file non è disponibile.', 503) });
-        }
-      });
-    },
+    request: (request) => requestPicked(request).then((picked) => picked.path),
+    requestPicked,
 
     handleLine(line) {
       const match = ANSWER.exec(line.replace(/\r$/, ''));
@@ -119,8 +130,10 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
       try {
         const copy = current.request.ext === 'zip' ? ZIP_PATH_COPY : PATH_COPY;
         if (chosen === null) throw excelRefusal('excel_path', copy);
-        if (current.request.ext === 'zip') finish({ path: assertZipPath(chosen) });
-        else finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen) });
+        const archiveOpened = current.request.ext === 'zip' && current.request.mode === 'open';
+        const saved = archiveOpened && match[4] ? decodeUtf8(match[4]) : null;
+        if (current.request.ext === 'zip') finish({ path: assertZipPath(chosen), saved: saved || null });
+        else finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen), saved: null });
       } catch (error) {
         finish({ error: error instanceof AppError ? error : excelRefusal('excel_path', current.request.ext === 'zip' ? ZIP_PATH_COPY : PATH_COPY) });
       }
@@ -169,4 +182,10 @@ export function tellShell(line: string): boolean {
 export function requestPick(request: PickRequest): Promise<string> {
   if (!shell) return Promise.reject(excelRefusal('excel_no_shell', "La scelta del file non è disponibile: serve l'app.", 503));
   return shell.request(request);
+}
+
+/** The same, with the password the shell's keychain keeps for an archive opened (`saved`), if it sent one. */
+export function requestPickWithSaved(request: PickRequest): Promise<Picked> {
+  if (!shell) return Promise.reject(excelRefusal('excel_no_shell', "La scelta del file non è disponibile: serve l'app.", 503));
+  return shell.requestPicked(request);
 }

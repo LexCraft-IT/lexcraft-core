@@ -281,6 +281,13 @@ export const ACTIVITY = {
       .object({ result: z.enum(ARCHIVE_RESULTS), rows: count, practices: count, documents: count, attiFiles: count, kilobytes: count, workbook: z.boolean(), keychain: z.boolean(), ms: count })
       .strict(),
   },
+  /** «Importa tutto», its preview or its apply, however it ended: what the archive holds, in counts, and the files that did not match. */
+  archive_imported: {
+    version: 1,
+    schema: z
+      .object({ step: z.enum(['preview', 'apply']), result: z.enum(ARCHIVE_RESULTS), formatVersion: count, rows: count, practices: count, documents: count, attiFiles: count, badFiles: count, ms: count })
+      .strict(),
+  },
   letterhead_saved: {
     version: 1,
     schema: z.object({ logo: z.boolean(), above: count, below: count, font: z.enum(['Times New Roman', 'Garamond', 'Georgia', 'Arial', 'Calibri']), size: count, pageNumbers: z.boolean() }).strict(),

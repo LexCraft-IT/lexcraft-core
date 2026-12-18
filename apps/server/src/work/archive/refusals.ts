@@ -11,6 +11,16 @@ export const ARCHIVE_REFUSALS = [
   'archive_password',
   'archive_no_store',
   'archive_file_missing',
+  // «Importa tutto».
+  'archive_not_empty',
+  'archive_not_archive',
+  'archive_unreadable',
+  'archive_wrong_password',
+  'archive_newer',
+  'archive_preview_gone',
+  'archive_import_failed',
+  'archive_no_room',
+  'archive_no_saved_password',
 ] as const;
 
 export type ArchiveRefusal = (typeof ARCHIVE_REFUSALS)[number];

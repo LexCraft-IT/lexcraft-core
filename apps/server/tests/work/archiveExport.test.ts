@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { AesZipReader } from '../../src/work/archive/aesZip';
 import { archiveRow, extensionOf, practiceTasks } from '../../src/work/archive/rows';
-import { keychainLine } from '../../src/work/archive/lines';
+import { archiveName, keychainLine } from '../../src/work/archive/lines';
 import { passwordProblem, proposePhrase } from '../../src/work/archive/passwords';
 import { PROFILE } from '../../src/work/archive/tables';
 import { WORDS_IT } from '../../src/work/archive/wordsIt';
@@ -51,6 +51,11 @@ describe('the password of an archive', () => {
       expect(passwordProblem(phrase)).toBeNull();
     }
     expect(proposePhrase(() => 0)).toBe('abaco-abaco-abaco-abaco-abaco');
+  });
+
+  it('proposes a name with the day and the time in Rome, nothing else', () => {
+    expect(archiveName(new Date('2026-12-18T15:05:00Z'))).toBe('LexCraft-tutto-2026-12-18-1605.zip');
+    expect(archiveName(new Date('2026-07-01T22:30:00Z'))).toBe('LexCraft-tutto-2026-07-02-0030.zip');
   });
 
   it('goes to the shell, if asked, as one line in base64', () => {
@@ -147,7 +152,7 @@ describe.skipIf(!onLocalFile)('POST /api/work/archive/export', () => {
     const shell = fakeShell();
     const answered = api.post('/archive/export', body).then((res) => res);
     await wait(() => shell.lines.length === 1, 'the pick line');
-    expect(shell.pick().name).toMatch(/^LexCraft-tutto-\d{4}-\d{2}-\d{2}\.zip$/);
+    expect(shell.pick().name).toMatch(/^LexCraft-tutto-\d{4}-\d{2}-\d{2}-\d{4}\.zip$/);
     if (target === null) shell.cancel();
     else shell.choose(target);
     return { res: await answered, shell };

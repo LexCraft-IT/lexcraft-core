@@ -680,6 +680,20 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   archive is written beside the target under a temporary name and put in place by `excel/file.ts`'s `placeFile`. One at a
   time; the typed event `archive_exported` holds counts only. `dati-personali.json` is `accountExportData` of
   `controllers/authController.ts`, what `GET /api/auth/export` answers.
+- «Importa tutto» (the same spec, «Importa tutto»; `src/work/archive/import.ts`, `format.ts`; `POST /api/work/archive/import/preview`
+  with the password or `useSaved` (the one the shell's keychain sends with the path, ` saved=`, for an archive of that name),
+  then `.../:previewId/apply`). Only while Work is empty: every Work table holds only what first start made, unchanged
+  (`isEmptyWork`, checked again inside the apply's transaction), since the import replaces it. The preview opens the archive the shell's «Open» dialog gave in strict mode, brings `lexcraft-work.json` to
+  the current format (`format.ts`: `CURRENT`, one adapter per older version with its test; a later version, or a later
+  local migration than this app's, is refused with words), reads every file through against the index's size and
+  `sha256`, writes nothing and holds what it found, with the password, for 15 minutes in memory. The apply checks the
+  disk's room, writes the files first under their rows' ids with this computer's keys (names no row points to yet), then
+  one transaction (10 minutes; foreign keys checked at its commit) that clears what first start made, writes
+  every row as it was (ids kept, `"<profile>"` made this profile, instants and bytes revived from the table's `dates` and
+  `bytes`, a null of a nullable JSON column as `DbNull`, `NULLABLE_JSON` held to the schema by its test) and adds the
+  catalogue's rules the archive lacks. Any failure removes the files written and leaves Work as it was. One export or
+  import at a time (`lock.ts`); the typed event `archive_imported` holds counts only. `tests/work/archiveImport.test.ts`
+  exports, empties Work, changes the stores' keys (another computer) and imports under another profile.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

@@ -9,6 +9,7 @@ import { hasNoNul } from '../lingo/noNul';
 import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
 import { checkPasswordSchema, exportArchive, exportArchiveSchema } from './archive/export';
+import { applyArchiveImport, applyArchiveSchema, previewArchiveImport, previewArchiveSchema } from './archive/import';
 import { passwordProblem, proposePhrase, MIN_CHARACTERS, MIN_WORDS } from './archive/passwords';
 import { exportSchema, exportWorkbook } from './excel/export';
 import { exportFirmWorkbook, firmExportSchema } from './excel/firmExport';
@@ -68,7 +69,8 @@ import { sourceOfRequest } from './author';
  * - Excel (spec §5.8, §5.10): `GET /excel`, `POST /excel/export` and `POST /excel/import/preview` then `.../:previewId/apply`,
  *   through the shell's file dialog (`excel/pick.ts`).
  * - «Esporta tutto» (`archive/`): `GET /archive` (a phrase and the rules), `POST /archive/password` (a password checked),
- *   `POST /archive/export` (the encrypted zip, through the shell's dialog).
+ *   `POST /archive/export` (the encrypted zip, through the shell's dialog), `POST /archive/import/preview` then
+ *   `.../:previewId/apply` («Importa tutto», into an empty Work).
  * - Not here yet: the Excel link and the mirror (later pull requests); the registers' merge and archive (with the branches).
  */
 const router = Router();
@@ -810,6 +812,18 @@ router.post('/archive/password', (req, res) => {
 router.post('/archive/export', async (req, res) => {
   noQuerySchema.parse(req.query);
   res.json(await exportArchive(who(req), exportArchiveSchema.parse(req.body ?? {})));
+});
+// «Importa tutto»: the preview asks the shell for the archive and the password opens it; the apply writes it, only into
+// an empty Work (`archive/import.ts`).
+router.post('/archive/import/preview', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await previewArchiveImport(who(req), previewArchiveSchema.parse(req.body ?? {})));
+});
+router.post('/archive/import/:previewId/apply', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  applyArchiveSchema.parse(req.body ?? {});
+  if (!/^[0-9a-f-]{36}$/.test(req.params.previewId)) throw new AppError(404, 'Anteprima non trovata o scaduta: rifarla.');
+  res.json(await applyArchiveImport(who(req), req.params.previewId));
 });
 
 // A dossier with a live practice is not deleted from under it (src/trash/dossierGuard.ts).
