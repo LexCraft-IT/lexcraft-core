@@ -634,6 +634,17 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   39 values, partial costs, several collections, court holidays, parties with no column, a code twice); the typed event keeps counts only.
   `tests/work/excelFirmExport.test.ts` (routes, with a round trip through the import), `excelTemplateEngine.test.ts` (the engine, days worked
   out by hand from the formulas).
+- The encrypted zip of «Esporta tutto» (`docs/superpowers/specs/2026-12-17-desktop-export-all-design.md`, «Encryption»;
+  `src/work/archive/aesZip.ts`, over `node:crypto` and `node:zlib`, since fflate does not encrypt): WinZip's AES format,
+  every entry AES-256 AE-2 (PBKDF2-SHA1 1,000 rounds, AES-CTR with a little-endian counter from 1, HMAC-SHA1 cut to
+  10 bytes), so 7-Zip, Keka, WinRAR and libarchive open it and the Finder's Archive Utility does not. The writer streams
+  each entry into `<path>.part` (mode 600) and writes its sizes back into its header, renames the file at `close()`,
+  and removes it at `abort()`; an entry past 4 GB is refused, an archive past 4 GB or 65,535 entries gets the Zip64
+  records. The reader takes AE-1 and AE-2, AES-128 to 256 and entries in clear, refuses ZIP's old cipher, checks the
+  password on the verifier, and streams an entry from its offset, throwing `ZipIntegrityError` at the end when the MAC,
+  the CRC (AE-1) or the size fail, so what it gives is written somewhere that can be thrown away. Names are never
+  encrypted: they carry codes and numbers only. `tests/work/aesZip.test.ts` reads archives pyzipper wrote and holds the
+  writer to an archive pyzipper and `bsdtar` opened (`tests/work/fixtures/aesZip/README.md`).
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`
