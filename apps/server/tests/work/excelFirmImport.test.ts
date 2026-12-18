@@ -1183,7 +1183,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
   });
 
-  it('refuses what the template allows and the app does not, each with its own reason: no day and no computation, a computation from a computed event, the cascade', async () => {
+  it('creates the events with no day and no computation, and refuses a computation from a computed event or from an undated one, the cascade with its own reason', async () => {
     const api = await lawyer();
     const hand = (code: string, extra: Record<string, Cell>): Record<string, Cell> => ({ ID: code, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `${code} [PROVA]`, ...extra });
     const rows: Rows = {
@@ -1194,20 +1194,28 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
         hand('E-0002', { 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' }),
         // Computed from a computed event: the template cannot give it, the app does not accept it.
         hand('E-0003', { 'Calcolato da (ID evento)': 'E-0002', Regola: 'MEM-171TER-1' }),
-        // Neither a day nor a computation.
+        // Neither a day nor a computation: an undated event, which the app raises as «Senza data» (#994).
         hand('E-0004', {}),
-        // The cascade: its origin is the one above, which is refused.
+        // Computed from the undated one: refused, an origin must have a day written by hand.
         hand('E-0005', { 'Calcolato da (ID evento)': 'E-0004', Regola: 'MEM-171TER-1' }),
+        // The cascade: its origin is a refused row.
+        hand('E-0007', { 'Calcolato da (ID evento)': 'E-0003', Regola: 'MEM-171TER-1' }),
       ],
     };
     const res = await preview(api, fakeShell(), firm(rows));
     const events = sheetReport(res, 'events');
     const reasonOf = (code: string) => events.rows.find((row) => row.code === code)?.reasons[0];
-    expect(events.counts).toMatchObject({ create: 2, invalid: 3 });
-    expect(reasonOf('E-0004')).toBe("Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.");
+    expect(events.counts).toMatchObject({ create: 3, invalid: 3 });
+    expect(events.rows.find((row) => row.code === 'E-0004')).toMatchObject({ outcome: 'create', reasons: [] });
     expect(reasonOf('E-0003')).toMatch(/non ha una data scritta a mano/);
+    expect(reasonOf('E-0005')).toMatch(/è senza data/);
     // Its origin is a row of the file that is refused: not missing, not imported.
-    expect(reasonOf('E-0005')).toBe("L'evento di partenza è tra le righe non importate.");
+    expect(reasonOf('E-0007')).toBe("L'evento di partenza è tra le righe non importate.");
+    const made = await apply(api, res.body.previewId, CHOOSE(res));
+    expect(made.status).toBe(200);
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0004' } })).toMatchObject({ date: null, originEventId: null, ruleCode: null });
+    // The same file again: the undated event is unchanged.
+    expect(eventRow(await preview(api, fakeShell(), firm(rows)), 'E-0004')).toBeUndefined();
     // An origin that is nowhere keeps «non esiste», and the two are grouped apart, without the codes.
     const nowhere = await preview(api, fakeShell(), firm({ ...BASE, events: [...rows.events!, hand('E-0006', { 'Calcolato da (ID evento)': 'E-0777', Regola: 'MEM-171TER-1' })] }));
     expect(sheetReport(nowhere, 'events').rows.find((row) => row.code === 'E-0006')?.reasons).toEqual(["L'evento di partenza E-0777 non esiste."]);
@@ -1215,9 +1223,11 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
       expect.arrayContaining([
         { reason: "L'evento di partenza è tra le righe non importate.", rows: 1 },
         { reason: "L'evento di partenza non esiste.", rows: 1 },
+        { reason: "L'evento di partenza non ha una data scritta a mano: è senza data.", rows: 1 },
       ]),
     );
-    expect(events.refusedBy.map((entry) => entry.reason)).toEqual(expect.arrayContaining(["Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro."]));
+    // The reasons that name a code are counted under a text with none.
+    expect(JSON.stringify(events.refusedBy)).not.toMatch(/E-000/);
   });
 
   it('keeps a title longer than the app\'s limit: cut with «…» at the limit, the whole text in the notes once, a second import unchanged', async () => {
@@ -1254,7 +1264,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
 
   it('counts every refused row by its reason, listed or not, with no code or name of the file in the reason', async () => {
     const api = await lawyer();
-    const refused = Array.from({ length: 520 }, (_, at): Record<string, Cell> => ({ ID: `E-${String(at + 10).padStart(4, '0')}`, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `Senza data ${at} [PROVA]` }));
+    const refused = Array.from({ length: 520 }, (_, at): Record<string, Cell> => ({ ID: `E-${String(at + 10).padStart(4, '0')}`, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `Con un\'ora e senza data ${at} [PROVA]`, Ora: { time: '09:30' } }));
     const rows: Rows = {
       ...BASE,
       proceedings: [...(BASE.proceedings as Record<string, Cell>[]), { Codice: 'P-001-B', Pratica: 'ROSSI C. BIANCHI' }, { Codice: 'P-001-C', Pratica: 'P-001/2024' }],
@@ -1279,7 +1289,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(events.rows.length).toBe(500);
     expect(events.counts.invalid).toBe(529);
     expect(events.refusedBy).toEqual([
-      { reason: "Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.", rows: 520 },
+      { reason: 'Ora: si indica solo con una data scritta a mano.', rows: 520 },
       { reason: 'La regola non esiste.', rows: 3 },
       { reason: "Il procedimento non esiste (né nell'app né nel file).", rows: 2 },
       { reason: 'Procedimento: Codice procedimento non valido (esempio: P-001-A).', rows: 2 },

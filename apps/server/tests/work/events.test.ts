@@ -25,12 +25,13 @@ describe.skipIf(!onLocalFile)('events with a hand-written date', () => {
     expect((await api.get('/events?practice=P-001&status=to_do')).body.events).toHaveLength(1);
   });
 
-  it('refuses what has no date, both ways of dating, a time on a computed date, and unknown or closed targets', async () => {
+  it('refuses both ways of dating, a rule alone, a time with no date or on a computed date, and unknown or closed targets', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const h = await handEvent(api, proceeding.code, '2027-03-10');
     const base = { proceeding: proceeding.code, type: 'deadline', title: 'x' };
-    expect((await api.post('/events', base)).status).toBe(400);
+    // Neither a date nor an origin is an undated event (T199, tests/work/undatedEvents.test.ts); a time then has no day to be on.
+    expect((await api.post('/events', { ...base, time: '10:00' })).status).toBe(400);
     expect((await api.post('/events', { ...base, date: '2027-03-10', origin: h.code, rule: 'COST-CONV-70' })).status).toBe(400);
     expect((await api.post('/events', { ...base, origin: h.code })).status).toBe(400);
     expect((await api.post('/events', { ...base, rule: 'COST-CONV-70' })).status).toBe(400);

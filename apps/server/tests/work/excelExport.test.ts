@@ -161,6 +161,45 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     expect(cellOf(practices, 'Giorni alla prossima data (calcolato)', 2).value).toBe(card.nextEvent.daysLeft);
   });
 
+  it('writes an event with no date as a row with an empty «Data», an empty effective date and the «Senza data» alarm, in its place after the dated ones', async () => {
+    const api = await lawyer();
+    const { practice, proceeding } = await made(api);
+    const none = (await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: CANARIES[2] })).body;
+    const dated = await handEvent(api, proceeding.code, '2099-01-01');
+    expect(none.alarm).toMatchObject({ code: 'no_date' });
+    const shell = fakeShell();
+    const target = path.join(folder(), 'senza-data.xlsx');
+    const answered = api.post('/excel/export', {}).then((res) => res);
+    await wait(() => shell.lines.length === 1, 'the request line');
+    shell.choose(target);
+    expect((await answered).status).toBe(200);
+    const workbook = await readWorkbook(new Uint8Array(fs.readFileSync(target)));
+    const events = workbook.getWorksheet('Eventi')!;
+    expect(events.rowCount).toBe(3);
+    // The workbook lists the events by code, as it always did; the undated one has nothing in its date columns.
+    expect([2, 3].map((row) => cellOf(events, 'Codice', row).value)).toEqual([none.code, dated.code]);
+    expect(cellOf(events, 'Data', 2).value).toBeNull();
+    expect(cellOf(events, 'Data effettiva (calcolato)', 2).value).toBeNull();
+    expect(cellOf(events, 'Data calcolata (calcolato)', 2).value).toBeNull();
+    expect(cellOf(events, 'Evento di partenza', 2).value).toBeNull();
+    expect(cellOf(events, 'Regola', 2).value).toBeNull();
+    expect(cellOf(events, 'Titolo', 2).value).toBe(CANARIES[2]);
+    expect((cellOf(events, 'Data', 3).value as Date).toISOString().slice(0, 10)).toBe('2099-01-01');
+    // The practice's card says what the page says: «Senza data» is its alarm, the dated event its next one.
+    const practices = workbook.getWorksheet('Pratiche')!;
+    expect(cellOf(practices, 'Codice', 2).value).toBe(practice.code);
+    expect(cellOf(practices, 'Allarme (calcolato)', 2).value).toBe('Senza data');
+    expect((cellOf(practices, 'Prossima data (calcolato)', 2).value as Date).toISOString().slice(0, 10)).toBe('2099-01-01');
+    // The round trip: the file is read back as the register it was made from, the undated event unchanged.
+    const again = api.post('/excel/import/preview', {}).then((res) => res);
+    await wait(() => shell.lines.length === 2, 'the pick line');
+    shell.choose(target);
+    const read = await again;
+    expect(read.status).toBe(200);
+    expect(read.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    expect(read.body.totals.unchanged).toBeGreaterThan(3);
+  });
+
   it('puts no internal id and no raw field name in the log sheet, and shows the trash and the way back in Italian', async () => {
     const api = await lawyer();
     const { practice, proceeding } = await made(api);

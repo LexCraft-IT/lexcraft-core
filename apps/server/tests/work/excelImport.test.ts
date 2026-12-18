@@ -147,6 +147,27 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(await snapshot()).toBe(before);
   });
 
+  it('leaves a register with an undated event as it is when the file is its export (T199), and brings the event into an empty register undated', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const none = (await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Da datare' })).body;
+    const shell = fakeShell();
+    const bytes = await exportBytes(api, shell);
+    const before = await snapshot();
+    const res = await preview(api, shell, bytes);
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0 });
+    expect(await snapshot()).toBe(before);
+
+    const other = await lawyer('avvocato-secondo');
+    const into = await preview(other, shell, bytes);
+    expect(into.status).toBe(200);
+    expect(into.body.totals).toMatchObject({ conflict: 0, invalid: 0 });
+    expect((await apply(other, into.body.previewId)).status).toBe(200);
+    expect((await other.get(`/events/${none.code}`)).body).toMatchObject({ title: 'Da datare', date: null, origin: null, effectiveDate: null, alarm: { code: 'no_date' } });
+  });
+
   it('creates a whole register from the export of another, the computed dates the same, every log row marked as an import', async () => {
     const first = await lawyer('avvocato-primo');
     const { practice, proceeding, hearing, term } = await rich(first);
@@ -267,7 +288,6 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
       ev({ code: 'E-0016', origin: hearing.code }),
       ev({ code: 'E-0017', rule: 'MEM-171TER-1', date: '2027-09-12' }),
       ev({ code: 'E-0018', date: '2027-09-12', manualOverride: '2027-09-13' }),
-      ev({ code: 'E-0019' }),
       ev({ code: 'E-0020', origin: 'E-0021', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0021', origin: 'E-0020', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0022', origin: 'E-0023', rule: 'MEM-171TER-1' }),
@@ -287,7 +307,7 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(why('E-0016').reasons[0]).toMatch(/regola e l'evento di partenza/);
     expect(why('E-0017').reasons[0]).toMatch(/regola e l'evento di partenza/);
     expect(why('E-0018').reasons).toEqual(['Data scritta a mano: si indica solo su un evento calcolato.']);
-    expect(why('E-0019').reasons[0]).toMatch(/non entrambe, non nessuna/);
+    expect(why('E-0015').reasons[0]).toMatch(/non entrambe/);
     // Two computed events that name each other have no origin written by hand: both fall.
     expect(why('E-0020').reasons[0]).toMatch(/non ha una data scritta a mano/);
     expect(why('E-0021').reasons[0]).toMatch(/non ha una data scritta a mano|tra le righe non importate/);
@@ -297,12 +317,82 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(why('E-0025')).toMatchObject({ outcome: 'invalid', reasons: ['Ora: non è un orario (si scrive HH:MM).'] });
     expect(why('E-0026').reasons).toEqual(["Ora: si indica solo con una data scritta a mano."]);
     expect(why('E-0027').outcome).toBe('invalid');
-    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 16 });
+    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 15 });
     // Nothing is left to apply: everything is skipped, and nothing is written.
     expect(res.body.canApply).toBe(true);
     const before = await snapshot();
-    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 16, conflict: 0 } });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 15, conflict: 0 } });
     expect(await snapshot()).toBe(before);
+  });
+
+  it('takes an event with neither a date nor a computation, as the app has them (T199): created, undated, dated, and refused where the app would refuse', async () => {
+    const api = await lawyer();
+    const { proceeding, hearing, term } = await rich(api);
+    const plain = await handEvent(api, proceeding.code, '2027-04-01', { type: 'deadline', title: 'Da lasciare senza data' });
+    const timed = await handEvent(api, proceeding.code, '2027-04-02', { title: 'Con ora', time: '09:30' });
+    const none = (await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Nata senza data' })).body;
+    const views = {
+      plain: (await api.get(`/events/${plain.code}`)).body,
+      timed: (await api.get(`/events/${timed.code}`)).body,
+      none: (await api.get(`/events/${none.code}`)).body,
+      hearing: (await api.get(`/events/${hearing.code}`)).body,
+    };
+    const res = await preview(
+      api,
+      fakeShell(),
+      writeWorkbook({
+        events: [
+          // The app's undated event, as it exports it, is unchanged.
+          rowFrom('events', views.none),
+          // A hand-dated one loses its day: an update.
+          rowFrom('events', views.plain, { date: null }),
+          // One with a time loses its day and keeps the time: refused, the app would.
+          rowFrom('events', views.timed, { date: null }),
+          // The hearing the term is computed from loses its day: refused for it alone, the app's term stands.
+          rowFrom('events', views.hearing, { date: null, time: null }),
+          // A new one, with no day.
+          { code: 'E-0090', type: 'deadline', title: 'Nuova senza data', proceeding: proceeding.code },
+          // A new one with a time and no day: refused.
+          { code: 'E-0091', type: 'deadline', title: 'Con ora', proceeding: proceeding.code, time: '10:00' },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    // (The app's undated event is the one row of the sheet that says nothing: it is counted, not listed.)
+    expect(sheetOfReport(res, 'events').counts).toMatchObject({ unchanged: 1, update: 1, create: 1, invalid: 3 });
+    expect(rowOf(res, 'events', plain.code)).toMatchObject({ outcome: 'update' });
+    expect(rowOf(res, 'events', timed.code)).toMatchObject({ outcome: 'invalid', reasons: ['Ora: si indica solo con una data scritta a mano.'] });
+    expect(rowOf(res, 'events', hearing.code)).toMatchObject({ outcome: 'invalid', reasons: ['Altri eventi si calcolano da questo: non può restare senza data.'] });
+    expect(rowOf(res, 'events', 'E-0090')).toMatchObject({ outcome: 'create' });
+    expect(rowOf(res, 'events', 'E-0091')).toMatchObject({ outcome: 'invalid' });
+    expect(res.body.canApply).toBe(true);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1, updated: 1 });
+    expect((await api.get(`/events/${plain.code}`)).body).toMatchObject({ date: null, effectiveDate: null, alarm: { code: 'no_date' } });
+    expect((await api.get('/events/E-0090')).body).toMatchObject({ date: null, origin: null, title: 'Nuova senza data', alarm: { code: 'no_date' } });
+    // What was refused is as it was.
+    expect((await api.get(`/events/${hearing.code}`)).body.date).toBe(views.hearing.date);
+    expect((await api.get(`/events/${term.code}`)).body).toMatchObject({ origin: hearing.code, rule: 'MEM-171TER-1' });
+    expect((await api.get(`/events/${timed.code}`)).body).toMatchObject({ date: '2027-04-02', time: '09:30' });
+  });
+
+  it('falls with its origin when an event of the file is computed from one the same file leaves without a date', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const lone = await handEvent(api, proceeding.code, '2027-05-05', { title: 'Senza altri eventi' });
+    const view = (await api.get(`/events/${lone.code}`)).body;
+    const res = await preview(
+      api,
+      fakeShell(),
+      writeWorkbook({
+        events: [
+          rowFrom('events', view, { date: null, time: null }),
+          { code: 'E-0092', type: 'deadline', title: 'Dall\'evento', proceeding: proceeding.code, origin: lone.code, rule: 'MEM-171TER-1' },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'events', lone.code)).toMatchObject({ outcome: 'update' });
+    expect(rowOf(res, 'events', 'E-0092')).toMatchObject({ outcome: 'invalid', reasons: [`L'evento di partenza ${lone.code} non ha una data scritta a mano: è senza data.`] });
   });
 
   it('takes an event from a hand-dated one to a computed one and back, and refuses one whose origin it would leave without a date', async () => {

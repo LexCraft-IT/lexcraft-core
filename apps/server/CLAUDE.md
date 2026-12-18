@@ -113,7 +113,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `src/trash/dossierGuard.ts` is the seam the local mode fills; nothing purges Work rows
   yet). A computed event never loses its date: an operation that would leave one without
   its origin, rule or proceeding (a restore out of order, a rule in the trash) is refused
-  with 409, and `recomputeEvents` throws instead of writing a null. Messages are fixed Italian text, never an echo of what was sent: a title or
+  with 409, and `recomputeEvents` throws instead of writing a null. An event may also have no date at all (T199, the firm's register has them): neither a hand
+  date nor a computation, `work_events_date_origin_check` forbids only both. It is open, raises the `no_date` alert («Senza data»,
+  named `E-0001.none.to_do.no_date`) and is in the week and the alarms views, after the dated ones, but in no day of the month
+  and in no interval of impegni; it has no time of day, no override, and no event is computed from it (nor may its date be
+  taken away while another is). Messages are fixed Italian text, never an echo of what was sent: a title or
   a name may be a client's. A Work route test that needs the database is
   `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
   `tests/work/` after `tests/local/`, and the server job runs its pure tests.
@@ -614,8 +618,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   counted nor «senza codice» — a row with any typed cell and no code still is; «Da verificare» (`Column.freeText`) is «Sì», «No», or a text
   of the firm's own that reads as yes and is appended to the event's notes as a paragraph «Da verificare: …» (`keepVerifyText` in `plan.ts`:
   once, and not again where the notes already hold it; the export still writes «Sì»/«No» and the notes as they are); an «Atto / evento» longer than the title's limit (300) becomes the title cut with «…» and its whole text a paragraph «Atto / evento (testo intero): …» of the notes, once (`keepLongTitle`); an origin that is a refused row of the file says «L'evento di partenza è tra le righe non importate.» (`ORIGIN_NOT_IMPORTED`), one that is nowhere «non esiste»; an event with neither a
-  day nor a computation is refused in the firm's format with its own reason (`NO_DATE_FIRM`: the template allows it, the app's
-  `work_events_date_xor_check` does not); each sheet's report has `refusedBy` (`{ reason, rows }` over ALL refused rows, counted by a FIXED group text: a refusal that names a code or a name
+  day nor a computation is created undated, as in LexCraft's format (#994); each sheet's report has `refusedBy` (`{ reason, rows }` over ALL refused rows, counted by a FIXED group text: a refusal that names a code or a name
   is an `about(group, text)` and never cleaned with a pattern; the sum is always counts.invalid + counts.conflict), and each of `choices.people` a `suggested` (`create` for a name that answers for something,
   `leave` for one that only wrote the diary, `null` when there is a reason). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
   file's own kind** (`ownsAmounts`, in `firmPlan.ts` and again in `feeNotes.ts`: no lines, entries, advance, proforma or deduction;
