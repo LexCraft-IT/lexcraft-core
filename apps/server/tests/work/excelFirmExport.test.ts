@@ -265,6 +265,27 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
   });
 
+  it('exports an event made undated for a computation it could not make, to verify with its note, and importing it again changes nothing', async () => {
+    const api = await lawyer();
+    await seed(api, {
+      filled: {
+        practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]', Stato: 'Attiva' }],
+        proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]', Stato: 'Aperto' }],
+        events: [
+          { ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Senza data [PROVA]' },
+          { ID: 'E-0002', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Calcolato [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' },
+        ],
+      },
+    });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const exported = table(read(target), 'Eventi').find((row) => row.ID === 'E-0002');
+    expect(exported).toMatchObject({ 'Da verificare': 'Sì', Note: "Calcolo da ripristinare: dall'evento E-0001 con la regola MEM-171TER-1." });
+    expect(exported?.['Calcolato da (ID evento)'] ?? null).toBeNull();
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
   it('writes the total of a fee note made in the app, and importing it again is no conflict', async () => {
     const api = await lawyer();
     await seed(api, { filled: SEED });

@@ -51,6 +51,11 @@ export type ImportRow = {
   people?: Record<string, string>;
   /** The firm's format: the day written in «Data» of an event that is computed (an origin and a rule), for the plan to compare with the computation. */
   writtenDay?: string | null;
+  /**
+   * The firm's format (`plan.ts`): why the plan changed what the row says, a fixed text counted in `SheetReport.adjustedBy` and said on the row
+   * (a computed event whose origin has no day, made undated and to verify). Never set by the reader.
+   */
+  adjusted?: string;
   /** The text a yes-or-no column held that is neither yes nor no (`Column.freeText`), by column key; the value of the column is then yes. */
   freeText?: Record<string, string>;
 };

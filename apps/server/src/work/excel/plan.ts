@@ -73,6 +73,12 @@ export type SheetReport = {
    * counted under each. Most numerous first.
    */
   refusedBy: RefusedBy[];
+  /**
+   * Why rows were made other than the file says, counted over ALL the rows that are created or changed that way, not only the listed ones: a
+   * fixed text and how many rows (the firm's computed events whose origin has no day, made undated: `plan.ts`, `restoreCalculation`). Not a
+   * refusal: the rows are written, and each says so in its notes. Most numerous first.
+   */
+  adjustedBy: RefusedBy[];
 };
 export type RefusedBy = { reason: string; rows: number };
 
@@ -345,11 +351,15 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
 const MAX_REASONS = 100;
 const OTHER_REASONS = 'Altri motivi.';
 
+/** A map of fixed texts to counts as the report lists them: the most numerous first. */
+const counted = (map: ReadonlyMap<string, number>): RefusedBy[] => [...map].map(([reason, rows]) => ({ reason, rows })).sort((a, b) => b.rows - a.rows || (a.reason < b.reason ? -1 : 1));
+
 export class Reporter {
   readonly rows: RowReport[] = [];
   readonly counts = emptyCounts();
   private truncated = false;
   private readonly refused = new Map<string, number>();
+  private readonly adjusted = new Map<string, number>();
   constructor(readonly sheet: SheetRows) {}
 
   add(row: ImportRow, outcome: Outcome, refusals: Refusal[] = [], changes: Change[] = [], notes: string[] = []): void {
@@ -362,6 +372,7 @@ export class Reporter {
         this.refused.set(key, (this.refused.get(key) ?? 0) + 1);
       }
     }
+    if (row.adjusted !== undefined && (outcome === 'create' || outcome === 'update')) this.adjusted.set(row.adjusted, (this.adjusted.get(row.adjusted) ?? 0) + 1);
     // A row with nothing to do is not listed, unless it has something to say (the firm's parties the app has and the file does not).
     if (outcome === 'unchanged' && notes.length === 0) return;
     // An update that moves a date, an origin, a rule or a state is never left out of the list for want of room.
@@ -377,7 +388,7 @@ export class Reporter {
     const warnings: string[] = [];
     if (this.sheet.ignoredColumns.length > 0) warnings.push(`Colonne ignorate: ${this.sheet.ignoredColumns.join(', ')}. Le parti (cliente, controparte, giudice…) si gestiscono nell'app: l'importazione non le scrive.`);
     if (this.sheet.hidden) warnings.push('Il foglio è nascosto in Excel: i suoi dati vengono importati comunque.');
-    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated, refusedBy: [...this.refused].map(([reason, rows]) => ({ reason, rows })).sort((a, b) => b.rows - a.rows || (a.reason < b.reason ? -1 : 1)) };
+    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated, refusedBy: counted(this.refused), adjustedBy: counted(this.adjusted) };
   }
 }
 
@@ -876,6 +887,31 @@ function keepVerifyText(row: ImportRow, appNotes: string | null): void {
   row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
 }
 
+export const ADJUSTED_UNDATED_ORIGIN = "Calcolo da ripristinare: l'evento di partenza non ha una data scritta a mano. Creato senza data, da verificare.";
+export const ADJUSTED_COMPUTED_ORIGIN = "Calcolo da ripristinare: l'evento di partenza è calcolato a sua volta. Creato senza data, da verificare.";
+
+/**
+ * The firm's format only: a computed event (an origin and a rule) whose origin has no day written by hand, or is computed itself, is a
+ * computation neither the firm's template nor the app can make (the template shows «SENZA DATA»). It is not refused, nothing of the file is
+ * lost: the event is made undated, with no origin and no rule, to verify, and its notes say what the computation was, once:
+ * «Calcolo da ripristinare: dall'evento E-… con la regola …». A second import finds the paragraph there and changes nothing; once the origin
+ * has a day the row is computed again as any other.
+ */
+function restoreCalculation(row: ImportRow, appNotes: string | null, why: string): void {
+  const origin = row.values.origin as string;
+  const rule = row.values.rule as string;
+  row.adjusted = why;
+  row.values.origin = null;
+  row.values.rule = null;
+  row.values.date = null;
+  row.values.toVerify = true;
+  delete row.writtenDay;
+  const paragraph = `Calcolo da ripristinare: dall'evento ${origin} con la regola ${rule}.`;
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
 export const ORIGIN_NOT_IMPORTED = "L'evento di partenza è tra le righe non importate.";
 export const NO_PRACTICE = "La pratica non esiste (né nell'app né nel file).";
 export const NO_PROCEEDING = "Il procedimento non esiste (né nell'app né nel file).";
@@ -915,6 +951,24 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
     const app = state.events.get(code);
     if (!app || app.deletedAt !== null) return null;
     return { proceeding: app.proceeding.code, date: app.date, origin: app.originEvent?.code ?? null, rule: app.ruleCode };
+  };
+
+  // The firm's format: how an origin stands in this import (the file's row, or the app's event): with a day written by hand, without one, or
+  // computed itself. An origin that is nowhere stays what it is, a refusal.
+  const fileRows = new Map<string, ImportRow>();
+  for (const row of sheet.rows) if (row.code !== null && !twice.has(row.code)) fileRows.set(row.code, row);
+  // As the file wrote them, before any row is changed: a chain of computed events reads the same whatever the order of its rows.
+  const wroteComputed = new Set([...fileRows].filter(([, row]) => typeof row.values.origin === 'string').map(([code]) => code));
+  const originStands = (code: string): 'dated' | 'undated' | 'computed' | 'missing' => {
+    const written = fileRows.get(code);
+    if (written !== undefined) {
+      if (wroteComputed.has(code)) return 'computed';
+      const day = 'date' in written.values ? written.values.date : (appFinal(code)?.date ?? null);
+      return day === null || day === undefined ? 'undated' : 'dated';
+    }
+    const held = appFinal(code);
+    if (held === null) return 'missing';
+    return held.origin !== null ? 'computed' : held.date === null ? 'undated' : 'dated';
   };
 
   const candidates: EventCandidate[] = [];
@@ -960,6 +1014,11 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
     }
     if (layoutOverride !== undefined) keepLongTitle(row, app?.notes ?? null);
     keepVerifyText(row, app?.notes ?? null);
+    if (layoutOverride !== undefined && typeof row.values.origin === 'string' && typeof row.values.rule === 'string') {
+      const stands = originStands(row.values.origin);
+      if (stands === 'undated') restoreCalculation(row, app?.notes ?? null, ADJUSTED_UNDATED_ORIGIN);
+      else if (stands === 'computed') restoreCalculation(row, app?.notes ?? null, ADJUSTED_COMPUTED_ORIGIN);
+    }
     const final: EventFinal = {
       proceeding: fileProceeding,
       date: 'date' in row.values ? ((row.values.date as string | null) ?? null) : (current?.date ?? null),
@@ -1037,7 +1096,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
         continue;
       }
-      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: recordedNotes(statusChange, row.values.type ?? app.type), fallback: current, people: row.people, writtenDay: row.writtenDay });
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: [...recordedNotes(statusChange, row.values.type ?? app.type), ...(row.adjusted ? [row.adjusted] : [])], fallback: current, people: row.people, writtenDay: row.writtenDay });
     } else {
       const base = forCreate(row.values, EVENT_SKIP);
       const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
@@ -1061,7 +1120,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       }
       if (row.people !== undefined) changes.push(...pendingChanges(layout, row, () => null, state.members));
       if (row.writtenDay) changes.push({ field: 'Data nel file', before: null, after: italianDay(row.writtenDay) });
-      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: recordedNotes(laterStatus, row.values.type), fallback: null, people: row.people, writtenDay: row.writtenDay });
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: [...recordedNotes(laterStatus, row.values.type), ...(row.adjusted ? [row.adjusted] : [])], fallback: null, people: row.people, writtenDay: row.writtenDay });
     }
   }
 
