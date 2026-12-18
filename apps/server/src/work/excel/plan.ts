@@ -46,6 +46,16 @@ export type PlanLayout = { name: string; columns: readonly Column[] };
 export type Outcome = 'create' | 'update' | 'unchanged' | 'conflict' | 'invalid';
 export type Change = { field: string; before: string | null; after: string | null };
 export type RowReport = { line: number; code: string | null; outcome: Outcome; reasons: string[]; notes: string[]; changes: Change[] };
+/**
+ * A reason a row is refused for: the text the row shows, or, where the text names a value of the file (a code, a name), that text with
+ * the fixed `group` it is counted under in `SheetReport.refusedBy`. Grouping is by this key and never by cleaning the text: a code or a name
+ * can be any characters, and no pattern finds every one of them.
+ */
+export type Refusal = string | { text: string; group: string };
+/** A refusal that names a value of the file, counted under a fixed text of its own. */
+export const about = (group: string, text: string): Refusal => ({ text, group });
+const textOf = (reason: Refusal): string => (typeof reason === 'string' ? reason : reason.text);
+const groupOf = (reason: Refusal): string => (typeof reason === 'string' ? reason : reason.group);
 export type SheetReport = {
   id: ReadId;
   name: string;
@@ -57,7 +67,20 @@ export type SheetReport = {
   /** The rows that do something or cannot: not the unchanged ones. At most `MAX_REPORTED`. */
   rows: RowReport[];
   truncated: boolean;
+  /**
+   * Why the rows that are skipped (invalid or in conflict) are, counted over ALL of them and not only the listed ones: the fixed text of
+   * the reason, with no code and no name of the file in it (`groupedReason`), and how many rows it refuses. A row with two reasons is
+   * counted under each. Most numerous first.
+   */
+  refusedBy: RefusedBy[];
+  /**
+   * Why rows were made other than the file says, counted over ALL the rows that are created or changed that way, not only the listed ones: a
+   * fixed text and how many rows (the firm's computed events whose origin has no day, made undated: `plan.ts`, `restoreCalculation`). Not a
+   * refusal: the rows are written, and each says so in its notes. Most numerous first.
+   */
+  adjustedBy: RefusedBy[];
 };
+export type RefusedBy = { reason: string; rows: number };
 
 /** What the apply does, in the order it does it. `sheet` and `line` name the row, for a refusal midway. */
 type Where = { sheet: ReadId; line: number };
@@ -109,19 +132,24 @@ export type Plan = {
 
 /** What a firm's workbook leaves to the lawyer: the names that are no member, and the subjects a name could be (spec §3, §4). */
 export type Choices = {
-  people: { key: string; name: string; rows: number; sheets: string[]; reason: 'composite' | 'party' | null }[];
+  people: { key: string; name: string; rows: number; sheets: string[]; reason: 'composite' | 'party' | null; /** What the page offers first (spec §4): none when there is a reason, since then the lawyer decides. */ suggested: 'create' | 'leave' | null }[];
   subjects: { key: string; name: string; rows: number; candidates: { id: string; name: string; pec: string | null; kind: string }[] }[];
 };
 
 export const MAX_REPORTED = 500;
 /**
- * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind. In the shape that
- * costs most (the events of one practice, one in ten computed) a write is about 1.5 ms on a fast laptop and up to 6 ms on a slow
- * machine (a shared macOS runner of the CI): the cap is 5 s on the first and under 20 s on the second. `tests/work/excelImportScale.test.ts`
- * runs an import at the cap. A plan with more is blocked, not cut; a transaction that expires all the same is a 409
- * (`import.ts`).
+ * The writes one import may hold: a bound against abuse, far above any firm's register (a register of ten thousand events is thirty
+ * thousand writes at most), not a measure of what one transaction can do. The apply is ONE transaction, all or nothing, whose time
+ * grows with the plan (`transactionMs`, `import.ts`, which says why one transaction and what it costs): the bound keeps the plan held
+ * in memory and the time one connection is busy within what a single import may ask. A plan with more is blocked, not cut.
  */
-export const MAX_OPS = 3_000;
+export const MAX_OPS = 50_000;
+
+/** The blocking text for a plan of `count` writes, or null when it fits. */
+export function tooManyOps(count: number): string | null {
+  return count > MAX_OPS ? `L'importazione scriverebbe ${count} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.` : null;
+}
+
 /** The columns whose change moves a date or a state: an update of one is always in the preview, even past `MAX_REPORTED`. */
 const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data scritta a mano', 'Stato']);
 /** The highest «Posizione» of a list value. */
@@ -229,7 +257,7 @@ export type State = Awaited<ReturnType<typeof loadState>>;
 // --- The firm's members, by name ---------------------------------------------------------------------------------------
 
 type MemberRow = { id: string; name: string; shortName: string | null; state: string; deletedAt: Date | null };
-type Found = { id: string; state: string } | { problem: string } | { pending: string };
+type Found = { id: string; state: string } | { problem: string; group: string } | { pending: string };
 
 /**
  * The members of the firm as a workbook names them (spec 2026-12-03-work-soggetti-members-design §4): a written name is a
@@ -241,7 +269,7 @@ type Found = { id: string; state: string } | { problem: string } | { pending: st
  * The names a firm's workbook gives to members that the firm does not have (spec 2026-12-17 §4), by `nameKey`: the name as first
  * written, how many rows use it, and in which sheets. The preview lists them; the lawyer chooses for each.
  */
-export type PeopleLedger = Map<string, { name: string; rows: number; sheets: Set<string> }>;
+export type PeopleLedger = Map<string, { name: string; rows: number; sheets: Set<string>; /** Where the name is written: as who answers for a row (a responsible, a collaborator), or only as who wrote a diary entry. */ roles: Set<'responsible' | 'author'> }>;
 
 export class MemberBook {
   private readonly live = new Map<string, MemberRow[]>();
@@ -265,11 +293,12 @@ export class MemberBook {
   }
 
   /** A name the firm has no member for, written in a row of this sheet: the lawyer is asked about it (the ledger counts the rows). */
-  asked(name: string, sheet: string): void {
+  asked(name: string, sheet: string, role: 'responsible' | 'author'): void {
     const key = nameKey(name);
-    const entry = this.ledger?.get(key) ?? { name, rows: 0, sheets: new Set<string>() };
+    const entry = this.ledger?.get(key) ?? { name, rows: 0, sheets: new Set<string>(), roles: new Set<'responsible' | 'author'>() };
     entry.rows += 1;
     entry.sheets.add(sheet);
+    entry.roles.add(role);
     this.ledger?.set(key, entry);
   }
 
@@ -277,8 +306,8 @@ export class MemberBook {
     const matches = [...new Map((this.live.get(nameKey(text)) ?? []).map((row) => [row.id, row])).values()];
     const shown = Array.from(text.trim()).slice(0, 80).join('');
     if (matches.length === 0 && this.ledger !== null && shown.trim() !== '') return { pending: shown };
-    if (matches.length === 0) return { problem: `«${shown}» non è un membro dello studio: l'importazione non crea membri.` };
-    if (matches.length > 1) return { problem: `«${shown}» corrisponde a più membri dello studio: scrivere il nome per esteso.` };
+    if (matches.length === 0) return { problem: `«${shown}» non è un membro dello studio: l'importazione non crea membri.`, group: "Il nome non è un membro dello studio: l'importazione non crea membri." };
+    if (matches.length > 1) return { problem: `«${shown}» corrisponde a più membri dello studio: scrivere il nome per esteso.`, group: 'Il nome corrisponde a più membri dello studio: scrivere il nome per esteso.' };
     return { id: matches[0].id, state: matches[0].state };
   }
 }
@@ -288,8 +317,8 @@ export class MemberBook {
  * (an id, or null for an empty cell). Returns the reasons the row is refused for: a name that is no one, that is two, or a
  * member who left the firm and is not the one the row already has (`current`). A column the sheet does not have is not touched.
  */
-export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): string[] {
-  const problems: string[] = [];
+export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): Refusal[] {
+  const problems: Refusal[] = [];
   for (const column of layout.columns) {
     if (!column.member || !(column.key in row.values)) continue;
     const field = column.field as string;
@@ -304,11 +333,11 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
     if ('pending' in found) {
       // A name the firm has no member for: the row goes on without the field, and the choice made at the apply gives it its value.
       (row.people ??= {})[field] = found.pending;
-      book.asked(found.pending, layout.name);
+      book.asked(found.pending, layout.name, field === 'authorMemberId' ? 'author' : 'responsible');
     } else if ('problem' in found) {
-      problems.push(`${column.header}: ${found.problem}`);
+      problems.push(about(`${column.header}: ${found.group}`, `${column.header}: ${found.problem}`));
     } else if (found.state === 'left' && found.id !== current(field)) {
-      problems.push(`${column.header}: ${book.nameOf(found.id)} ha lasciato lo studio.`);
+      problems.push(about(`${column.header}: un membro ha lasciato lo studio.`, `${column.header}: ${book.nameOf(found.id)} ha lasciato lo studio.`));
     } else {
       row.values[field] = found.id;
     }
@@ -318,14 +347,32 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
 
 // --- Reporting ----------------------------------------------------------------------------------------------------
 
+/** The most distinct reasons a sheet counts apart: the groups are fixed in the code, so a file cannot make more than a handful; past it, one for the rest. */
+const MAX_REASONS = 100;
+const OTHER_REASONS = 'Altri motivi.';
+
+/** A map of fixed texts to counts as the report lists them: the most numerous first. */
+const counted = (map: ReadonlyMap<string, number>): RefusedBy[] => [...map].map(([reason, rows]) => ({ reason, rows })).sort((a, b) => b.rows - a.rows || (a.reason < b.reason ? -1 : 1));
+
 export class Reporter {
   readonly rows: RowReport[] = [];
   readonly counts = emptyCounts();
   private truncated = false;
+  private readonly refused = new Map<string, number>();
+  private readonly adjusted = new Map<string, number>();
   constructor(readonly sheet: SheetRows) {}
 
-  add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
+  add(row: ImportRow, outcome: Outcome, refusals: Refusal[] = [], changes: Change[] = [], notes: string[] = []): void {
     this.counts[outcome] += 1;
+    const reasons = refusals.map(textOf);
+    // Every refused row is counted by the groups of its reasons, listed or not.
+    if (outcome === 'invalid' || outcome === 'conflict') {
+      for (const group of new Set(refusals.map(groupOf))) {
+        const key = this.refused.has(group) || this.refused.size < MAX_REASONS ? group : OTHER_REASONS;
+        this.refused.set(key, (this.refused.get(key) ?? 0) + 1);
+      }
+    }
+    if (row.adjusted !== undefined && (outcome === 'create' || outcome === 'update')) this.adjusted.set(row.adjusted, (this.adjusted.get(row.adjusted) ?? 0) + 1);
     // A row with nothing to do is not listed, unless it has something to say (the firm's parties the app has and the file does not).
     if (outcome === 'unchanged' && notes.length === 0) return;
     // An update that moves a date, an origin, a rule or a state is never left out of the list for want of room.
@@ -341,7 +388,7 @@ export class Reporter {
     const warnings: string[] = [];
     if (this.sheet.ignoredColumns.length > 0) warnings.push(`Colonne ignorate: ${this.sheet.ignoredColumns.join(', ')}. Le parti (cliente, controparte, giudice…) si gestiscono nell'app: l'importazione non le scrive.`);
     if (this.sheet.hidden) warnings.push('Il foglio è nascosto in Excel: i suoi dati vengono importati comunque.');
-    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated };
+    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated, refusedBy: counted(this.refused), adjustedBy: counted(this.adjusted) };
   }
 }
 
@@ -361,7 +408,7 @@ export function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) =
 }
 
 /** The refusals every row shares: a cell that cannot be read, no code, a code twice. Null when the row goes on. */
-export function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: string[] } | null {
+export function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: Refusal[] } | null {
   if (row.problems.length > 0) return { outcome: 'invalid', reasons: row.problems };
   if (needsCode && row.code === null) return { outcome: 'invalid', reasons: [NO_CODE] };
   if (needsCode && row.code !== null && twice.has(row.code)) return { outcome: 'conflict', reasons: [TWICE] };
@@ -450,7 +497,8 @@ export async function buildPlan(tx: WorkTx, registerId: string, read: ReadSheets
   // Sheets with a problem of their own are reported too, with no rows.
   for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
   reports.sort((a, b) => SHEETS.findIndex((layout) => layout.id === a.id) - SHEETS.findIndex((layout) => layout.id === b.id));
-  if (ops.length > MAX_OPS) blocking.push(`L'importazione scriverebbe ${ops.length} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
+  const tooMany = tooManyOps(ops.length);
+  if (tooMany !== null) blocking.push(tooMany);
   const eventCodes = (eventsSheet?.rows ?? []).flatMap((row) => (row.code !== null && numberedRefusal('event', row.code) === null ? [row.code] : []));
   return { eventCodes, reports, ops, ignored: read.ignored, blocking };
 }
@@ -744,7 +792,7 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
         continue;
       }
       if (app.practice.code !== practice) {
-        reporter.add(row, 'conflict', [`Nell'app il procedimento appartiene alla pratica ${app.practice.code}: non si sposta.`]);
+        reporter.add(row, 'conflict', [about("Nell'app il procedimento appartiene a un'altra pratica: non si sposta.", `Nell'app il procedimento appartiene alla pratica ${app.practice.code}: non si sposta.`)]);
         continue;
       }
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], PROCEEDING_SKIP);
@@ -769,11 +817,11 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
       continue;
     }
     if (!practices.has(practice)) {
-      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PRACTICE, `La pratica ${practice} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     if (!v.PROCEEDING_CODE.test(code) || !code.startsWith(`${practice}-`)) {
-      reporter.add(row, 'invalid', [`Il codice non è quello di un procedimento della pratica ${practice} (esempio: ${practice}-A).`]);
+      reporter.add(row, 'invalid', [about('Il codice non è quello di un procedimento della pratica.', `Il codice non è quello di un procedimento della pratica ${practice} (esempio: ${practice}-A).`)]);
       continue;
     }
     if (state.given.proceeding.has(code)) {
@@ -799,6 +847,74 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
 }
 
 // --- Events --------------------------------------------------------------------------------------------------------------
+
+/** The longest title an event has (`v.shortText`). */
+const TITLE_MAX = 300;
+
+/**
+ * The firm's «Atto / evento» may be longer than the title the app holds. Nothing is lost: the title is the text cut at the limit with
+ * «…», and the whole text is appended to the notes as a paragraph «Atto / evento (testo intero): …», once (a second import finds it there
+ * and changes nothing, as for «Da verificare»). A sheet without a «Note» column adds to the notes the app has.
+ */
+function keepLongTitle(row: ImportRow, appNotes: string | null): void {
+  const title = row.values.title;
+  if (typeof title !== 'string' || title.length <= TITLE_MAX) return;
+  let cut = title.slice(0, TITLE_MAX - 1);
+  // Never in the middle of a character made of two units.
+  if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);
+  row.values.title = `${cut.trimEnd()}…`;
+  const paragraph = `Atto / evento (testo intero): ${title}`;
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
+/** The paragraph of an event's notes that keeps what the firm wrote in «Da verificare» when it is a text and not yes or no. */
+export const verifyParagraph = (text: string): string => `Da verificare: ${text}`;
+
+/**
+ * The firm's «Da verificare» holds, as often as «Sì», a note of what to check (`Column.freeText`): the event is to verify, and the text is
+ * not lost: it is appended to the event's notes as a paragraph «Da verificare: …», once. Where the notes the row would have already hold
+ * the paragraph (a file imported before, or an export that wrote it) nothing is added, so that a second import changes nothing. A sheet
+ * without a «Note» column leaves the app's notes as they are and adds to them.
+ */
+function keepVerifyText(row: ImportRow, appNotes: string | null): void {
+  const text = row.freeText?.toVerify;
+  if (text === undefined || text === '') return;
+  const paragraph = verifyParagraph(text);
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
+export const ADJUSTED_UNDATED_ORIGIN = "Calcolo da ripristinare: l'evento di partenza non ha una data scritta a mano. Creato senza data, da verificare.";
+export const ADJUSTED_COMPUTED_ORIGIN = "Calcolo da ripristinare: l'evento di partenza è calcolato a sua volta. Creato senza data, da verificare.";
+
+/**
+ * The firm's format only: a computed event (an origin and a rule) whose origin has no day written by hand, or is computed itself, is a
+ * computation neither the firm's template nor the app can make (the template shows «SENZA DATA»). It is not refused, nothing of the file is
+ * lost: the event is made undated, with no origin and no rule, to verify, and its notes say what the computation was, once:
+ * «Calcolo da ripristinare: dall'evento E-… con la regola …». A second import finds the paragraph there and changes nothing; once the origin
+ * has a day the row is computed again as any other.
+ */
+function restoreCalculation(row: ImportRow, appNotes: string | null, why: string): void {
+  const origin = row.values.origin as string;
+  const rule = row.values.rule as string;
+  row.adjusted = why;
+  row.values.origin = null;
+  row.values.rule = null;
+  row.values.date = null;
+  row.values.toVerify = true;
+  delete row.writtenDay;
+  const paragraph = `Calcolo da ripristinare: dall'evento ${origin} con la regola ${rule}.`;
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
+export const ORIGIN_NOT_IMPORTED = "L'evento di partenza è tra le righe non importate.";
+export const NO_PRACTICE = "La pratica non esiste (né nell'app né nel file).";
+export const NO_PROCEEDING = "Il procedimento non esiste (né nell'app né nel file).";
 
 /** What an event is once the import is done: where it sits and how its date is given. */
 type EventFinal = { proceeding: string; date: string | null; origin: string | null; rule: string | null };
@@ -837,10 +953,28 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
     return { proceeding: app.proceeding.code, date: app.date, origin: app.originEvent?.code ?? null, rule: app.ruleCode };
   };
 
+  // The firm's format: how an origin stands in this import (the file's row, or the app's event): with a day written by hand, without one, or
+  // computed itself. An origin that is nowhere stays what it is, a refusal.
+  const fileRows = new Map<string, ImportRow>();
+  for (const row of sheet.rows) if (row.code !== null && !twice.has(row.code)) fileRows.set(row.code, row);
+  // As the file wrote them, before any row is changed: a chain of computed events reads the same whatever the order of its rows.
+  const wroteComputed = new Set([...fileRows].filter(([, row]) => typeof row.values.origin === 'string').map(([code]) => code));
+  const originStands = (code: string): 'dated' | 'undated' | 'computed' | 'missing' => {
+    const written = fileRows.get(code);
+    if (written !== undefined) {
+      if (wroteComputed.has(code)) return 'computed';
+      const day = 'date' in written.values ? written.values.date : (appFinal(code)?.date ?? null);
+      return day === null || day === undefined ? 'undated' : 'dated';
+    }
+    const held = appFinal(code);
+    if (held === null) return 'missing';
+    return held.origin !== null ? 'computed' : held.date === null ? 'undated' : 'dated';
+  };
+
   const candidates: EventCandidate[] = [];
   // Keyed by the row itself, never by its line: whatever a file says of its lines, a verdict belongs to the row it was made for.
-  const settled = new Map<ImportRow, { outcome: Outcome; reasons: string[] }>();
-  const refuse = (row: ImportRow, outcome: Outcome, reasons: string[]) => settled.set(row, { outcome, reasons });
+  const settled = new Map<ImportRow, { outcome: Outcome; reasons: Refusal[] }>();
+  const refuse = (row: ImportRow, outcome: Outcome, reasons: Refusal[]) => settled.set(row, { outcome, reasons });
 
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -865,7 +999,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       continue;
     }
     if (app && app.proceeding.code !== fileProceeding) {
-      refuse(row, 'conflict', [`Nell'app l'evento appartiene al procedimento ${app.proceeding.code}: non si sposta.`]);
+      refuse(row, 'conflict', [about("Nell'app l'evento appartiene a un altro procedimento: non si sposta.", `Nell'app l'evento appartiene al procedimento ${app.proceeding.code}: non si sposta.`)]);
       continue;
     }
     if (!app && state.given.event.has(code)) {
@@ -877,6 +1011,13 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
     if (unknownMember.length > 0) {
       refuse(row, 'invalid', unknownMember);
       continue;
+    }
+    if (layoutOverride !== undefined) keepLongTitle(row, app?.notes ?? null);
+    keepVerifyText(row, app?.notes ?? null);
+    if (layoutOverride !== undefined && typeof row.values.origin === 'string' && typeof row.values.rule === 'string') {
+      const stands = originStands(row.values.origin);
+      if (stands === 'undated') restoreCalculation(row, app?.notes ?? null, ADJUSTED_UNDATED_ORIGIN);
+      else if (stands === 'computed') restoreCalculation(row, app?.notes ?? null, ADJUSTED_COMPUTED_ORIGIN);
     }
     const final: EventFinal = {
       proceeding: fileProceeding,
@@ -955,7 +1096,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
         continue;
       }
-      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: recordedNotes(statusChange, row.values.type ?? app.type), fallback: current, people: row.people, writtenDay: row.writtenDay });
+      candidates.push({ row, code, mode: 'update', final, changes, input: patch, status: statusChange, notes: [...recordedNotes(statusChange, row.values.type ?? app.type), ...(row.adjusted ? [row.adjusted] : [])], fallback: current, people: row.people, writtenDay: row.writtenDay });
     } else {
       const base = forCreate(row.values, EVENT_SKIP);
       const input: Record<string, unknown> = { ...base, proceeding: fileProceeding };
@@ -979,7 +1120,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       }
       if (row.people !== undefined) changes.push(...pendingChanges(layout, row, () => null, state.members));
       if (row.writtenDay) changes.push({ field: 'Data nel file', before: null, after: italianDay(row.writtenDay) });
-      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: recordedNotes(laterStatus, row.values.type), fallback: null, people: row.people, writtenDay: row.writtenDay });
+      candidates.push({ row, code, mode: 'create', final, changes, input: parsed.data as Record<string, unknown>, manualOverride: manual ?? undefined, status: laterStatus, notes: [...recordedNotes(laterStatus, row.values.type), ...(row.adjusted ? [row.adjusted] : [])], fallback: null, people: row.people, writtenDay: row.writtenDay });
     }
   }
 
@@ -992,22 +1133,25 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
   for (const candidate of candidates) states.set(candidate.code, candidate.final);
   const practiceOf = (proceeding: string): string | undefined => proceedings.get(proceeding);
   const standing = new Set(candidates.map((candidate) => candidate.code));
-  const failed = new Map<string, string[]>();
+  const failed = new Map<string, Refusal[]>();
+  // The codes of the file's rows that are refused before the checks: an origin among them is not missing, it is not imported.
+  const refusedCodes = new Set<string>();
+  for (const [row, verdict] of settled) if (row.code !== null && (verdict.outcome === 'invalid' || verdict.outcome === 'conflict')) refusedCodes.add(row.code);
   for (let changed = true; changed; ) {
     changed = false;
     for (const candidate of candidates) {
       if (!standing.has(candidate.code)) continue;
       const { final } = candidate;
-      const reasons: string[] = [];
+      const reasons: Refusal[] = [];
       const practice = practiceOf(final.proceeding);
-      if (practice === undefined) reasons.push(`Il procedimento ${final.proceeding} non esiste (né nell'app né nel file).`);
-      if (final.rule !== null && !rules.has(final.rule)) reasons.push(`La regola ${final.rule} non esiste.`);
+      if (practice === undefined) reasons.push(about(NO_PROCEEDING, `Il procedimento ${final.proceeding} non esiste (né nell'app né nel file).`));
+      if (final.rule !== null && !rules.has(final.rule)) reasons.push(about('La regola non esiste.', `La regola ${final.rule} non esiste.`));
       if (final.origin !== null) {
         const origin = states.get(final.origin);
-        if (!origin) reasons.push(`L'evento di partenza ${final.origin} non esiste.`);
-        else if (origin.origin !== null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
-        else if (origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: è senza data.`);
-        else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
+        if (!origin) reasons.push(refusedCodes.has(final.origin) || failed.has(final.origin) ? ORIGIN_NOT_IMPORTED : about("L'evento di partenza non esiste.", `L'evento di partenza ${final.origin} non esiste.`));
+        else if (origin.origin !== null) reasons.push(about("L'evento di partenza non ha una data scritta a mano: un termine non si calcola da uno calcolato.", `L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`));
+        else if (origin.date === null) reasons.push(about("L'evento di partenza non ha una data scritta a mano: è senza data.", `L'evento di partenza ${final.origin} non ha una data scritta a mano: è senza data.`));
+        else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(about("L'evento di partenza è di un'altra pratica.", `L'evento di partenza ${final.origin} è di un'altra pratica.`));
       }
       // An event that others compute from cannot be computed itself (`updateEventIn`): the app's own events that start from this one
       // and are not in the file stand as they are, and the row that would make it computed is refused, not the whole import.
@@ -1039,7 +1183,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
   }
 
   // The order of the rows' own report is the file's; the order of the writes is the dates': by hand first, then computed.
-  const verdicts = new Map<ImportRow, { outcome: Outcome; reasons: string[]; changes: Change[]; notes: string[] }>();
+  const verdicts = new Map<ImportRow, { outcome: Outcome; reasons: Refusal[]; changes: Change[]; notes: string[] }>();
   for (const [row, entry] of settled) verdicts.set(row, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
   for (const candidate of candidates) {
     if (!standing.has(candidate.code)) verdicts.set(candidate.row, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
@@ -1086,7 +1230,7 @@ export function planDiary(sheet: SheetRows, reporter: Reporter, state: State, op
       continue;
     }
     if (!practices.has(practice)) {
-      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PRACTICE, `La pratica ${practice} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     const key = `${practice}|${date}|${text}`;

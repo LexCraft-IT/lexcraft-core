@@ -4,20 +4,25 @@ import path from 'node:path';
 import { AppError } from '../../src/middleware/errorHandler';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
-import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
+import { app, authHeader, lawyer, onLocalFile, prisma, request, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
-const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY, transactionMs } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 // A write that fails on request, at the last operation of the plan: the diary's. Everything before it has been written by then.
-const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null }));
+const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null, hold: null as Promise<void> | null, reached: () => undefined as void }));
 vi.mock('../../src/work/service/diary', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/work/service/diary')>();
   return {
     ...original,
-    createDiaryEntryIn: (...args: Parameters<typeof original.createDiaryEntryIn>) => {
+    createDiaryEntryIn: async (...args: Parameters<typeof original.createDiaryEntryIn>) => {
       if (control.fail) throw new AppError(409, 'Rifiutato dalla prova.');
+      // The import is held inside its transaction, as a long one is, until the test lets it go.
+      if (control.hold) {
+        control.reached();
+        await control.hold;
+      }
       // The transaction ran out of its time at this write (a real error of Prisma's, made by the test).
       if (control.expired) throw control.expired;
       return original.createDiaryEntryIn(...args);
@@ -28,6 +33,7 @@ vi.mock('../../src/work/service/diary', async (importOriginal) => {
 afterEach(() => {
   control.fail = false;
   control.expired = null;
+  control.hold = null;
   detachShellPicker();
   clearHeldPreview();
   cleanFolders();
@@ -152,6 +158,100 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     expect(previewed.status).toBe(409);
     expect(previewed.body.detail).toBe(TOO_BIG_COPY);
     expect(await written()).toEqual(before);
+  });
+
+  it('gives the dry run and the apply the time limit of the plan (30 s and 15 ms a write), and every other request of Work its 30 s', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const { workDb } = await import('../../src/work/db');
+    const original = workDb.$transaction.bind(workDb) as (fn: unknown, options?: { timeout?: number }) => Promise<unknown>;
+    const limits: number[] = [];
+    const spy = vi.spyOn(workDb, '$transaction').mockImplementation(((fn: unknown, options?: { timeout?: number }) => {
+      limits.push(options?.timeout as number);
+      return original(fn, options);
+    }) as never);
+    try {
+      const shown = await preview(api, fakeShell());
+      expect(shown.status).toBe(200);
+      // The register is made at first use (30 s), then the dry run: its limit is bounded by the rows read (7 rows, 2 writes at most each, `dryRunWrites`).
+      expect(limits).toEqual([30_000, transactionMs(7 * 2)]);
+      limits.length = 0;
+      expect((await api.post(`/excel/import/${shown.body.previewId}/apply`, {})).status).toBe(200);
+      // The apply: the plan's own count (7 writes).
+      expect(limits).toEqual([transactionMs(7)]);
+      limits.length = 0;
+      await api.get('/practices');
+      expect(limits.every((limit) => limit === 30_000)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('answers 503 «work_busy» when a transaction cannot start in time behind a long import, and only then', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const { workDb } = await import('../../src/work/db');
+    const original = workDb.$transaction.bind(workDb) as (fn: unknown, options?: unknown) => Promise<unknown>;
+    const named = (code: string, message: string) => Object.assign(new Error(message), { code });
+    let next: Error | null = named('P2028', 'Transaction API error: Unable to start a transaction in the given time.');
+    const spy = vi.spyOn(workDb, '$transaction').mockImplementation(((fn: unknown, options?: unknown) => (next ? Promise.reject(next) : original(fn, options))) as never);
+    try {
+      const busy = await api.get('/practices');
+      expect(busy.status).toBe(503);
+      // No import is running: another long transaction holds the file, and it is not called an import.
+      expect(busy.body).toMatchObject({ error: 'work_busy', detail: "L'archivio è occupato: riprovare tra poco." });
+      // While an import does run, the same wait says so.
+      const { whileBusy } = await import('../../src/work/busy');
+      const { inWork } = await import('../../src/work/service/common');
+      const during = await whileBusy(() => inWork(api.user.id, async () => 1).catch((error: unknown) => error as { status?: number; code?: string; message?: string }));
+      expect(during).toMatchObject({ statusCode: 503, code: 'work_busy', message: 'Importazione in corso: riprovare tra poco.' });
+      // A transaction that began and ran out of its time is not «busy»: no 503 «work_busy».
+      next = named('P2028', 'Transaction API error: A query cannot be executed on an expired transaction.');
+      expect((await api.get('/practices')).body.error).not.toBe('work_busy');
+      next = null;
+      expect((await api.get('/practices')).status).toBe(200);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('answers 503 «work_busy» at once to a request that arrives while an import is inside its transaction, writes nothing for it, and the import goes on', async () => {
+    const api = await lawyer();
+    const { TX_OPTIONS } = await import('../../src/work/service/common');
+    // Behind a long transaction a request would wait without a limit in the file's queue, in `authenticate`: the 20 s of `maxWait`
+    // (under the page's 30) bound what waits for a transaction, and the gate of the router answers the rest.
+    expect(TX_OPTIONS.maxWait).toBe(20_000);
+    const ok = await preview(api, fakeShell());
+    expect(ok.status).toBe(200);
+    let release: () => void = () => undefined;
+    control.hold = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => (control.reached = resolve as () => void));
+    const applying = api.post(`/excel/import/${ok.body.previewId}/apply`, {}).then((res) => res);
+    await reached;
+    const t0 = performance.now();
+    const read = await api.get('/practices');
+    const write = await api.post('/practices', {});
+    expect(performance.now() - t0).toBeLessThan(2_000);
+    for (const res of [read, write]) {
+      expect(res.status).toBe(503);
+      expect(res.body).toMatchObject({ error: 'work_busy', detail: 'Importazione in corso: riprovare tra poco.' });
+    }
+    // Outside Work too: a task is a write that would queue on the same lock, and be committed after the page had given up. Nothing is written.
+    const task = await request(app).post('/api/tasks').set(authHeader(api.user)).send({ title: 'Un compito [PROVA]' });
+    expect(task.status).toBe(503);
+    expect(task.body).toMatchObject({ error: 'work_busy' });
+    // A route that never reads the database still answers.
+    expect((await request(app).get('/api/health')).status).toBe(200);
+    release();
+    const done = await applying;
+    expect(done.status).toBe(200);
+    // Only the import's practice: the refused requests wrote nothing, and the gate is open again.
+    // The task of the refused request is not there (the database is read only once the import is done); a new one is accepted.
+    expect(await prisma.task.count({ where: { userId: api.user.id, title: 'Un compito [PROVA]' } })).toBe(0);
+    expect((await request(app).post('/api/tasks').set(authHeader(api.user)).send({ title: 'Un compito [PROVA]' })).status).toBe(201);
+    expect(await prisma.workPractice.count()).toBe(1);
+    expect((await api.post('/practices', {})).status).toBe(201);
+    expect(await prisma.workPractice.count()).toBe(2);
   });
 
   it('takes for «too big» only the transaction that expired, not the wait to start one, nor any other error', () => {

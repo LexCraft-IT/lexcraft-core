@@ -114,6 +114,47 @@ describe('reading the sheets of the firm', () => {
     expect(bad?.problems).toEqual(['Modalità: valore non previsto.']);
   });
 
+  it('does not take for a row one that has nothing typed: the prepared rows of the template, with their formulas', () => {
+    const headers = [...(EVENTS.headers as string[]), 'Allarme'];
+    const empty = (): FirmSheet['rows'][number] => [...headers.slice(0, 24).map(() => null), { formula: 'IF(A3<>"",1,"")', value: 1 }, { formula: 'IF(A3<>"","Ok","")', value: 'Ok' }, { formula: 'A3&"x"', value: 'x' }];
+    const withNote = empty();
+    withNote[17] = 'Una nota [PROVA]';
+    const withCode = empty();
+    withCode[0] = 'E-0001';
+    const sheet = interpretFirmWorkbook(read([{ ...EVENTS, headers, rows: [empty(), empty(), withNote, withCode, empty()] }])).sheets.events;
+    // The prepared rows are no rows; a row with something typed and no code is one (and will be refused), and so is one with a code.
+    expect(sheet?.rows.map((row) => row.line)).toEqual([5, 6]);
+    expect(sheet?.rows.map((row) => row.code)).toEqual([null, 'E-0001']);
+  });
+
+  it('counts a party typed in the template as typed, though the layout reads its column as computed', () => {
+    const headers = PRACTICES.headers;
+    const row = headers.map(() => null) as FirmSheet['rows'][number];
+    row[headers.indexOf('Cliente')] = 'Mario Rossi [PROVA]';
+    const sheet = interpretFirmWorkbook(read([{ ...PRACTICES, rows: [row, headers.map(() => null)] }])).sheets.practices;
+    expect(sheet?.rows.map((entry) => entry.line)).toEqual([3]);
+    expect(sheet?.rows[0].code).toBeNull();
+  });
+
+  it('reads «Da verificare» as yes, no, or a note of the firm\'s own that reads as yes and is kept apart', () => {
+    const headers = EVENTS.headers as string[];
+    const at = headers.indexOf('Da verificare');
+    const make = (code: string, value: string | boolean | null): FirmSheet['rows'][number] => {
+      const row = headers.map(() => null) as FirmSheet['rows'][number];
+      row[0] = code;
+      row[1] = 'P-001-A';
+      row[2] = 'Scadenza';
+      row[3] = 'Termine [PROVA]';
+      row[4] = { day: '2027-03-01' };
+      row[at] = value;
+      return row;
+    };
+    const rows = interpretFirmWorkbook(read([{ ...EVENTS, rows: [make('E-0001', 'Sì'), make('E-0002', 'No'), make('E-0003', null), make('E-0004', "Controllare l'esito [PROVA]"), make('E-0005', '  ')] }])).sheets.events?.rows ?? [];
+    expect(rows.map((row) => row.values.toVerify)).toEqual([true, false, undefined, true, undefined]);
+    expect(rows.map((row) => row.freeText?.toVerify)).toEqual([undefined, undefined, undefined, "Controllare l'esito [PROVA]", undefined]);
+    expect(rows.every((row) => row.problems.length === 0)).toBe(true);
+  });
+
   it('reads the diary\'s sources, kinds and marks, and leaves the old sheet\'s line alone', () => {
     const headers = ['Data', 'Pratica', 'Autore', 'Testo', 'Riga vecchio foglio'];
     const sheets = interpretFirmWorkbook(

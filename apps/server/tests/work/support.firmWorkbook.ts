@@ -70,6 +70,8 @@ export type TemplateOptions = {
   views?: { 'Scadenzario atti'?: number; Settimana?: number };
   /** Sheets that have their header and no prepared row. */
   headerOnly?: FirmSheetId[];
+  /** The formulas of the computed columns hold a value, as the template's do once Excel has calculated them (default: none, as a template never opened). */
+  cachedFormulas?: boolean;
 };
 
 /** A synthetic template with the firm's sheets: prepared rows with styled empty input cells and a formula in each computed column. */
@@ -99,7 +101,7 @@ export function firmTemplate(options: TemplateOptions = {}): Uint8Array {
       return [...columns.map((column): Cell => {
         const given = filled[at]?.[column.header];
         if (given !== undefined) return given;
-        if (column.kind === 'computed' && !WRITTEN_ALL.has(column.key)) return { formula: `IF(A${line}<>"",1,"")` };
+        if (column.kind === 'computed' && !WRITTEN_ALL.has(column.key)) return options.cachedFormulas === true ? { formula: `IF(A${line}<>"",1,"")`, value: 1 } : { formula: `IF(A${line}<>"",1,"")` };
         return { blank: column.type === 'day' ? 'day' : column.type === 'time' ? 'time' : column.type === 'cents' ? 'euro' : 'text' };
       }), ...beside];
     });

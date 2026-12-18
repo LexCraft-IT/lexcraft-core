@@ -413,6 +413,10 @@ As LexCraft's import today (Work spec §5.10, `import.ts`), with the firm's layo
 - **Nothing of the file in the logs.** The routes log counts and outcomes (`recordExcel`), never a cell, a name, a code
   of a practice or a path; an error's text is fixed Italian, never the file's. The held preview lives in memory for
   fifteen minutes and is dropped on apply.
+- **No ceiling on the writes** (the owner's own register is 3,005, past the cap of 3,000 the import had): the apply is still ONE
+  transaction, all or nothing, whose time limit grows with the plan (30 s and 15 ms a write, at most ten minutes); `MAX_OPS` (50,000)
+  is a bound against abuse only. The preview says, per sheet, why rows are refused (`refusedBy`, over all of them), and offers a
+  default for each name (`suggested`).
 - **Limits** are the reader's (§5.2): 20 MB, 2,000 entries, 200 MB inflated, no DTD. The firm's template is 1.8 MB
   with 22 sheets, under `MAX_SHEETS` (32).
 - **The real file is the owner's test**: every automated test uses synthetic «[PROVA]» rows in a synthetic template.
