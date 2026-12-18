@@ -4,7 +4,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
 import { currentRequestSource, currentWriter, writingAs, type Writer } from '../author';
 import { workDb } from '../db';
-import { BUSY_COPY } from '../busy';
+import { BUSY_COPY, STORE_BUSY_COPY, longTransactionRunning } from '../busy';
 import { ensureWorkReady } from '../registers';
 import { ensureSelfMember } from '../self';
 
@@ -42,15 +42,15 @@ export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, s
         return fn(tx, register.id, writer.memberId);
       }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), ...(options.maxWait === undefined ? {} : { maxWait: options.maxWait }) })
       .catch((error: unknown) => {
-        throw isBusy(error) ? new AppError(503, BUSY_COPY, 'work_busy') : error;
+        throw isBusy(error) ? new AppError(503, longTransactionRunning() ? BUSY_COPY : STORE_BUSY_COPY, 'work_busy') : error;
       }),
   );
 }
 
 /**
  * Whether a transaction could not even start in `maxWait` (Prisma's P2028 «Unable to start a transaction in the given time»): the one
- * connection of the file is busy, in practice with a long import (`excel/import.ts`). Not the other P2028, a transaction that began and
- * ran out of its time: that one is the work's own.
+ * connection of the file is busy, in practice with a long import (`excel/import.ts`; the answer says so only while one runs, and «L'archivio è
+ * occupato» when it is another transaction). Not the other P2028, a transaction that began and ran out of its time: that one is the work's own.
  */
 export function isBusy(error: unknown): boolean {
   if (typeof error !== 'object' || error === null) return false;

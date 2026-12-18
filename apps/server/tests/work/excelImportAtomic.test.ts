@@ -4,7 +4,7 @@ import path from 'node:path';
 import { AppError } from '../../src/middleware/errorHandler';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
-import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
+import { app, authHeader, lawyer, onLocalFile, prisma, request, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
@@ -198,7 +198,13 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     try {
       const busy = await api.get('/practices');
       expect(busy.status).toBe(503);
-      expect(busy.body).toMatchObject({ error: 'work_busy', detail: 'Importazione in corso: riprovare tra poco.' });
+      // No import is running: another long transaction holds the file, and it is not called an import.
+      expect(busy.body).toMatchObject({ error: 'work_busy', detail: "L'archivio è occupato: riprovare tra poco." });
+      // While an import does run, the same wait says so.
+      const { whileBusy } = await import('../../src/work/busy');
+      const { inWork } = await import('../../src/work/service/common');
+      const during = await whileBusy(() => inWork(api.user.id, async () => 1).catch((error: unknown) => error as { status?: number; code?: string; message?: string }));
+      expect(during).toMatchObject({ statusCode: 503, code: 'work_busy', message: 'Importazione in corso: riprovare tra poco.' });
       // A transaction that began and ran out of its time is not «busy»: no 503 «work_busy».
       next = named('P2028', 'Transaction API error: A query cannot be executed on an expired transaction.');
       expect((await api.get('/practices')).body.error).not.toBe('work_busy');
@@ -230,10 +236,19 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
       expect(res.status).toBe(503);
       expect(res.body).toMatchObject({ error: 'work_busy', detail: 'Importazione in corso: riprovare tra poco.' });
     }
+    // Outside Work too: a task is a write that would queue on the same lock, and be committed after the page had given up. Nothing is written.
+    const task = await request(app).post('/api/tasks').set(authHeader(api.user)).send({ title: 'Un compito [PROVA]' });
+    expect(task.status).toBe(503);
+    expect(task.body).toMatchObject({ error: 'work_busy' });
+    // A route that never reads the database still answers.
+    expect((await request(app).get('/api/health')).status).toBe(200);
     release();
     const done = await applying;
     expect(done.status).toBe(200);
-    // Only the import's practice: the refused request wrote nothing, and the gate is open again.
+    // Only the import's practice: the refused requests wrote nothing, and the gate is open again.
+    // The task of the refused request is not there (the database is read only once the import is done); a new one is accepted.
+    expect(await prisma.task.count({ where: { userId: api.user.id, title: 'Un compito [PROVA]' } })).toBe(0);
+    expect((await request(app).post('/api/tasks').set(authHeader(api.user)).send({ title: 'Un compito [PROVA]' })).status).toBe(201);
     expect(await prisma.workPractice.count()).toBe(1);
     expect((await api.post('/practices', {})).status).toBe(201);
     expect(await prisma.workPractice.count()).toBe(2);

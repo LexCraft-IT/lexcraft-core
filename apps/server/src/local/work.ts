@@ -10,7 +10,7 @@ export function localWork(): RequestHandler {
   return (require('../work/router') as { workRouter: RequestHandler }).workRouter;
 }
 
-/** The gate that answers 503 `work_busy` while an import holds the file (`src/work/busy.ts`), mounted before everything else on `/api/work`. */
+/** The gate that answers 503 `work_busy` while an import holds the file (`src/work/busy.ts`), mounted before everything else on `/api`. */
 export function localBusyGate(): RequestHandler {
   return (require('../work/busy') as { busyGate: RequestHandler }).busyGate;
 }
