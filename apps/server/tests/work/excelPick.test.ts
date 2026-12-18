@@ -412,3 +412,35 @@ describe('writing the file atomically', () => {
     expect(fs.readFileSync(target, 'utf8')).toBe('new content');
   });
 });
+
+describe('the archive of «Esporta tutto» on the same channel', () => {
+  const ZIP = path.join(os.tmpdir(), 'cartella', 'tutto.zip');
+  const OPEN: PickRequest = { mode: 'open', name: 'LexCraft-tutto.zip', ext: 'zip', cancelled: 'Importazione annullata.' };
+
+  it('asks for a .zip, takes only a .zip, and with an archive opened the password the shell keeps for its name', async () => {
+    const lines: string[] = [];
+    const picker = createShellPicker({ write: (line) => lines.push(line), newId: () => ID });
+    let asked = picker.requestPicked(OPEN);
+    expect(lines.at(-1)).toBe(`LEXCRAFT_PICK id=${ID} mode=open name=${b64('LexCraft-tutto.zip')} ext=zip\n`);
+    expect(picker.handleLine(`pick id=${ID} path=${b64(ZIP)} saved=${b64('àè frase')}`)).toBe(true);
+    expect(await asked).toEqual({ path: ZIP, saved: 'àè frase' });
+
+    asked = picker.requestPicked(OPEN);
+    picker.handleLine(`pick id=${ID} path=${b64(ZIP)}`);
+    expect(await asked).toEqual({ path: ZIP, saved: null });
+
+    // A saved password is never taken for anything else: an archive saved, a workbook.
+    asked = picker.requestPicked({ ...OPEN, mode: 'save' });
+    picker.handleLine(`pick id=${ID} path=${b64(ZIP)} saved=${b64('frase')}`);
+    expect(await asked).toEqual({ path: ZIP, saved: null });
+    asked = picker.requestPicked({ ...REQUEST, mode: 'open' });
+    picker.handleLine(`pick id=${ID} path=${b64(ABSOLUTE)} saved=${b64('frase')}`);
+    expect((await asked).saved).toBeNull();
+
+    // A workbook's name for an archive is refused.
+    const wrong = picker.requestPicked(OPEN);
+    picker.handleLine(`pick id=${ID} path=${b64(ABSOLUTE)}`);
+    expect((await refusal(wrong)).message).toMatch(/\.zip/);
+    picker.close();
+  });
+});

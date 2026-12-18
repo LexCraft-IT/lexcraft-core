@@ -113,7 +113,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `src/trash/dossierGuard.ts` is the seam the local mode fills; nothing purges Work rows
   yet). A computed event never loses its date: an operation that would leave one without
   its origin, rule or proceeding (a restore out of order, a rule in the trash) is refused
-  with 409, and `recomputeEvents` throws instead of writing a null. Messages are fixed Italian text, never an echo of what was sent: a title or
+  with 409, and `recomputeEvents` throws instead of writing a null. An event may also have no date at all (T199, the firm's register has them): neither a hand
+  date nor a computation, `work_events_date_origin_check` forbids only both. It is open, raises the `no_date` alert («Senza data»,
+  named `E-0001.none.to_do.no_date`) and is in the week and the alarms views, after the dated ones, but in no day of the month
+  and in no interval of impegni; it has no time of day, no override, and no event is computed from it (nor may its date be
+  taken away while another is). Messages are fixed Italian text, never an echo of what was sent: a title or
   a name may be a client's. A Work route test that needs the database is
   `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
   `tests/work/` after `tests/local/`, and the server job runs its pure tests.
@@ -576,7 +580,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Controparte, Avvocato controparte, PEC avvocato controparte and Giudice are ignored with a `warnings` entry on the sheet's
   report (`RETIRED_COLUMNS` of `rows.ts`) and «Parti (calcolato)» is a computed column; no subject and no party is written.
   An event is made through `createEventRowIn` (the page's own door without the page's answer, five queries an event the import has no use for), so it has the task that IS it as any event does, its position in the practice's list counted once per dossier (`positions` of `createEventTask`) instead of one `max` over the dossier's tasks per event; a computed event whose origin the app's own events (not in the file) compute from is refused as a row; the
-  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), the next checks it makes (`nextChecks`, G-721: a check that repeats, closed by the file, gives the next one as in the app; the states of the checks are written after every other operation, and its code is past every one the file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply that would make another one is a 409), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (3,000: about 5 s on a fast laptop and under 20 s on a slow machine, in the shape that costs most) writes is blocked and a transaction that runs out of its 30 s is a 409 with a fixed text (`isTransactionExpired`), and a hidden sheet is a warning. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
+  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), the next checks it makes (`nextChecks`, G-721: a check that repeats, closed by the file, gives the next one as in the app; the states of the checks are written after every other operation, and its code is past every one the file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply that would make another one is a 409), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (50,000, a bound against abuse far above a firm's register: since T199 the apply is still ONE transaction, all or nothing, whose time limit grows with the plan: `transactionMs` = 30 s and 15 ms a write, at most ten minutes, measured at about 1.5-2 ms a write; the dry run has the same function, fed with `dryRunWrites`, an upper bound (2 + 3 × the names of the party cells, split on «;», for each row) since its plan is made inside the transaction; the one SQLite connection is busy meanwhile, and its lock is a FIFO queue with no time limit, in which a request waits already in the session and the limiters: so `busyGate` (`work/busy.ts`, mounted first on `/api` in `app.ts`, through `local/work.ts`, after the online sections and the sign-in routes it never needs to hold) answers every request that reads the database (Work, tasks, dossiers, notes, highlights, notifications…) 503 `work_busy`, all but `GET /api/health` (the sources are asked of the Python API by the page, not through this server), «Importazione in corso: riprovare tra poco.», at once while the import (the dry run or the apply) is inside its transaction, before the page's 30 s timeout, writing nothing; `TX_OPTIONS.maxWait` is 20 s for ordinary requests (the import's own transactions keep 30 s) and a start-P2028 past it is the same 503 from `inWork`, saying «Importazione in corso» only while an import runs and «L'archivio è occupato: riprovare tra poco.» for any other long transaction; the page says «Importazione in corso…») writes is blocked and a transaction that runs out of its time is a 409 with a fixed text (`isTransactionExpired`), and a hidden sheet is a warning. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
   the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
   indexed lookups).
   `src/local/work.ts` reaches the picker with a loose `require`; `src/local/main.ts`'s one reader of stdin hands it the
@@ -608,7 +612,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (`settleWrittenDay`): the same day is no override. `firmApply.ts` runs the firm's own operations in the apply's transaction
   (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections, the
   entries that sit on a fee note and the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes),
-  `excelFirmRows.test.ts` (pure). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
+  `excelFirmRows.test.ts` (pure). **What the owner's test of his real file settled** (T199, `fix/work-firm-import-real-file`): a row of an input sheet whose input cells are all empty
+  is no row (`nothingTyped` in `rows.ts`: formulas and cached values of the computed columns, and formulas of columns the layout does not know,
+  are not content; the parties and a rule's «Validata», typed all the same, are: `WRITTEN_ALL`), so the template's prepared rows are neither
+  counted nor «senza codice» — a row with any typed cell and no code still is; «Da verificare» (`Column.freeText`) is «Sì», «No», or a text
+  of the firm's own that reads as yes and is appended to the event's notes as a paragraph «Da verificare: …» (`keepVerifyText` in `plan.ts`:
+  once, and not again where the notes already hold it; the export still writes «Sì»/«No» and the notes as they are); an «Atto / evento» longer than the title's limit (300) becomes the title cut with «…» and its whole text a paragraph «Atto / evento (testo intero): …» of the notes, once (`keepLongTitle`); an origin that is a refused row of the file says «L'evento di partenza è tra le righe non importate.» (`ORIGIN_NOT_IMPORTED`), one that is nowhere «non esiste»; an event with neither a
+  day nor a computation is created undated, as in LexCraft's format (#994); in the firm's format only, a computed event whose origin has no day written by hand or is computed itself (a computation the template cannot make either) is created UNDATED, to verify, with a notes paragraph «Calcolo da ripristinare: dall'evento … con la regola …» (`restoreCalculation`, once; it is computed again as soon as its origin has a day), counted in the sheet's `adjustedBy` (`{ reason, rows }`, fixed texts) and said in the row's notes, not a refusal; LexCraft's format keeps refusing it; each sheet's report has `refusedBy` (`{ reason, rows }` over ALL refused rows, counted by a FIXED group text: a refusal that names a code or a name
+  is an `about(group, text)` and never cleaned with a pattern; the sum is always counts.invalid + counts.conflict), and each of `choices.people` a `suggested` (`create` for a name that answers for something,
+  `leave` for one that only wrote the diary, `null` when there is a reason). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
   file's own kind** (`ownsAmounts`, in `firmPlan.ts` and again in `feeNotes.ts`: no lines, entries, advance, proforma or deduction;
   any other is a conflict, «si cambia nell'app»), a cancelled note is changed by nothing, an issued invoice keeps its number, an issued
   or cancelled note has an amount above zero and a day, and a number written makes the note an invoice. The party hooks of `plan.ts`
@@ -634,6 +646,54 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   39 values, partial costs, several collections, court holidays, parties with no column, a code twice); the typed event keeps counts only.
   `tests/work/excelFirmExport.test.ts` (routes, with a round trip through the import), `excelTemplateEngine.test.ts` (the engine, days worked
   out by hand from the formulas).
+- The encrypted zip of «Esporta tutto» (`docs/superpowers/specs/2026-12-17-desktop-export-all-design.md`, «Encryption»;
+  `src/work/archive/aesZip.ts`, over `node:crypto` and `node:zlib`, since fflate does not encrypt): WinZip's AES format,
+  every entry AES-256 AE-2 (PBKDF2-SHA1 1,000 rounds, AES-CTR with a little-endian counter from 1, HMAC-SHA1 cut to
+  10 bytes), so 7-Zip, Keka, WinRAR and libarchive open it and the Finder's Archive Utility does not. The writer streams
+  each entry into a new file it creates exclusively (mode 600, never through a link) and writes its sizes back into its
+  header, and removes the file at `abort()`; the caller writes under a temporary name and renames; an entry past 4 GB is refused, an archive past 4 GB or 65,535 entries gets the Zip64
+  records. The reader takes AE-1 and AE-2, AES-128 to 256 and entries in clear, refuses ZIP's old cipher, checks the
+  password on the verifier, and streams an entry from its offset, throwing `ZipIntegrityError` at the end when the MAC,
+  the CRC (AE-1) or the size fail, so what it gives is written somewhere that can be thrown away. `strict` (the import)
+  refuses at `open` an entry in clear, a name given twice and an unsafe one: no MAC protects an entry in clear. A writer
+  whose entry failed half-way can only be aborted. Names are never encrypted: they carry codes and numbers only.
+  `tests/work/aesZip.test.ts` reads archives 7-Zip, bsdtar and pyzipper wrote, and holds the writer to archives the three
+  opened (`tests/work/fixtures/aesZip/README.md`).
+- «Esporta tutto» (the same spec; plan `docs/superpowers/plans/2026-12-18-desktop-export-all.md`; `src/work/archive/`,
+  `GET /api/work/archive`, `POST /archive/password`, `POST /archive/export`). `tables.ts` names every model of the local
+  schema as exported or left out with a reason, and for an exported one the columns never written (the keys bound to this
+  computer), the links written as null (to a table not in the archive) and the links to a user (the profile as
+  `"<profile>"`, another user as null); `tests/work/archiveTables.test.ts` holds both lists to the schema, so a new table
+  is decided in the change that adds it. `rows.ts` (pure, so the server job tests it) makes a row and the files' list
+  as the archive holds them; `collect.ts` reads every row in one transaction (the Work tables whole; of the
+  others, the practices' dossiers, their items, snapshots, atti, instructions and files' metadata, the tasks of those
+  dossiers and of events with their subtasks (one moved to a study dossier comes back in the general list), the notes and
+  highlights on their sources, their assistant's note versions, the trash entries of those dossiers), then `export.ts` reads the
+  files after it, one at a time, each checked against its `sha256` (a version is written once, so it is the same moment);
+  a file that does not read refuses the whole export. Entries are named by codes and numbers only
+  (`documenti/P-001/D-001-v1.pdf`, `documenti/P-001/atti/F-001-v1.pdf`; an extension only if it is a known type, else
+  `bin`, since «Procura Avv.Bianchi» ends in a name); `lexcraft-work.json` indexes each file by its row's id (`files`);
+  the real names are in the encrypted
+  `LEGGIMI.txt` (`leggimi.ts`). The password is checked before the dialog (`passwords.ts`: 16 characters or four words,
+  not known, not one run repeated; the phrase is five of BIP-39's 2,048 Italian words, `wordsIt.ts`, MIT), never stored
+  or logged, and handed to the shell's keychain only when asked (`LEXCRAFT_ARCHIVE_PASSWORD`, `src/local/main.ts`). The
+  archive is written beside the target under a temporary name and put in place by `excel/file.ts`'s `placeFile`. One at a
+  time; the typed event `archive_exported` holds counts only. `dati-personali.json` is `accountExportData` of
+  `controllers/authController.ts`, what `GET /api/auth/export` answers.
+- «Importa tutto» (the same spec, «Importa tutto»; `src/work/archive/import.ts`, `format.ts`; `POST /api/work/archive/import/preview`
+  with the password or `useSaved` (the one the shell's keychain sends with the path, ` saved=`, for an archive of that name),
+  then `.../:previewId/apply`). Only while Work is empty: every Work table holds only what first start made, unchanged
+  (`isEmptyWork`, checked again inside the apply's transaction), since the import replaces it. The preview opens the archive the shell's «Open» dialog gave in strict mode, brings `lexcraft-work.json` to
+  the current format (`format.ts`: `CURRENT`, one adapter per older version with its test; a later version, or a later
+  local migration than this app's, is refused with words), reads every file through against the index's size and
+  `sha256`, writes nothing and holds what it found, with the password, for 15 minutes in memory. The apply checks the
+  disk's room, writes the files first under their rows' ids with this computer's keys (names no row points to yet), then
+  one transaction (10 minutes; foreign keys checked at its commit) that clears what first start made, writes
+  every row as it was (ids kept, `"<profile>"` made this profile, instants and bytes revived from the table's `dates` and
+  `bytes`, a null of a nullable JSON column as `DbNull`, `NULLABLE_JSON` held to the schema by its test) and adds the
+  catalogue's rules the archive lacks. Any failure removes the files written and leaves Work as it was. One export or
+  import at a time (`lock.ts`); the typed event `archive_imported` holds counts only. `tests/work/archiveImport.test.ts`
+  exports, empties Work, changes the stores' keys (another computer) and imports under another profile.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

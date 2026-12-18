@@ -12,6 +12,34 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.85.0] - 2026-12-18
+
+For the desktop app: «Esporta tutto», one AES-encrypted zip of all of Work with the lawyer's password (it opens in
+LexCraft, 7-Zip, Keka or WinRAR), and «Importa tutto», which brings such an archive into an empty Work, on this computer
+or a new one; «Cancella i dati di questo computer» offers it first. The firm's own workbook is imported whole, after the
+owner's test with the real file: no row ceiling, prepared rows ignored, every event in, the rows grouped by reason and
+the choices on names suggested. Events may have no date, as in the firm's register. The local server's part in
+connecting the app to LexCraft online: the choices, the sign-out and the sources. One migration of the app's local
+database (`20261218133333_work_undated_events`), none online. No new setting.
+
+Pins: lexcraft-web v1.86.0 (the note 1.85.0), lexcraft-mcp v1.74.1, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/app-collega-account — the local server's part in connecting the app to LexCraft online: choices, sign-out, sources (T201) (198569d7)
+- feat/work-undated-events — events without a date, as in the firm's own register (T199) (c21f1f94)
+- feat/export-all-aes-zip — an AES-encrypted zip writer and reader for «Esporta tutto» (T207) (c8efd1b5)
+- feat/export-all-export — «Esporta tutto», one encrypted zip of all of Work (T207) (600243da)
+- feat/export-all-import — «Importa tutto», an archive of «Esporta tutto» into an empty Work (T207) (6e892575)
+
+### Fixes
+
+- fix/work-firm-import-real-file — the firm workbook's import after the owner's real-file test: no row ceiling, prepared rows ignored, every event in, grouped reasons, suggested choices (T199) (de264a6f)
+
+### Documentation
+
+- docs/desktop-export-all-spec — «Esporta tutto» and «Importa tutto» in the desktop app, an encrypted zip with the lawyer's password (T201) (c72e56dc)
+
 ## [1.84.1] - 2026-12-18
 
 A patch of the deployment: `CITEX_SURFACES` and `CITEX_DEDUCED` reach the Python API from `infra/.env`. In 1.84.0

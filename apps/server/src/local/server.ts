@@ -9,6 +9,7 @@ import { openWindowSession } from './profile';
 import { localSources, type LocalForward, type SourcesForward } from './sources';
 import { onlineStatus } from './onlineStatus';
 import { wipeRoute } from './wipe';
+import { accountRoutes, type AccountOptions } from './account';
 import { mcpRoutes, type McpChannel } from './mcp';
 
 /**
@@ -52,6 +53,8 @@ export interface LocalServerOptions {
   shellLine?: ((line: string) => void) | null;
   /** Before that line, the manifest of the practices' folder (`wipe.ts`). */
   prepareWipe?: (folders: boolean) => Promise<void>;
+  /** The page's part in connecting an account (`account.ts`, T201); its lines go through `shellLine`. Null: absent. */
+  account?: Omit<AccountOptions, 'write'> | null;
 }
 
 /**
@@ -59,7 +62,7 @@ export interface LocalServerOptions {
  * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
  * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null, prepareWipe }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null, prepareWipe, account = null }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -90,6 +93,8 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   local.use(onlineStatus(online?.access ?? null));
   // «Cancella i dati di questo computer» (T201): the shell deletes; the route only tells it, behind the same guards.
   if (shellLine) local.use(wipeRoute({ write: shellLine, prepare: prepareWipe }));
+  // Connecting an account on LexCraft online (T201): the choices, the sign-out, the sources; behind the same guards.
+  if (shellLine && account) local.use(accountRoutes({ ...account, write: shellLine }));
   // The page's view of the connected AI applications, behind the same guards: it asks, the shell's dialog decides.
   // They read the file, so they wait for it as the app does.
   const mcpPage = whenReady(ready, mcpRoutes(mcp));

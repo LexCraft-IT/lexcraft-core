@@ -308,6 +308,69 @@ describe('the migration of the firm\'s workbook (T199), on a file with a firm\'s
   });
 });
 
+describe('the migration of the undated events (T199), on a file with a firm\'s work in it', () => {
+  const UNDATED = SHIPPED.find((name) => name.endsWith('_work_undated_events')) ?? 'no work_undated_events migration';
+  const rows = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+
+  it('rebuilds work_events only, keeps every row value by value and every link, and then takes an event with neither a date nor an origin', () => {
+    const sql = readFileSync(path.join(SQL_DIR, 'migrations', UNDATED, 'migration.sql'), 'utf8');
+    expect([...sql.matchAll(/^CREATE TABLE "(\w+)"/gm)].map((m) => m[1])).toEqual(['new_work_events']);
+    expect([...sql.matchAll(/^DROP TABLE "(\w+)"/gm)].map((m) => m[1])).toEqual(['work_events']);
+    expect(sql).not.toMatch(/^\s*(?:DELETE|UPDATE)\b/m);
+    expect(sql).toContain('CHECK (NOT ("date" IS NOT NULL AND "origin_event_id" IS NOT NULL))');
+    expect(sql).not.toContain('work_events_date_xor_check');
+
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    const before = SHIPPED.filter((name) => name < UNDATED);
+    shipInto(sqlDir, before);
+    expect(migrateLocal(local).applied).toEqual(before);
+    seed(local);
+    const db0 = open(local);
+    insert(db0, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(db0, 'work_practices', { id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', status: 'active', updated_at: NOW });
+    insert(db0, 'work_proceedings', { id: 'a-1', register_id: 'r-1', practice_id: 'p-1', code: 'P-001-A', updated_at: NOW });
+    insert(db0, 'work_events', { id: 'e-1', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0001', type: 'hearing', title: '[PROVA] Prima udienza', date: '2026-12-10', time: '09:30', mode: 'in_person', notice_days: 3, to_verify: 1, notes: 'Aula 4', status: 'held', hearing_outcome: 'Rinvio', version: 2, updated_at: NOW });
+    insert(db0, 'work_events', {
+      id: 'e-2', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0002', type: 'deadline', title: '[PROVA] Memoria', origin_event_id: 'e-1', rule_code: 'R-TEST',
+      computed_date: '2026-12-30', computed_by: '{"engine":1}', manual_override: '2026-12-29', peremptory: 1, channel: 'telematic', receipts_complete: 1, receipts_anomaly: 1, expected_amount_cents: 9800, updated_at: NOW,
+    });
+    insert(db0, 'work_events', { id: 'e-3', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0003', type: 'check', title: '[PROVA] Verifica', date: '2026-12-12', recheck_on: '2027-01-12', deleted_at: NOW, updated_at: NOW });
+    db0.prepare(`UPDATE tasks SET work_event_id = 'e-2' WHERE id = 't-4'`).run();
+    const kept = rows(db0, 'work_events');
+    const keptTasks = rows(db0, 'tasks');
+    expect(kept).toHaveLength(3);
+    // The old rule: an event with neither a date nor an origin is refused.
+    expect(() => insert(db0, 'work_events', { id: 'e-9', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0009', type: 'deadline', title: 'x', updated_at: NOW })).toThrow(/CHECK/);
+    db0.close();
+
+    shipInto(sqlDir, [UNDATED]);
+    const result = migrateLocal(local);
+    expect(result.applied).toEqual([UNDATED]);
+    expect(result.backup).not.toBeNull();
+    const db = open(local);
+    expect(rows(db, 'work_events')).toEqual(kept);
+    expect(rows(db, 'tasks')).toEqual(keptTasks);
+    // The new rule: neither a date nor an origin is an undated event; a date and an origin together are still refused.
+    insert(db, 'work_events', { id: 'e-4', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0004', type: 'deadline', title: '[PROVA] Senza data', updated_at: NOW });
+    expect(db.prepare(`SELECT "date", "origin_event_id", "rule_code" FROM work_events WHERE id = 'e-4'`).get()).toEqual({ date: null, origin_event_id: null, rule_code: null });
+    expect(() => insert(db, 'work_events', { id: 'e-5', register_id: 'r-1', proceeding_id: 'a-1', code: 'E-0005', type: 'deadline', title: 'x', date: '2026-12-20', origin_event_id: 'e-1', rule_code: 'R', updated_at: NOW })).toThrow(/CHECK/);
+    // The other guards are as they were.
+    expect(() => db.prepare(`UPDATE work_events SET time = '10:00' WHERE id = 'e-4'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_events SET rule_code = 'R' WHERE id = 'e-4'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_events SET manual_override = '2026-12-31' WHERE id = 'e-4'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_events SET origin_event_id = 'e-4', rule_code = 'R', date = NULL WHERE id = 'e-4'`).run()).toThrow(/CHECK/);
+    expect(() => db.prepare(`UPDATE work_events SET channel = 'fax' WHERE id = 'e-1'`).run()).toThrow(/CHECK/);
+    // The links held: the task keeps its event, a computed event still blocks the delete of its origin, an event goes with its practice.
+    expect(() => db.prepare(`DELETE FROM work_events WHERE id = 'e-1'`).run()).toThrow(/FOREIGN KEY/);
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(db_integrity(db)).toBe('ok');
+    db.close();
+  });
+});
+
 describe('the migration of subjects and members, on a file with a firm\'s work in it', () => {
   const REBUILT = ['tasks', 'work_practices', 'work_events', 'work_rules', 'work_diary_entries', 'work_changes'];
   /** What each rebuilt table gains, with the value an old row gets. */

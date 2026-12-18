@@ -61,6 +61,12 @@ export type Column = {
   member?: true;
   /** A column that shows a member's name without being written back (a rule's validator): the model field holding the member's id. */
   memberField?: string;
+  /**
+   * A yes-or-no column whose cell may hold a text of its own where the firm keeps a note of what to check («Da verificare»): any text
+   * that is not yes or no reads as yes, and the text is kept apart (`ImportRow.freeText`) for the plan to put where it belongs. Read
+   * only: the export writes «Sì» or «No».
+   */
+  freeText?: true;
 };
 
 export type SheetId = 'practices' | 'proceedings' | 'events' | 'diary' | 'rules' | 'holidays' | 'lists' | 'log';
@@ -117,7 +123,7 @@ export const LABELS = {
 
 // --- The columns -----------------------------------------------------------------------------------------------
 
-type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels' | 'aliases' | 'member' | 'memberField'>>;
+type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels' | 'aliases' | 'member' | 'memberField' | 'freeText'>>;
 
 const WIDTH: Record<ColumnType, number> = { text: 24, day: 13, time: 8, datetime: 19, integer: 10, cents: 14, boolean: 10 };
 

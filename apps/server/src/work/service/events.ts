@@ -17,8 +17,10 @@ import { assertOriginsRestorable, EVENT_INCLUDE, liveEvent, liveProceeding, relo
 
 /**
  * Events (spec §2.4, §4.6): a hearing, a deadline or a check. Its date is written by hand, or computed from another
- * event's hand-written date by a rule, never both, and never from a computed one (spec §10). Every write is one
- * transaction: the row (version + 1), its change log and the recomputation of the events that start from it.
+ * event's hand-written date by a rule, never both, and never from a computed one (spec §10); or it has neither, an event
+ * «senza data» as the firm's own register has them (T199), which raises the «Senza data» alert until it is dated. An undated
+ * event has no time of day either. Every write is one transaction: the row (version + 1), its change log and the
+ * recomputation of the events that start from it.
  */
 
 const fields = {
@@ -47,6 +49,11 @@ const fields = {
 
 export const XOR_COPY = 'Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe.';
 const COMPUTED_ORIGIN_COPY = 'Un termine non si calcola da un evento a sua volta calcolato: scrivere a mano la data di quello di partenza.';
+const UNDATED_ORIGIN_COPY = 'Un termine non si calcola da un evento senza data: scrivere prima la data di quello di partenza.';
+const UNDATED_ORIGIN_OF_OTHERS_COPY = 'Altri eventi si calcolano da questo: non può restare senza data.';
+const RULE_PAIR_COPY = 'Un evento calcolato indica la regola e l’evento di partenza.';
+const REPEAT_NEEDS_DATE_COPY = 'Una verifica che si ripete ha bisogno di una data.';
+const TIME_COPY = "L'ora si indica solo con una data scritta a mano.";
 
 export const createEventSchema = z
   .object({
@@ -60,9 +67,10 @@ export const createEventSchema = z
   .partial()
   .required({ proceeding: true, title: true, type: true })
   .strict()
-  .refine((input) => (input.date !== undefined) !== (input.origin !== undefined), { message: XOR_COPY })
-  .refine((input) => (input.origin === undefined) === (input.rule === undefined), { message: 'Un evento calcolato indica la regola e l’evento di partenza.' })
-  .refine((input) => input.time === undefined || input.time === null || input.date !== undefined, { message: "L'ora si indica solo con una data scritta a mano." });
+  // Neither is an undated event (T199): only both is refused.
+  .refine((input) => input.date === undefined || input.origin === undefined, { message: XOR_COPY })
+  .refine((input) => (input.origin === undefined) === (input.rule === undefined), { message: RULE_PAIR_COPY })
+  .refine((input) => input.time === undefined || input.time === null || input.date !== undefined, { message: TIME_COPY });
 
 export const updateEventSchema = z
   .object({
@@ -96,7 +104,8 @@ const DATE_FIELDS = ['date', 'manualOverride', 'computedDate'];
 async function resolveComputation(tx: WorkTx, registerId: string, practiceId: string, originCode: string, ruleCode: string) {
   const origin = await tx.workEvent.findFirst({ where: { registerId, code: originCode, deletedAt: null, proceeding: { practiceId, deletedAt: null } } });
   if (!origin) throw new AppError(400, 'Evento di partenza non trovato in questa pratica.');
-  if (origin.originEventId !== null || origin.date === null) throw new AppError(400, COMPUTED_ORIGIN_COPY);
+  if (origin.originEventId !== null) throw new AppError(400, COMPUTED_ORIGIN_COPY);
+  if (origin.date === null) throw new AppError(400, UNDATED_ORIGIN_COPY);
   const rule = await tx.workRule.findFirst({ where: { code: ruleCode, deletedAt: null } });
   if (!rule) throw new AppError(400, 'Regola non trovata.');
   return { origin, rule };
@@ -108,7 +117,7 @@ function computeOrRefuse(input: Parameters<typeof computeEventDate>[0]): { day: 
   return { day: result.day, computedBy: result.computedBy };
 }
 
-/** Writes a new event of the proceeding, hand-dated or computed, and logs it. `wantedCode` is a code the caller brings (the import). */
+/** Writes a new event of the proceeding, hand-dated, computed or undated, and logs it. `wantedCode` is a code the caller brings (the import). */
 export async function insertEvent(tx: WorkTx, registerId: string, proceeding: WorkProceeding, input: CreateEventInput, wantedCode?: string): Promise<LoadedEvent> {
   const { proceeding: _proceeding, origin: originCode, rule: ruleCode, date, ...rest } = input;
   if (wantedCode !== undefined) {
@@ -119,7 +128,7 @@ export async function insertEvent(tx: WorkTx, registerId: string, proceeding: Wo
   const data: Prisma.WorkEventUncheckedCreateInput = { ...rest, registerId, proceedingId: proceeding.id, code };
   if (date !== undefined) {
     data.date = date;
-  } else {
+  } else if (originCode !== undefined) {
     const { origin, rule } = await resolveComputation(tx, registerId, proceeding.practiceId, originCode as string, ruleCode as string);
     const computed = computeOrRefuse({ origin, rule, proceeding, holidays: await loadHolidays(tx) });
     Object.assign(data, { originEventId: origin.id, ruleCode: rule.code, computedDate: computed.day, computedBy: computed.computedBy });
@@ -222,17 +231,27 @@ export async function updateEventIn(tx: WorkTx, userId: string, registerId: stri
     const finalRule = ruleInput !== undefined ? ruleInput : row.ruleCode;
     const originCode = originInput !== undefined ? originInput : (row.originEvent?.code ?? null);
     if (originCode === row.code) throw new AppError(400, XOR_COPY);
-    if ((finalDate !== null) === (originCode !== null) || (originCode === null) !== (finalRule === null)) throw new AppError(400, XOR_COPY);
+    // Not both (a date and an origin); neither is an undated event. The rule goes with the origin.
+    if (finalDate !== null && originCode !== null) throw new AppError(400, XOR_COPY);
+    // (A rule on a hand-dated event asks for both ways of dating: said so.)
+    if ((originCode === null) !== (finalRule === null)) throw new AppError(400, finalDate !== null ? XOR_COPY : RULE_PAIR_COPY);
 
     const data: Record<string, unknown> = { ...patch };
     let loggedOrigin: string | null = row.originEvent?.code ?? null;
     if (originCode === null) {
       // Hand-written: nothing computed is kept, and no override can stand without a computation.
       if (patch.manualOverride !== undefined && patch.manualOverride !== null) throw new AppError(400, 'Una data scritta a mano su un evento calcolato richiede che sia calcolato.');
+      if (finalDate === null) {
+        // Undated: no time of day, and no event may start from it.
+        if ((patch.time !== undefined ? patch.time : row.time) !== null) throw new AppError(400, TIME_COPY);
+        if (row.date !== null && await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, UNDATED_ORIGIN_OF_OTHERS_COPY);
+        // A check that repeats gives the next one on a date: without one its series would end silently (`repeatCheck`).
+        if (await tx.task.count({ where: { workEventId: row.id, isEventTask: true, deletedAt: null, recurrence: { not: null } } }) > 0) throw new AppError(400, REPEAT_NEEDS_DATE_COPY);
+      }
       Object.assign(data, { originEventId: null, ruleCode: null, computedDate: null, computedBy: null, manualOverride: null });
     } else {
       if (await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, 'Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
-      if (patch.time !== undefined && patch.time !== null) throw new AppError(400, "L'ora si indica solo con una data scritta a mano.");
+      if (patch.time !== undefined && patch.time !== null) throw new AppError(400, TIME_COPY);
       const inputsChanged = originInput !== undefined || ruleInput !== undefined || row.originEventId === null;
       if (inputsChanged) {
         const { origin, rule } = await resolveComputation(tx, registerId, row.proceeding.practiceId, originCode, finalRule as string);

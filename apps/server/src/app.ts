@@ -54,7 +54,7 @@ import { TRUST_PROXY } from './lib/trustProxy';
 import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
 import { localSections } from './local/online';
-import { localWork } from './local/work';
+import { localBusyGate, localWork } from './local/work';
 
 const app = express();
 // The desktop app's local mode (G-612, spec §6): started by src/local/main.ts, behind its port's checks.
@@ -85,6 +85,10 @@ if (!LOCAL_MODE) {
 // Locally, the online sections and the sign-in routes answer that they are not here, before the session, the
 // limiters and any route that reads the database.
 if (LOCAL_MODE) app.use(localSections());
+// While an import holds the file's one connection every request that reads the database (Work, tasks, dossiers, notes…) would queue,
+// unanswered, in the session or the limiters below, until the page gives up on it and writes it all the same: it is answered 503
+// `work_busy` at once, first of all (the few routes that never read the database are named in `work/busy.ts`).
+if (LOCAL_MODE) app.use('/api', localBusyGate());
 
 // The web's session (A.1): the cookie's session and its user, for everything below that reads `req.user`: the
 // ingress's login check, the limiters (a web user counts as a user, not as an address) and `authenticate`. A Bearer

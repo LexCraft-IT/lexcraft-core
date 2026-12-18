@@ -75,7 +75,7 @@ export const KEYS: Record<Kind, Record<string, KeyDef>> = {
     procedimento: link('The proceeding the event belongs to.'),
     tipo: closed(v.EVENT_TYPES, 'The kind of event.'),
     titolo: text('The title of the event.'),
-    data: date('The date, written by hand. Empty on an event computed from another.'),
+    data: date('The date, written by hand. Empty on an event computed from another, and on an undated event («Senza data»: the app raises an alert until it has a date).'),
     ora: time('The time of the event.'),
     regola: text('The code of the term rule that computes the date from the origin event.'),
     data_manuale: date('A day written by hand over a computed date: it wins, the computed date stays visible.'),

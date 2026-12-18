@@ -276,7 +276,7 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied',
 
   it('refuses a new event that cannot be created, and a new task or a stray code, and lists them', async () => {
     const { api, root, job: running, proceeding } = await setup();
-    write(root, `${P}/Eventi/senza-data.md`, `---\nprocedimento: "[[${proceeding.code}]]"\ntipo: deadline\ntitolo: Senza data\n---\n`);
+    write(root, `${P}/Eventi/senza-regola.md`, `---\nprocedimento: "[[${proceeding.code}]]"\ntipo: deadline\ntitolo: Senza data\nregola: MEM-171TER-1\n---\n`);
     write(root, `${P}/Eventi/altro-procedimento.md`, `---\nprocedimento: "[[P-009-A]]"\ntipo: check\ntitolo: X\ndata: 2027-05-04\n---\n`);
     write(root, `${P}/Eventi/codice-inventato.md`, `---\ncodice: E-0077\nprocedimento: "[[${proceeding.code}]]"\ntipo: check\ntitolo: X\ndata: 2027-05-04\n---\n`);
     write(root, `${P}/Compiti/nuovo.md`, '---\ntitolo: Un compito\n---\n');
@@ -284,8 +284,65 @@ describe.skipIf(!onLocalFile)('the practice folder, read back: what is applied',
     expect(await prisma.workEvent.count()).toBe(0);
     expect(await prisma.task.count({ where: { userId: api.user.id } })).toBe(0);
     const listed = await review(api);
-    expect(listed.invalid.map((file: { path: string }) => file.path).sort()).toEqual([`${P}/Compiti/nuovo.md`, `${P}/Eventi/altro-procedimento.md`, `${P}/Eventi/codice-inventato.md`, `${P}/Eventi/senza-data.md`]);
-    expect(read(root, `${P}/Eventi/senza-data.md`)).toContain('titolo: Senza data');
+    expect(listed.invalid.map((file: { path: string }) => file.path).sort()).toEqual([`${P}/Compiti/nuovo.md`, `${P}/Eventi/altro-procedimento.md`, `${P}/Eventi/codice-inventato.md`, `${P}/Eventi/senza-regola.md`]);
+    expect(read(root, `${P}/Eventi/senza-regola.md`)).toContain('titolo: Senza data');
+  });
+});
+
+describe.skipIf(!onLocalFile)('the practice folder and an undated event (T199)', () => {
+  it('writes the file of an undated event with an empty «data», and reads a date written into it back', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    const res = await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Da datare' });
+    expect(res.status).toBe(201);
+    await sync(running);
+    const file = `${P}/Eventi/${res.body.code}.md`;
+    const text = read(root, file);
+    expect(text).toMatch(/^data:\s*$/m);
+    expect(text).not.toMatch(/^data: \S/m);
+    expect(text).toContain('calcolato_data_effettiva:');
+    // A second run changes nothing: an empty «data» is the event's own value, not an edit.
+    const before = await changeCount();
+    await sync(running);
+    expect(await changeCount()).toBe(before);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: res.body.code } })).version).toBe(1);
+
+    edit(root, file, setKey('data', '2027-06-15'));
+    await sync(running);
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code: res.body.code } })).toMatchObject({ date: '2027-06-15', version: 2 });
+    expect((await api.get(`/events/${res.body.code}`)).body).toMatchObject({ effectiveDate: '2027-06-15', alarm: null });
+    expect(read(root, file)).toMatch(/^data: 2027-06-15$/m);
+  });
+
+  it('reads an emptied «data» back as an undated event, and refuses it while the event has events computed from it', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    const origin = await handEvent(api, proceeding.code, '2027-03-10');
+    const other = await handEvent(api, proceeding.code, '2027-04-10', { type: 'deadline' });
+    await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
+    await sync(running);
+
+    edit(root, `${P}/Eventi/${other.code}.md`, setKey('data', ''));
+    edit(root, `${P}/Eventi/${origin.code}.md`, setKey('data', ''));
+    await sync(running);
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code: other.code } })).toMatchObject({ date: null, version: 2 });
+    expect((await api.get(`/events/${other.code}`)).body).toMatchObject({ effectiveDate: null, alarm: { code: 'no_date' } });
+    // The origin keeps its date: the services refuse, in their own words, and the file is listed.
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: origin.code } })).date).toBe('2027-03-10');
+    expect((await review(api)).invalid[0].reason).toContain('Altri eventi si calcolano da questo');
+  });
+
+  it('creates an event from a new file without a «data», undated, and keeps refusing a rule with no date', async () => {
+    const { api, root, job: running, proceeding } = await setup();
+    write(root, `${P}/Eventi/nuovo-senza-data.md`, `---\nprocedimento: "[[${proceeding.code}]]"\ntipo: deadline\ntitolo: Da datare\n---\n\nNon so ancora quando.\n`);
+    await sync(running);
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0001' } })).toMatchObject({ type: 'deadline', title: 'Da datare', date: null, originEventId: null, notes: 'Non so ancora quando.' });
+    expect((await api.get('/events/E-0001')).body.alarm).toMatchObject({ code: 'no_date', text: 'Senza data' });
+    expect(tree(root).filter((file) => file.includes('/Eventi/'))).toEqual([`${P}/Eventi/E-0001.md`]);
+    expect(read(root, `${P}/Eventi/E-0001.md`)).toMatch(/^data:\s*$/m);
+    // A time with no day is refused, in the service's words.
+    write(root, `${P}/Eventi/nuovo-con-ora.md`, `---\nprocedimento: "[[${proceeding.code}]]"\ntipo: hearing\ntitolo: Con ora\nora: "10:00"\n---\n`);
+    await sync(running);
+    expect(await prisma.workEvent.count()).toBe(1);
+    expect((await review(api)).invalid[0].reason).toContain('L\'ora si indica solo con una data');
   });
 });
 

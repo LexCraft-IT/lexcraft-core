@@ -176,6 +176,33 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(book.sheets.find((entry) => entry.name === 'Leggimi')?.rows[0].cells.get(0)?.value).toBe('[PROVA] guida del modello');
   });
 
+  it('writes an event with no date as a row with an empty «Data», «Ora», origin and rule, and the row of every other event as it was', async () => {
+    const api = await lawyer();
+    await seed(api, { filled: SEED });
+    // An event the app made with no date (T199); the template's own «SENZA DATA» alarm reads its empty cell.
+    const made_ = await api.post('/events', { proceeding: 'P-002-A', type: 'deadline', title: 'Da datare [PROVA]', peremptory: true, noticeDays: 5 });
+    expect(made_.status).toBe(201);
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const book = read(target);
+    const events = table(book, 'Eventi');
+    expect(events.map((row) => row.ID)).toEqual(['E-0001', 'E-0002', 'E-0003', made_.body.code]);
+    const row = events[3];
+    expect(row).toMatchObject({ ID: made_.body.code, Procedimento: 'P-002-A', Tipo: 'Scadenza', 'Atto / evento': 'Da datare [PROVA]', Perentorio: 'Sì' });
+    for (const empty of ['Data', 'Ora', 'Calcolato da (ID evento)', 'Regola']) expect(row).not.toHaveProperty(empty);
+    // The rows around it are what they were: a hand date still has its day, a computed term its origin and rule.
+    expect(events[0]).toMatchObject({ ID: 'E-0001', Tipo: 'Udienza' });
+    expect(events[1]).toMatchObject({ ID: 'E-0002', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' });
+    const sheet = book.sheets.find((entry) => entry.name === 'Eventi');
+    const cells = sheet?.rows.find((entry) => entry.line === 6)?.cells;
+    expect([...(cells?.values() ?? [])].filter((cell) => cell.isDate)).toEqual([]);
+    // The round trip: the exported file is read back as the register it was made from, the undated event unchanged.
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.status).toBe(200);
+    expect(again.body.choices).toEqual({ people: [], subjects: [] });
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
   it('is a copy of the register: importing it again changes nothing', async () => {
     const api = await lawyer();
     await seed(api, { filled: SEED });
@@ -186,6 +213,76 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     expect(again.body.choices).toEqual({ people: [], subjects: [] });
     const sheets = again.body.sheets.map((sheet: { id: string; counts: Record<string, number> }) => [sheet.id, sheet.counts.create + sheet.counts.update + sheet.counts.conflict + sheet.counts.invalid]);
     expect(sheets.filter(([, changed]: [string, number]) => changed > 0), JSON.stringify(again.body.sheets.flatMap((sheet: { rows: unknown[] }) => sheet.rows))).toEqual([]);
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('exports «Da verificare» as «Sì» or «No» and the notes as they are, the firm\'s own text among them: the round trip changes nothing', async () => {
+    const api = await lawyer();
+    const note = "Controllare l'esito [PROVA]";
+    await seed(api, {
+      filled: {
+        practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]', Stato: 'Attiva' }],
+        proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]', Stato: 'Aperto' }],
+        events: [
+          { ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Con un testo [PROVA]', Data: { day: '2027-09-10' }, 'Da verificare': note, Note: 'Nota [PROVA]' },
+          { ID: 'E-0002', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Con un sì [PROVA]', Data: { day: '2027-09-11' }, 'Da verificare': 'Sì' },
+          { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Con un no [PROVA]', Data: { day: '2027-09-12' }, 'Da verificare': 'No' },
+        ],
+      },
+    });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const events = table(read(target), 'Eventi');
+    const byId = (id: string) => events.find((row) => row.ID === id);
+    expect(byId('E-0001')).toMatchObject({ 'Da verificare': 'Sì', Note: `Nota [PROVA]\n\nDa verificare: ${note}` });
+    expect(byId('E-0002')).toMatchObject({ 'Da verificare': 'Sì' });
+    expect(byId('E-0003')).toMatchObject({ 'Da verificare': 'No' });
+    expect(byId('E-0002')?.Note ?? null).toBeNull();
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('exports an undated event with no day and no computation, and importing it again changes nothing', async () => {
+    const api = await lawyer();
+    await seed(api, {
+      filled: {
+        practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]', Stato: 'Attiva' }],
+        proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]', Stato: 'Aperto' }],
+        events: [
+          { ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Senza data [PROVA]' },
+          { ID: 'E-0002', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Con una data [PROVA]', Data: { day: '2027-09-10' } },
+        ],
+      },
+    });
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0001' } })).toMatchObject({ date: null, originEventId: null });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const undated = table(read(target), 'Eventi').find((row) => row.ID === 'E-0001');
+    expect(undated).toBeDefined();
+    expect(undated?.Data ?? null).toBeNull();
+    expect(undated?.['Calcolato da (ID evento)'] ?? null).toBeNull();
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+  });
+
+  it('exports an event made undated for a computation it could not make, to verify with its note, and importing it again changes nothing', async () => {
+    const api = await lawyer();
+    await seed(api, {
+      filled: {
+        practices: [{ Codice: 'P-001', Cliente: 'Mario [PROVA]', Stato: 'Attiva' }],
+        proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]', Stato: 'Aperto' }],
+        events: [
+          { ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Senza data [PROVA]' },
+          { ID: 'E-0002', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Calcolato [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' },
+        ],
+      },
+    });
+    const { res, target } = await exportFirm(api, fakeShell());
+    expect(res.status).toBe(200);
+    const exported = table(read(target), 'Eventi').find((row) => row.ID === 'E-0002');
+    expect(exported).toMatchObject({ 'Da verificare': 'Sì', Note: "Calcolo da ripristinare: dall'evento E-0001 con la regola MEM-171TER-1." });
+    expect(exported?.['Calcolato da (ID evento)'] ?? null).toBeNull();
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
     expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
   });
 
