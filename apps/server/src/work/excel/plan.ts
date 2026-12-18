@@ -884,8 +884,9 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       origin: 'origin' in row.values ? ((row.values.origin as string | null) ?? null) : (current?.origin ?? null),
       rule: 'rule' in row.values ? ((row.values.rule as string | null) ?? null) : (current?.rule ?? null),
     };
-    if ((final.date !== null) === (final.origin !== null)) {
-      refuse(row, 'invalid', ['Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.']);
+    // Not both: an event with neither a date nor a computation is an undated one (T199), which the app raises as «Senza data».
+    if (final.date !== null && final.origin !== null) {
+      refuse(row, 'invalid', ['Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe.']);
       continue;
     }
     if ((final.origin === null) !== (final.rule === null)) {
@@ -899,6 +900,11 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       continue;
     }
     if (final.origin !== null && typeof row.values.time === 'string') {
+      refuse(row, 'invalid', ["Ora: si indica solo con una data scritta a mano."]);
+      continue;
+    }
+    // An undated event has no time of day either (the app's own rule): refused here, not at the write, which would undo the import.
+    if (final.origin === null && final.date === null && ('time' in row.values ? row.values.time : (app?.time ?? null)) != null) {
       refuse(row, 'invalid', ["Ora: si indica solo con una data scritta a mano."]);
       continue;
     }
@@ -957,8 +963,8 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       const fileStatus = typeof row.values.status === 'string' ? row.values.status : undefined;
       const laterStatus = fileStatus !== undefined && fileStatus !== 'to_do' && fileStatus !== 'draft' ? fileStatus : undefined;
       if (fileStatus === 'draft') input.status = 'draft';
-      if (final.origin === null) input.date = final.date;
-      else Object.assign(input, { origin: final.origin, rule: final.rule });
+      if (final.origin !== null) Object.assign(input, { origin: final.origin, rule: final.rule });
+      else if (final.date !== null) input.date = final.date;
       const parsed = createEventSchema.safeParse(input);
       if (!parsed.success) {
         refuse(row, 'invalid', reasonsOf(layout, parsed.error));
@@ -999,7 +1005,8 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       if (final.origin !== null) {
         const origin = states.get(final.origin);
         if (!origin) reasons.push(`L'evento di partenza ${final.origin} non esiste.`);
-        else if (origin.origin !== null || origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
+        else if (origin.origin !== null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
+        else if (origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: è senza data.`);
         else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
       }
       // An event that others compute from cannot be computed itself (`updateEventIn`): the app's own events that start from this one
@@ -1008,6 +1015,16 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
         for (const [code, other] of states) {
           if (other.origin === candidate.code && !standing.has(code)) {
             reasons.push('Altri eventi si calcolano da questo: non può essere calcolato a sua volta.');
+            break;
+          }
+        }
+      }
+      // A date taken away from an event that others compute from: the app's own events that start from it and are not in the file
+      // would be left without their origin's date (`updateEventIn` refuses), so the row that undates it is refused, not the import.
+      if (final.origin === null && final.date === null) {
+        for (const [code, other] of states) {
+          if (other.origin === candidate.code && !standing.has(code)) {
+            reasons.push('Altri eventi si calcolano da questo: non può restare senza data.');
             break;
           }
         }
