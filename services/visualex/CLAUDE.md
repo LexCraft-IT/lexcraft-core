@@ -163,7 +163,16 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     user's text has its own slot in memory (`community|<sha256>`), apart from a served text with the same words. A text
     forgotten while it is being read is not stored. No act is being read (context forced to `{surface: "community"}`).
     The same words in two glosses share one entry: deleting one forgets it for both until the other is registered
-    again (the one-off command, or an edit).
+    again (the one-off command, or an edit). **The nightly comparison**, `POST /citations_community_keep
+    {sha256s, complete: true}` (internal, not routed by the ingress; `complete` must be true, a 400 otherwise, the list
+    may be empty and holds at most 200,000): the server's complete list of the fingerprints of the glosses and messages
+    that still exist and are public; every `community` entry whose fingerprint is not in it is deleted (either mode),
+    dropped from memory and marked forgotten → `{kept, forgotten}`, counts only (501 where the cache cannot be listed,
+    Redis). A file of the cache does not keep its key, so an entry is a user's text when its value holds a `text`
+    whose key, in either mode, hashes to the file's name (exact, and true of the entries written before they carried
+    `surface: "community"`; `PersistentCache.entries` reads the namespace one entry at a time, in a thread). What is
+    younger than `KEEP_GRACE` (an hour), and a text registered within it, is kept: the list is a moment older than they
+    are. Entries of the other surfaces are never touched. With it a forget that was lost lasts a day at most.
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves

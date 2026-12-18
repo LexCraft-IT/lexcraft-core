@@ -32,7 +32,7 @@ FIELDS = {
     "error_type", "where", "has_metadata",
     # counts, sizes and times
     "articles", "failed", "count", "parts", "queries", "norms", "distinct", "acts", "reasons",
-    "presets", "known_acts", "act_names", "removed", "expired", "sent", "missing", "budget",
+    "presets", "known_acts", "act_names", "removed", "kept", "expired", "sent", "missing", "budget",
     "length", "size", "size_mb", "bytes", "freed_mb", "kept_mb", "tokens", "duration", "duration_ms", "spans", "dropped", "windows",
     "attempt", "slots", "waited_s", "timeout_ms", "unread", "in_text",
     # the source asked, never what it was asked for

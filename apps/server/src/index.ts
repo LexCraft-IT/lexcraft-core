@@ -6,6 +6,7 @@ import { startDeadLetterSweeper } from './services/merlt/deadLetterLog';
 import { startMerltErasureWorker } from './services/merlt/userData';
 import { startCommunitySweeper } from './forum/sweep';
 import { startUnverifiedAccountSweeper } from './auth/unverifiedSweep';
+import { startCommunityCitationSweeper } from './citex/communitySweep';
 import { installProcessGuards } from './utils/processGuards';
 import { describeUnexpectedError } from './middleware/errorHandler';
 import { cookieSecure } from './auth/webSession';
@@ -66,6 +67,10 @@ const stopCommunitySweeper: (() => void) | null =
 // The accounts nobody confirmed go after seven days, as the privacy notice says (auth/unverifiedSweep.ts).
 const stopUnverifiedAccountSweeper: (() => void) | null =
   config.nodeEnv !== 'test' ? startUnverifiedAccountSweeper() : null;
+// Once a night the scrapers' cache is compared with the glosse and replies that still exist and are public, so a
+// forget lost on the way lasts a day at most (citex/communitySweep.ts).
+const stopCommunityCitationSweeper: (() => void) | null =
+  config.nodeEnv !== 'test' ? startCommunityCitationSweeper() : null;
 
 const server = app.listen(config.port, () => {
   normaWatcherInterval = startNormaWatcher();
@@ -115,6 +120,7 @@ function shutdown(signal: NodeJS.Signals | 'uncaughtException', exitCode = 0): v
   if (merltErasureWorker) clearInterval(merltErasureWorker);
   stopCommunitySweeper?.();
   stopUnverifiedAccountSweeper?.();
+  stopCommunityCitationSweeper?.();
   server.close(() => {
     prisma
       .$disconnect()
