@@ -744,7 +744,8 @@ function newEvent(ctx: Ctx, relative: string, raw: string, practice: string, fil
   const proceeding = ctx.input.model.practices.find((p) => p.code === practice)?.proceedings.find((p) => p.code === link);
   if (!link || !proceeding) return invalid('Un evento nuovo indica il suo procedimento, come «procedimento: "[[P-001-A]]"», e il procedimento è di questa pratica.');
   if (built.input.type === undefined || built.input.title === undefined) return invalid('Un evento nuovo ha almeno «tipo» e «titolo».');
-  if (built.input.date === undefined) return invalid('Un evento nuovo ha una «data»: i termini calcolati si creano dall’app.');
+  // A new event without a «data» is an undated event (T199, «Senza data»); one with a rule and no date would be a computed one, which the app makes.
+  if (built.input.date === undefined && built.input.rule !== undefined) return invalid('Un evento senza «data» non ha una «regola»: i termini calcolati si creano dall’app.');
   const body = normBody(file.body);
   if (body !== '') built.input.notes = body;
   const parsed = createEventSchema.safeParse({ ...built.input, proceeding: proceeding.code });

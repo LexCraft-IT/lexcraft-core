@@ -118,6 +118,30 @@ describe.skipIf(!isLocalRun())('the AI applications\' channel, on the local file
     expect(await store.countLive()).toBe(0);
   });
 
+  it('makes, reads, lists and dates an event with no date through the channel (T199), as the tools of an AI application do', async () => {
+    const { listener, auth } = await setUp();
+    const send = (method: 'get' | 'post' | 'patch', route: string, body?: Record<string, unknown>) => {
+      const call = request(listener)[method](`/api/work${route}`).set(auth).set('x-lexcraft-tool', 'work_evento');
+      return body ? call.send(body) : call;
+    };
+    const practice = (await send('post', '/practices', {})).body;
+    const proceeding = (await send('post', '/proceedings', { practice: practice.code })).body;
+    // No date and no origin: an undated event, which an application may now make as the app does.
+    const made = await send('post', '/events', { proceeding: proceeding.code, type: 'deadline', title: 'Da datare' });
+    expect(made.status).toBe(201);
+    expect(made.body).toMatchObject({ date: null, effectiveDate: null, daysLeft: null, alarm: { code: 'no_date', text: 'Senza data' } });
+    // Read, listed, and in the week: a null date answers, never an error.
+    expect((await send('get', `/events/${made.body.code}`)).body).toMatchObject({ code: made.body.code, date: null, effectiveDate: null });
+    expect((await send('get', '/events')).body.events.map((event: { code: string }) => event.code)).toEqual([made.body.code]);
+    expect((await send('get', '/views/week')).body.events.map((event: { code: string }) => event.code)).toEqual([made.body.code]);
+    expect((await send('get', '/alerts')).body.alerts.map((alert: { id: string }) => alert.id)).toEqual([`${made.body.code}.none.to_do.no_date`]);
+    // What it still refuses, in the core's words: a time with no day.
+    expect((await send('post', '/events', { proceeding: proceeding.code, type: 'deadline', title: 'x', time: '10:00' })).status).toBe(400);
+    const dated = await send('patch', `/events/${made.body.code}`, { version: 1, date: '2027-09-09' });
+    expect(dated.status).toBe(200);
+    expect(dated.body).toMatchObject({ date: '2027-09-09', effectiveDate: '2027-09-09' });
+  });
+
   it('a new grant for the same application revokes the one before', async () => {
     const { store, connection } = await setUp();
     const next = await store.grant('claude-desktop', 'full', hashToken('R'.repeat(43)), new Date());
