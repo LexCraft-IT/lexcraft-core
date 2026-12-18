@@ -190,6 +190,14 @@ describe.skipIf(!onLocalFile)('POST /api/work/excel/export', () => {
     expect(cellOf(practices, 'Codice', 2).value).toBe(practice.code);
     expect(cellOf(practices, 'Allarme (calcolato)', 2).value).toBe('Senza data');
     expect((cellOf(practices, 'Prossima data (calcolato)', 2).value as Date).toISOString().slice(0, 10)).toBe('2099-01-01');
+    // The round trip: the file is read back as the register it was made from, the undated event unchanged.
+    const again = api.post('/excel/import/preview', {}).then((res) => res);
+    await wait(() => shell.lines.length === 2, 'the pick line');
+    shell.choose(target);
+    const read = await again;
+    expect(read.status).toBe(200);
+    expect(read.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    expect(read.body.totals.unchanged).toBeGreaterThan(3);
   });
 
   it('puts no internal id and no raw field name in the log sheet, and shows the trash and the way back in Italian', async () => {

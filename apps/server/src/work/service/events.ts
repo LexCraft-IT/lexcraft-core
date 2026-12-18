@@ -52,6 +52,7 @@ const COMPUTED_ORIGIN_COPY = 'Un termine non si calcola da un evento a sua volta
 const UNDATED_ORIGIN_COPY = 'Un termine non si calcola da un evento senza data: scrivere prima la data di quello di partenza.';
 const UNDATED_ORIGIN_OF_OTHERS_COPY = 'Altri eventi si calcolano da questo: non può restare senza data.';
 const RULE_PAIR_COPY = 'Un evento calcolato indica la regola e l’evento di partenza.';
+const REPEAT_NEEDS_DATE_COPY = 'Una verifica che si ripete ha bisogno di una data.';
 const TIME_COPY = "L'ora si indica solo con una data scritta a mano.";
 
 export const createEventSchema = z
@@ -244,6 +245,8 @@ export async function updateEventIn(tx: WorkTx, userId: string, registerId: stri
         // Undated: no time of day, and no event may start from it.
         if ((patch.time !== undefined ? patch.time : row.time) !== null) throw new AppError(400, TIME_COPY);
         if (row.date !== null && await tx.workEvent.count({ where: { originEventId: row.id, deletedAt: null } }) > 0) throw new AppError(400, UNDATED_ORIGIN_OF_OTHERS_COPY);
+        // A check that repeats gives the next one on a date: without one its series would end silently (`repeatCheck`).
+        if (await tx.task.count({ where: { workEventId: row.id, isEventTask: true, deletedAt: null, recurrence: { not: null } } }) > 0) throw new AppError(400, REPEAT_NEEDS_DATE_COPY);
       }
       Object.assign(data, { originEventId: null, ruleCode: null, computedDate: null, computedBy: null, manualOverride: null });
     } else {

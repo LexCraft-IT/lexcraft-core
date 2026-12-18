@@ -196,6 +196,11 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     const sheet = book.sheets.find((entry) => entry.name === 'Eventi');
     const cells = sheet?.rows.find((entry) => entry.line === 6)?.cells;
     expect([...(cells?.values() ?? [])].filter((cell) => cell.isDate)).toEqual([]);
+    // The round trip: the exported file is read back as the register it was made from, the undated event unchanged.
+    const again = await preview(api, fakeShell(), new Uint8Array(fs.readFileSync(target)));
+    expect(again.status).toBe(200);
+    expect(again.body.choices).toEqual({ people: [], subjects: [] });
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
   });
 
   it('is a copy of the register: importing it again changes nothing', async () => {

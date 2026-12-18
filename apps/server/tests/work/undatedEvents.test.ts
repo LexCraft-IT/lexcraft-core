@@ -167,6 +167,45 @@ describe.skipIf(!onLocalFile)('dating and undating an event', () => {
   });
 });
 
+describe.skipIf(!onLocalFile)('what an undated event cannot do', () => {
+  it('does not lose the series of a repeating check: its date is not taken away (400), through the event and through its impegno', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const made_ = await api.post('/impegni', { kind: 'check', title: 'Controllo periodico', proceeding: proceeding.code, event: { date: '2027-04-01' }, recurrence: 'FREQ=WEEKLY' });
+    expect(made_.status).toBe(201);
+    const code = made_.body.event.code as string;
+    const direct = await api.patch(`/events/${code}`, { version: 1, date: null });
+    expect(direct.status).toBe(400);
+    expect(direct.body.detail).toBe('Una verifica che si ripete ha bisogno di una data.');
+    const viaImpegno = await api.patch(`/impegni/${made_.body.task.id}`, { event: { date: null } });
+    expect(viaImpegno.status).toBe(400);
+    expect(viaImpegno.body.detail).toBe('Una verifica che si ripete ha bisogno di una data.');
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code } })).toMatchObject({ date: '2027-04-01', version: 1 });
+    expect((await ownTask(code)).recurrence).toBe('FREQ=WEEKLY');
+    // Once it no longer repeats, the day may go.
+    expect((await api.patch(`/impegni/${made_.body.task.id}`, { recurrence: null })).status).toBe(200);
+    expect((await api.patch(`/events/${code}`, { version: 1, date: null })).status).toBe(200);
+  });
+
+  it('cannot bring a computed term back from the trash once its origin has lost its date: 409 and nothing written', async () => {
+    const api = await lawyer();
+    const { proceeding } = await made(api);
+    const origin = await handEvent(api, proceeding.code, '2027-06-10');
+    const term = await computedEvent(api, proceeding.code, origin.code, 'MEM-171TER-1');
+    expect((await api.del(`/events/${term.code}?version=${term.version}`)).status).toBe(200);
+    // Nothing live is computed from the origin now: its day may go.
+    expect((await api.patch(`/events/${origin.code}`, { version: 1, date: null })).status).toBe(200);
+    const before = await prisma.workEvent.findFirstOrThrow({ where: { code: term.code } });
+    const changes = await prisma.workChange.count();
+    const res = await api.post(`/events/${term.code}/restore`, { version: before.version });
+    expect(res.status).toBe(409);
+    expect(res.body.detail).toBe("L'evento di partenza non ha una data scritta a mano.");
+    const after = await prisma.workEvent.findFirstOrThrow({ where: { code: term.code } });
+    expect(after).toMatchObject({ deletedAt: before.deletedAt, version: before.version, computedDate: before.computedDate });
+    expect(await prisma.workChange.count()).toBe(changes);
+  });
+});
+
 describe.skipIf(!onLocalFile)('an undated event as an impegno', () => {
   it('is made, read, dated through its impegno and closed, and a repeating check still needs a day', async () => {
     const api = await lawyer();
