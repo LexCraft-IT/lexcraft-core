@@ -46,6 +46,16 @@ export type PlanLayout = { name: string; columns: readonly Column[] };
 export type Outcome = 'create' | 'update' | 'unchanged' | 'conflict' | 'invalid';
 export type Change = { field: string; before: string | null; after: string | null };
 export type RowReport = { line: number; code: string | null; outcome: Outcome; reasons: string[]; notes: string[]; changes: Change[] };
+/**
+ * A reason a row is refused for: the text the row shows, or, where the text names a value of the file (a code, a name), that text with
+ * the fixed `group` it is counted under in `SheetReport.refusedBy`. Grouping is by this key and never by cleaning the text: a code or a name
+ * can be any characters, and no pattern finds every one of them.
+ */
+export type Refusal = string | { text: string; group: string };
+/** A refusal that names a value of the file, counted under a fixed text of its own. */
+export const about = (group: string, text: string): Refusal => ({ text, group });
+const textOf = (reason: Refusal): string => (typeof reason === 'string' ? reason : reason.text);
+const groupOf = (reason: Refusal): string => (typeof reason === 'string' ? reason : reason.group);
 export type SheetReport = {
   id: ReadId;
   name: string;
@@ -241,7 +251,7 @@ export type State = Awaited<ReturnType<typeof loadState>>;
 // --- The firm's members, by name ---------------------------------------------------------------------------------------
 
 type MemberRow = { id: string; name: string; shortName: string | null; state: string; deletedAt: Date | null };
-type Found = { id: string; state: string } | { problem: string } | { pending: string };
+type Found = { id: string; state: string } | { problem: string; group: string } | { pending: string };
 
 /**
  * The members of the firm as a workbook names them (spec 2026-12-03-work-soggetti-members-design §4): a written name is a
@@ -290,8 +300,8 @@ export class MemberBook {
     const matches = [...new Map((this.live.get(nameKey(text)) ?? []).map((row) => [row.id, row])).values()];
     const shown = Array.from(text.trim()).slice(0, 80).join('');
     if (matches.length === 0 && this.ledger !== null && shown.trim() !== '') return { pending: shown };
-    if (matches.length === 0) return { problem: `«${shown}» non è un membro dello studio: l'importazione non crea membri.` };
-    if (matches.length > 1) return { problem: `«${shown}» corrisponde a più membri dello studio: scrivere il nome per esteso.` };
+    if (matches.length === 0) return { problem: `«${shown}» non è un membro dello studio: l'importazione non crea membri.`, group: "Il nome non è un membro dello studio: l'importazione non crea membri." };
+    if (matches.length > 1) return { problem: `«${shown}» corrisponde a più membri dello studio: scrivere il nome per esteso.`, group: 'Il nome corrisponde a più membri dello studio: scrivere il nome per esteso.' };
     return { id: matches[0].id, state: matches[0].state };
   }
 }
@@ -301,8 +311,8 @@ export class MemberBook {
  * (an id, or null for an empty cell). Returns the reasons the row is refused for: a name that is no one, that is two, or a
  * member who left the firm and is not the one the row already has (`current`). A column the sheet does not have is not touched.
  */
-export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): string[] {
-  const problems: string[] = [];
+export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (field: string) => unknown, book: MemberBook): Refusal[] {
+  const problems: Refusal[] = [];
   for (const column of layout.columns) {
     if (!column.member || !(column.key in row.values)) continue;
     const field = column.field as string;
@@ -319,9 +329,9 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
       (row.people ??= {})[field] = found.pending;
       book.asked(found.pending, layout.name, field === 'authorMemberId' ? 'author' : 'responsible');
     } else if ('problem' in found) {
-      problems.push(`${column.header}: ${found.problem}`);
+      problems.push(about(`${column.header}: ${found.group}`, `${column.header}: ${found.problem}`));
     } else if (found.state === 'left' && found.id !== current(field)) {
-      problems.push(`${column.header}: ${book.nameOf(found.id)} ha lasciato lo studio.`);
+      problems.push(about(`${column.header}: un membro ha lasciato lo studio.`, `${column.header}: ${book.nameOf(found.id)} ha lasciato lo studio.`));
     } else {
       row.values[field] = found.id;
     }
@@ -331,27 +341,9 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
 
 // --- Reporting ----------------------------------------------------------------------------------------------------
 
-/** A code of a row after the word that introduces it in the fixed texts: P-001, P-001-A, E-0001, PP-001, a rule's MEM-171TER-1. */
-const CODE_AFTER = /\b(pratica|procedimento|regola|partenza) (?=[A-Z0-9-]*[0-9-])[A-Z0-9][A-Z0-9-]*/g;
-
-/**
- * A reason as the grouping counts it: the same fixed text, without anything the file wrote in it. A code is taken out («La pratica non
- * esiste (né nell'app né nel file).»), a name between guillemets is replaced by «…», the name of a member who left by «un membro». What the
- * grouping returns is shown to the lawyer and kept nowhere, but it must not carry the file's values either.
- */
-export function groupedReason(reason: string): string {
-  return reason
-    .replace(/ \(esempio: [^)]*\)/g, '')
-    .replace(CODE_AFTER, '$1')
-    .replace(/«[^»]*»/g, '«…»')
-    .replace(/: .+ ha lasciato lo studio\.$/, ': un membro ha lasciato lo studio.')
-    .replace(/\s{2,}/g, ' ')
-    .trim()
-    .slice(0, 300);
-}
-
-/** The most distinct reasons a sheet reports: the texts are fixed, so a file cannot make more than a handful. */
+/** The most distinct reasons a sheet counts apart: the groups are fixed in the code, so a file cannot make more than a handful; past it, one for the rest. */
 const MAX_REASONS = 100;
+const OTHER_REASONS = 'Altri motivi.';
 
 export class Reporter {
   readonly rows: RowReport[] = [];
@@ -360,12 +352,14 @@ export class Reporter {
   private readonly refused = new Map<string, number>();
   constructor(readonly sheet: SheetRows) {}
 
-  add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
+  add(row: ImportRow, outcome: Outcome, refusals: Refusal[] = [], changes: Change[] = [], notes: string[] = []): void {
     this.counts[outcome] += 1;
-    // Every refused row is counted by its reasons, listed or not.
+    const reasons = refusals.map(textOf);
+    // Every refused row is counted by the groups of its reasons, listed or not.
     if (outcome === 'invalid' || outcome === 'conflict') {
-      for (const reason of new Set(reasons.map(groupedReason))) {
-        if (this.refused.has(reason) || this.refused.size < MAX_REASONS) this.refused.set(reason, (this.refused.get(reason) ?? 0) + 1);
+      for (const group of new Set(refusals.map(groupOf))) {
+        const key = this.refused.has(group) || this.refused.size < MAX_REASONS ? group : OTHER_REASONS;
+        this.refused.set(key, (this.refused.get(key) ?? 0) + 1);
       }
     }
     // A row with nothing to do is not listed, unless it has something to say (the firm's parties the app has and the file does not).
@@ -403,7 +397,7 @@ export function duplicated(rows: readonly ImportRow[], keyOf: (row: ImportRow) =
 }
 
 /** The refusals every row shares: a cell that cannot be read, no code, a code twice. Null when the row goes on. */
-export function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: string[] } | null {
+export function commonRefusal(row: ImportRow, twice: ReadonlySet<string>, needsCode = true): { outcome: Outcome; reasons: Refusal[] } | null {
   if (row.problems.length > 0) return { outcome: 'invalid', reasons: row.problems };
   if (needsCode && row.code === null) return { outcome: 'invalid', reasons: [NO_CODE] };
   if (needsCode && row.code !== null && twice.has(row.code)) return { outcome: 'conflict', reasons: [TWICE] };
@@ -787,7 +781,7 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
         continue;
       }
       if (app.practice.code !== practice) {
-        reporter.add(row, 'conflict', [`Nell'app il procedimento appartiene alla pratica ${app.practice.code}: non si sposta.`]);
+        reporter.add(row, 'conflict', [about("Nell'app il procedimento appartiene a un'altra pratica: non si sposta.", `Nell'app il procedimento appartiene alla pratica ${app.practice.code}: non si sposta.`)]);
         continue;
       }
       const { patch, changes } = diffRow(layout, row, (key) => (app as Record<string, unknown>)[key], PROCEEDING_SKIP);
@@ -812,11 +806,11 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
       continue;
     }
     if (!practices.has(practice)) {
-      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PRACTICE, `La pratica ${practice} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     if (!v.PROCEEDING_CODE.test(code) || !code.startsWith(`${practice}-`)) {
-      reporter.add(row, 'invalid', [`Il codice non è quello di un procedimento della pratica ${practice} (esempio: ${practice}-A).`]);
+      reporter.add(row, 'invalid', [about('Il codice non è quello di un procedimento della pratica.', `Il codice non è quello di un procedimento della pratica ${practice} (esempio: ${practice}-A).`)]);
       continue;
     }
     if (state.given.proceeding.has(code)) {
@@ -884,6 +878,8 @@ function keepVerifyText(row: ImportRow, appNotes: string | null): void {
 
 const XOR_ROW = 'Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.';
 export const ORIGIN_NOT_IMPORTED = "L'evento di partenza è tra le righe non importate.";
+export const NO_PRACTICE = "La pratica non esiste (né nell'app né nel file).";
+export const NO_PROCEEDING = "Il procedimento non esiste (né nell'app né nel file).";
 export const NO_DATE_FIRM = "Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.";
 
 /** What an event is once the import is done: where it sits and how its date is given. */
@@ -925,8 +921,8 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
 
   const candidates: EventCandidate[] = [];
   // Keyed by the row itself, never by its line: whatever a file says of its lines, a verdict belongs to the row it was made for.
-  const settled = new Map<ImportRow, { outcome: Outcome; reasons: string[] }>();
-  const refuse = (row: ImportRow, outcome: Outcome, reasons: string[]) => settled.set(row, { outcome, reasons });
+  const settled = new Map<ImportRow, { outcome: Outcome; reasons: Refusal[] }>();
+  const refuse = (row: ImportRow, outcome: Outcome, reasons: Refusal[]) => settled.set(row, { outcome, reasons });
 
   for (const row of sheet.rows) {
     const refusal = commonRefusal(row, twice);
@@ -951,7 +947,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       continue;
     }
     if (app && app.proceeding.code !== fileProceeding) {
-      refuse(row, 'conflict', [`Nell'app l'evento appartiene al procedimento ${app.proceeding.code}: non si sposta.`]);
+      refuse(row, 'conflict', [about("Nell'app l'evento appartiene a un altro procedimento: non si sposta.", `Nell'app l'evento appartiene al procedimento ${app.proceeding.code}: non si sposta.`)]);
       continue;
     }
     if (!app && state.given.event.has(code)) {
@@ -1076,7 +1072,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
   for (const candidate of candidates) states.set(candidate.code, candidate.final);
   const practiceOf = (proceeding: string): string | undefined => proceedings.get(proceeding);
   const standing = new Set(candidates.map((candidate) => candidate.code));
-  const failed = new Map<string, string[]>();
+  const failed = new Map<string, Refusal[]>();
   // The codes of the file's rows that are refused before the checks: an origin among them is not missing, it is not imported.
   const refusedCodes = new Set<string>();
   for (const [row, verdict] of settled) if (row.code !== null && (verdict.outcome === 'invalid' || verdict.outcome === 'conflict')) refusedCodes.add(row.code);
@@ -1085,15 +1081,15 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
     for (const candidate of candidates) {
       if (!standing.has(candidate.code)) continue;
       const { final } = candidate;
-      const reasons: string[] = [];
+      const reasons: Refusal[] = [];
       const practice = practiceOf(final.proceeding);
-      if (practice === undefined) reasons.push(`Il procedimento ${final.proceeding} non esiste (né nell'app né nel file).`);
-      if (final.rule !== null && !rules.has(final.rule)) reasons.push(`La regola ${final.rule} non esiste.`);
+      if (practice === undefined) reasons.push(about(NO_PROCEEDING, `Il procedimento ${final.proceeding} non esiste (né nell'app né nel file).`));
+      if (final.rule !== null && !rules.has(final.rule)) reasons.push(about('La regola non esiste.', `La regola ${final.rule} non esiste.`));
       if (final.origin !== null) {
         const origin = states.get(final.origin);
-        if (!origin) reasons.push(refusedCodes.has(final.origin) || failed.has(final.origin) ? ORIGIN_NOT_IMPORTED : `L'evento di partenza ${final.origin} non esiste.`);
-        else if (origin.origin !== null || origin.date === null) reasons.push(`L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`);
-        else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(`L'evento di partenza ${final.origin} è di un'altra pratica.`);
+        if (!origin) reasons.push(refusedCodes.has(final.origin) || failed.has(final.origin) ? ORIGIN_NOT_IMPORTED : about("L'evento di partenza non esiste.", `L'evento di partenza ${final.origin} non esiste.`));
+        else if (origin.origin !== null || origin.date === null) reasons.push(about("L'evento di partenza non ha una data scritta a mano: un termine non si calcola da uno calcolato.", `L'evento di partenza ${final.origin} non ha una data scritta a mano: un termine non si calcola da uno calcolato.`));
+        else if (practice !== undefined && practiceOf(origin.proceeding) !== undefined && practiceOf(origin.proceeding) !== practice) reasons.push(about("L'evento di partenza è di un'altra pratica.", `L'evento di partenza ${final.origin} è di un'altra pratica.`));
       }
       // An event that others compute from cannot be computed itself (`updateEventIn`): the app's own events that start from this one
       // and are not in the file stand as they are, and the row that would make it computed is refused, not the whole import.
@@ -1115,7 +1111,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
   }
 
   // The order of the rows' own report is the file's; the order of the writes is the dates': by hand first, then computed.
-  const verdicts = new Map<ImportRow, { outcome: Outcome; reasons: string[]; changes: Change[]; notes: string[] }>();
+  const verdicts = new Map<ImportRow, { outcome: Outcome; reasons: Refusal[]; changes: Change[]; notes: string[] }>();
   for (const [row, entry] of settled) verdicts.set(row, { outcome: entry.outcome, reasons: entry.reasons, changes: [], notes: [] });
   for (const candidate of candidates) {
     if (!standing.has(candidate.code)) verdicts.set(candidate.row, { outcome: 'invalid', reasons: failed.get(candidate.code) ?? [], changes: [], notes: [] });
@@ -1162,7 +1158,7 @@ export function planDiary(sheet: SheetRows, reporter: Reporter, state: State, op
       continue;
     }
     if (!practices.has(practice)) {
-      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PRACTICE, `La pratica ${practice} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     const key = `${practice}|${date}|${text}`;

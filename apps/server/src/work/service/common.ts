@@ -29,12 +29,29 @@ export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, s
   const named = changeSource.getStore();
   const writer: Writer = { memberId: null, ...(named ? { source: named, connectionId: null } : currentRequestSource()) };
   return writingAs(writer, () =>
-    workDb.$transaction(async (tx) => {
-      const register = await ensureWorkReady(tx, userId);
-      writer.memberId = await ensureSelfMember(tx, userId);
-      return fn(tx, register.id, writer.memberId);
-    }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }) }),
+    workDb
+      .$transaction(async (tx) => {
+        const register = await ensureWorkReady(tx, userId);
+        writer.memberId = await ensureSelfMember(tx, userId);
+        return fn(tx, register.id, writer.memberId);
+      }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }) })
+      .catch((error: unknown) => {
+        throw isBusy(error) ? new AppError(503, BUSY_COPY, 'work_busy') : error;
+      }),
   );
+}
+
+export const BUSY_COPY = 'Importazione in corso: riprovare tra poco.';
+
+/**
+ * Whether a transaction could not even start in `maxWait` (Prisma's P2028 «Unable to start a transaction in the given time»): the one
+ * connection of the file is busy, in practice with a long import (`excel/import.ts`). Not the other P2028, a transaction that began and
+ * ran out of its time: that one is the work's own.
+ */
+export function isBusy(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false;
+  const { code, message } = error as { code?: unknown; message?: unknown };
+  return code === 'P2028' && typeof message === 'string' && /unable to start a transaction/i.test(message);
 }
 
 export const STALE_COPY = 'La scheda è stata modificata altrove: ricaricarla e riprovare.';

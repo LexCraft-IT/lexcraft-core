@@ -5,7 +5,7 @@ import { workNow } from '../clock';
 import { inWork } from '../service/common';
 import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type FirmApply, type NextCheck } from './applyOps';
 import { firmApply, firmFingerprint, settlePeopleChoices, type Decisions } from './firmApply';
-import { FIRM_FORMAT_NAME, firmSheetOf, recogniseFormat } from './firmLayout';
+import { FIRM_FORMAT_NAME, PARTY_KEYS, firmSheetOf, recogniseFormat } from './firmLayout';
 import { buildFirmPlan } from './firmPlan';
 import { interpretFirmWorkbook } from './firmRows';
 import { nameKey } from '../names';
@@ -17,7 +17,7 @@ import { buildPlan, italianDay, MAX_OPS, MAX_REPORTED, type Choices, type Outcom
 import { readWorkbookBytes, refusalCode, WorkbookRefusal } from './read';
 import { fieldsChanged, recordExcel, sheetCounts } from './record';
 import { excelRefusal, resultOf } from './refusals';
-import { interpretWorkbook } from './rows';
+import { interpretWorkbook, type ReadSheets } from './rows';
 
 /**
  * The import with its preview (spec §5.10, §7.2). `POST /excel/import/preview` asks the shell for the file (`mode=open`,
@@ -43,7 +43,8 @@ import { interpretWorkbook } from './rows';
  *   of the preview, so the transaction adds nothing to it; **duration**: the transaction's time limit is no longer the fixed 30 seconds
  *   of a request but grows with the plan (`transactionMs`: 30 s and 15 ms a write, at most ten minutes), against about 1.5 ms a write
  *   measured on a laptop (`tests/work/excelImportScale.test.ts`), so that a slow machine has an order of magnitude to spare; the single
- *   connection of the encrypted file is busy for that time, and every other request of Work waits behind it (the page says
+ *   connection of the encrypted file is busy for that time, and every other request of Work waits behind it for at most 30 seconds
+ *   (`maxWait`), then answers 503 «work_busy» «Importazione in corso: riprovare tra poco.» (`inWork`), never a generic 500 (the page says
  *   «Importazione in corso…»); **rollback**: any failure, or the limit itself, rolls everything back and writes nothing. `MAX_OPS` (50,000)
  *   is only a bound against abuse, far above a firm's register: a plan beyond it is blocked, not cut. The preview's dry run has the same
  *   limit, from the same function, with the number of writes it can still only bound (`dryRunWrites`).
@@ -69,11 +70,25 @@ export function transactionMs(writes: number): number {
 }
 
 /**
- * The writes a dry run may make before the plan is known: the plan is made inside the transaction (so that it and its fingerprint are
- * of one state), whose limit is fixed when it starts. A row of the file is at most a few writes (a practice with its parties is the most);
- * eight to the row is a bound, not an estimate, and the limit it gives is only an upper limit: a dry run lasts what the plan lasts.
+ * The writes a dry run may make, bounded before the plan is known: the plan is made inside the transaction (so that it and its fingerprint
+ * are of one state), whose limit is fixed when it starts. A row is at most two writes of its own (an insolvency's row writes its practice
+ * too), and each name of a party cell (the cells hold several, joined by «;») at most three: its subject, its party, the PEC it gives an
+ * existing subject. So `2 + 3 × names` a row is a bound, not an estimate, and the limit it gives is only an upper limit: a dry run lasts
+ * what the plan lasts.
  */
-const dryRunWrites = (rows: number): number => Math.min(MAX_OPS, rows * 8);
+export function dryRunWrites(read: ReadSheets): number {
+  let bound = 0;
+  for (const sheet of Object.values(read.sheets)) {
+    for (const row of sheet?.rows ?? []) {
+      let names = 0;
+      for (const [key, cell] of Object.entries(row.cached)) {
+        if (PARTY_KEYS.has(key) && typeof cell.value === 'string' && cell.value.trim() !== '') names += cell.value.split(';').length;
+      }
+      bound += 2 + 3 * names;
+    }
+  }
+  return Math.min(MAX_OPS, bound);
+}
 
 export const previewBodySchema = z.object({}).strict();
 
@@ -212,8 +227,6 @@ async function previewChosen(userId: string, seen: Seen) {
     throw excelRefusal('excel_no_known_sheet', `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
   }
 
-  const rowsRead = Object.values(sheets.sheets).reduce((sum, sheet) => sum + (sheet?.rows.length ?? 0), 0);
-
   // The register and the catalogue are made at first use, committed (as every request of Work does), so that the dry run below,
   // which is rolled back, does not make rows with ids of their own that the apply would then find different.
   await inWork(userId, async () => undefined);
@@ -244,7 +257,7 @@ async function previewChosen(userId: string, seen: Seen) {
       }
       // Always rolled back: the preview writes nothing.
       throw new DryRunDone(fingerprint, plan, blocking, moved, nextChecks);
-    }, { timeout: transactionMs(dryRunWrites(rowsRead)) });
+    }, { timeout: transactionMs(dryRunWrites(sheets)) });
     throw new Error('the dry run did not roll back');
   } catch (error) {
     if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);

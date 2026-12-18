@@ -8,7 +8,10 @@ import { FIRM_LABELS, firmSheetOf, type FirmSheetLayout } from './firmLayout';
 import { loadPartyBook, partiesOf, type PartyBook, type PartySpec } from './firmParties';
 import { fold, sheetOf, type Column } from './layout';
 import {
+  NO_PRACTICE,
+  NO_PROCEEDING,
   Reporter,
+  about,
   TRASHED,
   commonRefusal,
   duplicated,
@@ -156,12 +159,12 @@ function planAccounting(
       continue;
     }
     if (!practices.has(practice)) {
-      reporter.add(row, 'invalid', [`La pratica ${practice} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PRACTICE, `La pratica ${practice} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     const proceeding = typeof row.values.proceeding === 'string' ? row.values.proceeding : null;
     if (proceeding !== null && proceedings.get(proceeding) !== practice) {
-      reporter.add(row, 'invalid', [`Il procedimento ${proceeding} non è della pratica ${practice}.`]);
+      reporter.add(row, 'invalid', [about('Il procedimento non è della pratica indicata.', `Il procedimento ${proceeding} non è della pratica ${practice}.`)]);
       continue;
     }
     const app = kind === 'quote' ? accounting.quotes.get(code) : accounting.documents.get(code);
@@ -207,7 +210,7 @@ function planQuote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout, 
   const label = (key: string, value: unknown) => (key === 'status' && typeof value === 'string' ? (FIRM_LABELS.quote as Record<string, string>)[value] : null);
   if (app) {
     if (app.deletedAt !== null) return void reporter.add(row, 'conflict', [TRASHED]);
-    if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [`Nell'app il preventivo è della pratica ${app.practice.code}: non si sposta.`]);
+    if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [about("Nell'app il preventivo è di un'altra pratica: non si sposta.", `Nell'app il preventivo è della pratica ${app.practice.code}: non si sposta.`)]);
     const current: Record<string, unknown> = { ...app, proceeding: app.proceeding?.code ?? null };
     const patch: Record<string, unknown> = {};
     const shown: Record<string, { before: unknown; after: unknown }> = {};
@@ -307,7 +310,7 @@ function planFeeNote(row: ImportRow, reporter: Reporter, layout: FirmSheetLayout
 
   if (app) {
     if (app.deletedAt !== null) return void reporter.add(row, 'conflict', [TRASHED]);
-    if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [`Nell'app il documento è della pratica ${app.practice.code}: non si sposta.`]);
+    if (app.practice.code !== practice) return void reporter.add(row, 'conflict', [about("Nell'app il documento è di un'altra pratica: non si sposta.", `Nell'app il documento è della pratica ${app.practice.code}: non si sposta.`)]);
     const held = accounting.collections.get(app.id) ?? [];
     const heldSum = held.reduce((sum, entry) => sum + entry.amountCents, 0);
     // The sheet's «Importo totale» is the document's total: for a note the file does not amount (made in the app, with lines of its own)
@@ -415,7 +418,7 @@ function planInsolvency(
     }
     const practice = proceedings.get(proceeding);
     if (practice === undefined) {
-      reporter.add(row, 'invalid', [`Il procedimento ${proceeding} non esiste (né nell'app né nel file).`]);
+      reporter.add(row, 'invalid', [about(NO_PROCEEDING, `Il procedimento ${proceeding} non esiste (né nell'app né nel file).`)]);
       continue;
     }
     const fields = ['procedureType', 'rank', 'claimStatus', 'notes'] as const;

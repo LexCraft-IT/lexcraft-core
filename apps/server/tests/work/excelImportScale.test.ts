@@ -10,7 +10,7 @@ import { firmTemplate } from './support.firmWorkbook';
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 const { MAX_OPS, tooManyOps } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
-const { transactionMs } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+const { transactionMs, dryRunWrites } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 /**
  * An import of a real register's size (spec §5.10): a few thousand rows must preview and apply in seconds, not minutes. The
@@ -155,6 +155,18 @@ describe.skipIf(!onLocalFile)('the limits of one import', () => {
     expect(transactionMs(MAX_OPS)).toBe(600_000);
     expect(transactionMs(10_000_000)).toBe(600_000);
     expect(transactionMs(-5)).toBe(30_000);
+  });
+
+  it('bounds the writes of a dry run by the rows and by the names of the party cells, split on «;»', async () => {
+    const { interpretFirmWorkbook } = await import('../../src/work/excel/firmRows');
+    const { readWorkbookBytes } = await import('../../src/work/excel/read');
+    const sheets = interpretFirmWorkbook(
+      readWorkbookBytes(
+        firmTemplate({ prepared: 4, filled: { lists: [], practices: [{ Codice: 'P-001', Cliente: 'A [PROVA]; B [PROVA]; C [PROVA]', Controparte: 'D [PROVA]', Stato: 'Attiva' }, { Codice: 'P-002', Stato: 'Attiva' }] } }),
+      ),
+    );
+    // P-001: 2 + 3 × 4 names; P-002: 2; the prepared rows are no rows.
+    expect(dryRunWrites(sheets)).toBe(14 + 2);
   });
 
   it('blocks a plan only beyond the bound against abuse, with the number and the bound', () => {

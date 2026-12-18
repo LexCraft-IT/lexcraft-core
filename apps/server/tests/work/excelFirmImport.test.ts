@@ -1257,6 +1257,7 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     const refused = Array.from({ length: 520 }, (_, at): Record<string, Cell> => ({ ID: `E-${String(at + 10).padStart(4, '0')}`, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `Senza data ${at} [PROVA]` }));
     const rows: Rows = {
       ...BASE,
+      proceedings: [...(BASE.proceedings as Record<string, Cell>[]), { Codice: 'P-001-B', Pratica: 'ROSSI C. BIANCHI' }, { Codice: 'P-001-C', Pratica: 'P-001/2024' }],
       events: [
         ...(BASE.events as Record<string, Cell>[]),
         ...refused,
@@ -1264,20 +1265,32 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
         { ID: 'E-0901', Procedimento: 'P-778-A', Tipo: 'Scadenza', 'Atto / evento': 'Di un altro [PROVA]', Data: { day: '2027-09-10' } },
         { ID: 'E-0902', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'REGOLA-DEL-TUTTO-INVENTATA' },
         { ID: 'E-0903', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Ancora regola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'ALTRA-REGOLA-INVENTATA' },
+        // Codes and names of any shape: a space, a dot, a slash, a word, a name of a person. None may reach the groups, none may split one.
+        { ID: 'E-0904', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola con lo spazio [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM 171' },
+        { ID: 'E-0905', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola con il punto [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'ART. 163-BIS' },
+        { ID: 'E-0906', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola di una parola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'TERMINE' },
+        { ID: 'E-0907', Procedimento: 'ROSSI C. BIANCHI', Tipo: 'Scadenza', 'Atto / evento': 'Procedimento con un nome [PROVA]', Data: { day: '2027-09-10' } },
+        { ID: 'E-0908', Procedimento: 'P-001/2024', Tipo: 'Scadenza', 'Atto / evento': 'Procedimento con la barra [PROVA]', Data: { day: '2027-09-10' } },
       ],
     };
     const res = await preview(api, fakeShell(), firm(rows));
     expect(res.status).toBe(200);
     const events = sheetReport(res, 'events');
     expect(events.rows.length).toBe(500);
-    expect(events.counts.invalid).toBe(524);
+    expect(events.counts.invalid).toBe(529);
     expect(events.refusedBy).toEqual([
       { reason: "Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.", rows: 520 },
+      { reason: 'La regola non esiste.', rows: 3 },
       { reason: "Il procedimento non esiste (né nell'app né nel file).", rows: 2 },
-      { reason: 'La regola non esiste.', rows: 2 },
+      { reason: 'Procedimento: Codice procedimento non valido (esempio: P-001-A).', rows: 2 },
+      { reason: 'Regola: Codice regola non valido (lettere maiuscole, cifre e trattini).', rows: 2 },
     ]);
     const text = JSON.stringify(events.refusedBy);
-    for (const value of ['P-777', 'P-778', 'INVENTATA', 'E-09', 'PROVA']) expect(text).not.toContain(value);
+    for (const value of ['P-777', 'P-778', 'INVENTATA', 'E-09', 'PROVA', 'MEM 171', 'ART.', 'TERMINE', 'ROSSI', 'BIANCHI', '2024']) expect(text).not.toContain(value);
+    // Every refused row is in a group: the sum of the counts is the rows that are refused.
+    expect(events.refusedBy.reduce((sum, entry) => sum + entry.rows, 0)).toBe(events.counts.invalid + events.counts.conflict);
+    // A practice that is no code at all is the same group, and nothing of it is in it.
+    expect(sheetReport(res, 'proceedings').refusedBy).toEqual([{ reason: "La pratica non esiste (né nell'app né nel file).", rows: 2 }]);
     // The reasons of a row with two reasons count under each; a sheet with no refusal has none.
     expect(sheetReport(res, 'practices').refusedBy).toEqual([]);
   });

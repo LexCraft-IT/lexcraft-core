@@ -167,8 +167,8 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     try {
       const shown = await preview(api, fakeShell());
       expect(shown.status).toBe(200);
-      // The register is made at first use (30 s), then the dry run: its limit is bounded by the rows read (7 rows, 8 writes at most each).
-      expect(limits).toEqual([30_000, transactionMs(7 * 8)]);
+      // The register is made at first use (30 s), then the dry run: its limit is bounded by the rows read (7 rows, 2 writes at most each, `dryRunWrites`).
+      expect(limits).toEqual([30_000, transactionMs(7 * 2)]);
       limits.length = 0;
       expect((await api.post(`/excel/import/${shown.body.previewId}/apply`, {})).status).toBe(200);
       // The apply: the plan's own count (7 writes).
@@ -176,6 +176,28 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
       limits.length = 0;
       await api.get('/practices');
       expect(limits.every((limit) => limit === 30_000)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('answers 503 «work_busy» when a transaction cannot start in time behind a long import, and only then', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const { workDb } = await import('../../src/work/db');
+    const original = workDb.$transaction.bind(workDb) as (fn: unknown, options?: unknown) => Promise<unknown>;
+    const named = (code: string, message: string) => Object.assign(new Error(message), { code });
+    let next: Error | null = named('P2028', 'Transaction API error: Unable to start a transaction in the given time.');
+    const spy = vi.spyOn(workDb, '$transaction').mockImplementation(((fn: unknown, options?: unknown) => (next ? Promise.reject(next) : original(fn, options))) as never);
+    try {
+      const busy = await api.get('/practices');
+      expect(busy.status).toBe(503);
+      expect(busy.body).toMatchObject({ error: 'work_busy', detail: 'Importazione in corso: riprovare tra poco.' });
+      // A transaction that began and ran out of its time is not «busy»: no 503 «work_busy».
+      next = named('P2028', 'Transaction API error: A query cannot be executed on an expired transaction.');
+      expect((await api.get('/practices')).body.error).not.toBe('work_busy');
+      next = null;
+      expect((await api.get('/practices')).status).toBe(200);
     } finally {
       spy.mockRestore();
     }
