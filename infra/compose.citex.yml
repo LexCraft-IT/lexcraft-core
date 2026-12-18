@@ -67,6 +67,10 @@ services:
       CITEX_ENABLED: "true"
       CITEX_URL: "http://citex:8765"
       CITEX_TOKEN: *token
+      # The surfaces citex reads (note, article, decision, community), from infra/.env: without this line
+      # the key stays on the host and the API reads only the notes. Deduced references follow the same way.
+      CITEX_SURFACES: "${CITEX_SURFACES:-note}"
+      CITEX_DEDUCED: "${CITEX_DEDUCED:-true}"
     networks: [app, citex]
 
 networks:
