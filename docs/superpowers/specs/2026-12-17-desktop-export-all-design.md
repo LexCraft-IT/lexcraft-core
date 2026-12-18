@@ -1,7 +1,7 @@
 # «Esporta tutto» and «Importa tutto» in the desktop app (T201)
 
-Status: draft for the owner (17 Dec 2026). The direction is the owner's («B»: first «Esporta tutto», then «Cancella i dati
-di questo computer»); the choices marked **to decide** wait for his answer.
+Status: approved by the owner on 17-18 Dec 2026: «B» (first «Esporta tutto», then «Cancella i dati di questo computer»),
+and for the encryption «zip con password, procedi» (option 1 below).
 
 ## Why
 
@@ -63,26 +63,31 @@ catalogue's rules and the self member made at first start do not count).
 4. A JSON of a newer `version` than the app reads is refused with words; an older one is brought up to date by the
    adapters, one per version, each with a test.
 
-## Encryption: what I propose (**to decide**)
+## Encryption (decided: a standard encrypted zip)
 
-The archive holds clients' data and documents in clear, so it is encrypted by default, with a password the lawyer chooses
-and types twice. LexCraft never stores it. A lost password means a lost archive: the form says so before writing.
+The archive holds clients' data and documents in clear, so it is always encrypted, with a password the lawyer chooses
+and types twice. LexCraft never stores it, except where the lawyer asks (below).
 
-**Option 1 (proposed): a standard encrypted zip (AES-256, the WinZip «AE-2» format).**
-- Opens without LexCraft with 7-Zip, Keka, WinRAR or The Unarchiver. It does not open with the system's own tool: the
-  Finder's Archive Utility and Windows Explorer do not read AES zips. `LEGGIMI.txt` cannot say this, since it is inside;
-  the export form says it.
-- The format's key derivation is weak (PBKDF2-SHA1, 1000 rounds): a short password falls to an offline attack. The
-  form therefore asks for a long one (at least 16 characters, or four words) and refuses the common ones.
-- The names of the entries stay readable: no names of clients, only codes (above).
-- No library in the server writes it (fflate has no encryption): about 300 lines over `node:crypto` (AES-CTR,
-  HMAC-SHA1, PBKDF2), tested against archives made by 7-Zip.
+- **Format**: AES-256 per entry, the WinZip «AE-2» format, so the archive opens without LexCraft with 7-Zip, Keka, WinRAR
+  or The Unarchiver. It does **not** open with the Finder's Archive Utility nor with Windows Explorer, which do not read
+  AES zips. No library in the server writes it (fflate has no encryption): about 300 lines over `node:crypto` (AES-CTR,
+  HMAC-SHA1, PBKDF2), tested against archives that 7-Zip reads, and reading archives 7-Zip writes.
+- **A long password, always.** The format's key derivation is weak (PBKDF2-SHA1, 1000 rounds), so a short password falls
+  to an offline attack. The form requires at least 16 characters (or four words), refuses the most common ones, and
+  proposes a phrase it generates: five Italian words from a list of at least 2048, about 55 bits, which the lawyer may take
+  or replace.
+- **Saved in the keychain, if the lawyer wants.** A box «Salva la password nel portachiavi di questo computer» (off): the
+  shell keeps it as an item of its own (service «LexCraft — archivi esportati», account the archive's file name), which the
+  lawyer sees in Keychain Access or Windows Credential Manager. «Cancella i dati di questo computer» does not remove it:
+  it is the key to an archive kept elsewhere, not data of this computer. The page never reads it back; «Importa tutto» on
+  the same computer offers it when the file's name matches.
+- **Said plainly**, in the form before writing and in the import's dialog: «Se perdi la password, l'archivio non si può
+  più aprire: nessuno, nemmeno LexCraft, può recuperarla.» and «Si apre con LexCraft, 7-Zip, Keka o WinRAR; l'Archivio di
+  macOS e l'Esplora risorse di Windows non lo aprono.» `LEGGIMI.txt`, inside, cannot say the second: the form says it.
+- **Names**: inside the zip only codes and numbers (above): the names of the entries can be read without the password.
 
-**Option 2: LexCraft's own encrypted file (`.lexcraft`, scrypt + AES-256-GCM).** Stronger key derivation, and the names
-encrypted too. But only LexCraft opens it, so the Excel and the documents are not «leggibili senza LexCraft».
-
-**Option 3: a plain zip.** Opens everywhere. Every client document then sits in clear wherever the file is copied (a USB
-key, a cloud folder, an email). I advise against it, at most as an explicit choice with a warning.
+Rejected: LexCraft's own encrypted file (only LexCraft opens it, so the Excel and the documents would not be readable
+without it); a plain zip (every client document in clear wherever the file is copied).
 
 ## Limits
 
@@ -97,6 +102,6 @@ key, a cloud folder, an email). I advise against it, at most as an explicit choi
 1. core: the export (JSON, documents, Excel, LEGGIMI, zip, encryption), `pick.ts` with `zip`, the route; the test of
    the tables' list.
 2. core: the import (preview, transaction, files, adapters).
-3. lexcraft-app: the shell's dialog accepts `.zip` (`pick.rs`).
+3. lexcraft-app: the shell's dialog accepts `.zip` (`pick.rs`); the password saved in the keychain when asked.
 4. lexcraft-web: «Esporta tutto…» and «Importa tutto…» in Impostazioni → Dati e privacy (the app); then the wipe's form
    (T201) offers «Esporta tutto» first, and its pull request is merged.
