@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../middleware/errorHandler';
-import { assertOpenPath, assertWorkbookPath, PATH_COPY } from './file';
+import { assertOpenPath, assertWorkbookPath, assertZipPath, PATH_COPY, ZIP_PATH_COPY } from './file';
 import { excelRefusal } from './refusals';
 
 /**
@@ -14,14 +14,15 @@ import { excelRefusal } from './refusals';
  *   `LEXCRAFT_PICK id=<uuid> mode=save name=<base64 of the UTF-8 suggested file name> ext=xlsx`
  *   `<uuid>` is lowercase; `mode` is `save` (a native «Save as» dialog) or `open` (a native «Open» dialog, for the import:
  *   the file must exist); `name` is the file name the dialog proposes (it never holds a client's name; for `open` the shell
- *   may preselect it or ignore it); `ext` is the extension the dialog asks for, offering that one only.
+ *   may preselect it or ignore it); `ext` is the extension the dialog asks for, offering that one only: `xlsx` for the
+ *   workbook, `zip` for the archive of «Esporta tutto» and «Importa tutto» (`src/work/archive/`).
  * - stdin, the answer, exactly one line per request:
  *   `pick id=<uuid> path=<base64 of the UTF-8 absolute path>`  the lawyer chose a file;
  *   `pick id=<uuid> cancel`                                    the lawyer closed the dialog.
  *   Base64 is the standard alphabet with padding. An answer for an id that is not pending (late, or invented) is ignored.
- *   An answer whose path is empty, not absolute, has a `..` segment or does not end in `.xlsx` (for `open`, a macro or binary
- *   workbook, `.xlsm`, `.xlsb`, `.xls`, is refused with its own reason) is refused with a 409 and the
- *   request ends: the shell's dialog should only offer `.xlsx`. A line that is not one of the two forms is not an answer
+ *   An answer whose path is empty, not absolute, has a `..` segment or does not end in the extension asked (for `open`
+ *   of a workbook, a macro or binary workbook, `.xlsm`, `.xlsb`, `.xls`, is refused with its own reason) is refused with a
+ *   409 and the request ends: the shell's dialog should only offer that extension. A line that is not one of the two forms is not an answer
  *   and the request keeps waiting.
  *
  * Only one request is pending at a time (a second is refused with a 409 while the first waits), and a request that gets no
@@ -36,7 +37,7 @@ export type PickRequest = {
   mode: 'save' | 'open';
   /** The file name the dialog proposes (for `open`, a name the shell may preselect or ignore). Never holds a client's name. */
   name: string;
-  ext: 'xlsx';
+  ext: 'xlsx' | 'zip';
   /** What a cancel answers with, by the operation it belongs to. */
   cancelled: string;
 };
@@ -116,10 +117,12 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
       }
       const chosen = decodeUtf8(match[3]);
       try {
-        if (chosen === null) throw excelRefusal('excel_path', PATH_COPY);
-        finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen) });
+        const copy = current.request.ext === 'zip' ? ZIP_PATH_COPY : PATH_COPY;
+        if (chosen === null) throw excelRefusal('excel_path', copy);
+        if (current.request.ext === 'zip') finish({ path: assertZipPath(chosen) });
+        else finish({ path: current.request.mode === 'open' ? assertOpenPath(chosen) : assertWorkbookPath(chosen) });
       } catch (error) {
-        finish({ error: error instanceof AppError ? error : excelRefusal('excel_path', PATH_COPY) });
+        finish({ error: error instanceof AppError ? error : excelRefusal('excel_path', current.request.ext === 'zip' ? ZIP_PATH_COPY : PATH_COPY) });
       }
       return true;
     },
@@ -135,17 +138,31 @@ export function createShellPicker(options: ShellPickerOptions): ShellPicker {
 // --- The one picker of the running server -------------------------------------------------------------------------
 
 let shell: ShellPicker | null = null;
+let shellWrite: ((line: string) => void) | null = null;
 
 /** Called by the local entry once the shell's channel exists: the routes ask this picker, and the entry feeds it the shell's lines. */
 export function attachShellPicker(write: (line: string) => void, options: Pick<ShellPickerOptions, 'timeoutMs' | 'newId'> = {}): ShellPicker {
   shell?.close();
   shell = createShellPicker({ write, ...options });
+  shellWrite = write;
   return shell;
 }
 
 export function detachShellPicker(): void {
   shell?.close();
   shell = null;
+  shellWrite = null;
+}
+
+/** Writes one line on the shell's channel (a line of `archive/export.ts`); false when no shell is attached or the write failed. */
+export function tellShell(line: string): boolean {
+  if (!shellWrite) return false;
+  try {
+    shellWrite(line);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** Asks the shell for a path. Without a shell (the server was not started by the app) there is nobody to ask: 503. */

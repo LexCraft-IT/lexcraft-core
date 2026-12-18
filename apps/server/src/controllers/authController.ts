@@ -784,9 +784,12 @@ async function othersIn(contents: unknown[], own: { id: string; email: string })
  * Only what the user wrote or what is about them: no other person's id, name
  * or text. Under the user's discussions, the replies of others travel as a
  * count; a row the user took from someone else says so, not from whom.
+ *
+ * What «Esporta i miei dati» gives, for the account named: the route below, and «Esporta tutto» in the desktop app
+ * (`src/work/archive/export.ts`, as `dati-personali.json`).
  */
-export const exportAccountData = async (req: Request, res: Response) => {
-  const userId = req.user!.id;
+export async function accountExportData(account: { id: string; username: string; email: string }) {
+  const userId = account.id;
   const [user, folders, bookmarks, annotations, highlights, dossiers, history, environments, quickNorms, customAliases, threads, comments, lingoCards, lingoValidazioni, lingoAccettazioni, lingoRipassi, lingoPreferenze, lingoGiornate, lingoCreditiXp, merltConsenso, merltConsensoStorico, tasks, lingoCorsi, threadVotes, commentVotes, threadReports, commentReports, forumNotifications, atti, lingoLezioni, forumProfile, forumProfileReports, forumSubjectRoles, forumValidations, forumAppeals] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, username: true, createdAt: true, updatedAt: true } }),
     prisma.folder.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
@@ -925,10 +928,10 @@ export const exportAccountData = async (req: Request, res: Response) => {
     ...environments.map((env) => env.content),
     ...quickNorms.map((norm) => norm.searchParams),
     ...customAliases.map((alias) => alias.searchParams),
-  ], req.user!);
-  const own: OwnIdentity = { id: userId, username: req.user!.username, email: req.user!.email, others };
+  ], account);
+  const own: OwnIdentity = { id: userId, username: account.username, email: account.email, others };
 
-  res.json({
+  return {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     user,
@@ -983,7 +986,11 @@ export const exportAccountData = async (req: Request, res: Response) => {
         dueTime: dueTime && dueTime.toISOString().slice(11, 16),
       })),
     },
-  });
+  };
+}
+
+export const exportAccountData = async (req: Request, res: Response) => {
+  res.json(await accountExportData(req.user!));
 };
 
 /**
