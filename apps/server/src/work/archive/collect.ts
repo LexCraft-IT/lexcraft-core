@@ -140,9 +140,19 @@ export function archiveRow(model: ExportedModel, row: AnyRow, profileId: string,
       bytes.add(column);
       out[column] = Buffer.from(value).toString('base64');
     } else if (typeof value === 'bigint') out[column] = Number(value);
-    else out[column] = value === profileId ? PROFILE : value;
+    else out[column] = withProfile(value, profileId);
   }
   return out;
+}
+
+/** The value with every text that is exactly the profile's id, at any depth of a JSON column, written as `"<profile>"`. */
+export function withProfile(value: unknown, profileId: string): unknown {
+  if (value === profileId) return PROFILE;
+  if (Array.isArray(value)) return value.map((item) => withProfile(item, profileId));
+  if (value && typeof value === 'object' && !(value instanceof Date) && !(value instanceof Uint8Array)) {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, withProfile(item, profileId)]));
+  }
+  return value;
 }
 
 const FILE_WITHOUT_ROW = 'Un documento delle pratiche non ha più la sua pratica: l’archivio non è stato scritto.';

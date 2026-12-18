@@ -73,6 +73,9 @@ describe('a row as the archive holds it', () => {
     expect(annotation).toEqual({ id: 'a', userId: PROFILE, bookmarkId: null, originalAuthorId: null, content: PROFILE });
     const task = archiveRow('Task', { id: 't', userId: PROFILE_ID, assigneeId: 'someone-else' }, PROFILE_ID, dates, bytes);
     expect(task).toEqual({ id: 't', userId: PROFILE, assigneeId: null });
+    // Inside a JSON column too (a trash entry's payload holds its proposals' author).
+    const trash = archiveRow('TrashEntry', { id: 'x', userId: PROFILE_ID, payload: { items: [{ proposedBy: PROFILE_ID, other: 'y' }] } }, PROFILE_ID, dates, bytes);
+    expect(trash).toEqual({ id: 'x', userId: PROFILE, payload: { items: [{ proposedBy: PROFILE, other: 'y' }] } });
     const letterhead = archiveRow('WorkLetterhead', { id: 'l', logo: new Uint8Array([1, 2, 3]) }, PROFILE_ID, dates, bytes);
     expect(letterhead.logo).toBe('AQID');
     expect([...bytes]).toEqual(['logo']);
