@@ -13,7 +13,9 @@ import { requestPick, tellShell } from '../excel/pick';
 import { WorkbookTooLargeError, writeWorkbook } from '../excel/xlsx';
 import { inWork, todayRome } from '../service/common';
 import { AesZipWriter } from './aesZip';
-import { collectArchive, type ArchiveFile, type Collected } from './collect';
+import { archiveName, keychainLine } from './lines';
+import { collectArchive, type Collected } from './collect';
+import type { ArchiveFile } from './rows';
 import { noticeText } from './leggimi';
 import { passwordProblem } from './passwords';
 import { takeArchiveLock, releaseArchiveLock } from './lock';
@@ -36,18 +38,11 @@ import { EXPORTED_MODELS } from './tables';
 export const exportArchiveSchema = z.object({ password: z.string().max(4096), savePassword: z.boolean().optional() }).strict();
 export const checkPasswordSchema = z.object({ password: z.string().max(4096) }).strict();
 
-/** The name the dialog proposes: a date and nothing of the firm or a client. */
-export const archiveName = (today: string): string => `LexCraft-tutto-${today}.zip`;
-
 /** Files that are compressed already: stored as they are, not deflated again. */
 const COMPRESSED = new Set(['pdf', 'p7m', 'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'zip', 'jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'mp3', 'm4a', 'mp4', 'mov', 'eml', 'msg']);
 
 declare const __LEXCRAFT_CORE_VERSION__: string | undefined;
 const APP_VERSION = typeof __LEXCRAFT_CORE_VERSION__ === 'string' ? __LEXCRAFT_CORE_VERSION__ : null;
-
-/** The line that asks the shell to keep the password (`src/local/main.ts` documents it). */
-export const keychainLine = (name: string, password: string): string =>
-  `LEXCRAFT_ARCHIVE_PASSWORD name=${Buffer.from(name, 'utf8').toString('base64')} secret=${Buffer.from(password, 'utf8').toString('base64')}\n`;
 
 /** `lexcraft-work.json`, a table at a time. */
 function* workJson(collected: Collected, exportedAt: Date): Generator<string> {

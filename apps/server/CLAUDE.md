@@ -664,7 +664,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   schema as exported or left out with a reason, and for an exported one the columns never written (the keys bound to this
   computer), the links written as null (to a table not in the archive) and the links to a user (the profile as
   `"<profile>"`, another user as null); `tests/work/archiveTables.test.ts` holds both lists to the schema, so a new table
-  is decided in the change that adds it. `collect.ts` reads every row in one transaction (the Work tables whole; of the
+  is decided in the change that adds it. `rows.ts` (pure, so the server job tests it) makes a row and the files' list
+  as the archive holds them; `collect.ts` reads every row in one transaction (the Work tables whole; of the
   others, the practices' dossiers, their items, snapshots, atti, instructions and files' metadata, the tasks of those
   dossiers and of events with their subtasks (one moved to a study dossier comes back in the general list), the notes and
   highlights on their sources, their assistant's note versions, the trash entries of those dossiers), then `export.ts` reads the
