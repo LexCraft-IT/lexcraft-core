@@ -145,7 +145,8 @@ const EVENTS: FirmSheetLayout = {
     input({ key: 'doneDate', header: 'Data ricevuta / deposito', type: 'day', width: 16 }),
     input({ key: 'recheckOn', header: 'Ricontrolla il', type: 'day' }),
     input({ key: 'hearingOutcome', header: 'Esito udienza', type: 'text', width: 30 }),
-    input({ key: 'toVerify', header: 'Da verificare', type: 'boolean' }),
+    // The firm keeps a note of what to check here as often as «Sì»: any other text reads as yes, and goes to the notes (`firmRows.ts`).
+    input({ key: 'toVerify', header: 'Da verificare', type: 'boolean', freeText: true }),
     input({ key: 'notes', header: 'Note', type: 'text', width: 40 }),
     input({ key: 'channel', header: 'Canale (deposito o PEC)', type: 'text', width: 24, labels: FIRM_LABELS.eventChannel, aliases: ALIASES.eventChannel }),
     // «Sì», «No» or «Anomalia»: the plan sets `receiptsComplete` and `receiptsAnomaly` from it (`firmRows.ts`).

@@ -800,6 +800,27 @@ export function planProceedings(sheet: SheetRows, reporter: Reporter, state: Sta
 
 // --- Events --------------------------------------------------------------------------------------------------------------
 
+/** The paragraph of an event's notes that keeps what the firm wrote in «Da verificare» when it is a text and not yes or no. */
+export const verifyParagraph = (text: string): string => `Da verificare: ${text}`;
+
+/**
+ * The firm's «Da verificare» holds, as often as «Sì», a note of what to check (`Column.freeText`): the event is to verify, and the text is
+ * not lost: it is appended to the event's notes as a paragraph «Da verificare: …», once. Where the notes the row would have already hold
+ * the paragraph (a file imported before, or an export that wrote it) nothing is added, so that a second import changes nothing. A sheet
+ * without a «Note» column leaves the app's notes as they are and adds to them.
+ */
+function keepVerifyText(row: ImportRow, appNotes: string | null): void {
+  const text = row.freeText?.toVerify;
+  if (text === undefined || text === '') return;
+  const paragraph = verifyParagraph(text);
+  const notes = 'notes' in row.values ? ((row.values.notes as string | null) ?? null) : appNotes;
+  if (notes !== null && notes.includes(paragraph)) return;
+  row.values.notes = notes === null || notes.trim() === '' ? paragraph : `${notes}\n\n${paragraph}`;
+}
+
+const XOR_ROW = 'Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.';
+export const NO_DATE_FIRM = "Evento senza data e senza calcolo: nell'app ogni evento ha una data o si calcola da un altro.";
+
 /** What an event is once the import is done: where it sits and how its date is given. */
 type EventFinal = { proceeding: string; date: string | null; origin: string | null; rule: string | null };
 
@@ -878,6 +899,7 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       refuse(row, 'invalid', unknownMember);
       continue;
     }
+    keepVerifyText(row, app?.notes ?? null);
     const final: EventFinal = {
       proceeding: fileProceeding,
       date: 'date' in row.values ? ((row.values.date as string | null) ?? null) : (current?.date ?? null),
@@ -885,7 +907,9 @@ export function planEvents(sheet: SheetRows, reporter: Reporter, state: State, o
       rule: 'rule' in row.values ? ((row.values.rule as string | null) ?? null) : (current?.rule ?? null),
     };
     if ((final.date !== null) === (final.origin !== null)) {
-      refuse(row, 'invalid', ['Un evento ha una data scritta a mano oppure si calcola da un altro evento con una regola: non entrambe, non nessuna.']);
+      // The firm's template lets an event have neither a day nor a computation; the app does not (`work_events_date_xor_check`): said in
+      // the firm's own words, apart from the both-at-once of the same check.
+      refuse(row, 'invalid', [final.date === null && layoutOverride !== undefined ? NO_DATE_FIRM : XOR_ROW]);
       continue;
     }
     if ((final.origin === null) !== (final.rule === null)) {
