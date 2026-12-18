@@ -13,7 +13,7 @@ keeps on this computer. Before this there was none: only deleting folders and ke
 Impostazioni → Dati e privacy, at the bottom, apart from the rest: «Cancella i dati di questo computer…». It opens, in
 the page, a form that:
 
-1. proposes the export first (the same «Esporta i miei dati» of the part, beside a sentence that says why);
+1. proposes «Esporta tutto» first (the owner’s «B», T207: the archive with the practices and their documents, `2026-12-17-desktop-export-all-design.md`), beside a sentence that says why;
 2. says what goes: the practices' archive, the documents, the profile's settings, the saved access to LexCraft online and
    the key in the keychain;
 3. has a box, off by default, «Cancella anche le cartelle delle pratiche»: without it the practices' folders on the disk
