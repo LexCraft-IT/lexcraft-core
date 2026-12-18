@@ -8,6 +8,8 @@ import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
 import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
+import { checkPasswordSchema, exportArchive, exportArchiveSchema } from './archive/export';
+import { passwordProblem, proposePhrase, MIN_CHARACTERS, MIN_WORDS } from './archive/passwords';
 import { exportSchema, exportWorkbook } from './excel/export';
 import { exportFirmWorkbook, firmExportSchema } from './excel/firmExport';
 import { applyBodySchema, applyImport, previewBodySchema, previewImport } from './excel/import';
@@ -65,6 +67,8 @@ import { sourceOfRequest } from './author';
  *   (`/folder/review`, `…/conflicts/:id/resolve`, `…/invalid/:id/restore`, `…/deletions/:id/resolve`), never a path.
  * - Excel (spec §5.8, §5.10): `GET /excel`, `POST /excel/export` and `POST /excel/import/preview` then `.../:previewId/apply`,
  *   through the shell's file dialog (`excel/pick.ts`).
+ * - «Esporta tutto» (`archive/`): `GET /archive` (a phrase and the rules), `POST /archive/password` (a password checked),
+ *   `POST /archive/export` (the encrypted zip, through the shell's dialog).
  * - Not here yet: the Excel link and the mirror (later pull requests); the registers' merge and archive (with the branches).
  */
 const router = Router();
@@ -787,6 +791,25 @@ router.post('/excel/import/:previewId/apply', async (req, res) => {
   const body = applyBodySchema.parse(req.body ?? {});
   if (!/^[0-9a-f-]{36}$/.test(req.params.previewId)) throw new AppError(404, 'Anteprima non trovata o scaduta: rifarla.');
   res.json(await applyImport(who(req), req.params.previewId, body));
+});
+
+// --- «Esporta tutto» (spec 2026-12-17-desktop-export-all-design.md) ------------------------------------------------
+
+// A phrase to propose and the rules a password must meet; the check of a password typed (it is never stored, never logged);
+// the export, which asks the shell for the place and answers what it wrote. The body never holds a path.
+router.get('/archive', (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.set('Cache-Control', 'no-store');
+  res.json({ phrase: proposePhrase(), minCharacters: MIN_CHARACTERS, minWords: MIN_WORDS });
+});
+router.post('/archive/password', (req, res) => {
+  noQuerySchema.parse(req.query);
+  const problem = passwordProblem(checkPasswordSchema.parse(req.body ?? {}).password);
+  res.json({ ok: problem === null, problem });
+});
+router.post('/archive/export', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await exportArchive(who(req), exportArchiveSchema.parse(req.body ?? {})));
 });
 
 // A dossier with a live practice is not deleted from under it (src/trash/dossierGuard.ts).

@@ -647,6 +647,23 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   whose entry failed half-way can only be aborted. Names are never encrypted: they carry codes and numbers only.
   `tests/work/aesZip.test.ts` reads archives 7-Zip, bsdtar and pyzipper wrote, and holds the writer to archives the three
   opened (`tests/work/fixtures/aesZip/README.md`).
+- «Esporta tutto» (the same spec; plan `docs/superpowers/plans/2026-12-18-desktop-export-all.md`; `src/work/archive/`,
+  `GET /api/work/archive`, `POST /archive/password`, `POST /archive/export`). `tables.ts` names every model of the local
+  schema as exported or left out with a reason, and for an exported one the columns never written (the keys bound to this
+  computer), the links written as null (to a table not in the archive) and the links to a user (the profile as
+  `"<profile>"`, another user as null); `tests/work/archiveTables.test.ts` holds both lists to the schema, so a new table
+  is decided in the change that adds it. `collect.ts` reads every row in one transaction (the Work tables whole; of the
+  others, the practices' dossiers, their items, snapshots, atti, instructions and files' metadata, the tasks of those
+  dossiers and of events with their subtasks, the notes and highlights on their sources), then `export.ts` reads the
+  files after it, one at a time, each checked against its `sha256` (a version is written once, so it is the same moment);
+  a file that does not read refuses the whole export. Entries are named by codes and numbers only
+  (`documenti/P-001/D-001-v1.pdf`, `documenti/P-001/atti/F-001-v1.pdf`); the real names are in the encrypted
+  `LEGGIMI.txt` (`leggimi.ts`). The password is checked before the dialog (`passwords.ts`: 16 characters or four words,
+  not known, not one run repeated; the phrase is five of BIP-39's 2,048 Italian words, `wordsIt.ts`, MIT), never stored
+  or logged, and handed to the shell's keychain only when asked (`LEXCRAFT_ARCHIVE_PASSWORD`, `src/local/main.ts`). The
+  archive is written beside the target under a temporary name and put in place by `excel/file.ts`'s `placeFile`. One at a
+  time; the typed event `archive_exported` holds counts only. `dati-personali.json` is `accountExportData` of
+  `controllers/authController.ts`, what `GET /api/auth/export` answers.
 - Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
   tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
   Row locks and advisory locks go through `src/lib/sqlDialect.ts`

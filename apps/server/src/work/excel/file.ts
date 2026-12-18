@@ -32,6 +32,17 @@ export function assertWorkbookPath(target: unknown): string {
   return target;
 }
 
+export const ZIP_PATH_COPY = 'Il file scelto non è utilizzabile: serve un percorso assoluto che termina con .zip.';
+
+/** A path the shell chose for an archive of «Esporta tutto» or «Importa tutto»: absolute, no `..`, a name that ends in `.zip`. */
+export function assertZipPath(target: unknown): string {
+  if (typeof target !== 'string' || target === '' || target.length > 4096 || target.includes('\0')) throw excelRefusal('excel_path', ZIP_PATH_COPY);
+  if (!path.isAbsolute(target) || target.split(/[\\/]/).includes('..')) throw excelRefusal('excel_path', ZIP_PATH_COPY);
+  const base = path.basename(target);
+  if (base.length <= '.zip'.length || !base.toLowerCase().endsWith('.zip')) throw excelRefusal('excel_path', ZIP_PATH_COPY);
+  return target;
+}
+
 /**
  * The path the shell chose to read, checked: absolute, no `..`, a name that ends in `.xlsx`. A macro or binary format
  * (`.xlsm`, `.xlsb`, `.xls`) is refused with its reason, which is what the lawyer needs to hear.
@@ -153,3 +164,34 @@ function syncFolder(dir: string): void {
     // The file is in place; only the folder's own flush failed.
   }
 }
+
+/**
+ * For a file written as a stream (the archive of «Esporta tutto», `archive/export.ts`): a temporary name beside `target`,
+ * in its folder, which must exist; the caller creates it exclusively, writes it whole, then calls `placeFile`. A link at
+ * the target is refused before anything is written.
+ */
+export function tempBeside(target: string): string {
+  const dir = path.dirname(target);
+  try {
+    if (!fs.statSync(dir).isDirectory()) throw excelRefusal('excel_missing', 'La cartella scelta non esiste.');
+    checkTarget(target);
+  } catch (error) {
+    throw explain(error);
+  }
+  return path.join(dir, `.lexcraft-${crypto.randomBytes(8).toString('hex')}.tmp`);
+}
+
+/** Puts a complete temporary file in place of `target`, as `writeFileAtomic` does with its own. */
+export function placeFile(temp: string, target: string): void {
+  try {
+    const existing = checkTarget(target);
+    if (existing && process.platform !== 'win32') fs.chmodSync(temp, existing.mode & 0o7777);
+    renameReplacing(temp, target, checkTarget(target) !== null);
+    syncFolder(path.dirname(target));
+  } catch (error) {
+    throw explain(error);
+  }
+}
+
+/** An error of writing such a file, in the lawyer's words. */
+export const writeRefusal = (error: unknown): AppError => explain(error);

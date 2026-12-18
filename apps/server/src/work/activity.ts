@@ -3,6 +3,7 @@ import type { WorkDb } from './db';
 import type { WorkTx } from './service/common';
 import { DOCUMENT_TYPES } from './documents/files';
 import { DOCUMENT_REFUSALS } from './documents/refusals';
+import { ARCHIVE_RESULTS } from './archive/refusals';
 import { EXCEL_REFUSALS } from './excel/refusals';
 import { isTemplateField } from './templates/fields';
 
@@ -269,6 +270,17 @@ export const ACTIVITY = {
     schema: z.object({ result: z.enum(['done', 'refused']), template: templateName, name: count, code: count, contact: count, address: count }).strict(),
   },
   template_removed: { version: 1, schema: z.object({ how: z.enum(['trashed', 'restored', 'deleted']) }).strict() },
+  /**
+   * «Esporta tutto» (spec 2026-12-17-desktop-export-all-design.md), however it ended: how many rows, practices and files the
+   * archive holds, its size, whether the workbook fitted and whether the password went to the keychain. `ms` is the work
+   * after the dialog.
+   */
+  archive_exported: {
+    version: 1,
+    schema: z
+      .object({ result: z.enum(ARCHIVE_RESULTS), rows: count, practices: count, documents: count, attiFiles: count, bytes: count, workbook: z.boolean(), keychain: z.boolean(), ms: count })
+      .strict(),
+  },
   letterhead_saved: {
     version: 1,
     schema: z.object({ logo: z.boolean(), above: count, below: count, font: z.enum(['Times New Roman', 'Garamond', 'Georgia', 'Arial', 'Calibri']), size: count, pageNumbers: z.boolean() }).strict(),

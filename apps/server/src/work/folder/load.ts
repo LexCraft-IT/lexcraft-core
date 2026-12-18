@@ -28,7 +28,7 @@ const timeOf = (date: Date | null): string | null => (date ? date.toISOString().
 const dayOf = (date: Date | null): string | null => (date ? dateToDay(date) : null);
 
 /** The key under which the web stores a note or a highlight on an entry, or null when the entry takes none. */
-function wireKeyOfEntry(itemType: string, content: unknown): string | null {
+export function wireKeyOfEntry(itemType: string, content: unknown): string | null {
   try {
     if (itemType === 'norm') {
       if (isRecitalContent(content)) return null;
