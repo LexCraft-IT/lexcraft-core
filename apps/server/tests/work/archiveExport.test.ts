@@ -179,6 +179,10 @@ describe.skipIf(!onLocalFile)('POST /api/work/archive/export', () => {
       const text = (await read('lexcraft-work.json')).toString('utf8');
       const work = JSON.parse(text);
       expect(work).toMatchObject({ format: 'lexcraft-work', version: 1 });
+      expect(work.files).toEqual([
+        { kind: 'document', id: work.tables.WorkDocumentVersion.rows[0].id, entry: `documenti/${practice.code}/D-001-v1.pdf`, sha256: sha(PDF), size: PDF.length },
+        { kind: 'atto', id: work.tables.PraticaFile.rows[0].id, entry: `documenti/${practice.code}/atti/F-001-v1.pdf`, sha256: sha(PDF2), size: PDF2.length },
+      ]);
       expect(work.tables.WorkPractice.rows).toEqual([expect.objectContaining({ code: practice.code, dossierId: practice.dossierId })]);
       expect(work.tables.WorkSubject.rows.map((row: { name: string }) => row.name)).toContain(CLIENT);
       expect(work.tables.WorkRegister.rows[0].userId).toBe(PROFILE);

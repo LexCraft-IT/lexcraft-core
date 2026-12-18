@@ -52,7 +52,9 @@ let running = false;
 
 /** `lexcraft-work.json`, a table at a time. */
 function* workJson(collected: Collected, exportedAt: Date): Generator<string> {
-  const head = { format: 'lexcraft-work', version: 1, exportedAt: exportedAt.toISOString(), appVersion: APP_VERSION, migration: collected.migration };
+  // Where each file is in the archive, by the id of its row: the import reads them by this, never by working the names out.
+  const files = collected.files.map((file) => ({ kind: file.kind, id: file.id, entry: file.entry, sha256: file.sha256, size: file.size }));
+  const head = { format: 'lexcraft-work', version: 1, exportedAt: exportedAt.toISOString(), appVersion: APP_VERSION, migration: collected.migration, files };
   yield `${JSON.stringify(head).slice(0, -1)},"tables":{`;
   let first = true;
   for (const model of EXPORTED_MODELS) {

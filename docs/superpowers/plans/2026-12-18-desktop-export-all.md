@@ -30,9 +30,11 @@ procedi»). Six pull requests, each with its tests and an independent review, me
   `"<profile>"`. The access log of the atti's files (`PraticaFileAccesso`) is left out, as the AI applications'
   events are. `WorkFolderFile` is left out too: it is the record of what the folder job wrote on this computer, and the
   job writes it again on the other.
+- **The files travel with an index**: `lexcraft-work.json` names, for each file, its row's id, its entry, its `sha256`
+  and its size (`files`), so the import finds a file by its row and never works the entry's name out again.
 - **Types travel with the file**: each table's entry names its date and binary columns (`dates`, `bytes`), so the
   import revives them without guessing from a value's look.
-- **The phrase** is drawn from BIP-39's Italian list (2048 words, MIT, `src/work/archive/words-it.txt`): five words,
+- **The phrase** is drawn from BIP-39's Italian list (2048 words, MIT, `src/work/archive/wordsIt.ts`): five words,
   55 bits. The server draws it and checks every password (16 characters, or four words of three letters or more; not
   one character or a run repeated; not a known password); the page shows the phrase and the rules.
 - **The keychain**: after an export the lawyer asked to keep, the server writes one line to the shell,
