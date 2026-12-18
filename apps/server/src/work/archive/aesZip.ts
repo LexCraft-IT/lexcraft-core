@@ -1,5 +1,5 @@
 import { createCipheriv, createHmac, pbkdf2Sync, randomBytes, timingSafeEqual } from 'node:crypto';
-import { open, rename, rm, type FileHandle } from 'node:fs/promises';
+import { open, rm, type FileHandle } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createDeflateRaw, createInflateRaw, crc32 } from 'node:zlib';
@@ -23,9 +23,10 @@ import { createDeflateRaw, createInflateRaw, crc32 } from 'node:zlib';
  * The names of the entries are not encrypted (no zip encrypts them): whoever has the file reads them. The caller names
  * the entries with codes and numbers, never with a client's name.
  *
- * Neither side ever holds a whole entry or the whole archive in memory: the writer streams each entry into the file and
- * then writes its sizes back into its header (the file is written beside its final name and renamed when complete, so a
- * failed export leaves no half archive), and the reader streams an entry out of the file at its offset. An entry
+ * Neither side ever holds a whole entry or the whole archive in memory: the writer streams each entry into a new file,
+ * created exclusively (never through a link already there), and then writes its sizes back into its header; the caller
+ * writes it under a temporary name and renames it when complete, so a failed export leaves no half archive. The reader
+ * streams an entry out of the file at its offset. An entry
  * larger than 4 GB is refused; an archive past 4 GB, or with more than 65,535 entries, gets the Zip64 records.
  */
 
@@ -146,6 +147,8 @@ class LittleEndianCtr {
 
 /** A day and a time as MS-DOS writes them, in local time (as every zip tool reads them); 1980 is the floor. */
 function dosDateTime(when: Date): { time: number; date: number } {
+  // The format holds the years 1980 to 2107.
+  if (when.getFullYear() > 2107) when = new Date(2107, 11, 31, 23, 59, 58);
   const year = Math.max(1980, when.getFullYear());
   return {
     time: (when.getHours() << 11) | (when.getMinutes() << 5) | Math.floor(when.getSeconds() / 2),
@@ -194,8 +197,8 @@ function toIterable(source: EntrySource): AsyncIterable<Uint8Array> | Iterable<U
 }
 
 /**
- * Writes an encrypted archive at `path`, through `<path>.part` until `close()`. One entry at a time: `add` resolves when
- * the entry is wholly in the file. `abort()` removes the part file; a writer that throws should be aborted.
+ * Writes an encrypted archive into a new file at `path` (mode 600; refused if anything is there). One entry at a time:
+ * `add` resolves when the entry is wholly in the file. `abort()` removes the file; a writer that throws should be aborted.
  */
 export class AesZipWriter {
   private position = 0;
@@ -203,11 +206,12 @@ export class AesZipWriter {
   private readonly names = new Set<string>();
   private closed = false;
   private busy = false;
+  /** An entry failed half-way: its header is in the file, so nothing but `abort()` may follow. */
+  private failed = false;
 
   private constructor(
     private readonly file: FileHandle,
     private readonly path: string,
-    private readonly partPath: string,
     private readonly password: string,
     private readonly random: (bytes: number) => Buffer,
     private readonly forceZip64: boolean,
@@ -215,9 +219,8 @@ export class AesZipWriter {
 
   static async create(path: string, password: string, options: WriterOptions = {}): Promise<AesZipWriter> {
     if (password.length === 0) throw new Error('an archive needs a password');
-    const partPath = `${path}.part`;
-    const file = await open(partPath, 'w', 0o600);
-    return new AesZipWriter(file, path, partPath, password, options.random ?? randomBytes, options.forceZip64 === true);
+    const file = await open(path, 'wx', 0o600);
+    return new AesZipWriter(file, path, password, options.random ?? randomBytes, options.forceZip64 === true);
   }
 
   private async write(data: Uint8Array): Promise<void> {
@@ -231,6 +234,7 @@ export class AesZipWriter {
 
   async add(name: string, source: EntrySource, options: AddOptions = {}): Promise<void> {
     if (this.closed) throw new Error('the archive is closed');
+    if (this.failed) throw new Error('an entry failed: the archive can only be aborted');
     if (this.busy) throw new Error('one entry at a time');
     if (!isSafeEntryName(name)) throw new Error('an entry name must be relative, with no empty, . or .. part');
     if (this.names.has(name)) throw new Error('an entry name must be unique');
@@ -238,6 +242,9 @@ export class AesZipWriter {
     try {
       this.names.add(name);
       await this.addEntry(name, source, options);
+    } catch (error) {
+      this.failed = true;
+      throw error;
     } finally {
       this.busy = false;
     }
@@ -306,9 +313,10 @@ export class AesZipWriter {
     this.entries.push({ name: nameBytes, method, time, date, compressedSize, size, offset });
   }
 
-  /** Writes the central directory, closes the file and gives it its name. */
+  /** Writes the central directory and closes the file. */
   async close(): Promise<void> {
     if (this.closed) throw new Error('the archive is closed');
+    if (this.failed) throw new Error('an entry failed: the archive can only be aborted');
     if (this.busy) throw new Error('an entry is being written');
     this.closed = true;
     const start = this.position;
@@ -345,14 +353,13 @@ export class AesZipWriter {
     await this.write(end);
     await this.file.sync();
     await this.file.close();
-    await rename(this.partPath, this.path);
   }
 
-  /** Stops writing and removes the part file. Safe to call more than once, and after a failure. */
+  /** Stops writing and removes the file. Safe to call more than once, and after a failure. */
   async abort(): Promise<void> {
     this.closed = true;
     await this.file.close().catch(() => undefined);
-    await rm(this.partPath, { force: true });
+    await rm(this.path, { force: true });
   }
 }
 
@@ -408,6 +415,15 @@ export interface ZipEntry {
   offset: number;
 }
 
+export interface ReaderOptions {
+  /**
+   * What «Importa tutto» asks: every entry encrypted, every name safe (`isSafeEntryName`) and given once. Without it a
+   * person who can write the file but has not the password could put an entry in clear (no MAC protects it) in place of
+   * one encrypted, or before it under the same name.
+   */
+  strict?: boolean;
+}
+
 /**
  * Reads an archive at `path`: its central directory at `open`, then each entry on request, streamed from its offset. An
  * entry encrypted with ZIP's old cipher, or with a method other than stored or deflated, is refused when read.
@@ -420,11 +436,20 @@ export class AesZipReader {
     private readonly password: string,
   ) {}
 
-  static async open(path: string, password: string): Promise<AesZipReader> {
+  static async open(path: string, password: string, options: ReaderOptions = {}): Promise<AesZipReader> {
     const file = await open(path, 'r');
     try {
       const { size } = await file.stat();
       const entries = await readCentralDirectory(file, size);
+      if (options.strict) {
+        const names = new Set<string>();
+        for (const entry of entries) {
+          if (!entry.aes) throw new ZipFormatError('an entry in clear');
+          if (!isSafeEntryName(entry.name)) throw new ZipFormatError('an unsafe entry name');
+          if (names.has(entry.name)) throw new ZipFormatError('an entry name given twice');
+          names.add(entry.name);
+        }
+      }
       return new AesZipReader(file, size, entries, password);
     } catch (error) {
       await file.close();
@@ -564,8 +589,11 @@ async function readCentralDirectory(file: FileHandle, fileSize: number): Promise
   const read = async (length: number, position: number): Promise<Buffer> => {
     if (position < 0 || length < 0 || position + length > fileSize) throw new ZipFormatError('a part lies outside the file');
     const buffer = Buffer.alloc(length);
-    const { bytesRead } = await file.read(buffer, 0, length, position);
-    if (bytesRead !== length) throw new ZipFormatError('the file ends early');
+    for (let done = 0; done < length; ) {
+      const { bytesRead } = await file.read(buffer, done, length - done, position + done);
+      if (bytesRead === 0) throw new ZipFormatError('the file ends early');
+      done += bytesRead;
+    }
     return buffer;
   };
   if (fileSize < 22) throw new ZipFormatError('not a zip');

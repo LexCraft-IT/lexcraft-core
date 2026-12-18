@@ -20,6 +20,13 @@ const PASSWORD = 'prova-cavallo-batteria-graffetta';
 const sha = (data: Uint8Array): string => createHash('sha256').update(data).digest('hex');
 const LEGGIMI = Buffer.from('Archivio di prova [PROVA]: nessun dato vero.\nàèéìòù €\n', 'utf8');
 const RIGHE = Buffer.from('[PROVA] riga ripetuta\n'.repeat(400), 'utf8');
+/** 10,000 bytes that do not compress (a SHA-256 chain from «prova»): past 4 KB, so the counter's second byte turns. */
+const CASUALE = (() => {
+  const parts: Buffer[] = [];
+  let hash = Buffer.from('prova');
+  for (let length = 0; length < 10_000; length += 32) parts.push((hash = createHash('sha256').update(hash).digest()));
+  return Buffer.concat(parts).subarray(0, 10_000);
+})();
 
 /** Deterministic «random» bytes: a counter. Only for the stored archive. */
 function counter(): (bytes: number) => Buffer {
@@ -27,18 +34,19 @@ function counter(): (bytes: number) => Buffer {
   return (bytes) => Buffer.from(Array.from({ length: bytes }, () => next++ & 0xff));
 }
 
-async function writeGolden(file: string): Promise<void> {
+async function writeGolden(file: string, forceZip64 = false): Promise<void> {
   const when = new Date(2026, 11, 18, 10, 0, 0);
-  const writer = await AesZipWriter.create(file, PASSWORD, { random: counter() });
+  const writer = await AesZipWriter.create(file, PASSWORD, { random: counter(), forceZip64 });
   await writer.add('LEGGIMI.txt', LEGGIMI, { modified: when });
   await writer.add('documenti/P-001/D-001-v1.txt', RIGHE, { modified: when });
   await writer.add('documenti/P-001/D-002-v1.bin', Buffer.from(Array.from({ length: 2048 }, (_, i) => i & 0xff)), { compress: false, modified: when });
   await writer.add('vuoto.txt', '', { modified: when });
+  await writer.add('documenti/P-001/D-003-v1.bin', CASUALE, { compress: false, modified: when });
   await writer.close();
 }
 
-async function readAll(file: string, password = PASSWORD): Promise<Record<string, Buffer>> {
-  const reader = await AesZipReader.open(file, password);
+async function readAll(file: string, password = PASSWORD, strict = false): Promise<Record<string, Buffer>> {
+  const reader = await AesZipReader.open(file, password, { strict });
   try {
     const out: Record<string, Buffer> = {};
     for (const entry of reader.entries) out[entry.name] = await reader.read(entry, 10_000_000);
@@ -66,6 +74,18 @@ describe('reading archives other tools wrote', () => {
     expect(sha(files['documenti/P-001/D-002-v1.bin'])).toBe(sha(Buffer.from(Array.from({ length: 2048 }, (_, i) => i & 0xff))));
   });
 
+  it('reads what 7-Zip 23.01 and bsdtar 3.5.3 (libarchive) wrote: AE-2 and AE-1 with data descriptors, past 4 KB', async () => {
+    for (const [file, version] of [['sevenzip-aes256.zip', 2], ['bsdtar-aes256.zip', 1]] as const) {
+      const reader = await AesZipReader.open(path.join(FIXTURES, file), PASSWORD, { strict: true });
+      expect(reader.entries.map((entry) => entry.aes?.version)).toContain(version);
+      await reader.close();
+      const files = await readAll(path.join(FIXTURES, file), PASSWORD, true);
+      expect(files['LEGGIMI.txt'].equals(LEGGIMI), file).toBe(true);
+      expect(files['documenti/P-001/D-001-v1.txt'].equals(RIGHE), file).toBe(true);
+      expect(sha(files['documenti/P-001/D-003-v1.bin']), file).toBe('9c858163a93c12c742dd01989eef2357737a86ba98c3db5646fe3b228a0fded7');
+    }
+  });
+
   it('reads AES-128 and a zip in clear', async () => {
     expect((await readAll(path.join(FIXTURES, 'pyzipper-aes128.zip')))['LEGGIMI.txt'].equals(LEGGIMI)).toBe(true);
     const clear = await readAll(path.join(FIXTURES, 'clear.zip'), '');
@@ -84,12 +104,38 @@ describe('reading archives other tools wrote', () => {
 });
 
 describe('the writer', () => {
-  it('still writes, byte for byte, the archive pyzipper read', async () => {
-    const file = path.join(dir, 'golden.zip');
-    await writeGolden(file);
-    // To record it again (then read it with pyzipper before committing it: fixtures/aesZip/README.md).
-    if (process.env.AESZIP_RECORD === '1') await writeFile(path.join(FIXTURES, 'lexcraft-aes256.zip'), await readFile(file));
-    expect(sha(await readFile(file))).toBe(sha(await readFile(path.join(FIXTURES, 'lexcraft-aes256.zip'))));
+  it('still writes, byte for byte, the archives 7-Zip, pyzipper and bsdtar opened (one with the Zip64 records)', async () => {
+    for (const [name, zip64] of [['lexcraft-aes256.zip', false], ['lexcraft-zip64.zip', true]] as const) {
+      const file = path.join(dir, name);
+      await writeGolden(file, zip64);
+      // To record them again (then open them with the three tools before committing them: fixtures/aesZip/README.md).
+      if (process.env.AESZIP_RECORD === '1') await writeFile(path.join(FIXTURES, name), await readFile(file));
+      expect(sha(await readFile(file)), name).toBe(sha(await readFile(path.join(FIXTURES, name))));
+      expect((await readAll(file, PASSWORD, true))['documenti/P-001/D-003-v1.bin'].equals(CASUALE)).toBe(true);
+    }
+  });
+
+  it('can only be aborted once an entry has failed half-way', async () => {
+    const file = path.join(dir, 'failed.zip');
+    const writer = await AesZipWriter.create(file, PASSWORD);
+    await writer.add('a.txt', 'a');
+    async function* broken(): AsyncGenerator<Buffer> {
+      yield Buffer.from('inizio');
+      throw new Error('[PROVA] file illeggibile');
+    }
+    await expect(writer.add('b.txt', broken())).rejects.toThrow('illeggibile');
+    await expect(writer.add('c.txt', 'c')).rejects.toThrow('aborted');
+    await expect(writer.close()).rejects.toThrow('aborted');
+    await writer.abort();
+    await expect(stat(file)).rejects.toThrow();
+  });
+
+  it('writes a date past 2107 as the last the format holds', async () => {
+    const file = path.join(dir, 'future.zip');
+    const writer = await AesZipWriter.create(file, PASSWORD);
+    await writer.add('a.txt', 'a', { modified: new Date(2110, 0, 1) });
+    await writer.close();
+    expect((await readAll(file))['a.txt'].toString()).toBe('a');
   });
 
   it('writes what its reader reads back, with the password checked and AE-2 entries', async () => {
@@ -138,17 +184,17 @@ describe('the writer', () => {
     expect(files['b/c.txt'].equals(RIGHE)).toBe(true);
   });
 
-  it('leaves no file behind when aborted, and only the final name when closed', async () => {
+  it('creates a new file only, private, and removes it when aborted', async () => {
     const sub = await mkdtemp(path.join(dir, 'abort-'));
     const writer = await AesZipWriter.create(path.join(sub, 'a.zip'), 'x'.repeat(16));
     await writer.add('a.txt', 'a');
-    expect(await readdir(sub)).toEqual(['a.zip.part']);
+    expect(await readdir(sub)).toEqual(['a.zip']);
+    expect((await stat(path.join(sub, 'a.zip'))).mode & 0o077).toBe(0);
     await writer.abort();
     expect(await readdir(sub)).toEqual([]);
-    const done = await AesZipWriter.create(path.join(sub, 'b.zip'), 'x'.repeat(16));
-    await done.close();
-    expect(await readdir(sub)).toEqual(['b.zip']);
-    expect((await stat(path.join(sub, 'b.zip'))).mode & 0o077).toBe(0);
+    await writeFile(path.join(sub, 'there.zip'), 'già qui');
+    await expect(AesZipWriter.create(path.join(sub, 'there.zip'), 'x'.repeat(16))).rejects.toThrow();
+    expect(await readFile(path.join(sub, 'there.zip'), 'utf8')).toBe('già qui');
   });
 
   it('refuses unsafe or repeated names, and an empty password', async () => {
@@ -164,6 +210,26 @@ describe('the writer', () => {
 });
 
 describe('what the reader refuses', () => {
+  it('in strict mode (the import): an entry in clear, a name given twice, an unsafe name', async () => {
+    await expect(AesZipReader.open(path.join(FIXTURES, 'clear.zip'), PASSWORD, { strict: true })).rejects.toThrow('in clear');
+    const golden = await readFile(path.join(FIXTURES, 'lexcraft-aes256.zip'));
+    const renamed = (from: string, to: string): Buffer => {
+      expect(to.length).toBe(from.length);
+      const copy = Buffer.from(golden);
+      for (let at = copy.indexOf(from); at >= 0; at = copy.indexOf(from, at + 1)) copy.write(to, at, 'utf8');
+      return copy;
+    };
+    const dup = path.join(dir, 'dup.zip');
+    // One entry renamed onto another's name of the same length.
+    await writeFile(dup, renamed('documenti/P-001/D-001-v1.txt', 'documenti/P-001/D-002-v1.bin'));
+    await expect(AesZipReader.open(dup, PASSWORD, { strict: true })).rejects.toThrow('twice');
+    const slip = path.join(dir, 'slip.zip');
+    await writeFile(slip, renamed('vuoto.txt', '../uo.txt'));
+    await expect(AesZipReader.open(slip, PASSWORD, { strict: true })).rejects.toThrow('unsafe');
+    // Without strict, the same archives open: the caller decides.
+    await (await AesZipReader.open(slip, PASSWORD)).close();
+  });
+
   it('a changed byte of the ciphertext: the MAC', async () => {
     const file = path.join(dir, 'tampered.zip');
     const golden = await readFile(path.join(FIXTURES, 'lexcraft-aes256.zip'));
