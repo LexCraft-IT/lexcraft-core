@@ -5,7 +5,7 @@ import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook } from '../../src/work/excel/xlsx';
 import { addMember, addParty, addSubject, lawyer, onLocalFile, prisma, resetClockAfterEach, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
-import { firmWorkbook, type Cell, type FirmSheet } from './support.firmWorkbook';
+import { firmTemplate, firmWorkbook, type Cell, type FirmSheet } from './support.firmWorkbook';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const { clearHeldPreview } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
@@ -1094,5 +1094,284 @@ describe.skipIf(!onLocalFile)('the import of the firm\'s workbook', () => {
     expect(same.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
     const other = await preview(api, fakeShell(), firm({ practices: [{ Codice: 'P-001', Stato: 'Attiva' }], accounting: [row(1000)] }));
     expect(other.body.totals).toMatchObject({ conflict: 1 });
+  });
+
+  // --- The firm's own file, as the owner's test showed it (T199) -----------------------------------------------------------------
+
+  const sheetReport = (res: { body: { sheets: { id: string; counts: Record<string, number>; rows: { line: number; code: string | null; outcome: string; reasons: string[]; changes: { field: string; after: string | null }[] }[]; refusedBy: { reason: string; rows: number }[] }[] } }, id: string) =>
+    res.body.sheets.find((sheet) => sheet.id === id) as NonNullable<(typeof res.body.sheets)[number]>;
+
+  it('does not count, list or refuse the prepared empty rows of the template, whatever their formulas hold; a row with something typed and no code is refused', async () => {
+    const api = await lawyer();
+    // Thirty prepared rows to a sheet, each with its formulas and their values; the data is the first rows.
+    const bytes = firmTemplate({
+      prepared: 30,
+      cachedFormulas: true,
+      filled: {
+        practices: [{ Codice: 'P-001', Stato: 'Attiva' }, { Note: 'Una nota senza codice [PROVA]' }],
+        proceedings: [{ Codice: 'P-001-A', Pratica: 'P-001', Tipo: 'Giudizio [PROVA]' }],
+        events: [{ ID: 'E-0001', Procedimento: 'P-001-A', Tipo: 'Udienza', 'Atto / evento': 'Udienza [PROVA]', Data: { day: '2027-09-10' } }],
+        accounting: [{ Codice: 'PP-001', Pratica: 'P-001', Tipo: 'Preventivo', Descrizione: 'Preventivo [PROVA]' }],
+      },
+    });
+    const res = await preview(api, fakeShell(), bytes);
+    expect(res.status).toBe(200);
+    expect(sheetReport(res, 'practices').counts).toMatchObject({ create: 1, invalid: 1, unchanged: 0, conflict: 0 });
+    expect(sheetReport(res, 'practices').rows.map((row) => [row.code, row.outcome, row.reasons])).toEqual([
+      ['P-001', 'create', []],
+      [null, 'invalid', ['Riga senza codice: non viene importata.']],
+    ]);
+    for (const id of ['proceedings', 'events', 'accounting']) expect(sheetReport(res, id).counts).toMatchObject({ create: 1, invalid: 0 });
+    // The rules, the holidays and the diary: all prepared, nothing typed: no row at all.
+    for (const id of ['rules', 'holidays', 'diary', 'insolvency']) expect(Object.values(sheetReport(res, id).counts).reduce((sum, n) => sum + n, 0)).toBe(0);
+    expect(res.body.totals.invalid).toBe(1);
+    expect(sheetReport(res, 'practices').refusedBy).toEqual([{ reason: 'Riga senza codice: non viene importata.', rows: 1 }]);
+  });
+
+  it('takes a text in «Da verificare» as yes, keeps it in the notes as a paragraph once, and a second import changes nothing', async () => {
+    const api = await lawyer();
+    const note = "Controllare l'esito [PROVA]";
+    const events = (extra: Record<string, Cell>): Rows => ({
+      ...BASE,
+      events: [(BASE.events as Record<string, Cell>[])[0], { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Memoria [PROVA]', Data: { day: '2027-10-01' }, ...extra }],
+    });
+    // A new event: no notes of its own (the paragraph alone), then one with notes (the paragraph after them).
+    const first = await preview(api, fakeShell(), firm(events({ 'Da verificare': note })));
+    expect(first.body.totals).toMatchObject({ invalid: 0 });
+    expect(eventRow(first, 'E-0003')?.changes).toEqual(expect.arrayContaining([{ field: 'Note', before: null, after: `Da verificare: ${note}` }]));
+    expect((await apply(api, first.body.previewId, CHOOSE(first))).status).toBe(200);
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0003' } })).toMatchObject({ toVerify: true, notes: `Da verificare: ${note}` });
+    // The same file again: nothing to do (the paragraph is there).
+    expect((await preview(api, fakeShell(), firm(events({ 'Da verificare': note })))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // With a note of its own in the file the paragraph follows it, an update once, and then again nothing.
+    const withNote = events({ 'Da verificare': note, Note: 'Nota [PROVA]' });
+    const second = await preview(api, fakeShell(), firm(withNote));
+    expect(second.body.totals).toMatchObject({ update: 1, invalid: 0 });
+    expect((await apply(api, second.body.previewId, CHOOSE(second))).status).toBe(200);
+    expect((await prisma.workEvent.findFirst({ where: { code: 'E-0003' } }))?.notes).toBe(`Nota [PROVA]\n\nDa verificare: ${note}`);
+    expect((await preview(api, fakeShell(), firm(withNote))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // The notes as the app exports them (the paragraph in them) with a plain «Sì»: still nothing to do.
+    const exported = events({ 'Da verificare': 'Sì', Note: `Nota [PROVA]\n\nDa verificare: ${note}` });
+    expect((await preview(api, fakeShell(), firm(exported))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // «Sì» and «No» are as they were.
+    const no = events({ 'Da verificare': 'No', Note: `Nota [PROVA]\n\nDa verificare: ${note}` });
+    expect(eventRow(await preview(api, fakeShell(), firm(no)), 'E-0003')).toMatchObject({ outcome: 'update', changes: [{ field: 'Da verificare', before: 'Sì', after: 'No' }] });
+  });
+
+  it('does not refuse an event with a day, an origin and a rule: it is computed, and the day is its override unless it is the computation', async () => {
+    const api = await lawyer();
+    await seeded(api);
+    const computedDate = (await prisma.workEvent.findFirst({ where: { code: 'E-0002' } }))?.computedDate as string;
+    const other = computedDate === '2027-07-05' ? '2027-07-06' : '2027-07-05';
+    const make = (day: Cell, origin = 'E-0001'): Rows => ({
+      ...BASE,
+      events: [
+        (BASE.events as Record<string, Cell>[])[0],
+        (BASE.events as Record<string, Cell>[])[1],
+        { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Replica [PROVA]', Data: day, 'Calcolato da (ID evento)': origin, Regola: 'MEM-171TER-1' },
+        { ID: 'E-0004', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Controreplica [PROVA]', Data: { day: computedDate }, 'Calcolato da (ID evento)': ' e-0001 ', Regola: 'mem-171ter-1' },
+      ],
+    });
+    const res = await preview(api, fakeShell(), firm(make({ day: other })));
+    expect(res.body.totals).toMatchObject({ create: 2, invalid: 0 });
+    expect(sheetReport(res, 'events').refusedBy).toEqual([]);
+    expect((await apply(api, res.body.previewId, {})).status).toBe(200);
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0003' } })).toMatchObject({ computedDate, manualOverride: other });
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0004' } })).toMatchObject({ computedDate, manualOverride: null });
+    // A day written as text, in the Italian way, is the same.
+    const again = await preview(api, fakeShell(), firm(make(other.split('-').reverse().join('/'))));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+  });
+
+  it('creates the events with no day and no computation; refuses a computation from an origin that is nowhere, and the cascade with its own reason', async () => {
+    const api = await lawyer();
+    const hand = (code: string, extra: Record<string, Cell>): Record<string, Cell> => ({ ID: code, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `${code} [PROVA]`, ...extra });
+    const rows: Rows = {
+      ...BASE,
+      events: [
+        hand('E-0001', { Data: { day: '2027-09-10' } }),
+        // Computed from E-0001: fine.
+        hand('E-0002', { 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' }),
+        // Neither a day nor a computation: an undated event, which the app raises as «Senza data» (#994).
+        hand('E-0004', {}),
+        // An origin that is nowhere: refused, nothing to make it of.
+        hand('E-0006', { 'Calcolato da (ID evento)': 'E-0777', Regola: 'MEM-171TER-1' }),
+        // The cascade: its origin has a day but is a refused row (its proceeding is nowhere).
+        hand('E-0009', { Procedimento: 'P-777-A', Data: { day: '2027-09-11' } }),
+        hand('E-0007', { 'Calcolato da (ID evento)': 'E-0009', Regola: 'MEM-171TER-1' }),
+        // Its origin has a day, but the rule is nowhere: refused too.
+        hand('E-0008', { 'Calcolato da (ID evento)': 'E-0001', Regola: 'REGOLA-INVENTATA' }),
+      ],
+    };
+    const res = await preview(api, fakeShell(), firm(rows));
+    const events = sheetReport(res, 'events');
+    const reasonOf = (code: string) => events.rows.find((row) => row.code === code)?.reasons[0];
+    expect(events.counts).toMatchObject({ create: 3, invalid: 4 });
+    expect(events.rows.find((row) => row.code === 'E-0004')).toMatchObject({ outcome: 'create', reasons: [] });
+    expect(reasonOf('E-0006')).toBe("L'evento di partenza E-0777 non esiste.");
+    // Its origin is a row of the file that is refused: not missing, not imported.
+    expect(reasonOf('E-0007')).toBe("L'evento di partenza è tra le righe non importate.");
+    expect(reasonOf('E-0008')).toBe('La regola REGOLA-INVENTATA non esiste.');
+    const made = await apply(api, res.body.previewId, CHOOSE(res));
+    expect(made.status).toBe(200);
+    expect(await prisma.workEvent.findFirst({ where: { code: 'E-0004' } })).toMatchObject({ date: null, originEventId: null, ruleCode: null });
+    // The same file again: the undated event is unchanged.
+    expect(eventRow(await preview(api, fakeShell(), firm(rows)), 'E-0004')).toBeUndefined();
+    // The groups of the refusals have no code.
+    const refusedBy = sheetReport(res, 'events').refusedBy;
+    expect(JSON.stringify(refusedBy)).not.toMatch(/E-0|INVENTATA/);
+    expect(refusedBy.reduce((sum, entry) => sum + entry.rows, 0)).toBe(events.counts.invalid + events.counts.conflict);
+  });
+
+  it('makes a computed event whose origin has no day, or is computed itself, an undated one to verify, with the computation in its notes; computed again once the origin has a day', async () => {
+    const api = await lawyer();
+    const { ADJUSTED_COMPUTED_ORIGIN, ADJUSTED_UNDATED_ORIGIN } = await import('../../src/work/excel/plan');
+    const ev = (code: string, extra: Record<string, Cell>): Record<string, Cell> => ({ ID: code, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `${code} [PROVA]`, ...extra });
+    const events = (undatedOrigin: Record<string, Cell>): Rows => ({
+      ...BASE,
+      events: [
+        ev('E-0001', { Data: { day: '2027-09-10' } }),
+        ev('E-0002', { 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM-171TER-1' }),
+        // The origin is undated (its row has no day and no computation).
+        ev('E-0003', undatedOrigin),
+        ev('E-0004', { 'Calcolato da (ID evento)': 'E-0003', Regola: 'MEM-171TER-1', Note: 'Nota [PROVA]' }),
+        // The origin is computed itself, and a chain of such rows reads the same whatever the order.
+        ev('E-0006', { 'Calcolato da (ID evento)': 'E-0004', Regola: 'MEM-171TER-1' }),
+        ev('E-0005', { 'Calcolato da (ID evento)': 'E-0002', Regola: 'MEM-171TER-1' }),
+        // An origin that is nowhere is still a refusal.
+        ev('E-0007', { 'Calcolato da (ID evento)': 'E-0777', Regola: 'MEM-171TER-1' }),
+      ],
+    });
+    const rows = events({});
+    const shown = await preview(api, fakeShell(), firm(rows));
+    const sheet = sheetReport(shown, 'events');
+    expect(sheet.counts).toMatchObject({ create: 6, invalid: 1 });
+    expect(sheet.adjustedBy).toEqual([
+      { reason: ADJUSTED_COMPUTED_ORIGIN, rows: 2 },
+      { reason: ADJUSTED_UNDATED_ORIGIN, rows: 1 },
+    ]);
+    expect(sheet.refusedBy).toEqual([{ reason: "L'evento di partenza non esiste.", rows: 1 }]);
+    const row = (code: string) => (sheet.rows as unknown as { code: string; outcome: string; notes: string[] }[]).find((entry) => entry.code === code);
+    expect(row('E-0004')).toMatchObject({ outcome: 'create', notes: [ADJUSTED_UNDATED_ORIGIN] });
+    expect(row('E-0006')?.notes).toEqual([ADJUSTED_COMPUTED_ORIGIN]);
+    // Nothing of the file is lost: the note says what the computation was, and the sums hold.
+    expect(sheet.refusedBy.reduce((sum, entry) => sum + entry.rows, 0)).toBe(sheet.counts.invalid + sheet.counts.conflict);
+    expect((await apply(api, shown.body.previewId, CHOOSE(shown))).status).toBe(200);
+    const made = await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0004' } });
+    expect(made).toMatchObject({ date: null, originEventId: null, ruleCode: null, toVerify: true, notes: "Nota [PROVA]\n\nCalcolo da ripristinare: dall'evento E-0003 con la regola MEM-171TER-1." });
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0005' } })).notes).toBe("Calcolo da ripristinare: dall'evento E-0002 con la regola MEM-171TER-1.");
+    // The same file again: nothing to do, nothing adjusted to say.
+    const again = await preview(api, fakeShell(), firm(rows));
+    expect(again.body.totals).toMatchObject({ create: 0, update: 0 });
+    expect(sheetReport(again, 'events').adjustedBy).toEqual([]);
+    // The origin now has a day: E-0004 is computed as any other, the one behind a computed origin stays as it is.
+    const dated = await preview(api, fakeShell(), firm(events({ Data: { day: '2027-09-12' } })));
+    expect(sheetReport(dated, 'events').rows.find((entry) => entry.code === 'E-0004')?.outcome).toBe('update');
+    expect((await apply(api, dated.body.previewId, CHOOSE(dated))).status).toBe(200);
+    expect(await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0004' } })).toMatchObject({ ruleCode: 'MEM-171TER-1', notes: 'Nota [PROVA]' });
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0004' } })).originEventId).not.toBeNull();
+  });
+
+  it('keeps a title longer than the app\'s limit: cut with «…» at the limit, the whole text in the notes once, a second import unchanged', async () => {
+    const api = await lawyer();
+    const long = `${'Atto molto lungo [PROVA] '.repeat(20)}fine`;
+    expect(long.length).toBeGreaterThan(300);
+    const events = (extra: Record<string, Cell> = {}): Rows => ({
+      ...BASE,
+      events: [...(BASE.events as Record<string, Cell>[]), { ID: 'E-0003', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': long, Data: { day: '2027-10-01' }, ...extra }],
+    });
+    const first = await preview(api, fakeShell(), firm(events()));
+    expect(first.body.totals).toMatchObject({ create: 7, invalid: 0 });
+    expect((await apply(api, first.body.previewId, CHOOSE(first))).status).toBe(200);
+    const row = await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0003' } });
+    expect(row.title.length).toBe(300);
+    expect(row.title.endsWith('…')).toBe(true);
+    expect(long.startsWith(row.title.slice(0, -1).trimEnd())).toBe(true);
+    expect(row.notes).toBe(`Atto / evento (testo intero): ${long}`);
+    // Its task says the same title.
+    expect((await prisma.task.findFirst({ where: { workEventId: row.id, isEventTask: true } }))?.title).toBe(row.title);
+    // The same file: nothing to do. With a note of the file's own, and «Da verificare» too: both paragraphs follow it, once.
+    expect((await preview(api, fakeShell(), firm(events()))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    const both = events({ Note: 'Nota [PROVA]', 'Da verificare': 'Controllare [PROVA]' });
+    const second = await preview(api, fakeShell(), firm(both));
+    expect(second.body.totals).toMatchObject({ update: 1, invalid: 0 });
+    expect((await apply(api, second.body.previewId, CHOOSE(second))).status).toBe(200);
+    expect((await prisma.workEvent.findFirstOrThrow({ where: { code: 'E-0003' } })).notes).toBe(`Nota [PROVA]\n\nAtto / evento (testo intero): ${long}\n\nDa verificare: Controllare [PROVA]`);
+    expect((await preview(api, fakeShell(), firm(both))).body.totals).toMatchObject({ create: 0, update: 0, invalid: 0 });
+    // A title at the limit is not touched.
+    const exact = 'x'.repeat(300);
+    const same = await preview(api, fakeShell(), firm(events({ 'Atto / evento': exact })));
+    expect(eventRow(same, 'E-0003')?.notes).toEqual([]);
+  });
+
+  it('counts every refused row by its reason, listed or not, with no code or name of the file in the reason', async () => {
+    const api = await lawyer();
+    const refused = Array.from({ length: 520 }, (_, at): Record<string, Cell> => ({ ID: `E-${String(at + 10).padStart(4, '0')}`, Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': `Con un\'ora e senza data ${at} [PROVA]`, Ora: { time: '09:30' } }));
+    const rows: Rows = {
+      ...BASE,
+      proceedings: [...(BASE.proceedings as Record<string, Cell>[]), { Codice: 'P-001-B', Pratica: 'ROSSI C. BIANCHI' }, { Codice: 'P-001-C', Pratica: 'P-001/2024' }],
+      events: [
+        ...(BASE.events as Record<string, Cell>[]),
+        ...refused,
+        { ID: 'E-0900', Procedimento: 'P-777-A', Tipo: 'Scadenza', 'Atto / evento': 'Di un procedimento che non c\'è [PROVA]', Data: { day: '2027-09-10' } },
+        { ID: 'E-0901', Procedimento: 'P-778-A', Tipo: 'Scadenza', 'Atto / evento': 'Di un altro [PROVA]', Data: { day: '2027-09-10' } },
+        { ID: 'E-0902', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'REGOLA-DEL-TUTTO-INVENTATA' },
+        { ID: 'E-0903', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Ancora regola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'ALTRA-REGOLA-INVENTATA' },
+        // Codes and names of any shape: a space, a dot, a slash, a word, a name of a person. None may reach the groups, none may split one.
+        { ID: 'E-0904', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola con lo spazio [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'MEM 171' },
+        { ID: 'E-0905', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola con il punto [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'ART. 163-BIS' },
+        { ID: 'E-0906', Procedimento: 'P-001-A', Tipo: 'Scadenza', 'Atto / evento': 'Regola di una parola [PROVA]', 'Calcolato da (ID evento)': 'E-0001', Regola: 'TERMINE' },
+        { ID: 'E-0907', Procedimento: 'ROSSI C. BIANCHI', Tipo: 'Scadenza', 'Atto / evento': 'Procedimento con un nome [PROVA]', Data: { day: '2027-09-10' } },
+        { ID: 'E-0908', Procedimento: 'P-001/2024', Tipo: 'Scadenza', 'Atto / evento': 'Procedimento con la barra [PROVA]', Data: { day: '2027-09-10' } },
+      ],
+    };
+    const res = await preview(api, fakeShell(), firm(rows));
+    expect(res.status).toBe(200);
+    const events = sheetReport(res, 'events');
+    expect(events.rows.length).toBe(500);
+    expect(events.counts.invalid).toBe(529);
+    expect(events.refusedBy).toEqual([
+      { reason: 'Ora: si indica solo con una data scritta a mano.', rows: 520 },
+      { reason: 'La regola non esiste.', rows: 3 },
+      { reason: "Il procedimento non esiste (né nell'app né nel file).", rows: 2 },
+      { reason: 'Procedimento: Codice procedimento non valido (esempio: P-001-A).', rows: 2 },
+      { reason: 'Regola: Codice regola non valido (lettere maiuscole, cifre e trattini).', rows: 2 },
+    ]);
+    const text = JSON.stringify(events.refusedBy);
+    for (const value of ['P-777', 'P-778', 'INVENTATA', 'E-09', 'PROVA', 'MEM 171', 'ART.', 'TERMINE', 'ROSSI', 'BIANCHI', '2024']) expect(text).not.toContain(value);
+    // Every refused row is in a group: the sum of the counts is the rows that are refused.
+    expect(events.refusedBy.reduce((sum, entry) => sum + entry.rows, 0)).toBe(events.counts.invalid + events.counts.conflict);
+    // A practice that is no code at all is the same group, and nothing of it is in it.
+    expect(sheetReport(res, 'proceedings').refusedBy).toEqual([{ reason: "La pratica non esiste (né nell'app né nel file).", rows: 2 }]);
+    // The reasons of a row with two reasons count under each; a sheet with no refusal has none.
+    expect(sheetReport(res, 'practices').refusedBy).toEqual([]);
+  });
+
+  it('suggests what to do with each name: create one who answers for something, leave one who only wrote the diary, nothing when the lawyer must decide', async () => {
+    const api = await lawyer();
+    const res = await preview(
+      api,
+      fakeShell(),
+      firm({
+        ...BASE,
+        practices: [...(BASE.practices ?? []), { Codice: 'P-003', Responsabile: 'Rossi & Bianchi', Stato: 'Attiva' }, { Codice: 'P-004', Collaboratore: 'Mario', Stato: 'Attiva' }, { Codice: 'P-005', Collaboratore: 'Terza Persona [PROVA]', Stato: 'Attiva' }],
+        diary: [
+          { Data: { day: '2027-01-02' }, Pratica: 'P-001', Autore: 'Persona Uno [PROVA]', Testo: 'Una nota [PROVA]' },
+          { Data: { day: '2027-01-03' }, Pratica: 'P-001', Autore: 'Solo Diario [PROVA]', Testo: 'Un\'altra [PROVA]' },
+          { Data: { day: '2027-01-04' }, Pratica: 'P-001', Autore: 'Rossi & Bianchi', Testo: 'Una terza [PROVA]' },
+          { Data: { day: '2027-01-05' }, Pratica: 'P-001', Autore: 'Gamma [PROVA]', Testo: 'Una quarta [PROVA]' },
+        ],
+      }),
+    );
+    const suggested = Object.fromEntries((res.body.choices.people as { name: string; suggested: string | null }[]).map((entry) => [entry.name, entry.suggested]));
+    expect(suggested).toEqual({
+      'Persona Uno [PROVA]': 'create',
+      'Terza Persona [PROVA]': 'create',
+      'Solo Diario [PROVA]': 'leave',
+      // A composite name and a party's: no suggestion, the lawyer decides (Mario is a client's word, Gamma a client).
+      'Rossi & Bianchi': null,
+      Mario: null,
+      'Gamma [PROVA]': null,
+    });
   });
 });

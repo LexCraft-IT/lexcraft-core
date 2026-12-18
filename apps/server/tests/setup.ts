@@ -24,7 +24,8 @@ vi.mock('../src/local/work', async (importOriginal) => {
   const local = inject('testDatabase').local;
   if (!local) return importOriginal();
   const { workRouter } = await import('../src/work/router');
-  return { localWork: () => workRouter };
+  const { busyGate } = await import('../src/work/busy');
+  return { localWork: () => workRouter, localBusyGate: () => busyGate };
 });
 
 // The suite's environment is `.env.test` alone (`tests/devEnvGuard.ts`). `src/config.ts` calls

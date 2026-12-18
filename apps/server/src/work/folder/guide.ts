@@ -37,7 +37,7 @@ Questa è la cartella delle pratiche di LexCraft. L'app tiene i dati nel suo dat
 
 - I campi del front matter, **tranne** quelli che iniziano con \`calcolato_\`: sono calcolati dall'app, una modifica viene ignorata e riscritta.
 - Il testo delle note: il corpo di \`Note/*.md\`, il testo della pratica, del procedimento, dell'evento e del compito sotto il front matter. Una nota nuova è un file \`Note/<qualsiasi nome>.md\`, anche senza front matter. Anche il corpo di \`Note ancorate/*.md\` è il testo di una nota e si può modificare.
-- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`, con almeno \`procedimento\`, \`tipo\`, \`titolo\` e \`data\`. L'app assegna il codice successivo, rinomina il file e lo registra.
+- Un evento nuovo: un file \`Eventi/nuovo-<qualsiasi cosa>.md\` senza \`codice\`, con almeno \`procedimento\`, \`tipo\` e \`titolo\`, e la \`data\` se la si sa: senza \`data\` (vuota o assente) l'evento nasce «Senza data» e l'app lo segnala finché non gli si dà una data. L'app assegna il codice successivo, rinomina il file e lo registra.
 - Se un file non è valido, o la stessa cosa è cambiata sia qui sia nell'app, l'app non lo applica e non lo tocca: lo elenca in \`_lexcraft/conflitti.md\` e lo si risolve nell'app. Un file cancellato non cancella nulla: l'app propone il cestino e attende conferma.
 - Il diario: aggiungere una voce **in fondo** a \`Diario.md\`, con un titolo \`## AAAA-MM-GG · nota\` (oppure \`· esito\`) e il testo sotto. Una voce già scritta non si cambia né si toglie: sarebbe un conflitto, perché il diario è la storia della pratica.
 

@@ -10,10 +10,11 @@ import { interpretWorkbook } from '../../src/work/excel/rows';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { addMember, addParty, addSubject, app, authHeader, computedEvent, createTestUser, fixClock, handEvent, lawyer, made, onLocalFile, prisma, request, resetClockAfterEach, type Lawyer } from './support';
 import { b64, cleanFolders, craft, fakeShell, readWorkbook, rewrite, tempFolder, textRow, wait } from './support.excel';
+import { firmTemplate } from './support.firmWorkbook';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const { clearHeldPreview, PREVIEW_TTL_MS } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
-const { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
+const { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED, tooManyOps } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
 const { inWork } = onLocalFile ? await import('../../src/work/service/common') : ({} as typeof import('../../src/work/service/common'));
 
 /**
@@ -146,6 +147,27 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(await snapshot()).toBe(before);
   });
 
+  it('leaves a register with an undated event as it is when the file is its export (T199), and brings the event into an empty register undated', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const none = (await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Da datare' })).body;
+    const shell = fakeShell();
+    const bytes = await exportBytes(api, shell);
+    const before = await snapshot();
+    const res = await preview(api, shell, bytes);
+    expect(res.status).toBe(200);
+    expect(res.body.totals).toMatchObject({ create: 0, update: 0, conflict: 0, invalid: 0 });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0 });
+    expect(await snapshot()).toBe(before);
+
+    const other = await lawyer('avvocato-secondo');
+    const into = await preview(other, shell, bytes);
+    expect(into.status).toBe(200);
+    expect(into.body.totals).toMatchObject({ conflict: 0, invalid: 0 });
+    expect((await apply(other, into.body.previewId)).status).toBe(200);
+    expect((await other.get(`/events/${none.code}`)).body).toMatchObject({ title: 'Da datare', date: null, origin: null, effectiveDate: null, alarm: { code: 'no_date' } });
+  });
+
   it('creates a whole register from the export of another, the computed dates the same, every log row marked as an import', async () => {
     const first = await lawyer('avvocato-primo');
     const { practice, proceeding, hearing, term } = await rich(first);
@@ -266,7 +288,6 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
       ev({ code: 'E-0016', origin: hearing.code }),
       ev({ code: 'E-0017', rule: 'MEM-171TER-1', date: '2027-09-12' }),
       ev({ code: 'E-0018', date: '2027-09-12', manualOverride: '2027-09-13' }),
-      ev({ code: 'E-0019' }),
       ev({ code: 'E-0020', origin: 'E-0021', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0021', origin: 'E-0020', rule: 'MEM-171TER-1' }),
       ev({ code: 'E-0022', origin: 'E-0023', rule: 'MEM-171TER-1' }),
@@ -286,22 +307,92 @@ describe.skipIf(!onLocalFile)('the preview of an import', () => {
     expect(why('E-0016').reasons[0]).toMatch(/regola e l'evento di partenza/);
     expect(why('E-0017').reasons[0]).toMatch(/regola e l'evento di partenza/);
     expect(why('E-0018').reasons).toEqual(['Data scritta a mano: si indica solo su un evento calcolato.']);
-    expect(why('E-0019').reasons[0]).toMatch(/non entrambe, non nessuna/);
+    expect(why('E-0015').reasons[0]).toMatch(/non entrambe/);
     // Two computed events that name each other have no origin written by hand: both fall.
     expect(why('E-0020').reasons[0]).toMatch(/non ha una data scritta a mano/);
-    expect(why('E-0021').reasons[0]).toMatch(/non esiste|non ha una data scritta a mano/);
+    expect(why('E-0021').reasons[0]).toMatch(/non ha una data scritta a mano|tra le righe non importate/);
     // An event computed from one that falls (its proceeding does not exist) falls with it.
-    expect(why('E-0022')).toMatchObject({ outcome: 'invalid', reasons: ["L'evento di partenza E-0023 non esiste."] });
+    expect(why('E-0022')).toMatchObject({ outcome: 'invalid', reasons: ["L'evento di partenza è tra le righe non importate."] });
     expect(why('E-0023').outcome).toBe('invalid');
     expect(why('E-0025')).toMatchObject({ outcome: 'invalid', reasons: ['Ora: non è un orario (si scrive HH:MM).'] });
     expect(why('E-0026').reasons).toEqual(["Ora: si indica solo con una data scritta a mano."]);
     expect(why('E-0027').outcome).toBe('invalid');
-    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 16 });
+    expect(sheetOfReport(res, 'events').counts).toMatchObject({ create: 0, invalid: 15 });
     // Nothing is left to apply: everything is skipped, and nothing is written.
     expect(res.body.canApply).toBe(true);
     const before = await snapshot();
-    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 16, conflict: 0 } });
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 0, updated: 0, skipped: { invalid: 15, conflict: 0 } });
     expect(await snapshot()).toBe(before);
+  });
+
+  it('takes an event with neither a date nor a computation, as the app has them (T199): created, undated, dated, and refused where the app would refuse', async () => {
+    const api = await lawyer();
+    const { proceeding, hearing, term } = await rich(api);
+    const plain = await handEvent(api, proceeding.code, '2027-04-01', { type: 'deadline', title: 'Da lasciare senza data' });
+    const timed = await handEvent(api, proceeding.code, '2027-04-02', { title: 'Con ora', time: '09:30' });
+    const none = (await api.post('/events', { proceeding: proceeding.code, type: 'deadline', title: 'Nata senza data' })).body;
+    const views = {
+      plain: (await api.get(`/events/${plain.code}`)).body,
+      timed: (await api.get(`/events/${timed.code}`)).body,
+      none: (await api.get(`/events/${none.code}`)).body,
+      hearing: (await api.get(`/events/${hearing.code}`)).body,
+    };
+    const res = await preview(
+      api,
+      fakeShell(),
+      writeWorkbook({
+        events: [
+          // The app's undated event, as it exports it, is unchanged.
+          rowFrom('events', views.none),
+          // A hand-dated one loses its day: an update.
+          rowFrom('events', views.plain, { date: null }),
+          // One with a time loses its day and keeps the time: refused, the app would.
+          rowFrom('events', views.timed, { date: null }),
+          // The hearing the term is computed from loses its day: refused for it alone, the app's term stands.
+          rowFrom('events', views.hearing, { date: null, time: null }),
+          // A new one, with no day.
+          { code: 'E-0090', type: 'deadline', title: 'Nuova senza data', proceeding: proceeding.code },
+          // A new one with a time and no day: refused.
+          { code: 'E-0091', type: 'deadline', title: 'Con ora', proceeding: proceeding.code, time: '10:00' },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    // (The app's undated event is the one row of the sheet that says nothing: it is counted, not listed.)
+    expect(sheetOfReport(res, 'events').counts).toMatchObject({ unchanged: 1, update: 1, create: 1, invalid: 3 });
+    expect(rowOf(res, 'events', plain.code)).toMatchObject({ outcome: 'update' });
+    expect(rowOf(res, 'events', timed.code)).toMatchObject({ outcome: 'invalid', reasons: ['Ora: si indica solo con una data scritta a mano.'] });
+    expect(rowOf(res, 'events', hearing.code)).toMatchObject({ outcome: 'invalid', reasons: ['Altri eventi si calcolano da questo: non può restare senza data.'] });
+    expect(rowOf(res, 'events', 'E-0090')).toMatchObject({ outcome: 'create' });
+    expect(rowOf(res, 'events', 'E-0091')).toMatchObject({ outcome: 'invalid' });
+    expect(res.body.canApply).toBe(true);
+    expect((await apply(api, res.body.previewId)).body).toMatchObject({ applied: true, created: 1, updated: 1 });
+    expect((await api.get(`/events/${plain.code}`)).body).toMatchObject({ date: null, effectiveDate: null, alarm: { code: 'no_date' } });
+    expect((await api.get('/events/E-0090')).body).toMatchObject({ date: null, origin: null, title: 'Nuova senza data', alarm: { code: 'no_date' } });
+    // What was refused is as it was.
+    expect((await api.get(`/events/${hearing.code}`)).body.date).toBe(views.hearing.date);
+    expect((await api.get(`/events/${term.code}`)).body).toMatchObject({ origin: hearing.code, rule: 'MEM-171TER-1' });
+    expect((await api.get(`/events/${timed.code}`)).body).toMatchObject({ date: '2027-04-02', time: '09:30' });
+  });
+
+  it('falls with its origin when an event of the file is computed from one the same file leaves without a date', async () => {
+    const api = await lawyer();
+    const { proceeding } = await rich(api);
+    const lone = await handEvent(api, proceeding.code, '2027-05-05', { title: 'Senza altri eventi' });
+    const view = (await api.get(`/events/${lone.code}`)).body;
+    const res = await preview(
+      api,
+      fakeShell(),
+      writeWorkbook({
+        events: [
+          rowFrom('events', view, { date: null, time: null }),
+          { code: 'E-0092', type: 'deadline', title: 'Dall\'evento', proceeding: proceeding.code, origin: lone.code, rule: 'MEM-171TER-1' },
+        ],
+      }),
+    );
+    expect(res.status).toBe(200);
+    expect(rowOf(res, 'events', lone.code)).toMatchObject({ outcome: 'update' });
+    expect(rowOf(res, 'events', 'E-0092')).toMatchObject({ outcome: 'invalid', reasons: [`L'evento di partenza ${lone.code} non ha una data scritta a mano: è senza data.`] });
   });
 
   it('takes an event from a hand-dated one to a computed one and back, and refuses one whose origin it would leave without a date', async () => {
@@ -1059,15 +1150,18 @@ describe.skipIf(!onLocalFile)('what the attack review found', () => {
     expect(sheetOfReport(fresh, 'diary').counts).toMatchObject({ invalid: 1, create: 0 });
   });
 
-  it('blocks a plan of more writes than one transaction can hold, with the number, and writes nothing', async () => {
+  it('blocks a plan of more writes than the bound against abuse, with the number, and writes nothing', async () => {
     const api = await lawyer();
     await api.get('/status');
     const before = await snapshot();
-    const days = Array.from({ length: MAX_OPS + 1 }, (_, at) => ({ date: new Date(Date.UTC(2100, 0, 1 + at)).toISOString().slice(0, 10), label: 'Festivo' }));
-    const res = await preview(api, fakeShell(), writeWorkbook({ holidays: days }));
+    // A workbook holds at most 50,000 rows (`MAX_ROWS`), one write each in LexCraft's format: only the firm's practices, each with a client
+    // and a counterparty (the practice, two subjects, two parties: five writes), can make a plan of more writes than `MAX_OPS`.
+    const practices = Array.from({ length: MAX_OPS / 5 + 1 }, (_, at) => ({ Codice: `P-${String(at + 1).padStart(3, '0')}`, Cliente: `Cliente ${at + 1} [PROVA]`, Controparte: `Controparte ${at + 1} [PROVA]` }));
+    const res = await preview(api, fakeShell(), firmTemplate({ prepared: 4, filled: { practices, lists: [] } }));
     expect(res.status).toBe(200);
     expect(res.body.canApply).toBe(false);
-    expect(res.body.blocking).toEqual([`L'importazione scriverebbe ${MAX_OPS + 1} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`]);
+    expect(res.body.blocking).toEqual([tooManyOps(MAX_OPS + 5)]);
+    expect(res.body.blocking[0]).toBe(`L'importazione scriverebbe ${MAX_OPS + 5} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
     expect((await apply(api, res.body.previewId)).status).toBe(409);
     expect(await snapshot()).toBe(before);
   }, 120_000);

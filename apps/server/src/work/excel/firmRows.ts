@@ -1,5 +1,5 @@
 import { sheetOf, valueOfLabel, fold } from './layout';
-import { FIRM_SHEETS, LIST_COLUMNS, PARTY_KEYS, TYPE_AREA_HEADER, type FirmSheetLayout } from './firmLayout';
+import { FIRM_SHEETS, LIST_COLUMNS, PARTY_KEYS, TYPE_AREA_HEADER, WRITTEN_ALL, type FirmSheetLayout } from './firmLayout';
 import { normaliseHeader } from './layout';
 import type { RawCell, RawRow, RawWorkbook } from './read';
 import { interpretSheet, type ImportRow, type ReadSheets, type SheetRows } from './rows';
@@ -138,7 +138,7 @@ export function interpretFirmWorkbook(workbook: RawWorkbook): ReadSheets {
       sheets.lists = listsOf(raw.name, raw.rows, raw.hidden);
       continue;
     }
-    const read = interpretSheet(layout, raw.name, raw.rows, workbook.date1904, raw.hidden);
+    const read = interpretSheet(layout, raw.name, raw.rows, workbook.date1904, raw.hidden, WRITTEN_ALL);
     adjust(layout, read.rows);
     sheets[layout.id] = read;
   }
