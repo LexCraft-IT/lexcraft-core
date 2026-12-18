@@ -10,6 +10,11 @@ export function localWork(): RequestHandler {
   return (require('../work/router') as { workRouter: RequestHandler }).workRouter;
 }
 
+/** The gate that answers 503 `work_busy` while an import holds the file (`src/work/busy.ts`), mounted before everything else on `/api/work`. */
+export function localBusyGate(): RequestHandler {
+  return (require('../work/busy') as { busyGate: RequestHandler }).busyGate;
+}
+
 /** The gate of Work's one-time steps (`src/work/upgrade/startup.ts`), reached the same way. */
 export type LocalUpgradeGate = { pass: () => Promise<void>; passed: Promise<boolean> };
 export function localUpgradeGate(): (userId: string) => LocalUpgradeGate {

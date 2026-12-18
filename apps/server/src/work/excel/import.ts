@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import type { ActivityData } from '../activity';
+import { whileBusy } from '../busy';
 import { workNow } from '../clock';
 import { inWork } from '../service/common';
 import { effectiveDays, executePlan, ImportOpError, namedDirectly, stateFingerprint, type FirmApply, type NextCheck } from './applyOps';
@@ -43,8 +44,8 @@ import { interpretWorkbook, type ReadSheets } from './rows';
  *   of the preview, so the transaction adds nothing to it; **duration**: the transaction's time limit is no longer the fixed 30 seconds
  *   of a request but grows with the plan (`transactionMs`: 30 s and 15 ms a write, at most ten minutes), against about 1.5 ms a write
  *   measured on a laptop (`tests/work/excelImportScale.test.ts`), so that a slow machine has an order of magnitude to spare; the single
- *   connection of the encrypted file is busy for that time, and every other request of Work waits behind it for at most 30 seconds
- *   (`maxWait`), then answers 503 «work_busy» «Importazione in corso: riprovare tra poco.» (`inWork`), never a generic 500 (the page says
+ *   connection of the encrypted file is busy for that time, and every other request of Work is answered 503 `work_busy` «Importazione in corso: riprovare tra poco.» at once (`busy.ts`: the file's lock is a queue with no
+ *   limit, in which a request would wait unanswered until the page gave up on it at 30 s and the write then committed all the same) (the page says
  *   «Importazione in corso…»); **rollback**: any failure, or the limit itself, rolls everything back and writes nothing. `MAX_OPS` (50,000)
  *   is only a bound against abuse, far above a firm's register: a plan beyond it is blocked, not cut. The preview's dry run has the same
  *   limit, from the same function, with the number of writes it can still only bound (`dryRunWrites`).
@@ -63,6 +64,8 @@ export const PREVIEW_TTL_MS = 15 * 60_000;
 const TX_BASE_MS = 30_000;
 const TX_PER_WRITE_MS = 15;
 const TX_MAX_MS = 10 * 60_000;
+/** What the import's own transactions wait for the connection: not the 20 s of the other requests, which must be answered before the page gives up. */
+const IMPORT_MAX_WAIT_MS = 30_000;
 
 /** The time limit of the transaction of an import of `writes` operations: 30 s and 15 ms each, at most ten minutes. */
 export function transactionMs(writes: number): number {
@@ -232,7 +235,7 @@ async function previewChosen(userId: string, seen: Seen) {
   await inWork(userId, async () => undefined);
   let outcome: DryRunDone;
   try {
-    await inWork(userId, async (tx, registerId) => {
+    await whileBusy(() => inWork(userId, async (tx, registerId) => {
       const fingerprint = format === 'firm' ? await firmFingerprint(tx, registerId) : await stateFingerprint(tx, registerId);
       const plan = format === 'firm' ? await buildFirmPlan(tx, registerId, sheets) : await buildPlan(tx, registerId, sheets);
       const blocking = [...plan.blocking];
@@ -257,7 +260,7 @@ async function previewChosen(userId: string, seen: Seen) {
       }
       // Always rolled back: the preview writes nothing.
       throw new DryRunDone(fingerprint, plan, blocking, moved, nextChecks);
-    }, { timeout: transactionMs(dryRunWrites(sheets)) });
+    }, { timeout: transactionMs(dryRunWrites(sheets)), maxWait: IMPORT_MAX_WAIT_MS }));
     throw new Error('the dry run did not roll back');
   } catch (error) {
     if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);
@@ -330,7 +333,7 @@ async function applyHeld(userId: string, previewId: string, body: ApplyBody) {
   // Taken out of the store: a second apply of the same preview, however fast, finds nothing.
   held = null;
   try {
-    const counts = await inWork(userId, async (tx, registerId) => {
+    const counts = await whileBusy(() => inWork(userId, async (tx, registerId) => {
       const fingerprint = current.format === 'firm' ? await firmFingerprint(tx, registerId) : await stateFingerprint(tx, registerId);
       if (fingerprint !== current.fingerprint) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
       const done = await executePlan(tx, userId, registerId, current.plan, firm);
@@ -338,7 +341,7 @@ async function applyHeld(userId: string, previewId: string, body: ApplyBody) {
       // not shown is not written.
       if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
       return done;
-    }, { timeout: transactionMs(current.plan.ops.length) });
+    }, { timeout: transactionMs(current.plan.ops.length), maxWait: IMPORT_MAX_WAIT_MS }));
     const totals = zeroCounts();
     for (const report of current.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
     return {

@@ -11,13 +11,18 @@ import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY, transactionMs } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 // A write that fails on request, at the last operation of the plan: the diary's. Everything before it has been written by then.
-const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null }));
+const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null, hold: null as Promise<void> | null, reached: () => undefined as void }));
 vi.mock('../../src/work/service/diary', async (importOriginal) => {
   const original = await importOriginal<typeof import('../../src/work/service/diary')>();
   return {
     ...original,
-    createDiaryEntryIn: (...args: Parameters<typeof original.createDiaryEntryIn>) => {
+    createDiaryEntryIn: async (...args: Parameters<typeof original.createDiaryEntryIn>) => {
       if (control.fail) throw new AppError(409, 'Rifiutato dalla prova.');
+      // The import is held inside its transaction, as a long one is, until the test lets it go.
+      if (control.hold) {
+        control.reached();
+        await control.hold;
+      }
       // The transaction ran out of its time at this write (a real error of Prisma's, made by the test).
       if (control.expired) throw control.expired;
       return original.createDiaryEntryIn(...args);
@@ -28,6 +33,7 @@ vi.mock('../../src/work/service/diary', async (importOriginal) => {
 afterEach(() => {
   control.fail = false;
   control.expired = null;
+  control.hold = null;
   detachShellPicker();
   clearHeldPreview();
   cleanFolders();
@@ -201,6 +207,36 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  it('answers 503 «work_busy» at once to a request that arrives while an import is inside its transaction, writes nothing for it, and the import goes on', async () => {
+    const api = await lawyer();
+    const { TX_OPTIONS } = await import('../../src/work/service/common');
+    // Behind a long transaction a request would wait without a limit in the file's queue, in `authenticate`: the 20 s of `maxWait`
+    // (under the page's 30) bound what waits for a transaction, and the gate of the router answers the rest.
+    expect(TX_OPTIONS.maxWait).toBe(20_000);
+    const ok = await preview(api, fakeShell());
+    expect(ok.status).toBe(200);
+    let release: () => void = () => undefined;
+    control.hold = new Promise<void>((resolve) => (release = resolve));
+    const reached = new Promise<void>((resolve) => (control.reached = resolve as () => void));
+    const applying = api.post(`/excel/import/${ok.body.previewId}/apply`, {}).then((res) => res);
+    await reached;
+    const t0 = performance.now();
+    const read = await api.get('/practices');
+    const write = await api.post('/practices', {});
+    expect(performance.now() - t0).toBeLessThan(2_000);
+    for (const res of [read, write]) {
+      expect(res.status).toBe(503);
+      expect(res.body).toMatchObject({ error: 'work_busy', detail: 'Importazione in corso: riprovare tra poco.' });
+    }
+    release();
+    const done = await applying;
+    expect(done.status).toBe(200);
+    // Only the import's practice: the refused request wrote nothing, and the gate is open again.
+    expect(await prisma.workPractice.count()).toBe(1);
+    expect((await api.post('/practices', {})).status).toBe(201);
+    expect(await prisma.workPractice.count()).toBe(2);
   });
 
   it('takes for «too big» only the transaction that expired, not the wait to start one, nor any other error', () => {

@@ -4,6 +4,7 @@ import { AppError } from '../../middleware/errorHandler';
 import { romeDay } from '../../lingo/studyDay';
 import { currentRequestSource, currentWriter, writingAs, type Writer } from '../author';
 import { workDb } from '../db';
+import { BUSY_COPY } from '../busy';
 import { ensureWorkReady } from '../registers';
 import { ensureSelfMember } from '../self';
 
@@ -12,18 +13,23 @@ export type WorkTx = Prisma.TransactionClient;
 /** Where the writes come from when it is not the app's own page (`withChangeSource`, below). */
 const changeSource = new AsyncLocalStorage<'folder'>();
 
-/** An interactive transaction of Work: a holiday that moves a hundred events is one transaction, not five seconds. */
-export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
+/**
+ * An interactive transaction of Work: a holiday that moves a hundred events is one transaction, not five seconds. `maxWait` is how long
+ * a request waits for the one connection of the file, behind a long import: 20 s, under the 30 s after which the page gives up on a
+ * request (`api.ts` of the web app). The server counts from the request's arrival, so a longer wait would let the page time out first,
+ * never see the 503 `work_busy`, and retry a write that then commits anyway: a duplicate. The import's own transactions keep 30 s.
+ */
+export const TX_OPTIONS = { timeout: 30_000, maxWait: 20_000 } as const;
 
 /**
  * Runs `fn` in one transaction, on the profile's main register (the catalogue and the register made at first use).
  * Everything a request writes, its change log and the dates it recomputes included, happens inside it.
  *
  * The session's member is who writes: every change logged inside is the self member's (spec 2026-12-03 §3.3). `fn`
- * gets its id too, null on a file the members step has not been through. `options.timeout` is for the one request whose work grows
- * with its input, the import of a workbook (`excel/import.ts`): every other request has `TX_OPTIONS`' 30 seconds.
+ * gets its id too, null on a file the members step has not been through. `options` are for the one request whose work grows
+ * with its input, the import of a workbook (`excel/import.ts`): every other request has `TX_OPTIONS`.
  */
-export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>, options: { timeout?: number } = {}): Promise<T> {
+export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>, options: { timeout?: number; maxWait?: number } = {}): Promise<T> {
   // The folder's read-back says it is the folder, even when the write that woke it came from an AI application's request
   // (the async context follows the job's timer); every other write is of the request being answered.
   const named = changeSource.getStore();
@@ -34,14 +40,12 @@ export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, s
         const register = await ensureWorkReady(tx, userId);
         writer.memberId = await ensureSelfMember(tx, userId);
         return fn(tx, register.id, writer.memberId);
-      }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }) })
+      }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }), ...(options.maxWait === undefined ? {} : { maxWait: options.maxWait }) })
       .catch((error: unknown) => {
         throw isBusy(error) ? new AppError(503, BUSY_COPY, 'work_busy') : error;
       }),
   );
 }
-
-export const BUSY_COPY = 'Importazione in corso: riprovare tra poco.';
 
 /**
  * Whether a transaction could not even start in `maxWait` (Prisma's P2028 «Unable to start a transaction in the given time»): the one
