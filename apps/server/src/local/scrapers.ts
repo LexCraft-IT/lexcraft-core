@@ -123,7 +123,8 @@ export interface SourcesSettingsOptions {
 /**
  * The lawyer's choices, read from the file at start and told to the shell (`LEXCRAFT_SOURCES_SETTINGS mode=<unset|
  * local|online> glosse=<unset|on|off> counts=<unset|on|off>`) after READY and after each change. They change only by
- * the shell's lines: never by themselves, so the lawyer always knows where the words go (spec §1).
+ * the shell's lines and the lawyer's own click in the page («Usa LexCraft online», `account.ts`, taken as the same line):
+ * never by themselves, so the lawyer always knows where the words go (spec §1).
  */
 export class SourcesSettings {
   private choices: SourcesChoices = { mode: null, glosse: null, counts: null };

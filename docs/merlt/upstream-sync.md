@@ -7,7 +7,7 @@
 
 ## Single source of truth
 
-Da questo momento, **`VisuaLexAPI/merlt/`** è la single source of truth per il codice MERL-T usato in produzione VisuaLex.
+Da questo momento, **`services/merlt/` di lexcraft-core** è la single source of truth per il codice MERL-T usato in produzione LexCraft.
 
 `../ALIS_CORE/merlt/` (un checkout accanto a questo) resta come **reference read-only**: storico di sviluppo, snapshot completo (incluso `data/` 317 MB, `models/`, `examples/`, ecc.).
 
@@ -17,7 +17,7 @@ Da questo momento, **`VisuaLexAPI/merlt/`** è la single source of truth per il 
 
 ## Cosa è stato copiato
 
-`VisuaLexAPI/merlt/` (~5.5 MB, 328 file) contiene tutto il codice Python necessario al runtime:
+`services/merlt/` di lexcraft-core (~5.5 MB, 328 file) contiene tutto il codice Python necessario al runtime:
 
 ```
 services/merlt/
@@ -32,7 +32,7 @@ services/merlt/
 ├── api-contract.json   OpenAPI schema (235 KB)
 ├── docs/               docs MERL-T (architecture/, api/, rlcf/, thesis/, claude-context/, guides/, plans/)
 ├── README.md, CLAUDE.md, LICENSE
-├── tests/              suite mirata alle funzioni integrate in VisuaLex (job CI `merlt`)
+├── tests/              suite mirata alle funzioni integrate in LexCraft (job CI `merlt`)
 ├── bandit.yaml, .gitignore, .dockerignore
 ├── uploads/            runtime dir (uploads/user_documents/)
 └── start_dev.sh        script MERL-T standalone (NON usato dal nostro start.sh)
@@ -45,7 +45,7 @@ services/merlt/
 | `data/` | 317 MB | Knowledge graph + embeddings — ricostruibili, non source code |
 | `.venv/` | ~100 MB | Virtual environment — ricreabile via `pip install` |
 | `models/` | 32 KB | Contiene `legal_ner_checkpoints/` (NER weights) — ricreabile via training |
-| `tests/` | 20 MB | Test pesanti MERL-T standalone, non copiati. L'attuale `services/merlt/tests/` è un'altra cosa: una suite mirata alle funzioni integrate in VisuaLex, che gira nel job CI `merlt`. |
+| `tests/` | 20 MB | Test pesanti MERL-T standalone, non copiati. L'attuale `services/merlt/tests/` è un'altra cosa: una suite mirata alle funzioni integrate in LexCraft, che gira nel job CI `merlt`. |
 | `examples/` | 964 KB | Script di sviluppo/test one-off |
 | `exports/` | 992 KB | Artifact di export precedenti |
 | `docs/experiments/` | 29 MB | Notebooks + risultati esperimenti — reference solo in ALIS_CORE |
@@ -63,11 +63,11 @@ services/merlt/
 
 ## Procedura di sync con upstream ALIS_CORE
 
-**Quando**: solo se ALIS_CORE/merlt riceve fix critici (bug, security) che vogliamo portare in VisuaLex. Le evoluzioni feature di MERL-T (es. nuovi expert, NER models) restano in VisuaLex come fork dal momento dell'import.
+**Quando**: solo se ALIS_CORE/merlt riceve fix critici (bug, security) che vogliamo portare in LexCraft. Le evoluzioni feature di MERL-T (es. nuovi expert, NER models) restano in LexCraft come fork dal momento dell'import.
 
 **Procedura**:
 
-1. Dal repo VisuaLexAPI, branch dedicato:
+1. Dal repo lexcraft-core, branch dedicato:
    ```bash
    git checkout -b merlt-upstream-sync-YYYY-MM-DD
    ```
@@ -111,7 +111,7 @@ services/merlt/
    git diff services/merlt/ | less
    ```
 
-4. Se ci sono modifiche locali in VisuaLex che vanno PRESERVATE (es. fix specifici al BFF integration), risolvere manualmente.
+4. Se ci sono modifiche locali in LexCraft che vanno PRESERVATE (es. fix specifici al BFF integration), risolvere manualmente.
 
 5. Commit su un ramo `chore/…` preso da `develop`, poi pull request verso `develop` (vedi `docs/git-workflow.md`):
    ```bash
@@ -137,9 +137,9 @@ services/merlt/
 
 ## Note
 
-- Il `docker-compose.dev.yml` interno a `services/merlt/` è MERL-T standalone (per dev MERL-T isolato). Il nostro flusso VisuaLex usa **`infra/compose.yml`**: 4 archivi sempre attivi (postgres, redis, falkordb, qdrant) più 3 servizi sotto il profilo `merlt`, che `start.sh` avvia con `MERLT_ENABLED=true` (`mcp-legal-it`, `merlt-api`, `merlt-worker`).
+- Il `docker-compose.dev.yml` interno a `services/merlt/` è MERL-T standalone (per dev MERL-T isolato). Il nostro flusso LexCraft usa **`infra/compose.yml`**: 4 archivi sempre attivi (postgres, redis, falkordb, qdrant) più 3 servizi sotto il profilo `merlt`, che `start.sh` avvia con `MERLT_ENABLED=true` (`mcp-legal-it`, `merlt-api`, `merlt-worker`).
 - `start_dev.sh` interno a `services/merlt/` analogamente NON viene usato. Il nostro `start.sh` root usa i container. Nella modalità sviluppatore (`MERLT_API_IN_DOCKER=false`) avvia invece `uvicorn merlt.app:app` più un `rq worker` locale sulle tre code, dall'interprete `MERLT_PYTHON`.
-- Se `ALIS_CORE/merlt` viene cancellato/spostato, NULLA cambia in VisuaLex: `services/merlt/` è autocontenuto. Per ricostruire `data/` serve documentazione separata (riferirsi a `services/merlt/docs/`).
+- Se `ALIS_CORE/merlt` viene cancellato/spostato, NULLA cambia in LexCraft: `services/merlt/` è autocontenuto. Per ricostruire `data/` serve documentazione separata (riferirsi a `services/merlt/docs/`).
 
 ## Divergenze locali da ri-applicare in upstream (Slice 2c — staging "Apprendi dai miei appunti")
 

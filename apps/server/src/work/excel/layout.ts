@@ -52,6 +52,11 @@ export type Column = {
   width: number;
   /** For a text column holding a fixed list of the model: the stored value and the Italian text shown for it. */
   labels?: Readonly<Record<string, string>>;
+  /**
+   * Other texts a file may write for a stored value of `labels`, read only (the firm's workbook says «In presenza» and
+   * «Cartolare (art. 127-ter)»): by stored value, each a text as the cell shows it. Never written.
+   */
+  aliases?: Readonly<Record<string, readonly string[]>>;
   /** The column holds a member of the firm: `field` is the member's id, the cell shows the member's name. */
   member?: true;
   /** A column that shows a member's name without being written back (a rule's validator): the model field holding the member's id. */
@@ -77,7 +82,7 @@ export type SheetLayout = {
 
 // --- The fixed lists, in Italian ----------------------------------------------------------------------------------
 
-const YES_NO = { yes: 'Sì', no: 'No' } as const;
+export const YES_NO = { yes: 'Sì', no: 'No' } as const;
 
 export const LABELS = {
   practiceStatus: { active: 'Attiva', in_decision: 'In decisione', waiting: 'In attesa', suspended: 'Sospesa', closed: 'Chiusa' },
@@ -112,12 +117,12 @@ export const LABELS = {
 
 // --- The columns -----------------------------------------------------------------------------------------------
 
-type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels' | 'member' | 'memberField'>>;
+type Spec = Pick<Column, 'key' | 'header' | 'type'> & Partial<Pick<Column, 'field' | 'required' | 'width' | 'labels' | 'aliases' | 'member' | 'memberField'>>;
 
 const WIDTH: Record<ColumnType, number> = { text: 24, day: 13, time: 8, datetime: 19, integer: 10, cents: 14, boolean: 10 };
 
-const input = (spec: Spec): Column => ({ kind: 'input', required: false, width: WIDTH[spec.type], ...spec });
-const computed = (spec: Spec): Column => ({ kind: 'computed', width: WIDTH[spec.type], ...spec, required: false });
+export const input = (spec: Spec): Column => ({ kind: 'input', required: false, width: WIDTH[spec.type], ...spec });
+export const computed = (spec: Spec): Column => ({ kind: 'computed', width: WIDTH[spec.type], ...spec, required: false });
 
 /** The header cell's text: the column's name, and the suffix on a computed column of a sheet that is not read only. */
 export function headerText(sheet: SheetLayout, column: Column): string {
@@ -379,7 +384,7 @@ export function labelOf(column: Column, value: string): string {
   return column.labels?.[value] ?? value;
 }
 
-const fold = (text: string): string => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('it');
+export const fold = (text: string): string => text.normalize('NFKC').trim().replace(/\s+/g, ' ').toLocaleLowerCase('it');
 
 /** The stored value for the text a cell shows: its label (any case), or the stored value itself; null when neither matches. */
 export function valueOfLabel(column: Column, text: string): string | null {
@@ -388,6 +393,7 @@ export function valueOfLabel(column: Column, text: string): string | null {
   for (const [value, label] of Object.entries(column.labels)) {
     if (fold(label) === wanted || fold(value) === wanted) return value;
   }
+  for (const [value, texts] of Object.entries(column.aliases ?? {})) if (texts.some((text) => fold(text) === wanted)) return value;
   return null;
 }
 
@@ -414,7 +420,7 @@ export type FoundColumns = {
 };
 
 /** The columns of a sheet in a row of header cells, found by text. An empty cell names nothing. */
-export function findColumns(sheet: SheetLayout, cells: readonly (string | null | undefined)[]): FoundColumns {
+export function findColumns(sheet: Pick<SheetLayout, 'columns'>, cells: readonly (string | null | undefined)[]): FoundColumns {
   const byHeader = new Map(sheet.columns.map((column) => [normaliseHeader(column.header), column]));
   const index = new Map<string, number>();
   const unknown: string[] = [];

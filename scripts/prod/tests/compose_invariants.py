@@ -297,6 +297,8 @@ def prod_citex(cfg):
     check(all(v.get("read_only") is True for v in c.get("volumes") or [{}]), "its weights are mounted read-only")
     check(c.get("restart") == "unless-stopped" and c.get("init") is True, "it restarts unless stopped, with an init")
     check(c.get("pull_policy") == "never", "its image is never pulled")
+    check(float(c.get("cpus")) == 4 and environment(services, "citex")["CITEX_THREADS"] == "4",
+          "four processors and as many threads by default, the fastest measured (17 Dec 2026)")
     check(bool((c.get("logging") or {}).get("options", {}).get("max-size")), "its log is rotated")
     api = environment(services, "scrapers")
     check(api["CITEX_ENABLED"] == "true" and api["CITEX_URL"] == "http://citex:8765", "the Python API is switched on and knows the address")

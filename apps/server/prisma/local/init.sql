@@ -1680,6 +1680,7 @@ CREATE TABLE "work_organisations" (
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
+    "firm_template_path" TEXT,
     CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*'),
     CONSTRAINT "work_organisations_tax_regime_check" CHECK ("tax_regime" IN ('ordinary', 'flat_rate')),
     CONSTRAINT "work_organisations_billing_mode_check" CHECK ("billing_mode" IN ('hourly', 'flat', 'per_act')),

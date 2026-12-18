@@ -16,6 +16,8 @@ import {
 } from '../forum/validation';
 import { LISTED_THREAD, isOwn, isVisible, userView } from '../forum/views';
 import { parsePaging } from './articleDiscussionController';
+import { CitationEffects } from '../citex/community';
+import { registerCommentText, registerThreadTexts } from '../citex/communityTexts';
 
 // The Forum's communities by subject (spec docs/superpowers/specs/2026-11-14-forum-community-server-design.md
 // §C; D-214, D-267, G-478): the communities, the owners' appointments of moderators and validators per
@@ -315,6 +317,7 @@ const decideSchema = z.object({
 export const decideAppeal = async (req: Request, res: Response) => {
   const body = parseItalian(decideSchema, req.body);
   const actorId = req.user!.id;
+  const effects = new CitationEffects();
   const status = await prisma.$transaction(async (tx) => {
     await requireOwner(tx, actorId);
     const found = await tx.forumAppeal.findUnique({ where: { id: req.params.id } });
@@ -331,7 +334,12 @@ export const decideAppeal = async (req: Request, res: Response) => {
       const { count } = kind === 'thread'
         ? await tx.articleThread.updateMany({ where: { id: appeal.targetId, isHidden: true }, data: shown })
         : await tx.articleComment.updateMany({ where: { id: appeal.targetId, isHidden: true }, data: shown });
-      if (count) await logModeration(tx, { actorId, action: 'unhide', targetKind: kind, targetId: appeal.targetId, reason: body.reason });
+      if (count) {
+        await logModeration(tx, { actorId, action: 'unhide', targetKind: kind, targetId: appeal.targetId, reason: body.reason });
+        // Shown again: citex reads what is public again (a glossa with its visible replies, a reply if its glossa is shown).
+        if (kind === 'thread') await registerThreadTexts(tx, effects, appeal.targetId);
+        else await registerCommentText(tx, effects, appeal.targetId);
+      }
     } else {
       await logModeration(tx, { actorId, action: 'appeal_rejected', targetKind: kind, targetId: appeal.targetId, reason: body.reason });
     }
@@ -343,5 +351,6 @@ export const decideAppeal = async (req: Request, res: Response) => {
     }
     return decided;
   });
+  void effects.flush();
   res.json({ status });
 };

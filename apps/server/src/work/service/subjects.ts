@@ -276,23 +276,26 @@ export function getSubject(userId: string, id: string): Promise<SubjectCard> {
   return inWork(userId, async (tx, registerId) => card(tx, registerId, await liveSubject(tx, id)));
 }
 
+/** A subject made inside the caller's transaction (the import makes them too): the row, its search name and its log. */
+export async function createSubjectIn(tx: WorkTx, registerId: string, input: z.infer<typeof createSubjectSchema>): Promise<WorkSubject> {
+  const data = {
+    kind: input.kind,
+    name: input.name,
+    taxCode: input.taxCode ?? null,
+    vatNumber: input.vatNumber ?? null,
+    address: input.address ?? null,
+    phone: input.phone ?? null,
+    email: input.email ?? null,
+    pec: input.pec ?? null,
+    notes: input.notes ?? null,
+  };
+  const row = await tx.workSubject.create({ data: { ...data, searchName: searchNameOf(data.name) } });
+  await logChanges(tx, registerId, 'subject', '', null, data);
+  return row;
+}
+
 export function createSubject(userId: string, input: z.infer<typeof createSubjectSchema>): Promise<SubjectCard> {
-  return inWork(userId, async (tx, registerId) => {
-    const data = {
-      kind: input.kind,
-      name: input.name,
-      taxCode: input.taxCode ?? null,
-      vatNumber: input.vatNumber ?? null,
-      address: input.address ?? null,
-      phone: input.phone ?? null,
-      email: input.email ?? null,
-      pec: input.pec ?? null,
-      notes: input.notes ?? null,
-    };
-    const row = await tx.workSubject.create({ data: { ...data, searchName: searchNameOf(data.name) } });
-    await logChanges(tx, registerId, 'subject', '', null, data);
-    return card(tx, registerId, row);
-  });
+  return inWork(userId, async (tx, registerId) => card(tx, registerId, await createSubjectIn(tx, registerId, input)));
 }
 
 export function updateSubject(userId: string, id: string, input: z.infer<typeof updateSubjectSchema>): Promise<SubjectCard> {

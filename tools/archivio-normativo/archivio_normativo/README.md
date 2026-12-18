@@ -2,12 +2,12 @@
 
 A local, updatable archive of the acts listed in `manifest.yaml`: one SQLite
 record per article (or recital, for EU acts) and one Markdown file per act,
-built on the VisuaLex API. Design and rationale:
+built on the core's Python API. Design and rationale:
 `docs/superpowers/specs/2026-09-19-archivio-normativo-design.md`.
 
 ## Prerequisites
 
-- The VisuaLex Python API running locally (`cd services/visualex && source
+- The core's Python API running locally (`cd services/visualex && source
   .venv/bin/activate && python app.py`, port 5000). The archive never starts it.
 - For enrichment (case law, Consulta, Garante, EU↔IT): the
   `legal-it` MCP server, reachable through the command in
@@ -31,7 +31,7 @@ python -m archivio_normativo build --area privacy-digitale
 python -m archivio_normativo build --only dlgs-231-2001 --enrich giurisprudenza
 python -m archivio_normativo build --full                    # ignore fingerprints (monthly)
 python -m archivio_normativo build --resume                  # continue the interrupted run
-python -m archivio_normativo build --rate 0 --only cc        # no pacing towards VisuaLex (tests, a local API)
+python -m archivio_normativo build --rate 0 --only cc        # no pacing towards the API (tests, a local API)
 python -m archivio_normativo verify                          # integrity checks over the store
 python -m archivio_normativo render                          # rewrite the Markdown, no network
 python -m archivio_normativo report                          # last run
@@ -69,7 +69,7 @@ the same run rather than starting over: it skips what the interrupted run
 completed (new, updated, unchanged) and retries what it failed, since a
 failed article is not in the store and skipping it would leave the hole.
 
-Pacing: `--rate` is articles per second towards VisuaLex (manifest default
+Pacing: `--rate` is articles per second towards the Python API (manifest default
 `rate_per_second`), `--enrich-rate` calls per second towards legal-it.
 `--rate 0` turns pacing off — for the tests and for an API on this machine;
 never against a shared instance.
@@ -90,7 +90,7 @@ rendering.
 ## Editing the manifest
 
 Every act is an entry under `acts:`; unknown keys are errors. Codici need only
-`act_type` (the names VisuaLex knows, see
+`act_type` (the names the Python API knows, see
 `services/visualex/visualex_api/tools/map.py`);
 other acts carry `date` and `act_number`; EU acts carry `celex` and may name a
 consolidated version with `celex_consolidated`. `cite` is how you would write

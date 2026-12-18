@@ -58,7 +58,7 @@ _NUMBERED_ACT_TYPES = NUMBERED_ACT_TYPES
 # article that exists, so the wrong link looked right (2026-10-07).
 _SUFFIX_SOURCE = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
 _ARTICLE_NUMBER_RE = re.compile(
-    r"\d+(?:\s*+(?:-\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
+    r"\d+(?:\s*+(?:[-\u2010\u2011\u2013\u2014]\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
     re.IGNORECASE,
 )
 _SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$", re.IGNORECASE)
@@ -67,7 +67,8 @@ _SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$
 def _article(raw: str) -> str:
     """An article as the convention writes it: «615 bis», «615bis», «615 - BIS» →
     «615-bis». A range («1-10») and a plain number come back without spaces."""
-    flat = re.sub(r"\s+", "", raw)
+    # A dash that is not the hyphen («615‑ter», «615 – ter», pasted from a word processor) is one.
+    flat = re.sub(r"[\u2010\u2011\u2013\u2014]", "-", re.sub(r"\s+", "", raw))
     return _SPELLED_SUFFIX_RE.sub(lambda m: f"{m.group(1)}-{m.group(2).lower()}", flat)
 
 

@@ -170,15 +170,18 @@ export function listMembers(userId: string, query: z.infer<typeof memberQuerySch
   });
 }
 
+/** A member made inside the caller's transaction (the import makes the ones the lawyer chose): the row. */
+export async function createMemberIn(tx: WorkTx, registerId: string, input: z.infer<typeof createMemberSchema>): Promise<WorkMember> {
+  const organisation = await organisationOf(tx);
+  const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
+  const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null, ...Object.fromEntries(SIGNING.map((field) => [field, input[field] ?? null])) };
+  const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
+  await logChanges(tx, registerId, 'member', '', null, data);
+  return row;
+}
+
 export function createMember(userId: string, input: z.infer<typeof createMemberSchema>) {
-  return inWork(userId, async (tx, registerId, selfMemberId) => {
-    const organisation = await organisationOf(tx);
-    const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null, ...Object.fromEntries(SIGNING.map((field) => [field, input[field] ?? null])) };
-    const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
-    await logChanges(tx, registerId, 'member', '', null, data);
-    return serializeMember(row, selfOf(selfMemberId), new Map());
-  });
+  return inWork(userId, async (tx, registerId, selfMemberId) => serializeMember(await createMemberIn(tx, registerId, input), selfOf(selfMemberId), new Map()));
 }
 
 const SELF_MEMBER = 'Chi usa LexCraft su questo computer resta titolare e attivo nello studio, e non si elimina.';

@@ -3021,6 +3021,10 @@ model WorkOrganisation {
   version   Int      @default(1) /// class: non-personal; mirror: yes
   createdAt DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  // The firm's own workbook template for the export in its format (spec 2026-12-17-work-firm-workbook-format-design §6.2, answer 1a):
+  // the path the lawyer chose once with the native dialog. A path is personal (a folder's name may be a client's): never mirrored,
+  // never logged, never sent to the page; it lives only in the encrypted local file.
+  firmTemplatePath String? @map("firm_template_path") /// class: personal; mirror: never
 
   members WorkMember[]
   groups  WorkGroup[]

@@ -128,11 +128,20 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     they stopped (D-078).
   - `citex/` — the citation spans of the public texts this service serves, read by citex, a model in a
     container of its own (`citex-service/1`). Off by default (`CITEX_ENABLED`): then no answer changes.
-    On, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256`
-    (a note outside the text, `testo_sha256`), and `POST /extract_citations_spans` gives the spans of a
-    fingerprint: never of a text sent in (G-623). `service.py` reads a text once, one at a time, when
-    it is first asked for, and keeps citex's raw answer in the `citex` cache per engine and region;
-    every failure is an item `status` the web answers with its own parser. `spans.py` converts code
+    On, the surfaces in `CITEX_SURFACES` (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`):
+    `note`, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256` (a note
+    outside the text, `testo_sha256`); `article`, every Normattiva article (never an EU one) carries the
+    fingerprint of its whole text; `decision`, a decision found carries `testo_sha256`, one fingerprint per block
+    of `testo`. `article_text_surface` says which, and a request whose surface is not the one the text was
+    registered with is `disabled`. `POST /extract_citations_spans` gives the spans of a fingerprint: never of a
+    text sent in (G-623). `service.py` reads a text once, when it is first asked for, in windows of
+    `CITEX_MAX_CHARS` that overlap by up to `WINDOW_OVERLAP` and are cut at a line's end, one window at a time
+    (so a note waits at most a window behind a long decision), up to `CITEX_MAX_TEXT_CHARS`; it keeps citex's
+    raw answer in the `citex` cache per engine, mode and region (`|deduced|` when `CITEX_DEDUCED`, on by
+    default); every failure is an item `status` the web answers with its own parser. citex's own deduced
+    references are links only when its model agrees or the rule is `same_article` or `ivi`; otherwise
+    `unresolved`, `not_certain`. A decision block's projection strips its ASCII edges, as the decisions'
+    reader does (`Offsets(strip_edges=True)`). `spans.py` converts code
     points to UTF-16 and the rule-23 projection, reads each norm again with `identifies_act` and the
     codes table (not identified: no link), and holds the core's two rules. **The amending act**: the
     article of «La L. … ha disposto (con l'art. N)» goes to that act (`resolved`, `source: context`) when it
@@ -142,6 +151,28 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
     never runs the model. On Normattiva's notes there is one small
     comparison with the web's parser (30 notes, one reader's key, #863), not a blind measure: say so beside its figures.
+    **`community`** (spec §5), the glosses and discussion messages: not served by this service but sent by the web's
+    server when it saves one, `POST /citations_register {text}` (a string of 1 to `CITEX_MAX_TEXT_CHARS`, else 400) →
+    `{sha256}`, `{sha256, status: "disabled"}` with nothing registered while the switch or the surface is off; the
+    reading starts in the background at once, through the same queue and lock. `POST /citations_forget {sha256}` →
+    `{forgotten}` deletes the entry and the text in memory, whatever the switch. Internal: the ingress's list and Vite's
+    proxy do not hold them (`test_citex_spans.py` reads the Caddyfile). The reading is kept under
+    `community|deduced|<sha256>` (`community|<sha256>` when `CITEX_DEDUCED` is off), **no engine id in the key**, as
+    `{engine, spans, text}`: the public text beside its spans, so a restart answers from the cache
+    (`_recalled`, put back only when its sha256 is the key) and an entry read by another engine is read again. A
+    user's text has its own slot in memory (`community|<sha256>`), apart from a served text with the same words. A text
+    forgotten while it is being read is not stored. No act is being read (context forced to `{surface: "community"}`).
+    The same words in two glosses share one entry: deleting one forgets it for both until the other is registered
+    again (the one-off command, or an edit). **The nightly comparison**, `POST /citations_community_keep
+    {sha256s, complete: true}` (internal, not routed by the ingress; `complete` must be true, a 400 otherwise, the list
+    may be empty and holds at most 200,000): the server's complete list of the fingerprints of the glosses and messages
+    that still exist and are public; every `community` entry whose fingerprint is not in it is deleted (either mode),
+    dropped from memory and marked forgotten → `{kept, forgotten}`, counts only (501 where the cache cannot be listed,
+    Redis). A file of the cache does not keep its key, so an entry is a user's text when its value holds a `text`
+    whose key, in either mode, hashes to the file's name (exact, and true of the entries written before they carried
+    `surface: "community"`; `PersistentCache.entries` reads the namespace one entry at a time, in a thread). What is
+    younger than `KEEP_GRACE` (an hour), and a text registered within it, is kept: the list is a moment older than they
+    are. Entries of the other surfaces are never touched. With it a forget that was lost lasts a day at most.
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves
@@ -329,7 +360,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     no URL is visited, by the client or the browser, unless `is_allowed` and its host is
     Normattiva's or EUR-Lex's (`_source_of`): `POST /fetch_tree` passes the caller's URL here
   - `text_op.py` — text parsing **and** date handling (see Date System)
-  - `article_suffixes.py` — the ordinal table (`bis` … `vicies`) every
+  - `article_suffixes.py` — the ordinal table (`bis` … `quinquagies`, 2 to 50) every
     article-number regex reads, longest-first so a short entry cannot claim the
     head of a longer one. A leaf module, imported by `nl_parser`,
     `citation_linker`, `alias_resolver` and `services/akn_parser`; mirrored by
@@ -495,7 +526,12 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     recent date keeps the day;
     `normattiva_scraper.dated_page_ttl`, `store_page`), but only once the extractor found the
     article's text in it (a part's page once `_part_text` checked it); the text in force and a
-    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow.
+    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow,
+    except the text in force of an article of the Costituzione, c.c., c.p., c.p.c. and c.p.p.
+    (a whole page once the extractor found the text in it; a fragment and its extras), as a request
+    naming the code writes it, with its annex: `CODE_ARTICLE_TTL`, 8 days
+    (`code_article_ttl`, owner 17/12/2026). Another machine reads those codes again every week, and
+    a whole code the night its act's update date changes, and lays them in this cache (T195).
     `stamp(key)` reads an entry's write time from its head (None when `get` would answer
     nothing; it counts as a use for the prune): it names the stored value. `tools/page_memo.py`
     keeps, in memory and bounded, what a stored page says under that stamp, so a Normattiva
@@ -860,7 +896,7 @@ POST unless noted, JSON bodies.
 - `POST /parse_decision {"citazioni": [...]}` — internal (the server's `POST /api/dossiers/:id/decisions`;
   not routed by the ingress, not proxied by Vite): 1–10 decisions cited in words (at most 300
   characters each) → one reading each, in order: `{riferimento}` (what `/fetch_decision` takes),
-  `{corte_non_supportata: "<court>"}` (a court recognised that VisuaLex cannot read: the Consiglio di
+  `{corte_non_supportata: "<court>"}` (a court recognised that LexCraft cannot read: the Consiglio di
   Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
   A measure of an authority is read first, by `authorities/citation.py`, and answered as
   `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
@@ -921,8 +957,9 @@ prints, the position when the article prints none, null for an unprinted comma a
 
 A refusal of one article that is not in the act (`code: article_not_in_act`, 404) carries beside `error` and
 `code`, when the act's tree could be read, `last_article` (the last of the part looked in, «840-sexiesdecies») and
-`nearest_article` (only an article a single slip away: a key pressed twice, two swapped, one dropped, added or
-changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
+`nearest_article` (for an article with a Latin ordinal, its own number with no ordinal, else the same number with
+the closest ordinal, T203; otherwise only an article a single slip away: a key pressed twice, two swapped, one
+dropped, added or changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
@@ -992,7 +1029,7 @@ whose handler answers every failure with `esito` and never with the exception's 
 The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
 `bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
 (`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
-and an exception of no VisuaLex class is `internal_error`. The web words its notice from the code (what
+and an exception of no `VisuaLexError` class is `internal_error`. The web words its notice from the code (what
 happened, why, what to do), never from the status alone; the message stays as it was, which the server's
 `resolveReference.ts` reads («non presente»).
 What the handler does not write is not its own, on that route too: the per-IP rate

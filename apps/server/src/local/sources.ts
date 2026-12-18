@@ -624,13 +624,37 @@ function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS,
   });
 }
 
+// The core's version, written into the bundle by `scripts/build-local.mjs` from `version.txt`; absent when the server runs
+// from its sources (the tests, a development run).
+declare const __LEXCRAFT_CORE_VERSION__: string | undefined;
+const CORE_VERSION = typeof __LEXCRAFT_CORE_VERSION__ === 'string' ? __LEXCRAFT_CORE_VERSION__ : null;
+const DOTTED = /^\d+\.\d+\.\d+(?:[-+][\w.]+)?$/;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * What «Impostazioni → Informazioni» shows in the app (Guglielmo, 17 Dec 2026: «sarebbe ottimo vedere la versione
+ * dell'app e i changelog»). The shell sets, at launch, LEXCRAFT_APP_VERSION (its own version, `0.4.2`) and
+ * LEXCRAFT_APP_BUILT (the day it was built, `2026-12-17`); the core's version is the bundle's. Anything that is not a
+ * version or a day is left out, never echoed.
+ */
+export function localAbout(env: NodeJS.ProcessEnv = process.env, core: string | null = CORE_VERSION) {
+  const app = env.LEXCRAFT_APP_VERSION && DOTTED.test(env.LEXCRAFT_APP_VERSION) ? env.LEXCRAFT_APP_VERSION : null;
+  const built = env.LEXCRAFT_APP_BUILT && DAY.test(env.LEXCRAFT_APP_BUILT) ? env.LEXCRAFT_APP_BUILT : null;
+  return { app, built, core: core && DOTTED.test(core) ? core : null };
+}
+
 /** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
-export function localVersion(version: string) {
+export function localVersion(version: string, about = localAbout()) {
   const unknown = 'unknown';
   return {
-    version,
+    // The product's version, which the users' notes are named after (the web's «Novità», `useVersionCheck`): the core's,
+    // else what the caller passed. The app's own is in `app.app`.
+    version: about.core ?? version,
+    // The shape of the online `/version` stays: the web reads `git.branch` and `git.commit.hash`.
     git: { branch: 'local', commit: { hash: unknown, hash_full: unknown, author: unknown, date: unknown, message: unknown } },
     changelog: [],
+    // The desktop app's own: the web draws «LexCraft 0.4.2» and its parts from here, never «local» or «unknown».
+    app: about,
   };
 }
 

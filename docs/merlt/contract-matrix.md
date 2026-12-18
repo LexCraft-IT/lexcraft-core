@@ -1,6 +1,6 @@
 # Matrice contratto BFF → MERL-T
 
-Il browser parla solo con il BFF Node (`/api/merlt/*`). Il BFF autentica l'utente VisuaLex, applica i guard e inietta `user_id` nel corpo o nella query verso MERL-T. Non inoltra né il JWT né alcun header `X-User-ID`.
+Il browser parla solo con il BFF Node (`/api/merlt/*`). Il BFF autentica l'utente LexCraft, applica i guard e inietta `user_id` nel corpo o nella query verso MERL-T. Non inoltra né il JWT né alcun header `X-User-ID`.
 
 Ogni client BFF invia `MERLT_API_KEY` come `X-API-Key` quando la variabile è impostata. Dalla correzione A.2 ogni route di MERL-T chiede la chiave: `services/merlt/merlt/app.py` include ogni router dietro `verify_api_key`, e restano aperte solo `/health` e `/`. Le route `require_role("admin")`, marcate **ADMIN** qui sotto, chiedono anche il ruolo admin. **OPT** vuol dire ora: chiave richiesta, nessun ruolo.
 

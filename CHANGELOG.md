@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in VisuaLex, release by release. The format follows
+What changed in LexCraft (VisuaLex before the rename), release by release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), grouped by area
 rather than by kind of change: a reader looks for what moved in the part they
 use. Versions and the release steps are in `docs/git-workflow.md`.
@@ -8,9 +8,76 @@ use. Versions and the release steps are in `docs/git-workflow.md`.
 Each section is written from the merge titles of its release
 (`sh scripts/release-notes.sh <previous tag> origin/develop`), when the
 release is prepared. The GitHub release
-carries, beside it, a short note in Italian for the people who use VisuaLex.
+carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
+
+## [1.84.1] - 2026-12-18
+
+A patch of the deployment: `CITEX_SURFACES` and `CITEX_DEDUCED` reach the Python API from `infra/.env`. In 1.84.0
+compose.citex.yml gave the scrapers only the switch, the address and the token, so citex read the notes only, whatever
+the surfaces named. No migration, no new setting.
+
+Pins: lexcraft-web v1.85.1 (the note 1.84.1), lexcraft-mcp v1.74.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Fixes
+
+- hotfix/citex-surfaces-to-scrapers — CITEX_SURFACES and CITEX_DEDUCED reach the Python API from infra/.env (T206) (705c1cce)
+
+## [1.84.0] - 2026-12-18
+
+citex wherever a link is missing: over whole articles and decision blocks, in overlapping windows, with the references it
+deduces (dashed in the web, with their reason) behind a threshold; and over public glosses and discussion messages, read
+when written, kept with their text and forgotten at night once no longer public. It stays off until `CITEX_SURFACES` in `infra/.env` names the surfaces
+(`note,article,decision,community`); glosses and messages written before go through `node dist/citex/registerExisting.js`
+once, in the server's container. citex gets four processors and as many threads by default (`CITEX_CPUS`,
+`CITEX_THREADS`, checked by `./start.sh`). Articles with a Latin ordinal however typed, suffixes to quinquagies, and a
+missing one offered its own number first; the Corte costituzionale's year is the year of deposit. The five codes'
+articles in force are kept a week and a day. For the desktop app: the firm's own workbook imported and exported in place,
+quotes, insolvency data and cancelled fee documents, the local /version with the app's parts, the wipe of this
+computer's data (still hidden in the app). The web: the side bar with Forum and Learn, «Letture aperte» and one search;
+«A margine» closed and the text widened. Two migrations of the app's local database
+(`20261217085449_work_firm_workbook`, `20261217123426_work_firm_template_path`), none online. New settings:
+`CITEX_SURFACES`, `CITEX_THREADS` and citex's tuning keys in `infra/.env.example`.
+
+Pins: lexcraft-web v1.85.0 (the note 1.84.0), lexcraft-mcp v1.74.0 (unchanged), lexcraft-contracts v2.2.0.
+
+### Features
+
+- feat/work-firm-model — quotes, insolvency data, cancelled fee documents and the firm workbook's channels (T199, PR A) (fc2903b9)
+- feat/work-firm-inplace — in-place writing and lengthening of a firm's workbook template (T199, PR C) (95bb1680)
+- feat/desktop-wipe-local-data — the local server tells the shell to delete this computer's data, with the list of what LexCraft wrote in the practices' folder (T201) (f95b212f)
+- feat/work-firm-import — import of a workbook in the firm's own format (T199, PR D) (0c5a3819)
+- feat/code-articles-cache — the five codes' articles in force are kept a week and a day (T195) (27db20f9)
+- feat/work-firm-export — export into the firm's own workbook template (T199, PR E) (516e4b43)
+- feat/local-version-parts — the local /version names the app's version, the day it was built and the core's (2b237be2)
+- feat/citex-article-decision — citex over whole articles and decision blocks, in windows, deduced references behind a threshold (T204) (ef2b6c96)
+- feat/citex-contract-edges — the contract's pin with the decision block edges case (T204) (2963dadb)
+- feat/citex-community — glosses and discussion messages read when written, kept with their text, gone with it (T204) (3450aa31)
+- feat/citex-community-sweep — a nightly sweep forgets the community entries of texts no longer public (T204) (7591f744)
+
+### Fixes
+
+- fix/corte-cost-index-test-flake — the Corte costituzionale index test waits for the failed refresh, not 50 ms (T202) (b7be158b)
+- fix/unconstitutional-long-suffixes — art. 669-terdecies is the article the Court struck, not a related one; long suffixes and both spellings of an ordinal (T202) (1310b78b)
+- fix/work-cancelled-invoice — a proforma names the invoice that is not cancelled (T199) (9bf8be81)
+- fix/local-sign-in-copy — the sign-in refusal in the app leads back into the local profile (T201) (194613c5)
+- fix/corte-cost-deposit-year-api — /parse_decision reads the Corte costituzionale's year of deposit; conventions 2.2.0 (T202) (6b1d5720)
+- fix/article-suffix-spellings — an article with a Latin ordinal, however it is typed (T203) (59eeecf9)
+- fix/suffix-table-and-nearest — the article suffixes to quinquagies, and a missing one offered its own number first (T203) (d7f5c453)
+- fix/test-pure-files-no-cleanup — files of pure tests skip the emptying of the test database (T199) (6cd89a4e)
+
+### Documentation
+
+- docs/scadenzario-studio-spec — spec of export and import in the firm's own workbook format, with the owner's answers (T199) (a2728615)
+- docs/citex-ovunque-spec — citex wherever a link is missing: inventory, measurements, design, the owner's answers and the plan (T204) (d47ddb7b)
+- docs/sync-2026-12-17 — LexCraft, not VisuaLex, where the documents name the product (docs-sync) (eb0afb0a)
+- docs/citex-night — citex at night on the machine that prepares the cache (T204) (ecd1c997)
+
+### Maintenance
+
+- chore/ci-python-timeout — the Python API job stops after 20 minutes (6a19f731)
+- chore/citex-threads — citex gets four processors and as many threads by default (T205) (c39d8751)
 
 ## [1.83.2] - 2026-12-16
 

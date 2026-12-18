@@ -297,6 +297,19 @@ _COURT_ANYWHERE = re.compile(
     + r")(?=[\s,.;:(]|$)", _F)
 
 
+def _deposit_date(rest: str, at: int | None) -> re.Match[str] | None:
+    """The Corte costituzionale numbers a decision by the year it is deposited, and Normattiva's notes write the
+    days as a range, decided to deposited: «con sentenza 4 dicembre 2013 - 13 gennaio 2014, n. 1» is the 1/2014.
+    The date read is the last one written before the number (`at`), else the first one there is (T202; the web's
+    `depositDate`, golden `decision_citations`)."""
+    last = None
+    for match in _DATE_YEAR.finditer(rest):
+        if at is not None and match.start() >= at:
+            break
+        last = match
+    return last or _DATE_YEAR.search(rest)
+
+
 def read_decision_citation(text: object, today: date | None = None) -> Reading:
     """The words read as a decision. The court leads; when it does not, a court written after a number is put first and
     the words read again (the owners' walkthrough of 12 December 2026: «Dobbiamo assolutamente migliorare la logica di
@@ -348,12 +361,14 @@ def _read(scanned: str, today: date) -> Reading:
         numero_raw = spaced.group(1)
     elif pair:
         numero_raw = pair.group(1) or pair.group(5)
-    else:
+    only = None
+    if not spaced and not pair:
         only = _NUMBER_ONLY.search(rest)
         numero_raw = only.group(1) if only else None
     pair_year = spaced.group(2) if spaced else (pair.group(2) or pair.group(3) or pair.group(4) or pair.group(6)) if pair else None
     dep = _DEPOSIT_YEAR.search(rest) if corte == "cassazione" else None
-    dated = _DATE_YEAR.search(rest)
+    number = spaced or pair or only
+    dated = _deposit_date(rest, number.start() if number else None) if corte == "corte_costituzionale" else _DATE_YEAR.search(rest)
     if dep:
         raw_year = dep.group(1) or dep.group(2) or dep.group(3)
     else:

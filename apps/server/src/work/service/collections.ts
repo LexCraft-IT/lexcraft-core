@@ -108,7 +108,12 @@ export function listCollections(userId: string, query: z.infer<typeof collection
 }
 
 export function createCollection(userId: string, input: z.infer<typeof createCollectionSchema>): Promise<Collection> {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId) => answer(tx, await createCollectionIn(tx, registerId, input)));
+}
+
+/** A collection made inside the caller's transaction (the import makes them too): the row. */
+export async function createCollectionIn(tx: WorkTx, registerId: string, input: z.infer<typeof createCollectionSchema>): Promise<WorkCollection> {
+  {
     const onDocument = input.feeDocumentId !== undefined && input.feeDocumentId !== null;
     if (onDocument === (input.practice !== undefined)) throw new AppError(400, "Un incasso è di un documento, oppure è un acconto di una pratica: indicare l'uno o l'altra.");
     const document = onDocument ? await documentFor(tx, registerId, input.feeDocumentId as string) : null;
@@ -116,17 +121,22 @@ export function createCollection(userId: string, input: z.infer<typeof createCol
     const data = { date: input.date, amountCents: input.amountCents, note: input.note ?? null };
     const row = await tx.workCollection.create({ data: { ...data, registerId, practiceId: practice.id, feeDocumentId: document?.id ?? null } });
     await logChanges(tx, registerId, 'collection', practice.code, null, { ...data, feeDocument: document?.number ?? null });
-    return answer(tx, row);
-  });
+    return row;
+  }
 }
 
 export function updateCollection(userId: string, id: string, input: z.infer<typeof updateCollectionSchema>): Promise<Collection> {
-  return inWork(userId, async (tx, registerId) => {
+  return inWork(userId, async (tx, registerId) => answer(tx, await updateCollectionIn(tx, registerId, id, input)));
+}
+
+/** `updateCollection` inside the caller's transaction: the row as it is after the write. */
+export async function updateCollectionIn(tx: WorkTx, registerId: string, id: string, input: z.infer<typeof updateCollectionSchema>): Promise<WorkCollection> {
+  {
     const row = await liveCollection(tx, registerId, id);
     assertVersion(row.version, input.version);
     const { version: _version, ...patch } = input;
     const diff = changedFields(row, patch);
-    if (Object.keys(diff).length === 0) return answer(tx, row);
+    if (Object.keys(diff).length === 0) return row;
     // An advance is given a document, or a collection taken off one: the document is of the same practice, and issued.
     const document = typeof diff.feeDocumentId === 'string' ? await documentFor(tx, registerId, diff.feeDocumentId, row.practiceId) : null;
     assertUpdated((await tx.workCollection.updateMany({ where: { id: row.id, version: row.version }, data: { ...diff, version: { increment: 1 } } })).count);
@@ -135,8 +145,8 @@ export function updateCollection(userId: string, id: string, input: z.infer<type
     const { feeDocumentId: _feeDocumentId, ...logged } = diff;
     const was = row.feeDocumentId === null ? null : ((await tx.workFeeDocument.findUnique({ where: { id: row.feeDocumentId }, select: { number: true } }))?.number ?? null);
     await logChanges(tx, registerId, 'collection', practice.code, { ...row, feeDocument: was }, 'feeDocumentId' in diff ? { ...logged, feeDocument: document?.number ?? null } : logged);
-    return answer(tx, await tx.workCollection.findUniqueOrThrow({ where: { id: row.id } }));
-  });
+    return tx.workCollection.findUniqueOrThrow({ where: { id: row.id } });
+  }
 }
 
 export function trashCollection(userId: string, id: string, version: number) {
