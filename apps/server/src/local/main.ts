@@ -72,6 +72,11 @@
  *   folder's root, `/`-separated: the files the folder writer recorded, the `_lexcraft/` folders of its copies (whole), the
  *   folders the layout makes (only when empty). The folder's writer stops before. The shell reads it,
  *   stops this server and deletes the data folder, the keys and, with `folders=1`, only what the manifest lists;
+ * - stdout, from the page's part in connecting an account (src/local/account.ts, T201), at most one each per 2 s:
+ *   `LEXCRAFT_SIGN_OUT` (sign out of LexCraft online only; the local profile stays), `LEXCRAFT_SOURCES_CHOOSE` (open
+ *   «Fonti e dati…»), `LEXCRAFT_SOURCES_CLEAR` (stop the scrapers and remove the local sources' data, the data folder's
+ *   `sources/`; only while the sources are read online). The page's «Usa LexCraft online» is taken as `sources-mode=online`
+ *   on stdin is, and announced back;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
@@ -440,7 +445,16 @@ async function main(): Promise<void> {
     const manifest = await localFolderWipeManifest()();
     fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe }));
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
+    online: Boolean(onlineOrigin),
+    choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
+    // The lawyer's click in the page, taken as the shell's own line is.
+    setMode: (mode) => {
+      sourcesMode.apply(`sources-mode=${mode}`);
+      return sourcesMode.settled();
+    },
+    sourcesDir: path.join(dataDir, 'sources'),
+  } }));
   // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
   const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
   onShellLine = (line) => {
