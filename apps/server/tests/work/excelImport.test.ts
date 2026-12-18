@@ -10,10 +10,11 @@ import { interpretWorkbook } from '../../src/work/excel/rows';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { addMember, addParty, addSubject, app, authHeader, computedEvent, createTestUser, fixClock, handEvent, lawyer, made, onLocalFile, prisma, request, resetClockAfterEach, type Lawyer } from './support';
 import { b64, cleanFolders, craft, fakeShell, readWorkbook, rewrite, tempFolder, textRow, wait } from './support.excel';
+import { firmTemplate } from './support.firmWorkbook';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const { clearHeldPreview, PREVIEW_TTL_MS } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
-const { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
+const { buildPlan, MAX_OPS, MAX_POSITION, MAX_REPORTED, tooManyOps } = onLocalFile ? await import('../../src/work/excel/plan') : ({} as typeof import('../../src/work/excel/plan'));
 const { inWork } = onLocalFile ? await import('../../src/work/service/common') : ({} as typeof import('../../src/work/service/common'));
 
 /**
@@ -1059,15 +1060,18 @@ describe.skipIf(!onLocalFile)('what the attack review found', () => {
     expect(sheetOfReport(fresh, 'diary').counts).toMatchObject({ invalid: 1, create: 0 });
   });
 
-  it('blocks a plan of more writes than one transaction can hold, with the number, and writes nothing', async () => {
+  it('blocks a plan of more writes than the bound against abuse, with the number, and writes nothing', async () => {
     const api = await lawyer();
     await api.get('/status');
     const before = await snapshot();
-    const days = Array.from({ length: MAX_OPS + 1 }, (_, at) => ({ date: new Date(Date.UTC(2100, 0, 1 + at)).toISOString().slice(0, 10), label: 'Festivo' }));
-    const res = await preview(api, fakeShell(), writeWorkbook({ holidays: days }));
+    // A workbook holds at most 50,000 rows (`MAX_ROWS`), one write each in LexCraft's format: only the firm's practices, each with a client
+    // and a counterparty (the practice, two subjects, two parties: five writes), can make a plan of more writes than `MAX_OPS`.
+    const practices = Array.from({ length: MAX_OPS / 5 + 1 }, (_, at) => ({ Codice: `P-${String(at + 1).padStart(3, '0')}`, Cliente: `Cliente ${at + 1} [PROVA]`, Controparte: `Controparte ${at + 1} [PROVA]` }));
+    const res = await preview(api, fakeShell(), firmTemplate({ prepared: 4, filled: { practices, lists: [] } }));
     expect(res.status).toBe(200);
     expect(res.body.canApply).toBe(false);
-    expect(res.body.blocking).toEqual([`L'importazione scriverebbe ${MAX_OPS + 1} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`]);
+    expect(res.body.blocking).toEqual([tooManyOps(MAX_OPS + 5)]);
+    expect(res.body.blocking[0]).toBe(`L'importazione scriverebbe ${MAX_OPS + 5} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
     expect((await apply(api, res.body.previewId)).status).toBe(409);
     expect(await snapshot()).toBe(before);
   }, 120_000);

@@ -20,9 +20,10 @@ export const TX_OPTIONS = { timeout: 30_000, maxWait: 30_000 } as const;
  * Everything a request writes, its change log and the dates it recomputes included, happens inside it.
  *
  * The session's member is who writes: every change logged inside is the self member's (spec 2026-12-03 §3.3). `fn`
- * gets its id too, null on a file the members step has not been through.
+ * gets its id too, null on a file the members step has not been through. `options.timeout` is for the one request whose work grows
+ * with its input, the import of a workbook (`excel/import.ts`): every other request has `TX_OPTIONS`' 30 seconds.
  */
-export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>): Promise<T> {
+export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, selfMemberId: string | null) => Promise<T>, options: { timeout?: number } = {}): Promise<T> {
   // The folder's read-back says it is the folder, even when the write that woke it came from an AI application's request
   // (the async context follows the job's timer); every other write is of the request being answered.
   const named = changeSource.getStore();
@@ -32,7 +33,7 @@ export function inWork<T>(userId: string, fn: (tx: WorkTx, registerId: string, s
       const register = await ensureWorkReady(tx, userId);
       writer.memberId = await ensureSelfMember(tx, userId);
       return fn(tx, register.id, writer.memberId);
-    }, TX_OPTIONS),
+    }, { ...TX_OPTIONS, ...(options.timeout === undefined ? {} : { timeout: options.timeout }) }),
   );
 }
 

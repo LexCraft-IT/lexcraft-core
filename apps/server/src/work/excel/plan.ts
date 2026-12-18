@@ -57,7 +57,14 @@ export type SheetReport = {
   /** The rows that do something or cannot: not the unchanged ones. At most `MAX_REPORTED`. */
   rows: RowReport[];
   truncated: boolean;
+  /**
+   * Why the rows that are skipped (invalid or in conflict) are, counted over ALL of them and not only the listed ones: the fixed text of
+   * the reason, with no code and no name of the file in it (`groupedReason`), and how many rows it refuses. A row with two reasons is
+   * counted under each. Most numerous first.
+   */
+  refusedBy: RefusedBy[];
 };
+export type RefusedBy = { reason: string; rows: number };
 
 /** What the apply does, in the order it does it. `sheet` and `line` name the row, for a refusal midway. */
 type Where = { sheet: ReadId; line: number };
@@ -109,19 +116,24 @@ export type Plan = {
 
 /** What a firm's workbook leaves to the lawyer: the names that are no member, and the subjects a name could be (spec §3, §4). */
 export type Choices = {
-  people: { key: string; name: string; rows: number; sheets: string[]; reason: 'composite' | 'party' | null }[];
+  people: { key: string; name: string; rows: number; sheets: string[]; reason: 'composite' | 'party' | null; /** What the page offers first (spec §4): none when there is a reason, since then the lawyer decides. */ suggested: 'create' | 'leave' | null }[];
   subjects: { key: string; name: string; rows: number; candidates: { id: string; name: string; pec: string | null; kind: string }[] }[];
 };
 
 export const MAX_REPORTED = 500;
 /**
- * The writes one import may hold: the apply is one transaction of 30 s that every other request waits behind. In the shape that
- * costs most (the events of one practice, one in ten computed) a write is about 1.5 ms on a fast laptop and up to 6 ms on a slow
- * machine (a shared macOS runner of the CI): the cap is 5 s on the first and under 20 s on the second. `tests/work/excelImportScale.test.ts`
- * runs an import at the cap. A plan with more is blocked, not cut; a transaction that expires all the same is a 409
- * (`import.ts`).
+ * The writes one import may hold: a bound against abuse, far above any firm's register (a register of ten thousand events is thirty
+ * thousand writes at most), not a measure of what one transaction can do. The apply is ONE transaction, all or nothing, whose time
+ * grows with the plan (`transactionMs`, `import.ts`, which says why one transaction and what it costs): the bound keeps the plan held
+ * in memory and the time one connection is busy within what a single import may ask. A plan with more is blocked, not cut.
  */
-export const MAX_OPS = 3_000;
+export const MAX_OPS = 50_000;
+
+/** The blocking text for a plan of `count` writes, or null when it fits. */
+export function tooManyOps(count: number): string | null {
+  return count > MAX_OPS ? `L'importazione scriverebbe ${count} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.` : null;
+}
+
 /** The columns whose change moves a date or a state: an update of one is always in the preview, even past `MAX_REPORTED`. */
 const ALWAYS_REPORTED = new Set(['Data', 'Evento di partenza', 'Regola', 'Data scritta a mano', 'Stato']);
 /** The highest «Posizione» of a list value. */
@@ -241,7 +253,7 @@ type Found = { id: string; state: string } | { problem: string } | { pending: st
  * The names a firm's workbook gives to members that the firm does not have (spec 2026-12-17 §4), by `nameKey`: the name as first
  * written, how many rows use it, and in which sheets. The preview lists them; the lawyer chooses for each.
  */
-export type PeopleLedger = Map<string, { name: string; rows: number; sheets: Set<string> }>;
+export type PeopleLedger = Map<string, { name: string; rows: number; sheets: Set<string>; /** Where the name is written: as who answers for a row (a responsible, a collaborator), or only as who wrote a diary entry. */ roles: Set<'responsible' | 'author'> }>;
 
 export class MemberBook {
   private readonly live = new Map<string, MemberRow[]>();
@@ -265,11 +277,12 @@ export class MemberBook {
   }
 
   /** A name the firm has no member for, written in a row of this sheet: the lawyer is asked about it (the ledger counts the rows). */
-  asked(name: string, sheet: string): void {
+  asked(name: string, sheet: string, role: 'responsible' | 'author'): void {
     const key = nameKey(name);
-    const entry = this.ledger?.get(key) ?? { name, rows: 0, sheets: new Set<string>() };
+    const entry = this.ledger?.get(key) ?? { name, rows: 0, sheets: new Set<string>(), roles: new Set<'responsible' | 'author'>() };
     entry.rows += 1;
     entry.sheets.add(sheet);
+    entry.roles.add(role);
     this.ledger?.set(key, entry);
   }
 
@@ -304,7 +317,7 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
     if ('pending' in found) {
       // A name the firm has no member for: the row goes on without the field, and the choice made at the apply gives it its value.
       (row.people ??= {})[field] = found.pending;
-      book.asked(found.pending, layout.name);
+      book.asked(found.pending, layout.name, field === 'authorMemberId' ? 'author' : 'responsible');
     } else if ('problem' in found) {
       problems.push(`${column.header}: ${found.problem}`);
     } else if (found.state === 'left' && found.id !== current(field)) {
@@ -318,14 +331,43 @@ export function resolveMembers(layout: PlanLayout, row: ImportRow, current: (fie
 
 // --- Reporting ----------------------------------------------------------------------------------------------------
 
+/** A code of a row after the word that introduces it in the fixed texts: P-001, P-001-A, E-0001, PP-001, a rule's MEM-171TER-1. */
+const CODE_AFTER = /\b(pratica|procedimento|regola|partenza) (?=[A-Z0-9-]*[0-9-])[A-Z0-9][A-Z0-9-]*/g;
+
+/**
+ * A reason as the grouping counts it: the same fixed text, without anything the file wrote in it. A code is taken out («La pratica non
+ * esiste (né nell'app né nel file).»), a name between guillemets is replaced by «…», the name of a member who left by «un membro». What the
+ * grouping returns is shown to the lawyer and kept nowhere, but it must not carry the file's values either.
+ */
+export function groupedReason(reason: string): string {
+  return reason
+    .replace(/ \(esempio: [^)]*\)/g, '')
+    .replace(CODE_AFTER, '$1')
+    .replace(/«[^»]*»/g, '«…»')
+    .replace(/: .+ ha lasciato lo studio\.$/, ': un membro ha lasciato lo studio.')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 300);
+}
+
+/** The most distinct reasons a sheet reports: the texts are fixed, so a file cannot make more than a handful. */
+const MAX_REASONS = 100;
+
 export class Reporter {
   readonly rows: RowReport[] = [];
   readonly counts = emptyCounts();
   private truncated = false;
+  private readonly refused = new Map<string, number>();
   constructor(readonly sheet: SheetRows) {}
 
   add(row: ImportRow, outcome: Outcome, reasons: string[] = [], changes: Change[] = [], notes: string[] = []): void {
     this.counts[outcome] += 1;
+    // Every refused row is counted by its reasons, listed or not.
+    if (outcome === 'invalid' || outcome === 'conflict') {
+      for (const reason of new Set(reasons.map(groupedReason))) {
+        if (this.refused.has(reason) || this.refused.size < MAX_REASONS) this.refused.set(reason, (this.refused.get(reason) ?? 0) + 1);
+      }
+    }
     // A row with nothing to do is not listed, unless it has something to say (the firm's parties the app has and the file does not).
     if (outcome === 'unchanged' && notes.length === 0) return;
     // An update that moves a date, an origin, a rule or a state is never left out of the list for want of room.
@@ -341,7 +383,7 @@ export class Reporter {
     const warnings: string[] = [];
     if (this.sheet.ignoredColumns.length > 0) warnings.push(`Colonne ignorate: ${this.sheet.ignoredColumns.join(', ')}. Le parti (cliente, controparte, giudice…) si gestiscono nell'app: l'importazione non le scrive.`);
     if (this.sheet.hidden) warnings.push('Il foglio è nascosto in Excel: i suoi dati vengono importati comunque.');
-    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated };
+    return { id: this.sheet.id, name: this.sheet.name, error: this.sheet.error, warnings, counts: this.counts, rows: this.rows, truncated: this.truncated, refusedBy: [...this.refused].map(([reason, rows]) => ({ reason, rows })).sort((a, b) => b.rows - a.rows || (a.reason < b.reason ? -1 : 1)) };
   }
 }
 
@@ -450,7 +492,8 @@ export async function buildPlan(tx: WorkTx, registerId: string, read: ReadSheets
   // Sheets with a problem of their own are reported too, with no rows.
   for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
   reports.sort((a, b) => SHEETS.findIndex((layout) => layout.id === a.id) - SHEETS.findIndex((layout) => layout.id === b.id));
-  if (ops.length > MAX_OPS) blocking.push(`L'importazione scriverebbe ${ops.length} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
+  const tooMany = tooManyOps(ops.length);
+  if (tooMany !== null) blocking.push(tooMany);
   const eventCodes = (eventsSheet?.rows ?? []).flatMap((row) => (row.code !== null && numberedRefusal('event', row.code) === null ? [row.code] : []));
   return { eventCodes, reports, ops, ignored: read.ignored, blocking };
 }

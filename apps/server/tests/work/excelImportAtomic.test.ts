@@ -8,7 +8,7 @@ import { lawyer, onLocalFile, prisma, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
-const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
+const { clearHeldPreview, isTransactionExpired, TOO_BIG_COPY, transactionMs } = onLocalFile ? await import('../../src/work/excel/import') : ({} as typeof import('../../src/work/excel/import'));
 
 // A write that fails on request, at the last operation of the plan: the diary's. Everything before it has been written by then.
 const control = vi.hoisted(() => ({ fail: false, expired: null as Error | null }));
@@ -152,6 +152,33 @@ describe.skipIf(!onLocalFile)('an import that is refused in the middle', () => {
     expect(previewed.status).toBe(409);
     expect(previewed.body.detail).toBe(TOO_BIG_COPY);
     expect(await written()).toEqual(before);
+  });
+
+  it('gives the dry run and the apply the time limit of the plan (30 s and 15 ms a write), and every other request of Work its 30 s', async () => {
+    const api = await lawyer();
+    await api.get('/status');
+    const { workDb } = await import('../../src/work/db');
+    const original = workDb.$transaction.bind(workDb) as (fn: unknown, options?: { timeout?: number }) => Promise<unknown>;
+    const limits: number[] = [];
+    const spy = vi.spyOn(workDb, '$transaction').mockImplementation(((fn: unknown, options?: { timeout?: number }) => {
+      limits.push(options?.timeout as number);
+      return original(fn, options);
+    }) as never);
+    try {
+      const shown = await preview(api, fakeShell());
+      expect(shown.status).toBe(200);
+      // The register is made at first use (30 s), then the dry run: its limit is bounded by the rows read (7 rows, 8 writes at most each).
+      expect(limits).toEqual([30_000, transactionMs(7 * 8)]);
+      limits.length = 0;
+      expect((await api.post(`/excel/import/${shown.body.previewId}/apply`, {})).status).toBe(200);
+      // The apply: the plan's own count (7 writes).
+      expect(limits).toEqual([transactionMs(7)]);
+      limits.length = 0;
+      await api.get('/practices');
+      expect(limits.every((limit) => limit === 30_000)).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('takes for «too big» only the transaction that expired, not the wait to start one, nor any other error', () => {

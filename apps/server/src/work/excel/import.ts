@@ -13,7 +13,7 @@ import * as v from '../validation';
 import { readChosenFile } from './importFile';
 import { SHEETS } from './layout';
 import { requestPick } from './pick';
-import { buildPlan, italianDay, MAX_REPORTED, type Choices, type Outcome, type Plan, type SheetReport } from './plan';
+import { buildPlan, italianDay, MAX_OPS, MAX_REPORTED, type Choices, type Outcome, type Plan, type SheetReport } from './plan';
 import { readWorkbookBytes, refusalCode, WorkbookRefusal } from './read';
 import { fieldsChanged, recordExcel, sheetCounts } from './record';
 import { excelRefusal, resultOf } from './refusals';
@@ -36,7 +36,17 @@ import { interpretWorkbook } from './rows';
  * - **A check that repeats gives the next one** when the file closes it, as in the app (G-721): the dry run finds it, the
  *   preview shows it (`nextChecks`, and a note on the row that closes it) and the result counts it apart from the rows of the
  *   file. The apply makes exactly those: another day, or a repetition changed since, is a 409 as for any other change.
- * - A plan of more than `MAX_OPS` writes is blocked, not cut: the apply is one transaction of 30 seconds.
+ * - **One transaction, however many rows (T199).** The firm's own register is thousands of rows (a real one: 3,005 writes), and a cap of
+ *   3,000 stopped it. The cap is lifted, not the guarantee: the apply stays ONE transaction, all or nothing. Splitting a plan into
+ *   several would leave a register half imported on the failure of the second, with no way for the lawyer to tell which half. What a
+ *   large plan costs is paid in three places, each bounded: **memory**: the plan is already held whole in memory for the fifteen minutes
+ *   of the preview, so the transaction adds nothing to it; **duration**: the transaction's time limit is no longer the fixed 30 seconds
+ *   of a request but grows with the plan (`transactionMs`: 30 s and 15 ms a write, at most ten minutes), against about 1.5 ms a write
+ *   measured on a laptop (`tests/work/excelImportScale.test.ts`), so that a slow machine has an order of magnitude to spare; the single
+ *   connection of the encrypted file is busy for that time, and every other request of Work waits behind it (the page says
+ *   «Importazione in corso…»); **rollback**: any failure, or the limit itself, rolls everything back and writes nothing. `MAX_OPS` (50,000)
+ *   is only a bound against abuse, far above a firm's register: a plan beyond it is blocked, not cut. The preview's dry run has the same
+ *   limit, from the same function, with the number of writes it can still only bound (`dryRunWrites`).
  * - **Apply never applies partially.** One transaction, through the services, every change log row `import`: a refusal
  *   anywhere rolls everything back and answers 409 naming the row. Before writing, the register's state is compared with the
  *   one the preview saw (every row of the sheets an import can touch, by id and version); a difference is a 409 and the
@@ -47,6 +57,23 @@ import { interpretWorkbook } from './rows';
  */
 
 export const PREVIEW_TTL_MS = 15 * 60_000;
+
+/** What a transaction of an import is given before counting writes, what each write adds, and the most it may last. */
+const TX_BASE_MS = 30_000;
+const TX_PER_WRITE_MS = 15;
+const TX_MAX_MS = 10 * 60_000;
+
+/** The time limit of the transaction of an import of `writes` operations: 30 s and 15 ms each, at most ten minutes. */
+export function transactionMs(writes: number): number {
+  return Math.min(TX_MAX_MS, TX_BASE_MS + TX_PER_WRITE_MS * Math.max(0, writes));
+}
+
+/**
+ * The writes a dry run may make before the plan is known: the plan is made inside the transaction (so that it and its fingerprint are
+ * of one state), whose limit is fixed when it starts. A row of the file is at most a few writes (a practice with its parties is the most);
+ * eight to the row is a bound, not an estimate, and the limit it gives is only an upper limit: a dry run lasts what the plan lasts.
+ */
+const dryRunWrites = (rows: number): number => Math.min(MAX_OPS, rows * 8);
 
 export const previewBodySchema = z.object({}).strict();
 
@@ -84,7 +111,7 @@ export const UNKNOWN_FORMAT_COPY = 'Il file non è né nel formato di LexCraft n
 export const TOO_BIG_COPY = "Il file è troppo grande per un'importazione sola: dividerlo in più file.";
 
 /**
- * Whether an error is the transaction running out of its 30 seconds (Prisma's P2028, «expired transaction»): the import was
+ * Whether an error is the transaction running out of its time (`transactionMs`; Prisma's P2028, «expired transaction»): the import was
  * too much work for one. Not the other P2028, the wait to start one: that one is not the file's. Nothing was written: the
  * transaction is rolled back.
  */
@@ -185,6 +212,8 @@ async function previewChosen(userId: string, seen: Seen) {
     throw excelRefusal('excel_no_known_sheet', `Nessun foglio riconosciuto: la cartella di lavoro deve avere almeno uno tra ${SHEETS.filter((sheet) => !sheet.readOnly).map((sheet) => sheet.name).join(', ')}.`);
   }
 
+  const rowsRead = Object.values(sheets.sheets).reduce((sum, sheet) => sum + (sheet?.rows.length ?? 0), 0);
+
   // The register and the catalogue are made at first use, committed (as every request of Work does), so that the dry run below,
   // which is rolled back, does not make rows with ids of their own that the apply would then find different.
   await inWork(userId, async () => undefined);
@@ -215,7 +244,7 @@ async function previewChosen(userId: string, seen: Seen) {
       }
       // Always rolled back: the preview writes nothing.
       throw new DryRunDone(fingerprint, plan, blocking, moved, nextChecks);
-    });
+    }, { timeout: transactionMs(dryRunWrites(rowsRead)) });
     throw new Error('the dry run did not roll back');
   } catch (error) {
     if (isTransactionExpired(error)) throw excelRefusal('excel_import_too_big', TOO_BIG_COPY);
@@ -296,7 +325,7 @@ async function applyHeld(userId: string, previewId: string, body: ApplyBody) {
       // not shown is not written.
       if (JSON.stringify(done.nextChecks) !== JSON.stringify(current.nextChecks)) throw excelRefusal('excel_preview_stale', STALE_PREVIEW_COPY);
       return done;
-    });
+    }, { timeout: transactionMs(current.plan.ops.length) });
     const totals = zeroCounts();
     for (const report of current.plan.reports) for (const key of Object.keys(totals) as Outcome[]) totals[key] += report.counts[key];
     return {

@@ -34,8 +34,9 @@ export const MAX_ENTRIES = 2_000;
 export const MAX_INFLATED_BYTES = 200 * 1024 * 1024;
 /**
  * What a workbook may hold: a lawyer's register is thousands of rows, not millions. A bigger one is refused, not cut. The
- * figures are what one transaction of 30 s can write (about 1.7 ms a row on a laptop, measured by the scale test): a
- * register of ten thousand events with thirty columns each is 300,000 cells, and `MAX_OPS` of `plan.ts` bounds the writes.
+ * figures are what one import may read (its transaction grows with the plan, `transactionMs` of `import.ts`, about 1.5 ms a write
+ * on a laptop, measured by the scale test): a register of ten thousand events with thirty columns each is 300,000 cells, and `MAX_OPS`
+ * of `plan.ts` bounds the writes.
  */
 export const MAX_CELLS = 500_000;
 export const MAX_ROWS = 50_000;

@@ -8,7 +8,6 @@ import { FIRM_LABELS, firmSheetOf, type FirmSheetLayout } from './firmLayout';
 import { loadPartyBook, partiesOf, type PartyBook, type PartySpec } from './firmParties';
 import { fold, sheetOf, type Column } from './layout';
 import {
-  MAX_OPS,
   Reporter,
   TRASHED,
   commonRefusal,
@@ -27,6 +26,7 @@ import {
   reasonsOf,
   resolveMembers,
   show,
+  tooManyOps,
   type Change,
   type Choices,
   type MemberBook,
@@ -516,7 +516,7 @@ function practiceWrite(
     else if ('pending' in found) {
       if (has) notes.push("Il responsabile è diverso da quello della pratica: l'importazione non lo scrive.");
       else {
-        state.members.asked(found.pending, layout.name);
+        state.members.asked(found.pending, layout.name, 'responsible');
         people = { responsibleMemberId: found.pending };
         changes.push({ field: 'Responsabile della pratica', before: null, after: `${found.pending} (da scegliere)` });
       }
@@ -545,7 +545,15 @@ function reasonOf(name: string, book: PartyBook): 'composite' | 'party' | null {
 
 function choicesOf(ledger: PeopleLedger, book: PartyBook): Choices {
   return {
-    people: [...ledger].map(([key, entry]) => ({ key, name: entry.name, rows: entry.rows, sheets: [...entry.sheets].sort(), reason: reasonOf(entry.name, book) })).sort((a, b) => (a.key < b.key ? -1 : 1)),
+    people: [...ledger]
+      .map(([key, entry]) => {
+        const reason = reasonOf(entry.name, book);
+        // A name that is only ever the author of a diary entry is most likely someone who is not in the firm: left empty. One that answers for
+        // a practice, a proceeding's event or a document is a person of the firm: created. Neither, when there is a reason: the lawyer decides.
+        const suggested = reason !== null ? null : entry.roles.has('responsible') ? ('create' as const) : ('leave' as const);
+        return { key, name: entry.name, rows: entry.rows, sheets: [...entry.sheets].sort(), reason, suggested };
+      })
+      .sort((a, b) => (a.key < b.key ? -1 : 1)),
     subjects: book.questions,
   };
 }
@@ -635,7 +643,8 @@ export async function buildFirmPlan(tx: WorkTx, registerId: string, read: ReadSh
   for (const sheet of sheets) if (sheet.error) reports.push(new Reporter(sheet).report());
   const order = ['rules', 'holidays', 'lists', 'practices', 'proceedings', 'events', 'diary', 'accounting', 'insolvency'];
   reports.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
-  if (ops.length > MAX_OPS) blocking.push(`L'importazione scriverebbe ${ops.length} righe: il massimo per volta è ${MAX_OPS}. Dividere il file e importarlo in più volte.`);
+  const tooMany = tooManyOps(ops.length);
+  if (tooMany !== null) blocking.push(tooMany);
   const eventCodes = (read.sheets.events?.rows ?? []).flatMap((row) => (row.code !== null && numberedRefusal('event', row.code) === null ? [row.code] : []));
   return { eventCodes, reports, ops, ignored: read.ignored, blocking, choices: choicesOf(ledger, book) };
 }
