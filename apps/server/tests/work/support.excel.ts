@@ -52,7 +52,7 @@ export function fakeShell(options: { timeoutMs?: number } = {}) {
     if (!match) throw new Error(`no pick line: ${JSON.stringify(lines.at(at))}`);
     return { id: match[1], mode: match[2], name: Buffer.from(match[3], 'base64').toString('utf8') };
   };
-  return { lines, picker, pick, choose: (target: string) => picker.handleLine(`pick id=${pick().id} path=${b64(target)}`), cancel: () => picker.handleLine(`pick id=${pick().id} cancel`) };
+  return { lines, picker, pick, choose: (target: string, saved?: string) => picker.handleLine(`pick id=${pick().id} path=${b64(target)}${saved === undefined ? '' : ` saved=${b64(saved)}`}`), cancel: () => picker.handleLine(`pick id=${pick().id} cancel`) };
 }
 
 const folders: string[] = [];

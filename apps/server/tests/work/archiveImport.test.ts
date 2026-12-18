@@ -8,7 +8,7 @@ import { NULLABLE_JSON, revive } from '../../src/work/archive/import';
 import { EXPORTED, EXPORTED_MODELS, PROFILE } from '../../src/work/archive/tables';
 import { ACTIVITY } from '../../src/work/activity';
 import { detachShellPicker } from '../../src/work/excel/pick';
-import { addParty, addSubject, app, authHeader, lawyer, made, onLocalFile, prisma, request, type Lawyer } from './support';
+import { addParty, addSubject, app, authHeader, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, request, type Lawyer } from './support';
 import { cleanFolders, fakeShell, tempFolder, wait } from './support.excel';
 
 /**
@@ -104,11 +104,11 @@ async function emptyWork(): Promise<void> {
   for (const model of [...EXPORTED_MODELS].reverse()) await db[model.charAt(0).toLowerCase() + model.slice(1)].deleteMany({});
 }
 
-async function pickWith(api: Lawyer, route: string, body: Record<string, unknown>, target: string) {
+async function pickWith(api: Lawyer, route: string, body: Record<string, unknown>, target: string, saved?: string) {
   const shell = fakeShell();
   const answered = api.post(route, body).then((res) => res);
   await wait(() => shell.lines.length === 1, 'the pick line');
-  shell.choose(target);
+  shell.choose(target, saved);
   const res = await answered;
   detachShellPicker();
   return res;
@@ -140,8 +140,11 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
   beforeEach(async () => {
     newStores();
     const api = await lawyer('primo');
-    const { practice } = await made(api);
+    const { practice, proceeding } = await made(api);
     await addParty(api, practice.code, await addSubject(api, CLIENT), 'client');
+    // An event computed from another: a row of WorkEvent that points to another of its table.
+    const hearing = await handEvent(api, proceeding.code, '2027-03-10');
+    await computedEvent(api, proceeding.code, hearing.code, 'MEM-171TER-1');
     await api.get('/status');
     expect((await request(app).post('/api/work/documents').set(authHeader(api.user)).field('practice', practice.code).attach('file', PDF, 'Atto [PROVA].pdf')).status).toBe(201);
     expect((await request(app).post(`/api/dossiers/${practice.dossierId}/files`).set(authHeader(api.user)).attach('file', PDF2, 'Comparsa [PROVA].pdf')).status).toBe(201);
@@ -171,6 +174,11 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     expect((await prisma.dossier.findUnique({ where: { id: exported.dossierId } }))?.userId).toBe(api.user.id);
     expect((await prisma.workMember.findMany({ where: { userId: api.user.id } })).length).toBe(1);
     expect((await prisma.workSubject.findMany()).map((row) => row.name)).toContain(CLIENT);
+    const events = await prisma.workEvent.findMany();
+    expect(events).toHaveLength(2);
+    expect(events.find((event) => event.originEventId !== null)?.originEventId).toBe(events.find((event) => event.originEventId === null)?.id);
+    // Used up: the same preview is not applied twice.
+    expect((await api.post(`/archive/import/${preview.body.previewId}/apply`, {})).body.error).toBe('archive_preview_gone');
 
     // The documents open with this computer's keys.
     const [document] = (await api.get(`/documents?practice=${exported.practice}`)).body.documents as Array<{ id: string }>;
@@ -194,6 +202,40 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     expect(next.body.code).not.toBe(exported.practice);
     // The catalogue's rules are there.
     expect(await prisma.workRule.count({ where: { origin: 'lexcraft' } })).toBeGreaterThan(0);
+  });
+
+  it('uses the password the shell’s keychain keeps, when asked, and only then', async () => {
+    const api = await lawyer('secondo');
+    const saved = await pickWith(api, '/archive/import/preview', { useSaved: true }, archive, PASSWORD);
+    expect(saved.status).toBe(200);
+    expect(saved.body.canApply).toBe(true);
+    const none = await pickWith(api, '/archive/import/preview', { useSaved: true }, archive);
+    expect(none.status).toBe(400);
+    expect(none.body.error).toBe('archive_no_saved_password');
+    // A password typed wins over a saved one.
+    const typed = await pickWith(api, '/archive/import/preview', { password: 'non-è-questa-la-password' }, archive, PASSWORD);
+    expect(typed.body.error).toBe('archive_wrong_password');
+    expect((await api.post('/archive/import/preview', { password: PASSWORD, useSaved: true })).status).toBe(400);
+    expect((await api.post('/archive/import/preview', {})).status).toBe(400);
+  });
+
+  it('a preview is the profile’s that made it, and the file it read', async () => {
+    const api = await lawyer('secondo');
+    const preview = await pickWith(api, '/archive/import/preview', { password: PASSWORD }, archive);
+    const other = await lawyer('terzo');
+    expect((await other.post(`/archive/import/${preview.body.previewId}/apply`, {})).body.error).toBe('archive_preview_gone');
+    fs.appendFileSync(archive, Buffer.from([0]));
+    expect((await api.post(`/archive/import/${preview.body.previewId}/apply`, {})).body.error).toBe('archive_preview_gone');
+    expect(await prisma.workPractice.count()).toBe(0);
+  });
+
+  it('refuses a Work that holds the lawyer’s settings, not only practices', async () => {
+    const api = await lawyer('secondo');
+    await api.get('/status');
+    expect((await prisma.workHoliday.create({ data: { date: '2027-01-20', label: 'Patrono [PROVA]' } })).id).toBeTruthy();
+    const refused = await api.post('/archive/import/preview', { password: PASSWORD });
+    expect(refused.status).toBe(409);
+    expect(refused.body.error).toBe('archive_not_empty');
   });
 
   it('only into an empty Work, and only with the right password', async () => {
@@ -229,8 +271,8 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     const left = (dir: string | undefined) => (dir && fs.existsSync(dir) ? fs.readdirSync(dir, { recursive: true }).filter((name) => fs.statSync(path.join(dir, String(name))).isFile()) : []);
     expect(left(process.env.WORK_FILES_DIR)).toEqual([]);
     expect(left(process.env.PRATICA_FILES_DIR)).toEqual([]);
-    // The preview is used up only by a success: a second apply of a gone preview is refused.
-    expect((await api.post('/archive/import/00000000-0000-4000-8000-000000000000/apply', {})).body.error).toBe('archive_preview_gone');
+    // A failure does not use the preview up: the same apply is refused again for the same reason, not as gone.
+    expect((await api.post(`/archive/import/${second.body.previewId}/apply`, {})).body.error).toBe('archive_import_failed');
   });
 });
 

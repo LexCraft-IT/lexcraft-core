@@ -20,6 +20,7 @@ export const ARCHIVE_REFUSALS = [
   'archive_preview_gone',
   'archive_import_failed',
   'archive_no_room',
+  'archive_no_saved_password',
 ] as const;
 
 export type ArchiveRefusal = (typeof ARCHIVE_REFUSALS)[number];

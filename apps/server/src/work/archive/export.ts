@@ -99,7 +99,7 @@ export async function exportArchive(userId: string, input: z.infer<typeof export
   try {
     // Work answers before the dialog: a file not ready is said before the lawyer picks a place.
     registerId = await inWork(userId, async (_tx, id) => id);
-    const target = await requestPick({ mode: 'save', name: archiveName(todayRome()), ext: 'zip', cancelled: 'Esportazione annullata.' });
+    const target = await requestPick({ mode: 'save', name: archiveName(), ext: 'zip', cancelled: 'Esportazione annullata.' });
     chosenAt = performance.now();
     const exportedAt = new Date();
     const collected = await collectArchive(userId, todayRome());

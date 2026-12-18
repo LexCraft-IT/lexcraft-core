@@ -6,7 +6,9 @@ import { EXPORTED_MODELS, type ExportedModel } from './tables';
  * `CURRENT` is what `export.ts` writes. An archive of a later version, or written by an app whose local schema is later
  * than this one's (its last migration), is refused with words: this app would not know its columns. An older version
  * goes through `ADAPTERS`, one per version, each turning version n into n + 1, each with its test
- * (`tests/work/archiveImport.test.ts`). There is none yet: version 1 is the first.
+ * (`tests/work/archiveImport.test.ts`). There is none yet: version 1 is the first. A new one-time step of Work
+ * (`src/work/upgrade/`) that changes rows needs a version and its adapter too: the import keeps the steps of the computer
+ * it runs on, which have run on an empty file.
  */
 
 export const CURRENT = 1;
@@ -54,10 +56,12 @@ export const ADAPTERS: Record<number, (archive: Record<string, unknown>) => Reco
 export function adaptWork(raw: unknown, localMigration: string | null): WorkArchive {
   const parsed = current.safeParse(upgrade(raw, localMigration));
   if (!parsed.success) throw new WorkFormatError('archive_not_archive', NOT_ARCHIVE);
-  // Every file's row is in the archive, once: the import encrypts it under its row's id.
-  const rowIds = new Set([...parsed.data.tables.WorkDocumentVersion.rows, ...parsed.data.tables.PraticaFile.rows].map((row) => String(row.id)));
+  // Every file's row is in the archive, once, in the table of its kind: the import encrypts it under its row's id.
+  const documents = new Set(parsed.data.tables.WorkDocumentVersion.rows.map((row) => String(row.id)));
+  const atti = new Set(parsed.data.tables.PraticaFile.rows.map((row) => String(row.id)));
   const fileIds = parsed.data.files.map((entry) => entry.id);
-  if (new Set(fileIds).size !== fileIds.length || fileIds.some((id) => !rowIds.has(id)) || rowIds.size !== fileIds.length) throw new WorkFormatError('archive_not_archive', NOT_ARCHIVE);
+  const inItsTable = parsed.data.files.every((entry) => (entry.kind === 'document' ? documents : atti).has(entry.id));
+  if (new Set(fileIds).size !== fileIds.length || !inItsTable || documents.size + atti.size !== fileIds.length) throw new WorkFormatError('archive_not_archive', NOT_ARCHIVE);
   return parsed.data;
 }
 

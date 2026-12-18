@@ -87,7 +87,9 @@
  *   one request is pending at a time, whichever its mode; an unanswered one ends after five minutes and a late answer is
  *   ignored; a path that is not absolute, has a `..` segment or does not end in the extension asked is refused (for `open`
  *   of a workbook, a macro or binary workbook, `.xlsm`, `.xlsb`, `.xls`, with its reason). The name never holds a client's
- *   name, and the page never sees the path;
+ *   name, and the page never sees the path. For an archive opened (`mode=open ext=zip`) the shell may add
+ *   ` saved=<base64 of the UTF-8 password>` after the path: what its keychain keeps for an archive of that file name,
+ *   used by «Importa tutto» only when the lawyer asks for the saved password, never logged;
  * - stdout, after «Esporta tutto» wrote an archive and the lawyer asked to keep its password (src/work/archive/export.ts):
  *   `LEXCRAFT_ARCHIVE_PASSWORD name=<base64 of the UTF-8 file name> secret=<base64 of the UTF-8 password>`. The shell keeps
  *   it in the system's keychain as an item of its own (service «LexCraft — archivi esportati», account the file name),
