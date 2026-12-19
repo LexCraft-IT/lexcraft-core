@@ -1,4 +1,5 @@
-import type { LingoMateria, Prisma } from '../lib/db';
+import type { LingoCardStato, LingoMateria, Prisma } from '../lib/db';
+import { PUBLIC_STATES } from '../lingo/community';
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
@@ -39,8 +40,8 @@ const moderateSchema = z.object({
 
 /** Locks the card and checks the moderator's subject; null when the card is gone for good (then the whole Community's). */
 async function lockCardFor(tx: Prisma.TransactionClient, cardId: string, roles: Awaited<ReturnType<typeof requireModerator>>) {
-  const locked = await tx.$queryRaw<{ materia: LingoMateria; nascosta_il: Date | null }[]>`
-    SELECT materia, nascosta_il FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
+  const locked = await tx.$queryRaw<{ materia: LingoMateria; stato: LingoCardStato; nascosta_il: Date | null }[]>`
+    SELECT materia, stato, nascosta_il FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
   requireModeratorOf(roles, locked[0]?.materia ?? null);
   return locked[0] ?? null;
 }
@@ -114,7 +115,12 @@ export const resolveCardReports = async (req: Request, res: Response) => {
   res.json(outcome);
 };
 
-/** Hides a card or shows it again («mostra di nuovo», §4.7), with a reason in the log. */
+/**
+ * Hides a card or shows it again («mostra di nuovo», §4.7), with a reason in the log. Hiding reaches a public card or
+ * one that was reported, never someone's private draft; showing again works on any hidden card (one hidden, then
+ * withdrawn by its author, too). The answer carries the card's text only when it is public: a moderator learns
+ * nothing of a private card from here.
+ */
 export const moderateCard = async (req: Request, res: Response) => {
   const body = parseItalian(moderateSchema, req.body);
   const actorId = req.user!.id;
@@ -123,6 +129,10 @@ export const moderateCard = async (req: Request, res: Response) => {
     const roles = await requireModerator(tx, actorId);
     const locked = await lockCardFor(tx, cardId, roles);
     if (!locked) throw new AppError(404, 'Scheda non trovata');
+    if (body.hidden && !PUBLIC_STATES.includes(locked.stato)
+      && !(await tx.lingoSegnalazioneCard.findFirst({ where: { cardId }, select: { id: true } }))) {
+      throw new AppError(404, 'Scheda non trovata');
+    }
     if (body.hidden === (locked.nascosta_il !== null)) {
       throw new AppError(409, body.hidden ? 'La scheda è già nascosta' : 'La scheda è già visibile');
     }
@@ -134,5 +144,5 @@ export const moderateCard = async (req: Request, res: Response) => {
     await logModeration(tx, { actorId, action: body.hidden ? 'hide' : 'unhide', targetKind: 'card', targetId: cardId, reason: body.reason });
     return updated;
   });
-  res.json({ ...serialize(card), punteggio: card.punteggio });
+  res.json(PUBLIC_STATES.includes(card.stato) ? { ...serialize(card), punteggio: card.punteggio } : { id: card.id, nascosta: serialize(card).nascosta });
 };

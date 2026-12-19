@@ -78,6 +78,23 @@ describe('moderating the community’s cards', () => {
     expect(await prisma.forumModerationLog.count({ where: { targetKind: 'card', targetId: hidden.id } })).toBe(2);
   });
 
+  it('keeps a subject’s moderator to their subject, a card gone for good to the whole Community’s', async () => {
+    const civil = await card(alice);
+    expect((await moderate(penalista, civil.id, { hidden: true, category: 'spam', reason: 'Pubblicità' })).status).toBe(403);
+    await report(bob, civil.id);
+    await prisma.lingoCard.delete({ where: { id: civil.id } });
+    expect((await resolve(penalista, civil.id, { action: 'dismiss', reason: 'Non c’è più' })).status).toBe(403);
+  });
+
+  it('never hides or reads a private draft nobody reported, and shows a withdrawn hidden card again without its text', async () => {
+    const draft = await prisma.lingoCard.create({ data: { autoreId: alice.id, materia: 'DIRITTO_CIVILE', istituto: 'Privata', domanda: 'D', risposta: 'R' } });
+    expect((await moderate(mod, draft.id, { hidden: true, category: 'spam', reason: 'Pubblicità' })).status).toBe(404);
+    const withdrawn = await prisma.lingoCard.create({ data: { autoreId: alice.id, materia: 'DIRITTO_CIVILE', istituto: 'Ritirata', domanda: 'D', risposta: 'R', nascostaIl: new Date(), nascostaMotivo: 'spam' } });
+    const shown = await moderate(mod, withdrawn.id, { hidden: false, reason: 'Era un errore' });
+    expect(shown.status).toBe(200);
+    expect(shown.body).toEqual({ id: withdrawn.id, nascosta: null });
+  });
+
   it('erases a closed report’s copy after 90 days and its words after 12 months', async () => {
     const reported = await card(alice);
     await report(bob, reported.id);
