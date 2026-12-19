@@ -1441,6 +1441,12 @@ enum LingoTipoProva {
   PARERE_MOTIVATO
 }
 
+enum LingoTestoFonte {
+  MINISTERO_GIUSTIZIA
+  TERZI
+  ORIGINALE
+}
+
 model LingoTraccia {
   id                String         @id @default(uuid())
   materia           LingoMateria
@@ -1456,6 +1462,13 @@ model LingoTraccia {
   questioniSostanza Json           @map("questioni_sostanza")
   // "sessione_<year>" | "scuola_forense" | "creata_validata"
   fonteTraccia      String         @map("fonte_traccia")
+  // Who published the text: the Ministry's collection, a third-party collection
+  // (not checked against an official text: the reader is told so) or LexCraft.
+  // The 2000-2009 rows came from the Ministry, hence the default.
+  testoFonte        LingoTestoFonte @default(MINISTERO_GIUSTIZIA) @map("testo_fonte")
+  // The collection the text was taken from: its name and its page.
+  raccoltaNome      String?        @map("raccolta_nome")
+  raccoltaUrl       String?        @map("raccolta_url")
   attiva            Boolean        @default(true)
   difficolta        Int            @default(3) // 1..5
   createdAt         DateTime       @default(now()) @map("created_at")
