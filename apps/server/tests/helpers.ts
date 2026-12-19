@@ -56,7 +56,19 @@ export async function createTestUser(username: string): Promise<TestUser> {
     { expiresIn: '1h' },
   );
   const session = await createWebSession(user.id, 'vitest');
+  if (licenceForNewUsers) await acceptCommunityLicence(user);
   return { id: user.id, email: user.email, username: user.username, token, session };
+}
+
+// Per file (each test file runs in a module of its own): see `communityLicenceForNewUsers`.
+let licenceForNewUsers = false;
+
+/**
+ * Every person `createTestUser` makes in this file has accepted the Forum's licence (T209, `src/forum/licence.ts`):
+ * for the files whose subject is something else than the licence, called once at their top.
+ */
+export function communityLicenceForNewUsers() {
+  licenceForNewUsers = true;
 }
 
 /**
@@ -101,3 +113,13 @@ export async function merltNoticeId(): Promise<string> {
 }
 
 export { request, app, prisma };
+
+/**
+ * The Forum's licence (T209, `src/forum/licence.ts`) accepted by these people, as each does once before their first
+ * glossa, reply or comment: for the tests whose subject is something else. The tests of the licence itself do not
+ * call it.
+ */
+export async function acceptCommunityLicence(...users: Array<{ id: string }>) {
+  const current = await prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'CONTRIBUTO_COMMUNITY' }, orderBy: { versione: 'desc' } });
+  await prisma.lingoAccettazioneTesto.createMany({ data: users.map((user) => ({ utenteId: user.id, testoId: current.id })), skipDuplicates: true });
+}

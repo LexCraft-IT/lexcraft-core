@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 import { delegated } from './delegatedHelper';
 
 // The Community's routes (spec 2026-10-20-forum-community-glosse-design, pull request 2): replies at two
@@ -473,13 +476,6 @@ describe('the Community', () => {
   });
 
   // Pending PR2c: no licence check yet; the reader's panel cannot show the text on a 409.
-  it('writes without the licence for now, and records no version (lenient until PR2c)', async () => {
-    const threadId = await glossa(alice);
-    const replyId = await answer(bob, threadId, 'Risposta');
-    expect((await prisma.articleThread.findUniqueOrThrow({ where: { id: threadId } })).licenceTextId).toBeNull();
-    expect((await prisma.articleComment.findUniqueOrThrow({ where: { id: replyId } })).licenceTextId).toBeNull();
-  });
-
   it('is not reachable by a connected application', async () => {
     const token = await delegated(alice, 'dossier:read');
     const threadId = await glossa(bob);

@@ -86,13 +86,46 @@ describe('GET /api/lingo/simulazioni/tracce', () => {
     const response = await request(app).get(BASE).set(authHeader(alice));
 
     const byTitle = Object.fromEntries(response.body.items.map((t: { titolo: string; origine: unknown; fonteTraccia: string }) => [t.titolo, t]));
-    expect(byTitle.Ministero.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(byTitle.Ministero.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true, raccolta: null, avviso: null });
     expect(byTitle.Recente.origine).toMatchObject({ sessione: 2024, daAttualizzare: false });
-    expect(byTitle.Scuola.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false });
-    expect(byTitle.Originale.origine).toEqual({ etichetta: 'Traccia originale di LexCraft', sessione: null, daAttualizzare: false });
+    expect(byTitle.Scuola.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false, raccolta: null, avviso: null });
+    expect(byTitle.Originale.origine).toEqual({ etichetta: 'Traccia originale di LexCraft', sessione: null, daAttualizzare: false, raccolta: null, avviso: null });
     // The raw source stays in the answer beside the derived origin.
     expect(byTitle.Scuola.fonteTraccia).toBe('scuola_forense');
     expect(response.body.items[0]).not.toHaveProperty('condizioni');
+  });
+
+  it('marks a text from a third-party collection and names the collection, without answering the columns themselves', async () => {
+    await makeTraccia({
+      titolo: 'Terzi',
+      fonteTraccia: 'sessione_2015',
+      testoFonte: 'TERZI',
+      raccoltaNome: '[PROVA] Raccolta',
+      raccoltaUrl: 'https://example.test/raccolta',
+    });
+
+    const list = await request(app).get(BASE).set(authHeader(alice));
+    const [item] = list.body.items;
+    expect(Object.keys(item).sort()).toEqual(SUMMARY_KEYS);
+    expect(item.origine).toEqual({
+      etichetta: 'Esame di avvocato, sessione 2015',
+      sessione: 2015,
+      daAttualizzare: true,
+      raccolta: { nome: '[PROVA] Raccolta', url: 'https://example.test/raccolta' },
+      avviso: 'Testo da una raccolta di terzi, non verificato sul testo ufficiale',
+    });
+
+    const detail = await request(app).get(`${BASE}/${item.id}`).set(authHeader(alice));
+    expect(detail.body).not.toHaveProperty('testoFonte');
+    expect(detail.body).not.toHaveProperty('raccoltaUrl');
+    expect(detail.body.origine).toMatchObject({ avviso: 'Testo da una raccolta di terzi, non verificato sul testo ufficiale' });
+  });
+
+  it('lists the sessions with no written test beside the traces', async () => {
+    const response = await request(app).get(BASE).set(authHeader(alice));
+    expect(response.body.sessioniSenzaScritto).toEqual(
+      [2022, 2021, 2020].map((sessione) => ({ sessione, nota: 'Nessuna prova scritta (orale rafforzato)' }))
+    );
   });
 
   it('filters by subject, kind of test and kind of act', async () => {
@@ -198,7 +231,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id', () => {
 
     const response = await request(app).get(`${BASE}/${traccia.id}`).set(authHeader(alice));
 
-    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true, raccolta: null, avviso: null });
     expect(response.body.condizioni).toEqual(CONDIZIONI_PROVA);
     expect(response.body.condizioni.durataOre).toBe(CONDIZIONI_PROVA.durataOre);
     expect(response.body.fonteTraccia).toBe('sessione_2005');

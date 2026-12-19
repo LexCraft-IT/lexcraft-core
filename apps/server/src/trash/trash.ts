@@ -85,6 +85,8 @@ interface StoredReview {
   stability: number;
   difficulty: number;
   durataMs: number | null;
+  // Whether a checkable card's answer was right (T209); absent from what was trashed before it.
+  esatta?: boolean | null;
 }
 
 const itemSummary = (item: { itemType: string; content: unknown }): ItemSummary => ({
@@ -791,10 +793,12 @@ type StoredCard = Record<string, unknown> & {
   moduloId?: string | null;
   competenze?: { competenzaId: string }[];
   ancore: (Record<string, unknown> & { id: string; ultimaVerifica: string })[];
+  // The decisions it is about (T209); absent from what was trashed before them.
+  sentenze?: { id: string; decisionKey: string; etichetta: string; createdAt: string }[];
 };
 
-/** The cards' rows that travel with them: anchors and the competences of a course's card. */
-const CARD_PAYLOAD = { ancore: true, competenze: { select: { competenzaId: true } } } satisfies Prisma.LingoCardInclude;
+/** The cards' rows that travel with them: anchors, decisions and the competences of a course's card. */
+const CARD_PAYLOAD = { ancore: true, sentenze: true, competenze: { select: { competenzaId: true } } } satisfies Prisma.LingoCardInclude;
 
 /** The author's review state and log of these cards (the card's deletion would cascade them away). */
 async function reviewRows(tx: Prisma.TransactionClient, userId: string, cardIds: string[]) {
@@ -821,11 +825,11 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
     competenceIds.length === 0 ? [] : (await tx.lingoCorsoCompetenza.findMany({ where: { id: { in: competenceIds } }, select: { id: true } })).map((c) => c.id),
   );
   for (const card of cards) {
-    const { ancore, competenze = [], createdAt, updatedAt: _updatedAt, autoreId: _autoreId, moduloId, ...fields } = card;
+    const { ancore, sentenze = [], competenze = [], createdAt, updatedAt: _updatedAt, autoreId: _autoreId, moduloId, ...fields } = card;
     const attached = typeof moduloId === 'string' && liveModules.has(moduloId);
     await tx.lingoCard.create({
       data: {
-        ...(fields as unknown as Omit<Prisma.LingoCardUncheckedCreateInput, 'autoreId' | 'createdAt' | 'ancore' | 'moduloId' | 'competenze'>),
+        ...(fields as unknown as Omit<Prisma.LingoCardUncheckedCreateInput, 'autoreId' | 'createdAt' | 'ancore' | 'sentenze' | 'moduloId' | 'competenze'>),
         autoreId: userId,
         moduloId: attached ? moduloId : null,
         createdAt: new Date(createdAt),
@@ -835,6 +839,7 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
             ultimaVerifica: new Date(ultimaVerifica),
           })),
         },
+        sentenze: { create: sentenze.map((s) => ({ id: s.id, decisionKey: s.decisionKey, etichetta: s.etichetta, createdAt: new Date(s.createdAt) })) },
         ...(attached ? { competenze: { create: competenze.filter((c) => liveCompetences.has(c.competenzaId)).map((c) => ({ competenzaId: c.competenzaId })) } } : {}),
       },
     });
@@ -862,6 +867,7 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
       stability: log.stability,
       difficulty: log.difficulty,
       durataMs: log.durataMs,
+      esatta: log.esatta ?? null,
     })),
   });
 }

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import * as moderation from '../controllers/forumModerationController';
+import * as cardModeration from '../controllers/lingoModerationController';
 import * as notifications from '../controllers/forumNotificationController';
 import * as profiles from '../controllers/forumProfileController';
 import * as communities from '../controllers/forumCommunitiesController';
@@ -16,6 +17,10 @@ router.post('/moderation/reports/:kind/:itemId/resolve', moderation.resolveRepor
 router.patch('/moderation/threads/:threadId', moderation.moderateThread);
 router.patch('/moderation/comments/:commentId', moderation.moderateComment);
 router.post('/moderation/:kind/:itemId/empty', moderation.emptyContribution);
+// Learn's community cards (T209, spec 2026-12-19 §4.7): the same moderators, a queue of their own.
+router.get('/moderation/card-reports', cardModeration.listCardReports);
+router.post('/moderation/card-reports/:cardId/resolve', cardModeration.resolveCardReports);
+router.patch('/moderation/cards/:cardId', cardModeration.moderateCard);
 router.get('/forum/notifications', notifications.listNotifications);
 // The Forum's profile (spec 2026-11-14-forum-community-server-design §B) and the owners' reports «non è chi
 // dice di essere» (G-479).

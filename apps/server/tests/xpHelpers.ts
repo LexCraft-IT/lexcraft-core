@@ -96,7 +96,7 @@ export async function makeValidator(name: string) {
 const notice = () => prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'PROPOSTA_SCHEDA' }, orderBy: { versione: 'desc' } });
 /** Proposes the card, accepting the current notice in the same call. */
 export async function propose(h: Headers, id: string) {
-  return request(app).post(`/api/lingo/cards/${id}/proponi`).set(h).send({ accettoTestoId: (await notice()).id });
+  return request(app).post(`/api/lingo/cards/${id}/proponi`).set(h).send({ accettoTestoId: (await notice()).id, senzaDatiPersonali: true });
 }
 export const withdraw = (h: Headers, id: string) => request(app).post(`/api/lingo/cards/${id}/ritira`).set(h);
 export const vote = (h: Headers, id: string, giudizio: 'APPROVATA' | 'MIGLIORABILE' | 'ERRATA' = 'APPROVATA') =>

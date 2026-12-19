@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, prisma, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // Carried over from #205 (spec 2026-10-19-glosse-forum) into the Community's pull request 2 (spec
 // 2026-10-20-forum-community-glosse-design §4, §6): the feed's default order is now «Attive» (the last

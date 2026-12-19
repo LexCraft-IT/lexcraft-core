@@ -813,7 +813,7 @@ export async function accountExportData(account: { id: string; username: string;
     // A course's card carries its module and the codes of its competences (Percorsi, A1).
     prisma.lingoCard.findMany({
       where: { autoreId: userId },
-      include: { ancore: true, competenze: { select: { competenza: { select: { codice: true } } } } },
+      include: { ancore: true, sentenze: { select: { decisionKey: true, etichetta: true, createdAt: true } }, competenze: { select: { competenza: { select: { codice: true } } } } },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.lingoValidazioneCard.findMany({
@@ -828,7 +828,7 @@ export async function accountExportData(account: { id: string; username: string;
     }),
     prisma.lingoRevisioneSRS.findMany({
       where: { utenteId: userId },
-      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true },
+      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true, esatta: true },
       orderBy: [{ dataRevisione: 'asc' }, { id: 'asc' }],
     }),
     prisma.lingoPreferenzeStudio.findUnique({ where: { utenteId: userId }, select: { nuoveAlGiorno: true, ripassiAlGiorno: true, materieComunita: true } }),
@@ -922,6 +922,17 @@ export async function accountExportData(account: { id: string; username: string;
       orderBy: { createdAt: 'asc' },
     }),
   ]);
+  // The community's cards (T209): the person's votes, reports and additions to their review. A report carries what
+  // the person wrote and its outcome, never the moderator's id or the copy of someone else's card.
+  const [lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte] = await Promise.all([
+    prisma.lingoVotoComunita.findMany({ where: { utenteId: userId }, select: { cardId: true, valore: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+    prisma.lingoSegnalazioneCard.findMany({
+      where: { utenteId: userId },
+      select: { cardId: true, motivo: true, dettagli: true, stato: true, createdAt: true, risoltaIl: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.lingoSchedaAggiunta.findMany({ where: { utenteId: userId }, select: { cardId: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+  ]);
   // A quick norm's or an alias's search, taken from a proposal, is the proposer's JSON too.
   const others = await othersIn([
     ...dossiers.flatMap((dossier) => [...dossier.items.map((item) => item.content), ...dossier.snapshots.map((snapshot) => snapshot.content)]),
@@ -965,6 +976,7 @@ export async function accountExportData(account: { id: string; username: string;
       forumSubjectRoles, forumValidations, forumAppeals,
       lingoCards: lingoCards.map(({ competenze, ...card }) => ({ ...card, competenze: competenze.map((c) => c.competenza.codice) })),
       lingoValidazioni,
+      lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte,
       lingoAccettazioni: lingoAccettazioni.map(({ testo, acceptedAt }) => ({ chiave: testo.chiave, versione: testo.versione, acceptedAt })),
       // The review log (the scheduling state is derived from it and not exported), the daily goals, and the
       // stored study days ('YYYY-MM-DD', Rome days: a DATE travels as UTC midnight).
