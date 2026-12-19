@@ -29,9 +29,12 @@ updated, then stops for the answers.
    one first, are written on and signed by the **administrator's account**, not an owner's own. The signer stays a
    field of the course, `lingo_corsi.firmatario_id` (a user), set by an administrator, so a later course can be signed
    otherwise without a change of code. The name shown is the signer's public name, as the Forum shows an author
-   (`forum/views.ts` `userView`): the Forum profile's name, or the account's username when it has none. For the
-   administrator's account the proposal is a Forum profile with the pseudonym **«LexCraft»** and the qualification
-   «Redazione», so the course reads «a cura di LexCraft — Redazione», never a technical username such as «admin».
+   (`forum/views.ts` `userView`): the Forum profile's name, or the account's username when it has none. The signer
+   is the administrator account **`lexcraft-admin`** (Guglielmo, 19 December: «sì, lexcraft-admin con LexCraft —
+   Redazione»), which gets a Forum profile with the pseudonym **«LexCraft»** and the qualification «Redazione», so
+   the course reads «a cura di LexCraft — Redazione». In production today `lexcraft-admin` has no Forum profile:
+   that profile is created **after the release**, from the interface, signed in as `lexcraft-admin`, by Alfred with
+   Guglielmo (no session of ours holds that account's password, nor asks for it).
    The account carries a flag set by an administrator (`users.lingo_redazione`, read from the database on each
    call, as `lingoValidatore`), and only a flagged account's course can be made ready.
 2. **The drafting**: an agent (Azzone's line, the Gymnasium) connects to the administrator's account through MCP and builds
@@ -82,11 +85,19 @@ updated, then stops for the answers.
 | G-825 | Who reviews a course before it opens | «I validatori di Learn» |
 | G-826 | Who signs it | «Uno di voi due, con il proprio nome» (which one per course: a field, not fixed) |
 | — | Who signs it, revised | «firmiamolo con admin» (the administrator's account; the field stays) |
+| — | Which account, and its name | «sì, lexcraft-admin con LexCraft — Redazione» |
 | G-827 | The final exam | «Tutti e due» (a written trace under exam conditions, and the quiz on the cards) |
 | G-828 | The community's cards inside a course | «No, per ora solo le schede del percorso» |
 | G-829 | The order | «Prima civile, poi penale e amministrativo» |
 
 ## 7. What the build needs (after the answers)
+
+**Steps, in order.** (1) The plan and the migration's reservation. (2) Server, then web, in small pull requests.
+(3) The release. (4) **After the release, by Alfred with Guglielmo:** sign in as `lexcraft-admin`, create its Forum
+profile (pseudonym «LexCraft», qualification «Redazione»), give the account the flag `lingo_redazione`. (5) The
+agent builds «Esame di avvocato: civile» on that account through MCP; Learn's validators review it; an administrator
+opens it. (6) Then penale and amministrativo.
+
 
 One migration (reserved through Alfred): `users.lingo_redazione`, `lingo_corsi.pronto_il`, `lingo_corsi.firmatario_id`,
 the validators' approval of a module's items, the `ritirato` mark on a module. Server: enrolment of others in a ready course, the dossier's copy, course cards in enrolled learners' review,
