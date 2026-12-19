@@ -5,7 +5,7 @@ import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
-import { serialize } from '../lingo/serializeCard';
+import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
 import { settleMissions } from '../lingo/missions';
 import { romeDay } from '../lingo/studyDay';
 import { countVoteDay } from '../lingo/studyDays';
@@ -52,7 +52,7 @@ router.get('/coda', async (req, res) => {
   const where: Prisma.LingoCardWhereInput = { ...votableWhere(me), ...(materia ? { materia } : {}) };
   const cards = await prisma.lingoCard.findMany({
     where,
-    include: { ancore: true },
+    include: CARD_INCLUDE,
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     take: limit,
   });

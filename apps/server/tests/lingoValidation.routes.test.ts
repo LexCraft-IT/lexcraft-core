@@ -43,7 +43,7 @@ describe('proposing a card', () => {
     const response = await propose(alice, card.id);
     const v1 = await notice();
     expect(response.status).toBe(409);
-    expect(response.body.richiedeTesto).toMatchObject({ id: v1.id, chiave: 'PROPOSTA_SCHEDA', versione: 1, titolo: v1.titolo, corpo: v1.corpo, conferma: v1.conferma, azione: v1.azione });
+    expect(response.body.richiedeTesto).toMatchObject({ id: v1.id, chiave: 'PROPOSTA_SCHEDA', versione: v1.versione, titolo: v1.titolo, corpo: v1.corpo, conferma: v1.conferma, azione: v1.azione });
     expect(await state(card.id)).toBe('BOZZA_PERSONALE');
     expect(await prisma.lingoAccettazioneTesto.count()).toBe(0);
   });
@@ -75,10 +75,10 @@ describe('proposing a card', () => {
     const [one, two] = [await makeCard(alice.id), await makeCard(alice.id)];
     const v1 = await notice();
     await propose(alice, one.id, { accettoTestoId: v1.id });
-    const v2 = await prisma.lingoTestoVersione.create({ data: { chiave: 'PROPOSTA_SCHEDA', versione: 2, titolo: 'Nuovo', corpo: 'Corpo nuovo', conferma: 'Accetto', azione: 'Vai' } });
+    const v2 = await prisma.lingoTestoVersione.create({ data: { chiave: 'PROPOSTA_SCHEDA', versione: v1.versione + 1, titolo: 'Nuovo', corpo: 'Corpo nuovo', conferma: 'Accetto', azione: 'Vai' } });
     const response = await propose(alice, two.id);
     expect(response.status).toBe(409);
-    expect(response.body.richiedeTesto).toMatchObject({ id: v2.id, versione: 2, titolo: 'Nuovo' });
+    expect(response.body.richiedeTesto).toMatchObject({ id: v2.id, versione: v1.versione + 1, titolo: 'Nuovo' });
     expect(await prisma.lingoCard.findUniqueOrThrow({ where: { id: one.id } })).toMatchObject({ stato: 'PROPOSTA_COMMUNITY', propostaTestoId: v1.id });
     expect(await state(two.id)).toBe('BOZZA_PERSONALE');
   });
@@ -86,7 +86,7 @@ describe('proposing a card', () => {
   it('refuses the id of a superseded version with the current one, and writes no acceptance', async () => {
     const card = await makeCard(alice.id);
     const v1 = await notice();
-    const v2 = await prisma.lingoTestoVersione.create({ data: { chiave: 'PROPOSTA_SCHEDA', versione: 2, titolo: 'Nuovo', corpo: 'C', conferma: 'A', azione: 'V' } });
+    const v2 = await prisma.lingoTestoVersione.create({ data: { chiave: 'PROPOSTA_SCHEDA', versione: v1.versione + 1, titolo: 'Nuovo', corpo: 'C', conferma: 'A', azione: 'V' } });
     const response = await propose(alice, card.id, { accettoTestoId: v1.id });
     expect(response.status).toBe(409);
     expect(response.body.richiedeTesto.id).toBe(v2.id);
@@ -98,7 +98,7 @@ describe('proposing a card', () => {
     const card = await makeCard(alice.id);
     const response = await propose(alice, card.id, { accettoTestoId: 'no-such-version' });
     expect(response.status).toBe(409);
-    expect(response.body.richiedeTesto.versione).toBe(1);
+    expect(response.body.richiedeTesto.versione).toBe((await notice()).versione);
     expect(await prisma.lingoAccettazioneTesto.count()).toBe(0);
     expect(await state(card.id)).toBe('BOZZA_PERSONALE');
   });

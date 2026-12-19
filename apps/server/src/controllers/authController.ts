@@ -813,7 +813,7 @@ export async function accountExportData(account: { id: string; username: string;
     // A course's card carries its module and the codes of its competences (Percorsi, A1).
     prisma.lingoCard.findMany({
       where: { autoreId: userId },
-      include: { ancore: true, competenze: { select: { competenza: { select: { codice: true } } } } },
+      include: { ancore: true, sentenze: { select: { decisionKey: true, etichetta: true, createdAt: true } }, competenze: { select: { competenza: { select: { codice: true } } } } },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.lingoValidazioneCard.findMany({
@@ -828,7 +828,7 @@ export async function accountExportData(account: { id: string; username: string;
     }),
     prisma.lingoRevisioneSRS.findMany({
       where: { utenteId: userId },
-      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true },
+      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true, esatta: true },
       orderBy: [{ dataRevisione: 'asc' }, { id: 'asc' }],
     }),
     prisma.lingoPreferenzeStudio.findUnique({ where: { utenteId: userId }, select: { nuoveAlGiorno: true, ripassiAlGiorno: true, materieComunita: true } }),
