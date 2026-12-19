@@ -24,7 +24,7 @@ const makeValidator = async (name: string) => {
   return user;
 };
 const notice = () => prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'PROPOSTA_SCHEDA' }, orderBy: { versione: 'desc' } });
-const propose = (who: TestUser, id: string, body?: unknown) => request(app).post(`/api/lingo/cards/${id}/proponi`).set(authHeader(who)).send(body as object | undefined);
+const propose = (who: TestUser, id: string, body?: unknown) => request(app).post(`/api/lingo/cards/${id}/proponi`).set(authHeader(who)).send({ senzaDatiPersonali: true, ...(body as object | undefined) });
 const withdraw = (who: TestUser, id: string) => request(app).post(`/api/lingo/cards/${id}/ritira`).set(authHeader(who));
 const vote = (who: TestUser, id: string, body: unknown) => request(app).post(`/api/lingo/validazione/${id}`).set(authHeader(who)).send(body as object);
 const queue = (who: TestUser, query = '') => request(app).get(`/api/lingo/validazione/coda${query}`).set(authHeader(who));

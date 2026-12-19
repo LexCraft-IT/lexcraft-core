@@ -3,7 +3,7 @@ import { previewIntervals, reviewScope } from '../../../src/lingo/reviewQueue';
 import { review, type Rating, type SrsState } from '../../../src/srs/fsrsEngine';
 
 describe('reviewScope', () => {
-  it('is the user’s own cards in draft, proposed or validated, or the community’s validated ones in the chosen subjects', () => {
+  it('is the user’s own cards in draft, proposed or validated, the community’s validated ones in the chosen subjects, and the ones added', () => {
     expect(reviewScope('u1', ['DIRITTO_CIVILE', 'DIRITTO_PENALE'], '2026-11-02')).toEqual({
       OR: [
         // A course's card waits for its module: done by the user's enrolment before today, and not withdrawn.
@@ -15,7 +15,9 @@ describe('reviewScope', () => {
             { modulo: { stati: { some: { iscrizione: { utenteId: 'u1' }, fattoGiorno: { lt: new Date('2026-11-02T00:00:00.000Z') }, ritiratoIl: null } } } },
           ],
         },
-        { stato: 'VALIDATA', materia: { in: ['DIRITTO_CIVILE', 'DIRITTO_PENALE'] } },
+        { stato: 'VALIDATA', materia: { in: ['DIRITTO_CIVILE', 'DIRITTO_PENALE'] }, nascostaIl: null },
+        // The public cards the user added from the community's page (T209), not hidden.
+        { stato: { in: ['PROPOSTA_COMMUNITY', 'VALIDATA'] }, nascostaIl: null, aggiunte: { some: { utenteId: 'u1' } } },
       ],
     });
   });
@@ -24,7 +26,8 @@ describe('reviewScope', () => {
     expect(reviewScope('u1', ['DIRITTO_CIVILE'], null)).toEqual({
       OR: [
         { autoreId: 'u1', stato: { in: ['BOZZA_PERSONALE', 'PROPOSTA_COMMUNITY', 'VALIDATA'] }, moduloId: null },
-        { stato: 'VALIDATA', materia: { in: ['DIRITTO_CIVILE'] } },
+        { stato: 'VALIDATA', materia: { in: ['DIRITTO_CIVILE'] }, nascostaIl: null },
+        { stato: { in: ['PROPOSTA_COMMUNITY', 'VALIDATA'] }, nascostaIl: null, aggiunte: { some: { utenteId: 'u1' } } },
       ],
     });
   });

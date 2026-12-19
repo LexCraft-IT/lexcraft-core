@@ -17,6 +17,7 @@ import { lingoCardCreateSchema } from '../schemas/lingo/card';
 import { trashLingoCards } from '../trash/trash';
 import { removeOwnCommunityCard, withdrawOwnProposal } from '../lingo/removeOwnContributions';
 import { isSwitchOn } from '../assistant/switches';
+import { withDailyLimit } from '../forum/limits';
 import { lockModuleForCards, lockUserRow } from '../lingo/courses';
 import { LIMITS, competenceCode } from '../schemas/lingo/corso';
 
@@ -69,8 +70,12 @@ const listSchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   offset: z.coerce.number().int().min(0).max(100000).default(0),
 });
+// T209 (the owner's answer 5): every proposal declares the card free of personal data, ticked each time.
 const proposeSchema = z
-  .object({ accettoTestoId: z.string().min(1).max(64).refine(hasNoNul, { message: 'Identificativo non valido.' }).optional() })
+  .object({
+    accettoTestoId: z.string().min(1).max(64).refine(hasNoNul, { message: 'Identificativo non valido.' }).optional(),
+    senzaDatiPersonali: z.literal(true, { message: 'Conferma che la scheda non contiene dati personali di clienti o di terzi.' }),
+  })
   .strict();
 const trashSchema = z.object({ cardIds: z.array(z.string().min(1).max(64).refine(hasNoNul, { message: 'Identificativo non valido.' })).min(1).max(MAX_CARDS_PER_CALL) }).strict();
 
@@ -244,35 +249,49 @@ router.get('/:id', async (req, res) => {
   res.json({ ...serializeForCaller(req, await showsModule(req))(card), approvazioni, rilievi: rilievi.map((r) => ({ ...r, motivazione: r.motivazione ?? '' })) });
 });
 
+/** The proposal stops for the notice: carried out of the transaction and the daily counter as an exception. */
+class TextToAccept extends Error {
+  constructor(readonly text: ReturnType<typeof serializeText>) {
+    super('text to accept');
+  }
+}
+
 router.post('/:id/proponi', async (req, res) => {
   const { accettoTestoId } = proposeSchema.parse(req.body);
-  const outcome = await prisma.$transaction(async (tx) => {
-    // The row is locked (the author's own, as in the edit): a second click or an edit waits its turn.
-    const locked = await tx.$queryRaw<{ stato: LingoCardStato; da_percorso: boolean }[]>`SELECT stato, da_percorso FROM lingo_cards WHERE id = ${req.params.id} AND autore_id = ${req.user!.id} FOR UPDATE`;
-    if (locked.length !== 1) throw new AppError(404, 'Scheda non trovata.');
-    // G-362: nothing of a course reaches the community without validation (G-377, Q8), even once detached.
-    if (locked[0].da_percorso) throw new AppError(409, 'Le schede di un percorso restano private.');
-    if (!canTransition(locked[0].stato, 'PROPOSTA_COMMUNITY')) {
-      throw new AppError(409, 'Solo una bozza si può proporre alla comunità.');
-    }
-    const current = await currentText(tx, 'PROPOSTA_SCHEDA');
-    if (!(await hasAccepted(tx, req.user!.id, current.id))) {
-      // Only the current version counts: a stale or unknown id writes nothing and the person is shown the current text.
-      if (accettoTestoId !== current.id) return { richiedeTesto: serializeText(current, false) };
-      // A concurrent duplicate (a double click) is harmless: the pair (person, version) is unique.
-      await tx.lingoAccettazioneTesto.createMany({ data: [{ utenteId: req.user!.id, testoId: current.id }], skipDuplicates: true });
-    }
-    const card = await tx.lingoCard.update({
-      where: { id: req.params.id },
-      data: { stato: 'PROPOSTA_COMMUNITY', propostaTestoId: current.id },
-      include: CARD_INCLUDE,
-    });
-    // «Proponi una scheda» (G-314), in the proposal's transaction: once per card in its life (Gymnasium XP spec §3.4).
-    const xp = await settleMissions(tx, req.user!.id, romeDay(new Date()), { tipo: 'proposta', cardId: card.id, materia: card.materia });
-    return { card, xp };
-  });
-  if ('richiedeTesto' in outcome) {
-    res.status(409).json({ detail: 'Prima di proporre la scheda devi accettare il testo.', richiedeTesto: outcome.richiedeTesto });
+  // A proposal is public at once (T209): counted per day, as a glossa is; a refused one costs nothing.
+  let outcome;
+  try {
+    outcome = await withDailyLimit('proposal', req.user!.id, () => prisma.$transaction(async (tx) => {
+      // The row is locked (the author's own, as in the edit): a second click or an edit waits its turn.
+      const locked = await tx.$queryRaw<{ stato: LingoCardStato; da_percorso: boolean; nascosta_il: Date | null }[]>`SELECT stato, da_percorso, nascosta_il FROM lingo_cards WHERE id = ${req.params.id} AND autore_id = ${req.user!.id} FOR UPDATE`;
+      if (locked.length !== 1) throw new AppError(404, 'Scheda non trovata.');
+      // G-362: nothing of a course reaches the community without validation (G-377, Q8), even once detached.
+      if (locked[0].da_percorso) throw new AppError(409, 'Le schede di un percorso restano private.');
+      // Hiding survives a withdrawal (spec 2026-12-19 §3.3): only a moderator brings the card back.
+      if (locked[0].nascosta_il) throw new AppError(409, 'I moderatori hanno nascosto questa scheda: non si può pubblicare di nuovo.');
+      if (!canTransition(locked[0].stato, 'PROPOSTA_COMMUNITY')) {
+        throw new AppError(409, 'Solo una bozza si può proporre alla comunità.');
+      }
+      const current = await currentText(tx, 'PROPOSTA_SCHEDA');
+      if (!(await hasAccepted(tx, req.user!.id, current.id))) {
+        // Only the current version counts: a stale or unknown id writes nothing and the person is shown the current text.
+        // Thrown, not returned: the daily counter gives its point back for a proposal that wrote nothing.
+        if (accettoTestoId !== current.id) throw new TextToAccept(serializeText(current, false));
+        // A concurrent duplicate (a double click) is harmless: the pair (person, version) is unique.
+        await tx.lingoAccettazioneTesto.createMany({ data: [{ utenteId: req.user!.id, testoId: current.id }], skipDuplicates: true });
+      }
+      const card = await tx.lingoCard.update({
+        where: { id: req.params.id },
+        data: { stato: 'PROPOSTA_COMMUNITY', propostaTestoId: current.id, senzaDatiPersonaliIl: new Date() },
+        include: CARD_INCLUDE,
+      });
+      // «Proponi una scheda» (G-314), in the proposal's transaction: once per card in its life (Gymnasium XP spec §3.4).
+      const xp = await settleMissions(tx, req.user!.id, romeDay(new Date()), { tipo: 'proposta', cardId: card.id, materia: card.materia });
+      return { card, xp };
+    }));
+  } catch (error) {
+    if (!(error instanceof TextToAccept)) throw error;
+    res.status(409).json({ detail: 'Prima di proporre la scheda devi accettare il testo.', richiedeTesto: error.text });
     return;
   }
   res.json({ ...serialize(outcome.card), xp: outcome.xp });

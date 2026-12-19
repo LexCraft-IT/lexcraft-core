@@ -50,13 +50,21 @@ router.get('/coda', async (req, res) => {
   const voter = await prisma.user.findUnique({ where: { id: me }, select: { lingoValidatore: true } });
   if (!voter?.lingoValidatore) throw new AppError(403, NOT_VALIDATOR);
   const where: Prisma.LingoCardWhereInput = { ...votableWhere(me), ...(materia ? { materia } : {}) };
+  // The community's view helps the validator (T209, spec 2026-12-19 §4.3): the most useful first, then the oldest;
+  // each card with its score and its open reports, never who voted or reported.
   const cards = await prisma.lingoCard.findMany({
     where,
     include: CARD_INCLUDE,
-    orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    orderBy: [{ punteggio: 'desc' }, { createdAt: 'asc' }, { id: 'asc' }],
     take: limit,
   });
-  res.json({ cards: cards.map(serialize) });
+  const reports = await prisma.lingoSegnalazioneCard.groupBy({
+    by: ['cardId'],
+    where: { cardId: { in: cards.map((c) => c.id) }, stato: 'pending' },
+    _count: { _all: true },
+  });
+  const open = new Map(reports.map((r) => [r.cardId, r._count._all]));
+  res.json({ cards: cards.map((card) => ({ ...serialize(card), punteggio: card.punteggio, segnalazioniAperte: open.get(card.id) ?? 0 })) });
 });
 
 // G-557: the validator erases the reason written with their vote; the judgement stays, since it counted for the card's
@@ -76,9 +84,10 @@ router.post('/:cardId', async (req, res) => {
       const voter = await tx.user.findUnique({ where: { id: me }, select: { lingoValidatore: true } });
       if (!voter?.lingoValidatore) throw new AppError(403, NOT_VALIDATOR);
       // The row is locked: two votes on the same card, or a vote and a withdrawal, take turns.
-      const [card] = await tx.$queryRaw<{ autore_id: string | null; stato: string }[]>`
-        SELECT autore_id, stato FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
-      if (!card || card.stato !== 'PROPOSTA_COMMUNITY') throw new AppError(404, 'Scheda non in attesa di validazione.');
+      const [card] = await tx.$queryRaw<{ autore_id: string | null; stato: string; nascosta_il: Date | null }[]>`
+        SELECT autore_id, stato, nascosta_il FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
+      // A card a moderator hid waits for the moderators, not for a vote (T209), even from a queue read before.
+      if (!card || card.stato !== 'PROPOSTA_COMMUNITY' || card.nascosta_il) throw new AppError(404, 'Scheda non in attesa di validazione.');
       if (card.autore_id === me) throw new AppError(403, 'Non puoi validare una tua scheda.');
       const already = await tx.lingoValidazioneCard.findFirst({ where: { cardId, utenteId: me } });
       if (already) throw new AppError(409, 'Hai già votato questa scheda.');

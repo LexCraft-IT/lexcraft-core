@@ -52,7 +52,7 @@ describe('«scrivi»: proposing a card (G-314)', () => {
 
   it('writes nothing when the notice must be accepted first', async () => {
     const one = await card(alice);
-    const response = await request(app).post(`/api/lingo/cards/${one.id}/proponi`).set(a).send({});
+    const response = await request(app).post(`/api/lingo/cards/${one.id}/proponi`).set(a).send({ senzaDatiPersonali: true });
     expect(response.status).toBe(409);
     expect(response.body).not.toHaveProperty('xp');
     expect(await credits(alice)).toEqual([]);
