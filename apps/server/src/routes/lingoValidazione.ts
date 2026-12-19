@@ -84,9 +84,10 @@ router.post('/:cardId', async (req, res) => {
       const voter = await tx.user.findUnique({ where: { id: me }, select: { lingoValidatore: true } });
       if (!voter?.lingoValidatore) throw new AppError(403, NOT_VALIDATOR);
       // The row is locked: two votes on the same card, or a vote and a withdrawal, take turns.
-      const [card] = await tx.$queryRaw<{ autore_id: string | null; stato: string }[]>`
-        SELECT autore_id, stato FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
-      if (!card || card.stato !== 'PROPOSTA_COMMUNITY') throw new AppError(404, 'Scheda non in attesa di validazione.');
+      const [card] = await tx.$queryRaw<{ autore_id: string | null; stato: string; nascosta_il: Date | null }[]>`
+        SELECT autore_id, stato, nascosta_il FROM lingo_cards WHERE id = ${cardId} FOR UPDATE`;
+      // A card a moderator hid waits for the moderators, not for a vote (T209), even from a queue read before.
+      if (!card || card.stato !== 'PROPOSTA_COMMUNITY' || card.nascosta_il) throw new AppError(404, 'Scheda non in attesa di validazione.');
       if (card.autore_id === me) throw new AppError(403, 'Non puoi validare una tua scheda.');
       const already = await tx.lingoValidazioneCard.findFirst({ where: { cardId, utenteId: me } });
       if (already) throw new AppError(409, 'Hai già votato questa scheda.');

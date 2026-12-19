@@ -56,7 +56,11 @@ export async function deleteUserAccount(userId: string): Promise<void> {
     // Their courses first (Percorsi): the course trash locks a course, then its modules, then its cards, so
     // taking the cards first here would deadlock with it.
     await tx.$queryRaw`SELECT id FROM lingo_corsi WHERE autore_id = ${userId} ORDER BY id FOR UPDATE`;
-    await tx.$queryRaw`SELECT id FROM lingo_cards WHERE autore_id = ${userId} ORDER BY id FOR UPDATE`;
+    // With them, by id, the cards the person voted on (T209): the votes' cascade at the account's delete runs a trigger
+    // that updates those cards' score, and a vote takes its card's lock first, so they are taken here in one order.
+    await tx.$queryRaw`SELECT id FROM lingo_cards
+      WHERE autore_id = ${userId} OR id IN (SELECT card_id FROM lingo_voti_comunita WHERE utente_id = ${userId})
+      ORDER BY id FOR UPDATE`;
     await tx.lingoCard.deleteMany({ where: { autoreId: userId, stato: { in: PERSONAL_STATES } } });
     // The Community: every glossa the deletion writes, by id, then every reply and comment, by id;
     // then the votes, whose trigger updates rows already locked; then the account, whose SET NULLs

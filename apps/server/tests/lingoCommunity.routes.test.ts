@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
 import { reviewScope } from '../src/lingo/reviewQueue';
 import { deleteUserAccount } from '../src/lingo/deleteUserAccount';
+import { delegated } from './delegatedHelper';
 
 // The community's cards (T209, spec 2026-12-19-learn-community-cards-design §4.2–§4.6, §4.4b, §4.4c): the public
 // list and page, votes, reports, additions to one's review, and what others' use forbids the author.
@@ -95,7 +96,23 @@ describe('the community’s cards', () => {
     });
 
     it('is closed to an exchanged token and to anyone signed out', async () => {
+      const card = await makeCard(alice, 'VALIDATA');
       expect((await request(app).get('/api/lingo/comunita')).status).toBe(401);
+      const asApp = await delegated(bob, 'lingo:cards:read');
+      expect((await request(app).get('/api/lingo/comunita').set(asApp)).status).toBe(403);
+      expect((await request(app).get(`/api/lingo/comunita/${card.id}`).set(asApp)).status).toBe(403);
+      expect((await request(app).put(`/api/lingo/comunita/${card.id}/voto`).set(asApp).send({ valore: 1 })).status).toBe(403);
+    });
+
+    it('pages through the list', async () => {
+      for (let i = 0; i < 3; i++) await makeCard(alice, 'VALIDATA', { istituto: `I${i}` });
+      const first = await list(bob, '?limit=2');
+      expect(first.body.cards).toHaveLength(2);
+      expect(first.body.nextOffset).toBe(2);
+      const second = await list(bob, '?limit=2&offset=2');
+      expect(second.body.cards).toHaveLength(1);
+      expect(second.body.nextOffset).toBeNull();
+      expect(new Set([...first.body.cards, ...second.body.cards].map((c: { id: string }) => c.id)).size).toBe(3);
     });
   });
 
@@ -160,6 +177,12 @@ describe('the community’s cards', () => {
       expect(await inScope(bob, card.id)).toBe(false);
     });
 
+    it('refuses to add one’s own card, a draft or a hidden card', async () => {
+      expect((await add(bob, (await makeCard(bob, 'VALIDATA')).id)).status).toBe(409);
+      expect((await add(bob, (await makeCard(alice, 'BOZZA_PERSONALE')).id)).status).toBe(404);
+      expect((await add(bob, (await makeCard(alice, 'VALIDATA', { nascostaIl: new Date(), nascostaMotivo: 'spam' })).id)).status).toBe(404);
+    });
+
     it('keeps a hidden validated card out of the subjects switched on', async () => {
       const card = await makeCard(alice, 'VALIDATA', { nascostaIl: new Date(), nascostaMotivo: 'spam' });
       expect(await prisma.lingoCard.count({ where: { AND: [{ id: card.id }, reviewScope(bob.id, ['DIRITTO_CIVILE'], null)] } })).toBe(0);
@@ -177,6 +200,16 @@ describe('the community’s cards', () => {
       expect(removed.body).toMatchObject({ esito: 'senza_nome' });
       expect(await prisma.lingoCard.findUniqueOrThrow({ where: { id: card.id } })).toMatchObject({ autoreId: null, stato: 'PROPOSTA_COMMUNITY' });
       expect(await prisma.lingoSchedaAggiunta.count({ where: { cardId: card.id } })).toBe(1);
+    });
+
+    it('leaves a proposal someone added without the author’s name when the author removes all their contributions', async () => {
+      const card = await makeCard(alice, 'PROPOSTA_COMMUNITY');
+      const alone = await makeCard(alice, 'PROPOSTA_COMMUNITY');
+      await add(bob, card.id);
+      const response = await request(app).post('/api/auth/contributions/remove').set(as(alice)).send({ password: 'test-password' });
+      expect(response.status).toBe(200);
+      expect(await prisma.lingoCard.findUniqueOrThrow({ where: { id: card.id } })).toMatchObject({ autoreId: null, stato: 'PROPOSTA_COMMUNITY' });
+      expect(await prisma.lingoCard.findUniqueOrThrow({ where: { id: alone.id } })).toMatchObject({ autoreId: alice.id, stato: 'BOZZA_PERSONALE' });
     });
 
     it('withdraws a proposal nobody uses, clearing its declaration', async () => {
@@ -221,6 +254,14 @@ describe('the community’s cards', () => {
         [liked.id, 1, 0],
         [plain.id, 0, 1],
       ]);
+    });
+
+    it('refuses a validator’s vote on a hidden card, even from a queue read before', async () => {
+      await prisma.user.update({ where: { id: mod.id }, data: { lingoValidatore: true } });
+      const hidden = await makeCard(alice, 'PROPOSTA_COMMUNITY', { nascostaIl: new Date(), nascostaMotivo: 'spam' });
+      const response = await request(app).post(`/api/lingo/validazione/${hidden.id}`).set(as(mod)).send({ giudizio: 'APPROVATA' });
+      expect(response.status).toBe(404);
+      expect(await prisma.lingoValidazioneCard.count({ where: { cardId: hidden.id } })).toBe(0);
     });
 
     it('leaves a hidden validated card out of the panel under the article', async () => {
