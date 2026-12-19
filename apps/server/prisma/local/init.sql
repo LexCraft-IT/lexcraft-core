@@ -722,6 +722,9 @@ CREATE TABLE "lingo_tracce" (
     "questioni_forma" JSONB NOT NULL,
     "questioni_sostanza" JSONB NOT NULL,
     "fonte_traccia" TEXT NOT NULL,
+    "testo_fonte" TEXT NOT NULL DEFAULT 'MINISTERO_GIUSTIZIA',
+    "raccolta_nome" TEXT,
+    "raccolta_url" TEXT,
     "attiva" BOOLEAN NOT NULL DEFAULT true,
     "difficolta" INTEGER NOT NULL DEFAULT 3,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))

@@ -45,12 +45,13 @@ describe('importLingoTracce', () => {
       materia: { DIRITTO_CIVILE: 2, DIRITTO_PENALE: 2 },
       tipoProva: { ATTO_GIUDIZIARIO: 3, PARERE_MOTIVATO: 1 },
       fonte: { sessione_2005: 1, sessione_2006: 3 },
+      testo: { ministero_giustizia: 4 },
     });
   });
 
   it('has nothing to summarise when the file is refused', async () => {
     const report = await importLingoTracce([row('2005-civile-atto-1', { materia: 'DIRITTO_TRIBUTARIO' })], { apply: false });
-    expect(report.summary).toEqual({ materia: {}, tipoProva: {}, fonte: {} });
+    expect(report.summary).toEqual({ materia: {}, tipoProva: {}, fonte: {}, testo: {} });
   });
 
   it('applies the rows under ids derived from their keys', async () => {
@@ -141,6 +142,78 @@ describe('importLingoTracce', () => {
     expect(report.applied).toBe(false);
     expect(report.rejected).toEqual([expect.objectContaining({ index: 0, reason: expect.stringMatching(/provenienza\.statoUtilizzo/) })]);
     expect(await prisma.lingoTraccia.count()).toBe(0);
+  });
+
+  describe('a text from a third-party collection', () => {
+    const TERZI = {
+      fonte: 'terzi',
+      url: 'https://example.test/raccolta',
+      raccolta: '[PROVA] Raccolta',
+      statoUtilizzo: 'da_verificare_ufficiale',
+    };
+    const id = tracciaIdFromChiave('2015-civile-atto-1');
+
+    it('enters as not checked against the official text, with its collection stored', async () => {
+      const report = await importLingoTracce([row('2015-civile-atto-1', { fonteTraccia: 'sessione_2015', provenienza: TERZI })], { apply: true });
+      expect(report).toMatchObject({ applied: true, created: 1, rejected: [] });
+      expect(report.summary.testo).toEqual({ terzi: 1 });
+      expect(await prisma.lingoTraccia.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        testoFonte: 'TERZI',
+        raccoltaNome: '[PROVA] Raccolta',
+        raccoltaUrl: 'https://example.test/raccolta',
+      });
+    });
+
+    it('stores an official row as the Ministry\'s, with its page', async () => {
+      await importLingoTracce(
+        [row('2005-civile-atto-1', { provenienza: { fonte: 'ministero_giustizia', url: 'https://example.test/ministero', statoUtilizzo: 'ufficiale_verificato' } })],
+        { apply: true }
+      );
+      expect(await prisma.lingoTraccia.findUniqueOrThrow({ where: { id: tracciaIdFromChiave('2005-civile-atto-1') } })).toMatchObject({
+        testoFonte: 'MINISTERO_GIUSTIZIA',
+        raccoltaNome: null,
+        raccoltaUrl: 'https://example.test/ministero',
+      });
+    });
+
+    it.each([
+      ['without its collection\'s name', { ...TERZI, raccolta: undefined }, /raccolta/],
+      ['without its collection\'s page', { ...TERZI, url: undefined }, /url/],
+      ['when the source is not a third party', { ...TERZI, fonte: 'ministero_giustizia' }, /statoUtilizzo/],
+    ])('is refused %s', async (_case, provenienza, reason) => {
+      const report = await importLingoTracce([row('2015-civile-atto-1', { fonteTraccia: 'sessione_2015', provenienza })], { apply: true });
+      expect(report.applied).toBe(false);
+      expect(report.rejected).toEqual([expect.objectContaining({ index: 0, reason: expect.stringMatching(reason) })]);
+      expect(await prisma.lingoTraccia.count()).toBe(0);
+    });
+
+    it('never replaces the official text of the same trace: the whole file is refused', async () => {
+      await importLingoTracce([row('2005-civile-atto-1')], { apply: true });
+      const report = await importLingoTracce(
+        [row('2006-civile-atto-1', { fonteTraccia: 'sessione_2006' }), row('2005-civile-atto-1', { titolo: 'Da terzi', provenienza: TERZI })],
+        { apply: true }
+      );
+      expect(report.applied).toBe(false);
+      expect(report.rejected).toEqual([
+        expect.objectContaining({ index: 1, chiave: '2005-civile-atto-1', reason: expect.stringMatching(/official text/) }),
+      ]);
+      expect(await prisma.lingoTraccia.count()).toBe(1);
+      expect((await prisma.lingoTraccia.findUniqueOrThrow({ where: { id: tracciaIdFromChiave('2005-civile-atto-1') } })).testoFonte).toBe('MINISTERO_GIUSTIZIA');
+    });
+
+    it('gives way to the official text when it arrives', async () => {
+      await importLingoTracce([row('2015-civile-atto-1', { fonteTraccia: 'sessione_2015', provenienza: TERZI })], { apply: true });
+      const report = await importLingoTracce(
+        [row('2015-civile-atto-1', { fonteTraccia: 'sessione_2015', provenienza: { fonte: 'ministero_giustizia', statoUtilizzo: 'ufficiale_verificato' } })],
+        { apply: true }
+      );
+      expect(report).toMatchObject({ applied: true, updated: 1 });
+      expect(await prisma.lingoTraccia.findUniqueOrThrow({ where: { id } })).toMatchObject({
+        testoFonte: 'MINISTERO_GIUSTIZIA',
+        raccoltaNome: null,
+        raccoltaUrl: null,
+      });
+    });
   });
 
   describe('importing a key that is already in the bank', () => {
