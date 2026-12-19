@@ -430,7 +430,7 @@ describe('course cards through POST /lingo/cards', () => {
     // A course card made as the route would: never proposed, never in the review before S2.
     await courseCards(alice, id, moduleIds[0], 1);
     const tied = await prisma.lingoCard.findFirstOrThrow({ where: { moduloId: moduleIds[0] } });
-    const proposed = await request(app).post(`/api/lingo/cards/${tied.id}/proponi`).set(authHeader(alice)).send({});
+    const proposed = await request(app).post(`/api/lingo/cards/${tied.id}/proponi`).set(authHeader(alice)).send({ senzaDatiPersonali: true });
     expect(proposed.status).toBe(409);
     expect(proposed.body.detail ?? proposed.body.error).toMatch(/restano private/);
     const counts = await request(app).get('/api/lingo/srs/conteggi').set(authHeader(alice));

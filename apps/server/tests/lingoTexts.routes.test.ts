@@ -32,7 +32,7 @@ describe('GET /api/lingo/testi/:chiave', () => {
       id: v1.id, chiave: 'PROPOSTA_SCHEDA', versione: v1.versione, titolo: v1.titolo, corpo: v1.corpo, conferma: v1.conferma, azione: v1.azione, accettata: false,
     });
     const card = await prisma.lingoCard.create({ data: { autoreId: alice.id, materia: 'DIRITTO_CIVILE', istituto: 'I', domanda: 'D', risposta: 'R' } });
-    expect((await request(app).post(`/api/lingo/cards/${card.id}/proponi`).set(authHeader(alice)).send({ accettoTestoId: v1.id })).status).toBe(200);
+    expect((await request(app).post(`/api/lingo/cards/${card.id}/proponi`).set(authHeader(alice)).send({ accettoTestoId: v1.id, senzaDatiPersonali: true })).status).toBe(200);
     expect((await get(alice)).body.accettata).toBe(true);
     expect((await get(await createTestUser('tx-bob'))).body.accettata).toBe(false);
   });

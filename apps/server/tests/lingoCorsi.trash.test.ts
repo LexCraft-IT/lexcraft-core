@@ -186,7 +186,7 @@ describe('a course card in the card trash', () => {
     const detached = await prisma.lingoCard.findUniqueOrThrow({ where: { id: card.id }, include: { competenze: true } });
     expect(detached).toMatchObject({ moduloId: null, daPercorso: true });
     expect(detached.competenze).toEqual([]);
-    expect((await request(app).post(`/api/lingo/cards/${card.id}/proponi`).set(authHeader(alice)).send({})).status).toBe(409);
+    expect((await request(app).post(`/api/lingo/cards/${card.id}/proponi`).set(authHeader(alice)).send({ senzaDatiPersonali: true })).status).toBe(409);
   });
 });
 

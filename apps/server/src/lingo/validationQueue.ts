@@ -8,6 +8,8 @@ import type { Prisma } from '../lib/db';
 export function votableWhere(userId: string): Prisma.LingoCardWhereInput {
   return {
     stato: 'PROPOSTA_COMMUNITY',
+    // A card a moderator hid waits for the moderators, not for a vote (T209).
+    nascostaIl: null,
     // A card whose author's account is gone has a null author: it is still to be validated.
     // (`autoreId: { not }` alone would drop it, as SQL's <> does with NULL.)
     OR: [{ autoreId: null }, { autoreId: { not: userId } }],
