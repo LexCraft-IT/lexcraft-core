@@ -1517,6 +1517,9 @@ model LingoCard {
   // Hidden by a moderator after a report (T209): out of the public list and of others' review. Both or neither (a CHECK).
   nascostaIl           DateTime?        @map("nascosta_il")
   nascostaMotivo       String?          @map("nascosta_motivo")
+  // The sum of the community's votes (+1 and -1), kept by a database trigger on `lingo_voti_comunita`, as the
+  // Forum's score: the public list orders by it, and an account's deletion takes its votes off by the same trigger.
+  punteggio            Int              @default(0)
   // The version of the notice the card was proposed under; null for a draft, cleared on withdrawal.
   propostaTestoId     String?        @map("proposta_testo_id")
   createdAt      DateTime       @default(now()) @map("created_at")
@@ -1544,6 +1547,7 @@ model LingoCard {
 
   @@index([materia, istituto, stato])
   @@index([stato])
+  @@index([stato, punteggio])
   @@index([autoreId])
   @@index([moduloId])
   @@map("lingo_cards")

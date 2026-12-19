@@ -10,6 +10,7 @@ CREATE TYPE "LingoCardFormato" AS ENUM ('DOMANDA_RISPOSTA', 'VERO_FALSO', 'COMPL
 ALTER TABLE "lingo_cards" ADD COLUMN     "formato" "LingoCardFormato" NOT NULL DEFAULT 'DOMANDA_RISPOSTA',
 ADD COLUMN     "nascosta_il" TIMESTAMP(3),
 ADD COLUMN     "nascosta_motivo" TEXT,
+ADD COLUMN     "punteggio" INTEGER NOT NULL DEFAULT 0,
 ADD COLUMN     "senza_dati_personali_il" TIMESTAMP(3),
 ADD COLUMN     "vero" BOOLEAN;
 -- AlterTable
@@ -118,6 +119,26 @@ ALTER TABLE "lingo_segnalazioni_card" ADD CONSTRAINT "lingo_segnalazioni_card_de
   CHECK ("dettagli" IS NULL OR char_length("dettagli") <= 1000);
 ALTER TABLE "lingo_segnalazioni_card" ADD CONSTRAINT "lingo_segnalazioni_card_risoluzione_check"
   CHECK ("risolta_da" IS NULL OR "risolta_il" IS NOT NULL);
+
+-- A card's score is the sum of its votes, kept by the database as the Forum's (migration 20261116100000): a vote
+-- written, changed or deleted (by its author, or by the cascade of an account's deletion) moves it.
+CREATE FUNCTION "lingo_card_vote_score"() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  IF TG_OP IN ('UPDATE', 'DELETE') THEN
+    UPDATE "lingo_cards" SET "punteggio" = "punteggio" - OLD."valore" WHERE "id" = OLD."card_id";
+  END IF;
+  IF TG_OP IN ('INSERT', 'UPDATE') THEN
+    UPDATE "lingo_cards" SET "punteggio" = "punteggio" + NEW."valore" WHERE "id" = NEW."card_id";
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE TRIGGER "lingo_voti_comunita_punteggio"
+AFTER INSERT OR DELETE OR UPDATE OF "valore", "card_id" ON "lingo_voti_comunita"
+FOR EACH ROW EXECUTE FUNCTION "lingo_card_vote_score"();
+
+CREATE INDEX "lingo_cards_stato_punteggio_idx" ON "lingo_cards"("stato", "punteggio");
 
 -- The moderation log names a card too (C3 of the plan).
 ALTER TABLE "forum_moderation_log" DROP CONSTRAINT "forum_moderation_log_target_kind_check";
