@@ -104,7 +104,9 @@ come autore …», and «VisuaLex» becomes «LexCraft». Today the Forum asks n
 `CONTRIBUTO_COMMUNITY`, and every glossa is written with `licence_text_id` null («No licence check yet (pending
 PR2c)», `articleDiscussionController.ts`). So the licence that binds the Forum's contributions is the one the notice
 states, CC BY 4.0; the new version only makes the stored text agree. Asking for the acceptance in the Forum is
-that pending piece, outside this round.
+that pending piece; Alfred, 19 December, puts it in this round as a PR of its own after the cards (plan C4, W4):
+whoever publishes a glossa, a reply or a comment accepts the current version once, `licence_text_id` is stored, and
+what was published before stays as it is.
 
 ## 4. Server
 

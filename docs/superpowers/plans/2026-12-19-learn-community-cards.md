@@ -33,6 +33,12 @@ an independent review before the merge. Learn is web only (G-776): nothing in le
    of the copy in `forum/sweep.ts`).
 2. `docs/privacy/informativa-web.md`: the cards of Learn in §4 (spec §4.9), word for word as the web's copy.
 
+### C4 — the Forum's licence accepted (`feat/forum-licence-acceptance`, after the cards)
+Alfred, 19 December: a licence written only in the notice is weak. Whoever publishes a glossa, a reply or a comment
+accepts the current `CONTRIBUTO_COMMUNITY` once (the same versioned-text flow as the cards: 409 with `richiedeTesto`,
+then the body names `accettoTestoId`), and the row stores `licence_text_id`. What was published before stays as it
+is; at the author's next contribution the current version is asked. No new migration: the column and the texts exist.
+
 ## Web (lexcraft-web, after C1–C2 are on the stack the slice runs against)
 
 ### W1 — formats (`feat/learn-card-formats`)
@@ -45,6 +51,10 @@ the v2 text and the box; the validators' queue with score and reports.
 
 ### W3 — moderation and notice (`feat/learn-community-moderation`)
 The `card` kind in the Forum's moderation queue; `app/src/content/privacy/informativa.md` as the core's copy.
+
+### W4 — the Forum's licence (`feat/forum-licence-acceptance`)
+The acceptance dialog (`AcceptTextDialog`, shared with the cards) before a first glossa, reply or comment under the
+current version.
 
 ### Later (not this round)
 lexcraft-mcp: the tools' description of `formato`, `vero`, `sentenze` (after the core release).
