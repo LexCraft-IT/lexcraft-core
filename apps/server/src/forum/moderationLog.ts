@@ -14,7 +14,7 @@ export type ModerationAction =
 export async function logModeration(
   tx: Prisma.TransactionClient,
   act: {
-    actorId: string; action: ModerationAction; targetKind: 'thread' | 'comment' | 'report' | 'user' | 'profile';
+    actorId: string; action: ModerationAction; targetKind: 'thread' | 'comment' | 'report' | 'user' | 'profile' | 'card';
     targetId: string; reason: string | null; materia?: LingoMateria | null;
   },
 ) {

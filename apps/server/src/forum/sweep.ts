@@ -36,9 +36,12 @@ export async function sweepCommunity(now: Date = new Date()) {
   const closedAYearAgo = { status: { not: 'pending' }, resolvedAt: { lt: yearBefore } };
   const withWords = { ...closedAYearAgo, OR: [{ details: { not: null } }, { resolutionNote: { not: null } }] };
   const noWords = { details: null, resolutionNote: null };
+  // Learn's card reports (T209): the same two rules, in their own columns.
+  const cardClosedLongAgo = { stato: { not: 'pending' }, risoltaIl: { lt: before }, testoSegnalato: { not: null } };
+  const cardWithWords = { stato: { not: 'pending' }, risoltaIl: { lt: yearBefore }, OR: [{ dettagli: { not: null } }, { notaRisoluzione: { not: null } }] };
   const [
     threadReports, commentReports, notifications, profileReports, threadWords, commentWords, profileNotes, logReasons,
-    goneUsers,
+    goneUsers, cardCopies, cardWords,
   ] = await prisma.$transaction([
       prisma.articleThreadReport.updateMany({ where: closedLongAgo, data: { reportedText: null } }),
       prisma.articleCommentReport.updateMany({ where: closedLongAgo, data: { reportedText: null } }),
@@ -60,10 +63,12 @@ export async function sweepCommunity(now: Date = new Date()) {
       prisma.$executeRaw`UPDATE forum_moderation_log l SET target_id = ${DELETED_AUTHOR}
         WHERE l.target_kind = 'user' AND l.target_id <> ${DELETED_AUTHOR}
           AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = l.target_id)`,
+      prisma.lingoSegnalazioneCard.updateMany({ where: cardClosedLongAgo, data: { testoSegnalato: null } }),
+      prisma.lingoSegnalazioneCard.updateMany({ where: cardWithWords, data: { dettagli: null, notaRisoluzione: null } }),
     ]);
   return {
-    reportCopies: threadReports.count + commentReports.count, notifications: notifications.count,
-    profileReportDetails: profileReports.count, reportDetails: threadWords.count + commentWords.count,
+    reportCopies: threadReports.count + commentReports.count + cardCopies.count, notifications: notifications.count,
+    profileReportDetails: profileReports.count, reportDetails: threadWords.count + commentWords.count + cardWords.count,
     profileReportNotes: profileNotes.count, moderationReasons: logReasons.count,
     moderationTargets: goneUsers,
   };

@@ -27,7 +27,7 @@ afterAll(async () => {
 
 const SRC = path.resolve(__dirname, '../../src');
 /** The files of the sections that stay online (Learn, the Forum, the account's removal of contributions). */
-const ONLINE_ONLY = [/^lingo\//, /^routes\/lingo/, /^forum\//, /^controllers\/forum(Communities|Profile)Controller\.ts$/, /^account\/removeAllContributions\.ts$/];
+const ONLINE_ONLY = [/^lingo\//, /^routes\/lingo/, /^forum\//, /^controllers\/(forum(Communities|Profile)|lingoModeration)Controller\.ts$/, /^account\/removeAllContributions\.ts$/];
 // A lock clause written out, or built from a fragment (`FOR ${Prisma.raw(mode)}`, as Learn does).
 const LOCKS = /\bFOR\s+(NO\s+KEY\s+UPDATE|UPDATE|KEY\s+SHARE|SHARE)\b|\bFOR\s+\$\{|pg_advisory/;
 
