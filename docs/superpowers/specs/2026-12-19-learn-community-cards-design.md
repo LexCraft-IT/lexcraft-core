@@ -188,11 +188,21 @@ The short lessons (`lingo/lessons.ts`) pair a question with its answer: they tak
 
 ### 4.7 Moderation
 
-The Forum's queue (`GET /api/forum/moderation/reports`) and resolution gain the kind `card`: the card's text, its
-reports with their copies, the subject, and «hide» / «dismiss», logged in `forum_moderation_log` as for glosse. A
-subject's moderators moderate its cards; «mostra di nuovo» undoes a hiding. Appeals (`forum_appeals`) are tied to a
-glossa and are not offered for cards in this round. The Forum's notifications are tied to a glossa (`thread_id` is required), so
-this round sends none: the author sees «Nascosta dai moderatori» and the reason on the card in «Le mie schede».
+The Forum's moderators, the Forum's reasons and log, in a queue of the cards' own beside the glosse's (the glosse's
+screen keeps reading what it reads):
+- `GET /api/moderation/card-reports?status=pending|resolved|dismissed`: one group per reported card, oldest first,
+  with the card whole (hidden or not), each report's reason, details and copy, never the reporter; a subject's
+  moderators see their subject's cards, a card gone for good is the whole Community's moderators'.
+- `POST /api/moderation/card-reports/:cardId/resolve { action: hide|dismiss, category?, reason }`: one decision
+  closes the card's pending reports; a card gone for good can only be dismissed.
+- `PATCH /api/moderation/cards/:cardId { hidden, category?, reason }`: hide a public or reported card, or show a
+  hidden one again («mostra di nuovo»); never a private draft nobody reported; the answer carries the text only
+  of a public card.
+Every act is logged in `forum_moderation_log` as `card`. The Forum's notifications are tied to a glossa (`thread_id` is
+required), so this round sends none: the author sees «Nascosta dai moderatori» and the reason on the card in «Le mie
+schede». Appeals (`forum_appeals`) are tied to a glossa and are not offered for cards in this round. Retention: the
+copy of a reported card goes 90 days after the report is closed, its details and the moderator's note after 12
+months, as the Forum's (`forum/sweep.ts`).
 
 ### 4.8 Accounts
 

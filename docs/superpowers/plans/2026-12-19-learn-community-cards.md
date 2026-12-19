@@ -32,10 +32,10 @@ an independent review before the merge. Learn is web only (G-776): nothing in le
 6. Tests: each refusal (own card, hidden, private, second report, no session), ordering, pagination.
 
 ### C3 — moderation and notice (`feat/lingo-community-cards-moderation`)
-1. `forum/reportQueue.ts` and `forumModerationController`: kind `card` (queue, hide, dismiss, log, the 90-day erasure
-   of the copy, 12 months for details and notes, in `forum/sweep.ts`); «mostra di nuovo»; hidden cards readable by the
-   moderators of their subject.
-2. `docs/privacy/informativa-web.md`: the cards of Learn in §4 (spec §4.9), word for word as the web's copy.
+1. `controllers/lingoModerationController.ts`, routes beside the glosse's in `routes/forumCommunity.ts` (spec §4.7):
+   the cards' queue, resolve (hide or dismiss), «mostra di nuovo»; the log as `card`; retention in `forum/sweep.ts`.
+2. `docs/privacy/informativa-web.md`: the cards of Learn in §2 and §4 (spec §4.9), word for word as the web's copy:
+   its own pull request (core #1006, web #277), merged once both owners approve.
 
 ### C4 — the Forum's licence accepted (`feat/forum-licence-acceptance`, after the cards)
 Alfred, 19 December: a licence written only in the notice is weak. Whoever publishes a glossa, a reply or a comment
@@ -54,7 +54,8 @@ card detail. Tests of the form and of the review; 390 px and dark theme photogra
 the v2 text and the box; the validators' queue with score and reports.
 
 ### W3 — moderation and notice (`feat/learn-community-moderation`)
-The `card` kind in the Forum's moderation queue; `app/src/content/privacy/informativa.md` as the core's copy.
+A «Schede» tab in the Forum's moderation (the routes of spec §4.7: `/api/moderation/card-reports`,
+`/api/moderation/cards/:cardId`); `app/src/content/privacy/informativa.md` goes with the core's copy (web #277).
 
 ### W4 — the Forum's licence (`feat/forum-licence-acceptance`)
 The acceptance dialog (`AcceptTextDialog`, shared with the cards) before a first glossa, reply or comment under the
