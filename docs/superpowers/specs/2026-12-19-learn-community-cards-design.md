@@ -42,7 +42,7 @@ distinction, case, form of an act), `formato` how it is asked.
 - `VERO_FALSO`: `domanda` is a statement; new column `vero BOOLEAN` holds whether it is true; `risposta` is the reason
   shown after answering (required, as today). CHECK: `vero IS NOT NULL` if and only if `formato = 'VERO_FALSO'`.
 - `COMPLETAMENTO`: `domanda` is a text with one to five gaps written `[[word]]`, alternatives as `[[word|other]]`
-  (each gap 1–80 characters, at most four alternatives). `risposta` is optional on input: when absent the server
+  (each alternative 1–80 characters, at most four alternatives per gap). `risposta` is optional on input: when absent the server
   writes the text with each gap filled by its first alternative. The gaps are parsed by one function
   (`lingo/cloze.ts`) used by validation, review and serialisation.
 
@@ -122,7 +122,8 @@ get the same: an MCP client that sends none of the new fields creates the card i
 
 ### 4.2 Public reading — `GET /api/lingo/comunita`
 
-Session or token with `lingo:cards:read`. Login required, as everything beyond reading norms (G-774). Lists
+The user's session only, as every community route: a connected application reads nothing here (a reader's votes
+and additions are theirs, and the authors' names are the Forum's). Login required, as everything beyond reading norms (G-774). Lists
 `PROPOSTA_COMMUNITY` and `VALIDATA` cards that are not hidden, with filters `materia`, `formato`, `tipo`, `stato`
 (proposta | validata), `normaKey`, `decisionKey`, `q` (institute and question), and order `recenti | votate`.
 Each card: the card's fields, its anchors and decisions, its licence, `autore` (the Forum's `userView`: the profile's
