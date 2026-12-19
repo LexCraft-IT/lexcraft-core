@@ -1,7 +1,7 @@
 <!-- The published copy is lexcraft-web app/src/content/privacy/informativa.md (the page /privacy): the two change together, as one text, and a change of substance is a new version approved by both owners. -->
 # Informativa sul trattamento dei dati personali — LexCraft
 
-Versione del 16 dicembre 2026.
+Versione del 19 dicembre 2026.
 
 Questa informativa riguarda il sito app.lexcraft.it (il «web»), il sito di presentazione lexcraft.it e,
 nell'ultima sezione, l'app da scrivania di LexCraft. Ti spiega quali dati trattiamo, perché, su quale
@@ -49,6 +49,7 @@ Non abbiamo nominato un responsabile della protezione dei dati.
 | **Sessione** | un cookie tecnico; sul server l'impronta della sessione, l'ultimo uso e una descrizione del browser (per esempio «Firefox su macOS»). Non l'indirizzo IP | Tenerti collegato e farti vedere e chiudere le sessioni aperte | Esecuzione del contratto (lett. b) |
 | **Il tuo lavoro di studio** | dossier di studio, note, evidenziazioni, segnalibri, norme seguite, cronologia delle ricerche, cestino | Darti il servizio | Esecuzione del contratto (lett. b) |
 | **Learn** | schede, ripassi, lezioni, punti e progressi | Lo studio e il ripasso | Esecuzione del contratto (lett. b) |
+| **Schede della comunità** | le schede che pubblichi, con il nome del tuo profilo del Forum, e la tua dichiarazione che non contengono dati personali; i tuoi voti, le tue segnalazioni, le schede di altri che aggiungi al tuo ripasso | Far funzionare la comunità di Learn e la sua moderazione | Esecuzione del contratto (lett. b) |
 | **Forum e glosse** | ciò che pubblichi con il tuo nome utente, il profilo del Forum, voti, segnalazioni, ricorsi, notifiche | Far funzionare la comunità e la sua moderazione | Esecuzione del contratto (lett. b) |
 | **App di IA collegate** | l'app che colleghi (per esempio il tuo assistente di IA), i permessi che le dai, le chiavi di accesso e le loro date; le proposte che la tua app ti fa (passaggi, glosse), finché le accetti o le scarti | Far leggere a quell'app i tuoi dossier di studio, se lo scegli | Esecuzione del contratto (lett. b) |
 | **Suggerimenti** | il messaggio che ci mandi da «Invia feedback» | Migliorare LexCraft | Legittimo interesse a migliorare il servizio (lett. f) |
@@ -113,20 +114,25 @@ Puoi chiederci una copia delle garanzie al recapito della sezione 1.
 | Link delle email (conferma, nuova password) | Valgono 24 ore (conferma) o 1 ora (password) e una volta sola |
 | Collegamenti di app di IA revocati o scaduti | 30 giorni dopo la revoca o la scadenza |
 | Contatori di sicurezza | Da 1 minuto a 24 ore |
-| Forum: copia del testo segnalato | 90 giorni dalla chiusura della segnalazione |
+| Forum e schede della comunità: copia del testo segnalato | 90 giorni dalla chiusura della segnalazione |
 | Forum: notifiche lette | 90 giorni dalla lettura |
 | Forum: ciò che hai pubblicato | Resta anche se cancelli l'account, senza il tuo nome: vedi sotto |
+| Learn: le schede che hai pubblicato | Restano anche se cancelli l'account, senza il tuo nome: vedi sotto |
 | Registri tecnici | A rotazione, fino a 50 MB per servizio; i messaggi di sistema del server di ingresso 14 giorni |
 | Copie di sicurezza | Cifrate; 7 giorni sul server, 30 giorni su un altro server proprio, in Italia |
 | Suggerimenti | Finché tieni l'account |
 | Conteggi delle norme lette | Senza scadenza: non sono dati personali |
 
-**Il Forum dopo la cancellazione dell'account.** Le discussioni sono un lavoro comune: se togliessimo i
-tuoi messaggi, le risposte degli altri perderebbero senso. Quando cancelli l'account, i tuoi messaggi
-restano senza il tuo nome, al posto del quale compare «utente cancellato». Se vuoi togliere anche il
-testo, dalle Impostazioni puoi usare «Togli i miei contributi…» prima di cancellare l’account.
-Ciò che pubblichi nel Forum e nelle glosse è sotto licenza Creative Commons Attribuzione 4.0
-Internazionale (CC BY 4.0): altri possono riusarlo citando la fonte.
+**Il Forum e le schede della comunità dopo la cancellazione dell'account.** Le discussioni sono un lavoro
+comune: se togliessimo i tuoi messaggi, le risposte degli altri perderebbero senso. Quando cancelli
+l'account, i tuoi messaggi restano senza il tuo nome, al posto del quale compare «utente cancellato».
+Lo stesso vale per le schede che hai pubblicato in Learn: altri le studiano, e restano senza il tuo nome;
+le tue bozze invece si cancellano. Se vuoi togliere anche il testo, dalle Impostazioni puoi usare
+«Togli i miei contributi…» prima di cancellare l’account: una scheda che nessun altro usa si cancella,
+una che altri studiano resta senza il tuo nome.
+Ciò che pubblichi nel Forum, nelle glosse e nelle schede della comunità di Learn è sotto licenza Creative
+Commons Attribuzione 4.0 Internazionale (CC BY 4.0): altri possono riusarlo citando la fonte. Le schede
+pubblicate prima del 19 dicembre 2026 restano con la licenza accettata allora (CC BY-SA 4.0).
 
 ## 5. MERL-T e l'intelligenza artificiale
 
