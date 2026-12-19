@@ -25,13 +25,16 @@ updated, then stops for the answers.
 
 ## 3. How a ready course is built
 
-1. **The signature** (G-826: «Uno di voi due, con il proprio nome»): a ready course is signed by one of the two
-   owners, with their own name. Which one is said per course, never fixed in code: a field of the course,
-   `lingo_corsi.firmatario_id` (a user), set by an administrator, shown as «a cura di <nome>» from that person's
-   Forum profile. The course is written on the signer's account; the signer's account carries a flag set by an
-   administrator (`users.lingo_redazione`, read from the database on each call, as `lingoValidatore`), and only a
-   flagged account's course can be made ready.
-2. **The drafting**: an agent (Azzone's line, the Gymnasium) connects to the signer's account through MCP and builds
+1. **The signature** (G-826, then Guglielmo on 19 December: «firmiamolo con admin»): the ready courses, the civil
+   one first, are written on and signed by the **administrator's account**, not an owner's own. The signer stays a
+   field of the course, `lingo_corsi.firmatario_id` (a user), set by an administrator, so a later course can be signed
+   otherwise without a change of code. The name shown is the signer's public name, as the Forum shows an author
+   (`forum/views.ts` `userView`): the Forum profile's name, or the account's username when it has none. For the
+   administrator's account the proposal is a Forum profile with the pseudonym **«LexCraft»** and the qualification
+   «Redazione», so the course reads «a cura di LexCraft — Redazione», never a technical username such as «admin».
+   The account carries a flag set by an administrator (`users.lingo_redazione`, read from the database on each
+   call, as `lingoValidatore`), and only a flagged account's course can be made ready.
+2. **The drafting**: an agent (Azzone's line, the Gymnasium) connects to the administrator's account through MCP and builds
    each course with the existing tools, from:
    - the **traces** of the subject (T210: ministry's and third parties' collections, marked as such): each module
      opens on the traces that test it;
@@ -78,6 +81,7 @@ updated, then stops for the answers.
 | --- | --- | --- |
 | G-825 | Who reviews a course before it opens | «I validatori di Learn» |
 | G-826 | Who signs it | «Uno di voi due, con il proprio nome» (which one per course: a field, not fixed) |
+| — | Who signs it, revised | «firmiamolo con admin» (the administrator's account; the field stays) |
 | G-827 | The final exam | «Tutti e due» (a written trace under exam conditions, and the quiz on the cards) |
 | G-828 | The community's cards inside a course | «No, per ora solo le schede del percorso» |
 | G-829 | The order | «Prima civile, poi penale e amministrativo» |
