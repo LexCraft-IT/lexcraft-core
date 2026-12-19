@@ -1626,10 +1626,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `npx tsx src/utils/importLingoTracce.ts <file.json> [--apply]` (dry run
   unless `--apply`; it prints the counts by subject, kind of test and
   session). The file's contract is `schemas/lingo/traccia.ts`, strict
-  on purpose: every row carries a `provenienza` block that is checked and
-  **not stored**, and only `statoUtilizzo: "ufficiale_verificato"` rows
-  enter; material with `fonte: "terzi"` can never carry that state, so a
-  collection of someone else's work cannot pass by being labelled official.
+  on purpose: every row carries a `provenienza` block that is checked, and
+  two states enter: `ufficiale_verificato` (the text read on the official
+  source) and `da_verificare_ufficiale` (T210: a trace the Ministry never
+  published, taken trace by trace from a third-party collection, which the row
+  must name in `raccolta` and `url`; only with `fonte: "terzi"`). Material with
+  `fonte: "terzi"` can never be `ufficiale_verificato`, so a collection cannot
+  pass by being labelled official. Of `provenienza` the bank keeps who
+  published the text (`testoFonte`: `MINISTERO_GIUSTIZIA`, the default of the
+  2000-2009 rows, `TERZI`, `ORIGINALE`) and the collection (`raccoltaNome`,
+  `raccoltaUrl`), rewritten with the text; the rest is not stored. The official
+  text wins: a third party's text for a key whose stored text is the Ministry's
+  refuses the file, and an official row replaces a third party's one.
   One bad row refuses the whole file. The repository is public and the
   collections of traces found around are mostly other people's work, so a
   file of unknown origin never lands by omission. A row's id derives from its
@@ -1652,9 +1660,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the switch `lingo_traces` (`GET /features` answers `lingoTraces`; off, every route 404, for a session too) and
   the three routes are in the delegated table under the scope `lingo:traces:read` (worded on the consent page
   in `SCOPE_LABELS`; offered as soon as the core is released, whatever the switch says). Both answers carry
-  `origine` (`lingo/tracciaOrigine.ts`, derived from `fonteTraccia`, which stays in them: «Ministero della
-  giustizia, sessione 2005»; `daAttualizzare` is true for a session before 2023; a trace that is not of a
-  session has a label, `sessione` null and `daAttualizzare` false), the detail also `condizioni`
+  `origine` (`lingo/tracciaOrigine.ts`, derived from `fonteTraccia`, which stays in them, and from
+  `testoFonte`, `raccoltaNome` and `raccoltaUrl`, which are read for it and never answered as columns:
+  «Ministero della giustizia, sessione 2005», or «Esame di avvocato, sessione 2015» for a third party's text;
+  `daAttualizzare` is true for a session before 2023; `raccolta` `{ nome, url }` or null; `avviso` is
+  «Testo da una raccolta di terzi, non verificato sul testo ufficiale» for a third party's text, else null; a
+  trace that is not of a session has a label, `sessione` null and `daAttualizzare` false). The list also
+  carries `sessioniSenzaScritto` (2022, 2021, 2020, each «Nessuna prova scritta (orale rafforzato)»), so the
+  gap reads as the exam's. The detail also has `condizioni`
   (`lingo/condizioniProva.ts`: the next session's duration and admitted texts, with the article of the decree
   they come from; a new session changes that file). `GET /tracce/:id/correzione` (two points) answers a
   connected application only (a session gets 403) with `{ guida, traccia, origine, chiave }`: `guida` is

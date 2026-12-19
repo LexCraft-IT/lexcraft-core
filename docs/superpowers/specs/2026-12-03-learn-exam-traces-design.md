@@ -160,6 +160,17 @@ Before the switch is turned on: confirm the 70 traces are in the production data
 
 ## Part 1b: the donated collection
 
+**Superseded on 19 Dec 2026 (T210), as built.** Guglielmo, relayed by Alfred: «Ma mica li hanno scritti loro,
+sono tracce pubbliche. Pubblichiamo anche quelle». The text of an exam trace is an official act; any third-party
+collection may supply the traces the Ministry never published (it published 2000-2009 only), taken trace by
+trace, text only: never solutions, comments, schemes or the collection's titles, and never a trace the bank has
+from the official source. So no `soluzione` column and no `donata` state. The migration
+`20261219120000_lingo_traccia_testo_fonte` adds `testoFonte` (`MINISTERO_GIUSTIZIA`, existing rows; `TERZI`;
+`ORIGINALE`), `raccoltaNome` and `raccoltaUrl`; the contract adds `statoUtilizzo: 'da_verificare_ufficiale'`
+with `fonte: 'terzi'`, `raccolta` and `url` required; `origine` gains `raccolta` and `avviso` («Testo da una
+raccolta di terzi, non verificato sul testo ufficiale»); the list names the sessions with no written test
+(2020-2022, orale rafforzato). `apps/server/CLAUDE.md` holds the rules. The text below is the earlier design.
+
 39 acts of the sessions 2010 to 2019 and 2023 to 2025 (13 each for civil, criminal, administrative), already in the
 import contract's shape in a local folder, plus the collection's solutions, which no step has read yet.
 
