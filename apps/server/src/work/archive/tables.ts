@@ -133,6 +133,11 @@ export const LEFT_OUT: Record<string, string> = {
   LingoTraccia: ONLINE,
   LingoCard: ONLINE,
   LingoCardAncora: ONLINE,
+  // The community's cards (T209): a card's decisions, the votes, reports and additions to one's review.
+  LingoCardSentenza: ONLINE,
+  LingoVotoComunita: ONLINE,
+  LingoSegnalazioneCard: ONLINE,
+  LingoSchedaAggiunta: ONLINE,
   LingoValidazioneCard: ONLINE,
   LingoTestoVersione: ONLINE,
   LingoAccettazioneTesto: ONLINE,
