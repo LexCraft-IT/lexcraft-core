@@ -3,7 +3,10 @@
 import { randomBytes } from 'node:crypto';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser } from '../helpers';
+import { app, authHeader, cookieOnly, createTestUser, prisma, request, type TestUser, communityLicenceForNewUsers } from '../helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 import { COMMUNITY_READ_SCOPE, DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
 import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
 import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from '../../src/middleware/desktopToken';
