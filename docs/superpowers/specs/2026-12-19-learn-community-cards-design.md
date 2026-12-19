@@ -63,10 +63,14 @@ distinction, case, form of an act), `formato` how it is asked.
   on one's own card. A vote orders the public list and is shown to the validators; it never changes the state and
   earns no XP (a vote that pays invites voting for points).
 - `lingo_segnalazioni_card`: the Forum's report shape (`article_thread_reports`): reason (the Forum's closed list),
-  details, status, a copy of the card's text at the time (`testo_segnalato`, erased 90 days after closing, as the
-  Forum's), who resolved it and when. Unique `(card_id, utente_id)`; reporter `ON DELETE SET NULL`.
+  details, status, a copy of the card's text at the time (`testo_segnalato`, erased 90 days after closing; details
+  and the moderator's note after 12 months, G-503, as the Forum's), who resolved it and when. Unique
+  `(card_id, utente_id)`; reporter `ON DELETE SET NULL`. `card_id` has **no foreign key**, as the Forum's reports
+  (they outlive their glossa): an author cannot erase the reports on a card by withdrawing and trashing it.
 - `lingo_cards.nascosta_il TIMESTAMP NULL`, `nascosta_motivo TEXT NULL` (the Forum's categories): a moderator hides a
-  reported card; hidden cards leave the public list and everyone else's review, and come back when shown again.
+  reported card; hidden cards leave the public list, the panel under the article (`routes/lingoArticolo.ts`) and
+  everyone else's review, and come back when shown again. Hiding survives a withdrawal: a hidden card cannot be
+  proposed again until a moderator shows it.
 - `lingo_schede_aggiunte (utente_id CASCADE, card_id CASCADE, created_at)`, primary key `(utente_id, card_id)`: the
   cards a person added to their review from the public page.
 - `lingo_cards.senza_dati_personali_il TIMESTAMP NULL`: when the author ticked the box on the current proposal; set
@@ -125,10 +129,11 @@ Each card: the card's fields, its anchors and decisions, its licence, `autore` (
 name, «utente cancellato» when the account is gone, «nome ritirato» when the owners withdrew it; a person without a
 Forum profile is shown by their username, as in a glossa), `punteggio` (sum of votes), `mioVoto`, `aggiunta`
 (in my review), `mia` (I wrote it). `GET /api/lingo/comunita/:id` reads one, 404 for hidden or private cards except
-to its author and to moderators.
+to its author and to the moderators of its subject (`moderatesSubject`).
 
 ### 4.3 Community actions (session only)
 
+- Daily limits per person, as the Forum's (`forum/limits.ts`): votes, reports, proposals.
 - `PUT /api/lingo/comunita/:id/voto { valore: 1 | -1 | 0 }` (0 removes). Not one's own card (409).
 - `POST /api/lingo/comunita/:id/segnala { motivo, dettagli? }`, once per person and card (409 on the second).
 - `POST /api/lingo/comunita/:id/aggiungi` and `DELETE …/aggiungi`: in and out of my review.
@@ -137,10 +142,29 @@ to its author and to moderators.
 
 ### 4.4 Who validates
 
-A validator is a person with `lingoValidatore` or a Forum validator of the card's subject (`forum_subject_roles`,
-role `validator`): the two roles already mean the same thing and are given by the same administrators. The rule
-(`stateAfterVotes`) and the thresholds stay; the threshold «one validator decides» is the administrator's setting
-`SOGLIA_APPROVAZIONI = 1`, which this round does not change in code (the owners set it from the admin screen).
+As today: a person with `lingoValidatore`, given by an administrator. The Forum's subject validators
+(`forum_subject_roles`) are not folded in: the queue, the mission «convalida» and the account's flag read
+`lingoValidatore` alone, and widening them is a change of its own. The rule (`stateAfterVotes`) and the thresholds
+stay; «one validator decides» is the administrator's setting `SOGLIA_APPROVAZIONI = 1`, set from the admin screen.
+
+### 4.4b Others' data on a card (withdrawal, trash, deletion)
+
+Once a card is public, other people's data hang on it: their review states and history, their additions, their votes.
+Today's code assumes a personal card has none (`trash/trash.ts`), and the cascades would erase them. So:
+
+- `ritira` (and «Togli i miei contributi») is refused with 409 when someone else has added the card, reviewed it or
+  voted on it: the author may instead «togliere» it (`removeOwnCommunityCard`, G-556), which keeps it without the
+  author's name. That function counts additions and votes among «others use it».
+- A card archived by the validators leaves everyone else's review (the scope reads only proposed and validated cards);
+  if its author then trashes it or deletes the account, the others' orphaned review rows of it go with it. They were
+  already out of every queue; the export taken before keeps them.
+- The trash keeps a card's decisions (`CARD_PAYLOAD`, `restoreCards`, a course's `moduleRows`) as it keeps its anchors.
+
+### 4.4c Names on cards proposed under v1
+
+The v1 notice did not say the author's name would be shown, and until now no screen showed it. A card proposed
+under v1 is shown with «autore non indicato» until its author proposes again under v2 (after a withdrawal) or
+accepts v2. The name is shown only under v2 or later.
 
 ### 4.5 Proposing
 
@@ -150,25 +174,30 @@ text acceptance (v2) is asked once per person and version, as today; the box is 
 ### 4.6 Review
 
 `reviewScope` gains a branch: the cards in `lingo_schede_aggiunte` for the person, in `PROPOSTA_COMMUNITY` or
-`VALIDATA`, not hidden. The validated branch and one's own branch exclude hidden cards too (one's own hidden card
-stays in one's own review: the author still studies it).
+`VALIDATA`, not hidden. The community's validated branch excludes hidden cards too; one's own branch does not (the
+author still studies their own hidden card).
 
 `POST /api/lingo/srs/revisioni` gains `risposta` for the new formats: `{ vero: boolean }` or `{ lacune: string[] }`.
 The server decides `esatta` (§5) and enforces the grade: wrong → the grade is 1 («Di nuovo») whatever was sent;
-right → the sent grade must be 2–4 (400 on 1). Question-and-answer cards are graded as today, without `risposta`.
+right → the sent grade must be 2–4 (400 on 1). A true/false or fill-in-the-blank grade without `risposta`, or with
+the wrong shape or number of gaps, is a 400; a question-and-answer grade with `risposta` is a 400 too.
+
+The short lessons (`lingo/lessons.ts`) pair a question with its answer: they take question-and-answer cards only.
 
 ### 4.7 Moderation
 
 The Forum's queue (`GET /api/forum/moderation/reports`) and resolution gain the kind `card`: the card's text, its
 reports with their copies, the subject, and «hide» / «dismiss», logged in `forum_moderation_log` as for glosse. A
-subject's moderators moderate its cards. The Forum's notifications are tied to a glossa (`thread_id` is required), so
+subject's moderators moderate its cards; «mostra di nuovo» undoes a hiding. Appeals (`forum_appeals`) are tied to a
+glossa and are not offered for cards in this round. The Forum's notifications are tied to a glossa (`thread_id` is required), so
 this round sends none: the author sees «Nascosta dai moderatori» and the reason on the card in «Le mie schede».
 
 ### 4.8 Accounts
 
 - Deletion: votes and additions go with the account (CASCADE); reports keep their row without the reporter; cards
   follow the current rule (personal ones deleted, community ones kept without the author).
-- Export («Esporta tutto», `GET /auth/export`): the person's votes, reports (without others' data) and additions.
+- Export («Esporta tutto», `GET /auth/export`): the person's votes, reports (without others' data) and additions;
+  the cards' decisions and the reviews' `esatta`.
 - «Togli i miei contributi»: unchanged for cards (`removeOwnCommunityCard`).
 
 ### 4.9 Privacy notice
@@ -186,7 +215,8 @@ new formats the answer can be checked, so the check decides part of the grade:
 
 - **True/false.** Two buttons, «Vero» and «Falso». Wrong: the card shows the right answer and the reason, and the
   grade is 1, «Di nuovo» (a lapse). Right: the reason is shown and the person picks «Difficile», «Bene» or «Facile»
-  (how sure they were); «Di nuovo» is not offered. A guess right by chance is common with two options: the person
+  (how sure they were); «Di nuovo» is not offered. The courses' mastery reads `rating >= 3`
+  (`courseProgress.ts`), as for question-and-answer: a right answer marked «Difficile» is not yet mastered. A guess right by chance is common with two options: the person
   says it with «Difficile».
 - **Fill-in-the-blank.** One field per gap. A gap is right when the answer equals one alternative after: Unicode
   NFC, lower case, spaces collapsed and trimmed, final punctuation dropped. Accents count («e» is not «è»). All gaps

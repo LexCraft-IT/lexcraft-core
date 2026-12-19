@@ -9,13 +9,15 @@ an independent review before the merge. Learn is web only (G-776): nothing in le
 ### C1 — data and formats (`feat/lingo-community-cards-data`)
 1. Migration and `schema.prisma` (spec §3): enum `LingoCardFormato`; `lingo_cards.formato`, `vero`, `nascosta_il`,
    `nascosta_motivo`, `senza_dati_personali_il`; tables `lingo_card_sentenze`, `lingo_voti_comunita`,
-   `lingo_segnalazioni_card`, `lingo_schede_aggiunte`; `lingo_revisioni_srs.esatta`; CHECKs; text `PROPOSTA_SCHEDA`
-   v2 guarded by `WHERE NOT EXISTS`. Test: the migration applies on an empty throwaway Postgres and on one with v1 cards.
+   `lingo_segnalazioni_card` (no foreign key on the card), `lingo_schede_aggiunte`; `lingo_revisioni_srs.esatta`;
+   CHECKs; new versions of `PROPOSTA_SCHEDA` and `CONTRIBUTO_COMMUNITY` numbered «highest + 1». Test: the migration applies on an empty throwaway Postgres and on one with v1 cards.
 2. `lingo/cloze.ts`: parse `[[a|b]]` gaps, fill, normalise and compare answers. Unit tests first (TDD).
 3. `schemas/lingo/card.ts` and `lingo/planCards.ts`: `formato`, `vero`, `sentenze`, anchors 0–10; decisions
    resolved with `resolveDecisionReferences`; `risposta` filled for fill-in-the-blank. Tests: every format rule, a
    card with no anchor, a decision not resolved, an MCP body without the new fields.
-4. `lingo/cards.ts`, `serializeCard.ts`, `PATCH /:id`: write and read the new fields and the decisions.
+4. `lingo/cards.ts`, `serializeCard.ts`, `PATCH /:id`: write and read the new fields and the decisions; decisions
+   count in `MAX_REFERENCES_PER_CALL` and in the delegated cost; the trash keeps and restores them; the lessons take
+   question-and-answer cards only; the export carries them.
 5. `POST /api/lingo/srs/revisioni`: `risposta`, `esatta`, the grade enforced (spec §4.6, §5). Tests: wrong → 1, right
    with 1 → 400, question-and-answer unchanged.
 
@@ -23,14 +25,16 @@ an independent review before the merge. Learn is web only (G-776): nothing in le
 1. `routes/lingoComunita.ts`: list and read (spec §4.2), vote, report, add/remove (§4.3); mounted at
    `/api/lingo/comunita`; delegated table: read only, `lingo:cards:read`.
 2. `reviewScope`: added cards, hidden cards out (§4.6); `votableWhere` and the queue: hidden out, score and reports in.
-3. Validators: `lingoValidatore` or Forum validator of the subject (§4.4), in the queue and in the vote.
+3. Others' data (§4.4b): `ritira` refused when others use the card; `removeOwnCommunityCard` counts additions and
+   votes; names under v1 hidden (§4.4c); hidden cards out of `lingoArticolo`; daily limits.
 4. `proponi`: `senzaDatiPersonali` required and stored; `ritira` clears it (§4.5).
 5. Account: export of votes, reports, additions; deletion tests (§4.8).
 6. Tests: each refusal (own card, hidden, private, second report, no session), ordering, pagination.
 
 ### C3 — moderation and notice (`feat/lingo-community-cards-moderation`)
 1. `forum/reportQueue.ts` and `forumModerationController`: kind `card` (queue, hide, dismiss, log, the 90-day erasure
-   of the copy in `forum/sweep.ts`).
+   of the copy, 12 months for details and notes, in `forum/sweep.ts`); «mostra di nuovo»; hidden cards readable by the
+   moderators of their subject.
 2. `docs/privacy/informativa-web.md`: the cards of Learn in §4 (spec §4.9), word for word as the web's copy.
 
 ### C4 — the Forum's licence accepted (`feat/forum-licence-acceptance`, after the cards)
