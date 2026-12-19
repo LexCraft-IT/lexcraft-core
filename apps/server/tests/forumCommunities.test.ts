@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // The Forum's communities by subject (spec 2026-11-14-forum-community-server-design §C; D-214, D-267,
 // G-478): moderators and validators per subject, appointed by the owners; a number of validations makes a

@@ -1,7 +1,10 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { sweepCommunity } from '../src/forum/sweep';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // The Community's data (spec 2026-10-20-forum-community-glosse-design, pull request 1): contributions
 // outlive their author's account (G-307), a report keeps a copy of what it reported (G-308), the feed's
