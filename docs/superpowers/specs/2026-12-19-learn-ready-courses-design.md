@@ -1,6 +1,6 @@
 # Learn: ready-made courses for the bar exam (T209, second part)
 
-Date: 19 December 2026. Status: short design, **questions open for the owner (§6)**; nothing to build before his answers.
+Date: 19 December 2026. Status: short design, **decided by the owner on 19 December (§6, G-825…G-829)**; to plan and build after the community's cards.
 
 ## 1. What was asked
 
@@ -25,21 +25,30 @@ updated, then stops for the answers.
 
 ## 3. How a ready course is built
 
-1. **An editorial account**, «LexCraft — Redazione», an ordinary account with a new flag set by an administrator
-   (`users.lingo_redazione`, read from the database on each call, as `lingoValidatore`). Only its courses can be
-   ready courses; the flag is what makes a course public, not anything a body says.
-2. **The drafting**: an agent (Azzone's line, the Gymnasium) connects to the editorial account through MCP and builds
+1. **The signature** (G-826: «Uno di voi due, con il proprio nome»): a ready course is signed by one of the two
+   owners, with their own name. Which one is said per course, never fixed in code: a field of the course,
+   `lingo_corsi.firmatario_id` (a user), set by an administrator, shown as «a cura di <nome>» from that person's
+   Forum profile. The course is written on the signer's account; the signer's account carries a flag set by an
+   administrator (`users.lingo_redazione`, read from the database on each call, as `lingoValidatore`), and only a
+   flagged account's course can be made ready.
+2. **The drafting**: an agent (Azzone's line, the Gymnasium) connects to the signer's account through MCP and builds
    each course with the existing tools, from:
    - the **traces** of the subject (T210: ministry's and third parties' collections, marked as such): each module
-     opens on the traces that test it, the final exam is a trace to write under the exam's conditions (the
-     simulation of `/learn/tracce/:id/simulazione`, corrected by the learner's own AI, G-669);
+     opens on the traces that test it;
+   - **the final exam is both** (G-827: «Tutti e due»): a written trace under the exam's conditions (the simulation
+     of `/learn/tracce/:id/simulazione`, corrected by the learner's own AI, G-669) and the A1 quiz on the course's
+     cards; the course is passed when both are;
    - the **norms and decisions** the traces call for, in the course's dossier (resolved at the source, as any dossier);
-   - **cards**: new course cards written for it, and the community's validated cards on the same institutes offered
-     beside them (referenced, never copied: they keep their author and licence).
-3. **The review**: a person checks each module before the course opens (the owners, or someone they name: §6, Q1).
-   Until then the course is the editorial account's private course, as today.
-4. **Opening**: an administrator marks it ready (`lingo_corsi.pronto_il`); from then it is listed to everyone in
-   «Percorsi», with «a cura della Redazione di LexCraft» and the date of its last revision.
+   - **cards**: the course's own cards only (G-828: «No, per ora solo le schede del percorso»); the community's
+     cards are not offered inside a course for now.
+3. **The review** (G-825: «I validatori di Learn»): Learn's validators (`lingoValidatore`) review each module and
+   its cards before the course opens, in a queue of their own beside «Da validare»: approve, or a remark the agent
+   answers with a correction. A module opens when every item is approved by a validator. Until the whole course is
+   approved it is the signer's private course, as today.
+4. **Opening**: an administrator marks it ready (`lingo_corsi.pronto_il`) once the validators approved it; from then
+   it is listed to everyone in «Percorsi», «a cura di <the signer's name>», with the date of its last revision.
+5. **The order** (G-829): «Esame di avvocato: civile» first, built, reviewed and opened before penale and
+   amministrativo are started.
 
 ## 4. Enrolling and studying
 
@@ -47,38 +56,37 @@ updated, then stops for the answers.
   course's cards enter their review module by module, as they do for the author today (§2 (c)).
 - Progress, mastery, the goal and the exam date are each learner's, in the tables that already hold them per
   enrolment.
-- A learner's questions or flags on an item go to the editorial account's queue (the item report that exists,
+- A learner's questions or flags on an item go to the validators and the signer (the item report that exists,
   `POST /:id/domande/:domandaId/segnala`).
 
 ## 5. How a ready course is updated
 
-- **Corrections in place**: a wrong answer, a stale norm, a better explanation are edited by the editorial account;
+- **Corrections in place**: a wrong answer, a stale norm, a better explanation are edited on the signer's account and
+  reviewed by a validator as at the opening;
   enrolled learners see the corrected item at their next pass; a card corrected keeps its review history.
 - **New modules** are added at the end of the programme (`moduliPrevisti` grows); a learner who had passed the course
   keeps «superato» and sees the new modules as optional.
 - **Nothing is removed under an enrolled learner**: a module that is wrong is hidden from new enrolments and marked
   «ritirato» for the others, with their progress kept.
 - **The law changes**: the dossier's norms are watched as any saved norm (the existing watcher); a change opens a
-  task for the editorial account, and the affected items say «in revisione» until corrected.
+  task for the signer's account, and the affected items say «in revisione» until corrected.
 - Each revision is dated on the course's page («ultima revisione: …»).
 
-## 6. Questions for Guglielmo (with my recommendation)
+## 6. The owner's decisions (19 December 2026, from the dashboard)
 
-1. **Who reviews a course before it opens?** (a) the owners themselves; (b) one person they name per subject;
-   (c) the validators of Learn. *Recommendation: (b), with the owners' final word for the first three.*
-2. **The editorial account**: a new account «LexCraft — Redazione» (recommended), or courses signed by an owner?
-3. **The final exam**: a written trace under the exam's conditions (recommended, it is what the exam is), the
-   existing quiz exam of A1, or both?
-4. **The community's cards inside a course**: referenced beside the course's own cards (recommended), or none until
-   A3 is designed?
-5. **The order**: civile first, then penale and amministrativo (recommended: one course fully reviewed before the
-   next), or all three in parallel?
+| G | Question | Answer, word for word |
+| --- | --- | --- |
+| G-825 | Who reviews a course before it opens | «I validatori di Learn» |
+| G-826 | Who signs it | «Uno di voi due, con il proprio nome» (which one per course: a field, not fixed) |
+| G-827 | The final exam | «Tutti e due» (a written trace under exam conditions, and the quiz on the cards) |
+| G-828 | The community's cards inside a course | «No, per ora solo le schede del percorso» |
+| G-829 | The order | «Prima civile, poi penale e amministrativo» |
 
 ## 7. What the build needs (after the answers)
 
-One migration (reserved through Alfred): `users.lingo_redazione`, `lingo_corsi.pronto_il`, the `ritirato` mark on a
-module. Server: enrolment of others in a ready course, the dossier's copy, course cards in enrolled learners' review,
+One migration (reserved through Alfred): `users.lingo_redazione`, `lingo_corsi.pronto_il`, `lingo_corsi.firmatario_id`,
+the validators' approval of a module's items, the `ritirato` mark on a module. Server: enrolment of others in a ready course, the dossier's copy, course cards in enrolled learners' review,
 the list of ready courses. Web: «Percorsi» lists the ready courses with «Iscriviti»; the empty page explains how to ask
 one's own AI for a course: «Collega la tua app di IA (Impostazioni → Collega un'app AI) e chiedile: “Crea un percorso
 di Learn su …”: userà gli strumenti di LexCraft per scriverlo nel tuo account». The courses' content is written by the
-agent on the editorial account, not in the repository.
+agent on the signer's account, not in the repository.
