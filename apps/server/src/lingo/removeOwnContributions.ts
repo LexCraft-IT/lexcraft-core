@@ -1,6 +1,7 @@
 import type { LingoCardStato, Prisma } from '../lib/db';
 import { AppError } from '../middleware/errorHandler';
 import { canTransition } from './cardStates';
+import { CARD_INCLUDE } from './serializeCard';
 
 /**
  * Removing one's own contributions to Learn before leaving (G-502): a card the community took up, and the reason
@@ -76,6 +77,6 @@ export async function withdrawOwnProposal(tx: Prisma.TransactionClient, userId: 
   return tx.lingoCard.update({
     where: { id: cardId },
     data: { stato: 'BOZZA_PERSONALE', propostaTestoId: null },
-    include: { ancore: true },
+    include: CARD_INCLUDE,
   });
 }

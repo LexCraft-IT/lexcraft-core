@@ -69,8 +69,15 @@ describe('createLingoCard', () => {
     expect(stray.isPrimary).toBe(false);
   });
 
-  it('refuses a card without a norm and writes nothing', async () => {
-    await expect(createLingoCard(author.id, cardInput({ ancore: [] }))).rejects.toBeInstanceOf(ZodError);
+  it('creates a card about an institute alone, with no norm (T209, the owner’s answer 3)', async () => {
+    const card = await createLingoCard(author.id, cardInput({ ancore: [] }));
+    expect(card.ancore).toEqual([]);
+    expect(await prisma.lingoCard.count()).toBe(1);
+  });
+
+  it('refuses more than ten anchors and writes nothing', async () => {
+    const many = Array.from({ length: 11 }, (_, i) => anchor({ articleId: `art_${1400 + i}` }));
+    await expect(createLingoCard(author.id, cardInput({ ancore: many }))).rejects.toBeInstanceOf(ZodError);
     expect(await prisma.lingoCard.count()).toBe(0);
   });
 

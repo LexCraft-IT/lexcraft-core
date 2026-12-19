@@ -10,7 +10,7 @@ import { settleMissions } from '../lingo/missions';
 import { hasNoNul } from '../lingo/noNul';
 import { cardInputSchema, planCards } from '../lingo/planCards';
 import { REVIEWABLE_OWN_STATES } from '../lingo/reviewQueue';
-import { serialize } from '../lingo/serializeCard';
+import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
 import { currentText, hasAccepted, serializeText } from '../lingo/texts';
 import { romeDay, startOfRomeDay } from '../lingo/studyDay';
 import { lingoCardCreateSchema } from '../schemas/lingo/card';
@@ -41,7 +41,7 @@ router.use(authenticate);
 router.param('id', (_req, _res, next, id: string) => next(hasNoNul(id) ? undefined : new AppError(404, 'Scheda non trovata.')));
 
 export const MAX_CARDS_PER_CALL = 10;
-/** Distinct anchor references checked against the sources in one call, as a cost cap (each one is fetched). */
+/** Distinct anchor and decision references checked against the sources in one call, as a cost cap (each one is fetched). */
 export const MAX_REFERENCES_PER_CALL = 20;
 
 // A course's cards (Percorsi, A1; spec 2026-10-23 §10.5): the call names the module, each card the competences it
@@ -53,7 +53,7 @@ const createSchema = z
   .refine((body) => body.cards.every((card) => (card.competenze !== undefined) === (body.moduloId !== undefined)), {
     message: 'Con un modulo ogni scheda indica le sue competenze; senza modulo nessuna.',
   })
-  .refine((body) => new Set(body.cards.flatMap((card) => card.ancore.map((a) => a.riferimento))).size <= MAX_REFERENCES_PER_CALL, {
+  .refine((body) => new Set(body.cards.flatMap((card) => [...card.ancore.map((a) => a.riferimento), ...card.sentenze.map((d) => `sentenza:${d.riferimento}`)])).size <= MAX_REFERENCES_PER_CALL, {
     message: `Al massimo ${MAX_REFERENCES_PER_CALL} riferimenti diversi per chiamata.`,
   });
 const listSchema = z.object({
@@ -81,7 +81,7 @@ const trashSchema = z.object({ cardIds: z.array(z.string().min(1).max(64).refine
  */
 const reviewedBy = (userId: string) =>
   ({
-    ancore: true,
+    ...CARD_INCLUDE,
     statiRipasso: { where: { utenteId: userId } },
     modulo: { select: { id: true, corsoId: true, titolo: true, stati: { where: { iscrizione: { utenteId: userId } }, select: { fattoGiorno: true } } } },
   }) satisfies Prisma.LingoCardInclude;
@@ -265,7 +265,7 @@ router.post('/:id/proponi', async (req, res) => {
     const card = await tx.lingoCard.update({
       where: { id: req.params.id },
       data: { stato: 'PROPOSTA_COMMUNITY', propostaTestoId: current.id },
-      include: { ancore: true },
+      include: CARD_INCLUDE,
     });
     // «Proponi una scheda» (G-314), in the proposal's transaction: once per card in its life (Gymnasium XP spec §3.4).
     const xp = await settleMissions(tx, req.user!.id, romeDay(new Date()), { tipo: 'proposta', cardId: card.id, materia: card.materia });
@@ -311,6 +311,7 @@ router.patch('/:id', async (req, res) => {
     const current = await tx.lingoCard.findUniqueOrThrow({ where: { id: req.params.id }, select: { stato: true } });
     if (current.stato !== 'BOZZA_PERSONALE') throw new AppError(409, 'Solo una bozza si può modificare.');
     await tx.lingoCardAncora.deleteMany({ where: { cardId: req.params.id } });
+    await tx.lingoCardSentenza.deleteMany({ where: { cardId: req.params.id } });
     // The origin columns are not touched: they say who created the card, and an edit by hand keeps it.
     return tx.lingoCard.update({
       where: { id: req.params.id },
@@ -318,6 +319,8 @@ router.patch('/:id', async (req, res) => {
         materia: card.materia,
         istituto: card.istituto,
         tipo: card.tipo,
+        formato: card.formato,
+        vero: card.vero ?? null,
         domanda: card.domanda,
         risposta: card.risposta,
         spiegazione: card.spiegazione ?? null,
@@ -330,8 +333,9 @@ router.patch('/:id', async (req, res) => {
             isPrimary: a.isPrimary || (markFirstPrimary && i === 0),
           })),
         },
+        sentenze: { create: card.sentenze.map((s) => ({ decisionKey: s.decisionKey, etichetta: s.etichetta })) },
       },
-      include: { ancore: true },
+      include: CARD_INCLUDE,
     });
   });
   res.json(serialize(updated));

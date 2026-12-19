@@ -1,6 +1,7 @@
 import type { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { lingoCardCreateSchema } from '../schemas/lingo/card';
+import { CARD_INCLUDE } from './serializeCard';
 
 /**
  * Creates a study card as its author's personal draft, with its anchors, in a
@@ -11,7 +12,7 @@ import { lingoCardCreateSchema } from '../schemas/lingo/card';
  * route or an MCP tool, and neither may vouch for its own body. The author comes
  * from the session, never from the input, and the state starts at
  * `BOZZA_PERSONALE` whatever the input says (the schema refuses one that tries).
- * When no anchor is marked primary the first one is. `origin` is the connected
+ * When no anchor is marked primary the first one is (a card may have none, T209). `origin` is the connected
  * application acting for the author, taken by the route from the delegation and
  * never from the input; null when the author wrote the card in the web app. `course` ties the card to a
  * module and its competences (Percorsi, A1), checked by the route: such a card is marked `daPercorso` for good.
@@ -32,6 +33,8 @@ export async function createLingoCard(
       materia: card.materia,
       istituto: card.istituto,
       tipo: card.tipo,
+      formato: card.formato,
+      vero: card.vero ?? null,
       domanda: card.domanda,
       risposta: card.risposta,
       spiegazione: card.spiegazione,
@@ -49,7 +52,8 @@ export async function createLingoCard(
           isPrimary: a.isPrimary || (markFirstPrimary && i === 0),
         })),
       },
+      sentenze: { create: card.sentenze.map((s) => ({ decisionKey: s.decisionKey, etichetta: s.etichetta })) },
     },
-    include: { ancore: true },
+    include: CARD_INCLUDE,
   });
 }

@@ -144,8 +144,10 @@ describe('votes and texts to accept, when an account goes', () => {
   it('keeps a text version whose administrator is deleted, without its author', async () => {
     const writer = await createTestUser('votes-writer');
     await prisma.user.update({ where: { id: writer.id }, data: { isAdmin: true } });
+    // One above what the migrations wrote (T209 added a version): an administrator's own.
+    const next = (await prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'PROPOSTA_SCHEDA' }, orderBy: { versione: 'desc' } })).versione + 1;
     const version = await prisma.lingoTestoVersione.create({
-      data: { chiave: 'PROPOSTA_SCHEDA', versione: 2, titolo: 'T', corpo: 'C', conferma: 'Ok', azione: 'Vai', autoreId: writer.id },
+      data: { chiave: 'PROPOSTA_SCHEDA', versione: next, titolo: 'T', corpo: 'C', conferma: 'Ok', azione: 'Vai', autoreId: writer.id },
     });
     const admin = await createTestUser('votes-other-admin');
     await prisma.user.update({ where: { id: admin.id }, data: { isAdmin: true } });
@@ -154,7 +156,7 @@ describe('votes and texts to accept, when an account goes', () => {
     expect(response.status).toBe(204);
     const kept = await prisma.lingoTestoVersione.findUniqueOrThrow({ where: { id: version.id } });
     expect(kept.autoreId).toBeNull();
-    expect(kept.versione).toBe(2);
+    expect(kept.versione).toBe(next);
   });
 });
 
@@ -270,8 +272,8 @@ describe('exporting an account', () => {
     expect(response.status).toBe(200);
     expect(response.body.schemaVersion).toBe(1);
     expect(response.body.data.lingoRipassi).toEqual([
-      { cardId: first.id, dataRevisione: '2026-10-18T09:00:00.000Z', rating: 3, scheduledDays: 2, stability: 2.4, difficulty: 4.93, durataMs: 4200 },
-      { cardId: second.id, dataRevisione: '2026-10-19T09:00:00.000Z', rating: 4, scheduledDays: 9, stability: 8.2, difficulty: 4.1, durataMs: null },
+      { cardId: first.id, dataRevisione: '2026-10-18T09:00:00.000Z', rating: 3, scheduledDays: 2, stability: 2.4, difficulty: 4.93, durataMs: 4200, esatta: null },
+      { cardId: second.id, dataRevisione: '2026-10-19T09:00:00.000Z', rating: 4, scheduledDays: 9, stability: 8.2, difficulty: 4.1, durataMs: null, esatta: null },
     ]);
     expect(response.body.data.lingoPreferenze).toEqual({ nuoveAlGiorno: 12, ripassiAlGiorno: 10, materieComunita: ['DIRITTO_CIVILE', 'DIRITTO_PENALE'] });
   });
