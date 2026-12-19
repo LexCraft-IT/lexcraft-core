@@ -85,6 +85,8 @@ interface StoredReview {
   stability: number;
   difficulty: number;
   durataMs: number | null;
+  // Whether a checkable card's answer was right (T209); absent from what was trashed before it.
+  esatta?: boolean | null;
 }
 
 const itemSummary = (item: { itemType: string; content: unknown }): ItemSummary => ({
@@ -865,6 +867,7 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
       stability: log.stability,
       difficulty: log.difficulty,
       durataMs: log.durataMs,
+      esatta: log.esatta ?? null,
     })),
   });
 }

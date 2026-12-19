@@ -133,6 +133,31 @@ describe('the cards’ formats and sources', () => {
     expect((await prisma.lingoCardSentenza.findMany({ where: { cardId: id } })).map((s) => s.decisionKey)).toEqual(['corte_costituzionale:71:2020']);
   });
 
+  it('counts decisions in the references a call may check', async () => {
+    const refs = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ riferimento: `art. ${from + i} c.c.` }));
+    const decisions = Array.from({ length: 5 }, (_, i) => ({ riferimento: `Cass. civ. ${i + 1}/2024` }));
+    const response = await create([{ ...BASE, domanda: 'D', risposta: 'R', ancore: refs(10, 1000), sentenze: decisions }, { ...BASE, domanda: 'D', risposta: 'R', ancore: refs(6, 2000) }]);
+    expect(response.status).toBe(400);
+  });
+
+  it('exports a card’s decisions with the card', async () => {
+    const id = await createdId({ ...BASE, domanda: 'D', risposta: 'R', sentenze: [{ riferimento: 'Corte cost. n. 71/2020' }] });
+    const exported = await request(app).get('/api/auth/export').set(authHeader(alice));
+    expect(exported.status).toBe(200);
+    const card = exported.body.data.lingoCards.find((c: { id: string }) => c.id === id);
+    expect(card.sentenze).toEqual([expect.objectContaining({ decisionKey: 'corte_costituzionale:71:2020' })]);
+  });
+
+  it('builds the short lessons from question-and-answer cards only', async () => {
+    await prisma.lingoPreferenzeStudio.create({ data: { utenteId: alice.id, materieComunita: ['DIRITTO_CIVILE'] } });
+    for (let i = 0; i < 6; i++) {
+      await prisma.lingoCard.create({ data: { autoreId: alice.id, ...BASE, istituto: `I${i}`, formato: 'VERO_FALSO', vero: true, domanda: `D${i}`, risposta: `R${i}`, stato: 'VALIDATA' } });
+    }
+    const response = await request(app).post('/api/lingo/lezioni').set(authHeader(alice)).send({ materia: 'DIRITTO_CIVILE' });
+    expect(response.status).toBe(409);
+    expect(response.body.detail).toContain('ne hai 0');
+  });
+
   describe('the review of a checkable card (§5)', () => {
     const grade = (body: unknown) => request(app).post('/api/lingo/srs/revisioni').set(authHeader(alice)).send(body);
 
@@ -158,6 +183,15 @@ describe('the cards’ formats and sources', () => {
       const response = await grade({ cardId, rating: 3, risposta: { lacune: ['Scarsa', '1453'] } });
       expect(response.body.esito).toEqual({ esatta: false, lacune: [true, false] });
       expect(await prisma.lingoRevisioneSRS.findFirstOrThrow({ where: { cardId } })).toMatchObject({ rating: 1, esatta: false });
+    });
+
+    it('keeps whether the answer was right through the trash', async () => {
+      const cardId = await createdId(VF);
+      await grade({ cardId, rating: 3, risposta: { vero: false } });
+      await request(app).post('/api/lingo/cards/trash').set(authHeader(alice)).send({ cardIds: [cardId] });
+      const item = await prisma.trashEntry.findFirstOrThrow({ where: { userId: alice.id } });
+      expect((await request(app).post(`/api/trash/${item.id}/restore`).set(authHeader(alice))).status).toBeLessThan(300);
+      expect(await prisma.lingoRevisioneSRS.findFirstOrThrow({ where: { cardId } })).toMatchObject({ rating: 3, esatta: true });
     });
 
     it('refuses an answer for a question card and a missing one for a checkable card', async () => {
