@@ -152,6 +152,7 @@ describe('a row from a third-party collection (T210)', () => {
     ['without a page', { ...terzi, url: undefined }],
     ['from the Ministry', { ...terzi, fonte: 'ministero_giustizia' }],
     ['as verified official', { ...terzi, statoUtilizzo: 'ufficiale_verificato' }],
+    ['with a page that is not a web address', { ...terzi, url: 'javascript:alert(1)' }],
   ])('is refused %s', (_case, provenienza) => {
     expect(lingoTracciaImportRowSchema.safeParse(validRow({ provenienza })).success).toBe(false);
   });

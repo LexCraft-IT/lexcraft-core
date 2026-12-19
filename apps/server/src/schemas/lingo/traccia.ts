@@ -34,7 +34,12 @@ export const SOTTO_TIPO_ATTO = /^[a-z0-9]+(_[a-z0-9]+)*$/;
 export const lingoProvenienzaSchema = z
   .object({
     fonte: z.enum(['ministero_giustizia', 'terzi', 'originale']),
-    url: z.string().url().optional(),
+    // Shown to the reader as a link: a web page only, never a `javascript:` or `data:` address.
+    url: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), 'the collection\'s page is an http(s) address')
+      .optional(),
     /** The collection's name, shown to the reader with `url`: required for a text from third parties. */
     raccolta: z.string().trim().min(1).max(120).optional(),
     statoUtilizzo: z.enum(['ufficiale_verificato', 'da_verificare_ufficiale', 'da_verificare', 'escluso']),
