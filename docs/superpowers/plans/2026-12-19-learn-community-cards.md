@@ -23,7 +23,7 @@ an independent review before the merge. Learn is web only (G-776): nothing in le
 
 ### C2 — community routes (`feat/lingo-community-cards-routes`)
 1. `routes/lingoComunita.ts`: list and read (spec §4.2), vote, report, add/remove (§4.3); mounted at
-   `/api/lingo/comunita`; delegated table: read only, `lingo:cards:read`.
+   `/api/lingo/comunita`; the user's session only, none in the delegated table.
 2. `reviewScope`: added cards, hidden cards out (§4.6); `votableWhere` and the queue: hidden out, score and reports in.
 3. Others' data (§4.4b): `ritira` refused when others use the card; `removeOwnCommunityCard` counts additions and
    votes; names under v1 hidden (§4.4c); hidden cards out of `lingoArticolo`; daily limits.

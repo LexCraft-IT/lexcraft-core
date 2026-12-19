@@ -164,8 +164,9 @@ Today's code assumes a personal card has none (`trash/trash.ts`), and the cascad
 ### 4.4c Names on cards proposed under v1
 
 The v1 notice did not say the author's name would be shown, and until now no screen showed it. A card proposed
-under v1 is shown with «autore non indicato» until its author proposes again under v2 (after a withdrawal) or
-accepts v2. The name is shown only under v2 or later.
+under v1 is shown with «autore non indicato» until its author proposes it again under v2 (after a withdrawal): the
+name is shown only for a proposal made under v2 or later. Accepting v2 for another card does not name the author of
+the cards proposed before.
 
 ### 4.5 Proposing
 
