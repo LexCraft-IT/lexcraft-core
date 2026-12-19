@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // The Forum's votes up and down and the personal score (spec 2026-11-14-forum-community-server-design §A,
 // D-248): one vote per person per glossa or reply, +1 or -1, changed or withdrawn; never on one's own; an
