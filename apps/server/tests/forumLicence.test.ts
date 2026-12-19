@@ -41,6 +41,10 @@ describe('the Forum’s licence', () => {
     const text = await current();
     const threadId = (await post(alice, { ...GLOSSA, accettoTestoId: text.id })).body.id as string;
     expect((await reply(bob, threadId, { body: 'Condivido.' })).status).toBe(409);
+    // A refused reply writes nothing: no reply, no notification, no acceptance.
+    expect(await prisma.articleComment.count()).toBe(0);
+    expect(await prisma.forumNotification.count()).toBe(0);
+    expect(await prisma.lingoAccettazioneTesto.count({ where: { utenteId: bob.id } })).toBe(0);
     const written = await reply(bob, threadId, { body: 'Condivido.', accettoTestoId: text.id });
     expect(written.status).toBe(201);
     expect((await prisma.articleComment.findUniqueOrThrow({ where: { id: written.body.id } })).licenceTextId).toBe(text.id);
@@ -54,6 +58,9 @@ describe('the Forum’s licence', () => {
     const stale = await post(alice, { ...GLOSSA, accettoTestoId: v.id });
     expect(stale.status).toBe(409);
     expect(stale.body.richiedeTesto.id).toBe(next.id);
+    // A superseded id records no acceptance of anything.
+    expect(await prisma.lingoAccettazioneTesto.count({ where: { utenteId: alice.id, testoId: next.id } })).toBe(0);
+    expect(await prisma.lingoAccettazioneTesto.count({ where: { utenteId: alice.id } })).toBe(1);
   });
 
   it('leaves what was published before as it was, and asks nothing for an edit', async () => {
