@@ -77,12 +77,12 @@ describe('isRegistrableRedirectUri', () => {
 describe('the default allow-list (T214)', () => {
   const { allowedRedirectUris } = readOAuthConfig({});
 
-  it('registers Claude, ChatGPT and VS Code with their exact callbacks', () => {
+  it('registers Claude, ChatGPT and VS Code (stable and Insiders) with their exact callbacks', () => {
     for (const registration of [
       ['https://claude.ai/api/mcp/auth_callback'],
       ['https://chatgpt.com/connector_platform_oauth_redirect'],
-      // VS Code registers both together: one refused address refused the whole registration.
-      ['http://127.0.0.1:33418', 'https://vscode.dev/redirect'],
+      // VS Code registers all four together (microsoft/vscode#278512): one refused address refused the whole registration.
+      ['https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'],
     ]) {
       expect(registration.every((uri) => isRegistrableRedirectUri(uri, allowedRedirectUris))).toBe(true);
     }
@@ -94,7 +94,7 @@ describe('the default allow-list (T214)', () => {
       'https://chatgpt.com/connector/oauth/abc',
       'https://chatgpt.com.evil.test/connector_platform_oauth_redirect',
       'https://vscode.dev/redirect?x=1',
-      'https://insiders.vscode.dev/redirect',
+      'https://evil.vscode.dev/redirect',
       'http://vscode.dev/redirect',
       'cursor://anysphere.cursor-mcp/oauth/callback',
     ]) {

@@ -68,6 +68,15 @@ describe('POST /oauth/register', () => {
     expect(response.status).toBe(201);
   });
 
+  it("accepts VS Code's and ChatGPT's registrations as they send them (T214)", async () => {
+    const vscode = await registerClient({
+      redirect_uris: ['https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'],
+    });
+    expect(vscode.status).toBe(201);
+    const chatgpt = await registerClient({ redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] });
+    expect(chatgpt.status).toBe(201);
+  });
+
   // MCP 2026-07-28 asks clients to send `application_type` (SEP-837): an OpenID provider would refuse a loopback
   // redirect from a client it takes for a web one. This server is not one and attaches no rule to the field.
   it('accepts a registration that says its application_type, native or web', async () => {

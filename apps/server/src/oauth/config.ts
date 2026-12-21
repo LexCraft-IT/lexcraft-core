@@ -103,13 +103,15 @@ export interface OAuthConfig {
  * - Claude (claude.ai, the desktop and mobile apps), verified 2 October 2026;
  * - ChatGPT: its stable callback, the one it uses with an authorization server that announces RFC 9207's `iss`, as
  *   ours does (`authorization_response_iss_parameter_supported`);
- * - VS Code: it registers this address together with its loopback one (`http://127.0.0.1:33418`), so a registration
- *   without it was refused as a whole.
+ * - VS Code: it registers both its bounce pages, stable and Insiders, together with its loopback addresses
+ *   (microsoft/vscode#278512), so a registration without either was refused as a whole. The bounce page sends the
+ *   browser on to the editor; how it checks that destination is not published (vscode.dev is not open source).
  */
 export const DEFAULT_ALLOWED_REDIRECT_URIS = [
   'https://claude.ai/api/mcp/auth_callback',
   'https://chatgpt.com/connector_platform_oauth_redirect',
   'https://vscode.dev/redirect',
+  'https://insiders.vscode.dev/redirect',
 ];
 
 const list = (value: string | undefined, fallback: string): string[] =>
