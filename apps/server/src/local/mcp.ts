@@ -142,6 +142,30 @@ export const MCP_SOURCE_ROUTES = [
 ] as const;
 
 /**
+ * The study dossiers' routes (spec 2026-12-21-local-mcp-sources-design §2–3, phase 2, T216), under `/api`: what the
+ * dossier tools ask, and nothing else. A request on them carries the connection to `authenticate`
+ * (`middleware/channelDelegation.ts`), so the core treats it as a connected application online: study dossiers only
+ * (`practiceGate`, `listDossiers`, `refusePracticeKind`), notes proposed, deletions with its name. Left out: a dossier's
+ * update and deletion for good, its entries' edits and moves, the import, the sharing and the publishing, the
+ * snapshots, the trash's list, restore and emptying. A change here is a security change.
+ */
+export const MCP_STUDY_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
+  { method: 'GET', route: '/dossiers' },
+  { method: 'GET', route: '/dossiers/:id' },
+  { method: 'GET', route: '/dossiers/:id/items/:itemId/text' },
+  { method: 'POST', route: '/dossiers' },
+  { method: 'POST', route: '/dossiers/:id/norms' },
+  { method: 'POST', route: '/dossiers/:id/decisions' },
+  { method: 'POST', route: '/dossiers/:id/notes' },
+  { method: 'POST', route: '/dossiers/:id/trash-items' },
+  { method: 'POST', route: '/dossiers/:id/trash' },
+];
+/** How a study route is named in the channel's log and in `CONFIRMED_WRITES`: its whole path. */
+const STUDY_PREFIX = '/api';
+/** The study routes that send to the trash: confirmed, and counted with the day's deletions. */
+const STUDY_TRASH = new Set([`POST ${STUDY_PREFIX}/dossiers/:id/trash-items`, `POST ${STUDY_PREFIX}/dossiers/:id/trash`]);
+
+/**
  * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`; the rules', the
  * holidays' and the lists' writes, which move every term they compute; and the writes that trash rows or change who
  * sees what without a `DELETE` (the attack review of 8 December): a subjects' merge (the clashing parties go to the
@@ -151,6 +175,8 @@ export const MCP_SOURCE_ROUTES = [
 const CONFIRMED_WRITES = new Set([
   'PUT /holidays', 'PUT /lists/:list',
   'POST /subjects/:id/merge', 'PUT /groups', 'PUT /task-templates', 'PATCH /members/:id',
+  // A study dossier's entries, or the whole dossier, to the trash (T216), as Work's rows.
+  ...STUDY_TRASH,
 ]);
 export function isConfirmed(method: string, route: string): boolean {
   if (method === 'DELETE') return true;
@@ -167,16 +193,15 @@ export interface Matched {
   target: string | null;
   /** A read, whatever its method: a `GET` of Work, or a source's `POST`. */
   read: boolean;
+  /** A study dossier's route (`MCP_STUDY_ROUTES`): the request carries the connection to `authenticate`. */
+  study?: boolean;
+  /** A move to the trash without a `DELETE` (a study dossier's): logged and counted as a deletion. */
+  deletes?: boolean;
 }
 
-/** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
-export function matchRoute(method: string, rawPath: string): Matched | null {
-  if (method === 'POST' && (MCP_SOURCE_ROUTES as readonly string[]).includes(rawPath)) return { route: rawPath, target: null, read: true };
-  const prefix = '/api/work/';
-  if (!rawPath.startsWith(prefix)) return null;
-  const segments = rawPath.slice(prefix.length).split('/');
-  if (!segments.every((segment) => SEGMENT.test(segment))) return null;
-  for (const entry of MCP_ROUTES) {
+/** The entry of `routes` whose pattern the segments fit, with the first `:param`'s segment. */
+function fit(routes: ReadonlyArray<{ method: Method; route: string }>, method: string, segments: string[]): { route: string; target: string | null } | null {
+  for (const entry of routes) {
     if (entry.method !== method) continue;
     const pattern = entry.route.slice(1).split('/');
     if (pattern.length !== segments.length) continue;
@@ -188,9 +213,28 @@ export function matchRoute(method: string, rawPath: string): Matched | null {
       }
       return part === segments[at];
     });
-    if (fits) return { route: entry.route, target, read: method === 'GET' };
+    if (fits) return { route: entry.route, target };
   }
   return null;
+}
+
+/** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
+export function matchRoute(method: string, rawPath: string): Matched | null {
+  if (method === 'POST' && (MCP_SOURCE_ROUTES as readonly string[]).includes(rawPath)) return { route: rawPath, target: null, read: true };
+  const prefix = '/api/work/';
+  if (rawPath.startsWith(`${STUDY_PREFIX}/dossiers`)) {
+    const segments = rawPath.slice(`${STUDY_PREFIX}/`.length).split('/');
+    if (!segments.every((segment) => SEGMENT.test(segment))) return null;
+    const found = fit(MCP_STUDY_ROUTES, method, segments);
+    if (!found) return null;
+    const route = `${STUDY_PREFIX}${found.route}`;
+    return { route, target: found.target, read: method === 'GET', study: true, deletes: STUDY_TRASH.has(`${method} ${route}`) };
+  }
+  if (!rawPath.startsWith(prefix)) return null;
+  const segments = rawPath.slice(prefix.length).split('/');
+  if (!segments.every((segment) => SEGMENT.test(segment))) return null;
+  const found = fit(MCP_ROUTES, method, segments);
+  return found ? { ...found, read: method === 'GET' } : null;
 }
 
 // --- The store, which the local file holds (src/work/mcp.ts) ---------------------------------------------------------
@@ -439,7 +483,11 @@ export function mcpRoutes(channel: McpChannel | null): Router {
 
 /** Set on a request the channel lets through: Work's router reads it (`src/work/author.ts`). No header can set it. */
 export const MCP_REQUEST = Symbol.for('lexcraft.mcp.request');
-export type McpMark = { connectionId: string };
+export type McpMark = {
+  connectionId: string;
+  /** On a study route only: who the connection is, for `authenticate` (`middleware/channelDelegation.ts`). */
+  study?: { connectionId: string; client: string; access: McpAccess };
+};
 
 const TOOL = /^[a-z][a-z0-9_]{0,63}$/;
 /** What an event keeps as its target: a code the app made (P-001, P-001-A, E-007) or a row's uuid, nothing else. */
@@ -623,7 +671,7 @@ export function mcpListener({ store, api, accessToken, files, sources, now = Dat
     if (!matched.read && res.locals.access !== 'full') {
       return refuse(res, 403, { detail: 'Questa app AI è collegata in sola lettura.', error: 'mcp_read_only' });
     }
-    const kind = matched.read ? 'read' : kindOf(req.method);
+    const kind = matched.read ? 'read' : matched.deletes ? 'delete' : kindOf(req.method);
     const started = now();
     // The path's code or id, when it has the shape of one the app makes: a model may put a name in a path.
     const target = matched.target !== null && TARGET.test(matched.target) ? matched.target : null;
@@ -669,7 +717,9 @@ export function mcpListener({ store, api, accessToken, files, sources, now = Dat
       // The app's own sign-in, for the local profile; nothing of the MCP's token goes further.
       req.headers.authorization = `Bearer ${accessToken()}`;
       delete req.headers[CONFIRMATION_HEADER];
-      (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = { connectionId };
+      (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = matched.study
+        ? { connectionId, study: { connectionId, client: res.locals.client as string, access: res.locals.access as McpAccess } }
+        : { connectionId };
       handler(req, res, next);
     };
     if (kind !== 'delete') return go();

@@ -270,7 +270,7 @@ export const getDossier = async (req: Request, res: Response) => {
  */
 export const createDossier = async (req: Request, res: Response) => {
   const data = parseBody(createDossierSchema, req.body);
-  refusePracticeKind(data.kind);
+  refusePracticeKind(data.kind, req);
 
   const dossier = await prisma.$transaction(async (tx) => {
     await assertDossierRoom(tx, req.user!.id, { dossiers: 1 });
@@ -280,7 +280,7 @@ export const createDossier = async (req: Request, res: Response) => {
         description: data.description,
         color: data.color,
         tags: data.tags ?? [],
-        kind: data.kind ?? defaultDossierKind(),
+        kind: data.kind ?? defaultDossierKind(req),
         userId: req.user!.id,
         ...provenanceFromRequest(req),
       },
@@ -297,7 +297,7 @@ export const createDossier = async (req: Request, res: Response) => {
 export const updateDossier = async (req: Request, res: Response) => {
   const { id } = req.params;
   const data = parseBody(updateDossierSchema, req.body);
-  refusePracticeKind(data.kind);
+  refusePracticeKind(data.kind, req);
 
   // Check ownership (online, of a study dossier: `practiceGate` answers a practice first, this holds it again)
   const existing = await prisma.dossier.findFirst({

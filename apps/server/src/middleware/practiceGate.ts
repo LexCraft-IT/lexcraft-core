@@ -36,8 +36,8 @@ export function reachableFiled(): { AND?: [{ OR: [{ dossierId: null }, { dossier
 }
 
 /** The kind a new dossier takes when the body names none. */
-export function defaultDossierKind(): 'lavoro' | 'studio' {
-  return practicesInApp() ? 'studio' : 'lavoro';
+export function defaultDossierKind(req?: Request): 'lavoro' | 'studio' {
+  return practicesInApp() || req?.delegation ? 'studio' : 'lavoro';
 }
 
 // A dossier's id as Express routes it: the path matched without regard to case, the segment decoded (`%70` is `p`),
@@ -67,7 +67,9 @@ async function isPractice(userId: string, dossierId: string): Promise<boolean> {
  * a practice as a target by the query that reads it (`reachableDossiers`). Online only.
  */
 export async function practiceGate(req: Request, res: Response, next: NextFunction): Promise<void> {
-  if (!practicesInApp() || !req.user) return next();
+  // In the desktop app, for its AI applications on the study routes too (`channelDelegation`, T216): a practice is
+  // Work's, reached through Work's routes, never through a dossier's.
+  if ((!practicesInApp() && !req.delegation) || !req.user) return next();
   const dossierId = dossierIdOf(req);
   if (!dossierId) return next();
   try {
@@ -83,7 +85,12 @@ export async function practiceGate(req: Request, res: Response, next: NextFuncti
   next();
 }
 
-/** Online a body may not ask for a practice (G-800): `POST` and `PUT /dossiers`. */
-export function refusePracticeKind(kind: unknown): void {
-  if (practicesInApp() && kind === 'lavoro') throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
+/** The desktop app's AI applications: a practice is made with Work's tools, not as a dossier (T216). */
+export const PRACTICES_IN_WORK = 'Le pratiche dei clienti si gestiscono con gli strumenti di Work: da qui solo dossier di studio.';
+
+/** Online a body may not ask for a practice (G-800), nor an AI application of the desktop app: `POST` and `PUT /dossiers`. */
+export function refusePracticeKind(kind: unknown, req?: Request): void {
+  if (kind !== 'lavoro') return;
+  if (practicesInApp()) throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
+  if (req?.delegation) throw new AppError(403, PRACTICES_IN_WORK, 'practice_in_app');
 }
