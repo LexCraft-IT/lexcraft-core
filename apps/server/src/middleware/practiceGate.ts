@@ -35,6 +35,16 @@ export function reachableFiled(): { AND?: [{ OR: [{ dossierId: null }, { dossier
   return practicesInApp() ? { AND: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } : {};
 }
 
+/**
+ * The dossiers Work holds a practice on, trashed or not, for the desktop app's AI applications (T216): never listed to
+ * them, whatever their kind says. Empty online and for anyone else.
+ */
+export async function practiceDossiersHidden(req: Request): Promise<{ id?: { notIn: string[] } }> {
+  if (practicesInApp() || !req.delegation) return {};
+  const held = await prisma.$queryRaw<Array<{ id: string }>>`SELECT DISTINCT "dossier_id" AS "id" FROM "work_practices"`;
+  return held.length ? { id: { notIn: held.map((row) => row.id) } } : {};
+}
+
 /** The kind a new dossier takes when the body names none. */
 export function defaultDossierKind(req?: Request): 'lavoro' | 'studio' {
   return practicesInApp() || req?.delegation ? 'studio' : 'lavoro';
@@ -54,9 +64,15 @@ function dossierIdOf(req: Request): string | undefined {
   }
 }
 
-async function isPractice(userId: string, dossierId: string): Promise<boolean> {
+async function isPractice(userId: string, dossierId: string, channel = false): Promise<boolean> {
   const row = await prisma.dossier.findFirst({ where: { id: dossierId, userId }, select: { kind: true } });
-  return row !== null && row.kind !== 'studio';
+  if (row === null) return false;
+  if (row.kind !== 'studio') return true;
+  // In the desktop app, for its AI applications (T216): a dossier Work holds a practice on, trashed or not, is a
+  // practice whatever its kind says (the window can change a kind; a practice's facts must not follow it here).
+  if (!channel) return false;
+  const held = await prisma.$queryRaw<Array<{ one: number }>>`SELECT 1 AS "one" FROM "work_practices" WHERE "dossier_id" = ${dossierId} LIMIT 1`;
+  return held.length > 0;
 }
 
 /**
@@ -73,7 +89,7 @@ export async function practiceGate(req: Request, res: Response, next: NextFuncti
   const dossierId = dossierIdOf(req);
   if (!dossierId) return next();
   try {
-    if (await isPractice(req.user.id, dossierId)) {
+    if (await isPractice(req.user.id, dossierId, !practicesInApp() && Boolean(req.delegation))) {
       res.status(404).json({ detail: 'Dossier not found' });
       return;
     }

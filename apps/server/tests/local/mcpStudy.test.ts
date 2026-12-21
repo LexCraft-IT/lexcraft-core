@@ -232,6 +232,43 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
     expect(await prisma.dossier.findUnique({ where: { id: practice.id }, select: { kind: true } })).toEqual({ kind: 'lavoro' });
   });
 
+  it('answers a practice\'s own 404 on every study route, its entries\' text too', async () => {
+    const { practice, listener, auth } = await setUp();
+    const entry = await prisma.dossierItem.create({ data: { dossierId: practice.id, itemType: 'norm', title: 'Art. 2043 — codice civile', content: { tipo_atto: 'codice civile', numero_articolo: '2043' }, position: 0 } });
+    const tries: Array<[string, string, unknown?]> = [
+      ['POST', `/api/dossiers/${practice.id}/norms`, { references: ['art. 2043 c.c.'] }],
+      ['POST', `/api/dossiers/${practice.id}/decisions`, { references: ['Cass. civ., n. 31310/2024'] }],
+      ['GET', `/api/dossiers/${practice.id}/items/${entry.id}/text`],
+    ];
+    for (const [method, path, body] of tries) {
+      const answer = method === 'GET' ? await request(listener).get(path).set(auth) : await request(listener).post(path).set(auth).send(body as object);
+      expect(answer.status, path).toBe(404);
+    }
+    const path = `/api/dossiers/${practice.id}/trash-items`;
+    const yes = await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', tool: 'lexcraft_elimina_voci_dossier', method: 'POST', path });
+    const trashed = await request(listener).post(path).set(auth).set(CONFIRMATION_HEADER, yes.body.ticket as string).send({ itemIds: [entry.id] });
+    expect(trashed.status).toBe(404);
+    expect(await prisma.dossierItem.count({ where: { dossierId: practice.id } })).toBe(1);
+  });
+
+  it('keeps a practice of Work hidden even when its dossier\'s kind was changed to study', async () => {
+    const { user, study, listener, auth } = await setUp();
+    const made = await request(listener).post('/api/work/practices').set(auth).send({});
+    expect(made.status).toBe(201);
+    const held = await prisma.$queryRaw<Array<{ id: string }>>`SELECT "dossier_id" AS "id" FROM "work_practices" WHERE "code" = ${made.body.code as string}`;
+    const dossierId = held[0].id;
+    await prisma.dossier.update({ where: { id: dossierId }, data: { kind: 'studio' } });
+    const list = await request(listener).get('/api/dossiers').set(auth);
+    expect(list.body.map((d: { id: string }) => d.id)).toEqual([study.id]);
+    expect((await request(listener).get(`/api/dossiers/${dossierId}`).set(auth)).status).toBe(404);
+    expect((await request(listener).post(`/api/dossiers/${dossierId}/notes`).set(auth).send({ text: '[PROVA] nota' })).status).toBe(404);
+    // Work's own routes are Work's, with no delegation: the practice is there for them.
+    const practices = await request(listener).get('/api/work/practices').set(auth);
+    expect(practices.status).toBe(200);
+    expect(JSON.stringify(practices.body)).toContain(made.body.code as string);
+    expect(user.id).toBeTruthy();
+  });
+
   it('reads an entry\'s text as a connected application, not as the lawyer\'s window', async () => {
     const { study, listener, auth } = await setUp();
     const item = await prisma.dossierItem.create({

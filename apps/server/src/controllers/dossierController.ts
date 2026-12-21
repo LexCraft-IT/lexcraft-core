@@ -24,7 +24,7 @@ import { importStudyDossiers, spendStudyImport } from '../services/studyImport';
 import { readableContent } from '../utils/publishedContent';
 import { assistantFieldsOf, assistantViewFor, type AssistantView } from '../assistant/notes';
 import { partOf } from '../norms/parts';
-import { defaultDossierKind, reachableDossiers, refusePracticeKind } from '../middleware/practiceGate';
+import { defaultDossierKind, practiceDossiersHidden, reachableDossiers, refusePracticeKind } from '../middleware/practiceGate';
 
 /** Who created a row: the connected application when the request is delegated, else nobody (the user). */
 export function provenanceFromRequest(req: Request) {
@@ -239,7 +239,7 @@ export const listDossiers = async (req: Request, res: Response) => {
   const dossiers = await prisma.dossier.findMany({
     // Online, study dossiers only: the practices are the desktop app's (T170 for a connected application, G-800 for
     // the web). The desktop app's own server lists them all, but to a connected application.
-    where: { userId: req.user!.id, ...(req.delegation ? { kind: 'studio' as const } : reachableDossiers()) },
+    where: { userId: req.user!.id, ...(req.delegation ? { kind: 'studio' as const } : reachableDossiers()), ...(await practiceDossiersHidden(req)) },
     include: DOSSIER_INCLUDE,
     orderBy: { createdAt: 'desc' },
   });
