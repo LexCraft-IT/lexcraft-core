@@ -384,10 +384,14 @@ async function main(): Promise<void> {
     record: (event) => mcpStore.record(event),
     live: () => mcpStore.listLive(),
   });
+  // The sources' reads an AI application asks (T214): the window's routes, with the same switch and the same account.
+  const { localSources } = await import('./sources');
+  const channelSources = localSources('local', onlineOrigin ? { origin: onlineOrigin, access } : null, { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() });
   const mcpServer = http.createServer(mcpListener({
     store: mcpStore,
     files: mcpFiles,
     api: whenReady(gate.pass, app),
+    sources: channelSources,
     accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email, profile.tokenVersion),
   }));
   let mcpOpen = false;

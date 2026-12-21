@@ -131,7 +131,8 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
 /**
  * The sources' reads (spec 2026-12-21-local-mcp-sources-design §3, T214): `POST` on these paths of the server's root,
  * exactly, and nothing under them. `POST` because the body carries the reference; each is a read, so a «Solo
- * leggere» connection is let through for them. They reach `localSources` (`sources.ts`) as the window's requests do:
+ * leggere» connection is let through for them. They reach `localSources` (`sources.ts`, the listener's `sources`, built
+ * by `main.ts` with the window's switch and account) as the window's requests do:
  * the lawyer's switch decides where the text is read, and `BODY_FIELDS` what leaves the computer. A change here is a
  * security change.
  */
@@ -461,6 +462,11 @@ export interface McpListenerOptions {
   accessToken: () => string;
   /** The files an application asks for; without it there is no such door (404). */
   files?: McpFileRequests;
+  /**
+   * The sources' routes (`localSources`, `sources.ts`), for `MCP_SOURCE_ROUTES`: they live beside the app, not in it
+   * (the window's server mounts them before `/api`). Without it those routes answer 404.
+   */
+  sources?: RequestHandler;
   now?: () => number;
 }
 
@@ -470,7 +476,7 @@ const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
 const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
 
 /** The handler of the channel's listener (spec §3). */
-export function mcpListener({ store, api, accessToken, files, now = Date.now }: McpListenerOptions): express.Express {
+export function mcpListener({ store, api, accessToken, files, sources, now = Date.now }: McpListenerOptions): express.Express {
   const listener = express();
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
@@ -611,6 +617,9 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
     const rawPath = (req.url ?? '').split('?')[0];
     const matched = matchRoute(req.method, rawPath);
     if (!matched) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
+    // A source's read goes to the sources' routes, everything else to the app.
+    const handler = (MCP_SOURCE_ROUTES as readonly string[]).includes(matched.route) && req.method === 'POST' ? sources : api;
+    if (!handler) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
     if (!matched.read && res.locals.access !== 'full') {
       return refuse(res, 403, { detail: 'Questa app AI è collegata in sola lettura.', error: 'mcp_read_only' });
     }
@@ -661,7 +670,7 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
       req.headers.authorization = `Bearer ${accessToken()}`;
       delete req.headers[CONFIRMATION_HEADER];
       (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = { connectionId };
-      api(req, res, next);
+      handler(req, res, next);
     };
     if (kind !== 'delete') return go();
     const pending = () => deleting.get(connectionId) ?? 0;

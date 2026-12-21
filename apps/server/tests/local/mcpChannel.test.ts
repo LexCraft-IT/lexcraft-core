@@ -2,6 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import express, { type Request, type Response } from 'express';
 import request from 'supertest';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { localSources } from '../../src/local/sources';
+import { SCRAPERS_SECRET_HEADER, ScrapersHolder } from '../../src/local/scrapers';
 import {
   CONNECT_WINDOW_MS,
   DELETES_PER_DAY,
@@ -114,11 +118,11 @@ afterEach(async () => {
   }
 });
 
-async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full') {
+async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler) {
   const { store, events, connections } = memoryStore();
   const connection = await store.grant('claude-desktop', access, hashToken(TOKEN), new Date());
   const { api, seen } = fakeApi(answer);
-  const listener = mcpListener({ store, api, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
+  const listener = mcpListener({ store, api, sources, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
   servers.push(listener);
   // Listening before the first request: supertest would otherwise make the server listen a second time on its own.
   if (!listener.listening) await new Promise<void>((resolve) => listener.once('listening', () => resolve()));
@@ -617,14 +621,49 @@ describe('the sources\' reads (T214)', () => {
     ]) expect(matchRoute(method, path), `${method} ${path}`).toBeNull();
   });
 
-  it('lets a source read through to the app, recorded as a read, for a read-only connection too', async () => {
-    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read');
+  it('sends a source read to the sources\' routes, never the app, recorded as a read, for a read-only connection too', async () => {
+    const reached: string[] = [];
+    const sources: express.RequestHandler = (req, res) => void (reached.push(`${req.method} ${req.url}`), res.json({ ok: true }));
+    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read', sources);
     const answer = await request(listener).post('/fetch_article_text').set(auth).set('x-lexcraft-tool', 'lexcraft_leggi_norma').send({ act_type: 'codice civile', article: '2043' });
     expect(answer.status).toBe(200);
-    expect(seen).toEqual([expect.objectContaining({ method: 'POST', url: '/fetch_article_text', authorization: 'Bearer profile-jwt' })]);
+    expect(reached).toEqual(['POST /fetch_article_text']);
+    expect(seen).toEqual([]);
     expect(events).toEqual([expect.objectContaining({ tool: 'lexcraft_leggi_norma', kind: 'read', outcome: 'ok', method: 'POST', route: '/fetch_article_text', target: null })]);
     // A Work write is still refused to it.
     expect((await request(listener).post('/api/work/practices').set(auth).send({})).status).toBe(403);
+  });
+
+  it('without the sources\' routes, a source read is a 404 and the app never sees it', async () => {
+    const { listener, auth, seen } = await setUp();
+    expect((await request(listener).post('/fetch_decision').set(auth).send({})).status).toBe(404);
+    expect(seen).toEqual([]);
+  });
+
+  it('through the real sources\' routes: on the computer, only the named fields, the scrapers\' secret, never the profile\'s token', async () => {
+    const got: Array<{ url: string; headers: http.IncomingHttpHeaders; body: string }> = [];
+    const scrapersServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        got.push({ url: req.url ?? '', headers: req.headers, body });
+        res.writeHead(200, { 'content-type': 'application/json' }).end('[{"article_text":"Qualunque fatto…"}]');
+      });
+    });
+    servers.push(scrapersServer.listen(0, '127.0.0.1'));
+    await once(scrapersServer, 'listening');
+    const scrapers = new ScrapersHolder();
+    scrapers.apply(`scrapers port=${(scrapersServer.address() as AddressInfo).port} secret=scrapers_secret-0123456789abcdefghijkl`);
+    const sources = localSources('test', null, { scrapers, mode: () => 'local', glosse: () => null, log: () => undefined });
+    const { listener, auth } = await setUp(undefined, undefined, 'full', sources);
+    const answer = await request(listener).post('/fetch_article_text').set(auth).send({ act_type: 'codice civile', article: '2043', cliente: 'Caio Sempronio' });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual([{ article_text: 'Qualunque fatto…' }]);
+    expect(got).toHaveLength(1);
+    expect(got[0].url).toBe('/fetch_article_text');
+    expect(JSON.parse(got[0].body)).toEqual({ act_type: 'codice civile', article: '2043' });
+    expect(got[0].headers.authorization).toBeUndefined();
+    expect(got[0].headers[SCRAPERS_SECRET_HEADER]).toBe('scrapers_secret-0123456789abcdefghijkl');
   });
 
   it('gives no ticket for a source read: it needs none', async () => {
