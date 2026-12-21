@@ -1,6 +1,6 @@
 # Learn: the community's cards (T209)
 
-Date: 19 December 2026. Status: decided by the owner (G-codes below), to build.
+Date: 19 December 2026. Status: decided by the owner (G-codes below), built (core #1002, #1004, #1005, #1007; web #278-#281).
 
 ## 1. What the owner asked and decided
 

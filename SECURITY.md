@@ -41,7 +41,10 @@ Two mechanisms, with different guarantees:
 ### Inside the deployment
 
 With `CITEX_ENABLED` on, the Python API also calls the citex container at `CITEX_URL`, an internal
-address the operator sets. It sends only public texts the API has just served, never one a user sent.
+address the operator sets. It sends only public texts: those the API has just served and, with the `community` surface on
+(`CITEX_SURFACES`), the public glosses and discussion messages the web's server registers when they are
+saved. Those are kept beside their spans and forgotten when they are deleted, hidden or no longer public
+(at the latest by the nightly comparison).
 
 ### Not yet covered
 

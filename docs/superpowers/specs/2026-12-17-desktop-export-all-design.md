@@ -1,6 +1,6 @@
 # «Esporta tutto» and «Importa tutto» in the desktop app (T201)
 
-Status: approved by the owner on 17-18 Dec 2026: «B» (first «Esporta tutto», then «Cancella i dati di questo computer»),
+Status: built (core #995, #997, #998; web #272; app #57, T207). Approved by the owner on 17-18 Dec 2026: «B» (first «Esporta tutto», then «Cancella i dati di questo computer»),
 and for the encryption «zip con password, procedi» (option 1 below).
 
 ## Why
