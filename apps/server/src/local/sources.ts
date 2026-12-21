@@ -44,6 +44,16 @@ export const SOURCE_ROUTES = [
 ];
 
 /**
+ * The core's own reads that no window makes (T216): `/parse_decision` reads «Cass. civ., n. 31310/2024» into a court,
+ * a number and a year, when a dossier gets a decision written in words. Read on the computer only: the online ingress
+ * does not serve it (it is the core's, online, beside the Python API), so with the sources online the reference is
+ * refused with `COMPUTER_NEEDED_COPY`, never sent anywhere. A change here is a security change.
+ */
+export const CORE_ONLY_ROUTES = ['/parse_decision'];
+/** A decision or a measure written in words, with the sources online or not chosen: only the computer reads it. */
+export const COMPUTER_NEEDED_COPY = 'Per aggiungere una decisione o un provvedimento scritto a parole scegli di leggere le fonti sul computer (menu Impostazioni → Fonti).';
+
+/**
  * The web's health check, answered here (G-678 §6 #7): forwarded, it told the online server every five minutes that this
  * account's app was open. The answer carries no sources' map, so the web reads the service as up; a source that fails
  * says so when it is asked.
@@ -127,6 +137,7 @@ interface ForwardKind {
 }
 const SOURCES_KIND: ForwardKind = { routes: SOURCE_ROUTES, maxSegments: Infinity, quiet: false, namedFieldsOnly: true };
 const GLOSSE_KIND: ForwardKind = { routes: [COMMUNITY_READ_ROUTE], maxSegments: 1, quiet: true, namedFieldsOnly: false };
+const CORE_ONLY_KIND: ForwardKind = { routes: CORE_ONLY_ROUTES, maxSegments: 0, quiet: false, namedFieldsOnly: true };
 
 /**
  * What each source route reads of its JSON body (services/visualex/app.py and the helpers it hands the body to, read on
@@ -169,6 +180,8 @@ export const BODY_FIELDS: Record<string, Shape> = {
   '/parse_query_batch': keys('queries'),
   '/fetch_norm_links': { pin_day: true, norms: [keys('act_type', 'act_number', 'date', 'article', 'annex')] },
   '/extract_citations': keys('text', 'context_act_type'),
+  // The core's own (`CORE_ONLY_ROUTES`), on the computer only: the references as the AI wrote them.
+  '/parse_decision': keys('citazioni'),
 };
 /** The most a source request's body may be: the online ingress takes 1 MB on the sources (`max_size 1MB`). */
 export const MAX_FORWARDED_BODY = 1024 * 1024;
@@ -589,11 +602,11 @@ function onlineForwarder({ origin, access, headersTimeoutMs = HEADERS_TIMEOUT_MS
  * request, the same named fields as online. Its refusal (401: the process has another secret, a restart the shell
  * has not told yet) and its absence are «starting», never a sign-in.
  */
-function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS, log = stderrLine, now = Date.now }: LocalForward, catalogues: Catalogues): Handler {
+function localForwarder({ scrapers, headersTimeoutMs = LOCAL_HEADERS_TIMEOUT_MS, log = stderrLine, now = Date.now }: LocalForward, catalogues: Catalogues, kind: ForwardKind = SOURCES_KIND): Handler {
   // A connection per request: nothing on the computer is worth keeping one open for, and a kept one could meet the
   // process's own close of it.
   const agent = new http.Agent({ keepAlive: false, maxSockets: 16 });
-  return timed(SOURCES_KIND, catalogues, log, now, ' via=local', async (exchange) => {
+  return timed(kind, catalogues, log, now, ' via=local', async (exchange) => {
     const held = scrapers.current();
     if (!held) {
       exchange.outcome('503:sources_starting');
@@ -690,5 +703,24 @@ export function localSources(version: string, forward?: SourcesForward | null, l
       return void glosse(req, res);
     });
   }
+  return router;
+}
+
+/**
+ * The core's own reads in local mode (T216, spec 2026-12-21-local-mcp-sources-design §4): what `postLegalApi` asks when
+ * a dossier gets a norm or a decision written in words, an entry's text is read, or the Massimario is opened. The
+ * window's routes and switch (`localSources`), `POST` only, plus `CORE_ONLY_ROUTES` on the computer. Served only on
+ * the core's internal listener (`coreReads.ts`), never on the window's port.
+ */
+export function coreSources(forward?: SourcesForward | null, local?: LocalForward | null): Router {
+  const router = Router();
+  const onComputer = local ? localForwarder(local, new Map(), CORE_ONLY_KIND) : null;
+  router.post(CORE_ONLY_ROUTES, (req: Request, res: Response) => {
+    if (local?.mode() === 'local' && onComputer) return void onComputer(req, res);
+    if (!local && !forward) return void networkNeeded(res);
+    return void res.status(503).json({ detail: COMPUTER_NEEDED_COPY, code: 'computer_needed' });
+  });
+  const sources = localSources('core', forward, local);
+  router.post(SOURCE_ROUTES, (req: Request, res: Response, next) => void sources(req, res, next));
   return router;
 }

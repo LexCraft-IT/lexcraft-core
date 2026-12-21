@@ -234,7 +234,12 @@ export class EntryHasNoText extends Error {}
 export class RecitalHasNoText extends Error {}
 /** A norm entry whose stored content names no act or article: its data are incomplete, not a note. */
 export class EntryUnreadable extends Error {}
-export class TextUnavailable extends Error {}
+export class TextUnavailable extends Error {
+  /** The sentence for the person, when the desktop app's switch says why (`SourceUnavailable.copy`). */
+  constructor(message: string, readonly copy?: string) {
+    super(message);
+  }
+}
 /** The source says it has no such article or decision: asking again will not help. */
 export class SourceHasNoText extends Error {}
 
@@ -256,7 +261,7 @@ export async function readEntryText(item: Entry, signal: AbortSignal = AbortSign
     if (item.itemType === 'norm') return await readNorm(item.content, signal);
     if (item.itemType === 'sentenza') return await readDecision(item.content, signal);
   } catch (error) {
-    if (error instanceof SourceUnavailable) throw new TextUnavailable(error.message);
+    if (error instanceof SourceUnavailable) throw new TextUnavailable(error.message, error.copy);
     throw error;
   }
   throw new EntryHasNoText();

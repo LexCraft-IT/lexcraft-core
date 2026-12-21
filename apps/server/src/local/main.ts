@@ -387,6 +387,13 @@ async function main(): Promise<void> {
   // The sources' reads an AI application asks (T214): the window's routes, with the same switch and the same account.
   const { localSources } = await import('./sources');
   const channelSources = localSources('local', onlineOrigin ? { origin: onlineOrigin, access } : null, { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() });
+  // The core's own reads (T216): a dossier's norm or decision written in words, an entry's text, the Massimario. Through
+  // the same switch and account, on a listener of its own that only this process can use (`coreReads.ts`).
+  const { coreSources } = await import('./sources');
+  const { listenCoreReads } = await import('./coreReads');
+  const { useLocalReads } = await import('../norms/resolveReference');
+  const coreReads = await listenCoreReads(coreSources(onlineOrigin ? { origin: onlineOrigin, access } : null, { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }));
+  useLocalReads(coreReads);
   const mcpServer = http.createServer(mcpListener({
     store: mcpStore,
     files: mcpFiles,
@@ -496,6 +503,8 @@ async function main(): Promise<void> {
     mcpFiles.close();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
+    useLocalReads(null);
+    void coreReads.close();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();
