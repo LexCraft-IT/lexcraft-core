@@ -139,6 +139,10 @@ describe('the stdin lines of the shell', () => {
     expect(parseMcpLine(`mcp-grant=${id} client=claude-desktop access=read hash=${hash}`)).toEqual({ kind: 'grant', request: id, client: 'claude-desktop', access: 'read', hash });
     expect(parseMcpLine('mcp-revoke=00000000-0000-4000-8000-000000000001')).toEqual({ kind: 'revoke', connection: '00000000-0000-4000-8000-000000000001' });
     expect(parseMcpLine(`mcp-deny=${id}\r`)).toEqual({ kind: 'deny', request: id });
+    // Every AI application the shell configures (T214).
+    for (const client of ['cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio'] as const) {
+      expect(parseMcpLine(`mcp-grant=${id} client=${client} access=read hash=${hash}`), client).toEqual({ kind: 'grant', request: id, client, access: 'read', hash });
+    }
   });
   it('refuses anything else', () => {
     for (const line of [

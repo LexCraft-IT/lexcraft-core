@@ -1965,7 +1965,7 @@ CREATE TABLE "work_mcp_connections" (
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other')),
+    CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio', 'other')),
     CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64),
     CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
 );
