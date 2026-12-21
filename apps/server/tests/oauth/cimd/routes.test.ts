@@ -2,7 +2,7 @@ import express from 'express';
 import http from 'node:http';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, type TestUser } from '../../helpers';
 import { prisma as serverPrisma } from '../../../src/lib/prisma';
 import { readOAuthConfig, type OAuthConfig } from '../../../src/oauth/config';
@@ -33,7 +33,6 @@ let alice: TestUser;
 let fetched: string[];
 let answer: (url: URL) => FetchOutcome | Promise<FetchOutcome>;
 let now: number;
-/** The router's app: supertest listens and closes for each request, so no request reaches another test's server. */
 type Served = ReturnType<typeof express>;
 let server: Served;
 let swept: number;
@@ -62,7 +61,29 @@ beforeEach(async () => {
   answer = () => document(DOCUMENT);
   server = serve();
 });
-function authorize(overrides: Record<string, string | undefined> = {}, options: { on?: Served | typeof app; from?: string; method?: 'GET' | 'POST'; path?: string } = {}) {
+/**
+ * The app's server, one per app, listening before supertest gets it. On 127.0.0.1, the address supertest dials, as the
+ * suite's own (`helpers.ts`): on macOS a wildcard listen, supertest's own, can be given a port another local process
+ * holds there, and that process answers the request in its place.
+ */
+let listening = new Map<Served, http.Server>();
+async function at(served: Served | typeof app): Promise<http.Server> {
+  if (served instanceof http.Server) return served;
+  let own = listening.get(served);
+  if (!own) {
+    own = served.listen(0, '127.0.0.1');
+    listening.set(served, own);
+  }
+  if (!own.listening) await once(own, 'listening');
+  return own;
+}
+afterEach(async () => {
+  const servers = [...listening.values()];
+  listening = new Map();
+  await Promise.all(servers.map((own) => new Promise((closed) => own.close(closed))));
+});
+
+async function authorize(overrides: Record<string, string | undefined> = {}, options: { on?: Served | typeof app; from?: string; method?: 'GET' | 'POST'; path?: string } = {}) {
   const { verifier, challenge } = pkcePair();
   const query: Record<string, string | undefined> = {
     response_type: 'code',
@@ -77,13 +98,14 @@ function authorize(overrides: Record<string, string | undefined> = {}, options: 
   };
   const sent = Object.fromEntries(Object.entries(query).filter(([, value]) => value !== undefined)) as Record<string, string>;
   const path = options.path ?? '/oauth/authorize';
-  const call = options.method === 'POST' ? request(options.on ?? server).post(path).type('form').send(sent) : request(options.on ?? server).get(path).query(sent);
+  const on = await at(options.on ?? server);
+  const call = options.method === 'POST' ? request(on).post(path).type('form').send(sent) : request(on).get(path).query(sent);
   if (options.from) call.set('X-Forwarded-For', options.from);
-  return call.then((response) => ({ response, verifier }));
+  return { response: await call, verifier };
 }
 const requestId = (location: string) => new URL(location).searchParams.get('request')!;
 const auth = () => ({ Authorization: `Bearer ${alice.token}` });
-const token = (form: Record<string, string>, on: Served = server) => request(on).post('/oauth/token').type('form').send(form);
+const token = async (form: Record<string, string>, on: Served = server) => request(await at(on)).post('/oauth/token').type('form').send(form);
 const shownRequest = (id: string) => request(app).get(`/api/oauth/requests/${id}`).set(auth());
 const decide = (id: string) => request(app).post(`/api/oauth/requests/${id}/decision`).set(auth()).send({ approve: true });
 
@@ -134,7 +156,7 @@ describe('a client known by the address of its metadata document', () => {
     // The client's host is gone: a refresh still works, and nothing is fetched for it.
     const refreshed = await token({ grant_type: 'refresh_token', client_id: CLIENT_ID, refresh_token: tokens.body.refresh_token, resource: RESOURCE });
     expect(refreshed.status).toBe(200);
-    const revoked = await request(server).post('/oauth/revoke').type('form').send({ client_id: CLIENT_ID, token: refreshed.body.refresh_token });
+    const revoked = await request(await at(server)).post('/oauth/revoke').type('form').send({ client_id: CLIENT_ID, token: refreshed.body.refresh_token });
     expect(revoked.status).toBe(200);
     // An address nobody ever signed in with is simply an unknown client there.
     const unknown = await token({ grant_type: 'refresh_token', client_id: 'https://other.example/c.json', refresh_token: 'x', resource: RESOURCE });
@@ -151,24 +173,18 @@ describe('a client known by the address of its metadata document', () => {
     // A dot segment written percent-encoded: the test client resolves it before sending (WHATWG URL), so it goes out
     // as the bare socket would send it.
     it('a percent-encoded dot segment, sent as written', async () => {
-      const listening = http.createServer(server).listen(0, '127.0.0.1');
-      await once(listening, 'listening');
-      try {
-        const { port } = listening.address() as AddressInfo;
-        const query = `client_id=${encodeURIComponent(CLIENT_ID)}&response_type=code`;
-        for (const method of ['GET', 'POST']) {
-          const status = await new Promise<number | undefined>((resolve, reject) => {
-            const sent = http.request({ host: '127.0.0.1', port, method, path: `/oauth/authorize/%2e%2e/authorize?${query}`, agent: false }, (res) => {
-              res.resume();
-              resolve(res.statusCode);
-            });
-            sent.on('error', reject);
-            sent.end();
+      const { port } = (await at(server)).address() as AddressInfo;
+      const query = `client_id=${encodeURIComponent(CLIENT_ID)}&response_type=code`;
+      for (const method of ['GET', 'POST']) {
+        const status = await new Promise<number | undefined>((resolve, reject) => {
+          const sent = http.request({ host: '127.0.0.1', port, method, path: `/oauth/authorize/%2e%2e/authorize?${query}`, agent: false }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
           });
-          expect(status, method).toBe(404);
-        }
-      } finally {
-        listening.close();
+          sent.on('error', reject);
+          sent.end();
+        });
+        expect(status, method).toBe(404);
       }
       expect(fetched).toEqual([]);
     });
@@ -201,7 +217,7 @@ describe('a client known by the address of its metadata document', () => {
     });
 
     it('for a registered client too; the endpoint itself, with or without a final slash, is served', async () => {
-      const registered = await request(server).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [REDIRECT] });
+      const registered = await request(await at(server)).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [REDIRECT] });
       const client_id = registered.body.client_id as string;
       for (const path of UNDER) expect((await authorize({ client_id }, { path })).response.status, path).toBe(404);
       for (const path of ['/oauth/authorize', '/oauth/authorize/']) expect((await authorize({ client_id }, { path })).response.status, path).toBe(302);
@@ -301,7 +317,7 @@ describe('what the consent page is told', () => {
   });
 
   it('a registered client has no document’s host', async () => {
-    const registered = await request(server).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [CALLBACK] });
+    const registered = await request(await at(server)).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [CALLBACK] });
     const { response } = await authorize({ client_id: registered.body.client_id, redirect_uri: CALLBACK });
     expect((await shownRequest(requestId(response.headers.location))).body.client).toMatchObject({ name: 'Registered', idHost: null, loopbackRedirect: false, redirectHost: 'claude.ai' });
     expect(fetched).toEqual([]);
@@ -675,21 +691,21 @@ describe('the switch', () => {
     expect(response.body.error).toBe('invalid_client');
     expect(response.headers.location).toBeUndefined();
     expect(fetched).toEqual([]);
-    expect((await request(off).get('/.well-known/oauth-authorization-server')).body.client_id_metadata_document_supported).toBe(false);
+    expect((await request(await at(off)).get('/.well-known/oauth-authorization-server')).body.client_id_metadata_document_supported).toBe(false);
     // The suite's own app is a deployment with nothing set: off.
     expect((await authorize({}, { on: app })).response.status).toBe(400);
     expect((await request(app).get('/.well-known/oauth-authorization-server')).body.client_id_metadata_document_supported).toBe(false);
   });
 
   it('on, the metadata announces it, and registration still works beside it', async () => {
-    const metadata = await request(server).get('/.well-known/oauth-authorization-server');
+    const metadata = await request(await at(server)).get('/.well-known/oauth-authorization-server');
     expect(metadata.body.client_id_metadata_document_supported).toBe(true);
     expect(metadata.body.registration_endpoint).toBe(`${ISSUER}/oauth/register`);
-    const registered = await request(server).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [REDIRECT] });
+    const registered = await request(await at(server)).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [REDIRECT] });
     expect(registered.status).toBe(201);
     // A registered client's identifier is never an address, whatever it asks for.
     expect(registered.body.client_id).not.toMatch(/^https:/);
-    const asked = await request(server).post('/oauth/register').send({ client_id: CLIENT_ID, client_name: 'Asked', redirect_uris: [REDIRECT] });
+    const asked = await request(await at(server)).post('/oauth/register').send({ client_id: CLIENT_ID, client_name: 'Asked', redirect_uris: [REDIRECT] });
     expect(asked.body.client_id).not.toMatch(/^https:/);
   });
 
