@@ -67,7 +67,10 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
   });
 
   describe('the switch', () => {
-    it('is off by default: GET /features says so and every route answers 404', async () => {
+    it('is off by default, or when a row says so in local mode (G-839): GET /features says so and every route answers 404', async () => {
+      if (process.env.LEXCRAFT_MODE === 'local') {
+        for (const key of ['assistant_passages', 'assistant_glosses']) await prisma.appSwitch.create({ data: { key, enabled: false } });
+      }
       const features = await request(app).get('/api/features').set(authHeader(alice));
       expect(features.status).toBe(200);
       expect(features.body).toEqual({ assistantPassages: false, assistantGlosses: false, lingoCourses: false, lingoTraces: false, articleParts: false });

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
+import { app, authHeader, createTestUser, request } from '../helpers';
 import { prisma } from '../../src/lib/prisma';
 import { isSwitchOn, listSwitches } from '../../src/assistant/switches';
 
@@ -33,4 +34,21 @@ describe('a switch with no row', () => {
     expect(await isSwitchOn('assistant_glosses')).toBe(false);
     expect(await isSwitchOn('assistant_passages')).toBe(true);
   });
+});
+
+// With the switch on, every dossier answer asks for the notes of its entries: SQLite takes 999 bound values in a query.
+it('lists the dossiers of an account with more than a thousand norms, the note of the last one counted', async () => {
+  await prisma.appSwitch.upsert({ where: { key: 'assistant_passages' }, create: { key: 'assistant_passages', enabled: true }, update: { enabled: true } });
+  const user = await createTestUser('many-norms');
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: '[PROVA] Archivio', userId: user.id } });
+  await prisma.dossierItem.createMany({
+    data: Array.from({ length: 1200 }, (_, position) => ({ id: `norm-${position}`, dossierId: dossier.id, itemType: 'norm', title: `Art. ${position}`, content: {}, position })),
+  });
+  await prisma.dossierItem.create({
+    data: { dossierId: dossier.id, itemType: 'note', title: '[PROVA]', content: '[PROVA]', position: 1200, aboutItemId: 'norm-1199', noteState: 'proposed', assistantNote: '[PROVA]', createdByClientId: 'prova' },
+  });
+  const listed = await request(app).get('/api/dossiers').set(authHeader(user));
+  expect(listed.status).toBe(200);
+  const items = listed.body.flatMap((d: { items: { id: string; assistant_notes: unknown }[] }) => d.items);
+  expect(items.find((i: { id: string }) => i.id === 'norm-1199').assistant_notes).toEqual({ proposed: 1, validated: 0, review: 0 });
 });
