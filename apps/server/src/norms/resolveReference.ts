@@ -61,7 +61,31 @@ export const CONCURRENCY = 5;
 
 const apiBase = (): string => (process.env.LEGAL_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
 
-export class SourceUnavailable extends Error {}
+/** A source that did not answer. `copy`, when set, is the sentence for the person (the desktop app's switch says why). */
+export class SourceUnavailable extends Error {
+  constructor(message: string, readonly copy?: string) {
+    super(message);
+  }
+}
+
+/**
+ * The desktop app's own reads (T216, spec 2026-12-21-local-mcp-sources-design §4): in local mode `postLegalApi` asks
+ * the core's internal listener (`local/coreReads.ts`), which reads as the window does, through the lawyer's switch; only
+ * for these paths, with this secret. Set once by `local/main.ts`; never in the online server.
+ */
+interface LocalReads {
+  base: string;
+  secret: string;
+  routes: ReadonlySet<string>;
+}
+let localReads: LocalReads | null = null;
+export function useLocalReads(reads: LocalReads | null): void {
+  localReads = reads;
+}
+const LOCAL_READS_HEADER = 'x-lexcraft-core-reads';
+const NETWORK_NEEDED = 'Per questo testo serve la rete.';
+/** The local sources' own refusals (`local/sources.ts`): their `detail` is a sentence for the person. */
+const LOCAL_REFUSALS = new Set(['network_needed', 'online_sign_in', 'online_unavailable', 'sources_starting', 'computer_needed']);
 
 /** A status that says nothing about the reference: the source is down, slow or limiting us. */
 const sourceFailed = (status: number): boolean => status === 429 || status >= 500 || status === 0;
@@ -74,14 +98,16 @@ export async function postLegalApi(
   body: unknown,
   options: { signal?: AbortSignal } = {},
 ): Promise<{ status: number; data: Record<string, unknown> }> {
-  // The desktop app's first version reaches no source (spec §6): not the Python API, nor whatever answers on its
-  // default address, which another program on the computer could be.
-  if (process.env.LEXCRAFT_MODE === 'local') throw new SourceUnavailable('Per questo testo serve la rete.');
+  // In local mode never the Python API's default address, which another program on the computer could be: only the
+  // core's internal listener, for the sources' paths (T216). The rest (the citations' registry, the fingerprints) stays
+  // refused, as in the app's first version (spec 2026-11 §6).
+  const local = process.env.LEXCRAFT_MODE === 'local';
+  if (local && (!localReads || !localReads.routes.has(path))) throw new SourceUnavailable(NETWORK_NEEDED, NETWORK_NEEDED);
   let response: Response;
   try {
-    response = await fetch(`${apiBase()}${path}`, {
+    response = await fetch(local ? `${localReads!.base}${path}` : `${apiBase()}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(local ? { [LOCAL_READS_HEADER]: localReads!.secret } : {}) },
       body: JSON.stringify(body),
       signal: options.signal ?? AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -89,6 +115,10 @@ export async function postLegalApi(
     throw new SourceUnavailable(error instanceof Error ? error.message : String(error));
   }
   const data = (await response.json().catch(() => ({}))) as unknown;
+  if (local && response.status === 503 && data && typeof data === 'object') {
+    const { code, detail } = data as { code?: unknown; detail?: unknown };
+    if (typeof code === 'string' && LOCAL_REFUSALS.has(code) && typeof detail === 'string') throw new SourceUnavailable(code, detail);
+  }
   return { status: response.status, data: data && typeof data === 'object' ? (data as Record<string, unknown>) : {} };
 }
 
@@ -231,7 +261,11 @@ async function confirmExistence(resolutions: Resolution[]): Promise<void> {
 
 /** Fingerprints for a single-part act; the tree, annex by annex, otherwise. */
 async function normattivaVerdicts(act: string, norms: NormaVisitata[]): Promise<Verdict[]> {
-  const answer = await postLegalApi('/fetch_act_fingerprints', { urn: act });
+  // Without the fingerprints (a source that failed, or the desktop app, which does not ask for them) the tree decides.
+  const answer = await postLegalApi('/fetch_act_fingerprints', { urn: act }).catch((error: unknown) => {
+    if (error instanceof SourceUnavailable) return { status: 0, data: {} as Record<string, unknown> };
+    throw error;
+  });
   const fingerprints =
     answer.status === 200 && answer.data.available === true && answer.data.fingerprints && typeof answer.data.fingerprints === 'object'
       ? (answer.data.fingerprints as Record<string, unknown>)
@@ -299,7 +333,7 @@ export async function resolveReferences(references: string[]): Promise<Resolutio
       return await identify(reference);
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
-      return { outcome: 'unavailable', detail: 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
+      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
     }
   });
   await confirmExistence(resolutions);

@@ -208,7 +208,7 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
     answer = await postLegalApi('/fetch_decision', reference, { signal });
   } catch (error) {
     if (!(error instanceof SourceUnavailable)) throw error;
-    return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : UNAVAILABLE };
+    return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : error.copy ?? UNAVAILABLE };
   }
   const { status, data } = answer;
   if (status === 200 && data.esito === 'trovata') {
@@ -286,7 +286,7 @@ async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<Deci
     answer = await postLegalApi('/fetch_measure', reference, { signal });
   } catch (error) {
     if (!(error instanceof SourceUnavailable)) throw error;
-    return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : UNAVAILABLE };
+    return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : error.copy ?? UNAVAILABLE };
   }
   const { status, data } = answer;
   if (status === 200 && data.esito === 'trovata') {
@@ -335,7 +335,7 @@ export async function resolveDecisionReferences(references: string[]): Promise<D
     readings = data.risultati;
   } catch (error) {
     if (!(error instanceof SourceUnavailable)) throw error;
-    return references.map(() => ({ outcome: 'unavailable', detail: UNAVAILABLE }));
+    return references.map(() => ({ outcome: 'unavailable', detail: error.copy ?? UNAVAILABLE }));
   }
 
   return mapLimited(readings, decisionLookup.concurrency, async (reading): Promise<DecisionResolution> => {
