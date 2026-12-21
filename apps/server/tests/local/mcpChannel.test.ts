@@ -533,7 +533,7 @@ describe('the listener', () => {
 
   it('lets a read-only connection read, and nothing else', async () => {
     const { listener, auth, seen } = await setUp(undefined, undefined, 'read');
-    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read' });
+    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false });
     expect((await request(listener).get('/api/work/practices').set(auth)).status).toBe(200);
     const write = await request(listener).post('/api/work/practices').set(auth).send({});
     expect(write.status).toBe(403);

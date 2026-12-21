@@ -348,3 +348,21 @@ async function readDecision(content: unknown, signal: AbortSignal): Promise<Entr
   // web `DecisionReadingSurface`: the anchors live under the answer's identity, with no article.
   return { kind: 'sentenza', projection, display, wireKey: wireNormaKey(decisionKeyOf(found), ''), inForce: true };
 }
+
+/** The key under which the web stores a note or a highlight on an entry, or null when the entry takes none. */
+export function wireKeyOfEntry(itemType: string, content: unknown): string | null {
+  try {
+    if (itemType === 'norm') {
+      if (isRecitalContent(content)) return null;
+      const norma = normaOfContent(content);
+      return norma ? wireNormaKey(buildItemKey(norma), uniqueArticleIdFromNorma(norma)) : null;
+    }
+    if (itemType === 'sentenza') {
+      const { _dossierMeta: _meta, ...stored } = content && typeof content === 'object' ? (content as Record<string, unknown>) : {};
+      return wireNormaKey(decisionKeyOf(parseDecisionItemContent(stored)), '');
+    }
+  } catch {
+    // An entry that names nothing readable takes no anchors.
+  }
+  return null;
+}
