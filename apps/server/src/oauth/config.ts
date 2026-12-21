@@ -118,7 +118,8 @@ export const DEFAULT_CIMD_HOSTS: readonly string[] = ['claude.ai', 'vscode.dev',
 /** `OAUTH_CIMD_HOSTS`: a comma-separated list of exact host names, or `*` for any public host. */
 function cimdHosts(value: string | undefined): readonly string[] | 'any' {
   if (value?.trim() === '*') return 'any';
-  return list(value, DEFAULT_CIMD_HOSTS.join(',')).map((host) => host.toLowerCase());
+  // Empty is unset: the default, never a list that refuses everyone.
+  return list(value?.trim() ? value : undefined, DEFAULT_CIMD_HOSTS.join(',')).map((host) => host.toLowerCase());
 }
 
 const list = (value: string | undefined, fallback: string): string[] =>

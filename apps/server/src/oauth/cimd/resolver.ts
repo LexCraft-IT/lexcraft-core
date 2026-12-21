@@ -136,10 +136,19 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
   const lastGoodReading = async (clientId: string): Promise<number | undefined> =>
     (await prisma.oAuthClient.findUnique({ where: { id: clientId }, select: { createdAt: true } }))?.createdAt.getTime();
 
+  /**
+   * client_id → when a reading last refused its document. The row says so too (its `created_at` set to the epoch);
+   * this holds it should that write fail, for as long as this process lives. Bounded as `freshUntil`.
+   */
+  const refusedAt = new Map<string, number>();
+
   /** A reading refused the document: nothing of it is fresh, and no earlier reading stands in for it any more. */
   const refusedNow = async (clientId: string): Promise<void> => {
     failedAt.set(clientId, now());
     freshUntil.delete(clientId);
+    refusedAt.delete(clientId);
+    if (refusedAt.size >= maxRemembered) refusedAt.delete(refusedAt.keys().next().value as string);
+    refusedAt.set(clientId, now());
     await prisma.oAuthClient.updateMany({ where: { id: clientId }, data: { createdAt: new Date(0) } }).catch(() => undefined);
   };
 
@@ -187,6 +196,7 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
       return { ok: false, kind: 'unavailable', reason: 'store' };
     }
     failedAt.delete(clientId);
+    refusedAt.delete(clientId);
     remember(clientId, cacheLifetimeMs(answer.cacheControl));
     return { ok: true };
   }
@@ -197,8 +207,9 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
       if (!parsed.ok) return { ok: false, kind: 'refused', reason: `identifier:${parsed.reason}`, detail: `the client identifier is not an acceptable address (${parsed.reason})` };
       const fresh = freshUntil.get(clientId);
       if (fresh !== undefined && fresh > now()) {
-        // Fresh, if its row is still there: the sweep removes a client that never obtained a grant.
-        if ((await lastGoodReading(clientId)) !== undefined) return { ok: true };
+        // Fresh, if its row is still there (the sweep removes a client that never obtained a grant) and no reading
+        // refused it since, here or in another process (the epoch).
+        if (((await lastGoodReading(clientId)) ?? 0) > 0) return { ok: true };
         freshUntil.delete(clientId);
       }
       // Requests for one client that arrive together share one fetch.
@@ -214,7 +225,8 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
       // while its host is down, and while someone spends the fetches towards it. The row says when it was last
       // read well, so this holds across a restart; a reading that refused the document set that to the epoch.
       const readAt = await lastGoodReading(clientId);
-      if (readAt !== undefined && now() - readAt < CACHE_CEILING_MS) {
+      const refused = refusedAt.get(clientId);
+      if (readAt !== undefined && readAt > 0 && now() - readAt < CACHE_CEILING_MS && (refused === undefined || refused < readAt)) {
         console.warn(`[oauth] CIMD stale host=${forLog(clientId)} reason=${outcome.reason}`);
         return { ok: true };
       }

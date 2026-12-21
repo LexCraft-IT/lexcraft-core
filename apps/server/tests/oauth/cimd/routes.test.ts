@@ -153,20 +153,23 @@ describe('a client known by the address of its metadata document', () => {
     it('a percent-encoded dot segment, sent as written', async () => {
       const listening = http.createServer(server).listen(0, '127.0.0.1');
       await once(listening, 'listening');
-      const { port } = listening.address() as AddressInfo;
-      const query = `client_id=${encodeURIComponent(CLIENT_ID)}&response_type=code`;
-      for (const method of ['GET', 'POST']) {
-        const status = await new Promise<number | undefined>((resolve, reject) => {
-          const sent = http.request({ host: '127.0.0.1', port, method, path: `/oauth/authorize/%2e%2e/authorize?${query}`, agent: false }, (res) => {
-            res.resume();
-            resolve(res.statusCode);
+      try {
+        const { port } = listening.address() as AddressInfo;
+        const query = `client_id=${encodeURIComponent(CLIENT_ID)}&response_type=code`;
+        for (const method of ['GET', 'POST']) {
+          const status = await new Promise<number | undefined>((resolve, reject) => {
+            const sent = http.request({ host: '127.0.0.1', port, method, path: `/oauth/authorize/%2e%2e/authorize?${query}`, agent: false }, (res) => {
+              res.resume();
+              resolve(res.statusCode);
+            });
+            sent.on('error', reject);
+            sent.end();
           });
-          sent.on('error', reject);
-          sent.end();
-        });
-        expect(status, method).toBe(404);
+          expect(status, method).toBe(404);
+        }
+      } finally {
+        listening.close();
       }
-      listening.close();
       expect(fetched).toEqual([]);
     });
 
@@ -736,6 +739,7 @@ describe('only the listed hosts (D2, (b))', () => {
   it('defaults to Claude, VS Code and ChatGPT; `*` is any host', () => {
     expect(readOAuthConfig({}).cimdHosts).toEqual(['claude.ai', 'vscode.dev', 'insiders.vscode.dev', 'chatgpt.com']);
     expect(readOAuthConfig({ OAUTH_CIMD_HOSTS: ' * ' }).cimdHosts).toBe('any');
+    expect(readOAuthConfig({ OAUTH_CIMD_HOSTS: ' ' }).cimdHosts).toEqual(readOAuthConfig({}).cimdHosts);
     expect(readOAuthConfig({ OAUTH_CIMD_HOSTS: 'Claude.AI, vscode.dev' }).cimdHosts).toEqual(['claude.ai', 'vscode.dev']);
   });
 });
