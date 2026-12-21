@@ -1,7 +1,6 @@
 # Shared passages of court decisions (T212)
 
-Date: 21 December 2026. Status: decided by the owner on D1–D6 and the Forum section; D7 (§4) is open and
-blocks PR 1.
+Date: 21 December 2026. Status: decided by the owner (D1–D7 and the Forum section), to build.
 
 ## 1. What the owner asked and decided
 
@@ -60,10 +59,10 @@ answer, word for word: «Sia le proposte e poi vorrei che ci fosse anche una sez
 `GET /article-discussions/feed` gains `passages=true` (decision threads with a passage, not emptied) and
 `label=massima|principio|utile`. With `passages=true` the sort defaults to `popular`. No new route.
 
-### 3.3 Showing the quotation away from the text (D7, open)
+### 3.3 Showing the quotation away from the text (D7)
 
 The Forum section holds no decision text, so under G-291 every quotation would be withheld from other readers:
-the section would list blanks. §4 asks how to lift that. The proposal (D7a):
+the section would list blanks. The owner chose D7a (§4):
 
 - When a passage glossa is created, the server reads the decision (`readDecision`, the same call the assistant
   makes) and checks that the projection holds `passage_quote` at `passage_start` (the renderer's rule:
@@ -103,11 +102,11 @@ the section would list blanks. §4 asks how to lift that. The proposal (D7a):
 with the decision as the card's anchor (T209 already accepts a card about a decision). Coordinated with
 learn-schede (t116) before it starts.
 
-## 4. Open question for the owner
+## 4. D7, decided
 
-**D7. The quotation outside the reader.** Today (G-291) a decision's quotation is shown to others only where the
+Guglielmo, 21 December, word for word: «a». **D7. The quotation outside the reader.** Today (G-291) a decision's quotation is shown to others only where the
 text is at hand; the Forum section has no text.
-- **(a) proposed** — the server checks the passage against the decision's current text when it is shared and
+- **(a) chosen** — the server checks the passage against the decision's current text when it is shared and
   again every night; the quotation shows while the last check (≤ 7 days) found it, otherwise «Passaggio in
   verifica». Two more columns in the same migration.
 - (b) every shared passage waits for an admin's release (today's `passage_released_at`): safe, but a queue.
