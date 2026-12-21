@@ -30,6 +30,16 @@ describe('matchesRedirectUri', () => {
     expect(matchesRedirectUri(['http://127.0.0.1/callback'], 'not a url')).toBe(false);
   });
 
+  it('refuses a control character or half a surrogate pair: the parser would drop some of them silently', () => {
+    const registered = ['http://127.0.0.1:1234/callback'];
+    for (const requested of ['http://127.0.0.1:55555/call\tback', 'http://127.0.0.1:55555/call\nback', 'http://127.0.0.1:55555/callback\u0000', '\thttp://127.0.0.1:55555/callback', 'http://127.0.0.1:55555/callback\ud83d']) {
+      expect(matchesRedirectUri(registered, requested), JSON.stringify(requested)).toBe(false);
+    }
+    for (const uri of ['http://127.0.0.1:3000/call\n\tback', 'http://127.0.0.1:3000/callback\u0000', 'http://127.0.0.1:3000/\ud83d', 'https://claude.ai/api/mcp/auth_callback\r']) {
+      expect(isRegistrableRedirectUri(uri, ALLOW), JSON.stringify(uri)).toBe(false);
+    }
+  });
+
   it('refuses what is not a string, whatever it holds (a repeated request parameter is an array)', () => {
     const registered = ['http://127.0.0.1:1234/callback'];
     for (const requested of [[registered[0]], [registered[0], registered[0]], { href: registered[0] }, undefined, null, 7]) {

@@ -2,6 +2,7 @@ import express from 'express';
 import type { Server } from 'node:http';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, type TestUser } from '../../helpers';
+import { prisma as serverPrisma } from '../../../src/lib/prisma';
 import { readOAuthConfig, type OAuthConfig } from '../../../src/oauth/config';
 import type { FetchOutcome } from '../../../src/oauth/cimd/fetch';
 import {
@@ -9,8 +10,8 @@ import {
   CACHE_FLOOR_MS,
   FETCHES_PER_HOST_PER_MINUTE,
   FETCHES_PER_MINUTE,
+  FETCHES_PER_ADDRESS_PER_MINUTE,
   RETRY_AFTER_FAILURE_MS,
-  UNKNOWN_FETCHES_PER_ADDRESS_PER_MINUTE,
   cacheLifetimeMs,
   type CimdDeps,
 } from '../../../src/oauth/cimd/resolver';
@@ -144,11 +145,44 @@ describe('a client known by the address of its metadata document', () => {
     expect(fetched).toEqual([]);
   });
 
-  it('a path under the endpoint is nobody’s, and causes no fetch', async () => {
-    const { response } = await authorize({}, { path: '/oauth/authorize/extra/path' });
-    expect(response.status).toBe(404);
-    expect(fetched).toEqual([]);
-    expect(await prisma.oAuthClient.count()).toBe(0);
+  // The SDK's handler has a router of its own, which takes `//` for `/`: a path such as `/oauth/authorize///` reached
+  // it while this server's steps judged the path differently, and skipped the reading (second attack review).
+  describe('nothing under the endpoint reaches the handlers', () => {
+    const UNDER = ['/oauth/authorize///', '/oauth/authorize////', '/oauth/authorize/extra/path', '/oauth/authorize//x', '/oauth/authorize/%2e%2e/authorize'];
+
+    it('for a client never read: no fetch, no row', async () => {
+      for (const path of UNDER) {
+        for (const method of ['GET', 'POST'] as const) {
+          const { response } = await authorize({}, { path, method });
+          expect(response.status, `${method} ${path}`).toBe(404);
+          expect(response.headers.location).toBeUndefined();
+        }
+      }
+      expect(fetched).toEqual([]);
+      expect(await prisma.oAuthClient.count()).toBe(0);
+    });
+
+    it('for a client stored earlier: not with the switch off, not when its document is gone or a day old', async () => {
+      expect((await authorize()).response.status).toBe(302);
+      const off = serve({ cimdEnabled: false });
+      for (const path of UNDER) expect((await authorize({}, { on: off, path })).response.status, path).toBe(404);
+      // The document withdrawn, then the host down a day later: the endpoint says so, and no path says otherwise.
+      now += CACHE_FLOOR_MS + 1;
+      answer = () => ({ ok: false, kind: 'refused', reason: 'status' });
+      expect((await authorize()).response.status).toBe(400);
+      now += CACHE_CEILING_MS + 60_000;
+      answer = () => ({ ok: false, kind: 'unavailable', reason: 'network' });
+      expect((await authorize()).response.status).toBe(503);
+      for (const path of UNDER) expect((await authorize({}, { path })).response.status, path).toBe(404);
+      expect(await prisma.oAuthAuthorizationRequest.count()).toBe(1);
+    });
+
+    it('for a registered client too; the endpoint itself, with or without a final slash, is served', async () => {
+      const registered = await request(server).post('/oauth/register').send({ client_name: 'Registered', redirect_uris: [REDIRECT] });
+      const client_id = registered.body.client_id as string;
+      for (const path of UNDER) expect((await authorize({ client_id }, { path })).response.status, path).toBe(404);
+      for (const path of ['/oauth/authorize', '/oauth/authorize/']) expect((await authorize({ client_id }, { path })).response.status, path).toBe(302);
+    });
   });
 
   it('keeps a document for the time it says, between five minutes and a day, then reads it again', async () => {
@@ -213,6 +247,8 @@ describe('a client known by the address of its metadata document', () => {
 
   it('reads the document again when the sweep has removed a client that never obtained a grant', async () => {
     await authorize();
+    // The request was abandoned and has expired: a client with a consent page open would not be swept.
+    await prisma.oAuthAuthorizationRequest.deleteMany({});
     await prisma.oAuthClient.updateMany({ data: { createdAt: new Date(Date.now() - 8 * 24 * 60 * 60 * 1000) } });
     await sweepOAuth();
     expect(await prisma.oAuthClient.count()).toBe(0);
@@ -341,9 +377,30 @@ describe('a request that ends before any redirect', () => {
     } finally {
       error.mockRestore();
     }
+    // A failure like any other: the same identifier is not fetched again at once.
+    expect((await authorize()).response.status).toBe(503);
+    expect(fetched).toHaveLength(1);
+    now += RETRY_AFTER_FAILURE_MS;
     answer = () => document(DOCUMENT);
     expect((await authorize()).response.status).toBe(302);
     expect(fetched).toHaveLength(2);
+  });
+
+  it('a document that cannot be stored is «try later», logged by kind, and not fetched again at once', async () => {
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((...parts: unknown[]) => void lines.push(parts.join(' ')));
+    const write = vi.spyOn(serverPrisma.oAuthClient, 'upsert').mockRejectedValueOnce(new Error('cannot store: secret-detail') as never);
+    try {
+      await ended({}, 503, 'temporarily_unavailable');
+      expect(lines).toEqual(['[oauth] CIMD not stored host=client.example Error']);
+      expect((await authorize()).response.status).toBe(503);
+      expect(fetched).toHaveLength(1);
+    } finally {
+      write.mockRestore();
+      error.mockRestore();
+    }
+    now += RETRY_AFTER_FAILURE_MS;
+    expect((await authorize()).response.status).toBe(302);
   });
 });
 
@@ -403,16 +460,39 @@ describe('the limits on fetching', () => {
     expect(fetched).toHaveLength(FETCHES_PER_MINUTE);
   });
 
-  it('one address may cause three fetches a minute for identifiers never accepted here, on any hosts', async () => {
+  it('one caller may cause three fetches a minute, on any hosts', async () => {
     failing();
     const from = '203.0.113.9';
-    for (let i = 0; i < UNKNOWN_FETCHES_PER_ADDRESS_PER_MINUTE; i++) expect((await authorize({ client_id: `https://junk${i}.example/c.json` }, { from })).response.status).toBe(400);
+    for (let i = 0; i < FETCHES_PER_ADDRESS_PER_MINUTE; i++) expect((await authorize({ client_id: `https://junk${i}.example/c.json` }, { from })).response.status).toBe(400);
     expect((await authorize({ client_id: 'https://junk9.example/c.json' }, { from })).response.status).toBe(503);
-    expect(fetched).toHaveLength(UNKNOWN_FETCHES_PER_ADDRESS_PER_MINUTE);
+    expect(fetched).toHaveLength(FETCHES_PER_ADDRESS_PER_MINUTE);
     // Another address is not held back by it.
     expect((await authorize({ client_id: 'https://junk9.example/c.json' }, { from: '203.0.113.10' })).response.status).toBe(400);
     now += 60_001;
     expect((await authorize({ client_id: 'https://junk8.example/c.json' }, { from })).response.status).toBe(400);
+  });
+
+  it('an identifier accepted once is no pass: its fetches are counted against the caller like any other', async () => {
+    // One caller has documents of its own accepted, then lets them fail: each re-reading is still its own.
+    const from = '203.0.113.20';
+    answer = documentFor;
+    const own = [0, 1, 2, 3, 4].map((i) => `https://own${i}.example/c.json`);
+    for (const client_id of own.slice(0, 3)) expect((await authorize({ client_id }, { from })).response.status).toBe(302);
+    now += 60_001;
+    for (const client_id of own.slice(3)) expect((await authorize({ client_id }, { from })).response.status).toBe(302);
+    now += CACHE_FLOOR_MS + 1;
+    answer = () => ({ ok: false, kind: 'unavailable', reason: 'server_error' });
+    fetched = [];
+    for (const client_id of own) await authorize({ client_id }, { from });
+    expect(fetched).toHaveLength(FETCHES_PER_ADDRESS_PER_MINUTE);
+  });
+
+  it('counts a caller as the route’s limit does: the addresses of one IPv6 network are one caller', async () => {
+    failing();
+    for (let i = 0; i < 6; i++) await authorize({ client_id: `https://junk${i}.example/c.json` }, { from: `2001:db8:1:1::${i + 1}` });
+    expect(fetched).toHaveLength(FETCHES_PER_ADDRESS_PER_MINUTE);
+    // Another network is another caller.
+    expect((await authorize({ client_id: 'https://junk7.example/c.json' }, { from: '2001:db8:2:1::1' })).response.status).toBe(400);
   });
 });
 
@@ -479,10 +559,35 @@ describe('a client known here keeps signing in while its document cannot be read
     answer = () => ({ ok: false, kind: 'unavailable', reason: 'network' });
     expect((await authorize()).response.status).toBe(503);
   });
+
+  it('across a restart, and when the process no longer remembers it: the row says when it was last read well', async () => {
+    await known();
+    answer = () => ({ ok: false, kind: 'unavailable', reason: 'network' });
+    // A process that has just started remembers nothing.
+    const restarted = serve();
+    expect((await authorize({}, { on: restarted })).response.status).toBe(302);
+    // And one that read other documents since, more than it remembers.
+    const forgetful = serve({}, { maxRemembered: 1 });
+    expect((await authorize({}, { on: forgetful })).response.status).toBe(302);
+  });
+
+  it('a refusal holds across a restart too: the row no longer says it was read well', async () => {
+    await known();
+    answer = () => document({ ...DOCUMENT, client_secret: 's' });
+    expect((await authorize()).response.status).toBe(400);
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: CLIENT_ID } })).createdAt.getTime()).toBe(0);
+    answer = () => ({ ok: false, kind: 'unavailable', reason: 'network' });
+    expect((await authorize({}, { on: serve() })).response.status).toBe(503);
+    // A good reading restores it.
+    now += RETRY_AFTER_FAILURE_MS;
+    answer = () => document(DOCUMENT);
+    expect((await authorize()).response.status).toBe(302);
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: CLIENT_ID } })).createdAt.getTime()).toBe(now);
+  });
 });
 
 describe('housekeeping', () => {
-  it('runs after a document is stored: registration is no longer the only route that brings it', async () => {
+  it('runs when a document is stored: registration is no longer the only route that brings it', async () => {
     await authorize();
     expect(swept).toBe(1);
     // Not for a document that is fresh, refused, or unreadable.
@@ -490,6 +595,32 @@ describe('housekeeping', () => {
     answer = () => ({ ok: false, kind: 'refused', reason: 'status' });
     await authorize({ client_id: 'https://other.example/c.json' });
     expect(swept).toBe(1);
+  });
+
+  it('never sweeps the row it is about to write: a client that comes back after an hour is read, and stays', async () => {
+    // The real sweep, at every reading (in the server it runs at most every ten minutes).
+    const sweeping = serve({}, { sweep: () => sweepOAuth(new Date(now)) });
+    expect((await authorize({}, { on: sweeping })).response.status).toBe(302);
+    // The request was abandoned and has expired; two hours on, the user starts again.
+    await prisma.oAuthAuthorizationRequest.deleteMany({});
+    now += 2 * 60 * 60 * 1000;
+    const again = await authorize({}, { on: sweeping });
+    expect(again.response.status).toBe(302);
+    expect(requestId(again.response.headers.location)).toBeTruthy();
+    expect((await prisma.oAuthClient.findUniqueOrThrow({ where: { id: CLIENT_ID } })).createdAt.getTime()).toBe(now);
+  });
+
+  it('a client with a consent page open is not swept from under it, however old', async () => {
+    const days = (n: number) => new Date(Date.now() - n * 24 * 60 * 60 * 1000);
+    for (const id of ['3f0e1c2a-0000-4000-8000-00000000000a', '3f0e1c2a-0000-4000-8000-00000000000b', 'https://open.example/c.json']) {
+      await prisma.oAuthClient.create({ data: { id, clientName: 'x', redirectUris: [REDIRECT], metadata: {}, createdAt: days(8) } });
+    }
+    for (const clientId of ['3f0e1c2a-0000-4000-8000-00000000000a', 'https://open.example/c.json']) {
+      await prisma.oAuthAuthorizationRequest.create({ data: { clientId, redirectUri: REDIRECT, codeChallenge: 'c', scopes: [], resource: RESOURCE, expiresAt: new Date(Date.now() + 5 * 60_000) } });
+    }
+    await sweepOAuth();
+    expect((await prisma.oAuthClient.findMany({ select: { id: true } })).map((client) => client.id).sort()).toEqual(['3f0e1c2a-0000-4000-8000-00000000000a', 'https://open.example/c.json']);
+    expect(await prisma.oAuthAuthorizationRequest.count()).toBe(2);
   });
 
   it('a CIMD client with no grant and no request under way lives an hour', async () => {

@@ -1,4 +1,5 @@
 import type { RequestHandler, Response } from 'express';
+import { ipKeyGenerator } from 'express-rate-limit';
 import type { Prisma } from '../../lib/db';
 import { prisma } from '../../lib/prisma';
 import type { OAuthConfig } from '../config';
@@ -19,7 +20,9 @@ import { isClientIdUrl, parseClientIdUrl } from './url';
  * and the surface a stranger can reach is one route.
  *
  * What is remembered between requests (which documents are fresh, what was fetched in the last minute) is this
- * process's: a second instance would fetch on its own account and keep its own freshness.
+ * process's: a second instance would fetch on its own account and keep its own freshness. What must outlive a
+ * restart is on the row: a CIMD client's `created_at` is when its document was last read well (the epoch once a
+ * reading refused it), which is what the stand-in below and the sweep go by.
  */
 
 /** A valid document is kept at least this long, whatever its `Cache-Control` says, */
@@ -29,11 +32,14 @@ export const CACHE_CEILING_MS = 24 * 60 * 60_000;
 /** Fetches a minute towards one host, and in all. Beyond them: no fetch. */
 export const FETCHES_PER_HOST_PER_MINUTE = 6;
 export const FETCHES_PER_MINUTE = 30;
-/** Fetches a minute one address may cause for identifiers never accepted here: it cannot spend a host's six alone. */
-export const UNKNOWN_FETCHES_PER_ADDRESS_PER_MINUTE = 3;
+/**
+ * Fetches a minute one caller may cause, whatever the identifier: it cannot spend a host's six alone, nor the
+ * thirty. A caller is counted as the route's own limit counts it (an IPv6 /56 is one).
+ */
+export const FETCHES_PER_ADDRESS_PER_MINUTE = 3;
 /** After a fetch that failed, the same identifier is not fetched again for this long: repeats spend nothing. */
 export const RETRY_AFTER_FAILURE_MS = 30_000;
-/** Documents remembered at once; the one remembered longest goes first. */
+/** Documents remembered as fresh at once; the one remembered longest goes first, and is read again when asked for. */
 export const MAX_REMEMBERED = 1000;
 const MINUTE = 60_000;
 
@@ -47,7 +53,7 @@ export type CimdOutcome =
 export interface CimdResolver {
   /**
    * Makes sure the client behind this identifier is stored and fresh; fetches its document when it is not.
-   * `address` is who asks, for the share of fetches one address may cause.
+   * `address` is who asks, for the share of fetches one caller may cause.
    */
   ensure(clientId: string, address?: string): Promise<CimdOutcome>;
 }
@@ -95,22 +101,22 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
   const { fetch = (url: URL) => fetchDocument(url), now = Date.now, maxRemembered = MAX_REMEMBERED, sweep = () => sweepAtMostEvery(SWEEP_INTERVAL_MS) } = deps;
   // This server's own hosts: an identifier there would make it fetch itself, and could pass for it.
   const ownHosts = [config.issuer, config.resource, config.sourcesResource, config.apiAudience, config.consentUrl].map(hostOf).filter((host): host is string => Boolean(host));
-  /** client_id → until when its stored document is fresh, and when it was last read well. */
-  const known = new Map<string, { freshUntil: number; readAt: number }>();
+  /** client_id → until when its stored document is fresh. */
+  const freshUntil = new Map<string, number>();
   /** client_id → when its last fetch failed. Holds a fetch's worth of entries: at most the minute's thirty. */
   const failedAt = new Map<string, number>();
   const inFlight = new Map<string, Promise<CimdOutcome>>();
-  /** The fetches of the last minute: towards which host, and for an identifier never accepted, caused by whom. */
-  const fetched: { host: string; at: number; stranger?: string }[] = [];
+  /** The fetches of the last minute: towards which host, caused by whom. */
+  const fetched: { host: string; at: number; caller: string }[] = [];
 
   /** Whether one more fetch fits under the ceilings; if so it is counted. A fetch that is refused here counts nowhere. */
-  const mayFetch = (host: string, stranger: string | undefined): boolean => {
+  const mayFetch = (host: string, caller: string): boolean => {
     const since = now() - MINUTE;
     while (fetched.length > 0 && fetched[0].at <= since) fetched.shift();
     if (fetched.length >= FETCHES_PER_MINUTE) return false;
     if (fetched.filter((one) => one.host === host).length >= FETCHES_PER_HOST_PER_MINUTE) return false;
-    if (stranger !== undefined && fetched.filter((one) => one.stranger === stranger).length >= UNKNOWN_FETCHES_PER_ADDRESS_PER_MINUTE) return false;
-    fetched.push({ host, at: now(), ...(stranger !== undefined ? { stranger } : {}) });
+    if (fetched.filter((one) => one.caller === caller).length >= FETCHES_PER_ADDRESS_PER_MINUTE) return false;
+    fetched.push({ host, at: now(), caller });
     return true;
   };
 
@@ -121,41 +127,67 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
   };
 
   const remember = (clientId: string, lifetimeMs: number): void => {
-    known.delete(clientId);
-    if (known.size >= maxRemembered) known.delete(known.keys().next().value as string);
-    known.set(clientId, { freshUntil: now() + lifetimeMs, readAt: now() });
+    freshUntil.delete(clientId);
+    if (freshUntil.size >= maxRemembered) freshUntil.delete(freshUntil.keys().next().value as string);
+    freshUntil.set(clientId, now() + lifetimeMs);
   };
 
-  const stored = async (clientId: string): Promise<boolean> => Boolean(await prisma.oAuthClient.findUnique({ where: { id: clientId }, select: { id: true } }));
+  /** When the client's document was last read well, by its row; undefined when there is no row. */
+  const lastGoodReading = async (clientId: string): Promise<number | undefined> =>
+    (await prisma.oAuthClient.findUnique({ where: { id: clientId }, select: { createdAt: true } }))?.createdAt.getTime();
 
-  async function read(clientId: string, url: URL, address: string | undefined): Promise<CimdOutcome> {
+  /** A reading refused the document: nothing of it is fresh, and no earlier reading stands in for it any more. */
+  const refusedNow = async (clientId: string): Promise<void> => {
+    failedAt.set(clientId, now());
+    freshUntil.delete(clientId);
+    await prisma.oAuthClient.updateMany({ where: { id: clientId }, data: { createdAt: new Date(0) } }).catch(() => undefined);
+  };
+
+  async function read(clientId: string, url: URL, caller: string): Promise<CimdOutcome> {
     if (failedRecently(clientId)) return { ok: false, kind: 'unavailable', reason: 'retry' };
-    // An identifier never accepted here is a stranger's: its fetch is also counted against whoever asks.
-    if (!mayFetch(url.hostname, known.has(clientId) ? undefined : (address ?? 'unknown'))) return { ok: false, kind: 'unavailable', reason: 'ceiling' };
-    const answer = await fetch(url);
-    if (!answer.ok) {
+    // Every fetch is counted against whoever asks, whatever the identifier: one that was accepted once is no pass.
+    if (!mayFetch(url.hostname, caller)) return { ok: false, kind: 'unavailable', reason: 'ceiling' };
+    let answer: FetchOutcome;
+    try {
+      answer = await fetch(url);
+    } catch (error) {
+      // Whatever went wrong, it is a failure of this identifier: not tried again at once.
       failedAt.set(clientId, now());
+      throw error;
+    }
+    if (!answer.ok) {
       // A name that resolves to an address that is not public is told as a name that does not resolve, and
       // answered the same: the difference would say which names exist on the network this server sits in.
-      if (answer.kind === 'unavailable' || answer.reason === 'not_public') return { ok: false, kind: 'unavailable', reason: `fetch:${answer.reason}` };
-      known.delete(clientId);
+      if (answer.kind === 'unavailable' || answer.reason === 'not_public') {
+        failedAt.set(clientId, now());
+        return { ok: false, kind: 'unavailable', reason: `fetch:${answer.reason}` };
+      }
+      await refusedNow(clientId);
       // Why a fetch was refused is logged, not told.
       return { ok: false, kind: 'refused', reason: `fetch:${answer.reason}`, detail: 'the client metadata document could not be accepted' };
     }
     const document = clientFromDocument(clientId, answer.body, config.allowedRedirectUris);
     if (!document.ok) {
-      failedAt.set(clientId, now());
-      known.delete(clientId);
+      await refusedNow(clientId);
       return { ok: false, kind: 'refused', reason: `document:${document.reason}`, detail: `the client metadata document was refused (${document.reason})` };
     }
+    // Housekeeping rides on this route too: once clients stop registering (the metadata tells them to prefer their
+    // document), registration alone would never run it again. Awaited, never fired and forgotten (`sweep.ts`), and
+    // before the row is written: the row of a client that comes back after an hour is old until this very reading.
+    await sweep();
     const { client } = document;
-    const row = { clientName: client.client_name ?? null, redirectUris: client.redirect_uris, metadata: client as unknown as Prisma.InputJsonValue };
-    await prisma.oAuthClient.upsert({ where: { id: clientId }, create: { id: clientId, ...row }, update: row });
+    // `createdAt` is this reading: the row of a CIMD client says when its document was last read well.
+    const row = { clientName: client.client_name ?? null, redirectUris: client.redirect_uris, metadata: client as unknown as Prisma.InputJsonValue, createdAt: new Date(now()) };
+    try {
+      await prisma.oAuthClient.upsert({ where: { id: clientId }, create: { id: clientId, ...row }, update: row });
+    } catch (error) {
+      // The kind of failure, never its words (a database error may quote what was being written).
+      failedAt.set(clientId, now());
+      console.error(`[oauth] CIMD not stored host=${forLog(clientId)} ${error instanceof Error ? error.name : 'unknown error'}`);
+      return { ok: false, kind: 'unavailable', reason: 'store' };
+    }
     failedAt.delete(clientId);
     remember(clientId, cacheLifetimeMs(answer.cacheControl));
-    // Housekeeping rides on this route too. Once clients stop registering (the metadata tells them to prefer their
-    // document), registration alone would never run it again. Awaited, never fired and forgotten (`sweep.ts`).
-    await sweep();
     return { ok: true };
   }
 
@@ -163,26 +195,26 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
     async ensure(clientId, address) {
       const parsed = parseClientIdUrl(clientId, ownHosts);
       if (!parsed.ok) return { ok: false, kind: 'refused', reason: `identifier:${parsed.reason}`, detail: `the client identifier is not an acceptable address (${parsed.reason})` };
-      const fresh = known.get(clientId);
-      if (fresh && fresh.freshUntil > now()) {
+      const fresh = freshUntil.get(clientId);
+      if (fresh !== undefined && fresh > now()) {
         // Fresh, if its row is still there: the sweep removes a client that never obtained a grant.
-        if (await stored(clientId)) return { ok: true };
-        known.delete(clientId);
+        if ((await lastGoodReading(clientId)) !== undefined) return { ok: true };
+        freshUntil.delete(clientId);
       }
       // Requests for one client that arrive together share one fetch.
       let reading = inFlight.get(clientId);
       if (!reading) {
-        reading = read(clientId, parsed.url, address).finally(() => inFlight.delete(clientId));
+        reading = read(clientId, parsed.url, address ?? 'unknown').finally(() => inFlight.delete(clientId));
         inFlight.set(clientId, reading);
       }
       const outcome = await reading;
       if (outcome.ok || outcome.kind !== 'unavailable') return outcome;
       // It could not be read now: a document read well within the last day stands in for itself (the draft's §6.1:
       // a passing failure does not undo what was established). So a client that is known here keeps signing in
-      // while its host is down, and while someone spends the fetches towards it. Not after a refusal: a document
-      // that turned unacceptable is forgotten (`known.delete` above).
-      const last = known.get(clientId);
-      if (last && now() - last.readAt < CACHE_CEILING_MS && (await stored(clientId))) {
+      // while its host is down, and while someone spends the fetches towards it. The row says when it was last
+      // read well, so this holds across a restart; a reading that refused the document set that to the epoch.
+      const readAt = await lastGoodReading(clientId);
+      if (readAt !== undefined && now() - readAt < CACHE_CEILING_MS) {
         console.warn(`[oauth] CIMD stale host=${forLog(clientId)} reason=${outcome.reason}`);
         return { ok: true };
       }
@@ -204,14 +236,16 @@ const answer = (res: Response, status: number, error: string, description: strin
  */
 export function cimdClients(config: OAuthConfig, resolver: CimdResolver): RequestHandler {
   return (req, res, next) => {
-    // The endpoint itself only: a path under it is nobody's, and must not cause a fetch on its way to a 404.
-    if ((req.method !== 'GET' && req.method !== 'POST') || req.path !== '/') return next();
+    // No look at the path: this step is never skipped. (Paths under the endpoint are refused before it, in
+    // `routes/oauth.ts`: one skipped here would still reach the SDK's handler, with whatever row is stored.)
+    if (req.method !== 'GET' && req.method !== 'POST') return next();
     const params = ((req.method === 'POST' ? req.body : req.query) ?? {}) as Record<string, unknown>;
     const clientId = params.client_id;
     // Not a string, or not an HTTPS address: a registered client's, or nobody's. What follows on the route decides.
     if (!isClientIdUrl(clientId)) return next();
     if (!config.cimdEnabled) return answer(res, 400, 'invalid_client', 'Invalid client_id');
-    void resolver.ensure(clientId, req.ip).then(
+    // The caller, as the route's limit counts callers: an IPv6 /56 is one.
+    void resolver.ensure(clientId, req.ip ? ipKeyGenerator(req.ip) : 'unknown').then(
       (outcome) => {
         if (outcome.ok) return next();
         // The host only, and the reason's code: never the document, never the full address.

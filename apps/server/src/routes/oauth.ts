@@ -52,6 +52,14 @@ export function createOAuthRouter(config: OAuthConfig, deps: { cimd?: CimdDeps }
       legacyHeaders: false,
       message: new TooManyRequestsError('You have exceeded the rate limit for authorization requests').toResponseObject(),
     }),
+    // The endpoint itself, and nothing under it. The SDK's handler has a router of its own (another Express), which
+    // takes `//` for `/`: a path such as `/oauth/authorize///` would reach it while this server's steps, below,
+    // judged it by a path of their own. Nothing is left to judge.
+    (req, res, next) => {
+      if (req.path === '/') return next();
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).json({ error: 'not_found' });
+    },
     express.urlencoded({ extended: false }),
     // A client identified by the address of its metadata document (CIMD) is read and stored here, or the request
     // ends here. The one place that fetches: everything after it, and every other endpoint, reads the stored client.

@@ -76,6 +76,9 @@ describe('clientFromDocument', () => {
       ['http://client.example/callback'],
       ['myapp://callback'],
       ['http://127.0.0.1:3000/callback#fragment'],
+      ['http://127.0.0.1:3000/call\n\tback'],
+      ['http://127.0.0.1:3000/callback\u0000'],
+      ['http://127.0.0.1:3000/\ud83d'],
       ['http://user:secret@127.0.0.1:3000/callback'],
       ['http://127.0.0.1:1/a', 'http://127.0.0.1:2/a', 'http://127.0.0.1:3/a', 'http://127.0.0.1:4/a', 'http://127.0.0.1:5/a', 'http://127.0.0.1:6/a'],
     ]) {
@@ -89,7 +92,11 @@ describe('clientFromDocument', () => {
   });
 
   it('needs a name, and cleans it as registration does', () => {
-    for (const client_name of [undefined, null, '', '   ', 7, ['Name'], '‮⁦']) expect(refusal({ ...base, client_name })).toBe('client_name');
+    for (const client_name of [undefined, null, '', '   ', 7, ['Name'], '‮⁦', '\u3164\u2800', '⚖', '\ud83d']) expect(refusal({ ...base, client_name })).toBe('client_name');
+    // What the database could not store never reaches it: half a pair is dropped, a long name is cut between characters.
+    const odd = read({ ...base, client_name: `Cl\ud83daude ${'😀'.repeat(100)}` });
+    expect(odd.ok && odd.client.client_name?.isWellFormed()).toBe(true);
+    expect(odd.ok && [...odd.client.client_name!].length).toBeLessThanOrEqual(80);
     const result = read({ ...base, client_name: `Lex‮Craft\u0000 ufficiale   ${'x'.repeat(200)}` });
     expect(result.ok && result.client.client_name).not.toMatch(/[‮\u0000]/);
     expect(result.ok && result.client.client_name!.length).toBeLessThanOrEqual(80);

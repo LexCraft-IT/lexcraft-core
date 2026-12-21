@@ -10,16 +10,23 @@ import { SWEEP_INTERVAL_MS, sweepAtMostEvery } from './sweep';
 export const MAX_REDIRECT_URIS = 5;
 const MAX_CLIENT_NAME = 80;
 
-// Control characters and every format character (the bidirectional overrides and isolates, the zero-width
-// marks, the soft hyphen, the tag characters): a name built with them can show the consent page one thing and
-// mean another.
-const UNSAFE_NAME_CHARACTERS = /[\p{Cc}\p{Cf}]/gu;
+// What a name must not carry, because it can show the consent page one thing and mean another, or show nothing:
+// control and format characters (the bidirectional overrides and isolates, the zero-width marks, the soft hyphen,
+// the tag characters), half a surrogate pair (which the database cannot store either), private-use and unassigned
+// characters, and the few that are drawn as a blank though they are letters or symbols (the Hangul fillers, the
+// blank Braille pattern, the object replacement character). Emoji joined by a zero-width joiner come apart, and
+// Persian loses its zero-width non-joiner: a client's name on a consent page can bear it.
+const UNSAFE_NAME_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\u115F\u1160\u3164\uFFA0\u2800\uFFFC]/gu;
+/** More than three combining marks on one character is not writing: it is a way to hide text, or to spill over the page. */
+const STACKED_MARKS = /(\p{M}{3})\p{M}+/gu;
 
-/** The client's name as the consent page may show it: plain, short, or none. */
+/** The client's name as the consent page may show it: plain, short, with something to read in it; or none. */
 export function cleanClientName(name: string | undefined): string | undefined {
   if (name === undefined) return undefined;
-  const cleaned = name.replace(UNSAFE_NAME_CHARACTERS, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CLIENT_NAME);
-  return cleaned || undefined;
+  const cleaned = name.replace(UNSAFE_NAME_CHARACTERS, '').replace(STACKED_MARKS, '$1').replace(/\s+/g, ' ').trim();
+  // Cut by characters, never through one.
+  const short = [...cleaned].slice(0, MAX_CLIENT_NAME).join('').trim();
+  return /[\p{L}\p{N}]/u.test(short) ? short : undefined;
 }
 
 type Registration = Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'> &

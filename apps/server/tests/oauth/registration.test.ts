@@ -115,6 +115,19 @@ describe('POST /oauth/register', () => {
     expect(cleanClientName('\ufeffClaude Code')).toBe('Claude Code');
     // What is drawn stays: accents, other scripts, emoji.
     expect(cleanClientName('Caffè 法律 ⚖')).toBe('Caffè 法律 ⚖');
+    // Characters that are letters or symbols by their class and are drawn as a blank: a name made of them is no name.
+    expect(cleanClientName('\u3164\u115f\u1160\uffa0\u2800')).toBeUndefined();
+    expect(cleanClientName('Cla\u3164ude\ufffc')).toBe('Claude');
+    // Something to read in it: a letter or a digit.
+    expect(cleanClientName('⚖ — …')).toBeUndefined();
+    // Private-use and unassigned characters, and half a surrogate pair (which the database cannot store either).
+    expect(cleanClientName('Cla\ue000u\ud83dde')).toBe('Claude');
+    // Marks piled on one letter are cut to three.
+    expect(cleanClientName(`a${'\u0301'.repeat(60)}b`)).toBe(`a${'\u0301'.repeat(3)}b`);
+    // Cut by characters, never through one: the 80th is whole.
+    const long = cleanClientName(`${'a'.repeat(79)}😀😀`);
+    expect(long).toBe(`${'a'.repeat(79)}😀`);
+    expect(long?.isWellFormed()).toBe(true);
   });
 
   it('stops a flood from one address', async () => {
