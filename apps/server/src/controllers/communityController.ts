@@ -22,7 +22,7 @@ import { castVote, voteSummary, voteSummaryOf, type VoteValue } from '../forum/v
 import { readAuthors, requireWriter } from '../forum/profiles';
 import { CitationEffects } from '../citex/community';
 import { registerCommentText } from '../citex/communityTexts';
-import { COMMENT_MAX, REPLY_MAX, materiaSchema, parsePaging } from './articleDiscussionController';
+import { COMMENT_MAX, REPLY_MAX, materiaSchema, parsePaging, passageLabelSchema } from './articleDiscussionController';
 
 // The Forum's Community (spec docs/superpowers/specs/2026-10-20-forum-community-glosse-design.md): the
 // feed of every glossa, one glossa with its discussion, and what an author does to their own
@@ -40,7 +40,8 @@ const likePrefix = (prefix: string) => prefix.replace(/_/g, '\\_');
 const trueOrFalse = (name: string) => z.enum(['true', 'false'], { message: `«${name}» deve essere «true» o «false»` }).optional();
 
 const feedSchema = z.object({
-  sort: z.enum(FEED_SORTS, { message: 'L’ordinamento deve essere «recent», «popular», «active» o «unanswered»' }).default('active'),
+  // Unsaid: «active», or «popular» for the shared passages.
+  sort: z.enum(FEED_SORTS, { message: 'L’ordinamento deve essere «recent», «popular», «active» o «unanswered»' }).optional(),
   kind: z.enum(['article', 'decision'], { message: 'Il tipo deve essere «article» o «decision»' }).optional(),
   // An act's key (the web's `buildNormaKey`): the glosse on any of its articles.
   act: z.string({ message: 'L’atto non è valido' }).regex(/^[a-z0-9_-]{1,300}$/, 'L’atto non è valido').optional(),
@@ -57,7 +58,17 @@ const feedSchema = z.object({
   accepted: trueOrFalse('accepted'),
   // true: the glossa or one of its visible replies is «validata» (spec 2026-11-14 §C); false: neither.
   validated: trueOrFalse('validated'),
+  // The Forum's «Passaggi delle sentenze» (spec 2026-12-21-decision-passages-design §3.2): the decisions' glosse that
+  // quote a passage, not emptied; and, among them, one label.
+  passages: trueOrFalse('passages'),
+  label: passageLabelSchema.optional(),
 }).superRefine((q, ctx) => {
+  if (q.label !== undefined && q.passages !== 'true') {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'L’etichetta vale solo per i passaggi delle sentenze' });
+  }
+  if (q.passages === 'true' && (q.kind === 'article' || q.act !== undefined)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'I passaggi sono delle sentenze, non degli articoli' });
+  }
   if (q.act !== undefined && q.normaKey !== undefined) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Indica l’atto o la chiave, non entrambi' });
   }
@@ -82,7 +93,11 @@ const feedSelect = (viewerId: string) => ({
   targetKind: true,
   decisionKey: true,
   passageQuote: true,
+  passageStart: true,
   passageReleasedAt: true,
+  passageLabel: true,
+  passageCheck: true,
+  passageCheckedAt: true,
   title: true,
   body: true,
   userId: true,
@@ -121,7 +136,8 @@ function feedItemView(thread: FeedRow, viewer: Viewer, authors: Authors, validat
     articleUrn: thread.articleUrn,
     target: target(thread),
     decisionLabel: decisionLabel(thread),
-    passage: thread.passageQuote === null ? null : { quote: withheld ? null : thread.passageQuote, withheld },
+    passage: thread.passageQuote === null ? null : { quote: withheld ? null : thread.passageQuote, start: thread.passageStart, withheld },
+    passageLabel: thread.passageLabel,
     user: authorView(thread, authors),
     materia: thread.materia,
     ...voteSummary(thread.score, thread._count.votes, thread.votes[0]?.value ?? 0),
@@ -161,7 +177,10 @@ export const listFeed = async (req: Request, res: Response) => {
   if (query.participated === 'true') and.push({ comments: { some: { ...VISIBLE, userId: viewer.id } } });
   if (query.accepted === 'true') and.push(SETTLED);
   if (query.accepted === 'false') and.push({ comments: { some: VISIBLE_REPLY } }, { NOT: SETTLED });
-  if (query.sort === 'unanswered') and.push({ comments: { none: VISIBLE_REPLY } });
+  if (query.passages === 'true') and.push({ targetKind: 'decision', passageQuote: { not: null }, deletedAt: null });
+  if (query.label) and.push({ passageLabel: query.label });
+  const sort = query.sort ?? (query.passages === 'true' ? 'popular' : 'active');
+  if (sort === 'unanswered') and.push({ comments: { none: VISIBLE_REPLY } });
   const threshold = await readThreshold(prisma);
   if (query.validated !== undefined) {
     const ids = await validatedThreadIds(prisma, threshold);
@@ -169,9 +188,9 @@ export const listFeed = async (req: Request, res: Response) => {
   }
   const where: Prisma.ArticleThreadWhereInput = { AND: and };
 
-  const orderBy: Prisma.ArticleThreadOrderByWithRelationInput[] = query.sort === 'popular'
+  const orderBy: Prisma.ArticleThreadOrderByWithRelationInput[] = sort === 'popular'
     ? [{ score: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }]
-    : query.sort === 'active'
+    : sort === 'active'
       ? [{ lastActivityAt: 'desc' }, { id: 'desc' }]
       : [{ createdAt: 'desc' }, { id: 'desc' }];
 
@@ -324,6 +343,7 @@ export const getThread = async (req: Request, res: Response) => {
       : { quote: thread.passageQuote, start: thread.passageStart, prefix: thread.passagePrefix ?? '', suffix: thread.passageSuffix ?? '' },
     passageWithheld: withheld,
     passageReleased: thread.passageReleasedAt !== null,
+    passageLabel: thread.passageLabel,
     articleUrn: thread.articleUrn,
     textHash: thread.textHash,
     user: authorView(thread, authors),
@@ -349,11 +369,14 @@ export const getThread = async (req: Request, res: Response) => {
 
 const editThreadSchema = z.object({
   title: z.string({ message: 'Il titolo non è valido' }).trim().max(200, 'Il titolo può avere al massimo 200 caratteri').optional(),
-  body: z.string({ message: 'Il testo non è valido' }).trim().min(3, 'Il testo deve avere almeno 3 caratteri')
-    .max(10000, 'Il testo può avere al massimo 10000 caratteri').optional(),
+  // Empty only on a short glossa (checked against the glossa below).
+  body: z.string({ message: 'Il testo non è valido' }).trim()
+    .refine((body) => body.length === 0 || body.length >= 3, 'Il testo deve avere almeno 3 caratteri')
+    .pipe(z.string().max(10000, 'Il testo può avere al massimo 10000 caratteri')).optional(),
   materia: materiaSchema.nullable().optional(),
+  label: passageLabelSchema.nullable().optional(),
 }, { message: 'La richiesta non è valida' })
-  .refine((b) => b.title !== undefined || b.body !== undefined || b.materia !== undefined, 'Nessuna modifica richiesta');
+  .refine((b) => b.title !== undefined || b.body !== undefined || b.materia !== undefined || b.label !== undefined, 'Nessuna modifica richiesta');
 
 const editCommentSchema = z.object({
   body: z.string({ message: 'Il testo è obbligatorio' }).trim().min(1, 'Il testo è obbligatorio')
@@ -381,13 +404,19 @@ export const editThread = async (req: Request, res: Response) => {
       throw new AppError(400, 'Il titolo è obbligatorio (almeno 3 caratteri) per una glossa senza un passo citato');
     }
     if (title.length > 0 && title.length < 3) throw new AppError(400, 'Il titolo, se indicato, deve avere almeno 3 caratteri');
-    const textChanged = title !== thread.title || (data.body !== undefined && data.body !== thread.body);
+    const decisionPassage = thread.targetKind === 'decision' && thread.passageQuote !== null;
+    if (data.body === '' && !decisionPassage) throw new AppError(400, 'Il testo deve avere almeno 3 caratteri');
+    if (data.label !== undefined && !decisionPassage) throw new AppError(400, 'L’etichetta vale solo per un passo di una decisione');
+    // A new label is a new judgement of the passage: it counts as a change of the text.
+    const textChanged = title !== thread.title || (data.body !== undefined && data.body !== thread.body)
+      || (data.label !== undefined && data.label !== thread.passageLabel);
     const updated = await tx.articleThread.update({
       where: { id: thread.id },
       data: {
         title,
         ...(data.body !== undefined ? { body: data.body } : {}),
         ...(data.materia !== undefined ? { materia: data.materia } : {}),
+        ...(data.label !== undefined ? { passageLabel: data.label } : {}),
         ...(textChanged ? { editedAt: new Date() } : {}),
       },
     });
@@ -399,7 +428,7 @@ export const editThread = async (req: Request, res: Response) => {
       : textChanged ? await withdrawValidations(tx, { threadId: thread.id }) : 0;
     // An edit is a new text: the old reading goes, the new one starts (never inside the transaction).
     effects.replace(thread.body, updated.body);
-    return { id: updated.id, title: updated.title, body: updated.body, materia: updated.materia, editedAt: updated.editedAt, validationsWithdrawn };
+    return { id: updated.id, title: updated.title, body: updated.body, materia: updated.materia, passageLabel: updated.passageLabel, editedAt: updated.editedAt, validationsWithdrawn };
   }));
   void effects.flush();
   res.json(answer);

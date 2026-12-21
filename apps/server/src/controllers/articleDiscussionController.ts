@@ -11,12 +11,13 @@ import { lockComment, lockThread } from '../forum/locks';
 import { notify } from '../forum/notify';
 import { logModeration } from '../forum/moderationLog';
 import {
-  ACCEPTED_SELECT, LISTED_THREAD, VISIBLE, acceptedId, authorView, isOwn, isVisible, type Authors,
+  ACCEPTED_SELECT, LISTED_THREAD, VISIBLE, acceptedId, authorView, excerpt, isOwn, isVisible, type Authors,
 } from '../forum/views';
 import { castVote, voteSummaryOf } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
 import { LICENCE_TO_ACCEPT, LicenceToAccept, requireLicence } from '../forum/licence';
 import { registerCitations } from '../citex/community';
+import { checkThreadPassage } from '../forum/passageCheck';
 
 export { parseItalian };
 
@@ -79,17 +80,32 @@ const passageSchema = z.object({
   suffix: z.string({ message: 'Il contesto del passo non è valido' }).max(32, 'Il contesto del passo non è valido'),
 }, { message: 'Il passo citato non è valido' });
 
+/** The reader's label for a decision's passage shared with the community (D2). */
+export const PASSAGE_LABELS = ['massima', 'principio', 'utile'] as const;
+export const passageLabelSchema = z.enum(PASSAGE_LABELS, { message: 'L’etichetta deve essere «massima», «principio» o «utile»' });
+
 const createThreadSchema = anchorSchema.extend({
   accettoTestoId: z.string().min(1).max(64).optional(),
   materia: materiaSchema.optional(),
   title: z.string({ message: 'Il titolo non è valido' }).trim().max(200, 'Il titolo può avere al massimo 200 caratteri').optional(),
-  body: z.string({ message: 'Il testo è obbligatorio' }).trim().min(3, 'Il testo deve avere almeno 3 caratteri')
-    .max(10000, 'Il testo può avere al massimo 10000 caratteri'),
+  // Optional only for a short glossa: a decision's passage with no words of the author's, or one line (checked below).
+  body: z.string({ message: 'Il testo è obbligatorio' }).trim()
+    .max(10000, 'Il testo può avere al massimo 10000 caratteri').default(''),
   passage: passageSchema.optional(),
+  label: passageLabelSchema.optional(),
   articleUrn: z.string({ message: 'L’URN non è valido' }).trim().min(1, 'L’URN non è valido').max(1000, 'L’URN non è valido').optional(),
   textHash: z.string().regex(/^[0-9a-f]{64}$/, 'Impronta del testo non valida').optional(),
 }).superRefine((data, ctx) => {
   const title = data.title ?? '';
+  // A short glossa (spec 2026-12-21-decision-passages-design §3.1): a decision's passage, with a label, and one line
+  // of the author's or none. Every other glossa says something of its own, as before.
+  const decisionPassage = data.passage !== undefined && inDecisionKeySpace(data.normaKey);
+  if (data.body.length < (decisionPassage ? 0 : 3) || (data.body.length > 0 && data.body.length < 3)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['body'], message: 'Il testo deve avere almeno 3 caratteri' });
+  }
+  if (data.label !== undefined && !decisionPassage) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['label'], message: 'L’etichetta vale solo per un passo di una decisione' });
+  }
   if (!data.passage && title.length < 3) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['title'],
       message: 'Il titolo è obbligatorio (almeno 3 caratteri) per una glossa senza un passo citato' });
@@ -152,6 +168,7 @@ function threadView(thread: {
   targetKind: string;
   decisionKey: string | null;
   passageReleasedAt: Date | null;
+  passageLabel: string | null;
   title: string;
   body: string;
   user: { id: string; username: string } | null;
@@ -178,6 +195,7 @@ function threadView(thread: {
       ? { kind: 'decision' as const, key: thread.decisionKey }
       : { kind: 'article' as const },
     passageReleased: thread.passageReleasedAt !== null,
+    passageLabel: thread.passageLabel,
     title: thread.title,
     body: thread.body,
     passage: thread.passageQuote === null || thread.passageStart === null
@@ -281,6 +299,9 @@ export const listPassages = async (req: Request, res: Response) => {
     select: {
       id: true,
       title: true,
+      body: true,
+      passageLabel: true,
+      score: true,
       passageQuote: true,
       passageStart: true,
       passagePrefix: true,
@@ -302,6 +323,10 @@ export const listPassages = async (req: Request, res: Response) => {
     data: threads.map(thread => ({
       id: thread.id,
       title: thread.title,
+      // A shared passage's label and line (spec 2026-12-21-decision-passages-design §3.4), the votes it orders by.
+      label: thread.passageLabel,
+      excerpt: thread.deletedAt === null ? excerpt(thread.body) : '',
+      score: thread.score,
       passage: {
         quote: thread.passageQuote!,
         start: thread.passageStart!,
@@ -361,6 +386,7 @@ export const createThread = async (req: Request, res: Response) => {
       passageStart: data.passage?.start ?? null,
       passagePrefix: data.passage?.prefix ?? null,
       passageSuffix: data.passage?.suffix ?? null,
+      passageLabel: data.label ?? null,
       articleUrn: data.articleUrn ?? null,
       textHash: data.textHash ?? null,
       materia: data.materia ?? null,
@@ -373,6 +399,8 @@ export const createThread = async (req: Request, res: Response) => {
   if (!thread) return;
   // Public as it is written: citex reads it in the background, after the commit (a failure never fails the write).
   void registerCitations(thread.body);
+  // A decision's passage is checked against the decision's current text (D7), after the commit, never failing the write.
+  if (thread.targetKind === 'decision' && thread.passageQuote !== null) void checkThreadPassage(thread.id);
   res.status(201).json(threadView(thread, req.user!.id, await readAuthors(prisma, [thread.userId])));
 };
 
