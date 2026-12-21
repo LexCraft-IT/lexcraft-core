@@ -13,10 +13,14 @@ import { romeDay } from '../lingo/studyDay';
 import { checkThreadPassage, type PassageCheck } from './passageCheck';
 
 const DEFAULT_PER_NIGHT = 500;
+/** This many reads in a row without an answer: the source is down, and the night stops rather than withhold the rest. */
+export const UNREAD_IN_A_ROW = 5;
+/** A check older than this is at risk of going past the seven days before its next turn. */
+const AT_RISK_MS = 6 * 24 * 60 * 60 * 1000;
 
 export type PassageSweepOutcome =
   | { status: 'skipped' | 'failed' }
-  | { status: 'done'; checked: number; present: number; gone: number; unread: number };
+  | { status: 'done' | 'stopped'; checked: number; present: number; gone: number; unread: number; behind: number };
 
 const checksOff = () => process.env.PASSAGE_CHECKS?.trim().toLowerCase() === 'off' || process.env.LEXCRAFT_MODE === 'local';
 
@@ -33,22 +37,38 @@ export async function sweepPassages(
 ): Promise<PassageSweepOutcome> {
   if (checksOff()) return { status: 'skipped' };
   try {
+    // A quotation an admin released is shown whatever a check finds: it needs none.
+    const where = { targetKind: 'decision', passageQuote: { not: null }, passageStart: { not: null }, passageReleasedAt: null, deletedAt: null, isHidden: false };
     const rows = await prisma.articleThread.findMany({
-      where: { targetKind: 'decision', passageQuote: { not: null }, deletedAt: null, isHidden: false },
+      where,
       select: { id: true },
       orderBy: [{ passageCheckedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }],
       take: limit,
     });
     const counts = { present: 0, gone: 0, unread: 0 };
     let checked = 0;
+    let unreadInARow = 0;
+    let stopped = false;
     for (const row of rows) {
       const outcome = await check(row.id);
       if (outcome === null) continue;
       checked += 1;
       counts[outcome] += 1;
+      unreadInARow = outcome === 'unread' ? unreadInARow + 1 : 0;
+      if (unreadInARow >= UNREAD_IN_A_ROW) {
+        stopped = true;
+        break;
+      }
     }
-    console.log(`[forum] passages checked: ${checked} (${counts.present} present, ${counts.gone} gone, ${counts.unread} unread)`);
-    return { status: 'done', checked, ...counts };
+    // What is left with a check close to the seven days: past about six nights' budget, some passages go «in verifica»
+    // before their turn comes (fail closed); this number says when to raise PASSAGE_CHECKS_PER_NIGHT.
+    const behind = await prisma.articleThread.count({
+      where: { ...where, OR: [{ passageCheckedAt: null }, { passageCheckedAt: { lt: new Date(Date.now() - AT_RISK_MS) } }] },
+    });
+    const line = `${checked} (${counts.present} present, ${counts.gone} gone, ${counts.unread} unread), ${behind} behind`;
+    if (stopped) console.warn(`[forum] passages check stopped, the source does not answer: ${line}`);
+    else console.log(`[forum] passages checked: ${line}`);
+    return { status: stopped ? 'stopped' : 'done', checked, ...counts, behind };
   } catch (error) {
     // A database error may quote what it was reading: the kind only.
     console.warn(`[forum] passages check failed: ${error instanceof Error ? error.name : 'error'}`);

@@ -19,7 +19,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   turns it on with nock), and so does the desktop app.
   `forum/passageSweep.ts` checks them again once a night (05:00-05:59 Rome time, a tick every twenty minutes,
   started by `index.ts`): the public passages never checked or checked longest ago first, one at a time, at most
-  `PASSAGE_CHECKS_PER_NIGHT` (default 500); counts only in the log.
+  `PASSAGE_CHECKS_PER_NIGHT` (default 500), not those an admin released; counts only in the log, with how many are
+  «behind» (checked more than six days ago, or never). With a budget B, past about 6×B public passages some go past
+  the seven days before their turn and read «in verifica» (fail closed): raise the budget when «behind» grows. Five
+  reads in a row without an answer stop the night, so a source that is down does not withhold the rest.
 - `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
   §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
   `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,

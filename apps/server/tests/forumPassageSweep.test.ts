@@ -29,10 +29,11 @@ describe('the nightly check of the shared passages', () => {
   });
 
   it('checks the public passages, never checked or checked longest ago first, up to the night’s budget', async () => {
-    const old = await thread({ passageCheck: 'present', passageCheckedAt: new Date('2026-12-01T00:00:00Z') });
-    const recent = await thread({ passageCheck: 'present', passageCheckedAt: new Date('2026-12-20T00:00:00Z') });
+    const old = await thread({ passageCheck: 'present', passageCheckedAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) });
+    const recent = await thread({ passageCheck: 'present', passageCheckedAt: new Date(Date.now() - 60_000) });
     const never = await thread();
     await thread({ isHidden: true });
+    await thread({ passageReleasedAt: new Date() });
     await thread({ deletedAt: new Date() });
     await prisma.articleThread.create({ data: { targetKind: 'decision', decisionKey: KEY, normaKey: KEY, articleId: '', title: 'Senza passo', body: 'Testo.', userId: alice.id } });
     await prisma.articleThread.create({ data: { normaKey: 'codice_civile', articleId: '2043', title: '', body: 'Testo.', passageQuote: 'qualunque fatto', passageStart: 0, userId: alice.id } });
@@ -40,12 +41,25 @@ describe('the nightly check of the shared passages', () => {
     const seen: string[] = [];
     const answers: Record<string, PassageCheck> = { [never.id]: 'present', [old.id]: 'gone', [recent.id]: 'unread' };
     const check = async (id: string) => { seen.push(id); return answers[id]; };
-    expect(await sweepPassages(10, check)).toEqual({ status: 'done', checked: 3, present: 1, gone: 1, unread: 1 });
+    expect(await sweepPassages(10, check)).toEqual({ status: 'done', checked: 3, present: 1, gone: 1, unread: 1, behind: 2 });
     expect(seen).toEqual([never.id, old.id, recent.id]);
 
     seen.length = 0;
     await sweepPassages(2, check);
     expect(seen).toEqual([never.id, old.id]);
+  });
+
+  it('stops the night when the source does not answer five times in a row', async () => {
+    for (let i = 0; i < 8; i++) await thread();
+    const check = vi.fn(async (): Promise<PassageCheck> => 'unread');
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(await sweepPassages(10, check)).toMatchObject({ status: 'stopped', checked: 5, unread: 5 });
+    expect(check).toHaveBeenCalledTimes(5);
+  });
+
+  it('counts a check that had nothing to do as no check', async () => {
+    await thread();
+    expect(await sweepPassages(10, async () => null)).toMatchObject({ status: 'done', checked: 0 });
   });
 
   it('does nothing when off, and swallows a failure', async () => {
@@ -71,7 +85,7 @@ describe('the nightly check of the shared passages', () => {
 
   it('runs once a night at five, Rome time, and again after a failure', async () => {
     const at = (iso: string) => new Date(iso);
-    const done = async () => ({ status: 'done' as const, checked: 0, present: 0, gone: 0, unread: 0 });
+    const done = async () => ({ status: 'done' as const, checked: 0, present: 0, gone: 0, unread: 0, behind: 0 });
     expect(await maybeSweepPassages(at('2026-12-21T12:00:00Z'), done)).toBeNull();     // 13:00 in Rome
     expect(await maybeSweepPassages(at('2026-12-21T03:30:00Z'), done)).toBeNull();     // 04:30
     expect(await maybeSweepPassages(at('2026-12-21T04:10:00Z'), async () => ({ status: 'failed' }))).toEqual({ status: 'failed' }); // 05:10
