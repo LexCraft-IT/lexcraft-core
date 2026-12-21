@@ -1,11 +1,7 @@
-import { normaOfContent, buildItemKey, uniqueArticleIdFromNorma } from '../../assistant/entryText';
+import { wireKeyOfEntry } from '../../assistant/entryText';
 import { citeStoredItem } from '../../norms/decisionCitation';
-import { decisionKeyOf } from '../../norms/resolveDecisions';
 import { romeDay } from '../../lingo/studyDay';
 import { dateToDay } from '../../lingo/studyDays';
-import { isRecitalContent } from '../../schemas/recitalEntry';
-import { parseDecisionItemContent } from '../../schemas/decisionItem';
-import { wireNormaKey } from '../../services/studyImport';
 import { chunks } from '../chunks';
 import { inWork, todayRome, type WorkTx } from '../service/common';
 import { loadPeople, memberRef, type People } from '../service/people';
@@ -27,23 +23,8 @@ import type { EventData, FolderModel, PartyData, PracticeData, SourceData, ViewE
 const timeOf = (date: Date | null): string | null => (date ? date.toISOString().slice(11, 16) : null);
 const dayOf = (date: Date | null): string | null => (date ? dateToDay(date) : null);
 
-/** The key under which the web stores a note or a highlight on an entry, or null when the entry takes none. */
-export function wireKeyOfEntry(itemType: string, content: unknown): string | null {
-  try {
-    if (itemType === 'norm') {
-      if (isRecitalContent(content)) return null;
-      const norma = normaOfContent(content);
-      return norma ? wireNormaKey(buildItemKey(norma), uniqueArticleIdFromNorma(norma)) : null;
-    }
-    if (itemType === 'sentenza') {
-      const { _dossierMeta: _meta, ...stored } = content && typeof content === 'object' ? (content as Record<string, unknown>) : {};
-      return wireNormaKey(decisionKeyOf(parseDecisionItemContent(stored)), '');
-    }
-  } catch {
-    // An entry that names nothing readable takes no anchors.
-  }
-  return null;
-}
+// The key of a note or a highlight on an entry: shared with the AI applications' marks route (T216).
+export { wireKeyOfEntry };
 
 /** The text stored with a norm entry, exactly as stored; null when there is none. */
 function storedText(itemType: string, content: unknown): string | null {

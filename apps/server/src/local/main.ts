@@ -392,6 +392,10 @@ async function main(): Promise<void> {
     files: mcpFiles,
     api: whenReady(gate.pass, app),
     sources: channelSources,
+    glosses: async () => {
+      const { isSwitchOn } = await import('../assistant/switches');
+      return (await isSwitchOn('assistant_glosses')) && (await isSwitchOn('assistant_passages'));
+    },
     accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email, profile.tokenVersion),
   }));
   let mcpOpen = false;

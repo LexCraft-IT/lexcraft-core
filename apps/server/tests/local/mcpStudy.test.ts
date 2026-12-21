@@ -63,7 +63,8 @@ async function listen(api: RequestHandler, access: 'full' | 'read' = 'full', acc
 describe('the study routes of the channel', () => {
   it('lets through exactly its routes, under /api, and nothing next to them', () => {
     expect(MCP_STUDY_ROUTES.map((r) => `${r.method} ${r.route}`)).toEqual([
-      'GET /dossiers', 'GET /dossiers/:id', 'GET /dossiers/:id/items/:itemId/text', 'POST /dossiers',
+      'GET /dossiers', 'GET /dossiers/:id', 'GET /dossiers/:id/items/:itemId/text',
+      'GET /dossiers/:id/items/:itemId/segni', 'POST /dossiers/:id/items/:itemId/glosses', 'POST /dossiers',
       'POST /dossiers/:id/norms', 'POST /dossiers/:id/decisions', 'POST /dossiers/:id/notes',
       'POST /dossiers/:id/trash-items', 'POST /dossiers/:id/trash',
     ]);
@@ -75,7 +76,7 @@ describe('the study routes of the channel', () => {
       ['DELETE', '/api/dossiers/d1/items/i1'], ['PUT', '/api/dossiers/d1/items/i1'], ['POST', '/api/dossiers/d1/items'],
       ['POST', '/api/dossiers/d1/items/bulk'], ['POST', '/api/dossiers/import-study'], ['POST', '/api/dossiers/d1/reorder'],
       ['POST', '/api/dossiers/d1/snapshots'], ['GET', '/api/dossiers/d1/snapshots'], ['POST', '/api/dossiers/d1/items/i1/move'],
-      ['POST', '/api/dossiers/d1/items/i1/glosses'], ['POST', '/api/dossiers/d1/items/i1/passages'], ['GET', '/api/dossiers/d1/items/i1'],
+      ['GET', '/api/dossiers/d1/items/i1/glosses'], ['POST', '/api/dossiers/d1/items/i1/segni'], ['POST', '/api/dossiers/d1/items/i1/passages'], ['GET', '/api/dossiers/d1/items/i1'],
       ['GET', '/api/trash'], ['POST', '/api/trash/t1/restore'], ['DELETE', '/api/trash/t1'],
       ['GET', '/api/dossiers/'], ['GET', '/api/dossiersx'], ['GET', '/api/dossiers/%2e%2e'], ['GET', '/api/dossiers/../auth/me'],
       ['GET', '/api/dossiers/d1/items/i1/text/x'], ['GET', '/dossiers'], ['GET', '/api/auth/me'], ['GET', '/api/highlights'],
@@ -267,6 +268,39 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
     expect(practices.status).toBe(200);
     expect(JSON.stringify(practices.body)).toContain(made.body.code as string);
     expect(user.id).toBeTruthy();
+  });
+
+  it('reads the lawyer\'s own marks on an entry, by the server\'s key, and nothing of another entry', async () => {
+    const { user, study, listener, auth } = await setUp();
+    const norm = { tipo_atto: 'legge', data: '1990-08-07', numero_atto: '241', numero_articolo: '3', urn: 'urn:nir:stato:legge:1990-08-07;241~art3', url: 'https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241' };
+    const item = await prisma.dossierItem.create({ data: { dossierId: study.id, itemType: 'norm', title: 'Art. 3', content: norm, position: 0 } });
+    const { wireKeyOfEntry } = await import('../../src/assistant/entryText');
+    const key = wireKeyOfEntry('norm', norm)!;
+    await prisma.highlight.create({ data: { userId: user.id, normaKey: key, text: 'Ogni provvedimento amministrativo', color: 'yellow', startOffset: 10, endOffset: 43, note: '[PROVA] motivazione' } });
+    await prisma.highlight.create({ data: { userId: user.id, normaKey: 'altra-norma', text: 'Altro testo di altra norma', color: 'green', startOffset: 0, endOffset: 26 } });
+    await prisma.annotation.create({ data: { userId: user.id, normaKey: key, content: '[PROVA] nota sull’articolo' } });
+    const answer = await request(listener).get(`/api/dossiers/${study.id}/items/${item.id}/segni`).set(auth);
+    expect(answer.status).toBe(200);
+    expect(answer.body).toMatchObject({
+      voce: { id: item.id, tipo: 'norm' },
+      evidenziazioni: [{ testo: 'Ogni provvedimento amministrativo', colore: 'yellow', nota: '[PROVA] motivazione', di: 'avvocato' }],
+      note: [{ testo: '[PROVA] nota sull’articolo', tipo: 'note' }],
+    });
+    expect(JSON.stringify(answer.body)).not.toContain('Altro testo');
+  });
+
+  it('a gloss reaches its route only while the glosses are on in the file', async () => {
+    const { study, listener, auth } = await setUp();
+    const item = await prisma.dossierItem.create({ data: { dossierId: study.id, itemType: 'norm', title: 'Art. 3', content: { tipo_atto: 'legge', data: '1990-08-07', numero_atto: '241', numero_articolo: '3' }, position: 0 } });
+    const path = `/api/dossiers/${study.id}/items/${item.id}/glosses`;
+    const glosse = [{ testo: 'Ogni provvedimento amministrativo deve essere motivato', nota: '[PROVA] obbligo di motivazione' }];
+    const off = await request(listener).post(path).set(auth).send({ glosse });
+    expect(off.status).toBe(404);
+    for (const key of ['assistant_glosses', 'assistant_passages']) await prisma.appSwitch.create({ data: { key, enabled: true } });
+    const on = await request(listener).post(path).set(auth).send({ glosse });
+    // No source in this run: the route read the text as a connected application's (never «Solo un’applicazione collegata»).
+    expect(on.status).toBe(503);
+    expect(await prisma.highlight.count()).toBe(0);
   });
 
   it('reads an entry\'s text as a connected application, not as the lawyer\'s window', async () => {

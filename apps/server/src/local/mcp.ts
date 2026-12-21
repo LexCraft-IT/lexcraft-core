@@ -153,6 +153,11 @@ export const MCP_STUDY_ROUTES: ReadonlyArray<{ method: Method; route: string }> 
   { method: 'GET', route: '/dossiers' },
   { method: 'GET', route: '/dossiers/:id' },
   { method: 'GET', route: '/dossiers/:id/items/:itemId/text' },
+  // Phase 3: the lawyer's own marks on an entry, read-only (the route answers only the desktop app's AI applications),
+  // and a gloss proposed on a passage the AI quotes, which the server places in the text (rule 23, `locateQuote`) and
+  // the lawyer validates; never a coloured mark (G-383).
+  { method: 'GET', route: '/dossiers/:id/items/:itemId/segni' },
+  { method: 'POST', route: '/dossiers/:id/items/:itemId/glosses' },
   { method: 'POST', route: '/dossiers' },
   { method: 'POST', route: '/dossiers/:id/norms' },
   { method: 'POST', route: '/dossiers/:id/decisions' },
@@ -515,6 +520,8 @@ export interface McpListenerOptions {
    * (the window's server mounts them before `/api`). Without it those routes answer 404.
    */
   sources?: RequestHandler;
+  /** Whether the glosses are on in this file (`assistant_glosses` and `assistant_passages`): the MCP lists its tool then. */
+  glosses?: () => Promise<boolean>;
   now?: () => number;
 }
 
@@ -524,7 +531,7 @@ const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
 const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
 
 /** The handler of the channel's listener (spec §3). */
-export function mcpListener({ store, api, accessToken, files, sources, now = Date.now }: McpListenerOptions): express.Express {
+export function mcpListener({ store, api, accessToken, files, sources, glosses = async () => false, now = Date.now }: McpListenerOptions): express.Express {
   const listener = express();
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
@@ -587,7 +594,9 @@ export function mcpListener({ store, api, accessToken, files, sources, now = Dat
   });
 
   // What the connection may do: the MCP process lists its tools by it.
-  listener.get(CONNECTION_PATH, (_req, res) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access }));
+  listener.get(CONNECTION_PATH, (_req, res, next) => {
+    glosses().catch(() => false).then((on) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access, glosses: on })).catch(next);
+  });
 
   // The MCP process's account of a confirmation: only the step, the tool and the connection. A yes about a method and a
   // path that need one is answered with the ticket that lets that one request through.
