@@ -42,8 +42,9 @@ answer, word for word: «Sia le proposte e poi vorrei che ci fosse anche una sez
 
 ### 3.1 The short glossa (core)
 
-- `POST /article-discussions` accepts, **for a decision thread with a passage only**, an empty or missing body
-  (≤ 280 chars when given, the «one line») and no title. Every other thread keeps today's rules. A short glossa
+- `POST /article-discussions` accepts, **for a decision thread with a passage only**, an empty or missing body and no
+  title. The «one line» is the web composer's limit (280 characters); the server keeps the glossa's 10 000, since a
+  short glossa and «Discuti» on a decision's passage are the same row. Every other thread keeps today's rules. A short glossa
   is an ordinary `article_threads` row: replies, votes, reports, moderation, licence, export and account deletion
   work unchanged.
 - New column `passage_label` (text, nullable). Values `massima | principio | utile`. CHECK: not null only with
@@ -65,8 +66,8 @@ The Forum section holds no decision text, so under G-291 every quotation would b
 the section would list blanks. The owner chose D7a (§4):
 
 - When a passage glossa is created, the server reads the decision (`readDecision`, the same call the assistant
-  makes) and checks that the projection holds `passage_quote` at `passage_start` (the renderer's rule:
-  case-insensitive, whitespace-only differences tolerated). It stores `passage_checked_at` and
+  makes) and checks that the projection holds `passage_quote` at `passage_start` (the reader's panel's
+  rule, `locatePassage`: exact at its offset, or whitespace-only differences, context among repeats; case counts). It stores `passage_checked_at` and
   `passage_check` (`present | gone | unread`). A failed read stores `unread`; the glossa is still created.
 - A nightly job re-checks the shared passages, oldest check first, a bounded number per night (decisions are
   cached by the Python API; the scrape gate's weights apply).
