@@ -14,6 +14,7 @@ import {
   isConfirmed,
   MCP_REQUEST,
   MCP_ROUTES,
+  MCP_SOURCE_ROUTES,
   McpChannel,
   REQUESTS_PER_MINUTE,
   hashToken,
@@ -298,8 +299,8 @@ describe('the allow-list', () => {
       const path = `/api/work${route.replace(/:\w+/g, 'P-001')}`;
       expect(matchRoute(method, path)?.route, `${method} ${path}`).toBe(route);
     }
-    expect(matchRoute('DELETE', '/api/work/events/E-007')).toEqual({ route: '/events/:code', target: 'E-007' });
-    expect(matchRoute('GET', '/api/work/subjects/duplicates')).toEqual({ route: '/subjects/duplicates', target: null });
+    expect(matchRoute('DELETE', '/api/work/events/E-007')).toEqual({ route: '/events/:code', target: 'E-007', read: false });
+    expect(matchRoute('GET', '/api/work/subjects/duplicates')).toEqual({ route: '/subjects/duplicates', target: null, read: true });
   });
 
   it('serves the firm\'s settings (G-719), and asks a yes for the ones that move the terms', () => {
@@ -588,5 +589,46 @@ describe('the listener', () => {
     await store.grant('claude-code' as McpClient, 'full', hashToken(OTHER), new Date());
     expect((await request(listener).get('/api/work/status').set('authorization', `Bearer ${OTHER}`)).status).toBe(200);
     expect(connections.filter((c) => !c.revokedAt)).toHaveLength(2);
+  });
+});
+
+describe('the sources\' reads (T214)', () => {
+  it('serves each source route by POST, exactly, as a read with no target', () => {
+    for (const path of MCP_SOURCE_ROUTES) expect(matchRoute('POST', path), path).toEqual({ route: path, target: null, read: true });
+  });
+
+  it('refuses their neighbours: another method, a path under or around them, the other source routes', () => {
+    for (const [method, path] of [
+      ['GET', '/fetch_article_text'],
+      ['PUT', '/fetch_article_text'],
+      ['POST', '/fetch_article_text/'],
+      ['POST', '/fetch_article_text/x'],
+      ['POST', '//fetch_article_text'],
+      ['POST', '/FETCH_ARTICLE_TEXT'],
+      ['POST', '/api/fetch_article_text'],
+      ['POST', '/fetch_article_text%2f..'],
+      ['POST', '/export_pdf'],
+      ['POST', '/extract_citations'],
+      ['POST', '/fetch_brocardi_info'],
+      ['POST', '/parse_query_batch'],
+      ['POST', '/fetch_norm_links'],
+      ['POST', '/citations_register'],
+      ['GET', '/version'],
+    ]) expect(matchRoute(method, path), `${method} ${path}`).toBeNull();
+  });
+
+  it('lets a source read through to the app, recorded as a read, for a read-only connection too', async () => {
+    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read');
+    const answer = await request(listener).post('/fetch_article_text').set(auth).set('x-lexcraft-tool', 'lexcraft_leggi_norma').send({ act_type: 'codice civile', article: '2043' });
+    expect(answer.status).toBe(200);
+    expect(seen).toEqual([expect.objectContaining({ method: 'POST', url: '/fetch_article_text', authorization: 'Bearer profile-jwt' })]);
+    expect(events).toEqual([expect.objectContaining({ tool: 'lexcraft_leggi_norma', kind: 'read', outcome: 'ok', method: 'POST', route: '/fetch_article_text', target: null })]);
+    // A Work write is still refused to it.
+    expect((await request(listener).post('/api/work/practices').set(auth).send({})).status).toBe(403);
+  });
+
+  it('gives no ticket for a source read: it needs none', async () => {
+    const { listener, auth } = await setUp();
+    expect((await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', method: 'POST', path: '/fetch_decision' })).status).toBe(400);
   });
 });

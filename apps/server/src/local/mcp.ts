@@ -14,8 +14,9 @@ import { FileAskRefused, type McpFileRequests } from './mcpFiles';
  * so no web page can reach it at all. On it:
  * - a connection token (`Authorization: Bearer`), whose SHA-256 only is kept, one per connected application;
  * - no browser's header (`Origin`, `Cookie`, `Referer`, any `Sec-Fetch-*`);
- * - a fixed allow-list of Work's routes (`MCP_ROUTES`): the member's claim, the account, the trash's emptying and
- *   everything outside `/api/work` answer 404; a connection made «Solo leggere» is let through for `GET` only;
+ * - a fixed allow-list of Work's routes (`MCP_ROUTES`) and of the sources' reads (`MCP_SOURCE_ROUTES`): the member's
+ *   claim, the account, the trash's emptying and everything else answer 404; a connection made «Solo leggere» is let
+ *   through for the reads only (Work's `GET`, the sources);
  * - every `DELETE` and every write of the rules, the holidays and the lists (`CONFIRMED`) carries a ticket of the
  *   user's yes, which the MCP process records first (`EVENTS_PATH`): without one, 428;
  * - a file of the computer comes in only by `FILES_PATH`: the application names it, the lawyer says yes in the app's
@@ -128,6 +129,18 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
 ];
 
 /**
+ * The sources' reads (spec 2026-12-21-local-mcp-sources-design §3, T214): `POST` on these paths of the server's root,
+ * exactly, and nothing under them. `POST` because the body carries the reference; each is a read, so a «Solo
+ * leggere» connection is let through for them. They reach `localSources` (`sources.ts`) as the window's requests do:
+ * the lawyer's switch decides where the text is read, and `BODY_FIELDS` what leaves the computer. A change here is a
+ * security change.
+ */
+export const MCP_SOURCE_ROUTES = [
+  '/parse_query', '/fetch_article_text', '/search_decisions', '/fetch_decision', '/search_eu_case_law',
+  '/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo', '/search_measures', '/fetch_measure',
+] as const;
+
+/**
  * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`; the rules', the
  * holidays' and the lists' writes, which move every term they compute; and the writes that trash rows or change who
  * sees what without a `DELETE` (the attack review of 8 December): a subjects' merge (the clashing parties go to the
@@ -151,10 +164,13 @@ export interface Matched {
   route: string;
   /** The code or id the path names, when it names one. */
   target: string | null;
+  /** A read, whatever its method: a `GET` of Work, or a source's `POST`. */
+  read: boolean;
 }
 
 /** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
 export function matchRoute(method: string, rawPath: string): Matched | null {
+  if (method === 'POST' && (MCP_SOURCE_ROUTES as readonly string[]).includes(rawPath)) return { route: rawPath, target: null, read: true };
   const prefix = '/api/work/';
   if (!rawPath.startsWith(prefix)) return null;
   const segments = rawPath.slice(prefix.length).split('/');
@@ -171,7 +187,7 @@ export function matchRoute(method: string, rawPath: string): Matched | null {
       }
       return part === segments[at];
     });
-    if (fits) return { route: entry.route, target };
+    if (fits) return { route: entry.route, target, read: method === 'GET' };
   }
   return null;
 }
@@ -595,10 +611,10 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
     const rawPath = (req.url ?? '').split('?')[0];
     const matched = matchRoute(req.method, rawPath);
     if (!matched) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
-    if (req.method !== 'GET' && res.locals.access !== 'full') {
+    if (!matched.read && res.locals.access !== 'full') {
       return refuse(res, 403, { detail: 'Questa app AI è collegata in sola lettura.', error: 'mcp_read_only' });
     }
-    const kind = kindOf(req.method);
+    const kind = matched.read ? 'read' : kindOf(req.method);
     const started = now();
     // The path's code or id, when it has the shape of one the app makes: a model may put a name in a path.
     const target = matched.target !== null && TARGET.test(matched.target) ? matched.target : null;
