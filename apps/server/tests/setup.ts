@@ -55,6 +55,8 @@ dropDevelopmentEnv();
 // The Community's texts are handed to citex through the Python API (`src/citex/community.ts`): no test reaches a real
 // one. The two files that test it turn the calls back on and answer them with a recorder.
 process.env.CITEX_COMMUNITY_CALLS = 'off';
+// The same for the check of a decision's shared passage (`src/forum/passageCheck.ts`): its tests turn it back on.
+process.env.PASSAGE_CHECKS = 'off';
 
 // The OAuth endpoints' own rate limits are per address, and the whole suite
 // comes from 127.0.0.1: lift them here (the flood test builds its own router

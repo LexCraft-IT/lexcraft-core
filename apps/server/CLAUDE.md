@@ -8,6 +8,15 @@ MERL-T integration across server and web (routes, gates, guards, surfaces, slice
 
 Express + Prisma. Auth, and the persistence for every user-owned slice.
 
+- `src/forum/passageCheck.ts` — a decision's passage shared in the Forum, checked against the decision's current
+  text (spec `docs/superpowers/specs/2026-12-21-decision-passages-design.md` §3.3, D7): `checkThreadPassage(id)` reads
+  the decision through the Python API (`fetchDecision` in `assistant/entryText.ts`), looks for the quotation by the
+  web panel's rule (`passageLands`, the twin of the web's `locatePassage`: keep them in step) and stores `present`,
+  `gone` or `unread` with its time. Run after the commit of a passage glossa, never failing the write.
+  `forum/views.ts` `isPassageWithheld` shows a decision's quotation away from the text only while the last check is
+  `present` and at most seven days old (or an admin released it). Never throws, logs the outcome's kind only;
+  `PASSAGE_CHECKS=off` makes it a no-op (the suite's `tests/setup.ts` sets it; `tests/forumDecisionPassages.test.ts`
+  turns it on with nock), and so does the desktop app.
 - `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
   §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
   `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,

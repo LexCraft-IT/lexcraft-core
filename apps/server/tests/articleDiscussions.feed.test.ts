@@ -220,14 +220,14 @@ describe('the Forum feed of glosse', () => {
     const find = async (user: TestUser, id: string) =>
       (await feed(user)).body.data.find((t: { id: string }) => t.id === id);
 
-    expect((await find(bob, onArticle.id)).passage).toEqual({ quote: 'principio di diritto', withheld: false });
-    expect((await find(bob, onDecision.id)).passage).toEqual({ quote: null, withheld: true });
-    expect((await find(alice, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', withheld: false });
-    expect((await find(admin, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', withheld: false });
+    expect((await find(bob, onArticle.id)).passage).toEqual({ quote: 'principio di diritto', start: 10, withheld: false });
+    expect((await find(bob, onDecision.id)).passage).toEqual({ quote: null, start: 10, withheld: true });
+    expect((await find(alice, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', start: 10, withheld: false });
+    expect((await find(admin, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', start: 10, withheld: false });
 
     const released = await request(app).patch(`/api/admin/article-discussions/${onDecision.id}`).set(authHeader(admin)).send({ passageReleased: true });
     expect(released.status).toBe(200);
-    expect((await find(bob, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', withheld: false });
+    expect((await find(bob, onDecision.id)).passage).toEqual({ quote: 'principio di diritto', start: 10, withheld: false });
   });
 
   it('keeps the last activity when a moderator acts', async () => {
