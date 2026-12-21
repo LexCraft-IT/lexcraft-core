@@ -4,7 +4,9 @@ import { prisma } from '../lib/prisma';
 /**
  * Switches an administrator turns on and off at runtime (`app_switches`, one row per key), with no
  * environment variable and no restart. A missing row is off: every switch starts off, and the test
- * reset empties the table. Read at each request that needs it: one row by its key.
+ * reset empties the table. Read at each request that needs it: one row by its key. The desktop app's
+ * local mode is the one exception: there no administrator and no panel exist, so a missing row of a
+ * key in LOCAL_DEFAULTS_ON reads on (G-839); a row written in the file still wins.
  */
 export const APP_SWITCHES = {
   // D7b: the web app's side of what an assistant proposed (its saved passages, its glosses, its notes), validated
@@ -37,13 +39,23 @@ export const APP_SWITCHES = {
 
 export type AppSwitchKey = keyof typeof APP_SWITCHES;
 
+/**
+ * The switches on by default in the desktop app's local mode, as they are online (G-839: «Sì, accese come online»):
+ * the glosses an assistant proposes and the side where the user validates them. Read at each call, since the local
+ * mode sets LEXCRAFT_MODE when it starts, after this module may have been loaded.
+ */
+const LOCAL_DEFAULTS_ON: ReadonlySet<AppSwitchKey> = new Set<AppSwitchKey>(['assistant_glosses', 'assistant_passages']);
+
+/** What a key with no row reads: off, but on in local mode for LOCAL_DEFAULTS_ON. */
+export const switchDefault = (key: AppSwitchKey): boolean => process.env.LEXCRAFT_MODE === 'local' && LOCAL_DEFAULTS_ON.has(key);
+
 export const isAppSwitchKey = (key: string): key is AppSwitchKey => Object.prototype.hasOwnProperty.call(APP_SWITCHES, key);
 
 type Db = Pick<Prisma.TransactionClient, 'appSwitch'>;
 
 export async function isSwitchOn(key: AppSwitchKey, db: Db = prisma): Promise<boolean> {
   const row = await db.appSwitch.findUnique({ where: { key }, select: { enabled: true } });
-  return row?.enabled ?? false;
+  return row?.enabled ?? switchDefault(key);
 }
 
 /** How long the public `GET /features` answers from memory: it is called with no token, before every limiter. */
@@ -66,7 +78,7 @@ export async function listSwitches(db: Db = prisma) {
   const rows = await db.appSwitch.findMany();
   return (Object.keys(APP_SWITCHES) as AppSwitchKey[]).map((key) => {
     const row = rows.find((r) => r.key === key);
-    return { key, description: APP_SWITCHES[key], enabled: row?.enabled ?? false, updatedAt: row?.updatedAt ?? null };
+    return { key, description: APP_SWITCHES[key], enabled: row?.enabled ?? switchDefault(key), updatedAt: row?.updatedAt ?? null };
   });
 }
 

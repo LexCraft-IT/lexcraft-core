@@ -1133,7 +1133,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   connection, a state and a shown note that is not empty), anchored by `(startOffset, text)` as every highlight (root rule
   23), with the same original position, boundary move and note states as a proposal. The general gloss on a norm is the
   dossier note about the whole article (`POST /dossiers/:id/notes` with `aboutItemId`), unchanged. Two runtime switches
-  (`assistant/switches.ts`, table `app_switches`, a missing row is off; `GET /api/features` is public, mounted before every
+  (`assistant/switches.ts`, table `app_switches`, a missing row is off, except in the desktop app's local mode, where these two read on, as online (G-839), and a row still wins; `GET /api/features` is public, mounted before every
   limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, lingoTraces, articleParts }` from five seconds' memory, which an admin's change clears;
   an admin switches them with `PUT /api/admin/switches/:key { enabled }`): `assistant_passages` is the web app's side (off,
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
