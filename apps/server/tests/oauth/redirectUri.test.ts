@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { isRegistrableRedirectUri, matchesRedirectUri } from '../../src/oauth/redirectUri';
+import { readOAuthConfig } from '../../src/oauth/config';
 
 const ALLOW = ['https://claude.ai/api/mcp/auth_callback'];
 
@@ -80,5 +81,40 @@ describe('isRegistrableRedirectUri', () => {
     ]) {
       expect(isRegistrableRedirectUri(uri, ALLOW)).toBe(false);
     }
+  });
+});
+
+describe('the default allow-list (T214)', () => {
+  const { allowedRedirectUris } = readOAuthConfig({});
+
+  it('registers Claude, ChatGPT and VS Code (stable and Insiders) with their exact callbacks', () => {
+    for (const registration of [
+      ['https://claude.ai/api/mcp/auth_callback'],
+      ['https://chatgpt.com/connector_platform_oauth_redirect'],
+      // VS Code registers all four together (microsoft/vscode#278512): one refused address refused the whole registration.
+      ['https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'],
+    ]) {
+      expect(registration.every((uri) => isRegistrableRedirectUri(uri, allowedRedirectUris))).toBe(true);
+    }
+  });
+
+  it('accepts nothing near them', () => {
+    for (const uri of [
+      'https://chatgpt.com/connector_platform_oauth_redirect/',
+      'https://chatgpt.com/connector/oauth/abc',
+      'https://chatgpt.com.evil.test/connector_platform_oauth_redirect',
+      'https://vscode.dev/redirect?x=1',
+      'https://evil.vscode.dev/redirect',
+      'http://vscode.dev/redirect',
+      'cursor://anysphere.cursor-mcp/oauth/callback',
+    ]) {
+      expect(isRegistrableRedirectUri(uri, allowedRedirectUris)).toBe(false);
+    }
+  });
+
+  it('is replaced, not extended, by OAUTH_ALLOWED_REDIRECT_URIS', () => {
+    expect(readOAuthConfig({ OAUTH_ALLOWED_REDIRECT_URIS: 'https://claude.ai/api/mcp/auth_callback' }).allowedRedirectUris).toEqual([
+      'https://claude.ai/api/mcp/auth_callback',
+    ]);
   });
 });

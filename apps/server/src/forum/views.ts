@@ -106,16 +106,28 @@ export function decisionLabel(thread: { targetKind: string; decisionKey: string 
 
 export type Viewer = { id: string; isAdmin: boolean };
 
+/** How long the server's last finding of a quotation in its decision stands (D7: seven days). */
+export const PASSAGE_CHECK_VALID_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
  * The quotation as a view away from the text shows it (G-291). A decision's quotation may be words the
  * court has since withdrawn; the reader's panel decides that against the text it holds and fails
  * closed. A Community read holds no text, so a decision's quotation is withheld unless an admin
- * released it, or the reader wrote it or is an admin. A moderator reads it in the reports' queue.
+ * released it, or the server's last check found it in the decision's current text no more than seven
+ * days ago (D7, `forum/passageCheck.ts`), or the reader wrote it or is an admin. A check that found
+ * nothing, read nothing or is older withholds it. A moderator reads it in the reports' queue.
  */
 export function isPassageWithheld(
-  thread: { targetKind: string; passageQuote: string | null; passageReleasedAt: Date | null; userId: string | null },
+  thread: {
+    targetKind: string; passageQuote: string | null; passageReleasedAt: Date | null; userId: string | null;
+    passageCheck: string | null; passageCheckedAt: Date | null;
+  },
   viewer: Viewer,
+  now: Date = new Date(),
 ) {
-  return thread.passageQuote !== null && thread.targetKind === 'decision' && thread.passageReleasedAt === null
-    && !isOwn(thread.userId, viewer.id) && !viewer.isAdmin;
+  if (thread.passageQuote === null || thread.targetKind !== 'decision' || thread.passageReleasedAt !== null) return false;
+  if (isOwn(thread.userId, viewer.id) || viewer.isAdmin) return false;
+  const found = thread.passageCheck === 'present' && thread.passageCheckedAt !== null
+    && now.getTime() - thread.passageCheckedAt.getTime() <= PASSAGE_CHECK_VALID_MS;
+  return !found;
 }
