@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { isCurrentVersion, verifyToken, verifyTokenType } from '../utils/jwt';
+import { channelDelegation } from './channelDelegation';
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // An exchanged token was already verified, held to its table of routes and
@@ -65,6 +66,9 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     req.user = user;
     req.authClient = 'token';
+    // The desktop app's AI applications on the study routes: the channel's mark, never a header (`channelDelegation`).
+    const delegation = channelDelegation(req);
+    if (delegation) req.delegation = delegation;
     next();
   } catch (error) {
     // Only the checks above prove a session is over. A throw here is our fault
