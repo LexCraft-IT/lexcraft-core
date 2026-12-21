@@ -164,6 +164,16 @@ describe('postLegalApi in local mode', () => {
     expect(JSON.parse(seen[0].body)).toEqual({ act_type: 'legge', act_number: '241', date: '1990-08-07', article: '3' });
   });
 
+  it('sends no query string up, and nothing the listener was given beyond the route', async () => {
+    const listener = await start();
+    ready();
+    const port = Number(new URL(listener.base).port);
+    const answer = await call(port, { method: 'POST', path: '/fetch_article_text?pratica=Rossi', headers: { [CORE_READS_HEADER]: listener.secret, cookie: 'a=b' }, body: { article: '3' } });
+    expect(answer.status).toBe(200);
+    expect(seen[0].url).toBe('/fetch_article_text');
+    expect(seen[0].headers.cookie).toBeUndefined();
+  });
+
   it('says the sources are starting while the scrapers have not said where they are', async () => {
     await start();
     const error = await refusal('/fetch_article_text', { act_type: 'legge' });

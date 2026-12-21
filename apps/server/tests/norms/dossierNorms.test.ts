@@ -102,6 +102,7 @@ let articleText = 'Qualunque fatto doloso o colposo…';
 /** Force a status on a path (429: the Python API's per-address limit). */
 let forcedStatus: Record<string, number> = {};
 let treeDown = false;
+let fingerprintsUnreachable = false;
 let eurlexDown = false;
 // Normattiva answers a request for a missing article with the act's art. 1, and 200.
 const ART_1 = 'La capacità giuridica si acquista dal momento della nascita.';
@@ -156,6 +157,7 @@ function stubPythonApi() {
   });
   nock(API).post('/fetch_act_fingerprints').times(500).reply((_uri: string, body: { urn: string }) => {
     count('/fetch_act_fingerprints');
+    if (fingerprintsUnreachable) throw new Error('connect ECONNREFUSED');
     const f = forced('/fetch_act_fingerprints');
     if (f) return f;
     if (!fingerprintsAvailable) return [200, { available: false, fingerprints: {}, parts: [], count: 0 }];
@@ -204,6 +206,7 @@ describe('POST /api/dossiers/:id/norms', () => {
     treeDown = false;
     eurlexDown = false;
     fingerprintsAvailable = true;
+    fingerprintsUnreachable = false;
     parseQueryDown = false;
     articleText = 'Qualunque fatto doloso o colposo…';
     stubPythonApi();
@@ -324,6 +327,13 @@ describe('POST /api/dossiers/:id/norms', () => {
     const response = await addNorms(alice, dossierId, ['art. 2043 c.c.', 'art. 99 c.c.']);
     expect(response.body.results.map((r: { outcome: string }) => r.outcome)).toEqual(['added', 'does_not_exist']);
     expect(calls['/fetch_article_text'] ?? 0).toBe(0);
+  });
+
+  it('with the fingerprints unreachable, decides on the tree', async () => {
+    fingerprintsUnreachable = true;
+    const response = await addNorms(alice, dossierId, ['art. 2043 c.c.', 'art. 99 c.c.']);
+    expect(response.body.results.map((r: { outcome: string }) => r.outcome)).toEqual(['added', 'does_not_exist']);
+    expect(calls['/fetch_tree']).toBe(1);
   });
 
   it('without an index or a tree, says it cannot verify: Normattiva answers a missing article with art. 1', async () => {

@@ -50,8 +50,8 @@ export const SOURCE_ROUTES = [
  * refused with `COMPUTER_NEEDED_COPY`, never sent anywhere. A change here is a security change.
  */
 export const CORE_ONLY_ROUTES = ['/parse_decision'];
-/** A decision written in words, with the sources online or not chosen: only the computer reads it. */
-export const COMPUTER_NEEDED_COPY = 'Per aggiungere una sentenza scritta a parole scegli di leggere le fonti sul computer (menu Impostazioni → Fonti).';
+/** A decision or a measure written in words, with the sources online or not chosen: only the computer reads it. */
+export const COMPUTER_NEEDED_COPY = 'Per aggiungere una decisione o un provvedimento scritto a parole scegli di leggere le fonti sul computer (menu Impostazioni → Fonti).';
 
 /**
  * The web's health check, answered here (G-678 §6 #7): forwarded, it told the online server every five minutes that this

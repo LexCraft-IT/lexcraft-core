@@ -57,6 +57,7 @@ export interface Resolution {
 }
 
 const TIMEOUT_MS = 30_000;
+const LOCAL_TIMEOUT_MS = 95_000;
 export const CONCURRENCY = 5;
 
 const apiBase = (): string => (process.env.LEGAL_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
@@ -109,7 +110,8 @@ export async function postLegalApi(
       method: 'POST',
       headers: { 'content-type': 'application/json', ...(local ? { [LOCAL_READS_HEADER]: localReads!.secret } : {}) },
       body: JSON.stringify(body),
-      signal: options.signal ?? AbortSignal.timeout(TIMEOUT_MS),
+      // On the computer a cold read may take the local sources' whole wait (`LOCAL_HEADERS_TIMEOUT_MS`, 90 s).
+      signal: options.signal ?? AbortSignal.timeout(local ? LOCAL_TIMEOUT_MS : TIMEOUT_MS),
     });
   } catch (error) {
     throw new SourceUnavailable(error instanceof Error ? error.message : String(error));
