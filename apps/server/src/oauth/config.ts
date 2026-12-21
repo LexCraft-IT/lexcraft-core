@@ -97,6 +97,23 @@ export interface OAuthConfig {
   requestsPer15Minutes?: number;
 }
 
+/**
+ * The HTTPS callbacks of the hosted AI applications, each read on its maker's documentation (T214, 21 December 2026).
+ * A code is only ever sent to one of these exact addresses, and only after the user's consent:
+ * - Claude (claude.ai, the desktop and mobile apps), verified 2 October 2026;
+ * - ChatGPT: its stable callback, the one it uses with an authorization server that announces RFC 9207's `iss`, as
+ *   ours does (`authorization_response_iss_parameter_supported`);
+ * - VS Code: it registers both its bounce pages, stable and Insiders, together with its loopback addresses
+ *   (microsoft/vscode#278512), so a registration without either was refused as a whole. The bounce page sends the
+ *   browser on to the editor; how it checks that destination is not published (vscode.dev is not open source).
+ */
+export const DEFAULT_ALLOWED_REDIRECT_URIS = [
+  'https://claude.ai/api/mcp/auth_callback',
+  'https://chatgpt.com/connector_platform_oauth_redirect',
+  'https://vscode.dev/redirect',
+  'https://insiders.vscode.dev/redirect',
+];
+
 const list = (value: string | undefined, fallback: string): string[] =>
   (value ?? fallback)
     .split(',')
@@ -111,8 +128,7 @@ export function readOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
     resource: env.OAUTH_MCP_RESOURCE || 'http://localhost:3002/mcp',
     sourcesResource: env.OAUTH_SOURCES_RESOURCE || `${issuer}/sources`,
     consentUrl: env.OAUTH_CONSENT_URL || 'http://localhost:5173/connect',
-    // Claude's hosted apps (verified on Anthropic's documentation, 2 October 2026).
-    allowedRedirectUris: list(env.OAUTH_ALLOWED_REDIRECT_URIS, 'https://claude.ai/api/mcp/auth_callback'),
+    allowedRedirectUris: list(env.OAUTH_ALLOWED_REDIRECT_URIS, DEFAULT_ALLOWED_REDIRECT_URIS.join(',')),
     registrationsPerHour: parseInt(env.OAUTH_REGISTRATIONS_PER_HOUR || '10', 10),
     requestsPer15Minutes: env.OAUTH_REQUESTS_PER_15_MINUTES ? parseInt(env.OAUTH_REQUESTS_PER_15_MINUTES, 10) : undefined,
   };
