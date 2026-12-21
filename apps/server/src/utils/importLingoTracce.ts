@@ -6,10 +6,11 @@
  *   npx tsx src/utils/importLingoTracce.ts <file.json> --apply    # writes
  *
  * The file is a JSON array of rows in the contract of `schemas/lingo/traccia.ts`.
- * All or nothing: if any row breaks the contract, repeats a key, or comes from a
- * source not verified as official, nothing is written and every offending row is
- * reported. A row's id derives from its key, so importing a file again updates
- * its rows in place.
+ * All or nothing: if any row breaks the contract, repeats a key, comes from a
+ * source neither verified as official nor a named third-party collection, or
+ * would put a third party's text over an official one, nothing is written and
+ * every offending row is reported. A row's id derives from its key, so importing
+ * a file again updates its rows in place.
  *
  * Updating in place rewrites the text and the classification of the trace, but
  * leaves alone what a lawyer curates after the import (the answer key, the
@@ -21,9 +22,12 @@
 import { readFile } from 'node:fs/promises';
 import type { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
+import { issueMessage } from './validationMessage';
+import { LingoTestoFonte } from '../lib/db';
 import {
   isImportable,
   lingoTracciaImportRowSchema,
+  testoFonteOf,
   tracciaIdFromChiave,
   type LingoTracciaImportRow,
 } from '../schemas/lingo/traccia';
@@ -44,6 +48,8 @@ export interface ImportSummary {
   tipoProva: Record<string, number>;
   /** By `fonteTraccia`, i.e. by exam session ("sessione_2005") or other origin. */
   fonte: Record<string, number>;
+  /** By who published the text: `provenienza.fonte` ("ministero_giustizia", "terzi", "originale"). */
+  testo: Record<string, number>;
 }
 
 export interface ImportReport {
@@ -70,6 +76,7 @@ function summarise(rows: LingoTracciaImportRow[]): ImportSummary {
     materia: tally(rows.map((r) => r.materia)),
     tipoProva: tally(rows.map((r) => r.tipoProva)),
     fonte: tally(rows.map((r) => r.fonteTraccia)),
+    testo: tally(rows.map((r) => r.provenienza.fonte)),
   };
 }
 
@@ -92,6 +99,10 @@ function dataOf(row: LingoTracciaImportRow) {
     questioniForma: row.questioniForma,
     questioniSostanza: row.questioniSostanza,
     fonteTraccia: row.fonteTraccia,
+    // Who published the text travels with the text: an update that rewrites one rewrites the other.
+    testoFonte: testoFonteOf(row.provenienza),
+    raccoltaNome: row.provenienza.raccolta ?? null,
+    raccoltaUrl: row.provenienza.url ?? null,
     attiva: row.attiva,
     difficolta: row.difficolta,
   };
@@ -128,7 +139,7 @@ export async function importLingoTracce(input: unknown, options: ImportOptions):
   input.forEach((raw, index) => {
     const parsed = lingoTracciaImportRowSchema.safeParse(raw);
     if (!parsed.success) {
-      const reason = parsed.error.issues.map((i) => `${i.path.join('.') || '(row)'}: ${i.message}`).join('; ');
+      const reason = parsed.error.issues.map((i) => `${i.path.join('.') || '(row)'}: ${issueMessage(i)}`).join('; ');
       rejected.push({ index, chiave: keyOf(raw), reason });
       return;
     }
@@ -137,7 +148,7 @@ export async function importLingoTracce(input: unknown, options: ImportOptions):
       rejected.push({
         index,
         chiave: row.chiave,
-        reason: `provenienza.statoUtilizzo is "${row.provenienza.statoUtilizzo}": only "ufficiale_verificato" rows may be imported`,
+        reason: `provenienza.statoUtilizzo is "${row.provenienza.statoUtilizzo}": only "ufficiale_verificato" and "da_verificare_ufficiale" rows may be imported`,
       });
       return;
     }
@@ -151,12 +162,32 @@ export async function importLingoTracce(input: unknown, options: ImportOptions):
     rawRows.push(raw as Record<string, unknown>); // parsed as an object just above
   });
 
-  if (rejected.length > 0) {
-    return { applied: false, total: input.length, created: 0, updated: 0, rejected, summary: summarise([]) };
-  }
+  const refused = (): ImportReport => ({
+    applied: false,
+    total: input.length,
+    created: 0,
+    updated: 0,
+    rejected: rejected.sort((a, b) => a.index - b.index),
+    summary: summarise([]),
+  });
+  if (rejected.length > 0) return refused();
 
   const ids = rows.map((row) => tracciaIdFromChiave(row.chiave));
-  const existing = await prisma.lingoTraccia.findMany({ where: { id: { in: ids } }, select: { id: true } });
+  const existing = await prisma.lingoTraccia.findMany({ where: { id: { in: ids } }, select: { id: true, testoFonte: true } });
+  const storedFonte = new Map(existing.map((e) => [e.id, e.testoFonte]));
+
+  // The official text wins: a third party's text never replaces the Ministry's one already in the bank.
+  rows.forEach((row, i) => {
+    if (row.provenienza.fonte === 'terzi' && storedFonte.get(ids[i]) === LingoTestoFonte.MINISTERO_GIUSTIZIA) {
+      rejected.push({
+        index: input.indexOf(rawRows[i]),
+        chiave: row.chiave,
+        reason: 'the bank holds the official text of this trace: a text from third parties may not replace it',
+      });
+    }
+  });
+  if (rejected.length > 0) return refused();
+
   const updated = existing.length;
   const created = rows.length - updated;
 
@@ -212,6 +243,7 @@ export async function runImportCli(argv: string[]): Promise<number> {
   console.log(`  by subject: ${line(report.summary.materia)}`);
   console.log(`  by kind:    ${line(report.summary.tipoProva)}`);
   console.log(`  by source:  ${line(report.summary.fonte)}`);
+  console.log(`  by text:    ${line(report.summary.testo)}`);
   return 0;
 }
 

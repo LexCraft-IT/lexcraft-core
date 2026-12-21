@@ -30,9 +30,11 @@ import articleDiscussionRoutes from './routes/articleDiscussions';
 import forumCommunityRoutes from './routes/forumCommunity';
 import merltRoutes from './routes/merlt';
 import lingoSimulazioniRoutes from './routes/lingoSimulazioni';
+import rassegneVolumiRoutes from './routes/rassegneVolumi';
 import lingoCardsRoutes from './routes/lingoCards';
 import lingoArticoloRoutes from './routes/lingoArticolo';
 import lingoValidazioneRoutes from './routes/lingoValidazione';
+import lingoComunitaRoutes from './routes/lingoComunita';
 import lingoTestiRoutes from './routes/lingoTesti';
 import adminStudiaTestiRoutes from './routes/adminStudiaTesti';
 import adminStudiaSoglieRoutes from './routes/adminStudiaSoglie';
@@ -50,10 +52,10 @@ import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
 import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
-import { webSession } from './middleware/webSession';
+import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
 import { localSections } from './local/online';
-import { localWork } from './local/work';
+import { localBusyGate, localWork } from './local/work';
 
 const app = express();
 // The desktop app's local mode (G-612, spec §6): started by src/local/main.ts, behind its port's checks.
@@ -84,6 +86,10 @@ if (!LOCAL_MODE) {
 // Locally, the online sections and the sign-in routes answer that they are not here, before the session, the
 // limiters and any route that reads the database.
 if (LOCAL_MODE) app.use(localSections());
+// While an import holds the file's one connection every request that reads the database (Work, tasks, dossiers, notes…) would queue,
+// unanswered, in the session or the limiters below, until the page gives up on it and writes it all the same: it is answered 503
+// `work_busy` at once, first of all (the few routes that never read the database are named in `work/busy.ts`).
+if (LOCAL_MODE) app.use('/api', localBusyGate());
 
 // The web's session (A.1): the cookie's session and its user, for everything below that reads `req.user`: the
 // ingress's login check, the limiters (a web user counts as a user, not as an address) and `authenticate`. A Bearer
@@ -113,8 +119,8 @@ app.get('/api/features', features);
 // it is counted per user rather than per address.
 app.use('/api', delegatedAuth);
 
-// The desktop app's token on the three glosse readings (G-659, glosse (b)), before the general limiter so that it counts
-// per user. GET only: a write with it stays what a made-up token is.
+// The desktop app's token on the community's readings (G-659 glosse (b), G-677 feed), before the general limiter so
+// that it counts per user. GET only: a write with it stays what a made-up token is.
 app.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead());
 
 // Requests another site starts (CSRF): a write that carries the session cookie, or says it comes from the web,
@@ -123,9 +129,11 @@ app.use('/api', csrfGuard);
 
 // The session check, which the web asks at every load: its own limit, wider than the general one and outside
 // it (G-484), so that a page making many calls does not make the check fail and look like a lost session (#459).
+// A dead session cookie is cleared in the session check's answer (G-774, middleware/webSession.ts).
+app.use('/api/auth/me', forgetDeadSession);
 app.get('/api/auth/me', sessionCheckRateLimiter, authenticate, getCurrentUser);
 
-// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min
+// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min (local mode: 1500 and 1000)
 // Uses Redis if REDIS_ENABLED=true, otherwise in-memory
 app.use(globalRateLimiter);
 
@@ -183,9 +191,11 @@ app.use('/api/merlt', merltKillSwitch, merltRoutes);
 // Same reason for LingoLex: a prefixed router authenticates once, here, instead
 // of passing through every catch-all router below first.
 app.use('/api/lingo/simulazioni', lingoSimulazioniRoutes);
+app.use('/api/rassegne', rassegneVolumiRoutes);
 app.use('/api/lingo/cards', lingoCardsRoutes);
 app.use('/api/lingo/articolo', lingoArticoloRoutes);
 app.use('/api/lingo/validazione', lingoValidazioneRoutes);
+app.use('/api/lingo/comunita', lingoComunitaRoutes);
 app.use('/api/lingo/testi', lingoTestiRoutes);
 // Behind its own authenticate + requireAdmin, like the rest of /api/admin, but ahead of the catch-all routers.
 app.use('/api/admin/studia/testi', adminStudiaTestiRoutes);

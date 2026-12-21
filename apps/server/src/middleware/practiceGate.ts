@@ -1,0 +1,89 @@
+import type { NextFunction, Request, Response } from 'express';
+import { prisma } from '../lib/prisma';
+import { PRACTICES_IN_APP } from './delegated';
+import { AppError } from './errorHandler';
+
+/**
+ * The practices stay in the desktop app (G-800, the owner's answer of 14 December 2026: «Sì, anche nel server»).
+ * A dossier di lavoro holds a client's facts: online, the server sends none to the browser, as it sends none to a
+ * connected application (T170, `delegated.ts`). The web hid them already; from here the server does too:
+ * - the list names study dossiers only (`listDossiers`), and a new dossier is a study dossier (a body that asks
+ *   for another kind is 403 `practice_in_app`; one that names none is `studio`);
+ * - every route under `/dossiers/:id` answers a practice with its own 404, as for a dossier that is not there:
+ *   its existence is not told either;
+ * - a practice is no target (an entry moved, an entry restored, a dossier published, an act's file);
+ * - the trash lists neither a practice nor the entries taken from one, so their titles stay on the server
+ *   (`trash/trash.ts`, `hiddenTrashEntries`).
+ * In the desktop app's local mode (`LEXCRAFT_MODE=local`) the practices are the app's own and nothing is filtered.
+ * Nothing is deleted or rewritten: a practice made on the web before is still in the database, unread.
+ */
+export function practicesInApp(): boolean {
+  return process.env.LEXCRAFT_MODE !== 'local';
+}
+
+/** The kinds of dossier this server reaches: a `where` to spread beside `{ id, userId }`. */
+export function reachableDossiers(): { kind?: 'studio' } {
+  return practicesInApp() ? { kind: 'studio' } : {};
+}
+
+/**
+ * A task or an act filed under a dossier is that dossier's (G-800: «una pratica nascosta non arriva al browser in
+ * nessuna forma»): online, only one filed under no dossier or under a study dossier is reachable. A `where` to spread
+ * beside the rest; it brings its own `AND`, so it does not take the place of an `OR` already there.
+ */
+export function reachableFiled(): { AND?: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } {
+  return practicesInApp() ? { AND: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } : {};
+}
+
+/** The kind a new dossier takes when the body names none. */
+export function defaultDossierKind(): 'lavoro' | 'studio' {
+  return practicesInApp() ? 'studio' : 'lavoro';
+}
+
+// A dossier's id as Express routes it: the path matched without regard to case, the segment decoded (`%70` is `p`),
+// whatever router serves it (`baseUrl` + `path`: a router mounted on `/dossiers/:id/items/:itemId` sees only the rest).
+const DOSSIER_PATH = /^(?:\/api)?\/dossiers\/([^/]+)/i;
+
+function dossierIdOf(req: Request): string | undefined {
+  const segment = DOSSIER_PATH.exec(`${req.baseUrl}${req.path}`)?.[1];
+  if (segment === undefined) return undefined;
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return undefined; // a malformed escape: Express refuses the request itself (400)
+  }
+}
+
+async function isPractice(userId: string, dossierId: string): Promise<boolean> {
+  const row = await prisma.dossier.findFirst({ where: { id: dossierId, userId }, select: { kind: true } });
+  return row !== null && row.kind !== 'studio';
+}
+
+/**
+ * Mounted after `authenticate`, with no path, by `routes/dossiers.ts`, which `app.ts` mounts on `/api` before every
+ * other router with routes under `/api/dossiers/:id` (the assistant's proposals and passages, the trash), so each
+ * request there has passed it first, under any spelling Express routes (`tests/practicesOnline.test.ts`). A practice
+ * is the route's own 404. The kind a body asks for is refused by the controller (`createDossier`, `updateDossier`),
+ * a practice as a target by the query that reads it (`reachableDossiers`). Online only.
+ */
+export async function practiceGate(req: Request, res: Response, next: NextFunction): Promise<void> {
+  if (!practicesInApp() || !req.user) return next();
+  const dossierId = dossierIdOf(req);
+  if (!dossierId) return next();
+  try {
+    if (await isPractice(req.user.id, dossierId)) {
+      res.status(404).json({ detail: 'Dossier not found' });
+      return;
+    }
+  } catch (error) {
+    console.error('practiceGate: could not read the dossier kind:', error instanceof Error ? error.name : typeof error);
+    res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
+    return;
+  }
+  next();
+}
+
+/** Online a body may not ask for a practice (G-800): `POST` and `PUT /dossiers`. */
+export function refusePracticeKind(kind: unknown): void {
+  if (practicesInApp() && kind === 'lavoro') throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
+}

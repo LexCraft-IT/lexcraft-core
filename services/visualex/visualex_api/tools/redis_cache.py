@@ -14,6 +14,7 @@ from typing import Any, Optional
 import structlog
 
 from .config import PERSISTENT_CACHE_TTL, REDIS_CACHE_PREFIX, REDIS_URL
+from .failure_log import failure
 
 _RETRY_BACKOFF_SECONDS = 60.0
 
@@ -73,7 +74,7 @@ class RedisCache:
                 log.info("Redis connected", namespace=self.namespace)
                 return self._client
             except Exception as exc:
-                log.warning("Redis connection failed, retrying after backoff", error=str(exc))
+                log.warning("Redis connection failed, retrying after backoff", **failure(exc))
                 self._connect_failed = True
                 self._retry_after = time.monotonic() + _RETRY_BACKOFF_SECONDS
                 self._client = None

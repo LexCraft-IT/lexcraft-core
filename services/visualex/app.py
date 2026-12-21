@@ -25,16 +25,23 @@ from visualex_api.tools.config import (
     FETCH_QUEUE_WORKERS,
     FETCH_QUEUE_DELAY,
 )
+from visualex_api.tools import config as tools_config
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
+from visualex_api.services.eurlex_dates import eu_act_dates
+from visualex_api.services.citex.service import CONTRACT as CITATIONS_CONTRACT, CitexService, request_error as spans_request_error
 from visualex_api.services.pdfextractor import extract_pdf, cleanup_browser_pool, is_allowed_pdf_urn, sweep_exported_pdfs
-from visualex_api.services.akn_parser import comparable_article_key
+from visualex_api.tools.browser import BrowserUnavailable, available as browser_available
+from visualex_api.services.akn_parser import comparable_article_key, normalize_article_key
+from visualex_api.tools.article_hints import article_hints
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.readings.store import count_in_background as count_reading, from_a_reader
+from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
     read_validity,
@@ -52,8 +59,14 @@ from visualex_api.services.normattiva_parts import (
 )
 from types import SimpleNamespace
 
+from visualex_api.services import akn_fetch
 from visualex_api.services.akn_fetch import fetch_act_index
+from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
+from visualex_api.services.authorities.citation import read_measure_citation
+from visualex_api.services.authorities.resolver import sweep_measure_caches
+from visualex_api.services.authorities.routes import fetch_measure as fetch_measure_route
+from visualex_api.services.authorities.routes import search_measures as search_measures_route
 from visualex_api.services.decisions.citation import read_decision_citation
 from visualex_api.services.decisions.eu_case_law import search_eu_case_law as search_eu_case_law_route
 from visualex_api.services.decisions.model import InvalidReference, parse_reference
@@ -78,11 +91,14 @@ from visualex_api.tools.norm_query import act_names, ambiguous_choices, read_nor
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
 from visualex_api.tools.citation_linker import extract_citations as extract_citations_from_text
 from visualex_api.tools.changelog import build_changelog, changelog_boundary, SCAN_LIMIT
+from visualex_api.tools.failure_log import failure
 from visualex_api.tools.exceptions import (
     IndexUnavailableError,
     ValidationError,
     ResourceNotFoundError,
+    ArticleNotInActError,
     RateLimitExceededError,
+    VisuaLexError,
 )
 
 # Configurazione del logging
@@ -115,6 +131,9 @@ log = structlog.get_logger()
 PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
+
+# /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
+PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
 # /fetch_norm_links's limits (design 2026-10-31-document-hyperlinks §3.1): the browser cuts its
 # chunks by norms and by acts. The budget is the whole call's: a date lookup alone may take
@@ -414,6 +433,21 @@ def _part_request(data):
     return None, None
 
 
+def _code_of(norma) -> str | None:
+    """The code an article belongs to («codice penale»), as `read_unconstitutionality` names it."""
+    kind = str(getattr(norma, "tipo_atto", "") or "").strip().lower()
+    return kind if kind.startswith("codice") else None
+
+
+def _act_of(norma) -> tuple[str, str, str] | None:
+    """(number, year, kind) of the act being read, as `read_unconstitutionality` matches it; None
+    when the request does not say (a code, an act named by its alias). The kind is the URN's
+    («decreto.legislativo»), whatever spelling the request used."""
+    number, day = getattr(norma, "numero_atto", None), getattr(norma, "data", None)
+    kind = getattr(norma, "tipo_atto_urn", None) or getattr(norma, "tipo_atto", None)
+    return (str(number), str(day)[:4], str(kind)) if number and day and kind else None
+
+
 def _read_page_extras(raw, article, tree_raw=None):
     """(update notes, parts) of one cached Normattiva page, each None when unreadable: one
     reader's failure never costs the other's answer. A part's page has no tree: its parts
@@ -421,12 +455,12 @@ def _read_page_extras(raw, article, tree_raw=None):
     try:
         notes = extract_update_notes(raw, article=article)
     except Exception as exc:  # noqa: BLE001 - best effort by contract
-        log.warning("Update notes could not be read", error=str(exc))
+        log.warning("Update notes could not be read", **failure(exc))
         notes = None
     try:
         parts = extract_parts(tree_raw or raw, article=article)
     except Exception as exc:  # noqa: BLE001 - best effort by contract
-        log.warning("Article parts could not be read", error=str(exc))
+        log.warning("Article parts could not be read", **failure(exc))
         parts = None
     return notes, parts
 
@@ -446,12 +480,52 @@ def _measured_code(url) -> bool:
     return any(urn == code or urn.startswith(code + ":") for code in _MEASURED_CODES)
 
 
+def _served_in_force(validity, extra, upcoming_asked) -> bool:
+    """Whether the text served is the one in force today, as its page states it: never a later
+    text asked for (`upcoming`, G-357) or served because nothing is in force today
+    (`not_in_force`), and only with a window the page states `current`. What cannot be told
+    is not in force, for the commi's starts (R2): they are aligned on today's export."""
+    if upcoming_asked or (extra or {}).get('not_in_force'):
+        return False
+    return isinstance(validity, dict) and validity.get('state') == 'current'
+
+
+async def _comma_starts_for(nv, article_text):
+    """Where each comma of the article begins in `article_text` (`comma_starts`, rifinitura R2),
+    or None. Only for the text in force, read from the HTML page: the act's AKN index, which
+    holds the commi's openings, is today's. The index is read only if already kept; a cold one
+    is fetched apart (`warm_act_index`) and the next read carries the starts."""
+    if nv.data_versione or (isinstance(nv.versione, str) and nv.versione.strip().lower() == 'originale'):
+        return None
+    if text_source_of(article_text) != 'html' or not nv.numero_articolo:
+        return None
+    act_url = str(nv.urn).split('~')[0]  # as /fetch_rubriche keys it: one download for both
+    index = await akn_fetch.cached_act_index([act_url, getattr(nv.norma, 'url', None)])
+    if index is None:
+        akn_fetch.warm_act_index(act_url)
+        return None
+    key = normalize_article_key(nv.numero_articolo)
+    # The dominant part first (a code's body), then each part: the served text says which.
+    for openings in (m.get(key) for m in (index.commi, *index.parts_commi.values())):
+        if openings:
+            found = await asyncio.to_thread(locate_commas, article_text, openings)
+            if found:
+                return found
+    return None
+
+
 class NormaController:
-    def __init__(self):
+    def __init__(self, *, cors_origins: list[str] | None = None):
+        """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
+        list sends no CORS header at all: the desktop app's scrapers' process (`local_app.py`) is
+        called by its local server alone, never by a page."""
         self.app = Quart(__name__)
-        self.app = cors(self.app, allow_origin=ALLOWED_ORIGINS)
+        origins = ALLOWED_ORIGINS if cors_origins is None else cors_origins
+        if origins:
+            self.app = cors(self.app, allow_origin=origins)
         self.fetch_queue = RateLimitedTaskQueue(FETCH_QUEUE_WORKERS, FETCH_QUEUE_DELAY)
         self._cache_sweep: asyncio.Task | None = None
+        self.citex = CitexService()
 
         # Middleware per registrare il tempo di inizio della richiesta
         self.app.before_request(self.record_start_time)
@@ -470,11 +544,15 @@ class NormaController:
 
     async def start_background_services(self):
         await self.fetch_queue.start()
+        # Playwright is imported when a browser is first needed (tools/browser.py): once here, off the loop, so that
+        # first use does not hold it (90-170 ms measured). Nothing happens where it is not installed.
+        await asyncio.to_thread(browser_available)
         self._cache_sweep = asyncio.create_task(self._sweep_caches())
         log.info("Background services started")
 
     async def stop_background_services(self):
         await self.fetch_queue.stop()
+        await self.citex.close()
         if self._cache_sweep is not None:
             self._cache_sweep.cancel()
             await asyncio.gather(self._cache_sweep, return_exceptions=True)
@@ -492,18 +570,22 @@ class NormaController:
         while True:
             try:
                 await sweep_decision_caches()
-            except Exception:
-                log.exception("Decision cache sweep failed")
+            except Exception as exc:
+                log.error("Decision cache sweep failed", **failure(exc))
+            try:
+                await sweep_measure_caches()
+            except Exception as exc:
+                log.error("Measure cache sweep failed", **failure(exc))
             try:
                 await prune_normattiva_cache()
-            except Exception:
-                log.exception("Normattiva cache prune failed")
+            except Exception as exc:
+                log.error("Normattiva cache prune failed", **failure(exc))
             try:
                 removed = await asyncio.to_thread(sweep_exported_pdfs, os.path.join(os.getcwd(), "download"))
                 if removed:
                     log.info("Exported PDFs swept", removed=removed)
-            except Exception:
-                log.exception("Exported PDF sweep failed")
+            except Exception as exc:
+                log.error("Exported PDF sweep failed", **failure(exc))
             await asyncio.sleep(DECISION_CACHE_SWEEP_SECONDS)
 
 
@@ -517,7 +599,6 @@ class NormaController:
         data = await request.get_json()
         if not data:
             return jsonify({'error': 'Request body required'}), 400
-        log.info("Received data for stream_article_text", data=data)
         # This is the endpoint the search box actually calls. Nothing caught the
         # exceptions raised while building the NormaVisitata list, so a rejected
         # article ("non presente in ...") or a missing act_type reached Quart's
@@ -528,7 +609,8 @@ class NormaController:
             upcoming_asked, until = _upcoming_of(data)
         except Exception as exc:
             return self._error_response(exc, 'stream_article_text')
-        log.info("NormaVisitata instances created", normavisitate=[nv.to_dict() for nv in normavisitate])
+        reader = self._reader_address()
+        log.info("Articles to read", route='stream_article_text', articles=len(normavisitate))
 
         # The stream's own time budget (config.py, STREAM_SECONDS_PER_ARTICLE): Quart's
         # RESPONSE_TIMEOUT (60 s) would otherwise close the body silently after 20-40 articles.
@@ -558,14 +640,21 @@ class NormaController:
             if validity:
                 result['validity'] = validity
             result.update(extra)
-            result.update(await self._page_extras_for(scraper, nv, url, article_text))
+            result.update(await self._page_extras_for(
+                scraper, nv, url, article_text,
+                in_force=_served_in_force(validity, extra, upcoming_asked)))
+            self.citex.mark(result)
+            if reader:
+                count_reading(result, reader)  # one reading per article sent (design 2026-12-15-norm-reading-counts)
             return result
 
         async def result_generator():
+            failed = 0
             for index, nv in enumerate(normavisitate):
                 scraper = self.get_scraper_for_norma(nv)
                 if scraper is None:
                     result = {'error': 'Unsupported act type', 'norma_data': nv.to_dict()}
+                    failed += 1
                     yield json.dumps(result) + "\n"
                     continue
 
@@ -601,8 +690,10 @@ class NormaController:
                     return
 
                 # Send result immediately
+                failed += 'error' in result
                 yield json.dumps(result) + "\n"
 
+            log.info("Articles read", route='stream_article_text', articles=len(normavisitate), failed=failed)
             if end_line:
                 yield closing(len(normavisitate))
 
@@ -618,6 +709,13 @@ class NormaController:
         # The framework's own cut, a backstop past the budget: time to write the error line.
         response.timeout = budget + 15
         return response
+
+    def _reader_address(self):
+        """The address of a reader's request (through the ingress), for the reading counts; None for a
+        call from inside the stack (design 2026-12-15-norm-reading-counts §1). Never logged."""
+        if not from_a_reader(request.headers):
+            return None
+        return client_address(request.headers.get('X-Forwarded-For'), request.remote_addr, TRUSTED_PROXIES)
 
     async def record_start_time(self):
         g.start_time = time()
@@ -656,7 +754,7 @@ class NormaController:
                     tokens = "N/A"
             log.info("Query statistics", path=request.path, method=request.method, duration=duration, tokens=tokens)
         except Exception as e:
-            log.error("Error logging query statistics", error=str(e))
+            log.error("Error logging query statistics", **failure(e))
         return response
 
     def setup_routes(self):
@@ -684,6 +782,8 @@ class NormaController:
         # natural-language question. Mirrors /api/extract_citations on the prefixed
         # server so MERL-T (which targets :5000) can reach it without the /api prefix.
         self.app.add_url_rule('/extract_citations', view_func=self.extract_citations_endpoint, methods=['POST'])
+        # The spans citex finds in a text this service served, asked for by its fingerprint.
+        self.app.add_url_rule('/extract_citations_spans', view_func=self.extract_citations_spans, methods=['POST'])
         self.app.add_url_rule('/fetch_article_text', view_func=self.fetch_article_text, methods=['POST'])
         self.app.add_url_rule('/stream_article_text', view_func=self.stream_article_text, methods=['POST'])
         self.app.add_url_rule('/fetch_brocardi_info', view_func=self.fetch_brocardi_info, methods=['POST'])
@@ -696,6 +796,11 @@ class NormaController:
         self.app.add_url_rule('/fetch_decision_pdf', view_func=self.fetch_decision_pdf, methods=['POST'])
         self.app.add_url_rule('/search_decisions', view_func=self.search_decisions, methods=['POST'])
         self.app.add_url_rule('/search_eu_case_law', view_func=self.search_eu_case_law, methods=['POST'])
+        # The measures of the authorities, Garante privacy and CONSOB (design 2026-12-12 §5). Not
+        # routed by the ingress nor proxied by Vite yet: the contract's list of paths, the ingress
+        # and the gate's price come in the pull request that opens them to the browser.
+        self.app.add_url_rule('/fetch_measure', view_func=self.fetch_measure, methods=['POST'])
+        self.app.add_url_rule('/search_measures', view_func=self.search_measures, methods=['POST'])
         self.app.add_url_rule('/fetch_alias_catalog', view_func=self.fetch_alias_catalog, methods=['GET'])
         # Internal: MERL-T's MassimarioAdapter only. Not routed by the ingress
         # (infra/ingress/Caddyfile routes an allowlist of prefixes) nor proxied by Vite.
@@ -703,13 +808,20 @@ class NormaController:
         # Internal: MERL-T's MassimarioAdapter only (not routed by the ingress).
         self.app.add_url_rule('/resolve_act_dates', view_func=self.resolve_act_dates, methods=['POST'])
         # The Massimario's reviews citing a norm, from the core's store (design
-        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. The web and the
-        # ingress take it in the next PR (Vite proxy, the ingress's @legal list, behind the login).
-        self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['GET', 'POST'])
+        # 2026-10-30-rassegne-without-merlt, G-394): read by the article page. In the Vite proxy
+        # and the ingress's @legal list, behind the login.
+        self.app.add_url_rule('/fetch_rassegne', view_func=self.fetch_rassegne, methods=['POST'])
         # A word searched in every volume, for the page «Rassegne» (design
         # 2026-11-01-rassegne-search-page, G-404): POST only, so no address keeps the words;
         # behind the login (the ingress's @legal list) and in the Vite proxy.
         self.app.add_url_rule('/search_rassegne', view_func=self.search_rassegne, methods=['POST'])
+        # The volumes read as books, for the view «Volumi» of the page «Rassegne» (design
+        # 2026-12-12-massimario-volumes): the volumes the store holds, a volume's index, a chapter
+        # whole. POST only, a JSON body; routed by the ingress's /fetch_rassegne* and Vite's
+        # '/fetch_rassegne' prefix, behind the login, like /parse_query_batch under /parse_query*.
+        self.app.add_url_rule('/fetch_rassegne_volumi', view_func=self.fetch_rassegne_volumi, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_indice', view_func=self.fetch_rassegne_indice, methods=['POST'])
+        self.app.add_url_rule('/fetch_rassegne_capitolo', view_func=self.fetch_rassegne_capitolo, methods=['POST'])
         # Internal: a volume's paragraph records for MERL-T's ingestion. Not routed by the
         # ingress nor proxied by Vite, like /fetch_massimario.
         self.app.add_url_rule('/massimario/volume/<volume_id>/records', view_func=self.massimario_volume_records,
@@ -717,6 +829,11 @@ class NormaController:
         # Internal: the server's POST /api/dossiers/:id/decisions only (design 2026-10-12 §2.1).
         # Not routed by the ingress (/parse_query* does not cover it) nor proxied by Vite.
         self.app.add_url_rule('/parse_decision', view_func=self.parse_decision, methods=['POST'])
+        # Internal: the server's glosses and discussions (spec 2026-12-17-citex-everywhere §5). A text a user wrote is
+        # registered when saved and forgotten when it goes; the ingress's list does not hold these (nor Vite's proxy).
+        self.app.add_url_rule('/citations_register', view_func=self.citations_register, methods=['POST'])
+        self.app.add_url_rule('/citations_forget', view_func=self.citations_forget, methods=['POST'])
+        self.app.add_url_rule('/citations_community_keep', view_func=self.citations_community_keep, methods=['POST'])
         # No /history nor /dossiers here (item 15 of the security inventory): they were global, with no
         # login, one search history and one set of dossiers for whoever reached the port; nothing called
         # them. The history and the dossiers are the server's, per user (/api/history, /api/dossiers).
@@ -738,8 +855,6 @@ class NormaController:
         """
         Crea e restituisce una lista di istanze di NormaVisitata a partire dai dati della richiesta.
         """
-        log.info("Creating NormaVisitata from data", data=data)
-
         # The root controller never validated its input: a missing act_type
         # surfaced as a generic 500 instead of a 400.
         if 'act_type' not in data or not data.get('act_type'):
@@ -768,8 +883,8 @@ class NormaController:
         missing_articles = []
         for cleaned_article, exists in address.checked:
             if exists is False:
-                log.info("Requested article is not in the act",
-                         article=cleaned_article, norma=str(norma))
+                log.info("Requested article is not in the act")
+                log.debug("Requested article is not in the act", article=cleaned_article, norma=str(norma))
                 missing_articles.append(cleaned_article)
                 continue
 
@@ -780,29 +895,34 @@ class NormaController:
                 data_versione=None if upcoming_asked else data.get('version_date'),
                 allegato=annex_value
             ))
-            log.info("NormaVisitata instance created", norma_visitata=norma_visitata_list[-1])
+            log.debug("NormaVisitata instance created", norma_visitata=norma_visitata_list[-1])
 
         # A range like "1-50" on a 32-article act still returns the 32; only a
         # request where NOTHING exists is an error.
         if missing_articles and not norma_visitata_list:
             hint = ''
+            details = {}
             named = '' if explicit_dispositivo else asked_annex
             if named is not None and len(missing_articles) == 1:
                 hint = await self._where_else_in_tree(norma, missing_articles[0], named)
+            if len(missing_articles) == 1:
+                details = await self._refusal_hints(
+                    norma, missing_articles[0], '' if explicit_dispositivo else annex_value)
             # Named a part (an annex, or the dispositivo): the article may be elsewhere in the
             # act, so the refusal says which part it looked in, never "not in the act".
             if explicit_dispositivo:
                 where = "nel testo di"
             else:
                 where = f"nell'allegato {asked_annex} di" if asked_annex is not None else "in"
-            raise ResourceNotFoundError(
-                f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}"
+            raise ArticleNotInActError(
+                f"Articolo {', '.join(missing_articles)} non presente {where} {norma}{hint}",
+                details=details,
             )
 
         if part or comma:
             await self._name_the_part(norma_visitata_list[0], part, comma)
 
-        log.info("Created NormaVisitata instances", norma_visitata_list=[nv.to_dict() for nv in norma_visitata_list])
+        log.debug("Created NormaVisitata instances", norma_visitata_list=[nv.to_dict() for nv in norma_visitata_list])
         return norma_visitata_list
 
     async def resolve_norm_address(self, data, one_article=False, strict=False):
@@ -1143,7 +1263,7 @@ class NormaController:
         try:
             tree_result = await get_tree(nv.norma.url, link=False, details=False, return_metadata=True)
         except Exception as exc:  # noqa: BLE001 - never fail the request on a tree error
-            log.warning("Tree unavailable, parts not checked", error=str(exc))
+            log.warning("Tree unavailable, parts not checked", **failure(exc))
             return None
         entries = tree_result[0] if isinstance(tree_result, (tuple, list)) and len(tree_result) == 3 else tree_result
         if isinstance(entries, str) or not entries:
@@ -1290,6 +1410,20 @@ class NormaController:
             places.append(("nell'allegato " if len(annexes) == 1 else "negli allegati ") + ", ".join(annexes))
         return f": su Normattiva l'art. {article} si trova {' e '.join(places)}"
 
+    async def _refusal_hints(self, norma, article, scope):
+        """The refused article's part's last article and, for a slip of one key, the article
+        meant (`tools/article_hints.py`), from the tree the existence check has just read
+        (get_tree is cached): no new request. `{}` when the tree cannot be read."""
+        try:
+            tree_result = await get_tree(getattr(norma, 'url', None) or str(norma), link=False,
+                                         details=False, return_metadata=True)
+        except Exception:  # noqa: BLE001 - a hint never fails the refusal
+            return {}
+        articles = tree_result[0] if isinstance(tree_result, (tuple, list)) and len(tree_result) == 3 else tree_result
+        if isinstance(articles, str) or not articles:
+            return {}
+        return article_hints(articles, article, scope)
+
     def get_scraper_for_norma(self, normavisitata):
         act_type_normalized = normavisitata.norma.tipo_atto.lower()
         log.debug("Determining scraper for norma", act_type=act_type_normalized)
@@ -1333,15 +1467,17 @@ class NormaController:
         text_today, url_today, validity_today = today
         if validity_today and validity_today.get('state') == 'not_yet':
             # Nothing is in force today: the article is inserted from the later day.
-            log.info("Article inserted from a later day", url=str(url)[:120])
+            log.info("Article inserted from a later day")
+            log.debug("Article inserted from a later day", url=str(url)[:120])
             return article_text, url, validity, {
                 'upcoming': upcoming_change(validity, inserted=True), 'not_in_force': True,
             }
         if validity_today and starts_after_today(validity_today):
             # The source ignored the day: the first page stands, as before.
             return article_text, url, validity, {}
-        log.info("Served the text in force today instead of a later version",
-                 later_from=validity.get('valid_from'), url=str(url_today)[:120])
+        log.info("Served the text in force today instead of a later version")
+        log.debug("Served the text in force today instead of a later version",
+                  later_from=validity.get('valid_from'), url=str(url_today)[:120])
         return text_today, url_today, validity_today, {'upcoming': upcoming_change(validity, today=validity_today)}
 
     async def _text_today(self, scraper, nv):
@@ -1355,7 +1491,7 @@ class NormaController:
         try:
             text_today, url_today = await scraper.get_document(in_force)
         except Exception as exc:  # noqa: BLE001 - the page already read still stands
-            log.warning("Text in force today could not be read", error=str(exc))
+            log.warning("Text in force today could not be read", **failure(exc))
             return None
         return text_today, url_today, await self._validity_of_page(scraper, nv, url_today, in_force)
 
@@ -1428,13 +1564,15 @@ class NormaController:
             await cache.set(url, page)
             return True
         except Exception as exc:  # noqa: BLE001 - the text already read still stands
-            log.warning("Page could not be read again for its validity", url=str(url)[:120], error=str(exc))
+            log.warning("Page could not be read again for its validity", **failure(exc))
+            log.debug("Page could not be read again for its validity", url=str(url)[:120])
             return False
 
     @staticmethod
-    async def _page_extras_for(scraper, nv, url, article_text):
-        """What a Normattiva article page says beside its text, `{}` for any other source:
-        its update notes (G-386) and the parts a split article is cut into (G-387).
+    async def _page_extras_for(scraper, nv, url, article_text, in_force=False):
+        """What a Normattiva article page says beside its text: its update notes (G-386) and the
+        parts a split article is cut into (G-387). For an EU act, its dates (`eu_dates`, from
+        CELLAR, collaudo F20). `{}` for any other source.
 
         Read from the page `get_document` stored in the scraper's persistent cache under
         `url` (the served page, today's when a later version was set aside), once for both,
@@ -1444,6 +1582,10 @@ class NormaController:
         unread, and say so. The AKN export's text, the last-resort fallback (an
         `AknArticleText`, `text_source` "akn"), already holds its notes and the whole article.
         """
+        if isinstance(scraper, EurlexScraper):
+            # The act's dates for the panel's «Vigenza» (collaudo F20); none when CELLAR cannot say.
+            dates = await eu_act_dates(eurlex_fetch.celex_of(url) if isinstance(url, str) else None)
+            return {'eu_dates': dates} if dates else {}
         if not isinstance(scraper, NormattivaScraper) or not nv.numero_articolo:
             return {}
         if text_source_of(article_text) == 'akn':
@@ -1470,11 +1612,32 @@ class NormaController:
                 if isinstance(raw, str) and raw:
                     notes, parts = await asyncio.to_thread(_read_page_extras, raw, nv.numero_articolo, tree_raw)
         except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
-            log.warning("Page extras could not be read", error=str(exc), url=str(url)[:100])
+            log.warning("Page extras could not be read", **failure(exc))
+            log.debug("Page extras could not be read", url=str(url)[:100])
         fields = {**update_notes_fields(notes), **parts_fields(parts)}
+        # What the Corte costituzionale declared, read from those notes: the page says «in vigore»
+        # for an article the Court struck down (art. 559 c.p.), and a reader must be told (F2).
+        try:
+            unconstitutional = read_unconstitutionality(
+                notes["notes"] if notes else None, nv.numero_articolo, article_text,
+                code=_code_of(nv.norma), act=_act_of(nv.norma))
+        except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
+            log.warning("Unconstitutionality could not be read", **failure(exc))
+            unconstitutional = None
+        if unconstitutional:
+            fields['illegittimita_costituzionale'] = unconstitutional
         if getattr(nv, 'parte', None):
             # A part is one part, also when the article page that lists them has left the cache.
             fields['testo_parziale'] = True
+        else:
+            try:
+                # Only the text in force today: the openings are today's export's (`in_force`).
+                commi = await _comma_starts_for(nv, article_text) if in_force else None
+            except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
+                log.warning("Comma starts could not be read", **failure(exc))
+                commi = None
+            if commi:
+                fields['commi'] = commi
         return fields
 
     @staticmethod
@@ -1513,17 +1676,25 @@ class NormaController:
             status = 503
         else:
             status = 500
-        log.error("Request failed", endpoint=endpoint, status=status,
-                  error=str(exc), error_type=type(exc).__name__)
-        return jsonify({'error': str(exc)}), status
+        # The class and the place, never the words: a refusal names the norm it refuses
+        # («Articolo … non presente in …»), a source's error the address it could not reach.
+        log.error("Request failed", endpoint=endpoint, status=status, **failure(exc))
+        log.debug("Request failed", endpoint=endpoint, error=str(exc)[:200])
+        # Beside the words, the code (`exceptions.py`): what the web words its notice from.
+        # An exception of no VisuaLex class has none: `internal_error`, like any 500.
+        code = getattr(exc, 'code', None) if isinstance(exc, VisuaLexError) else None
+        body = {'error': str(exc), 'code': code or 'internal_error'}
+        # What a refusal can add (a missing article's `last_article`, `nearest_article`): never
+        # a key that would hide the two above.
+        if isinstance(exc, ArticleNotInActError):
+            body = {**{k: v for k, v in exc.details.items() if k not in body}, **body}
+        return jsonify(body), status
 
     async def fetch_norma_data(self):
         try:
             data = await request.get_json()
             if not data:
                 return jsonify({'error': 'Request body required'}), 400
-            log.info("Received data for fetch_norma_data", data=data)
-
             normavisitate = await self.create_norma_visitata_from_data(data)
             response = {'norma_data': [nv.to_dict() for nv in normavisitate]}
             log.debug("Norma data response", response=response)
@@ -1602,7 +1773,8 @@ class NormaController:
                     else:
                         display = cite_article({**nv.to_dict(), "numero_articolo": article})
             except Exception as e:
-                log.warning("parse_query URN build failed", error=str(e))
+                # The class and the place only: the message may quote the query or the address.
+                log.warning("parse_query URN build failed", **failure(e))
 
             answer = {
                 "recognized": True,
@@ -1617,7 +1789,7 @@ class NormaController:
                 answer["notice"] = notice
             return jsonify(answer)
         except Exception as e:
-            log.error("Error in parse_query", error=str(e))
+            log.error("Error in parse_query", **failure(e))
             return jsonify({"error": str(e)}), 500
 
     async def parse_query_batch(self):
@@ -1840,30 +2012,39 @@ class NormaController:
                 "count": len(citations),
             })
         except Exception as e:
-            log.error("Error in extract_citations", error=str(e))
+            log.error("Error in extract_citations", **failure(e))
             return jsonify({"error": str(e)}), 500
+
+    async def extract_citations_spans(self):
+        """The citation spans of texts this service served, by fingerprint (G-623: a text never
+        comes in here). The shape: conventions/contract/citations.json. 200 whatever citex does:
+        an item's `status` says when the reader keeps its own links."""
+        data = await request.get_json(silent=True)
+        error = spans_request_error(data)
+        if error:
+            return jsonify({'error': error}), 400
+        return jsonify({'contract': CITATIONS_CONTRACT, 'items': await self.citex.answer(data['items'])})
 
     async def fetch_article_text(self):
         try:
             data = await request.get_json()
             if not data:
                 return jsonify({'error': 'Request body required'}), 400
-            log.info("Received data for fetch_article_text", data=data)
-
             normavisitate = await self.create_norma_visitata_from_data(data)
             upcoming_asked, until = _upcoming_of(data)
-            log.info("NormaVisitata instances created", normavisitate=[nv.to_dict() for nv in normavisitate])
+            reader = self._reader_address()
+            log.info("Articles to read", route='fetch_article_text', articles=len(normavisitate))
 
             async def fetch_text(nv):
                 scraper = self.get_scraper_for_norma(nv)
                 if scraper is None:
-                    log.warning("Unsupported act type for scraper", norma_data=nv.to_dict())
+                    log.warning("Unsupported act type for scraper")
+                    log.debug("Unsupported act type for scraper", act_type=nv.norma.tipo_atto)
                     return {'error': 'Unsupported act type', 'norma_data': nv.to_dict()}
 
                 try:
                     article_text, url, validity, extra = await self._document_in_force(
                         scraper, nv, upcoming_asked, until)
-                    log.info("Document fetched successfully", article_text=article_text, url=url)
                     result = {
                         'article_text': article_text,
                         'text_source': text_source_of(article_text),
@@ -1873,21 +2054,27 @@ class NormaController:
                     if validity:
                         result['validity'] = validity
                     result.update(extra)
-                    result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    result.update(await self._page_extras_for(
+                        scraper, nv, url, article_text,
+                        in_force=_served_in_force(validity, extra, upcoming_asked)))
+                    self.citex.mark(result)
+                    if reader:
+                        count_reading(result, reader)  # design 2026-12-15-norm-reading-counts
                     return result
                 except Exception as exc:
-                    log.error("Error fetching article text", error=str(exc))
+                    log.error("Error fetching article text", **failure(exc))
                     return {'error': str(exc), 'norma_data': nv.to_dict()}
 
             results = await asyncio.gather(*(fetch_text(nv) for nv in normavisitate), return_exceptions=True)
             processed_results = []
             for result in results:
                 if isinstance(result, Exception):
-                    log.error("Exception during fetching article text", exception=str(result))
+                    log.error("Exception during fetching article text", **failure(result))
                     processed_results.append({'error': str(result)})
                 else:
                     processed_results.append(result)
-                    log.info("Fetched article result", result=result)
+            log.info("Articles read", route='fetch_article_text', articles=len(processed_results),
+                     failed=sum('error' in result for result in processed_results))
             return jsonify(processed_results)
         except Exception as e:
             return self._error_response(e, 'fetch_article_text')
@@ -1897,8 +2084,6 @@ class NormaController:
             data = await request.get_json()
             if not data:
                 return jsonify({'error': 'Request body required'}), 400
-            log.info("Received data for fetch_tree", data=data)
-
             urn = data.get('urn')
             if not urn:
                 log.error("Missing 'urn' in request data")
@@ -1927,7 +2112,9 @@ class NormaController:
                 metadata = {}
 
             if isinstance(articles, str):
-                log.error("Error fetching tree", error=articles)
+                # The tree's message may quote the address: debug only.
+                log.error("Error fetching tree")
+                log.debug("Error fetching tree", error=articles[:120])
                 return jsonify({'error': articles}), 500
 
             response = {'articles': articles, 'count': count}
@@ -1937,7 +2124,7 @@ class NormaController:
             log.info("Tree fetched successfully", count=count, has_metadata=bool(metadata))
             return jsonify(response)
         except Exception as e:
-            log.error("Error in fetch_tree", error=str(e), exc_info=True)
+            log.error("Error in fetch_tree", **failure(e))
             return jsonify({'error': str(e)}), 500
 
     async def fetch_rubriche(self):
@@ -1975,10 +2162,10 @@ class NormaController:
                     rubriche = (tree_metadata or {}).get('rubriche') or {}
                     title = (tree_metadata or {}).get('title') or ''
                 except Exception as exc:  # noqa: BLE001
-                    log.warning("EUR-Lex rubriche unavailable",
-                                urn=str(urn)[:100], error=str(exc))
+                    log.warning("EUR-Lex rubriche unavailable", **failure(exc))
+                    log.debug("EUR-Lex rubriche unavailable", urn=str(urn)[:100])
                     rubriche, title = {}, ''
-                log.info("Rubriche served (EUR-Lex)", urn=str(urn)[:100], count=len(rubriche))
+                log.info("Rubriche served (EUR-Lex)", count=len(rubriche))
                 return jsonify({
                     'title': title,
                     'rubriche': rubriche,
@@ -1993,11 +2180,10 @@ class NormaController:
 
             index = await fetch_act_index(SimpleNamespace(url=act_url))
             if index is None:
-                log.info("No AKN index available for rubriche", urn=act_url[:100])
+                log.info("No AKN index available for rubriche")
                 return jsonify({'title': '', 'rubriche': {}, 'abrogati': [], 'parts': [], 'count': 0})
 
-            log.info("Rubriche served", urn=act_url[:100],
-                     count=len(index.rubriche), parts=len(index.parts_detail))
+            log.info("Rubriche served", count=len(index.rubriche), parts=len(index.parts_detail))
             return jsonify({
                 # The act's title as a heading: the dossier names each act with it.
                 'title': presentable_title(index.title),
@@ -2010,7 +2196,7 @@ class NormaController:
             })
         except Exception as e:
             # Never fail the index over its decoration.
-            log.warning("Error in fetch_rubriche", error=str(e), exc_info=True)
+            log.warning("Error in fetch_rubriche", **failure(e))
             return jsonify({'title': '', 'rubriche': {}, 'abrogati': [], 'parts': [], 'count': 0, 'error': str(e)})
 
     async def fetch_recitals(self):
@@ -2076,8 +2262,9 @@ class NormaController:
             body = None
         try:
             answer, status = await search_decisions_route(body)
-        except Exception:
-            log.exception("Decision search failed unexpectedly")
+        except Exception as exc:
+            # No traceback: it ends with the message, which may quote the words searched.
+            log.error("Decision search failed unexpectedly", **failure(exc))
             return jsonify({'esito': 'errore_interno'}), 500
         return jsonify(answer), status
 
@@ -2102,8 +2289,8 @@ class NormaController:
                             'errori': {'body': 'atteso un oggetto JSON'}}), 400
         try:
             answer, status = await search_eu_case_law_route(body.get('celex'), body.get('articolo'))
-        except Exception:
-            log.exception("EU case law search failed unexpectedly")
+        except Exception as exc:
+            log.error("EU case law search failed unexpectedly", **failure(exc))
             return jsonify({'esito': 'errore_interno'}), 500
         return jsonify(answer), status
 
@@ -2125,8 +2312,8 @@ class NormaController:
             body = None
         try:
             answer, status, headers = await fetch_decision_pdf_route(body, _date.today().year)
-        except Exception:
-            log.exception("Decision PDF failed unexpectedly")
+        except Exception as exc:
+            log.error("Decision PDF failed unexpectedly", **failure(exc))
             return jsonify({'esito': 'errore_interno'}), 500
         if isinstance(answer, bytes):
             return Response(answer, status=status, headers=headers)
@@ -2156,15 +2343,50 @@ class NormaController:
             outcome = await get_resolver().resolve(reference)
             payload = outcome.to_dict()
         except SourceUnavailable as exc:
-            log.warning("Decision source unreachable", fonte=exc.fonte, error=str(exc))
+            log.warning("Decision source unreachable", fonte=exc.fonte, **failure(exc))
             return jsonify({'esito': 'fonte_non_raggiungibile', 'fonte': exc.fonte}), 503
-        except Exception:
-            # a bug, never the caller's or the source's fault: a fixed body, the details in the log
-            log.exception("Decision lookup failed", corte=reference.corte,
-                          numero=reference.numero, anno=reference.anno)
+        except Exception as exc:
+            # a bug, never the caller's or the source's fault: a fixed body, the class and the
+            # place in the log, the decision at debug
+            log.error("Decision lookup failed", corte=reference.corte, **failure(exc))
+            log.debug("Decision lookup failed", numero=reference.numero, anno=reference.anno)
             return jsonify({'esito': 'errore_interno'}), 500
+        self.citex.mark_decision(payload)  # the blocks' fingerprints beside `testo`, with `CITEX_SURFACES` holding `decision`
         status = 404 if outcome.esito == 'non_trovata' else 200
         return jsonify(payload), status
+
+    async def fetch_measure(self):
+        """One measure of an authority by its reference, or one of its documents by what opens it
+        (design 2026-12-12 §5). JSON with `esito`: trovata and ambigua 200, non_trovata 404,
+        fonte_non_raggiungibile 503, richiesta_non_valida 400, errore_interno 500 (a bug: a fixed
+        body). A source that cannot be reached is never "non trovata"."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await fetch_measure_route(body)
+        except Exception as exc:
+            # a bug: a fixed body, the class and the place in the log, never the measure asked for
+            log.error("Measure lookup failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def search_measures(self):
+        """A page of an authority's own list of documents (design 2026-12-12 §5). JSON with `esito`:
+        risultati 200, richiesta_non_valida 400, fonte_non_raggiungibile 503, errore_interno 500
+        (a bug: a fixed body). The words are never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        try:
+            answer, status = await search_measures_route(body)
+        except Exception as exc:
+            # No traceback: it ends with the message, which may quote the words searched.
+            log.error("Measure search failed unexpectedly", **failure(exc))
+            return jsonify({'esito': 'errore_interno'}), 500
+        return jsonify(answer), status
 
     async def fetch_massimario(self):
         """One element of the Massimario portal, raw. Internal route (MERL-T only)."""
@@ -2180,18 +2402,15 @@ class NormaController:
         """The Massimario's review paragraphs citing a norm, by year, a page at a time
         (`rassegne_routes`): 200 (`total: 0` when no store is built), 400
         `richiesta_non_valida`, 503 `rassegne_non_disponibili` (a store that cannot be read or
-        of an unknown schema). Reads a local file only. GET takes the query string; POST a JSON
-        body, the only place a keyword query (`q`) is taken: an address keeps no search."""
+        of an unknown schema). Reads a local file only. POST only, with a JSON body (G-678): a norm
+        read never sits in an address, which access logs keep."""
         try:
-            if request.method == 'POST':
-                args, error = rassegne_routes.body_args(await request.get_json(silent=True))
-                if error:
-                    return jsonify(error[0]), error[1]
-                answer, status = await rassegne_routes.fetch_rassegne(args, allow_q=True)
-            else:
-                answer, status = await rassegne_routes.fetch_rassegne(request.args)
-        except Exception:
-            log.exception("Rassegne lookup failed unexpectedly")
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True))
+            if error:
+                return jsonify(error[0]), error[1]
+            answer, status = await rassegne_routes.fetch_rassegne(args, allow_q=True)
+        except Exception as exc:
+            log.error("Rassegne lookup failed unexpectedly", **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
 
@@ -2201,22 +2420,52 @@ class NormaController:
         built), 400 `richiesta_non_valida`, 503 `rassegne_non_disponibili`. Reads a local file
         only; the words are never logged."""
         try:
-            args, error = rassegne_routes.body_args(await request.get_json(silent=True))
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.SEARCH_FIELDS)
             if error:
                 return jsonify(error[0]), error[1]
             answer, status = await rassegne_routes.search_rassegne(args)
-        except Exception:
-            log.exception("Rassegne search failed unexpectedly")
+        except Exception as exc:
+            # No traceback: the store's own errors quote the words searched.
+            log.error("Rassegne search failed unexpectedly", **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
+
+    async def _rassegne_volumes(self, read, route):
+        """One of the three routes that read the volumes as books (`rassegne_routes`): 200, 400
+        `richiesta_non_valida`, 404 for a volume or a section the store does not hold, 503
+        `rassegne_non_disponibili`. Reads a local file only; what is read is never logged: a
+        failure names its route (a constant, given by the caller), never the request."""
+        try:
+            args, error = rassegne_routes.body_args(await request.get_json(silent=True), rassegne_routes.VOLUME_FIELDS)
+            if error:
+                return jsonify(error[0]), error[1]
+            answer, status = await read(args)
+        except Exception as exc:
+            log.error("Rassegne volumes read failed unexpectedly", route=route, **failure(exc))
+            return jsonify({'detail': 'errore_interno'}), 500
+        return jsonify(answer), status
+
+    async def fetch_rassegne_volumi(self):
+        """The volumes of the Massimario's reviews the store holds, newest review first:
+        `{volumi: [{id, anno, archivio, numero, titolo, passi}]}`, empty when no store is built."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_volumi, "/fetch_rassegne_volumi")
+
+    async def fetch_rassegne_indice(self):
+        """A volume's index, `{volume}` → its parts, chapters and sections with their counts."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_indice, "/fetch_rassegne_indice")
+
+    async def fetch_rassegne_capitolo(self):
+        """The chapter that holds a section, whole, `{volume, sezione}` → its sections and their
+        paragraphs, with the units before and after it."""
+        return await self._rassegne_volumes(rassegne_routes.rassegne_capitolo, "/fetch_rassegne_capitolo")
 
     async def massimario_volume_records(self, volume_id):
         """A volume's paragraph records and parse report from the store. Internal route
         (MERL-T): 200, 400, 404 `volume_non_presente`, 503 `rassegne_non_disponibili`."""
         try:
             answer, status = await rassegne_routes.volume_records(volume_id)
-        except Exception:
-            log.exception("Massimario volume records failed unexpectedly")
+        except Exception as exc:
+            log.error("Massimario volume records failed unexpectedly", **failure(exc))
             return jsonify({'detail': 'errore_interno'}), 500
         return jsonify(answer), status
 
@@ -2224,8 +2473,10 @@ class NormaController:
         """Decisions as a lawyer writes them → the references /fetch_decision takes (design
         2026-10-12 §2.1). Internal route (the server's decisions route). `{citazioni: [1-10
         strings of at most 300 characters]}` → `{risultati: [...]}`, one per string, in order:
-        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`. No request
-        leaves: it reads words only."""
+        `{riferimento}`, `{corte_non_supportata}` or `{non_riconosciuta: true}`; a measure of an
+        authority (the Garante privacy, CONSOB) is read first, as `{provvedimento}`: the
+        reference /fetch_measure takes (design 2026-12-12 §5), which the server confirms and
+        stores as a `provvedimento` item. No request leaves: it reads words only."""
         try:
             body = await request.get_json(silent=True)
         except (RecursionError, UnicodeDecodeError):
@@ -2235,7 +2486,69 @@ class NormaController:
                 or not all(isinstance(c, str) and 0 < len(c) <= 300 for c in citazioni)):
             return jsonify({'esito': 'richiesta_non_valida',
                             'errori': {'citazioni': 'attese da 1 a 10 citazioni di al massimo 300 caratteri'}}), 400
-        return jsonify({'risultati': [read_decision_citation(c).to_dict() for c in citazioni]})
+        risultati = []
+        for citazione in citazioni:
+            provvedimento = read_measure_citation(citazione)
+            risultati.append({'provvedimento': provvedimento} if provvedimento is not None
+                             else read_decision_citation(citazione).to_dict())
+        return jsonify({'risultati': risultati})
+
+    async def citations_register(self):
+        """A gloss or a discussion message, as the server saved it → its fingerprint, and citex's reading
+        started in the background (spec 2026-12-17-citex-everywhere §5). Internal route, never routed by
+        the ingress nor proxied by Vite. `{text}`: a string of 1 to `CITEX_MAX_TEXT_CHARS` characters (a 400
+        otherwise, never repeating it). 200 `{sha256}`, or `{sha256, status: "disabled"}` with nothing registered
+        while the switch or the surface is off. The text is never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        text = body.get('text') if isinstance(body, dict) else None
+        if not isinstance(text, str) or not 1 <= len(text) <= tools_config.CITEX_MAX_TEXT_CHARS:
+            return jsonify({'error': f'text must be a string of 1 to {tools_config.CITEX_MAX_TEXT_CHARS} characters'}), 400
+        answer = await self.citex.register_community(text)
+        log.info("Community text registered", route='citations_register', status=answer.get('status', 'registered'))
+        return jsonify(answer)
+
+    async def citations_forget(self):
+        """A gloss or a message is gone (deleted, edited, removed) → its reading and its text are deleted from
+        the cache and the memory. Internal, as `/citations_register`. `{sha256}`: 64 hexadecimal characters
+        (a 400 otherwise). 200 `{forgotten}`, true when something was there. Works whatever the switch."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        sha = body.get('sha256') if isinstance(body, dict) else None
+        if not isinstance(sha, str) or re.fullmatch(r'[0-9a-fA-F]{64}', sha) is None:
+            return jsonify({'error': 'sha256 must be 64 hexadecimal characters'}), 400
+        forgotten = await self.citex.forget_community(sha)
+        log.info("Community text forgotten", route='citations_forget', status='forgotten' if forgotten else 'absent')
+        return jsonify({'forgotten': forgotten})
+
+    async def citations_community_keep(self):
+        """The nightly comparison (spec 2026-12-17-citex-everywhere §5): the server's complete list of the
+        fingerprints of the glosses and messages that still exist and are public → every entry of a user's text
+        not in it is deleted (`CitexService.keep_community`). Internal, as `/citations_register`.
+        `{sha256s: [64 hexadecimal characters], complete: true}`: `complete` must be true (a partial list would
+        delete what exists), the list may be empty, at most 200,000 (a 400 otherwise, never repeating a value).
+        200 `{kept, forgotten}`, counts only; 501 where the cache cannot be listed (Redis)."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        shas = body.get('sha256s') if isinstance(body, dict) else None
+        if (not isinstance(body, dict) or body.get('complete') is not True or not isinstance(shas, list)
+                or len(shas) > 200_000
+                or not all(isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{64}', sha) for sha in shas)):
+            return jsonify({'error': 'sha256s must be a list of at most 200000 fingerprints of 64 hexadecimal characters, '
+                                     'and complete must be true'}), 400
+        try:
+            counts = await self.citex.keep_community({sha.lower() for sha in shas})
+        except NotImplementedError:
+            return jsonify({'error': 'the cache cannot be listed'}), 501
+        log.info("Community texts compared", route='citations_community_keep', count=len(shas),
+                 removed=counts['forgotten'], kept=counts['kept'])
+        return jsonify(counts)
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""
@@ -2278,10 +2591,10 @@ class NormaController:
             act_url = str(urn).split('~')[0]
             index = await fetch_act_index(SimpleNamespace(url=act_url))
             if index is None or not index.fingerprints:
-                log.info("No AKN fingerprints available", urn=act_url[:100],
+                log.info("No AKN fingerprints available",
                          reason="no index" if index is None else "index without fingerprints")
                 return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0})
-            log.info("Fingerprints served", urn=act_url[:100], count=len(index.fingerprints))
+            log.info("Fingerprints served", count=len(index.fingerprints))
             return jsonify({
                 'available': True,
                 'fingerprints': index.fingerprints,
@@ -2338,15 +2651,14 @@ class NormaController:
             data = await request.get_json()
             if not data:
                 return jsonify({'error': 'Request body required'}), 400
-            log.info("Received data for fetch_all_data", data=data)
-
             normavisitate = await self.create_norma_visitata_from_data(data)
             upcoming_asked, until = _upcoming_of(data)
 
             async def fetch_data(nv):
                 scraper = self.get_scraper_for_norma(nv)
                 if scraper is None:
-                    log.warning("Unsupported act type for scraper", norma_data=nv.to_dict())
+                    log.warning("Unsupported act type for scraper")
+                    log.debug("Unsupported act type for scraper", act_type=nv.norma.tipo_atto)
                     return {'error': 'Unsupported act type', 'norma_data': nv.to_dict()}
 
                 try:
@@ -2361,10 +2673,13 @@ class NormaController:
                     if validity:
                         result['validity'] = validity
                     result.update(extra)
-                    result.update(await self._page_extras_for(scraper, nv, url, article_text))
+                    result.update(await self._page_extras_for(
+                        scraper, nv, url, article_text,
+                        in_force=_served_in_force(validity, extra, upcoming_asked)))
+                    self.citex.mark(result)
                     return result
                 except Exception as exc:
-                    log.error("Error fetching all data", error=str(exc))
+                    log.error("Error fetching all data", **failure(exc))
                     return {'error': str(exc), 'norma_data': nv.to_dict()}
 
             processed_results = []
@@ -2380,8 +2695,10 @@ class NormaController:
                     payload.update(result)
                     processed_results.append(payload)
                 except Exception as exc:
-                    log.error("Exception during fetching all data", exception=str(exc))
+                    log.error("Exception during fetching all data", **failure(exc))
                     processed_results.append({'queue_position': position, 'error': str(exc)})
+            log.info("Articles read", route='fetch_all_data', articles=len(processed_results),
+                     failed=sum('error' in result for result in processed_results))
             return jsonify(processed_results)
         except Exception as e:
             return self._error_response(e, 'fetch_all_data')
@@ -2578,14 +2895,13 @@ class NormaController:
                     return jsonify({'error': 'URN troppo lungo per l\'esportazione'}), 400
                 return jsonify({'error': 'URN non valido: serve un indirizzo /uri-res/N2Ls?urn:nir:… di normattiva.it'}), 400
 
-            log.info("Received data for export_pdf", data=data)
-
             # Check if PDF already exists in cache
             file_exists = await asyncio.to_thread(os.path.exists, pdf_path)
             if file_exists:
                 file_size = await asyncio.to_thread(os.path.getsize, pdf_path)
                 if file_size > 0:
-                    log.info(f"File PDF già presente e valido: {pdf_path}. Serve file cache.")
+                    # The copy's name is the act's: never in the log.
+                    log.info("Exported PDF served from its copy")
                     return await send_file(
                         pdf_path,
                         mimetype='application/pdf',
@@ -2593,12 +2909,12 @@ class NormaController:
                         attachment_filename=os.path.basename(pdf_path)
                     )
                 else:
-                    log.info(f"File PDF presente ma vuoto: {pdf_path}. Rimuovo e rigenero.")
+                    log.info("Exported PDF's copy is empty: removed, exported again")
                     await asyncio.to_thread(os.remove, pdf_path)
 
             # Extract PDF using Playwright (async)
             extracted_pdf_path = await extract_pdf(urn)
-            log.info(f"PDF estratto: {extracted_pdf_path}")
+            log.info("PDF exported")
 
             exists_extracted = await asyncio.to_thread(os.path.exists, extracted_pdf_path)
             size_extracted = await asyncio.to_thread(os.path.getsize, extracted_pdf_path) if exists_extracted else 0
@@ -2609,7 +2925,7 @@ class NormaController:
             # a second file of the same act under the name Normattiva suggested.
             if extracted_pdf_path != pdf_path:
                 await asyncio.to_thread(os.replace, extracted_pdf_path, pdf_path)
-                log.info(f"PDF spostato in cache: {pdf_path}")
+                log.info("Exported PDF kept as its copy")
             else:
                 log.info("PDF estratto usato come cache.")
 
@@ -2619,8 +2935,13 @@ class NormaController:
                 as_attachment=True,
                 attachment_filename=os.path.basename(pdf_path)
             )
+        except BrowserUnavailable:
+            # The desktop app without its browser yet (G-765): said as such, for the app to offer the download.
+            log.info("PDF export needs the browser component")
+            return jsonify({'esito': 'componente_mancante', 'componente': 'chromium',
+                            'error': PDF_NEEDS_BROWSER}), 503
         except Exception as e:
-            log.error("Error in export_pdf", error=str(e))
+            log.error("Error in export_pdf", **failure(e))
             return jsonify({'error': str(e)}), 500
 
 

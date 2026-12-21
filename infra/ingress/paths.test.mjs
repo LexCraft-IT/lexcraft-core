@@ -88,6 +88,18 @@ test('the page «Rassegne» searches every volume behind the login, by its own p
   assert.ok(!caddyLegalTokens().some((t) => t !== '/search_rassegne*' && '/search_rassegne'.startsWith(t.replace(/\*$/, ''))));
 });
 
+test('the reviews\' volumes are read behind the login, under the reviews\' own prefix', () => {
+  // /fetch_rassegne_volumi, _indice and _capitolo (design 2026-12-12-massimario-volumes) have no entry of
+  // their own: /fetch_rassegne* routes them, as /parse_query* routes /parse_query_batch, so they pass the
+  // same login check and are never open. The internal /massimario/volume/<id>/records stays out (above).
+  const legal = caddyLegalTokens().map((token) => token.replace(/\*$/, ''));
+  for (const path of ['/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo']) {
+    assert.deepEqual(legal.filter((prefix) => path.startsWith(prefix)), ['/fetch_rassegne'], `${path} is routed by /fetch_rassegne* alone`);
+    assert.ok(!caddyOpenPaths().some((token) => path.startsWith(token)), `${path} must not be open`);
+    assert.ok(contractPaths().some((prefix) => path.startsWith(prefix)), `${path} is under a prefix the web proxies`);
+  }
+});
+
 test('the links of «Analizza documento» go to the scrapers behind the login, by their own path', () => {
   // /fetch_norm_links matches no other prefix (not /fetch_norma_data*): it needs its own entry
   // on both sides (design 2026-10-31-document-hyperlinks §3.1).
@@ -114,6 +126,8 @@ test('the scraping handle asks the server before it proxies, and keeps the login
   assert.match(handle[1], /forward_auth\s+\{\$SERVER_UPSTREAM:server:3001\}\s*\{\s*uri \/api\/auth\/verify\b/);
   assert.match(handle[1], /^\s*response_header_timeout \d+s$/m, 'the login check needs a timeout: a server that hangs must fail the request, not hold it');
   assert.match(handle[1], /^\s*header_up -Authorization$/m);
+  // Nor the session cookie (G-678 §6 #3): the login check reads it, the scrapers never.
+  assert.match(handle[1], /^\s*header_up -Cookie$/m);
   assert.match(handle[1], /^\s*flush_interval -1$/m);
 });
 
@@ -121,6 +135,7 @@ test('the open paths never carry the login token to the scrapers, and take no bo
   const handle = caddyfile.match(/handle @open \{([\s\S]*?)\n\t\}/);
   assert.ok(handle, 'the Caddyfile has no "handle @open" block');
   assert.match(handle[1], /^\s*header_up -Authorization$/m);
+  assert.match(handle[1], /^\s*header_up -Cookie$/m);
   assert.match(handle[1], /^\s*max_size 1KB$/m);
 });
 

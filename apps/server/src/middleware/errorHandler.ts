@@ -1,6 +1,9 @@
 import { Request, Response, NextFunction } from 'express';
 import { ZodError } from 'zod';
 import { Prisma } from '../lib/db';
+import { issueMessage } from '../utils/validationMessage';
+
+export { issueMessage };
 
 /**
  * The sentence a validation refusal answers with, as `detail`: «Invalid request: field (message; message), …».
@@ -12,7 +15,7 @@ export function validationDetail(err: ZodError): string {
   const byField = new Map<string, string[]>();
   for (const issue of err.issues) {
     const field = issue.path.join('.') || '(body)';
-    byField.set(field, [...(byField.get(field) ?? []), issue.message]);
+    byField.set(field, [...(byField.get(field) ?? []), issueMessage(issue)]);
   }
   return `Invalid request: ${[...byField].map(([field, messages]) => `${field} (${messages.join('; ')})`).join(', ')}`;
 }
@@ -93,7 +96,7 @@ export const errorHandler = (
   if (err instanceof ZodError) {
     const fields = err.issues.map((issue) => ({
       field: issue.path.join('.') || '(body)',
-      message: issue.message,
+      message: issueMessage(issue),
     }));
 
     // Logged, not silently converted: a burst of these usually means a client

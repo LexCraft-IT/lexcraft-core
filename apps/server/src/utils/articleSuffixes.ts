@@ -19,6 +19,14 @@ export const ARTICLE_ORDINAL_SUFFIXES = [
   'nonies', 'quindecies', 'sexdecies', 'duodevicies', 'undevicies', 'vices',
   // second word of the compound forms ("vicies semel", 21)
   'semel',
+  // 21-50, written in one word as estrai_numero_da_estensione (text_op) reads them (T203)
+  'vicessemel', 'vicesbis', 'vicester', 'vicesquater', 'vicesquinquies', 'vicessexies',
+  'vicessepties', 'duodetricies', 'undetricies', 'tricies',
+  'triciessemel', 'triciesbis', 'triciester', 'triciesquater', 'triciesquinquies',
+  'triciessexies', 'triciessepties', 'duodequadragies', 'undequadragies', 'quadragies',
+  'quadragiessemel', 'quadragiesbis', 'quadragiester', 'quadragiesquater',
+  'quadragiesquinquies', 'quadragiessexies', 'quadragiessepties', 'duodequinquagies',
+  'undequinquagies', 'quinquagies',
 ] as const;
 
 /**

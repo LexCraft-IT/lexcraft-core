@@ -53,8 +53,9 @@ export function effectiveScopes(tokenScopes: string[], grantScopes: string[]): s
 export const SOURCES_SCOPE = 'sources:read';
 /**
  * The desktop app's second scope (G-659, Guglielmo: «no io voglio le glosse anche nell'app»): reading the community's
- * glosse on an article, and nothing else. Accepted only on three GET routes (`DESKTOP_COMMUNITY_READ`, middleware/
- * desktopToken.ts), never on a write; granted only to the desktop app, with the sources' resource.
+ * glosse on an article and, since G-677, the Forum's Community feed, and nothing else. Accepted only on the GET routes
+ * of `DESKTOP_COMMUNITY_READ` (middleware/desktopToken.ts), never on a write; granted only to the desktop app, with the
+ * sources' resource.
  */
 export const COMMUNITY_READ_SCOPE = 'community:read';
 /** Every scope the desktop app may hold. */

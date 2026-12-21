@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
-import { verifyToken, verifyTokenType } from '../utils/jwt';
+import { isCurrentVersion, verifyToken, verifyTokenType } from '../utils/jwt';
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // An exchanged token was already verified, held to its table of routes and
@@ -54,6 +54,12 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     if (!user || !user.isActive) {
       res.status(401).json({ detail: 'User not found or inactive' });
+      return;
+    }
+
+    // A password reset or change since the token was signed ends it.
+    if (!isCurrentVersion(payload, user)) {
+      res.status(401).json({ detail: 'Invalid or expired token' });
       return;
     }
 

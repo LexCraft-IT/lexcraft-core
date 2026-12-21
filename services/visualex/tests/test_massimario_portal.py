@@ -9,6 +9,7 @@ import pytest
 
 from app import NormaController
 from visualex_api.services import massimario_portal as mp
+from visualex_api.services.decisions import http as decisions_http
 from visualex_api.services.http_client import HttpResult
 from visualex_api.tools.exceptions import (
     DocumentNotFoundError,
@@ -61,6 +62,8 @@ class TestFetchElement:
         assert data == {"id": 20828}
         assert request.await_args.kwargs["headers"]["User-Agent"] == mp.USER_AGENT
         assert "VisuaLex" in mp.USER_AGENT
+        # The project's own User-Agent, the decision readers' one: never a person's account (G-678 §6 #18).
+        assert mp.USER_AGENT == decisions_http.USER_AGENT
 
     async def test_retries_an_invalid_page_then_succeeds(self):
         bad = HttpResult(text="<html>errore</html>", status=200, headers={})

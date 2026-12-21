@@ -62,7 +62,7 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
   beforeEach(async () => {
     alice = await createTestUser('d7b-alice');
     bob = await createTestUser('d7b-bob');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Pratica' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Pratica' })).body.id;
     itemId = (await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send({ itemType: 'norm', title: 'Art. 1453', content: NORM })).body.id;
   });
 
@@ -155,7 +155,7 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
 
     it('never answers another user’s dossier, entry or proposal', async () => {
       const p = await proposal(alice.id, itemId);
-      const other = (await request(app).post('/api/dossiers').set(authHeader(bob)).send({ name: 'Altro' })).body.id;
+      const other = (await request(app).post('/api/dossiers').set(authHeader(bob)).send({ kind: 'studio', name: 'Altro' })).body.id;
       const bobItem = (await request(app).post(`/api/dossiers/${other}/items`).set(authHeader(bob)).send({ itemType: 'norm', title: 'x', content: NORM })).body.id;
       expect((await request(app).get(`${base()}/proposals`).set(authHeader(bob))).body.detail).toBe('Pratica non trovata');
       expect((await request(app).put(`${base()}/proposals/${p.id}/state`).set(authHeader(bob)).send({ state: 'validated' })).status).toBe(404);
@@ -165,7 +165,7 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
       expect(cross.status).toBe(404);
       expect(cross.body.detail).toBe('Proposta non trovata');
       // An entry of another dossier of hers.
-      const second = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Seconda' })).body.id;
+      const second = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Seconda' })).body.id;
       expect((await request(app).get(`/api/dossiers/${second}/items/${itemId}/proposals`).set(authHeader(alice))).body.detail).toBe('Voce non trovata');
       expect((await prisma.highlight.findUniqueOrThrow({ where: { id: p.id } })).noteState).toBe('proposed');
     });

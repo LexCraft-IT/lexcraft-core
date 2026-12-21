@@ -11,7 +11,7 @@ import pathlib
 import pytest
 
 from tests.test_decisions_text_frozen import GOLDEN, fingerprint
-from visualex_api.services.decisions import curia, giustizia_amministrativa
+from visualex_api.services.decisions import curia, giustizia_amministrativa, hudoc
 from visualex_api.services.decisions.italgiure import to_decision
 from visualex_api.services.decisions.pdf_text import text_from_pdf
 
@@ -20,6 +20,7 @@ PRIVATE = pathlib.Path(__file__).parent / "fixtures" / "decisions" / "private"
 _CASSAZIONE = PRIVATE.exists() and any(PRIVATE.glob("*.clean.pdf"))
 _CURIA = PRIVATE.exists() and any(PRIVATE.glob("curia_6*"))
 _GA = PRIVATE.exists() and any(PRIVATE.glob("ga_*.html"))
+_HUDOC = PRIVATE.exists() and any(PRIVATE.glob("hudoc_*.html"))
 
 
 def local_cases() -> dict:
@@ -62,8 +63,24 @@ def local_ga_cases() -> dict:
             for path in sorted(PRIVATE.glob("ga_*.html"))}
 
 
+def local_hudoc_cases() -> dict:
+    """{key: testo} for each private judgment of the ECtHR, the body as HUDOC served it
+    (`hudoc_<application number>_<its year>_<day of the judgment>_<en|fr>.html`). Keys:
+    corte_edu_<number>_<year>_<day>_<language>."""
+    return {"corte_edu_" + path.stem.removeprefix("hudoc_"): hudoc.text_from_body(path.read_text(encoding="utf-8"))[0]
+            for path in sorted(PRIVATE.glob("hudoc_*.html"))}
+
+
 CASES = local_cases() if _CASSAZIONE else {}
 GA_CASES = local_ga_cases() if _GA else {}
+HUDOC_CASES = local_hudoc_cases() if _HUDOC else {}
+
+
+@pytest.mark.skipif(not _HUDOC, reason="real decisions are local only")
+@pytest.mark.parametrize("key", sorted(HUDOC_CASES))
+def test_the_projection_of_a_real_ecthr_judgment_is_frozen(key):
+    assert key in GOLDEN, f"{key} has no golden entry"
+    assert fingerprint(HUDOC_CASES[key]) == GOLDEN[key]
 
 
 @pytest.mark.skipif(not _GA, reason="real decisions are local only")

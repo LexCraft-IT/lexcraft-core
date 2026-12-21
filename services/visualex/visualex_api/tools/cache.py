@@ -137,6 +137,31 @@ class PersistentCache:
                 pass
             raise
 
+    def entries(self):
+        """`(digest, written_at, data)` of every entry on disk, one at a time: a file is read, handed over and let
+        go before the next, so a namespace is never held whole. The digest is the file's name, the SHA-256 of the key
+        (a file does not keep its key). Synchronous and slow on a large namespace: call it from a thread. An entry
+        that cannot be read is skipped, never deleted here; an expired one is handed over like any other."""
+        for path in self.directory.glob("*.json"):
+            try:
+                with path.open("r", encoding="utf-8") as handle:
+                    payload = json.load(handle)
+            except (ValueError, OSError):
+                continue
+            timestamp = payload.get("timestamp") if isinstance(payload, dict) else None
+            if isinstance(timestamp, (int, float)):
+                yield path.stem, float(timestamp), payload.get("data")
+
+    def delete_digest(self, digest: str) -> bool:
+        """Delete the entry whose file is named `digest` (what `entries` handed over); True when it was there."""
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            return False
+        try:
+            (self.directory / f"{digest}.json").unlink()
+            return True
+        except OSError:
+            return False
+
     def sweep_expired(self) -> int:
         """Delete every entry older than the TTL, or that cannot be read as
         `{"timestamp": …}`, and return how many went. `get` deletes an expired entry only

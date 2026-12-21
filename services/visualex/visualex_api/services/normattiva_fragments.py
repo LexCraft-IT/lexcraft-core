@@ -45,6 +45,8 @@ BREAKER_PAUSE_SECONDS = 10 * 60
 # Where a fragment's extras are kept beside it: the index it came from, `act_updated` read from that
 # index, and the article's parts (always none: an article split into parts is never read this way).
 FRAGMENT_MARK = "#frammento"
+# The page that opened an act, when the cache already held an older one under the article's URN.
+INDEX_MARK = "#indice"
 
 _ANCHOR = re.compile(
     r"""<a\b[^>]*onclick="return showArticle\('(/atto/caricaArticolo\?[^'<>\s]{1,2000})'[^>]*"""

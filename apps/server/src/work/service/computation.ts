@@ -31,7 +31,7 @@ export function readComputedBy(value: string | null): ComputedBy | null {
 }
 
 export const MARK_TEXT: Record<string, string> = {
-  'suspension-not-stated': 'Sospensione feriale non indicata: si mostra la data anticipata',
+  'suspension-not-stated': 'Il procedimento non dice se vale la sospensione feriale, che qui sposta la data: si mostra quella che scade prima',
   'pec-after-21': 'Ricevuta PEC dalle 21: il termine decorre dal giorno successivo',
   'saturday-moved': 'La data si è spostata per un sabato: verificare la regola',
   'rule-unvalidated': 'Regola non validata',

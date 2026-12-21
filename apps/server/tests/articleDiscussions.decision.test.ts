@@ -1,5 +1,8 @@
 import { describe, expect, it, beforeEach } from 'vitest';
-import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, prisma, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 const KEY = 'cassazione:civile:99999:2024';
 const PASSAGE = { quote: 'principio di diritto', start: 120, prefix: 'enuncia il ', suffix: ' secondo cui' };

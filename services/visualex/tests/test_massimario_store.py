@@ -1,6 +1,6 @@
-"""The reviews' store, its build command and its two routes (design 2026-10-30-rassegne-without-merlt
-§2, §3 (a), §10), on synthetic volumes. No request leaves: the year-only acts come resolved, or
-the build is told not to ask."""
+"""The reviews' store, its build command and its routes (design 2026-10-30-rassegne-without-merlt
+§2, §3 (a), §10; the volumes read as books, design 2026-12-12-massimario-volumes), on synthetic
+volumes. No request leaves: the year-only acts come resolved, or the build is told not to ask."""
 import copy
 import json
 import sqlite3
@@ -293,7 +293,7 @@ def client(path, monkeypatch):
 
 
 async def test_route_without_a_store_answers_nothing_to_show(client):
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    response = await client.post("/fetch_rassegne", json={"urn": CC_2043})
     assert response.status_code == 200
     assert (await response.get_json())["total"] == 0
 
@@ -302,7 +302,7 @@ async def test_route_normalises_the_urn(client, path):
     store.write_volumes(path, [(records(), "archivio")])
     # Normattiva's alias form of the code, with a version marker
     spelled = "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:codice.civile:1942-03-16;262~art2043!vig=2024-01-01"
-    response = await client.get("/fetch_rassegne", query_string={"urn": spelled, "limit": "1"})
+    response = await client.post("/fetch_rassegne", json={"urn": spelled, "limit": "1"})
     body = await response.get_json()
     assert response.status_code == 200 and body["urn"] == CC_2043
     assert body["total"] == 2 and len(body["items"]) == 1 and body["next_cursor"] == "1"
@@ -320,16 +320,22 @@ async def test_route_normalises_the_urn(client, path):
     ({"urn": CC_2043, "limit": "0"}, "limit"),
 ])
 async def test_route_validation(client, query, field):
-    response = await client.get("/fetch_rassegne", query_string=query)
+    response = await client.post("/fetch_rassegne", json=query)
     body = await response.get_json()
     assert response.status_code == 400 and body["detail"] == "richiesta_non_valida" and field in body["errori"]
+
+
+async def test_route_takes_no_get_a_norm_never_sits_in_an_address(client):
+    """G-678: the norm read goes in a body, never in a query string that access logs keep."""
+    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    assert response.status_code == 405
 
 
 async def test_route_unknown_schema_is_a_503(client, path):
     store.write_volumes(path, [(records(), "archivio")])
     with sqlite3.connect(path) as conn:
         conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043})
+    response = await client.post("/fetch_rassegne", json={"urn": CC_2043})
     assert response.status_code == 503
     assert (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
 
@@ -446,12 +452,6 @@ async def test_route_post_needs_an_object(client):
     assert response.status_code == 400
 
 
-async def test_route_refuses_a_keyword_in_the_address(client, path):
-    store.write_volumes(path, [(records(), "archivio")])
-    response = await client.get("/fetch_rassegne", query_string={"urn": CC_2043, "q": "ingiusto"})
-    assert response.status_code == 400 and "q" in (await response.get_json())["errori"]
-
-
 async def test_route_never_logs_the_keywords(client, path, capsys, caplog):
     store.write_volumes(path, [(records(), "archivio")])
     secret = "parolasegretissima"
@@ -471,7 +471,7 @@ def find(path, words, **kw):
 
 
 def test_a_search_without_a_store_says_so(path):
-    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "items": [], "next_cursor": None}
+    assert find(path, ["danno"]) == {"total": 0, "volumi": 0, "archivi": [], "anni": [], "items": [], "next_cursor": None}
 
 
 def test_a_search_reads_every_volume_newest_first(path):
@@ -525,6 +525,38 @@ async def test_route_search_in_every_volume(client, path):
     assert ids(await more.get_json()) == ["massimario|9001|9121|0"]
 
 
+def test_search_keeps_the_years_asked_orders_them_and_counts_every_year(path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    every = find(path, ["ingiusto"], archivio=None)
+    assert every["anni"] == [{"anno": 2024, "passi": 1}, {"anno": 2019, "passi": 1}]
+    # the years of the archive kept
+    assert find(path, ["ingiusto"], archivio="civile")["anni"] == [{"anno": 2019, "passi": 1}]
+    recent = find(path, ["ingiusto"], archivio=None, anno_dal=2020)
+    assert ids(recent) == ["massimario|9002|9111|0"] and recent["total"] == 1
+    assert recent["archivi"] == [{"archivio": "penale", "passi": 1}]
+    # the chips: every year, whatever the years kept
+    assert recent["anni"] == every["anni"]
+    oldest = find(path, ["ingiusto"], archivio=None, ascending=True)
+    assert [i["volume"]["id"] for i in oldest["items"]] == [9001, 9002]
+    # oldest first, each volume still in reading order
+    newest = find(path, ["2043"], archivio=None)
+    ascending = find(path, ["2043"], archivio=None, ascending=True)
+    assert len(ascending["items"]) >= 2
+    by_volume = lambda answer, v: [i["id"] for i in answer["items"] if i["volume"]["id"] == v]
+    assert by_volume(ascending, 9001) == by_volume(newest, 9001)
+    assert find(path, ["ingiusto"], archivio=None, anno_dal=2020, anno_al=2023)["items"] == []
+
+
+async def test_route_search_takes_the_years_and_the_order(client, path):
+    store.write_volumes(path, [(records(volume(9001, 2019, "CIVILE")), "archivio"),
+                               (records(volume(9002, 2024, "PENALE")), "archivio")])
+    response = await client.post("/search_rassegne", json={"q": "ingiusto", "anno_al": 2020, "ordine": "asc"})
+    body = await response.get_json()
+    assert response.status_code == 200 and [i["volume"]["id"] for i in body["items"]] == [9001]
+    assert len(body["anni"]) == 2
+
+
 async def test_route_search_without_a_store(client):
     response = await client.post("/search_rassegne", json={"q": "danno"})
     assert response.status_code == 200 and (await response.get_json())["volumi"] == 0
@@ -541,6 +573,10 @@ async def test_route_search_without_a_store(client):
     ({"q": "danno", "limit": 51}, "limit"),
     ({"q": "danno", "urn": CC_2043}, "urn"),
     ({"q": "danno", "anno": 2024}, "anno"),
+    ({"q": "danno", "anno_dal": 1899}, "anno_dal"),
+    ({"q": "danno", "anno_al": "2020a"}, "anno_al"),
+    ({"q": "danno", "anno_dal": 2024, "anno_al": 2020}, "anno_dal"),
+    ({"q": "danno", "ordine": "su"}, "ordine"),
     ({"q": ["danno"]}, "q"),
 ])
 async def test_route_search_validation(client, body, field):
@@ -567,3 +603,343 @@ async def test_route_search_unknown_schema_is_a_503_and_never_logs_the_words(cli
     assert response.status_code == 503 and (await response.get_json())["detail"] == "rassegne_non_disponibili"
     out = capsys.readouterr()
     assert secret not in out.out + out.err + caplog.text
+
+
+# --- The volumes read as books (design 2026-12-12-massimario-volumes) --------------------------
+
+SECTION = "https://www.portaledelmassimario.ipzs.it/frontoffice/rassegneAnnuali/9001/dettaglio.do#{}"
+INDEX_9001 = {
+    "volume": {"id": 9001, "anno": 2024, "archivio": "civile", "numero": 1,
+               "titolo": "Massimario 2024 CIVILE Vol. 1", "passi": 6},
+    "parti": [
+        {"nome": "PARTE PRIMA", "titolo": "I DIRITTI", "capitoli": [
+            {"id": 9101, "nome": "CAPITOLO I", "titolo": "LA RESPONSABILITÀ",
+             "autori": ["Anna Rossi", "Bruno Verdi"], "passi": 4,
+             "sezioni": [{"id": 9111, "numero": "1", "titolo": "Il danno.", "passi": 2},
+                         {"id": 9112, "numero": "1.1", "titolo": "Il nesso.", "passi": 2}]}]},
+        {"nome": "PARTE SECONDA", "titolo": "I CONTRATTI", "capitoli": [
+            {"id": 9102, "nome": "CAPITOLO II", "titolo": "LA RISOLUZIONE", "autori": ["Carla Gialli"], "passi": 1,
+             "sezioni": [{"id": 9121, "numero": "1", "titolo": "L'inadempimento.", "passi": 1}]}]},
+        # a section outside any chapter and any part: an entry with no chapter, under a part with no name
+        {"nome": None, "titolo": None, "capitoli": [
+            {"id": None, "nome": "", "titolo": "", "autori": [], "passi": 1,
+             "sezioni": [{"id": 9201, "numero": "1", "titolo": "Una sezione sciolta.", "passi": 1}]}]},
+    ],
+}
+
+
+def passages(chapter):
+    return [item["id"] for section in chapter["sezioni"] for item in section["items"]]
+
+
+def test_no_store_has_no_volume_to_read(path):
+    assert store.catalogue(path) == []
+    assert store.volume_index(path, 9001) is None and store.chapter(path, 9001, 9111) is None
+
+
+def test_the_volumes_newest_review_first_civil_before_penal(path):
+    store.write_volumes(path, [(records(volume(9002, 2023, "PENALE")), "archivio"),
+                               (records(volume(9003, 2024, "PENALE")), "archivio"),
+                               (records(volume(9004, 2019, "CIVILE E PENALE")), "archivio"),
+                               (records(), "archivio")])
+    volumes = store.catalogue(path)
+    assert [(v["id"], v["anno"], v["archivio"]) for v in volumes] == [
+        (9001, 2024, "civile"), (9003, 2024, "penale"), (9002, 2023, "penale"), (9004, 2019, "misto")]
+    assert volumes[0] == {"id": 9001, "anno": 2024, "archivio": "civile", "numero": 1,
+                          "titolo": "Massimario 2024 CIVILE Vol. 1", "passi": 6}
+
+
+def test_a_volume_index_in_reading_order(path):
+    store.write_volumes(path, [(records(), "archivio"), (records(volume(9002, 2023)), "archivio")])
+    assert store.volume_index(path, 9001) == INDEX_9001
+    assert store.volume_index(path, 9002)["volume"]["anno"] == 2023
+    assert store.volume_index(path, 9009) is None
+
+
+def test_a_chapter_whole_by_any_of_its_sections(path):
+    store.write_volumes(path, [(records(), "archivio")])
+    chapter = store.chapter(path, 9001, 9112)
+    assert chapter == store.chapter(path, 9001, 9111)
+    assert chapter["volume"] == {"id": 9001, "anno": 2024, "archivio": "civile", "numero": 1,
+                                 "titolo": "Massimario 2024 CIVILE Vol. 1"}
+    assert chapter["archivio"] == "civile" and chapter["fonte"] == "Ufficio del Massimario"
+    assert chapter["parte"] == {"nome": "PARTE PRIMA", "titolo": "I DIRITTI"}
+    assert chapter["capitolo"] == {"id": 9101, "nome": "CAPITOLO I", "titolo": "LA RESPONSABILITÀ",
+                                   "autori": ["Anna Rossi", "Bruno Verdi"]}
+    assert [(s["id"], s["numero"], s["titolo"], s["url"]) for s in chapter["sezioni"]] == [
+        (9111, "1", "Il danno.", SECTION.format(9111)), (9112, "1.1", "Il nesso.", SECTION.format(9112))]
+    assert passages(chapter) == ["massimario|9001|9111|0", "massimario|9001|9111|1",
+                                 "massimario|9001|9112|0", "massimario|9001|9112|1"]
+    assert chapter["passi"] == 4
+    assert chapter["precedente"] is None
+    assert chapter["successivo"] == {"sezione": 9121, "tipo": "capitolo", "nome": "CAPITOLO II", "titolo": "LA RISOLUZIONE"}
+    first = chapter["sezioni"][0]["items"][0]
+    assert set(first) == {"id", "testo", "articoli", "pronunce"}
+    assert first["articoli"] == [{"urn": CC_2043, "citazione": "art. 2043 c.c."}]
+    assert [p["key"] for p in first["pronunce"]] == ["cassazione:civile:1234:2024"]
+
+
+def test_a_section_outside_any_chapter_is_read_alone(path):
+    store.write_volumes(path, [(records(), "archivio")])
+    loose = store.chapter(path, 9001, 9201)
+    assert loose["capitolo"] is None and loose["parte"] is None
+    assert passages(loose) == ["massimario|9001|9201|0"] and loose["passi"] == 1
+    assert loose["precedente"] == {"sezione": 9121, "tipo": "capitolo", "nome": "CAPITOLO II", "titolo": "LA RISOLUZIONE"}
+    assert loose["successivo"] is None
+    # and the chapter before it names it by its own number and title
+    assert store.chapter(path, 9001, 9121)["successivo"] == {
+        "sezione": 9201, "tipo": "sezione", "nome": "1", "titolo": "Una sezione sciolta."}
+
+
+def test_a_volume_or_a_section_the_store_does_not_hold(path):
+    store.write_volumes(path, [(records(), "archivio"), (records(volume(9002, 2023)), "archivio")])
+    assert store.chapter(path, 9009, 9111) is None
+    assert store.chapter(path, 9001, 4242) is None
+    # a section is read in its own volume only
+    assert passages(store.chapter(path, 9002, 9201)) == ["massimario|9002|9201|0"]
+
+
+def test_the_text_read_in_a_volume_is_the_text_the_other_readers_serve(path):
+    """Rule 23, should a passage ever be marked: one text, whichever route serves it."""
+    built = records()
+    store.write_volumes(path, [(built, "archivio")])
+    stored = {r["paragraph_key"]: r["text"] for r in built.records}
+    read_in_volume = {}
+    for part in store.volume_index(path, 9001)["parti"]:
+        for entry in part["capitoli"]:
+            for section in store.chapter(path, 9001, entry["sezioni"][0]["id"])["sezioni"]:
+                read_in_volume.update({item["id"]: item for item in section["items"]})
+    assert {key: item["testo"] for key, item in read_in_volume.items()} == stored
+    found = find(path, ["2043"])["items"] + read(path)["items"]
+    assert found and all(read_in_volume[item["id"]]["testo"] == item["testo"] for item in found)
+    for item in find(path, ["2043"])["items"]:
+        assert read_in_volume[item["id"]]["articoli"] == item["articoli"]
+        assert read_in_volume[item["id"]]["pronunce"] == item["pronunce"]
+
+
+def test_titles_lose_the_portal_entities_and_the_text_keeps_every_character(path):
+    """The portal writes its titles with HTML entities; a title is a label, a paragraph's text is not."""
+    raw = volume()
+    raw["index"]["items"][0]["nodes"][1]["title"] = "L&apos;OBBLIGAZIONE"
+    chapter = raw["capitoli"][9102]
+    chapter["titolo"] = "LA RISOLUZIONE &quot;DI DIRITTO&quot;"
+    chapter["autori"] = [{"nome": "Carla", "cognome": "D&apos;Oro"}]
+    chapter["sezioni"][0]["titolo"] = "L&apos;inadempimento."
+    # `&amp;apos;` in the portal's HTML is the five characters «&apos;» in the text: they stay
+    chapter["sezioni"][0]["testo"] = chapter["sezioni"][0]["testo"].replace("richiama", "richiama (&amp;apos;)")
+    store.write_volumes(path, [(records(raw), "archivio")])
+    entry = store.volume_index(path, 9001)["parti"][1]
+    assert entry["titolo"] == "L'OBBLIGAZIONE"
+    assert entry["capitoli"][0]["titolo"] == 'LA RISOLUZIONE "DI DIRITTO"'
+    assert entry["capitoli"][0]["autori"] == ["Carla D'Oro"]
+    assert entry["capitoli"][0]["sezioni"][0]["titolo"] == "L'inadempimento."
+    read_whole = store.chapter(path, 9001, 9121)
+    assert read_whole["parte"]["titolo"] == "L'OBBLIGAZIONE" and read_whole["capitolo"]["autori"] == ["Carla D'Oro"]
+    assert read_whole["sezioni"][0]["titolo"] == "L'inadempimento."
+    assert "richiama (&apos;) l'art. 1453 c.c." in read_whole["sezioni"][0]["items"][0]["testo"]
+    assert store.chapter(path, 9001, 9111)["successivo"]["titolo"] == 'LA RISOLUZIONE "DI DIRITTO"'
+    # the panel and the search name the same place with the same words
+    for item in (read(path, CC_1453)["items"][0], find(path, ["1453"])["items"][0]):
+        assert item["parte"]["titolo"] == "L'OBBLIGAZIONE" and item["sezione"]["titolo"] == "L'inadempimento."
+        assert item["capitolo"]["titolo"] == 'LA RISOLUZIONE "DI DIRITTO"' and item["autori"] == ["Carla D'Oro"]
+        assert "richiama (&apos;) l'art. 1453 c.c." in item["testo"]
+
+
+def test_a_plain_ampersand_in_a_title_stays(path):
+    """Only whole entities are read: `html.unescape` alone would turn «&parte» into «¶rte»."""
+    raw = volume()
+    raw["capitoli"][9102]["titolo"] = "RICERCA &parte &amp; SVILUPPO R&D &#232; &#xE8; &nonesiste;"
+    store.write_volumes(path, [(records(raw), "archivio")])
+    assert store.chapter(path, 9001, 9121)["capitolo"]["titolo"] == "RICERCA &parte & SVILUPPO R&D è è &nonesiste;"
+
+
+def test_a_chapter_of_the_volume_of_both_archives_says_which_it_is(path):
+    raw = volume(9004, 2019, "CIVILE E PENALE")
+    raw["index"]["items"][0]["nodes"][1]["title"] = "IL DIRITTO PENALE"
+    store.write_volumes(path, [(records(raw), "archivio")])
+    assert store.catalogue(path)[0]["archivio"] == "misto"
+    assert store.chapter(path, 9004, 9121)["archivio"] == "penale"   # its part says so
+    assert store.chapter(path, 9004, 9111)["archivio"] == "misto"    # nothing says
+    assert store.chapter(path, 9004, 9121)["volume"]["archivio"] == "misto"
+
+
+@pytest.mark.parametrize("key", ["massimario|9001|9111|0", "massimario|9001|9111|1"])
+def test_a_volume_whose_record_does_not_parse_is_unavailable(path, key):
+    """The first paragraph of a section is read inside SQLite, the others in Python: either way a 503."""
+    store.write_volumes(path, [(records(), "archivio")])
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE paragraphs SET record = '{not json' WHERE key = ?", (key,))
+    with pytest.raises(store.StoreUnavailable):
+        store.chapter(path, 9001, 9111)
+
+
+async def test_route_chapter_with_a_record_that_does_not_parse_is_a_503(client, path):
+    store.write_volumes(path, [(records(), "archivio")])
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE paragraphs SET record = '{not json' WHERE key = 'massimario|9001|9111|1'")
+    response = await client.post("/fetch_rassegne_capitolo", json={"volume": 9001, "sezione": 9111})
+    assert response.status_code == 503 and (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE paragraphs SET record = '{not json' WHERE key = 'massimario|9001|9111|0'")
+    response = await client.post("/fetch_rassegne_indice", json={"volume": 9001})
+    assert response.status_code == 503 and (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
+
+
+def test_a_reader_gets_no_ingestion_report(path):
+    store.write_volumes(path, [(records(), "archivio")])
+    answers = json.dumps([store.catalogue(path), store.volume_index(path, 9001), store.chapter(path, 9001, 9111)])
+    for internal in ("report", "parser_version", "built_at", "source", "pieces", "norme", "materie", "ordine"):
+        assert f'"{internal}"' not in answers, internal
+
+
+async def test_route_volumes(client, path):
+    response = await client.post("/fetch_rassegne_volumi", json={})
+    assert response.status_code == 200 and (await response.get_json()) == {"volumi": []}
+    store.write_volumes(path, [(records(), "archivio"), (records(volume(9002, 2023, "PENALE")), "archivio")])
+    response = await client.post("/fetch_rassegne_volumi", json={})
+    body = await response.get_json()
+    assert response.status_code == 200 and [v["id"] for v in body["volumi"]] == [9001, 9002]
+    assert body["volumi"][1] == {"id": 9002, "anno": 2023, "archivio": "penale", "numero": 1,
+                                 "titolo": "Massimario 2023 PENALE Vol. 1", "passi": 6}
+
+
+async def test_route_index_of_a_volume(client, path):
+    store.write_volumes(path, [(records(), "archivio")])
+    response = await client.post("/fetch_rassegne_indice", json={"volume": 9001})
+    assert response.status_code == 200 and (await response.get_json()) == INDEX_9001
+    assert (await (await client.post("/fetch_rassegne_indice", json={"volume": "9001"})).get_json()) == INDEX_9001
+    response = await client.post("/fetch_rassegne_indice", json={"volume": 9009})
+    assert response.status_code == 404 and (await response.get_json()) == {"detail": "volume_non_presente"}
+
+
+async def test_route_chapter_of_a_section(client, path):
+    store.write_volumes(path, [(records(), "archivio")])
+    response = await client.post("/fetch_rassegne_capitolo", json={"volume": 9001, "sezione": 9112})
+    body = await response.get_json()
+    assert response.status_code == 200 and body == store.chapter(path, 9001, 9112)
+    assert passages(body)[0] == "massimario|9001|9111|0"
+    for missing in ({"volume": 9001, "sezione": 4242}, {"volume": 9009, "sezione": 9111}):
+        response = await client.post("/fetch_rassegne_capitolo", json=missing)
+        assert response.status_code == 404 and (await response.get_json()) == {"detail": "capitolo_non_presente"}
+
+
+async def test_route_volumes_without_a_store_have_nothing_to_read(client):
+    assert (await client.post("/fetch_rassegne_indice", json={"volume": 9001})).status_code == 404
+    assert (await client.post("/fetch_rassegne_capitolo", json={"volume": 9001, "sezione": 9111})).status_code == 404
+
+
+@pytest.mark.parametrize("route,body,field", [
+    ("/fetch_rassegne_volumi", {"q": "danno"}, "q"),
+    ("/fetch_rassegne_volumi", {"urn": CC_2043}, "urn"),
+    ("/fetch_rassegne_indice", {}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": "abc"}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": -1}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": 1.5}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": True}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": "1234567890"}, "volume"),
+    ("/fetch_rassegne_indice", {"volume": 9001, "q": "danno"}, "q"),
+    ("/fetch_rassegne_indice", {"volume": 9001, "urn": CC_2043}, "urn"),
+    ("/fetch_rassegne_capitolo", {"volume": 9001}, "sezione"),
+    ("/fetch_rassegne_capitolo", {"sezione": 9111}, "volume"),
+    ("/fetch_rassegne_capitolo", {"volume": 9001, "sezione": "1 OR 1"}, "sezione"),
+    ("/fetch_rassegne_capitolo", {"volume": 9001, "sezione": [9111]}, "sezione"),
+    ("/fetch_rassegne_capitolo", {"volume": 9001, "sezione": 9111, "q": "danno"}, "q"),
+    ("/fetch_rassegne_volumi", ["volumi"], "corpo"),
+    ("/fetch_rassegne_indice", "9001", "corpo"),
+])
+async def test_route_volumes_validation(client, path, route, body, field):
+    store.write_volumes(path, [(records(), "archivio")])
+    response = await client.post(route, json=body)
+    answer = await response.get_json()
+    assert response.status_code == 400 and answer["detail"] == "richiesta_non_valida" and field in answer["errori"]
+
+
+@pytest.mark.parametrize("route", ["/fetch_rassegne_volumi", "/fetch_rassegne_indice", "/fetch_rassegne_capitolo"])
+async def test_route_volumes_take_no_address(client, path, route):
+    """What is read goes in a body, never in a query string that access logs keep."""
+    store.write_volumes(path, [(records(), "archivio")])
+    response = await client.get(route, query_string={"volume": 9001, "sezione": 9111})
+    assert response.status_code == 405
+    response = await client.post(route, data="not json", headers={"Content-Type": "application/json"})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("route", ["/fetch_rassegne_volumi", "/fetch_rassegne_indice", "/fetch_rassegne_capitolo"])
+async def test_route_volumes_unknown_schema_is_a_503_and_never_logs_what_is_read(client, path, route, capsys, caplog):
+    store.write_volumes(path, [(records(), "archivio")])
+    with sqlite3.connect(path) as conn:
+        conn.execute("UPDATE meta SET value = '99' WHERE key = 'schema_version'")
+    response = await client.post(route, json={"volume": 918273645, "sezione": 564738291})
+    assert response.status_code == 503 and (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
+    out = capsys.readouterr()
+    assert "918273645" not in out.out + out.err + caplog.text
+    assert "564738291" not in out.out + out.err + caplog.text
+
+
+
+@pytest.mark.parametrize("route", ["/fetch_rassegne_volumi", "/fetch_rassegne_indice", "/fetch_rassegne_capitolo"])
+async def test_route_volumes_unexpected_failure_is_a_500_that_names_the_route_only(client, path, route, monkeypatch, capsys, caplog):
+    def broken(*args, **kwargs):
+        raise RuntimeError("918273645 564738291")
+    for reading in ("catalogue", "volume_index", "chapter"):
+        monkeypatch.setattr(store, reading, broken)
+    response = await client.post(route, json={"volume": 918273645, "sezione": 564738291})
+    assert response.status_code == 500 and (await response.get_json()) == {"detail": "errore_interno"}
+    out = capsys.readouterr()
+    logged = out.out + out.err + caplog.text
+    assert "Rassegne volumes read failed unexpectedly" in logged and route in logged and "RuntimeError" in logged
+    assert "918273645" not in logged and "564738291" not in logged
+
+
+def test_the_store_imports_where_there_is_no_fcntl():
+    """Windows has no fcntl: the desktop app's scrapers' process imports the store there too (it failed to start on
+    Windows, 13 December 2026, `ModuleNotFoundError: No module named 'fcntl'`)."""
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    code = (
+        "import sys, types, importlib.abc\n"
+        "class Block(importlib.abc.MetaPathFinder):\n"
+        "    def find_spec(self, name, path, target=None):\n"
+        "        if name == 'fcntl': raise ImportError(name)\n"
+        "sys.meta_path.insert(0, Block())\n"
+        "sys.modules.pop('fcntl', None)\n"
+        "sys.modules['msvcrt'] = types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=lambda fd, mode, n: None)\n"
+        "from visualex_api.services.massimario import store\n"
+        "assert store.fcntl is None\n"
+        "print('ok')\n"
+    )
+    here = Path(__file__).resolve().parents[1]
+    result = subprocess.run([sys.executable, "-c", code], cwd=here, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr[-1500:]
+
+
+def test_the_windows_lock_takes_and_frees_the_first_byte(tmp_path, monkeypatch):
+    """The Windows branch, in process: msvcrt's lock taken and freed at the file's first byte, a held one StoreBusy."""
+    import types
+
+    from visualex_api.services.massimario import store
+
+    calls = []
+    held = {"taken": False}
+
+    def locking(fd, mode, nbytes):
+        position = __import__("os").lseek(fd, 0, 1)
+        calls.append((mode, position, nbytes))
+        if mode == 2:  # LK_NBLCK
+            if held["taken"]:
+                raise PermissionError(13, "locked")
+            held["taken"] = True
+        else:
+            held["taken"] = False
+
+    monkeypatch.setattr(store, "fcntl", None)
+    monkeypatch.setattr(store, "msvcrt", types.SimpleNamespace(LK_NBLCK=2, LK_UNLCK=0, locking=locking), raising=False)
+    path = tmp_path / "rassegne.sqlite3"
+    with store._build_lock(path):
+        with pytest.raises(store.StoreBusy):
+            with store._build_lock(path):
+                pass
+    assert calls[0] == (2, 0, 1) and calls[-1] == (0, 0, 1)
+    assert held["taken"] is False

@@ -9,7 +9,7 @@ import { withDailyLimit } from '../forum/limits';
 import { lockComment, lockThread } from '../forum/locks';
 import { notify } from '../forum/notify';
 import { moderatesSubject, readRoles } from '../forum/roles';
-import { appealStateOf } from '../forum/appeals';
+import { appealStateOf, type AppealRow } from '../forum/appeals';
 import {
   VALIDATIONS_SELECT, readThreshold, validatedAt, validatedRepliesOf, validatedThreadIds, validationSummary, withdrawValidations,
 } from '../forum/validation';
@@ -20,6 +20,8 @@ import {
 } from '../forum/views';
 import { castVote, voteSummary, voteSummaryOf, type VoteValue } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
+import { CitationEffects } from '../citex/community';
+import { registerCommentText } from '../citex/communityTexts';
 import { COMMENT_MAX, REPLY_MAX, materiaSchema, parsePaging } from './articleDiscussionController';
 
 // The Forum's Community (spec docs/superpowers/specs/2026-10-20-forum-community-glosse-design.md): the
@@ -30,7 +32,7 @@ const FEED_SORTS = ['recent', 'popular', 'active', 'unanswered'] as const;
 
 // The decision key space (`norms/decisionKey.ts`), then up to two more segments: the archive, or a
 // TAR's seat and kind. No number or year: the filter names a court, `normaKey` names one decision.
-const COURT_PREFIX = /^(?:cassazione|corte_costituzionale|corte_giustizia_ue|tribunale_ue|consiglio_di_stato|cgars|tar)(?::[a-z-]{1,20}){0,2}$/;
+const COURT_PREFIX = /^(?:cassazione|corte_costituzionale|corte_giustizia_ue|tribunale_ue|consiglio_di_stato|cgars|tar|corte_edu)(?::[a-z-]{1,20}){0,2}$/;
 
 /** A LIKE prefix as Prisma sends it: `_` is a wildcard there, so it is escaped. */
 const likePrefix = (prefix: string) => prefix.replace(/_/g, '\\_');
@@ -142,7 +144,8 @@ const SETTLED: Prisma.ArticleThreadWhereInput = { acceptedComment: VISIBLE };
 export const listFeed = async (req: Request, res: Response) => {
   const query = parseItalian(feedSchema, req.query);
   const { page, limit } = parsePaging(req.query);
-  const viewer = { id: req.user!.id, isAdmin: Boolean(req.user!.isAdmin) };
+  // From the desktop app an admin reads as any member (G-677, G-678): a withheld quotation never reaches a device.
+  const viewer = { id: req.user!.id, isAdmin: req.authClient !== 'desktop' && Boolean(req.user!.isAdmin) };
 
   const and: Prisma.ArticleThreadWhereInput[] = [LISTED_THREAD];
   if (query.kind) and.push({ targetKind: query.kind });
@@ -199,7 +202,7 @@ type PageContext = {
   viewer: { id: string; isModerator: boolean };
   authors: Authors;
   threshold: number;
-  appeals: { targetKind: string; targetId: string; status: string; createdAt: Date }[];
+  appeals: AppealRow[];
 };
 
 /**
@@ -219,7 +222,7 @@ function itemView(item: CommentRow, page: PageContext) {
     editedAt: item.editedAt,
     deleted: item.deletedAt !== null,
     removed: item.isHidden && !shown,
-    hidden: item.isHidden && shown ? { category: item.hiddenReason, appeal: appealStateOf(page.appeals, 'comment', item) } : null,
+    hidden: item.isHidden && shown ? { category: item.hiddenReason, ...appealStateOf(page.appeals, 'comment', item, own) } : null,
     ...voteSummaryOf(item, page.viewer.id),
     validation: shown ? validationSummary(item.validations, page.threshold, page.authors) : null,
     isOwner: own,
@@ -248,8 +251,14 @@ export const getThread = async (req: Request, res: Response) => {
       validations: VALIDATIONS_SELECT,
     },
   });
-  // A subject's moderators read hidden items in their subject alone (§C).
-  const viewer = { id: viewerId, isAdmin: roles.isAdmin, isModerator: thread ? moderatesSubject(roles, thread.materia) : false };
+  // A subject's moderators read hidden items in their subject alone (§C). From the desktop app an admin or a moderator
+  // reads as any member (G-677, G-678): neither a withheld quotation nor another's hidden item reaches a device.
+  const fromDevice = req.authClient === 'desktop';
+  const viewer = {
+    id: viewerId,
+    isAdmin: !fromDevice && roles.isAdmin,
+    isModerator: !fromDevice && thread !== null && moderatesSubject(roles, thread.materia),
+  };
   const own = thread ? isOwn(thread.userId, viewerId) : false;
   if (!thread || (thread.isHidden && !own && !viewer.isModerator)) throw new AppError(404, 'Glossa non trovata');
 
@@ -274,7 +283,7 @@ export const getThread = async (req: Request, res: Response) => {
   }
   const [threshold, appeals] = await Promise.all([
     readThreshold(prisma),
-    prisma.forumAppeal.findMany({ where: { threadId: thread.id }, select: { targetKind: true, targetId: true, status: true, createdAt: true } }),
+    prisma.forumAppeal.findMany({ where: { threadId: thread.id }, select: { targetKind: true, targetId: true, status: true, createdAt: true, decisionNote: true } }),
   ]);
   const accepted = acceptedId(thread);
   // Only what is visible leads: a hidden reply, in its author's or a moderator's view, keeps its place by score.
@@ -324,7 +333,7 @@ export const getThread = async (req: Request, res: Response) => {
     editedAt: thread.editedAt,
     deleted: thread.deletedAt !== null,
     locked: thread.lockedAt !== null,
-    hidden: thread.isHidden ? { category: thread.hiddenReason, appeal: appealStateOf(appeals, 'thread', thread) } : null,
+    hidden: thread.isHidden ? { category: thread.hiddenReason, ...appealStateOf(appeals, 'thread', thread, own) } : null,
     acceptedCommentId: accepted,
     ...voteSummaryOf(thread, viewerId),
     validation: thread.deletedAt === null ? validationSummary(thread.validations, threshold, authors) : null,
@@ -354,12 +363,13 @@ const editCommentSchema = z.object({
 /**
  * The author edits a glossa's title, body and subject, never its anchor (§5.5). «Modificata» marks a
  * change of the text, not of the subject; the last activity does not move. Not on a hidden or emptied
- * glossa. No licence check yet (pending PR2c).
+ * glossa. An edit asks no licence: it binds what is written from its acceptance on (T209, `forum/licence.ts`).
  */
 export const editThread = async (req: Request, res: Response) => {
   const data = parseItalian(editThreadSchema, req.body);
   const userId = req.user!.id;
   await maybeSweepCommunity();
+  const effects = new CitationEffects();
   const answer = await withDailyLimit('edit', userId, () => prisma.$transaction(async (tx) => {
     if (!(await lockThread(tx, req.params.threadId))) throw new AppError(404, 'Glossa non trovata');
     const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: req.params.threadId } });
@@ -387,8 +397,11 @@ export const editThread = async (req: Request, res: Response) => {
     const validationsWithdrawn = materiaChanged
       ? await withdrawValidations(tx, { threadId: thread.id, withReplies: true })
       : textChanged ? await withdrawValidations(tx, { threadId: thread.id }) : 0;
+    // An edit is a new text: the old reading goes, the new one starts (never inside the transaction).
+    effects.replace(thread.body, updated.body);
     return { id: updated.id, title: updated.title, body: updated.body, materia: updated.materia, editedAt: updated.editedAt, validationsWithdrawn };
   }));
+  void effects.flush();
   res.json(answer);
 };
 
@@ -396,6 +409,7 @@ export const editComment = async (req: Request, res: Response) => {
   const data = parseItalian(editCommentSchema, req.body);
   const userId = req.user!.id;
   await maybeSweepCommunity();
+  const effects = new CitationEffects();
   const answer = await withDailyLimit('edit', userId, () => prisma.$transaction(async (tx) => {
     const found = await tx.articleComment.findUnique({ where: { id: req.params.commentId }, select: { threadId: true } });
     if (!found || !(await lockThread(tx, found.threadId)) || !(await lockComment(tx, req.params.commentId))) {
@@ -413,8 +427,15 @@ export const editComment = async (req: Request, res: Response) => {
       data: { body: data.body, ...(data.body !== comment.body ? { editedAt: new Date() } : {}) },
     });
     const validationsWithdrawn = data.body !== comment.body ? await withdrawValidations(tx, { commentId: comment.id }) : 0;
+    // The old text leaves; the new one is public only if the reply is visible and its glossa is not hidden (a reply may
+    // be edited under a hidden glossa).
+    if (updated.body !== comment.body) {
+      effects.forget(comment.body);
+      await registerCommentText(tx, effects, comment.id);
+    }
     return { id: updated.id, body: updated.body, editedAt: updated.editedAt, validationsWithdrawn };
   }));
+  void effects.flush();
   res.json(answer);
 };
 
@@ -426,12 +447,19 @@ export const editComment = async (req: Request, res: Response) => {
  */
 export const deleteThread = async (req: Request, res: Response) => {
   await maybeSweepCommunity();
-  const outcome = await prisma.$transaction((tx) => deleteOwnThreadIn(tx, req.user!.id, req.params.threadId));
+  const effects = new CitationEffects();
+  const outcome = await prisma.$transaction((tx) => deleteOwnThreadIn(tx, req.user!.id, req.params.threadId, effects));
+  void effects.flush();
   res.json({ outcome });
 };
 
-/** The rule of `deleteThread`, inside a transaction: also used by the account's «remove my contributions» (G-558). */
-export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: string, threadId: string): Promise<'deleted' | 'emptied'> {
+/**
+ * The rule of `deleteThread`, inside a transaction: also used by the account's «remove my contributions» (G-558).
+ * The texts that leave go into `effects`, for citex to forget once the caller has committed.
+ */
+export async function deleteOwnThreadIn(
+  tx: Prisma.TransactionClient, userId: string, threadId: string, effects: CitationEffects,
+): Promise<'deleted' | 'emptied'> {
   if (!(await lockThread(tx, threadId))) throw new AppError(404, 'Glossa non trovata');
   const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: threadId } });
   if (thread.deletedAt !== null || (thread.isHidden && !isOwn(thread.userId, userId))) throw new AppError(404, 'Glossa non trovata');
@@ -441,10 +469,14 @@ export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: st
   // appeals, an emptied one its own.
   if (others === 0) {
     await tx.forumAppeal.deleteMany({ where: { threadId: thread.id } });
+    // The glossa takes its author's own replies with it: their texts leave too.
+    effects.forget(thread.body);
+    for (const reply of await tx.articleComment.findMany({ where: { threadId: thread.id }, select: { body: true } })) effects.forget(reply.body);
     await tx.articleThread.delete({ where: { id: thread.id } });
     return 'deleted';
   }
   await tx.forumAppeal.deleteMany({ where: { targetKind: 'thread', targetId: thread.id } });
+  effects.forget(thread.body);
   await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', deletedAt: new Date() } });
   // What was validated is gone (§C); the replies keep theirs.
   await withdrawValidations(tx, { threadId: thread.id });
@@ -457,12 +489,16 @@ export async function deleteOwnThreadIn(tx: Prisma.TransactionClient, userId: st
  */
 export const deleteComment = async (req: Request, res: Response) => {
   await maybeSweepCommunity();
-  const outcome = await prisma.$transaction((tx) => deleteOwnCommentIn(tx, req.user!.id, req.params.commentId));
+  const effects = new CitationEffects();
+  const outcome = await prisma.$transaction((tx) => deleteOwnCommentIn(tx, req.user!.id, req.params.commentId, effects));
+  void effects.flush();
   res.json({ outcome });
 };
 
 /** The rule of `deleteComment`, inside a transaction: also used by the account's «remove my contributions» (G-558). */
-export async function deleteOwnCommentIn(tx: Prisma.TransactionClient, userId: string, commentId: string): Promise<'deleted' | 'emptied'> {
+export async function deleteOwnCommentIn(
+  tx: Prisma.TransactionClient, userId: string, commentId: string, effects: CitationEffects,
+): Promise<'deleted' | 'emptied'> {
   const found = await tx.articleComment.findUnique({ where: { id: commentId }, select: { threadId: true } });
   if (!found || !(await lockThread(tx, found.threadId)) || !(await lockComment(tx, commentId))) {
     throw new AppError(404, 'Risposta non trovata');
@@ -472,6 +508,7 @@ export async function deleteOwnCommentIn(tx: Prisma.TransactionClient, userId: s
   if (!isOwn(comment.userId, userId)) throw new AppError(403, 'Puoi cancellare solo le tue risposte');
   // Deleted or emptied by its author, an appeal against its hiding is pointless (§C).
   await tx.forumAppeal.deleteMany({ where: { targetKind: 'comment', targetId: comment.id } });
+  effects.forget(comment.body);
   const under = await tx.articleComment.count({ where: { parentId: comment.id } });
   if (under === 0 && comment.thread.acceptedCommentId !== comment.id) {
     await tx.articleComment.delete({ where: { id: comment.id } });

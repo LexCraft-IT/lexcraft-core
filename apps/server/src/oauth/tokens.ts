@@ -46,12 +46,28 @@ const revokeChain = (chainId: string) =>
   prisma.oAuthToken.updateMany({ where: { chainId, revokedAt: null }, data: { revokedAt: new Date() } });
 
 export async function revokeGrant(grantId: string): Promise<void> {
-  const now = new Date();
-  await prisma.$transaction([
-    prisma.oAuthGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } }),
-    prisma.oAuthToken.updateMany({ where: { grantId, revokedAt: null }, data: { revokedAt: now } }),
-  ]);
+  const revoke = () => {
+    const now = new Date();
+    return prisma.$transaction([
+      prisma.oAuthGrant.updateMany({ where: { id: grantId, revokedAt: null }, data: { revokedAt: now } }),
+      prisma.oAuthToken.updateMany({ where: { grantId, revokedAt: null }, data: { revokedAt: now } }),
+    ]);
+  };
+  try {
+    await revoke();
+  } catch (error) {
+    // A revocation is what answers a replayed token: one lost to a deadlock with the sweep (which writes many token rows
+    // in another order) is tried once more, never dropped.
+    if (!isWriteConflict(error)) throw error;
+    await revoke();
+  }
 }
+
+/** Prisma's P2034 (a write conflict or a deadlock), or Postgres' own codes for them. */
+const isWriteConflict = (error: unknown): boolean => {
+  const text = error instanceof Error ? `${(error as { code?: unknown }).code ?? ''} ${error.message}` : '';
+  return /P2034|40P01|40001|deadlock/i.test(text);
+};
 
 /**
  * Every connection of a user, revoked with its tokens (A.1, D3: an administrator's password reset means a forgotten or

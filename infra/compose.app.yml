@@ -72,6 +72,13 @@ services:
       OAUTH_CONSENT_URL: "${PUBLIC_ORIGIN:-http://localhost:8080}/connect"
       OAUTH_MCP_RESOURCE: "${MCP_PUBLIC_URL:-http://localhost:8091/mcp}"
       OAUTH_MCP_CLIENT_SECRET: "${MCP_CLIENT_SECRET:-}"
+      # The self-service sign-up and password recovery (spec 2026-12-13-auth-self-service-design): mail through
+      # Resend. Without the key the server starts, and sign-up and recovery answer 503. The links point at
+      # PUBLIC_ORIGIN (the first ALLOWED_ORIGINS entry). REQUIRE_ADMIN_APPROVAL=true closes sign-up again: a new
+      # account then also waits for an administrator.
+      RESEND_API_KEY: "${RESEND_API_KEY:-}"
+      MAIL_FROM: "${MAIL_FROM:-LexCraft <noreply@lexcraft.it>}"
+      REQUIRE_ADMIN_APPROVAL: "${REQUIRE_ADMIN_APPROVAL:-false}"
       LEGAL_API_URL: "http://${SCRAPERS_ADDR:-scrapers:5000}"
       MERLT_ENABLED: "${MERLT_ENABLED:-true}"
       MERLT_API_URL: "http://merlt-api:8000"

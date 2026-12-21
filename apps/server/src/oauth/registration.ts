@@ -5,7 +5,7 @@ import { CustomOAuthError, InvalidClientMetadataError } from '@modelcontextproto
 import { prisma } from '../lib/prisma';
 import { isDesktopClient, type OAuthConfig } from './config';
 import { isDesktopRedirectUri, isRegistrableRedirectUri } from './redirectUri';
-import { SWEEP_INTERVAL_MS, sweepAtMostEvery } from './sweep';
+import { sweepAtMostEvery } from './sweep';
 
 export const MAX_REDIRECT_URIS = 5;
 const MAX_CLIENT_NAME = 80;
@@ -101,7 +101,7 @@ export function createClientsStore(config: OAuthConfig): OAuthRegisteredClientsS
       // Housekeeping rides on registration, the one route anyone can call: no
       // timer to stop, and the tables cannot grow faster than it runs. Awaited,
       // not fired and forgotten, so it never outlives the request.
-      await sweepAtMostEvery(SWEEP_INTERVAL_MS);
+      await sweepAtMostEvery();
       return info;
     },
   };

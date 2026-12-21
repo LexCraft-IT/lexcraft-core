@@ -82,7 +82,7 @@ export async function raisedAlerts(tx: WorkTx, userId: string, now: Date): Promi
         daysLeft: view.daysLeft,
         term,
         // The marks come with an alert and never raise one: an unvalidated rule, a suspension not stated.
-        event: { code: row.code, title: row.title, type: row.type, practice: view.practice, proceeding: view.proceeding, time: row.time, peremptory: row.peremptory, responsible: row.responsible, marks: view.marks },
+        event: { code: row.code, title: row.title, type: row.type, practice: view.practice, proceeding: view.proceeding, time: row.time, peremptory: row.peremptory, responsible: view.responsible, marks: view.marks },
         sources: [{ registerId: register.id, registerName: register.name, eventId: row.id }],
       });
     }

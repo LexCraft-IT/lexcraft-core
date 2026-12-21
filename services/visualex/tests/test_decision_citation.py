@@ -78,11 +78,30 @@ def test_the_courts_of_the_union_are_read_by_their_case():
     ("C. giust. trib. 5/2023", "Corte di giustizia tributaria"),
     ("Corte giust. trib. Lombardia, n. 5/2023", "Corte di giustizia tributaria"),
     ("Garante della privacy, provv. n. 5/2021", "Garante per la protezione dei dati personali"),
-    ("Corte EDU, ric. n. 30562/04", "Corte europea dei diritti dell'uomo"),
-    ("CEDU, 4 dicembre 2008", "Corte europea dei diritti dell'uomo"),
 ])
 def test_a_court_without_a_reader_is_named(words, court):
     assert read_decision_citation(words, TODAY).corte_non_supportata == court
+
+
+def test_the_ecthr_is_read_by_its_application_and_no_longer_named_as_a_court_without_a_reader():
+    """Design 2026-12-12-ecthr-reader §3.2: the application number, after «ric.», is what the reader
+    looks for; the Court named without one is not recognised, never another court."""
+    read = lambda words: read_decision_citation(words, TODAY).to_dict()  # noqa: E731
+    assert read("Corte EDU, ric. n. 30562/04") == {"riferimento": {"corte": "corte_edu", "numero": 30562, "anno": 2004}}
+    assert read("CEDU, 4 dicembre 2008") == {"non_riconosciuta": True}
+    assert read("Corte EDU, 4 dicembre 2008, S. e Marper c. Regno Unito, n. 30562/04") == {"non_riconosciuta": True}
+    # with no court, a case name before the application: both are needed
+    assert read("S. e Marper c. Regno Unito, ricorsi nn. 30562/04 e 30566/04")["riferimento"]["numero"] == 30562
+    assert read("ricorso n. 30562/04, S. e Marper c. Regno Unito") == {"non_riconosciuta": True}
+    # another court named first keeps its own reading: the words «ric. n.» do not make it the ECtHR's
+    assert read("Cons. Stato, sez. VI, n. 2270/2019, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "consiglio_di_stato"
+    assert read("Cass. civ., n. 99999/2024, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "cassazione"
+    assert read("C-634/21, Alfa c. Beta, ric. n. 12/19")["riferimento"]["corte"] == "corte_giustizia_ue"
+    # the day is the first one written, wherever it stands; two-digit years from 1955
+    assert read("Corte EDU, Guzzardi c. Italia, ric. n. 7367/76, 6.11.1980")["riferimento"] == {
+        "corte": "corte_edu", "numero": 7367, "anno": 1976, "data": "1980-11-06"}
+    assert read("Corte EDU, X c. Italia, ric. n. 12/55")["riferimento"]["anno"] == 1955
+    assert read("Corte EDU, X c. Italia, ric. n. 12/54") == {"non_riconosciuta": True}  # 2054: not yet
 
 
 @pytest.mark.parametrize("words", ["Garante del contribuente, n. 5/2021", "Garante della concorrenza, provv. 5/2021",
@@ -163,12 +182,13 @@ def client():
 
 async def test_the_route_answers_one_reading_per_citation_in_order(client):
     resp = await client.post("/parse_decision", json={"citazioni": [
-        "Cass. civ., sez. un., n. 31310/2024", "Garante privacy, provv. n. 5/2021", "art. 2043 c.c."]})
+        "Cass. civ., sez. un., n. 31310/2024", "C. giust. trib. 5/2023", "art. 2043 c.c."]})
     assert resp.status_code == 200
     assert (await resp.get_json()) == {"risultati": [
         {"riferimento": {"corte": "cassazione", "archivio": "civile", "sezione": "U",
                          "numero": 31310, "anno": 2024}},
-        {"corte_non_supportata": "Garante per la protezione dei dati personali"},
+        # a measure of an authority is read first, by the measures' reader: test_measure_citation.py
+        {"corte_non_supportata": "Corte di giustizia tributaria"},
         {"non_riconosciuta": True},
     ]}
 
@@ -189,3 +209,23 @@ def test_an_administrative_citation_is_read_quickly(words):
     start = time.perf_counter()
     read_decision_citation(words, TODAY)
     assert time.perf_counter() - start < 0.2
+
+
+# The Corte costituzionale numbers by the year of deposit (T202): Normattiva's notes write the days as a range,
+# decided to deposited, and the year read is the last date written before the number. The web reads the same
+# (`depositDate`); the golden holds the range, these the edges around it.
+@pytest.mark.parametrize(("words", "numero", "anno"), [
+    ("Corte Costituzionale con sentenza 20-23 giugno 1994, n. 253", 253, 1994),
+    ("Corte costituzionale, sentenza 4/12/2013 - 13/01/2014, n. 1", 1, 2014),
+    ("Corte costituzionale, sentenza 13 gennaio 2013, n. 1", 1, 2013),
+    ("Corte costituzionale, sentenza n. 1 del 13 gennaio 2014", 1, 2014),
+    ("Corte cost. n. 253/1994", 253, 1994),
+])
+def test_the_court_reads_the_year_of_deposit(words, numero, anno):
+    reading = read_decision_citation(words, today=date(2026, 12, 17))
+    assert reading.riferimento == {"corte": "corte_costituzionale", "numero": numero, "anno": anno}
+
+
+def test_the_cassazione_keeps_its_own_rule():
+    reading = read_decision_citation("Cass. civ., sez. III, 4 dicembre 2013 - 13 gennaio 2014, n. 1", today=date(2026, 12, 17))
+    assert reading.riferimento["anno"] == 2013

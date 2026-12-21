@@ -23,7 +23,7 @@ from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import aiohttp
 import structlog
-from playwright.async_api import async_playwright
+from ..tools.browser import BrowserUnavailable, async_playwright
 
 from ..tools.egress import is_allowed
 from ..tools.exceptions import DocumentNotFoundError, NetworkError
@@ -214,7 +214,13 @@ async def fetch_act_page(url: str, timeout_ms: int = 30000) -> str:
     except (NetworkError, DocumentNotFoundError) as exc:
         log.warning("CELLAR did not serve the act; trying EUR-Lex's site", error_type=type(exc).__name__)
         log.debug("CELLAR did not serve the act", url=url[:120], error=str(exc))
-    html = await fetch_with_playwright(url, timeout_ms)
+        cellar_failure = exc
+    try:
+        html = await fetch_with_playwright(url, timeout_ms)
+    except BrowserUnavailable:
+        # No browser on this computer (the desktop app, until it is downloaded: G-765): CELLAR's answer is the answer.
+        log.info("No browser for EUR-Lex's site: CELLAR's answer stands")
+        raise cellar_failure from None
     if not is_act_page(html):
         raise DocumentNotFoundError(f"EUR-Lex: nessun atto nella pagina (sfida anti-bot?) {url[:80]}", urn=url)
     return html

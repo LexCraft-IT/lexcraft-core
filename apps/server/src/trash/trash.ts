@@ -11,6 +11,7 @@ import { deleteDossierFileRows, removeDossierDir } from '../pratica/fileStore';
 import { assertDossierRoom } from '../utils/dossierCaps';
 import { advisoryXactLock, forNoKeyUpdate, forUpdate, jsonValue } from '../lib/sqlDialect';
 import { runDossierDeleteGuard } from './dossierGuard';
+import { practicesInApp, reachableDossiers } from '../middleware/practiceGate';
 
 /**
  * The trash (MCP second round, spec §4.3): what a connected application
@@ -84,6 +85,8 @@ interface StoredReview {
   stability: number;
   difficulty: number;
   durataMs: number | null;
+  // Whether a checkable card's answer was right (T209); absent from what was trashed before it.
+  esatta?: boolean | null;
 }
 
 const itemSummary = (item: { itemType: string; content: unknown }): ItemSummary => ({
@@ -176,6 +179,35 @@ const COURSE_KINDS: TrashKind[] = ['LINGO_CORSO', 'LINGO_CORSO_MODULO'];
  */
 async function reachableKinds(db: Pick<Prisma.TransactionClient, 'appSwitch'> = prisma): Promise<Prisma.TrashEntryWhereInput> {
   return (await isSwitchOn('lingo_courses', db)) ? {} : { kind: { notIn: COURSE_KINDS } };
+}
+
+/**
+ * Online, the trash keeps a practice to itself (G-800, `middleware/practiceGate.ts`): a whole dossier di lavoro and
+ * the entries taken from one are neither listed (their titles stay on the server), restored nor emptied; they are
+ * swept after their 30 days as any entry. An entry's dossier is a study dossier when it is live and `studio`, or in
+ * the trash with `studio` in its payload; a dossier stored before dossiers had a kind, or gone for good, is not.
+ * The desktop app's local mode hides nothing.
+ */
+async function hiddenTrashEntries(userId: string, db: Pick<Prisma.TransactionClient, 'trashEntry' | 'dossier'> = prisma): Promise<Prisma.TrashEntryWhereInput> {
+  if (!practicesInApp()) return {};
+  const entries = await db.trashEntry.findMany({
+    where: { userId, kind: { in: ['DOSSIER', 'DOSSIER_ITEMS'] } },
+    select: { id: true, kind: true, dossierId: true },
+  });
+  if (entries.length === 0) return {};
+  const studyInTrash = await db.trashEntry.findMany({
+    where: { userId, kind: 'DOSSIER', payload: { path: ['dossier', 'kind'], equals: 'studio' } },
+    select: { id: true, dossierId: true },
+  });
+  const studyEntries = new Set(studyInTrash.map((entry) => entry.id));
+  const studyDossiers = new Set(studyInTrash.map((entry) => entry.dossierId).filter((id): id is string => id !== null));
+  const named = [...new Set(entries.map((entry) => entry.dossierId).filter((id): id is string => id !== null))];
+  const live = named.length === 0 ? [] : await db.dossier.findMany({ where: { userId, id: { in: named }, kind: 'studio' }, select: { id: true } });
+  for (const dossier of live) studyDossiers.add(dossier.id);
+  const hidden = entries
+    .filter((entry) => (entry.kind === 'DOSSIER' ? !studyEntries.has(entry.id) : !entry.dossierId || !studyDossiers.has(entry.dossierId)))
+    .map((entry) => entry.id);
+  return hidden.length === 0 ? {} : { id: { notIn: hidden } };
 }
 
 /**
@@ -360,7 +392,7 @@ export async function trashLingoCards(
 export async function listTrash(userId: string): Promise<TrashListEntry[]> {
   await maybeSweep();
   const entries = await prisma.trashEntry.findMany({
-    where: { userId, expiresAt: { gt: new Date() }, ...(await reachableKinds()) },
+    where: { userId, expiresAt: { gt: new Date() }, AND: [await reachableKinds(), await hiddenTrashEntries(userId)] },
     orderBy: { deletedAt: 'desc' },
   });
   return entries.map((entry) => {
@@ -542,7 +574,9 @@ const itemRow = (item: StoredItem, dossierId: string, position: number, aboutIte
 export async function restoreTrashEntry(userId: string, trashId: string, targetDossierId?: string): Promise<{ dossierId: string | null }> {
   try {
     return await prisma.$transaction(async (tx) => {
-      const entry = await tx.trashEntry.findFirst({ where: { id: trashId, userId, expiresAt: { gt: new Date() }, ...(await reachableKinds(tx)) } });
+      const entry = await tx.trashEntry.findFirst({
+        where: { id: trashId, userId, expiresAt: { gt: new Date() }, AND: [await reachableKinds(tx), await hiddenTrashEntries(userId, tx)] },
+      });
       if (!entry) throw new AppError(404, 'Elemento del cestino non trovato.');
       // A dossier's published copy is locked before its entry, in the order the admin's withdraw and
       // republish take them (the copy, then the entry they rewrite): the other way round, a restore and
@@ -684,7 +718,8 @@ export async function restoreTrashEntry(userId: string, trashId: string, targetD
         // The caps (G-576) first: the account's row is locked before the dossier's, as on every other path.
         if (targetId) await assertDossierRoom(tx, userId, { items: items.length, into: { dossierId: targetId, items: items.length } });
         // Locked, so a dossier going to the trash meanwhile is waited for and found gone, not half-written to.
-        const target = targetId && (await lockDossier(tx, userId, targetId)) ? await tx.dossier.findFirst({ where: { id: targetId, userId } }) : null;
+        // Online a practice is no target (G-800): the same 404 as for a dossier that is not there.
+        const target = targetId && (await lockDossier(tx, userId, targetId)) ? await tx.dossier.findFirst({ where: { id: targetId, userId, ...reachableDossiers() } }) : null;
         if (!target) {
           if (targetDossierId) throw new AppError(404, 'Dossier not found');
           throw new AppError(409, 'La pratica non esiste più: scegli dove ripristinare.');
@@ -736,7 +771,7 @@ export async function restoreTrashEntry(userId: string, trashId: string, targetD
 
 /** Empties one trash entry now. */
 export async function purgeTrashEntry(userId: string, trashId: string): Promise<void> {
-  const kinds = await reachableKinds();
+  const kinds = { AND: [await reachableKinds(), await hiddenTrashEntries(userId)] };
   // A whole dossier gone for good takes its case files (LC50): their rows in the same transaction as the entry
   // (a restore that won the race leaves nothing to delete, a 404), their directory after the commit.
   const dossierId = await prisma.$transaction(async (tx) => {
@@ -758,10 +793,12 @@ type StoredCard = Record<string, unknown> & {
   moduloId?: string | null;
   competenze?: { competenzaId: string }[];
   ancore: (Record<string, unknown> & { id: string; ultimaVerifica: string })[];
+  // The decisions it is about (T209); absent from what was trashed before them.
+  sentenze?: { id: string; decisionKey: string; etichetta: string; createdAt: string }[];
 };
 
-/** The cards' rows that travel with them: anchors and the competences of a course's card. */
-const CARD_PAYLOAD = { ancore: true, competenze: { select: { competenzaId: true } } } satisfies Prisma.LingoCardInclude;
+/** The cards' rows that travel with them: anchors, decisions and the competences of a course's card. */
+const CARD_PAYLOAD = { ancore: true, sentenze: true, competenze: { select: { competenzaId: true } } } satisfies Prisma.LingoCardInclude;
 
 /** The author's review state and log of these cards (the card's deletion would cascade them away). */
 async function reviewRows(tx: Prisma.TransactionClient, userId: string, cardIds: string[]) {
@@ -788,11 +825,11 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
     competenceIds.length === 0 ? [] : (await tx.lingoCorsoCompetenza.findMany({ where: { id: { in: competenceIds } }, select: { id: true } })).map((c) => c.id),
   );
   for (const card of cards) {
-    const { ancore, competenze = [], createdAt, updatedAt: _updatedAt, autoreId: _autoreId, moduloId, ...fields } = card;
+    const { ancore, sentenze = [], competenze = [], createdAt, updatedAt: _updatedAt, autoreId: _autoreId, moduloId, ...fields } = card;
     const attached = typeof moduloId === 'string' && liveModules.has(moduloId);
     await tx.lingoCard.create({
       data: {
-        ...(fields as unknown as Omit<Prisma.LingoCardUncheckedCreateInput, 'autoreId' | 'createdAt' | 'ancore' | 'moduloId' | 'competenze'>),
+        ...(fields as unknown as Omit<Prisma.LingoCardUncheckedCreateInput, 'autoreId' | 'createdAt' | 'ancore' | 'sentenze' | 'moduloId' | 'competenze'>),
         autoreId: userId,
         moduloId: attached ? moduloId : null,
         createdAt: new Date(createdAt),
@@ -802,6 +839,7 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
             ultimaVerifica: new Date(ultimaVerifica),
           })),
         },
+        sentenze: { create: sentenze.map((s) => ({ id: s.id, decisionKey: s.decisionKey, etichetta: s.etichetta, createdAt: new Date(s.createdAt) })) },
         ...(attached ? { competenze: { create: competenze.filter((c) => liveCompetences.has(c.competenzaId)).map((c) => ({ competenzaId: c.competenzaId })) } } : {}),
       },
     });
@@ -829,6 +867,7 @@ async function restoreCards(tx: Prisma.TransactionClient, userId: string, cards:
       stability: log.stability,
       difficulty: log.difficulty,
       durataMs: log.durataMs,
+      esatta: log.esatta ?? null,
     })),
   });
 }

@@ -717,6 +717,8 @@ the change to the other two.
     conflitti.md                the conflicts waiting for the lawyer (§8.4)
   Scadenzario/                  views written by the app, read-only
     Settimana.md  Mese.md  Allarmi.md  Regole.md
+  Note ancorate/                one file per anchored note, for all practices (decided 2 December)
+    <article> <short id>.md     the passage, the article and the practices (read-only) and the note (editable)
   Pratiche/
     P-001 Rossi c. Mondo/
       P-001.md                  the practice: its fields, then its notes
@@ -727,8 +729,6 @@ the change to the other two.
         <task id>.md            the practice's tasks
       Diario.md                 append-only, one entry per heading
       Note/                     free notes, any name
-      Note ancorate/
-        <note id>.md            the passage (read-only) and the note (editable)
       Fonti/
         <source>.md             the texts of its norms and decisions, read-only (§8.5)
       Documenti.md              links to the client's documents where they are, never copies
@@ -774,6 +774,9 @@ Why this shape serves an agent:
   - An invalid file (broken YAML, an unknown state, a rule that does not exist) is not applied. It is listed with its
     reason, and the app writes nothing over it until it is fixed, or until the lawyer restores the app's version.
   - A deleted file deletes nothing on its own: the app proposes the trash, as for the workbook.
+  - What goes to the trash in the app leaves the practices: its file is moved, as it is, to `_lexcraft/rimossi/`
+    (the owner's choice, G-727, 10 December 2026) and comes back to its place when it is restored. An edit made by
+    hand goes with it, and is read once the file is back.
   - A file moved or renamed keeps its identity, which is the `codice` in its front matter, not its name. The app puts
     it back in its canonical place and logs the move.
 
@@ -803,9 +806,11 @@ Why this shape serves an agent:
   - The app marks those files read-only on disk: no write permission on macOS, the read-only attribute on Windows.
   - If one changes anyway, the app restores it from the database, keeps the changed copy in
     `_lexcraft/fonti-modificate/` with its date, and says so.
-- **The anchors live only in the database.** An anchor is the pair (`startOffset`, `text`) of rule 23. A file in
-  `Note ancorate/` shows its passage in a read-only key, `passaggio`, which is rewritten if edited, and the note's text
-  in the body.
+- **The anchors live only in the database.** An anchor is the pair (`startOffset`, `text`) of rule 23. An annotation has no
+  dossier, only the article's key, so an anchored note belongs to the article, not to a practice: the owner decided on 2 December
+  that it is **one file in a common `Note ancorate/` folder beside `Pratiche/`**, and that each practice that holds the article
+  links to it from its own file (the «Note ancorate» block). The file shows its passage, the article and the practices in
+  read-only keys (`passaggio`, `fonte`, `calcolato_pratiche`), which are rewritten if edited, and the note's text in the body.
   - Editing the body changes the note.
   - Nothing changes its anchor.
 - **Highlights** are listed in the practice's file, read-only.

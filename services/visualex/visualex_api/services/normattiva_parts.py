@@ -104,7 +104,8 @@ def extract_parts(raw_html: str, *, article: str) -> Optional[List[ArticlePart]]
         return None
     ordered = [parts[k] for k in sorted(parts)]
     if ordered:
-        log.info("Article split into parts", article=article, parts=len(ordered))
+        log.info("Article split into parts", parts=len(ordered))
+        log.debug("Article split into parts", article=article)
     return ordered
 
 

@@ -1,7 +1,10 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { sweepCommunity } from '../src/forum/sweep';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // The Forum's minimal profile (spec 2026-11-14-forum-community-server-design §B; D-246, D-247, D-249, G-477,
 // G-479): one public identity, the real name or a pseudonym; the qualification and the real name declared;

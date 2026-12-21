@@ -42,6 +42,13 @@ ALLOWED_HOSTS: dict[str, str] = {
     # The administrative courts: the decisions search and the documents (CdS/TAR design note, 2026-10-12).
     "www.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (ricerca dei provvedimenti)",
     "mdp.giustizia-amministrativa.it": "Giustizia amministrativa — Consiglio di Stato e TAR (testi dei provvedimenti)",
+    # --- Council of Europe ---
+    # The European Court of Human Rights' own database: the search by application number and the
+    # judgment's text, in English or French only (design 2026-12-12-ecthr-reader).
+    "hudoc.echr.coe.int": "Corte europea dei diritti dell'uomo — HUDOC (Consiglio d'Europa)",
+    # --- Italian independent authorities (measures and soft law, design 2026-12-12) ---
+    "www.garanteprivacy.it": "Garante per la protezione dei dati personali — provvedimenti e documenti",
+    "www.consob.it": "Consob — Bollettino (delibere, comunicazioni, richiami di attenzione)",
 }
 
 #: Strings that look like hosts but are never fetched.
@@ -72,7 +79,6 @@ NON_NETWORK_HOSTS: dict[str, str] = {
         "the page of a Corte costituzionale decision: a link the reader's browser opens; "
         "never fetched by the server"
     ),
-    "github.com": "appears only in massimario_portal.USER_AGENT, which names the project; never fetched",
     "www.w3.org": (
         "XML names, never fetched: the XML Schema datatype IRIs (xsd:gYear, xsd:string) inside the "
         "CGUE reader's SPARQL query (decisions/curia.py), the OWL namespace of the query that lists the "

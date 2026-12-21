@@ -1,6 +1,9 @@
 import type { LingoCardStato } from '../src/lib/db';
 import { describe, expect, it } from 'vitest';
-import { app, authHeader, createTestUser, prisma, request, type TestUser } from './helpers';
+import { app, authHeader, createTestUser, prisma, request, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 import { delegated } from './delegatedHelper';
 
 /**

@@ -254,7 +254,8 @@ def to_decision(doc: dict, archivio: str) -> Decision:
     if not testo and not flat:
         # no text and no notice (a missing `ocr`, a renamed field): never presented as the
         # source's anonymisation
-        log.warning("Italgiure record without text", id=_scalar(doc.get("id")))
+        log.warning("Italgiure record without text")
+        log.debug("Italgiure record without text", id=_scalar(doc.get("id")))
     return decision
 
 
@@ -262,6 +263,23 @@ SEARCH_FIELDS = "id,numdec,anno,datdep,szdec,tipoprov,kind"
 INDEX_FIELDS = ",rnc-gen,rnc-art,rnc-sp,rnc-num,rnc-dat"
 _KIND_ARCHIVE = {kind: archivio for archivio, kind in KINDS.items()}
 _EM_SPLIT = re.compile(r"(</?em>)", re.IGNORECASE)
+
+# The archive's OCR text joins a line's end to the next line's start with nothing between
+# («domanda.Quanto», «ottobre2026», «dallaConsigliera»; collaudo F9). Where the join can be told
+# from the characters alone a space is put back; two lowercase words glued («avevaaderito») cannot
+# be told from one word and stay. Only the search fragments: never a decision's text (rule 23).
+_LOW, _UP = "a-zà-öø-ÿ", "A-ZÀ-ÖØ-Þ"
+_LATIN_SUFFIX = ("bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|"
+                 "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|"
+                 "mila|enne|esimo|esima|esimi|esime")  # and «10mila», «22enne», «18esimo»
+_GLUED = re.compile(
+    rf"(?<=[{_LOW}]{{3}}[.:!?])(?=[{_UP}])"            # a sentence's end, then the next («domanda.Quanto»)
+    rf"|(?<=[,;])(?=[{_LOW}{_UP}])"                    # a comma or a semicolon, then a word («c.c.),alla»)
+    rf"|(?<=[{_LOW}]{{3}})(?=\d)"                      # a word, then a number («ottobre2026»)
+    rf"|(?<=\d)(?=(?!(?:{_LATIN_SUFFIX})\b)[{_LOW}]{{3}})"  # a number, then a word, not «615ter»
+    rf"|(?<=[{_LOW}]{{3}})(?=[{_UP}][{_LOW}])"         # a word, then a capitalised one («dallaConsigliera»)
+    rf"|(?<=\d)(?=[{_UP}][{_LOW}]{{2}})"               # a number, then a capitalised word («2026Numero»)
+)
 
 
 @dataclass(frozen=True)
@@ -284,12 +302,13 @@ class SearchPage:
     anni: list[dict[str, int]] | None = None
 
 
-def fragment_ranges(snippet: str) -> dict:
+def fragment_ranges(snippet: str, *, unglue: bool = False) -> dict:
     """Solr's highlighted fragment as plain text and the ranges to emphasise: the client receives
     plain text and ranges (design 2026-10-05 §5.1). <em> is the only markup read, and it marks a
     range; any other markup stays as literal characters. Offsets count Python code points: the web client must
     convert them for characters outside the BMP (JavaScript counts UTF-16 units). Empty ranges
-    and a marker with no partner are dropped."""
+    and a marker with no partner are dropped. With `unglue` the spaces the archive's OCR lost at
+    line ends are put back where they can be told (`_GLUED`), and the ranges move with them."""
     text, ranges, start, pos = [], [], None, 0
     for piece in _EM_SPLIT.split(snippet):
         if piece.lower() == "<em>":
@@ -301,7 +320,19 @@ def fragment_ranges(snippet: str) -> dict:
         else:
             text.append(piece)
             pos += len(piece)
-    return {"testo": "".join(text), "evidenziati": ranges}
+    joined = "".join(text)
+    if unglue:
+        at = [m.start() for m in _GLUED.finditer(joined)]
+        if at:
+            pieces, last = [], 0
+            for cut in at:
+                pieces.append(joined[last:cut])
+                last = cut
+            pieces.append(joined[last:])
+            joined = " ".join(pieces)
+            # a space put in at a range's start goes before it; at its end, after it
+            ranges = [[s + sum(1 for c in at if c <= s), e + sum(1 for c in at if c < e)] for s, e in ranges]
+    return {"testo": joined, "evidenziati": ranges}
 
 
 def year_counts(data: dict) -> list[dict[str, int]] | None:
@@ -350,7 +381,7 @@ class ItalgiureReader:
                     aiohttp.ClientError) as exc:
                 # the homepage often times out (2026-10-07) and the select sets the cookie
                 # itself: the retry goes ahead, and the attempt counts for the requests queued
-                log.warning("Italgiure homepage not fetched", error=type(exc).__name__)
+                log.warning("Italgiure homepage not fetched", error_type=type(exc).__name__)
             finally:
                 self._generation += 1
 
@@ -432,14 +463,18 @@ class ItalgiureReader:
         except PdfRefused as exc:
             if exc.kind != "unreadable":
                 # a damaged file (cut short, corrupt): never served as the court's
-                log.warning("Original PDF damaged", key=ident.key(), reason=str(exc))
+                # PdfRefused's words are this reader's own («not a PDF», «over the size limit»).
+                log.warning("Original PDF damaged", reason=str(exc))
+                log.debug("Original PDF damaged", key=ident.key())
                 return None
             # a file with nothing to read the header from (no text layer, too many pages, too
             # slow): nothing contradicts the record and the filename, which were checked
-            log.warning("Original PDF header not read", key=ident.key(), reason=str(exc))
+            log.warning("Original PDF header not read", reason=str(exc))
+            log.debug("Original PDF header not read", key=ident.key())
             header = None
         if header is not None and header != (numero, anno):
-            log.warning("Original PDF names another decision", key=ident.key())
+            log.warning("Original PDF names another decision")
+            log.debug("Original PDF names another decision", key=ident.key())
             return None
         return data
 
@@ -471,8 +506,8 @@ class ItalgiureReader:
         except asyncio.TimeoutError:
             data_pdf, reason = None, "PDF step timed out"
         if data_pdf is None:
-            log.warning("Decision read from the archive's text, not the PDF",
-                        key=decision.identita.key(), reason=reason)
+            log.warning("Decision read from the archive's text, not the PDF", reason=reason)
+            log.debug("Decision read from the archive's text, not the PDF", key=decision.identita.key())
             decision.testo_origine = "archivio"
             return decision, None
         return decision, data_pdf
@@ -538,5 +573,5 @@ class ItalgiureReader:
             snippet = (highlights.get(_scalar(doc.get("id"))) or {}).get("ocr")
             hits.append(SearchHit(identity, {k: v for k, v in attributes.items() if v},
                                   "indice" if coords else "testo",
-                                  fragment_ranges(_scalar(snippet)) if snippet else None))
+                                  fragment_ranges(_scalar(snippet), unglue=True) if snippet else None))
         return SearchPage(int(data["response"].get("numFound") or 0), hits, year_counts(data))

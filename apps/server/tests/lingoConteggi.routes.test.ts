@@ -15,7 +15,7 @@ function setClock(iso: string) {
 }
 
 function longLived(user: TestUser) {
-  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access' }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: 'c' });
+  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access', tv: 0 }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: 'c' });
   return { Authorization: `Bearer ${token}` };
 }
 

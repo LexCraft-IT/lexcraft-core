@@ -10,12 +10,15 @@ before changing the area.
 
 ## What this is
 
-VisuaLex reads Italian legal texts from Normattiva, EUR-Lex and Brocardi and
-lets a lawyer work on them: dossiers, notes, highlights, discussions, and a
+LexCraft reads Italian legal texts from Normattiva and EUR-Lex, and the
+decisions of Italian and European courts from their own sites or official
+repositories (Brocardi is no longer a source, D-078), and lets a lawyer work on them: dossiers, notes, highlights, discussions, and a
 knowledge graph with interpretive experts (MERL-T). UI copy is Italian; code,
 comments, commits and documentation are English. The people who develop here
 are lawyers first: say plainly when a change carries an architectural or
 security risk.
+
+«VisuaLex» is the product's old name. It stays in the technical names that cannot change without breaking something: the Python package `visualex_api` and its folder `services/visualex`, the containers, volumes and stack name `visualex`, the databases (`visualex_platform`), the repository's local folder `VisuaLexAPI`, keys already stored.
 
 ## Layout
 
@@ -164,8 +167,8 @@ did not create.
     code: the server computes there the passages it would store, and the web
     checks that it draws each one (`conventions/contract/README.md`).
     (Inserting only `\n` would not move any offset — newlines are invisible in
-    the projection — but the saved-norm watcher compares `article_text`
-    verbatim, so it would still raise false "changed" notifications.)
+    the projection — and the saved-norm watcher compares `article_text` in the
+    same projection, so it raises no "changed" notification either.)
     Decision texts are held to the same contract (notes and highlights on
     decisions are stored since PR 4): the readers in
     `services/visualex/visualex_api/services/decisions/` — the Cassazione's text

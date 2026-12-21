@@ -1,22 +1,30 @@
 # services/visualex/visualex_api/services/massimario/routes.py
 """The routes over the reviews' store (design 2026-10-30-rassegne-without-merlt §3 (a)).
 
-- `GET /fetch_rassegne?urn=&anno=&archivio=&cursor=&limit=`, or `POST /fetch_rassegne` with the
-  same fields in a JSON body and, there only, `q`: the paragraphs citing a norm, for the reader.
+- `POST /fetch_rassegne` with `{urn, anno?, archivio?, cursor?, limit?, q?}` in a JSON body (POST
+  only since G-678: the norm read never sits in an address): the paragraphs citing a norm, for the reader.
   The answer has the shape the panel reads (`RassegneResponse`); the URN goes through
   `normalize_norm_urn`. `q` keeps the paragraphs holding every one of its words (at most
   `store.MAX_QUERY_CHARS` characters and `store.MAX_TERMS` words of two letters or more). It is
   refused in a query string, which access logs keep, and never logged here. No store: 200 with
   `total: 0`. A store that cannot be read, or of an unknown schema: 503
   `rassegne_non_disponibili`.
-- `POST /search_rassegne` with `{q, archivio?, cursor?, limit?}` in a JSON body: the paragraphs of
-  every volume holding each word of `q`, for the page «Rassegne» (design
-  2026-11-01-rassegne-search-page, G-404). The same limits on `q`, which is required, never in an
+- `POST /search_rassegne` with `{q, archivio?, anno_dal?, anno_al?, ordine?, cursor?, limit?}` in a
+  JSON body: the paragraphs of every volume holding each word of `q`, for the page «Rassegne» (design
+  2026-11-01-rassegne-search-page, G-404) and the topic search (T175): the reviews' years bounded,
+  newest first or oldest first (`ordine`: `desc` | `asc`), with the matches per year (`anni`). The same limits on `q`, which is required, never in an
   address (the route takes no GET) and never logged. No store: 200 with `total: 0, volumi: 0`.
+- `POST /fetch_rassegne_volumi`, `/fetch_rassegne_indice` with `{volume}` and
+  `/fetch_rassegne_capitolo` with `{volume, sezione}`: the volumes read as books, for the view
+  «Volumi» of the page «Rassegne» (design 2026-12-12-massimario-volumes): the volumes the store
+  holds, a volume's index, the chapter that holds a section, whole. What a reader needs and no
+  more: no parse report, no build date, no pieces for the vectors. POST only, like the other two
+  (what is read never sits in an address); `q` and `urn` are refused, since nothing is searched
+  here. No store: 200 with `volumi: []`; a volume or a section the store does not hold: 404.
 - `GET /massimario/volume/<id>/records`: a volume's records and parse report, for MERL-T's
   ingestion. Internal: not in the ingress, the Vite proxy or `legalFetch`.
 
-Both read a local file only: no request leaves, no MERL-T hop.
+All read a local file only: no request leaves, no MERL-T hop.
 """
 from __future__ import annotations
 
@@ -27,6 +35,7 @@ from typing import Any, Mapping, Optional
 import structlog
 
 from ...tools.sources import normalize_norm_urn
+from ...tools.failure_log import failure
 from . import store
 
 log = structlog.get_logger()
@@ -45,15 +54,20 @@ def _invalid(field: str, message: str) -> tuple[dict, int]:
 
 
 _FIELDS = ("urn", "anno", "archivio", "cursor", "limit", "q")
+SEARCH_FIELDS = (*_FIELDS, "anno_dal", "anno_al", "ordine")
 
 
-def body_args(body: Any) -> tuple[Optional[dict], Optional[tuple[dict, int]]]:
-    """A POST's JSON body as the fields `_query` reads: an object whose known fields are
+# The volumes' routes: `q` and `urn` are read to be refused.
+VOLUME_FIELDS = ("volume", "sezione", "q", "urn")
+
+
+def body_args(body: Any, fields: tuple[str, ...] = _FIELDS) -> tuple[Optional[dict], Optional[tuple[dict, int]]]:
+    """A POST's JSON body as the fields a route reads: an object whose known fields are
     strings or whole numbers (anything else is refused, never coerced)."""
     if not isinstance(body, dict):
         return None, _invalid("corpo", "atteso un oggetto JSON")
     args: dict[str, str] = {}
-    for field in _FIELDS:
+    for field in fields:
         value = body.get(field)
         if value is None:
             continue
@@ -116,7 +130,7 @@ async def fetch_rassegne(args: Mapping[str, str], *, allow_q: bool = False) -> t
     try:
         answer = await asyncio.to_thread(store.by_norma, store.default_path(), urn, **query)
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
     return answer, 200
 
@@ -138,6 +152,18 @@ async def search_rassegne(args: Mapping[str, str]) -> tuple[dict[str, Any], int]
     archivio = args.get("archivio") or None
     if archivio is not None and archivio not in ("civile", "penale"):
         return _invalid("archivio", "atteso civile o penale")
+    years: dict[str, int] = {}
+    for field in ("anno_dal", "anno_al"):
+        value = args.get(field) or None
+        if value is not None and not (_YEAR.fullmatch(value) and 1900 <= int(value) <= 2100):
+            return _invalid(field, "atteso un anno tra il 1900 e il 2100")
+        if value is not None:
+            years[field] = int(value)
+    if "anno_dal" in years and "anno_al" in years and years["anno_dal"] > years["anno_al"]:
+        return _invalid("anno_dal", "l'anno iniziale non può seguire quello finale")
+    ordine = args.get("ordine") or None
+    if ordine is not None and ordine not in ("desc", "asc"):
+        return _invalid("ordine", "atteso desc o asc")
     cursor = args.get("cursor") or None
     if cursor is not None and not _CURSOR.fullmatch(cursor):
         return _invalid("cursor", "atteso un numero")
@@ -147,10 +173,82 @@ async def search_rassegne(args: Mapping[str, str]) -> tuple[dict[str, Any], int]
     try:
         answer = await asyncio.to_thread(
             store.search, store.default_path(), words, archivio=archivio,
-            offset=int(cursor) if cursor else 0, limit=int(limit) if limit else SEARCH_DEFAULT_LIMIT)
+            offset=int(cursor) if cursor else 0, limit=int(limit) if limit else SEARCH_DEFAULT_LIMIT,
+            ascending=ordine == "asc", **years)
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
+    return answer, 200
+
+
+# --- The volumes read as books (design 2026-12-12-massimario-volumes) --------------------------
+
+def _reads_only(args: Mapping[str, str]) -> Optional[tuple[dict, int]]:
+    """Nothing is searched in a volume: words or a norm sent here are refused, never ignored, so a
+    caller that meant one of the other two routes is told."""
+    for field in ("q", "urn"):
+        if args.get(field) is not None:
+            return _invalid(field, "non previsto nella lettura dei volumi")
+    return None
+
+
+def _number(args: Mapping[str, str], field: str) -> tuple[Optional[int], Optional[tuple[dict, int]]]:
+    value = args.get(field) or ""
+    if not _VOLUME.fullmatch(value):
+        return None, _invalid(field, "atteso un numero")
+    return int(value), None
+
+
+async def rassegne_volumi(args: Mapping[str, str]) -> tuple[dict[str, Any], int]:
+    """The volumes the store holds, newest review first. Fields from a POST's body (`body_args`
+    with `VOLUME_FIELDS`); none is read."""
+    error = _reads_only(args)
+    if error:
+        return error
+    try:
+        volumi = await asyncio.to_thread(store.catalogue, store.default_path())
+    except store.StoreUnavailable as exc:
+        log.error("rassegne.store_unavailable", **failure(exc))
+        return _UNAVAILABLE
+    return {"volumi": volumi}, 200
+
+
+async def rassegne_indice(args: Mapping[str, str]) -> tuple[dict[str, Any], int]:
+    """A volume's index: `{volume}`."""
+    error = _reads_only(args)
+    if error:
+        return error
+    volume, error = _number(args, "volume")
+    if error:
+        return error
+    try:
+        answer = await asyncio.to_thread(store.volume_index, store.default_path(), volume)
+    except store.StoreUnavailable as exc:
+        log.error("rassegne.store_unavailable", **failure(exc))
+        return _UNAVAILABLE
+    if answer is None:
+        return {"detail": "volume_non_presente"}, 404
+    return answer, 200
+
+
+async def rassegne_capitolo(args: Mapping[str, str]) -> tuple[dict[str, Any], int]:
+    """The chapter that holds a section, whole: `{volume, sezione}`."""
+    error = _reads_only(args)
+    if error:
+        return error
+    volume, error = _number(args, "volume")
+    if error:
+        return error
+    sezione, error = _number(args, "sezione")
+    if error:
+        return error
+    try:
+        answer = await asyncio.to_thread(store.chapter, store.default_path(), volume, sezione)
+    except store.StoreUnavailable as exc:
+        log.error("rassegne.store_unavailable", **failure(exc))
+        return _UNAVAILABLE
+    if answer is None:
+        return {"detail": "capitolo_non_presente"}, 404
     return answer, 200
 
 
@@ -160,7 +258,7 @@ async def volume_records(volume_id: str) -> tuple[dict[str, Any], int]:
     try:
         answer = await asyncio.to_thread(store.volume_records, store.default_path(), int(volume_id))
     except store.StoreUnavailable as exc:
-        log.error("rassegne.store_unavailable", error=str(exc))
+        log.error("rassegne.store_unavailable", **failure(exc))
         return _UNAVAILABLE
     if answer is None:
         return {"detail": "volume_non_presente"}, 404

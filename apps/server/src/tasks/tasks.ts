@@ -6,6 +6,7 @@ import { dateToDay, dayToDate } from '../lingo/studyDays';
 import { dayOfMonth, landsOnDay, nextOccurrence, RECURRENCE_RULES, type RecurrenceRule } from './recurrence';
 import { advisoryXactLock, forUpdate, utcNow } from '../lib/sqlDialect';
 import { runLinkedTaskGuard } from './linkedTaskGuard';
+import { practicesInApp, reachableDossiers, reachableFiled } from '../middleware/practiceGate';
 
 /**
  * The planner's tasks (wave 1; the answers on the task model, 1–4, 7, 11, 13). Every function takes
@@ -59,8 +60,23 @@ export function serializeTask(task: Task) {
     deleted_at: task.deletedAt,
     created_at: task.createdAt,
     updated_at: task.updatedAt,
+    // Desktop app only: the online `Task` has no such columns, so the fields are absent there.
+    ...localLink(task),
   };
 }
+
+/** The event a task is linked to (`Task.workEventId`) and whether the task is that event (`Task.isEventTask`); local schema only. */
+function localLink(task: Task): { work_event_id?: string | null; is_event_task?: boolean } {
+  const local = task as Task & { workEventId?: string | null; isEventTask?: boolean };
+  return 'workEventId' in local ? { work_event_id: local.workEventId ?? null, is_event_task: local.isEventTask === true } : {};
+}
+
+/**
+ * A precondition a caller may attach to a write: it is given the task as the transaction read it (locked, live) and throws to refuse
+ * the write. The practice folder's read-back uses it to be sure that what it is about to change is still what it read (a write that
+ * landed between its read and its write is then a 409, not overwritten). Nothing online passes one.
+ */
+export type TaskExpectation = (task: Task) => void;
 
 /** What a client may write on a task. `undefined` leaves a field as it is; `null` clears it. */
 export interface TaskInput {
@@ -103,7 +119,8 @@ function checkShape(shape: Shape): void {
 }
 
 async function assertOwnDossier(tx: Prisma.TransactionClient, userId: string, dossierId: string): Promise<void> {
-  const dossier = await tx.dossier.findFirst({ where: { id: dossierId, userId }, select: { id: true } });
+  // Online a practice is not reachable (G-800, `middleware/practiceGate.ts`): the same 404.
+  const dossier = await tx.dossier.findFirst({ where: { id: dossierId, userId, ...reachableDossiers() }, select: { id: true } });
   if (!dossier) throw new AppError(404, 'Pratica non trovata.');
 }
 
@@ -114,7 +131,8 @@ async function assertItemOfDossier(tx: Prisma.TransactionClient, dossierId: stri
 
 /** The user's task, open to changes (not in the trash), or a parent named by a client. Lock it first (`lockTask`) to rely on it. */
 async function liveTask(tx: Prisma.TransactionClient, userId: string, id: string, message = NOT_FOUND): Promise<Task> {
-  const task = await tx.task.findFirst({ where: { id, userId, deletedAt: null } });
+  // Online a task filed under a practice is the practice's (G-800): not found, as one that is not there.
+  const task = await tx.task.findFirst({ where: { id, userId, deletedAt: null, ...reachableFiled() } });
   if (!task) throw new AppError(404, message);
   return task;
 }
@@ -182,7 +200,14 @@ const timeInput = (time: string | null | undefined) => (time === undefined ? und
 
 /** A new task, after the last one of its list (its dossier or the inbox, under its parent). */
 export async function createTask(userId: string, input: TaskInput & { title: string }): Promise<Task> {
-  return prisma.$transaction(async (tx) => {
+  return prisma.$transaction((tx) => createTaskIn(tx, userId, input));
+}
+
+/** `createTask` inside a transaction the caller opened: the impegno gives a new task its member in the same one (`work/service/impegni.ts`). */
+export async function createTaskIn(tx: Prisma.TransactionClient, userId: string, input: TaskInput & { title: string }): Promise<Task> {
+  {
+    // In the desktop app the task that is a Work event has no tasks under it (a no-op online).
+    if (input.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
     const parent = input.parentId ? await lockedParent(tx, userId, input.parentId) : null;
     if (parent && input.dossierId !== undefined && input.dossierId !== parent.dossierId) {
       throw new AppError(400, 'Un sottocompito sta nella pratica del compito principale.');
@@ -221,7 +246,7 @@ export async function createTask(userId: string, input: TaskInput & { title: str
         origin: input.origin ?? 'lavoro',
       },
     });
-  });
+  }
 }
 
 /**
@@ -229,8 +254,13 @@ export async function createTask(userId: string, input: TaskInput & { title: str
  * parent brings the task (and what is under it) into the parent's dossier, and a subtask's dossier
  * changes only with its parent. A task moved to another dossier loses its entry, as do its subtasks.
  */
-export async function updateTask(userId: string, id: string, input: TaskInput): Promise<Task> {
-  return prisma.$transaction(async (tx) => {
+export async function updateTask(userId: string, id: string, input: TaskInput, expect?: TaskExpectation): Promise<Task> {
+  return prisma.$transaction((tx) => updateTaskIn(tx, userId, id, input, expect));
+}
+
+/** `updateTask` inside a transaction the caller opened: the impegno's edit writes an event and its task in one (`work/service/impegni.ts`). */
+export async function updateTaskIn(tx: Prisma.TransactionClient, userId: string, id: string, input: TaskInput, expect?: TaskExpectation): Promise<Task> {
+  {
     if (typeof input.parentId === 'string') await lockParentChanges(tx, userId);
     // The dossiers a move may touch are locked before the task, in the order the dossier's trash takes
     // them (dossier, then its tasks); the task is then re-read, and a dossier changed meanwhile is a 409.
@@ -245,6 +275,7 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
       await lockTask(tx, userId, id);
     }
     const existing = await liveTask(tx, userId, id);
+    expect?.(existing);
     // A task generated by a Work event is due on the event's date and does not repeat: the desktop app's guard refuses a
     // change of the one and a repetition (a no-op online).
     const dueChanged = input.dueDate !== undefined && input.dueDate !== dayOrNull(existing.dueDate);
@@ -254,6 +285,19 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
         ...(input.recurrence ? { recurrence: input.recurrence } : {}),
       });
     }
+
+    // In the desktop app the task that is a Work event keeps what is its event's: its title, its place and the day it
+    // is planned for; and it is nobody's parent (a no-op online).
+    const eventOwned =
+      (input.title !== undefined && input.title !== existing.title) ||
+      (input.parentId !== undefined && input.parentId !== existing.parentId) ||
+      (input.dossierId !== undefined && input.dossierId !== existing.dossierId) ||
+      (input.dossierItemId !== undefined && input.dossierItemId !== existing.dossierItemId) ||
+      (input.plannedDate !== undefined && input.plannedDate !== dayOrNull(existing.plannedDate)) ||
+      (input.plannedTime !== undefined && input.plannedTime !== timeOrNull(existing.plannedTime)) ||
+      (input.origin !== undefined && input.origin !== existing.origin);
+    if (eventOwned) await runLinkedTaskGuard(tx, userId, id, { state: 'edit' });
+    if (input.parentId && input.parentId !== existing.parentId) await runLinkedTaskGuard(tx, userId, input.parentId, { state: 'parent' });
 
     let parentId = existing.parentId;
     let dossierId = existing.dossierId;
@@ -337,7 +381,7 @@ export async function updateTask(userId: string, id: string, input: TaskInput): 
         origin: input.origin,
       },
     });
-  });
+  }
 }
 
 export interface CompleteResult {
@@ -361,11 +405,15 @@ export async function completeTask(
   seenPlannedDate?: string,
   now: Date = new Date(),
   forever = false,
+  expect?: TaskExpectation,
 ): Promise<CompleteResult> {
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     const task = await liveTask(tx, userId, id);
+    expect?.(task);
     if (task.completedAt) return { task, recurred: null };
+    // In the desktop app the task that is a Work event is closed by its event (a no-op online).
+    await runLinkedTaskGuard(tx, userId, id, { state: 'complete' });
 
     const plannedDay = dayOrNull(task.plannedDate);
     if (task.recurrence && plannedDay) {
@@ -399,11 +447,13 @@ async function closeSubtree(tx: Prisma.TransactionClient, userId: string, id: st
  * Reopens a closed task, and the tasks under it that were closed with it. An open task stays as it is. `recurrence`
  * puts back the rule a «Completa per sempre» took away, in the same write: the series goes on from its kept day.
  */
-export async function reopenTask(userId: string, id: string, recurrence?: RecurrenceRule): Promise<Task> {
+export async function reopenTask(userId: string, id: string, recurrence?: RecurrenceRule, expect?: TaskExpectation): Promise<Task> {
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     const task = await liveTask(tx, userId, id);
+    expect?.(task);
     if (!task.completedAt) return task;
+    await runLinkedTaskGuard(tx, userId, id, { state: 'reopen' });
     if (recurrence) {
       // A task generated by a Work event does not repeat: the desktop app's guard refuses it here too (a no-op online).
       await runLinkedTaskGuard(tx, userId, id, { recurrence });
@@ -439,6 +489,13 @@ export async function reorderTasks(userId: string, taskIds: string[]): Promise<v
       WHERE id IN (${Prisma.join(ids)}) AND user_id = ${userId} AND deleted_at IS NULL
       ORDER BY id${forUpdate()}`;
     if (rows.length !== ids.length) throw new AppError(404, NOT_FOUND);
+    // Online a task of a practice is not reachable (G-800): the same 404 as for tasks that are not there, before
+    // anything else is said of the list.
+    const filed = [...new Set(rows.flatMap((row) => (row.dossier_id ? [row.dossier_id] : [])))];
+    if (filed.length > 0 && practicesInApp()
+      && (await tx.dossier.count({ where: { id: { in: filed }, userId, ...reachableDossiers() } })) !== filed.length) {
+      throw new AppError(404, NOT_FOUND);
+    }
     const lists = new Set(rows.map((row) => `${row.dossier_id ?? ''}|${row.parent_id ?? ''}`));
     if (lists.size > 1) throw new AppError(400, 'Si ordinano i compiti di una lista alla volta.');
     // One statement, in SQL both the online Postgres and the desktop app's SQLite take (G-612, spec §5): the
@@ -457,6 +514,7 @@ export async function trashTask(userId: string, id: string, now: Date = new Date
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     await liveTask(tx, userId, id);
+    await runLinkedTaskGuard(tx, userId, id, { state: 'trash' });
     const ids = await subtreeIds(tx, userId, id);
     const { count } = await tx.task.updateMany({ where: { id: { in: ids }, userId, deletedAt: null }, data: { deletedAt: now } });
     return { deletedAt: now, taskCount: count };
@@ -471,10 +529,11 @@ export async function restoreTask(userId: string, id: string, now: Date = new Da
   return prisma.$transaction(async (tx) => {
     await lockTask(tx, userId, id);
     const task = await tx.task.findFirst({
-      where: { id, userId, deletedAt: { not: null, gt: new Date(now.getTime() - TASK_TRASH_RETENTION_MS) } },
+      where: { id, userId, deletedAt: { not: null, gt: new Date(now.getTime() - TASK_TRASH_RETENTION_MS) }, ...reachableFiled() },
       include: { parent: { select: { deletedAt: true } } },
     });
     if (!task || !task.deletedAt) throw new AppError(404, 'Compito non trovato nel cestino.');
+    await runLinkedTaskGuard(tx, userId, id, { state: 'restore' });
     // It comes back after the last one of its list: its old place may have been taken meanwhile.
     const parentId = task.parent?.deletedAt ? null : task.parentId;
     const position = await nextPosition(tx, userId, task.dossierId, parentId);
@@ -486,7 +545,7 @@ export async function restoreTask(userId: string, id: string, now: Date = new Da
 
 /** The user's task, in the trash or not. */
 export async function getTask(userId: string, id: string): Promise<Task> {
-  const task = await prisma.task.findFirst({ where: { id, userId } });
+  const task = await prisma.task.findFirst({ where: { id, userId, ...reachableFiled() } });
   if (!task) throw new AppError(404, NOT_FOUND);
   return task;
 }
@@ -548,7 +607,8 @@ export async function listTasks(userId: string, view: TaskView, dossierId: strin
       orderBy = [{ deletedAt: 'desc' }, { id: 'asc' }];
       break;
   }
-  const rows = await prisma.task.findMany({ where, orderBy, take: VIEW_LIMIT + 1 });
+  // Online the tasks of a practice stay on the server (G-800), in every view.
+  const rows = await prisma.task.findMany({ where: { ...where, ...reachableFiled() }, orderBy, take: VIEW_LIMIT + 1 });
   return { today, tasks: rows.slice(0, VIEW_LIMIT), truncated: rows.length > VIEW_LIMIT };
 }
 

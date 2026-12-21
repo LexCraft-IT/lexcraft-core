@@ -25,6 +25,7 @@ tests/assistant/entryText.test.ts
 tests/assistant/locateQuote.test.ts
 tests/assistant/ruleTwentyThree.test.ts
 tests/accountData.test.ts
+tests/bookmarkDelete.test.ts
 tests/bulkDeletesGone.test.ts
 tests/fieldLimits.test.ts
 tests/decisionKey.test.ts

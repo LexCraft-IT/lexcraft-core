@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { startNoticeJob as StartNoticeJob } from '../../src/work/noticeJob';
-import { fixClock, handEvent, lawyer, made, onLocalFile, resetClockAfterEach, type Lawyer } from './support';
+import { addMember, addParty, addSubject, fixClock, handEvent, lawyer, type Lawyer, made, onLocalFile, resetClockAfterEach } from './support';
 
 // `src/work` refuses to load online (src/work/db.ts): the server job, which skips this file's tests, must not import it.
 const startNoticeJob: typeof StartNoticeJob = onLocalFile
@@ -33,8 +33,13 @@ function harness(api: Lawyer, start = NOW) {
 describe.skipIf(!onLocalFile)('the alert job', () => {
   it('writes one line for the new alerts, with counts and no name of a client, a counterparty or an event', async () => {
     const api = await lawyer();
-    const { proceeding } = await made(api, { client: CANARIES[0], counterparty: CANARIES[1], responsible: CANARIES[3], notes: CANARIES[4] }, { subject: CANARIES[4] });
-    await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline', title: CANARIES[2], responsible: CANARIES[3] });
+    // The responsible is a member of the firm, with a canary for a name.
+    const canaryMember = await addMember(api, CANARIES[3]);
+    const { practice, proceeding } = await made(api, { responsibleMemberId: canaryMember, notes: CANARIES[4] }, { subject: CANARIES[4] });
+    // Its client and its counterparty are subjects of the address book, each with a canary for a name.
+    await addParty(api, practice.code, await addSubject(api, CANARIES[0]), 'client');
+    await addParty(api, practice.code, await addSubject(api, CANARIES[1]), 'counterparty');
+    await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline', title: CANARIES[2], responsibleMemberId: canaryMember });
     await handEvent(api, proceeding.code, '2027-03-10', { type: 'deadline', title: CANARIES[2] });
     await handEvent(api, proceeding.code, '2027-03-11', { type: 'hearing', title: CANARIES[2], notes: CANARIES[0] });
     await handEvent(api, proceeding.code, '2027-03-08', { type: 'deadline', title: CANARIES[2] });

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { WorkTx } from '../service/common';
 import { CATALOGUE_VALIDATED_BY } from '../catalogueSeed';
-import { cleanName, nameKey } from '../names';
+import { LOCAL_ACCOUNT_NAME, UNNAMED_ORGANISATION, UNNAMED_SELF, cleanName, nameKey } from '../names';
 import { chunks, logImport, type ImportChange, type UpgradeContext, type UpgradeCounts } from './common';
 
 /**
@@ -26,14 +26,6 @@ import { chunks, logImport, type ImportChange, type UpgradeContext, type Upgrade
  * reads them again (spec §1).
  */
 
-/**
- * The name of the account in the desktop app (`LOCAL_PROFILE.username` of `src/local/profile.ts`, which
- * `tests/work/upgradeMembers.test.ts` holds equal to this): a constant, the same on every computer, that names nobody.
- */
-export const LOCAL_ACCOUNT_NAME = 'profilo-locale';
-/** What the organisation and the self member are called when the account has no name of a person to give them. */
-export const UNNAMED_ORGANISATION = 'Studio';
-export const UNNAMED_SELF = 'Titolare';
 
 export async function membersFromNames(tx: WorkTx, { userId, registerId, at }: UpgradeContext & { at: Date }): Promise<UpgradeCounts> {
   const changes: ImportChange[] = [];

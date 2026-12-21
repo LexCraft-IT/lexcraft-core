@@ -15,7 +15,7 @@ const ALLOWED: Record<string, string[]> = { personal: ['never', 'confirm'], pseu
 /** The models of schema.prisma that carry one (spec §11.1 «Which models»), with the notes and highlights. */
 const SERVER_MODELS = ['Dossier', 'DossierItem', 'Task', 'Highlight', 'Annotation'];
 /** The columns `Task` has only locally (the fragment's `local-field` directives), with their class and rule. */
-const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never'];
+const LOCAL_TASK_FIELDS = ['Task.workEventId non-personal/yes', 'Task.workAssigneeMemberId personal/never', 'Task.isEventTask non-personal/yes'];
 
 type Field = { model: string; name: string; type: string; cls: string | null; mirror: string | null };
 
@@ -110,6 +110,18 @@ describe('the data classes of Work (spec §11.1)', () => {
       // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §2-4).
       'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember',
       'WorkUpgrade',
+      // Time, expenses and fee documents (spec 2026-12-07-work-time-fees-design §2, §4, §5).
+      'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
+      // The practice folder's base (spec 2026-11-28-work-three-levels-design §8.4).
+      'WorkFolderFile', 'WorkActivity',
+      // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
+      'WorkMcpConnection', 'WorkMcpEvent',
+      // A practice's documents (spec 2026-12-07-work-documents-design §2).
+      'WorkDocument', 'WorkDocumentVersion',
+      // The firm's document templates and its letterhead (spec 2026-12-10-work-document-templates-design §9).
+      'WorkDocumentTemplate', 'WorkDocumentTemplateVersion', 'WorkLetterhead',
+      // The firm's workbook format: quotes and insolvency data (spec 2026-12-17-work-firm-workbook-format-design §5).
+      'WorkQuote', 'WorkInsolvency',
     ]);
     for (const name of SERVER_MODELS) expect(server).toMatch(new RegExp(`^model ${name} \\{`, 'm'));
   });
@@ -201,9 +213,9 @@ describe('subjects, members and every reference to them stay at home', () => {
   it('holds every reference to a subject, a member or the organisation to personal, never, wherever it is', () => {
     const references = all.filter((f) => /(?:^s|S)ubjectId$|(?:^m|M)emberId$|^organisationId$|^mergedIntoId$/.test(f.name));
     expect(references.map((f) => `${f.model}.${f.name}`).sort()).toEqual([
-      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
-      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
-      'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
+      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId', 'WorkFeeDocument.responsibleMemberId',
+      'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkPractice.responsibleMemberId', 'WorkQuote.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
     for (const f of references) expect({ field: `${f.model}.${f.name}`, rule: rule(f) }).toEqual({ field: `${f.model}.${f.name}`, rule: 'personal/never' });
   });
@@ -230,9 +242,9 @@ describe('subjects, members and every reference to them stay at home', () => {
     }
     // Every reference of the list above is found this way too, and the task's, which is a directive.
     expect(found.sort()).toEqual([
-      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkEvent.responsibleMemberId', 'WorkGroup.organisationId',
-      'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
-      'WorkPractice.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
+      'WorkFeeDocument.recipientSubjectId', 'WorkFeeDocument.responsibleMemberId', 'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
+      'WorkPractice.responsibleMemberId', 'WorkQuote.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
     const classOf = new Map(fields(local, null).map((f) => [`${f.model}.${f.name}`, rule(f)]));
     for (const reference of found) expect({ reference, rule: classOf.get(reference) }).toEqual({ reference, rule: 'personal/never' });
@@ -240,12 +252,21 @@ describe('subjects, members and every reference to them stay at home', () => {
     for (const name of AT_HOME) expect({ id: `${name}.id`, rule: classOf.get(`${name}.id`) }).toEqual({ id: `${name}.id`, rule: 'personal/never' });
   });
 
+  it('holds the account a task is assigned to at home too: locally it is the account of the task\'s member', () => {
+    // `Task.assigneeId` is the server's column: the desktop app writes the member's account in it (spec §3.3), and an
+    // account's id names a person of the firm as `WorkMember.userId` does. Both stay home.
+    const task = fields(server, ['Task']);
+    expect(task.find((f) => f.name === 'assigneeId')).toMatchObject({ cls: 'personal', mirror: 'never' });
+    expect(fields(local, ['Task']).find((f) => f.name === 'assigneeId')).toMatchObject({ cls: 'personal', mirror: 'never' });
+    expect(byModel('WorkMember').find((f) => f.name === 'userId')).toMatchObject({ cls: 'personal', mirror: 'never' });
+  });
+
   it('holds the ids and the names of the organisation, of a member and of a party to personal, never', () => {
     const never = (model: string, names: string[]) => {
       for (const name of names) expect(byModel(model).find((f) => f.name === name)).toMatchObject({ cls: 'personal', mirror: 'never' });
     };
     never('WorkOrganisation', ['id', 'name']);
-    never('WorkMember', ['id', 'userId', 'name', 'shortName', 'email']);
+    never('WorkMember', ['id', 'userId', 'name', 'shortName', 'email', 'title', 'taxCode', 'vatNumber', 'bar', 'address', 'phone', 'pec']);
     never('WorkParty', ['id']);
   });
 

@@ -17,13 +17,14 @@ from bs4 import BeautifulSoup
 
 from app import NormaController
 from visualex_api.services import normattiva_scraper as scraper_module
+from visualex_api.services.normattiva_fragments import ActSessions
 from visualex_api.services.normattiva_parts import (
     article_page_key, normalize_comma, normalize_range, part_cache_key, partial_notice, range_holding,
     extract_parts,
 )
 from visualex_api.services.normattiva_scraper import NormattivaScraper
 from visualex_api.tools.exceptions import (
-    IndexUnavailableError, ParsingError, ResourceNotFoundError, ValidationError,
+    IndexUnavailableError, NetworkError, ParsingError, ResourceNotFoundError, ValidationError,
 )
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.tools.treextractor import _parse_normattiva_tree
@@ -227,7 +228,7 @@ class DictCache:
     async def get(self, key):
         return self.entries.get(key)
 
-    async def set(self, key, value):
+    async def set(self, key, value, ttl=None):
         self.entries[key] = value
 
 
@@ -249,13 +250,17 @@ def bare_scraper(cache=None):
     from visualex_api.tools.selectors import NormattivaSelectors
     scraper.selectors = NormattivaSelectors()
     scraper.cache = cache if cache is not None else DictCache()
+    scraper.sessions = ActSessions()
     return scraper
 
 
 async def _read(nv, client, cache=None):
     scraper = bare_scraper(cache)
-    with patch.object(scraper_module, "http_client", client):
-        text, key = await NormattivaScraper.get_document.__wrapped__(scraper, nv)
+    try:
+        with patch.object(scraper_module, "http_client", client):
+            text, key = await NormattivaScraper.get_document.__wrapped__(scraper, nv)
+    finally:
+        await scraper.sessions.close_all()
     return scraper, text, key
 
 
@@ -319,6 +324,7 @@ class TestReadingAPart:
         with patch.object(NormattivaScraper, "estrai_da_html", counted), \
                 patch.object(scraper_module, "http_client", FakeNormattiva()):
             await NormattivaScraper.get_document.__wrapped__(scraper, l296("701-800"))
+        await scraper.sessions.close_all()
         assert len(calls) == 1
 
     async def test_an_article_no_longer_split(self):
@@ -341,6 +347,111 @@ class TestReadingAPart:
         with patch.object(scraper_module, "fetch_act_article", AsyncMock(side_effect=AssertionError("AKN"))), \
                 pytest.raises(ParsingError):
             await _read(l296("701-800"), FakeNormattiva(part_page="<html>nothing</html>"))
+
+
+PART_9 = PART_8.replace("701. ", "801. ").replace("702. ", "802. ").replace("703. ", "803. ")
+
+
+class PartsOfAnOpenAct(FakeNormattiva):
+    """Normattiva as it is: a part opens only in a session that opened its act, and is slow or
+    refused when told so."""
+
+    def __init__(self, refused=0, **pages):
+        super().__init__(**pages)
+        self.opened, self.refused = set(), refused
+
+    async def request(self, method, url, *, source, session=None, **_):
+        self.calls.append((url, session))
+        if "caricaArticolo" not in url:
+            self.opened.add(session)
+            return SimpleNamespace(text=self.pages["article"])
+        if self.refused or session not in self.opened or session.closed:
+            self.refused = max(0, self.refused - 1)
+            raise NetworkError("500")
+        return SimpleNamespace(text=PART_9 if "art.progressivo=9" in url else self.pages["part"])
+
+    @property
+    def kinds(self):
+        return ["part" if "caricaArticolo" in url else "article" for url, _ in self.calls]
+
+
+class TestAnOpenAct:
+    """Normattiva takes 18 s for the page of an article of fourteen parts and 2 s for a part
+    (11 December 2026): the article's page is read once, not before each part."""
+
+    async def read(self, scraper, client, nv):
+        with patch.object(scraper_module, "http_client", client):
+            return await NormattivaScraper.get_document.__wrapped__(scraper, nv)
+
+    @pytest.fixture
+    async def scraper(self):
+        scraper = bare_scraper()
+        yield scraper
+        await scraper.sessions.close_all()
+
+    async def test_the_next_part_is_one_request_with_the_same_text(self, scraper):
+        client = PartsOfAnOpenAct()
+        await self.read(scraper, client, l296("701-800"))
+        text, key = await self.read(scraper, client, l296("801-900"))
+        assert client.kinds == ["article", "part", "part"]
+        assert text == await scraper.estrai_da_html(PART_9) and key == ARTICLE + "#commi801-900"
+        assert scraper.cache.entries[key] == PART_9
+
+    async def test_after_its_article_a_part_is_one_request(self, scraper):
+        client = PartsOfAnOpenAct()
+        session = scraper.sessions.new()
+        client.opened.add(session)
+        scraper.sessions.keep(ACT, session, ARTICLE)
+        scraper.cache.entries[ARTICLE] = L296_TREE
+        text, _ = await self.read(scraper, client, l296("701-800"))
+        assert client.kinds == ["part"] and text == await scraper.estrai_da_html(PART_8)
+
+    @pytest.mark.parametrize("kept", [None, L296_TREE.replace("art.progressivo=8", "art.progressivo=3")],
+                             ids=["nothing stored", "an older page stored"])
+    async def test_an_open_act_s_addresses_are_never_an_older_page_s(self, scraper, kept):
+        """The stored page stays; the next part's address comes from the page just read."""
+        if kept:
+            scraper.cache.entries[ARTICLE] = kept
+        client = PartsOfAnOpenAct()
+        await self.read(scraper, client, l296("701-800"))
+        del scraper.cache.entries[PART_8_KEY]
+        await self.read(scraper, client, l296("701-800"))
+        assert client.kinds == ["article", "part", "part"] and client.calls[1][0] == client.calls[2][0]
+        assert scraper.cache.entries[ARTICLE] == (kept or L296_TREE)
+
+    @pytest.mark.parametrize("client", [PartsOfAnOpenAct(refused=1), PartsOfAnOpenAct()], ids=["refused", "another part"])
+    async def test_a_doubt_reads_the_article_first_as_before(self, scraper, client):
+        session = scraper.sessions.new()
+        scraper.cache.entries[ARTICLE] = L296_TREE
+        if client.refused:
+            client.opened.add(session)
+        else:  # the stored index names part 9's page as part 8's
+            client.opened.add(session)
+            scraper.cache.entries["index"] = L296_TREE.replace("art.progressivo=8", "art.progressivo=9", 1)
+        scraper.sessions.keep(ACT, session, ARTICLE if client.refused else "index")
+        text, _ = await self.read(scraper, client, l296("701-800"))
+        assert client.kinds == ["part", "article", "part"] and text == await scraper.estrai_da_html(PART_8)
+        await asyncio.sleep(0)
+        assert session.closed
+
+    async def test_a_past_text_never_uses_the_open_act(self, scraper):
+        client = PartsOfAnOpenAct()
+        await self.read(scraper, client, l296("701-800"))
+        await self.read(scraper, client, l296("701-800", data_versione="2010-01-01"))
+        assert client.kinds == ["article", "part", "article", "part"]
+
+    async def test_with_the_article_page_gone_it_is_read_again(self, scraper):
+        """Its list of parts rides with the answer."""
+        client = PartsOfAnOpenAct()
+        await self.read(scraper, client, l296("701-800"))
+        del scraper.cache.entries[ARTICLE]
+        await self.read(scraper, client, l296("801-900"))
+        assert client.kinds == ["article", "part", "article", "part"] and ARTICLE in scraper.cache.entries
+
+    async def test_a_failed_read_keeps_no_session(self, scraper):
+        with pytest.raises(NetworkError):
+            await self.read(scraper, PartsOfAnOpenAct(refused=9), l296("701-800"))
+        assert len(scraper.sessions) == 0
 
 
 class TestOnTheWire:

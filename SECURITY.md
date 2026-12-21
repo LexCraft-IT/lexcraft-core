@@ -2,7 +2,7 @@
 
 ## Where your queries go
 
-VisuaLex sends no telemetry and has no analytics endpoint. These are the only
+LexCraft sends no telemetry and has no analytics endpoint. These are the only
 hosts the server is *meant* to contact — read the next section for how far that
 is actually enforced today:
 
@@ -15,6 +15,9 @@ is actually enforced today:
 | `dati.cortecostituzionale.it` | Corte costituzionale — dati aperti (CC BY-SA 3.0) |
 | `www.giustizia-amministrativa.it` | Giustizia amministrativa — Consiglio di Stato e TAR (ricerca dei provvedimenti) |
 | `mdp.giustizia-amministrativa.it` | Giustizia amministrativa — Consiglio di Stato e TAR (testi dei provvedimenti) |
+| `hudoc.echr.coe.int` | Corte europea dei diritti dell'uomo — HUDOC (Consiglio d'Europa): sentenze nelle due lingue ufficiali della Corte |
+| `www.garanteprivacy.it` | Garante per la protezione dei dati personali — provvedimenti e documenti, letti su richiesta |
+| `www.consob.it` | Consob — Bollettino (delibere, comunicazioni, richiami di attenzione), letto su richiesta |
 | `www.portaledelmassimario.ipzs.it` | Portale del Massimario — Corte di cassazione (realizzazione Istituto Poligrafico e Zecca dello Stato) |
 
 The list lives as data in `visualex_api/tools/egress.py`.
@@ -34,6 +37,11 @@ Two mechanisms, with different guarantees:
   there even if the URL was built dynamically. Those clients carry the scrapers'
   document fetches and the court-decision lookups; they are not the only way this
   process opens a socket.
+
+### Inside the deployment
+
+With `CITEX_ENABLED` on, the Python API also calls the citex container at `CITEX_URL`, an internal
+address the operator sets. It sends only public texts the API has just served, never one a user sent.
 
 ### Not yet covered
 
@@ -66,17 +74,17 @@ If you are evaluating this server for client work, treat the table above as the
 list of sources it consults on its own initiative, and this section as the list
 of ways a crafted request could still make it fetch something else.
 
-## MERL-T (branch `visualex-merlt-main` only)
+## MERL-T (`MERLT_ENABLED=true` only)
 
-Everything above describes the product on `main`, and it still holds for the
-Python API on this branch. On `visualex-merlt-main`, with `MERLT_ENABLED=true`,
+Everything above describes the product with MERL-T off, and it still holds for the
+Python API when MERL-T is on. With `MERLT_ENABLED=true`,
 user data also leaves the Node BFF for the MERL-T sidecar, and from there for
 two more destinations. None of them is in `egress.py`, and `is_allowed()`
 checks none of them.
 
 | Destination | What it is | What it receives |
 |---|---|---|
-| MERL-T (`merlt-api`, `merlt-worker`) | FastAPI + RQ containers on the same host (`docker-compose.merlt.yml`). Every port is bound to `127.0.0.1` | Everything listed per consent level below, stored in its own Postgres, FalkorDB, Qdrant and the `merlt_uploads` volume |
+| MERL-T (`merlt-api`, `merlt-worker`) | FastAPI + RQ containers on the same host (`infra/compose.yml`, profile `merlt`). Every port is bound to `127.0.0.1` | Everything listed per consent level below, stored in its own Postgres, FalkorDB, Qdrant and the `merlt_uploads` volume |
 | OpenRouter (`openrouter.ai`) | The LLM API the experts, the synthesizer and the note extractor call, with `OPENROUTER_API_KEY`. Every call asks for providers that neither train on the text nor keep it (`provider.data_collection: "deny"`, `provider.zdr: true`, G-456); a model with no such provider is refused | Q&A questions with the retrieved legal context, and the text of uploaded notes during extraction |
 | `mcp-legal-it` | An MCP server of Italian legal tools, vendored as the git submodule `vendor/mcp-legal-it` and run as a container | Tool arguments the LLM derives from the question (search terms, references). The public sources it queries in turn are defined by the submodule, not by this repository |
 
@@ -91,7 +99,7 @@ under an older version, collects nothing until the person answers again
 - **Any level, including `none` (reading is free).**
   - Opening the graph side rail or `/grafo` sends the article URN and any graph
     search terms to MERL-T, without a user id.
-  - The hub's profile card sends the VisuaLex user id
+  - The hub's profile card sends the LexCraft user id
     (`/api/v1/profile/full?user_id=`).
 - **`basic`.**
   - The five tracking signals, each with the user id and the cached authority
@@ -134,7 +142,7 @@ community took up (approved proposals, votes, reports) with the link to the
 person cut (`services/merlt/merlt/privacy/user_data.py`). Activity events
 expire after `MERLT_TRACKING_RETENTION_DAYS`.
 
-On the VisuaLex side, the BFF keeps:
+On LexCraft's side, the BFF keeps:
 
 - `merlt_qa_jobs`: the question and the full result. Finished rows are purged
   after `MERLT_QA_RETENTION_DAYS`, default 30.
@@ -158,7 +166,7 @@ BFF must carry `X-Internal-Secret`.
 Certificate verification is enabled for every outbound request.
 
 One host needs help to be verified. `www.italgiure.giustizia.it` serves an incomplete chain:
-it omits the intermediate "TI Trust Technologies OV CA". VisuaLex ships that intermediate
+it omits the intermediate "TI Trust Technologies OV CA". LexCraft ships that intermediate
 (`services/visualex/visualex_api/tools/certs/titrust_ov_ca.der`) and trusts it only when its
 SHA-256 matches the pin in `visualex_api/tools/tls.py`; nothing is downloaded at run time and
 verification is never switched off. The rotation procedure is in that file.

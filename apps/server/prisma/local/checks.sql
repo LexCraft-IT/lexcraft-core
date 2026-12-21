@@ -44,10 +44,11 @@ CONSTRAINT "work_registers_main_no_parent_check" CHECK ("kind" <> 'main' OR "par
 
 -- table: work_practices
 CONSTRAINT "work_practices_status_check" CHECK ("status" IN ('active', 'in_decision', 'waiting', 'suspended', 'closed'))
-CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed'))
+CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'rejected', 'not_needed'))
 CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0)
 CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own'))
 CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL))
+CONSTRAINT "work_practices_billing_mode_check" CHECK ("billing_mode" IS NULL OR "billing_mode" IN ('hourly', 'flat', 'per_act'))
 
 -- table: work_proceedings
 CONSTRAINT "work_proceedings_status_check" CHECK ("status" IN ('open', 'closed'))
@@ -58,10 +59,10 @@ CONSTRAINT "work_proceedings_amounts_check" CHECK (("value_cents" IS NULL OR "va
 CONSTRAINT "work_events_type_check" CHECK ("type" IN ('hearing', 'deadline', 'check'))
 CONSTRAINT "work_events_status_check" CHECK ("status" IN ('to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due'))
 CONSTRAINT "work_events_mode_check" CHECK ("mode" IS NULL OR "mode" IN ('in_person', 'written', 'remote'))
-CONSTRAINT "work_events_channel_check" CHECK ("channel" IS NULL OR "channel" IN ('telematic', 'pec'))
+CONSTRAINT "work_events_channel_check" CHECK ("channel" IS NULL OR "channel" IN ('telematic', 'pec', 'unep', 'other'))
 CONSTRAINT "work_events_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")) AND ("computed_date" IS NULL OR ("computed_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("computed_date") IS "computed_date")) AND ("manual_override" IS NULL OR ("manual_override" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("manual_override") IS "manual_override")) AND ("done_date" IS NULL OR ("done_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("done_date") IS "done_date")) AND ("recheck_on" IS NULL OR ("recheck_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("recheck_on") IS "recheck_on")) AND ("receipts_archived_on" IS NULL OR ("receipts_archived_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("receipts_archived_on") IS "receipts_archived_on")))
 CONSTRAINT "work_events_time_format_check" CHECK (("time" IS NULL OR "time" GLOB '[01][0-9]:[0-5][0-9]' OR "time" GLOB '2[0-3]:[0-5][0-9]') AND ("received_at_time" IS NULL OR "received_at_time" GLOB '[01][0-9]:[0-5][0-9]' OR "received_at_time" GLOB '2[0-3]:[0-5][0-9]'))
-CONSTRAINT "work_events_date_xor_check" CHECK (("date" IS NOT NULL) <> ("origin_event_id" IS NOT NULL))
+CONSTRAINT "work_events_date_origin_check" CHECK (NOT ("date" IS NOT NULL AND "origin_event_id" IS NOT NULL))
 CONSTRAINT "work_events_origin_rule_check" CHECK (("origin_event_id" IS NULL) = ("rule_code" IS NULL))
 CONSTRAINT "work_events_not_own_origin_check" CHECK ("origin_event_id" IS NULL OR "origin_event_id" <> "id")
 CONSTRAINT "work_events_override_check" CHECK ("manual_override" IS NULL OR "origin_event_id" IS NOT NULL)
@@ -115,11 +116,14 @@ CONSTRAINT "work_subjects_not_merged_into_self_check" CHECK ("merged_into_id" IS
 CONSTRAINT "work_subject_aliases_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
 
 -- table: work_parties
-CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other'))
+CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'trustee', 'other'))
 CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutral'))
 
 -- table: work_organisations
 CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+CONSTRAINT "work_organisations_tax_regime_check" CHECK ("tax_regime" IN ('ordinary', 'flat_rate'))
+CONSTRAINT "work_organisations_billing_mode_check" CHECK ("billing_mode" IN ('hourly', 'flat', 'per_act'))
+CONSTRAINT "work_organisations_percentages_check" CHECK ("general_expenses_bp" BETWEEN 0 AND 10000 AND "cpa_bp" BETWEEN 0 AND 10000 AND "vat_bp" BETWEEN 0 AND 10000 AND "withholding_bp" BETWEEN 0 AND 10000)
 
 -- table: work_members
 CONSTRAINT "work_members_role_check" CHECK ("role" IN ('owner', 'associate', 'collaborator', 'trainee', 'staff'))
@@ -128,3 +132,63 @@ CONSTRAINT "work_members_name_check" CHECK (instr("name", char(0)) = 0 AND lengt
 
 -- table: work_groups
 CONSTRAINT "work_groups_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*')
+
+-- table: work_entries
+CONSTRAINT "work_entries_kind_check" CHECK ("kind" IN ('time', 'expense', 'fee'))
+CONSTRAINT "work_entries_fee_check" CHECK ("kind" <> 'fee' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
+CONSTRAINT "work_entries_expense_kind_check" CHECK ("expense_kind" IS NULL OR ("kind" = 'expense' AND "expense_kind" IN ('exempt', 'taxable')))
+CONSTRAINT "work_entries_time_check" CHECK ("kind" <> 'time' OR ("minutes" IS NOT NULL AND "minutes" >= 1 AND "minutes" <= 1440 AND "amount_cents" IS NULL))
+CONSTRAINT "work_entries_expense_check" CHECK ("kind" <> 'expense' OR ("amount_cents" IS NOT NULL AND "amount_cents" > 0 AND "minutes" IS NULL AND "rate_cents" IS NULL))
+CONSTRAINT "work_entries_rate_check" CHECK ("rate_cents" IS NULL OR "rate_cents" >= 0)
+
+-- table: work_fee_documents
+CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice'))
+CONSTRAINT "work_fee_documents_percentages_check" CHECK (("general_expenses_bp" IS NULL OR "general_expenses_bp" BETWEEN 0 AND 10000) AND ("cpa_bp" IS NULL OR "cpa_bp" BETWEEN 0 AND 10000) AND ("vat_bp" IS NULL OR "vat_bp" BETWEEN 0 AND 10000) AND ("withholding_bp" IS NULL OR "withholding_bp" BETWEEN 0 AND 10000))
+CONSTRAINT "work_fee_documents_tax_regime_check" CHECK ("tax_regime" IS NULL OR "tax_regime" IN ('ordinary', 'flat_rate'))
+CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0) AND "settled_cents" >= 0)
+CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued', 'cancelled'))
+CONSTRAINT "work_fee_documents_due_on_check" CHECK ("due_on" IS NULL OR ("due_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("due_on") IS "due_on"))
+CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0)
+CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))
+
+-- table: work_quotes
+CONSTRAINT "work_quotes_status_check" CHECK ("status" IN ('to_do', 'sent', 'accepted', 'rejected'))
+CONSTRAINT "work_quotes_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0)
+CONSTRAINT "work_quotes_seq_check" CHECK ("seq" >= 1)
+CONSTRAINT "work_quotes_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")) AND ("due_on" IS NULL OR ("due_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("due_on") IS "due_on")))
+
+-- table: work_insolvencies
+CONSTRAINT "work_insolvencies_claim_status_check" CHECK ("claim_status" IS NULL OR "claim_status" IN ('to_file', 'filed', 'late_to_file', 'late_filed', 'admitted', 'partly_admitted', 'excluded', 'closed'))
+
+-- table: work_collections
+CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)
+
+-- table: work_mcp_connections
+CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other'))
+CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
+CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
+
+-- table: work_mcp_events
+CONSTRAINT "work_mcp_events_kind_check" CHECK ("kind" IN ('read', 'write', 'delete', 'confirm'))
+CONSTRAINT "work_mcp_events_outcome_check" CHECK ("outcome" IN ('ok', 'refused', 'failed', 'rate_limited', 'confirm_asked', 'confirm_accepted', 'confirm_declined', 'confirm_expired', 'confirm_refused'))
+
+-- table: work_documents
+CONSTRAINT "work_documents_name_check" CHECK (length("name") BETWEEN 1 AND 255 AND instr("name", char(0)) = 0)
+CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)
+
+-- table: work_document_versions
+CONSTRAINT "work_document_versions_number_check" CHECK ("number" >= 1)
+CONSTRAINT "work_document_versions_size_check" CHECK ("size" >= 1 AND "size" <= 104857600)
+CONSTRAINT "work_document_versions_preview_check" CHECK ("preview" IS NULL OR "preview" IN ('pdf', 'image', 'docx'))
+CONSTRAINT "work_document_versions_pixels_check" CHECK ("pixels" IS NULL OR "pixels" >= 1)
+
+-- table: work_document_templates
+CONSTRAINT "work_document_templates_name_check" CHECK (length("name") BETWEEN 1 AND 120 AND instr("name", char(0)) = 0)
+CONSTRAINT "work_document_templates_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)
+
+-- table: work_document_template_versions
+CONSTRAINT "work_document_template_versions_number_check" CHECK ("number" >= 1)
+
+-- table: work_letterheads
+CONSTRAINT "work_letterheads_logo_check" CHECK (("logo" IS NULL) = ("logo_type" IS NULL) AND ("logo" IS NULL OR length("logo") <= 1048576))
+CONSTRAINT "work_letterheads_size_check" CHECK ("size" BETWEEN 10 AND 14)

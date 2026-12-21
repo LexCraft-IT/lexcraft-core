@@ -15,7 +15,7 @@ describe('POST /api/dossiers/:id/notes', () => {
 
   beforeEach(async () => {
     alice = await createTestUser('notes-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' })).body.id;
     normId = (
       await request(app)
         .post(`/api/dossiers/${dossierId}/items`)
@@ -62,7 +62,7 @@ describe('POST /api/dossiers/:id/notes', () => {
   });
 
   it('refuses to attach a note to another dossier\'s article, to a note, or to an unknown id', async () => {
-    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Altro' })).body.id;
+    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Altro' })).body.id;
     const otherNorm = (
       await request(app).post(`/api/dossiers/${other}/items`).set(authHeader(alice)).send({ itemType: 'norm', title: 'x', content: {} })
     ).body.id;
@@ -83,7 +83,7 @@ describe('POST /api/dossiers/:id/notes', () => {
 
   it('a note moved to another dossier stops pointing at an article it left behind', async () => {
     const attached = (await note(authHeader(alice), { text: 'Sul danno.', aboutItemId: normId })).body.id;
-    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Altro' })).body.id;
+    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Altro' })).body.id;
     const moved = await request(app)
       .post(`/api/dossiers/${dossierId}/items/${attached}/move`)
       .set(authHeader(alice))
@@ -130,7 +130,7 @@ describe('PUT /api/dossiers/:id/items/:itemId — the article a note is about', 
 
   beforeEach(async () => {
     alice = await createTestUser('notes-put-alice');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' })).body.id;
     normId = (
       await request(app)
         .post(`/api/dossiers/${dossierId}/items`)
@@ -155,7 +155,7 @@ describe('PUT /api/dossiers/:id/items/:itemId — the article a note is about', 
   });
 
   it("refuses another dossier's article, a note, an unknown id, and an item that is not a note", async () => {
-    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Altro' })).body.id;
+    const other = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Altro' })).body.id;
     const otherNorm = (
       await request(app).post(`/api/dossiers/${other}/items`).set(authHeader(alice)).send({ itemType: 'norm', title: 'x', content: {} })
     ).body.id;

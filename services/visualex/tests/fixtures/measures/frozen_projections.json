@@ -1,0 +1,30 @@
+{
+  "consob_comunicazione-n-13-25-del-4-luglio-2025": {
+    "length": 46794,
+    "sha256": "705dec76beb197e43058a1ca82cd836d4be60d2fdbe53fb240e374683b1f65c7"
+  },
+  "garante_1712680": {
+    "length": 74540,
+    "sha256": "472853f55b9ed9da950b8e90cfdf180cf7f614eebcdf1ca46841faf688f86592"
+  },
+  "garante_9677876": {
+    "length": 114212,
+    "sha256": "04d5775c2dc6c63f9366ecf2f3ba84d987153026b5f20173f9e830792bfa6680"
+  },
+  "garante_9870832": {
+    "length": 5116,
+    "sha256": "9765bcc6427b986edf613c8914ed73b3dcbdabafb05a6c13d51022cd2fd5879a"
+  },
+  "synthetic_consob_document": {
+    "length": 484,
+    "sha256": "c5d02ee6f320cd515ca22141e8c10ce82992434351f1200716eecc5d208aaca9"
+  },
+  "synthetic_garante_measure": {
+    "length": 740,
+    "sha256": "ce05ffdfe6c521e5649427de8daa2486269d986b7dd44a0ee67e3c58d111d2b6"
+  },
+  "synthetic_garante_old_document": {
+    "length": 379,
+    "sha256": "e2919e09dec0cf4782a465468adee91ecbebfc97d5fbbc8f33eb5d01ecf42868"
+  }
+}

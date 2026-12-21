@@ -13,7 +13,11 @@ describe('where /api/work answers (spec §7.1)', () => {
       '/api/work/status', '/api/work/classes', '/api/work/practices', '/api/work/views/week',
       // Subjects and the firm's members (spec 2026-12-03-work-soggetti-members-design §8): the address book holds the
       // names, tax codes and addresses of clients, counterparties and judges, and never has a route online.
+      '/api/work/entries', '/api/work/views/hours',
+      '/api/work/fee-documents', '/api/work/collections', '/api/work/practices/P-001/accounts', '/api/work/views/to-bill', '/api/work/views/fees',
+      '/api/work/documents',
       '/api/work/subjects', '/api/work/subjects/duplicates', '/api/work/practices/P-001/parties', '/api/work/members', '/api/work/org', '/api/work/groups',
+      '/api/work/excel',
     ];
     for (const route of routes) {
       const res = await request(app).get(route).set(authHeader(user));
@@ -21,6 +25,10 @@ describe('where /api/work answers (spec §7.1)', () => {
     }
     expect((await request(app).post('/api/work/subjects').set(authHeader(user)).send({ kind: 'person', name: 'Mario Rossi' })).status).toBe(404);
     expect((await request(app).post('/api/work/practices').set(authHeader(user)).send({})).status).toBe(404);
+    expect((await request(app).post('/api/work/excel/export').set(authHeader(user)).send({})).status).toBe(404);
+    for (const route of ['/api/work/excel/import/preview', '/api/work/excel/import/00000000-0000-4000-8000-000000000000/apply']) {
+      expect({ route, status: (await request(app).post(route).set(authHeader(user)).send({})).status }).toEqual({ route, status: 404 });
+    }
   });
 
   // In both jobs: the mount is conditional on the local mode, by a loose require, and the router is never imported online.

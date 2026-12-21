@@ -5,7 +5,7 @@ import { request, app, prisma, createTestUser, authHeader } from './helpers';
 describe('Atti (draft)', () => {
   it('creates, lists, reads, updates and deletes an act of the caller', async () => {
     const user = await createTestUser('atti-owner');
-    const dossier = await prisma.dossier.create({ data: { name: 'Pratica', userId: user.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Pratica', userId: user.id } });
 
     const created = await request(app).post('/api/atti').set(authHeader(user)).send({ titolo: '  Atto di appello ', tipo: 'Appello', dossierId: dossier.id });
     expect(created.status).toBe(201);
@@ -39,7 +39,7 @@ describe('Atti (draft)', () => {
   it('answers 404 for another user act and for a dossier that is not the caller', async () => {
     const victim = await createTestUser('atti-victim');
     const attacker = await createTestUser('atti-attacker');
-    const victimDossier = await prisma.dossier.create({ data: { name: 'Altrui', userId: victim.id } });
+    const victimDossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altrui', userId: victim.id } });
     const atto = await prisma.atto.create({ data: { userId: victim.id, titolo: 'Riservato', testo: 'segreto' } });
 
     expect((await request(app).get(`/api/atti/${atto.id}`).set(authHeader(attacker))).status).toBe(404);
@@ -54,7 +54,7 @@ describe('Atti (draft)', () => {
 
   it('keeps the act when its dossier is deleted', async () => {
     const user = await createTestUser('atti-dossier-gone');
-    const dossier = await prisma.dossier.create({ data: { name: 'Temporaneo', userId: user.id } });
+    const dossier = await prisma.dossier.create({ data: { kind: 'studio', name: 'Temporaneo', userId: user.id } });
     const atto = await prisma.atto.create({ data: { userId: user.id, titolo: 'Resta', dossierId: dossier.id } });
     await prisma.dossier.delete({ where: { id: dossier.id } });
     expect((await prisma.atto.findUnique({ where: { id: atto.id } }))?.dossierId).toBeNull();

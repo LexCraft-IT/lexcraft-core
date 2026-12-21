@@ -1,3 +1,4 @@
+import type { MemberRef } from './service/people';
 import { addDays } from './terms/calendar';
 import { daysLeft, effectiveDay, eventAlarm, isClosingState } from './alarms';
 import { endOfRomeDay, romeDay, romeInstant } from './clock';
@@ -26,10 +27,11 @@ export type AlertKind =
   | 'no_date'
   | 'due'
   | 'recheck'
-  | 'receipt_to_archive';
+  | 'receipt_to_archive'
+  | 'receipt_anomaly';
 
 /** In the order the page lists them: what is already wrong first. */
-export const ALERT_KINDS: readonly AlertKind[] = ['overdue', 'hearing_without_outcome', 'held_without_outcome', 'receipt_missing', 'no_date', 'due', 'recheck', 'receipt_to_archive'];
+export const ALERT_KINDS: readonly AlertKind[] = ['overdue', 'hearing_without_outcome', 'held_without_outcome', 'receipt_missing', 'no_date', 'due', 'recheck', 'receipt_to_archive', 'receipt_anomaly'];
 
 export const ALERT_TEXT: Record<AlertKind, string> = {
   overdue: 'Scaduto',
@@ -40,6 +42,7 @@ export const ALERT_TEXT: Record<AlertKind, string> = {
   due: 'In scadenza',
   recheck: 'Da ricontrollare',
   receipt_to_archive: 'Ricevute da archiviare',
+  receipt_anomaly: 'Anomalia nel deposito',
 };
 
 /** The term an alert is about, for snoozing: the day (and time) it falls on, and whether it is peremptory. */
@@ -60,6 +63,7 @@ export type EventFacts = {
   channel: string | null;
   receiptsComplete: boolean;
   receiptsArchived: boolean;
+  receiptsAnomaly: boolean;
 };
 
 export type RaisedKind = { kind: AlertKind; term: AlertTerm | null };
@@ -114,6 +118,9 @@ export function raisedKinds(event: EventFacts, practice: { status: string }, tod
       }
     }
   }
+  // A receipt that says the filing or the notice went wrong (the firm's «Anomalia», spec 2026-12-17 §5): at once, whatever
+  // the state, for the channels that have receipts. «Notifica UNEP» and «Altro» have none to read.
+  if ((event.channel === 'telematic' || event.channel === 'pec') && event.receiptsAnomaly) out.push({ kind: 'receipt_anomaly', term: null });
   return out;
 }
 
@@ -145,7 +152,7 @@ export type RaisedAlert = {
   daysLeft: number | null;
   term: AlertTerm | null;
   /** The event as the first register that holds it reads it. */
-  event: { code: string; title: string; type: string; practice: string; proceeding: string; time: string | null; peremptory: boolean; responsible: string | null; marks: Array<{ code: string; text: string }> };
+  event: { code: string; title: string; type: string; practice: string; proceeding: string; time: string | null; peremptory: boolean; responsible: MemberRef | null; marks: Array<{ code: string; text: string }> };
   /** Every register the same event, with the same date and state, is alerting in. */
   sources: AlertSource[];
 };

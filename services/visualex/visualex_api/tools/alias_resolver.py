@@ -13,7 +13,7 @@ from typing import Optional
 import yaml
 
 from .act_resolver import resolve_atto
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
 from .regional_law import cites_local_law
 
 # One ordinal suffix, from the shared table: numbering goes far past "decies",
@@ -41,19 +41,15 @@ def split_article(text: str) -> tuple[Optional[str], str]:
     (None, the text lower-cased and trimmed) when no article leads it."""
     normalized = text.strip().lower()
     art_match = re.match(
-        r"(artt?\.?|articol[oi])\s+(\d+(?:\s*[-]?\s*" + _ART_SUFFIX + r")?)"
+        r"(artt?\.\s*|(?:artt?|articol[oi])\s+)(\d+(?:\s*[-\u2010\u2011\u2013\u2014]?\s*" + _ART_SUFFIX + r")?)"
         r"\s+(.+)",
         normalized,
         re.IGNORECASE,
     )
     if not art_match:
         return None, normalized
-    # Normalize "2 bis" → "2-bis"
-    article = re.sub(
-        r"(\d+)\s+(" + _ART_SUFFIX + r")",
-        r"\1-\2", art_match.group(2).strip(), flags=re.IGNORECASE,
-    )
-    return article, art_match.group(3).strip()
+    # «2 bis», «2bis», «2 - bis» → «2-bis»: the one spelling (article_suffixes)
+    return canonical_article_spelling(art_match.group(2)), art_match.group(3).strip()
 
 
 def resolve_alias(text: str, day: Optional[date] = None) -> Optional[dict]:

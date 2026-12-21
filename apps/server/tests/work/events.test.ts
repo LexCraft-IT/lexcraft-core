@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { changesOf, computedEvent, handEvent, lawyer, made, onLocalFile, prisma, noLostDates } from './support';
+import { addMember, changesOf, computedEvent, handEvent, lawyer, made, noLostDates, onLocalFile, prisma, ref } from './support';
 
 noLostDates();
 
@@ -25,12 +25,13 @@ describe.skipIf(!onLocalFile)('events with a hand-written date', () => {
     expect((await api.get('/events?practice=P-001&status=to_do')).body.events).toHaveLength(1);
   });
 
-  it('refuses what has no date, both ways of dating, a time on a computed date, and unknown or closed targets', async () => {
+  it('refuses both ways of dating, a rule alone, a time with no date or on a computed date, and unknown or closed targets', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const h = await handEvent(api, proceeding.code, '2027-03-10');
     const base = { proceeding: proceeding.code, type: 'deadline', title: 'x' };
-    expect((await api.post('/events', base)).status).toBe(400);
+    // Neither a date nor an origin is an undated event (T199, tests/work/undatedEvents.test.ts); a time then has no day to be on.
+    expect((await api.post('/events', { ...base, time: '10:00' })).status).toBe(400);
     expect((await api.post('/events', { ...base, date: '2027-03-10', origin: h.code, rule: 'COST-CONV-70' })).status).toBe(400);
     expect((await api.post('/events', { ...base, origin: h.code })).status).toBe(400);
     expect((await api.post('/events', { ...base, rule: 'COST-CONV-70' })).status).toBe(400);
@@ -50,12 +51,16 @@ describe.skipIf(!onLocalFile)('events with a hand-written date', () => {
     const api = await lawyer();
     const { proceeding } = await made(api);
     const h = await handEvent(api, proceeding.code, '2027-03-10', { time: '09:30' });
-    const upd = await api.patch(`/events/${h.code}`, { version: 1, title: 'Udienza di precisazione', time: '11:00', responsible: 'Verdi' });
+    const verdi = await addMember(api, 'Verdi');
+    const upd = await api.patch(`/events/${h.code}`, { version: 1, title: 'Udienza di precisazione', time: '11:00', responsibleMemberId: verdi });
     expect(upd.status).toBe(200);
-    expect(upd.body).toMatchObject({ title: 'Udienza di precisazione', time: '11:00', responsible: 'Verdi', version: 2 });
+    expect(upd.body).toMatchObject({ title: 'Udienza di precisazione', time: '11:00', responsible: ref(verdi, 'Verdi'), answeringMember: ref(verdi, 'Verdi'), version: 2 });
     expect((await api.patch(`/events/${h.code}`, { version: 1, title: 'x' })).status).toBe(409);
     const log = await changesOf('event', h.code);
-    expect(log).toEqual(expect.arrayContaining([['title', 'Prima udienza', 'Udienza di precisazione'], ['time', '09:30', '11:00'], ['responsible', null, 'Verdi']]));
+    expect(log).toEqual(expect.arrayContaining([['title', 'Prima udienza', 'Udienza di precisazione'], ['time', '09:30', '11:00'], ['responsibleMemberId', null, verdi]]));
+    // A name written as text, or a member that is not there, is refused.
+    expect((await api.patch(`/events/${h.code}`, { version: 2, responsible: 'Verdi' })).status).toBe(400);
+    expect((await api.patch(`/events/${h.code}`, { version: 2, responsibleMemberId: '00000000-0000-4000-8000-000000000000' })).status).toBe(400);
     // States only the actions set, and a field the schema does not know.
     expect((await api.patch(`/events/${h.code}`, { version: 2, status: 'held' })).status).toBe(400);
     expect((await api.patch(`/events/${h.code}`, { version: 2, status: 'postponed' })).status).toBe(400);
@@ -76,12 +81,13 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
     expect(row.date).toBeNull();
     expect(row.computedDate).toBe('2026-12-30');
     expect(JSON.parse(row.computedBy as string)).toEqual({ engine: 1, rule: 'COST-CONV-70', ruleVersion: 1, marks: [] });
-    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so.
+    // The marks of the engine: the proceeding's suspension not stated gives the earlier date, and says so where the
+    // suspension moves it (70 days before 20 September cross August; before 10 March they did not: no mark, W10).
     const open = await api.post('/proceedings', { practice: 'P-001' });
-    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-03-10' });
+    const h2 = await api.post('/events', { proceeding: open.body.code, type: 'hearing', title: 'U', date: '2027-09-20' });
     const c2 = await computedEvent(api, open.body.code, h2.body.code, 'COST-CONV-70');
     expect(c2.marks.map((mark: { code: string }) => mark.code)).toContain('suspension-not-stated');
-    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/Sospensione feriale non indicata/);
+    expect(c2.marks.find((mark: { code: string }) => mark.code === 'suspension-not-stated').text).toMatch(/non dice se vale la sospensione feriale/);
   });
 
   it('refuses to compute from a computed origin', async () => {
@@ -249,18 +255,18 @@ describe.skipIf(!onLocalFile)('computed events (spec §4.6)', () => {
   it('logs a change in the marks even when the date stays', async () => {
     const api = await lawyer();
     const { proceeding } = await made(api, {}, { summerSuspension: null });
-    const h = await handEvent(api, proceeding.code, '2027-03-10');
+    const h = await handEvent(api, proceeding.code, '2027-09-20');
     const c = await computedEvent(api, proceeding.code, h.code, 'COST-CONV-70');
     expect(c.marks.map((mark: { code: string }) => mark.code)).toEqual(['suspension-not-stated']);
     const proc = (await api.get(`/proceedings/${proceeding.code}`)).body;
-    // March has no August in its way: the earlier date is the same date, and the mark goes with the state «stated».
+    // Backward, the earlier date is the one with the suspension: stated «yes», the date stays and the mark goes.
     expect((await api.patch(`/proceedings/${proceeding.code}`, { version: proc.version, summerSuspension: 'yes' })).status).toBe(200);
     const after = (await api.get(`/events/${c.code}`)).body;
     expect(after.computedDate).toBe(c.computedDate);
     expect(after.marks).toEqual([]);
     expect((await changesOf('event', c.code)).filter(([field]) => field === 'marks')).toEqual([['marks', '["suspension-not-stated"]', '[]']]);
     // The date itself did not change: only the row of its creation.
-    expect((await changesOf('event', c.code)).filter(([field]) => field === 'computedDate')).toEqual([['computedDate', null, '2026-12-30']]);
+    expect((await changesOf('event', c.code)).filter(([field]) => field === 'computedDate')).toEqual([['computedDate', null, '2027-06-11']]);
   });
 
   it('moves a proceeding\'s events to the trash with it, unless another proceeding\'s events start from one', async () => {

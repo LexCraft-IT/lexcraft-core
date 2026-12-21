@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { readSessionCookie, resolveWebSession } from '../auth/webSession';
+import { clearSessionCookie, readSessionCookie, resolveWebSession } from '../auth/webSession';
 
 /**
  * Who a request comes from, when it carries the web's session cookie (A.1): sets `req.user` and `req.webSessionId`.
@@ -30,6 +30,19 @@ export async function webSession(req: Request, _res: Response, next: NextFunctio
   } catch (error) {
     console.error('webSession: could not read the session:', error instanceof Error ? error.message : error);
     req.sessionUnavailable = true;
+  }
+  next();
+}
+
+/**
+ * At the session check (GET /api/auth/me): a session cookie that opens no session (over, revoked from another device)
+ * is cleared in the answer, which `authenticate` then makes a 401. Otherwise the browser would keep sending it for its
+ * 30 days, and a reader with a dead cookie could never read the norms without signing in (the ingress never reads a
+ * request carrying a session cookie as anonymous, G-774). A database that could not answer clears nothing.
+ */
+export function forgetDeadSession(req: Request, res: Response, next: NextFunction): void {
+  if (readSessionCookie(req) && !req.webSessionId && !req.sessionUnavailable && !req.headers.authorization) {
+    clearSessionCookie(res);
   }
   next();
 }

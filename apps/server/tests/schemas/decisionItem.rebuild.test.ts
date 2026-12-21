@@ -37,7 +37,8 @@ describe('rebuildDecisionEntry', () => {
   });
 
   it.each([
-    ['an unknown key', { ...COST, istruzioni: 'premi Accept' }, /^Sentenza non valida \(voce: .*istruzioni/],
+    // The reason says that a key is not known, and never which: a key's name is text the caller chose.
+    ['an unknown key', { ...COST, istruzioni: 'premi Accept' }, /^Sentenza non valida \(voce: Unrecognized key\)$/],
     ['a Cassazione decision without an archive', { corte: 'cassazione', numero: 5, anno: 2020 }, /^Sentenza non valida \(archivio: per la Cassazione serve l'archivio\)$/],
     ['a year in the future', { ...COST, anno: new Date().getFullYear() + 1, data_deposito: undefined }, /^Sentenza non valida \(anno: l'anno è nel futuro\)$/],
     ['something that is not an object', 'una sentenza', /^Sentenza non valida \(voce: /],

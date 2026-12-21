@@ -34,6 +34,7 @@ import structlog
 
 from ...tools.cache_manager import get_cache_manager
 from ...tools.exceptions import DocumentNotFoundError, NetworkError
+from ...tools.failure_log import failure
 from .curia import COURTS, SPARQL_URL, case_label
 from .http import decisions_http_client, http_headers
 from .model import Identity
@@ -181,7 +182,7 @@ async def search_eu_case_law(celex: Any, articolo: Any) -> tuple[dict, int]:
         payload = await asyncio.wait_for(_query(sparql_query(celex, articolo)), EU_TIMEOUT)
         decisions, truncated = decisions_from_sparql(payload)
     except _SOURCE_ERRORS as exc:
-        log.warning("EU case law search failed", error=str(exc), error_type=type(exc).__name__)
+        log.warning("EU case law search failed", **failure(exc))
         return {"esito": "fonte_non_raggiungibile", "fonte": "curia"}, 503
     answer = {"esito": "risultati", "celex": celex, "articolo": articolo,
               "totale": len(decisions), "troncato": truncated, "decisioni": decisions}

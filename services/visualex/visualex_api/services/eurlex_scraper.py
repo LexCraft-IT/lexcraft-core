@@ -3,12 +3,13 @@ import copy
 import os
 import re
 import structlog
-from bs4.element import NavigableString, PreformattedString, Tag
+from bs4.element import CData, NavigableString, PreformattedString, Tag
 
 from . import eurlex_fetch
 from ..tools.map import EURLEX
 from ..tools.sys_op import BaseScraper
 from ..tools.exceptions import DocumentNotFoundError, NetworkError, ValidationError
+from ..tools.failure_log import failure
 from ..tools.cache_manager import get_cache_manager
 from ..tools.page_memo import PAGE_MEMO
 from ..tools.selectors import EURLexSelectors
@@ -74,6 +75,74 @@ def _strip_footnote_marks(element) -> None:
         if _RECITAL_NUMBER_ONLY.match(target.get_text(strip=True) or ""):
             _drop_trailing_whitespace(target.previous_sibling)
             target.decompose()
+
+
+# Elements that open a line of their own inside an article's container (the OJ's numbered paragraph
+# is a `<div>` holding a lead-in `<p>`, one `<table>` per lettered point, and the subparagraphs
+# that follow the list).
+_BLOCK_TAGS = frozenset({
+    "p", "div", "table", "thead", "tbody", "tfoot", "tr", "td", "th", "ul", "ol", "li", "dl", "dt",
+    "dd", "blockquote", "section", "article", "h1", "h2", "h3", "h4", "h5", "h6",
+})
+
+
+def _holds_block(element) -> bool:
+    return element.find(_BLOCK_TAGS) is not None
+
+
+def _container_lines(element) -> list[str]:
+    """The lines of a block that holds blocks: one per paragraph, one per point of a list.
+
+    Each text node is stripped and the nodes are joined with nothing, as `get_text(strip=True)`
+    does, so the characters are the ones of that call; what changes is only where a `\\n` falls,
+    at every boundary between two blocks. A table row is one line: the cells of a row are joined
+    with nothing, and a block inside a cell opens a line (a sub-list), which the row goes on from.
+    """
+    if element.name == "tr":
+        lines: list[str] = []
+        for cell in element.find_all(("td", "th"), recursive=False):
+            cell_lines = _container_lines(cell)
+            if not cell_lines:
+                continue
+            if lines:
+                lines[-1] += cell_lines[0]
+                lines.extend(cell_lines[1:])
+            else:
+                lines = cell_lines
+        return lines
+    lines = []
+    run: list[str] = []
+
+    def close_run():
+        text = "".join(run)
+        if text:
+            lines.append(text)
+        run.clear()
+
+    for child in element.children:
+        if isinstance(child, Tag):
+            if child.name in _BLOCK_TAGS or _holds_block(child):
+                close_run()
+                lines.extend(_container_lines(child))
+            else:
+                run.append(child.get_text(strip=True))
+        elif type(child) is NavigableString or type(child) is CData:
+            run.append(child.strip())
+    close_run()
+    return lines
+
+
+def block_lines(element) -> list[str]:
+    """An article's container read as lines: `get_text(strip=True)` with a `\\n` where a block ends.
+
+    Rule 23: the projection (every `\\n` removed) is that of `get_text(strip=True)`; a container
+    whose lines do not join back to it is read the old way, as one line, so no character can move.
+    """
+    flat = element.get_text(strip=True)
+    if not flat or not _holds_block(element):
+        return [flat] if flat else []
+    lines = _container_lines(element)
+    return lines if "".join(lines) == flat else [flat]
 
 
 def _paragraph_text(p) -> str:
@@ -366,7 +435,7 @@ class EurlexScraper(BaseScraper):
         except (DocumentNotFoundError, NetworkError):
             raise
         except Exception as e:
-            log.error(f"Error during EUR-Lex consultation: {e}")
+            log.error("Error during EUR-Lex consultation", **failure(e))
             raise NetworkError(f"Failed to fetch EUR-Lex document: {e}")
 
     def get_uri(self, act_type, year, num, celex_consolidated=None):
@@ -442,14 +511,18 @@ class EurlexScraper(BaseScraper):
         no preamble, so a consolidated URL yields an empty list).
         """
         url = norma.url
-        log.info("Fetching EUR-Lex recitals", url=url)
+        log.info("Fetching EUR-Lex recitals")
+        log.debug("Fetching EUR-Lex recitals", url=url)
         soup = await self._load_soup(url)
         recitals = extract_recitals(soup)
-        log.info("EUR-Lex recitals extracted", url=url, count=len(recitals))
+        log.info("EUR-Lex recitals extracted", count=len(recitals))
         return recitals, url
 
     async def get_document(self, normavisitata=None, act_type=None, article=None, year=None, num=None, urn=None):
-        log.info(f"Fetching EUR-Lex document with parameters {normavisitata.to_dict() if normavisitata else {}}: act_type={act_type}, article={article}, year={year}, num={num}, urn={urn}")
+        # What is read is named at debug only: the log keeps the route, the outcome and counts.
+        log.info("Fetching EUR-Lex document")
+        log.debug("Fetching EUR-Lex document", norma=str(normavisitata) if normavisitata else None,
+                  act_type=act_type, article=article, year=year, num=num, urn=urn)
 
         if normavisitata:
             urn = normavisitata.urn
@@ -461,7 +534,8 @@ class EurlexScraper(BaseScraper):
 
         if not urn:
             if act_type not in EURLEX:
-                log.error(f"Invalid act_type '{act_type}' not found in EURLEX map")
+                log.error("Act type not found in the EUR-Lex map")
+                log.debug("Act type not found in the EUR-Lex map", act_type=act_type)
                 raise DocumentNotFoundError(
                     f"Act type '{act_type}' not found in EUR-Lex mapping",
                     urn=f"eurlex:{act_type}"
@@ -471,7 +545,7 @@ class EurlexScraper(BaseScraper):
             url = urn
 
         if article:
-            log.info(f"Extracting text for article {article}")
+            log.info("Extracting an article's text")
             return await self._article_text(url, article), url
 
         soup = await self._load_soup(url)
@@ -484,17 +558,18 @@ class EurlexScraper(BaseScraper):
     def article_text_of(self, soup, article):
         """The text of `article` in the act's parsed page, or DocumentNotFoundError. Synchronous
         (it only reads the tree), so it can run in a thread with the parse."""
-        log.info(f"Searching for article {article} in the document")
+        log.info("Searching for an article in the document")
 
         if is_consolidated_markup(soup):
             text = extract_article_consolidated(soup, article)
             if text is None:
-                log.warning(f"Article {article} not found in the consolidated document")
+                log.warning("Article not found in the consolidated document")
+                log.debug("Article not found in the consolidated document", article=article)
                 raise DocumentNotFoundError(
                     f"Article {article} not found in EUR-Lex consolidated document",
                     urn=soup.find('link', rel='canonical')['href'] if soup.find('link', rel='canonical') else None
                 )
-            log.info(f"Article {article} text extracted from consolidated markup")
+            log.info("Article text extracted from consolidated markup")
             return text
 
         # Multiple patterns to find article header (EUR-Lex structure may vary)
@@ -566,7 +641,8 @@ class EurlexScraper(BaseScraper):
             log.debug("Found article glued to the end of a paragraph")
 
         if not article_section:
-            log.warning(f"Article {article} not found in the document after all strategies")
+            log.warning("Article not found in the document after all strategies")
+            log.debug("Article not found in the document after all strategies", article=article)
             raise DocumentNotFoundError(
                 f"Article {article} not found in EUR-Lex document",
                 urn=soup.find('link', rel='canonical')['href'] if soup.find('link', rel='canonical') else None
@@ -599,16 +675,14 @@ class EurlexScraper(BaseScraper):
                 log.debug("Next article glued to the end of a paragraph, stopping extraction")
                 break
             if element.name in ['p', 'div', 'span']:
-                text = element.get_text(strip=True)
-                if text:
-                    full_text.append(text)
+                full_text.extend(block_lines(element))
             elif element.name == 'table':
                 full_text.extend(self.extract_table_text(element))
             elif element.name is None and elem_text:
                 full_text.append(elem_text)  # bare text after a glued heading
             element = element.find_next_sibling() if heading is None else next(following, None)
 
-        log.info(f"Article {article} text extracted successfully")
+        log.info("Article text extracted successfully")
         return "\n".join(full_text)
 
     def extract_table_text(self, table):

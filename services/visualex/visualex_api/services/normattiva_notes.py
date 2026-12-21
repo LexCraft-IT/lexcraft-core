@@ -127,8 +127,9 @@ def extract_update_notes(raw_html: str, *, article: Optional[str] = None) -> Opt
     if article:
         label = _LABEL.search(_collapse(body.get_text(" "))[:400])
         if label is None or comparable_article_key(label.group(1)) != comparable_article_key(article):
-            log.info("Update notes not read: the page is not the article asked for",
-                     asked=article, found=label.group(1) if label else None)
+            log.info("Update notes not read: the page is not the article asked for")
+            log.debug("Update notes not read: the page is not the article asked for",
+                      asked=article, found=label.group(1) if label else None)
             return None
 
     in_text = _notes_in_text(body)

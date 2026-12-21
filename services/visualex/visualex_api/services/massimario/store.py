@@ -19,23 +19,34 @@ is contentless (it keeps no copy of the text) and is written whole at the end of
 the paragraphs the new file holds. A query is a list of words, each read as the start of a word
 (`terms`): never the user's text as FTS syntax.
 
+A volume is also read as a book (design 2026-12-12-massimario-volumes): the volumes the store
+holds (`catalogue`), a volume's index (`volume_index`) and a chapter whole (`chapter`). Nothing new
+is stored for it: where a paragraph sits is in its record, and a volume's skeleton is read from
+the first paragraph of each of its sections.
+
 The store is derived: deleting it costs one rebuild, and it is not in `scripts/datakit`.
 """
 from __future__ import annotations
 
 import contextlib
-import fcntl
+try:  # Mac and Linux; Windows (the desktop app's scrapers' process) locks with msvcrt instead
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None
+    import msvcrt
+import html
 import json
 import os
 import re
 import sqlite3
 import tempfile
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterable, Iterator, Optional
 
-from ...tools.config import BASE_PATH
-from .records import VolumeRecords, volume_dict
+from ...tools.config import DATA_PATH
+from .records import FONTE, VolumeRecords, volume_dict
 
 # 2: the full-text index `paragraphs_fts` (31 October 2026).
 SCHEMA_VERSION = 2
@@ -112,9 +123,9 @@ class StoreBusy(Exception):
 
 
 def default_path() -> Path:
-    """`RASSEGNE_STORE` when set (a file path), else the API's data directory."""
+    """`RASSEGNE_STORE` when set (a file path), else the API's data directory (`DATA_PATH`)."""
     override = os.getenv("RASSEGNE_STORE", "").strip()
-    return Path(override) if override else BASE_PATH / "data" / STORE_NAME
+    return Path(override) if override else DATA_PATH / "data" / STORE_NAME
 
 
 # --- Reading --------------------------------------------------------------------------------
@@ -171,21 +182,51 @@ def _empty(urn: str) -> dict:
 _PRONUNCIA_FIELDS = ("key", "corte", "archivio", "numero", "anno", "sezione", "rv")
 
 
+# A whole entity, with its semicolon. `html.unescape` alone also reads the old names without one
+# (`&parte` → «¶rte»), which would spoil a title that holds a plain «&».
+_ENTITY = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,31});")
+
+
+def _label(text):
+    """A title as it reads. The portal writes its titles with HTML entities (`L&apos;ordine
+    pubblico`) and the records keep them as they came; a paragraph's text never has any (it comes
+    out of the HTML parser). Titles and names only: a paragraph's text is served as stored. On the
+    63 volumes (12 December 2026): `&apos;`, `&quot;`, `&laquo;`, `&raquo;`, `&lt;`, `&gt;`, `&amp;`."""
+    return _ENTITY.sub(lambda found: html.unescape(found[0]), text) if isinstance(text, str) else text
+
+
+def _part(parte: Optional[dict]) -> Optional[dict]:
+    return {"nome": _label(parte["nome"]), "titolo": _label(parte["titolo"])} if parte else None
+
+
+def _section(sezione: dict) -> dict:
+    return {"id": sezione["id"], "numero": _label(sezione["numero"]), "titolo": _label(sezione["titolo"])}
+
+
+def _authors(capitolo: Optional[dict]) -> list[str]:
+    return [_label(name) for name in capitolo["autori"]] if capitolo else []
+
+
+def _decisions(record: dict) -> list[dict]:
+    return [{k: d.get(k) for k in _PRONUNCIA_FIELDS} for d in record.get("decisioni", [])]
+
+
 def _item(record: dict, urn: str) -> dict:
     """A record as the panel reads it (`RassegnePasso`); no `label` on a decision: the web
     writes it from the fields (design §5)."""
     capitolo = record.get("capitolo")
+    volume = record["volume"]
     return {
         "id": record["paragraph_key"], "anno": record["anno"], "archivio": record["archivio"],
-        "volume": record["volume"], "parte": record.get("parte"),
-        "capitolo": {"nome": capitolo["nome"], "titolo": capitolo["titolo"]} if capitolo else None,
-        "sezione": record["sezione"], "autori": capitolo["autori"] if capitolo else [],
+        "volume": {**volume, "titolo": _label(volume["titolo"])}, "parte": _part(record.get("parte")),
+        "capitolo": {"nome": _label(capitolo["nome"]), "titolo": _label(capitolo["titolo"])} if capitolo else None,
+        "sezione": _section(record["sezione"]), "autori": _authors(capitolo),
         "url": record["url"], "testo": record["text"],
         "evidenziazioni": [
             {"start": n["start"], "end": n["end"], "citazione": n["citazione"], "comma": n.get("comma")}
             for n in record.get("norme", []) if n["urn"] == urn
         ],
-        "pronunce": [{k: d.get(k) for k in _PRONUNCIA_FIELDS} for d in record.get("decisioni", [])],
+        "pronunce": _decisions(record),
         "fonte": record["fonte"],
     }
 
@@ -251,33 +292,59 @@ def _articles(record: dict) -> list[dict]:
 
 
 # The matches with what sorts and counts them, read once (`MATERIALIZED`, SQLite 3.35+): one row per
-# archive with its count (rowid NULL), then the page's rowids, newest review first, in reading order.
+# archive and year with its count (rowid NULL), then the page's rowids, newest review first or oldest
+# first (`{order}`, only ASC or DESC), each volume in reading order.
 _SEARCH = """
 WITH hits AS MATERIALIZED (
   SELECT p.rowid AS id, p.archivio, p.anno, p.volume_id, p.ordine FROM paragraphs p
   WHERE p.rowid IN (SELECT rowid FROM paragraphs_fts WHERE paragraphs_fts MATCH ?)
 )
-SELECT NULL, archivio, COUNT(*) FROM hits GROUP BY archivio
+SELECT NULL, archivio, anno, COUNT(*) FROM hits GROUP BY archivio, anno
 UNION ALL
-SELECT * FROM (SELECT id, NULL, NULL FROM hits {keep}ORDER BY anno DESC, volume_id DESC, ordine LIMIT ? OFFSET ?)
+SELECT * FROM (SELECT id, NULL, NULL, NULL FROM hits {keep}ORDER BY anno {order}, volume_id {order}, ordine LIMIT ? OFFSET ?)
 """
 
 
-def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int, limit: int) -> dict:
-    """The paragraphs of every volume holding each of `words` (from `terms`), newest review first,
-    then in reading order (design 2026-11-01-rassegne-search-page §2). `archivi` counts the matches
-    of each archive whatever `archivio` keeps; `volumi` is how many volumes the store holds, so a
-    store not built (0) is told apart from a search that finds nothing. The page's rowids are
-    chosen first and their records read after, so the sort never carries the prose."""
+def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int, limit: int,
+           anno_dal: Optional[int] = None, anno_al: Optional[int] = None, ascending: bool = False) -> dict:
+    """The paragraphs of every volume holding each of `words` (from `terms`), newest review first
+    (oldest first with `ascending`), then in reading order (design 2026-11-01-rassegne-search-page
+    §2). `anno_dal` and `anno_al` keep the reviews of those years. `archivi` counts the matches of
+    each archive in those years whatever `archivio` keeps; `anni` counts the matches of each year
+    in the archive kept, whatever the years kept (the chips of a year filter); `volumi` is how many
+    volumes the store holds, so a store not built (0) is told apart from a search that finds
+    nothing. The page's rowids are chosen first and their records read after, so the sort never
+    carries the prose."""
     with _read(path) as conn:
         if conn is None:
-            return {"total": 0, "volumi": 0, "archivi": [], "items": [], "next_cursor": None}
+            return {"total": 0, "volumi": 0, "archivi": [], "anni": [], "items": [], "next_cursor": None}
         (volumi,) = conn.execute("SELECT COUNT(*) FROM volumes").fetchone()
-        keep, params = ("WHERE archivio = ? ", [archivio]) if archivio else ("", [])
+        clauses, params = [], []
+        if archivio:
+            clauses.append("archivio = ?")
+            params.append(archivio)
+        if anno_dal is not None:
+            clauses.append("anno >= ?")
+            params.append(anno_dal)
+        if anno_al is not None:
+            clauses.append("anno <= ?")
+            params.append(anno_al)
+        keep = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        order = "ASC" if ascending else "DESC"
         # One statement, so the index is read once for the counts and the page alike.
-        rows = conn.execute(_SEARCH.format(keep=keep), [_match(words), *params, limit + 1, offset]).fetchall()
-        counts = {kind: count for rowid, kind, count in rows if rowid is None}
-        rowids = [rowid for rowid, _, _ in rows if rowid is not None]
+        rows = conn.execute(_SEARCH.format(keep=keep, order=order),
+                            [_match(words), *params, limit + 1, offset]).fetchall()
+        groups = [(kind, year, count) for rowid, kind, year, count in rows if rowid is None]
+        in_years = [(kind, year, count) for kind, year, count in groups
+                    if (anno_dal is None or year >= anno_dal) and (anno_al is None or year <= anno_al)]
+        counts: dict[str, int] = {}
+        for kind, _year, count in in_years:
+            counts[kind] = counts.get(kind, 0) + count
+        per_year: dict[int, int] = {}
+        for kind, year, count in groups:
+            if not archivio or kind == archivio:
+                per_year[year] = per_year.get(year, 0) + count
+        rowids = [rowid for rowid, _, _, _ in rows if rowid is not None]
         page = rowids[:limit]
         by_rowid = dict(conn.execute(
             f"SELECT rowid, record FROM paragraphs WHERE rowid IN ({','.join('?' * len(page))})",
@@ -291,6 +358,7 @@ def search(path: Path, words: list[str], *, archivio: Optional[str], offset: int
         "total": total,
         "volumi": volumi,
         "archivi": [{"archivio": kind, "passi": counts[kind]} for kind in sorted(k for k in counts if k)],
+        "anni": [{"anno": year, "passi": per_year[year]} for year in sorted(per_year, reverse=True)],
         "items": items,
         "next_cursor": str(offset + limit) if len(rowids) > limit else None,
     }
@@ -330,6 +398,162 @@ def list_volumes(path: Path) -> list[dict]:
         ]
 
 
+# --- The volumes, read as books (design 2026-12-12-massimario-volumes) ------------------------
+
+_ARCHIVES = {"civile": 0, "penale": 1}  # then the volume of both
+
+# A volume's sections in reading order, each with its first and last paragraph, how many it holds
+# and where it sits, read from its first paragraph's record alone: one JSON read a section, never
+# one a paragraph (the largest volume has 4,047 paragraphs in 365 sections). `CROSS JOIN` is
+# SQLite's way to fix the order of a join: the sections first, then one indexed read each. Left to
+# itself the planner walks the volume's paragraphs once per section (3.7 s on that volume, not 6 ms).
+_SKELETON = """
+WITH runs AS MATERIALIZED (
+  SELECT section_id, MIN(ordine) AS primo, MAX(ordine) AS ultimo, COUNT(*) AS passi
+  FROM paragraphs WHERE volume_id = ?1 GROUP BY section_id
+)
+SELECT r.primo, r.ultimo, r.passi, json_extract(p.record, '$.parte'),
+  json_extract(p.record, '$.capitolo'), json_extract(p.record, '$.sezione')
+FROM runs r CROSS JOIN paragraphs p ON p.volume_id = ?1 AND p.ordine = r.primo
+ORDER BY r.primo
+"""
+
+
+@dataclass
+class _Unit:
+    """What is read in one go: a chapter, or a section outside any chapter alone."""
+    parte: Optional[dict]
+    capitolo: Optional[dict]
+    sezioni: list[dict]
+    primo: int
+    ultimo: int
+
+    @property
+    def passi(self) -> int:
+        return sum(s["passi"] for s in self.sezioni)
+
+    def chapter(self) -> Optional[dict]:
+        c = self.capitolo
+        return {"id": c["id"], "nome": _label(c["nome"]), "titolo": _label(c["titolo"]),
+                "autori": _authors(c)} if c else None
+
+    def ref(self) -> dict:
+        """The unit as a link to it: its first section, which `chapter` reads it by, what it is
+        (a chapter, or a section outside any) and its name (a section's is its number and title)."""
+        first = self.sezioni[0]
+        named = self.chapter()
+        if named is None:
+            return {"sezione": first["id"], "tipo": "sezione", "nome": first["numero"], "titolo": first["titolo"]}
+        return {"sezione": first["id"], "tipo": "capitolo", "nome": named["nome"], "titolo": named["titolo"]}
+
+
+def _volume(conn: sqlite3.Connection, volume_id: int) -> Optional[dict]:
+    row = conn.execute("SELECT id, titolo, anno, archivio, numero FROM volumes WHERE id = ?", (volume_id,)).fetchone()
+    if row is None:
+        return None
+    return {"id": row[0], "anno": row[2], "archivio": row[3], "numero": row[4], "titolo": _label(row[1])}
+
+
+def _units(conn: sqlite3.Connection, volume_id: int) -> list[_Unit]:
+    """A volume's units in reading order. A chapter is the run of sections that name it; a section
+    that names none is a unit of its own."""
+    units: list[_Unit] = []
+    for primo, ultimo, passi, parte, capitolo, sezione in conn.execute(_SKELETON, (volume_id,)):
+        parte = _record(parte) if parte is not None else None
+        capitolo = _record(capitolo) if capitolo is not None else None
+        section = {**_section(_record(sezione)), "passi": passi}
+        last = units[-1] if units else None
+        if capitolo is not None and last is not None and last.capitolo is not None \
+                and last.capitolo["id"] == capitolo["id"]:
+            last.sezioni.append(section)
+            last.ultimo = ultimo
+        else:
+            units.append(_Unit(parte, capitolo, [section], primo, ultimo))
+    return units
+
+
+def catalogue(path: Path) -> list[dict]:
+    """The volumes the store holds, as a reader lists them: newest review first, a year's civil
+    volumes before its penal ones, then by number. [] when there is no store."""
+    with _read(path) as conn:
+        if conn is None:
+            return []
+        rows = conn.execute(
+            "SELECT v.id, v.titolo, v.anno, v.archivio, v.numero, "
+            "(SELECT COUNT(*) FROM paragraphs p WHERE p.volume_id = v.id) FROM volumes v").fetchall()
+    rows.sort(key=lambda r: (-r[2], _ARCHIVES.get(r[3], len(_ARCHIVES)), r[4] or 0, r[0]))
+    return [{"id": r[0], "anno": r[2], "archivio": r[3], "numero": r[4], "titolo": _label(r[1]), "passi": r[5]}
+            for r in rows]
+
+
+def volume_index(path: Path, volume_id: int) -> Optional[dict]:
+    """A volume's index: its parts in reading order, each with its chapters and their sections,
+    and how many paragraphs each holds. A section outside any chapter comes as an entry with no
+    chapter (`id` null, no name) holding that section alone; what sits outside any part comes
+    under a part with no name. None when the store does not hold the volume (or there is no store)."""
+    with _read(path) as conn:
+        if conn is None:
+            return None
+        volume = _volume(conn, volume_id)
+        if volume is None:
+            return None
+        units = _units(conn, volume_id)
+    parts: list[dict] = []
+    current: Optional[dict] = None
+    for unit in units:
+        if not parts or unit.parte != current:
+            current = unit.parte
+            parts.append({**(_part(current) or {"nome": None, "titolo": None}), "capitoli": []})
+        chapter = unit.chapter() or {"id": None, "nome": "", "titolo": "", "autori": []}
+        parts[-1]["capitoli"].append({**chapter, "passi": unit.passi, "sezioni": unit.sezioni})
+    return {"volume": {**volume, "passi": sum(u.passi for u in units)}, "parti": parts}
+
+
+def chapter(path: Path, volume_id: int, section_id: int) -> Optional[dict]:
+    """The chapter that holds a section, whole and in reading order: its sections, each with its
+    paragraphs (the text as the other readers serve it, the articles and the decisions it cites),
+    and the units before and after it in the volume. A section outside any chapter is read alone.
+    None when the store does not hold the volume or the section (or there is no store)."""
+    with _read(path) as conn:
+        if conn is None:
+            return None
+        volume = _volume(conn, volume_id)
+        if volume is None:
+            return None
+        units = _units(conn, volume_id)
+        at = next((i for i, u in enumerate(units) if any(s["id"] == section_id for s in u.sezioni)), None)
+        if at is None:
+            return None
+        unit = units[at]
+        rows = conn.execute(
+            "SELECT section_id, record FROM paragraphs WHERE volume_id = ? AND ordine BETWEEN ? AND ? ORDER BY ordine",
+            (volume_id, unit.primo, unit.ultimo)).fetchall()
+    items: dict[int, list[dict]] = {}
+    urls: dict[int, str] = {}
+    archivio = volume["archivio"]
+    for section, text in rows:
+        record = _record(text)
+        # in the volume of both archives a chapter is civil or penal by its titles
+        archivio = record["archivio"]
+        urls.setdefault(section, record["url"])
+        items.setdefault(section, []).append({
+            "id": record["paragraph_key"], "testo": record["text"],
+            "articoli": _articles(record), "pronunce": _decisions(record),
+        })
+    return {
+        "volume": volume,
+        "archivio": archivio,
+        "parte": _part(unit.parte),
+        "capitolo": unit.chapter(),
+        "sezioni": [{"id": s["id"], "numero": s["numero"], "titolo": s["titolo"], "url": urls[s["id"]],
+                     "items": items[s["id"]]} for s in unit.sezioni],
+        "passi": unit.passi,
+        "precedente": units[at - 1].ref() if at > 0 else None,
+        "successivo": units[at + 1].ref() if at + 1 < len(units) else None,
+        "fonte": FONTE,
+    }
+
+
 def known_resolutions(path: Path) -> dict[str, str]:
     """Year-only URNs the store has already resolved: a rebuild does not ask Normattiva again."""
     with _read(path) as conn:
@@ -345,13 +569,29 @@ def _build_lock(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path.with_name(path.name + ".lock"), "w") as handle:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as exc:
+            _lock(handle)
+        except (BlockingIOError, PermissionError) as exc:  # flock's EWOULDBLOCK, msvcrt's EACCES: another build holds it
             raise StoreBusy(f"un'altra costruzione del deposito è in corso: {path}") from exc
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            _unlock(handle)
+
+
+def _lock(handle) -> None:
+    """An exclusive lock on the open file, never waiting: Mac and Linux `flock`, Windows `msvcrt.locking`."""
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    else:  # pragma: no cover - Windows
+        msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+
+
+def _unlock(handle) -> None:
+    if fcntl is not None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+    else:  # pragma: no cover - Windows
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def _now() -> str:

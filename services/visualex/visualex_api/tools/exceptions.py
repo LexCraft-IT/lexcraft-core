@@ -20,12 +20,19 @@ from typing import Optional
 class VisuaLexError(Exception):
     """
     Base exception for all VisuaLex API errors.
-    
-    Provides a common base class with a message attribute.
+
+    Provides a common base class with a message attribute, and the machine-readable `code`
+    the API answers beside the message (`{"error": …, "code": …}`): the web words its
+    notice from the code, so the reader is told what happened and what to do, not a status.
+    A subclass names its own default; a raise may name a narrower one.
     """
-    def __init__(self, message: str):
+    code = 'internal_error'
+
+    def __init__(self, message: str, code: Optional[str] = None):
         super().__init__(message)
         self.message = message
+        if code is not None:
+            self.code = code
 
 
 class ScraperError(VisuaLexError):
@@ -44,7 +51,7 @@ class ValidationError(VisuaLexError):
     
     Should return 400 to client.
     """
-    pass
+    code = 'bad_request'
 
 
 class ResourceNotFoundError(VisuaLexError):
@@ -53,7 +60,23 @@ class ResourceNotFoundError(VisuaLexError):
     
     Should return 404 to client.
     """
-    pass
+    code = 'not_found'
+
+
+class ArticleNotInActError(ResourceNotFoundError):
+    """
+    The asked article (or every article of a list or range) is not in the act, or not in
+    the part of it that was named. A 404 like any missing resource, with its own code, so
+    the web can say «art. 20433 c.c. non esiste» instead of a generic «not found».
+
+    `details` rides beside the code in the answer (`tools/article_hints.py`): the part's
+    `last_article` and, for a slip of one key, its `nearest_article` (collaudo C1).
+    """
+    code = 'article_not_in_act'
+
+    def __init__(self, message: str, code: Optional[str] = None, details: Optional[dict] = None):
+        super().__init__(message, code)
+        self.details = dict(details or {})
 
 
 class RateLimitExceededError(VisuaLexError):
@@ -62,7 +85,7 @@ class RateLimitExceededError(VisuaLexError):
     
     Should return 429 to client.
     """
-    pass
+    code = 'rate_limited'
 
 
 class IndexUnavailableError(VisuaLexError):
@@ -71,7 +94,7 @@ class IndexUnavailableError(VisuaLexError):
     articles, the whole act) cannot be answered now. Not a malformed request, not a missing
     article: should return 503 to client, with the Italian message as it is.
     """
-    pass
+    code = 'index_unavailable'
 
 
 class ExtractionError(VisuaLexError):

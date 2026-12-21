@@ -1,10 +1,11 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z, ZodError } from 'zod';
 import { authenticate } from '../middleware/auth';
-import { AppError } from '../middleware/errorHandler';
+import { AppError, issueMessage } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
 import { prisma } from '../lib/prisma';
 import { forNoKeyUpdate } from '../lib/sqlDialect';
+import { reachableDossiers, reachableFiled } from '../middleware/practiceGate';
 
 /**
  * Atti: the acts a lawyer drafts in Work,
@@ -63,19 +64,21 @@ const LIST_SELECT = { id: true, titolo: true, tipo: true, stato: true, dossierId
 /** A dossier id the caller may file an act under: theirs, or a 404 that says nothing of anyone else's. */
 async function ownDossier(userId: string, dossierId: string | null | undefined) {
   if (!dossierId) return;
-  const dossier = await prisma.dossier.findFirst({ where: { id: dossierId, userId }, select: { id: true } });
+  const dossier = await prisma.dossier.findFirst({ where: { id: dossierId, userId, ...reachableDossiers() }, select: { id: true } });
   if (!dossier) throw new AppError(404, 'Pratica non trovata.');
 }
 
 async function ownAtto(userId: string, attoId: string) {
-  const atto = await prisma.atto.findFirst({ where: { id: attoId, userId } });
+  // Online an act filed under a practice is the practice's (G-800): the same 404.
+  const atto = await prisma.atto.findFirst({ where: { id: attoId, userId, ...reachableFiled() } });
   if (!atto) throw new AppError(404, 'Atto non trovato.');
   return atto;
 }
 
 const wrap = (handler: (req: Request, res: Response) => Promise<void>) => (req: Request, res: Response, next: NextFunction) =>
   handler(req, res).catch((error: unknown) => {
-    if (error instanceof ZodError) return next(new AppError(400, error.issues[0]?.message ?? 'Richiesta non valida.'));
+    // The first violation's message, never a key's name (`issueMessage`): a key is text the caller chose.
+    if (error instanceof ZodError) return next(new AppError(400, error.issues[0] ? issueMessage(error.issues[0]) : 'Richiesta non valida.'));
     if (error instanceof AppError) return next(error);
     console.error('[atti] unexpected error:', error instanceof Error ? error.name : typeof error);
     next(new AppError(500, 'Errore interno.'));
@@ -85,7 +88,7 @@ router.get('/', wrap(async (req, res) => {
   const dossierId = typeof req.query.dossierId === 'string' ? id.parse(req.query.dossierId) : undefined;
   await ownDossier(req.user!.id, dossierId);
   const atti = await prisma.atto.findMany({
-    where: { userId: req.user!.id, ...(dossierId ? { dossierId } : {}) },
+    where: { userId: req.user!.id, ...(dossierId ? { dossierId } : {}), ...reachableFiled() },
     orderBy: { updatedAt: 'desc' },
     select: LIST_SELECT,
     take: MAX_ATTI_PER_USER,
@@ -128,7 +131,7 @@ router.put('/:id', wrap(async (req, res) => {
   const userId = req.user!.id;
   if (body.dossierId !== undefined) await ownDossier(userId, body.dossierId);
   const { count } = await prisma.atto.updateMany({
-    where: { id: req.params.id, userId, ...(baseUpdatedAt ? { updatedAt: new Date(baseUpdatedAt) } : {}) },
+    where: { id: req.params.id, userId, ...(baseUpdatedAt ? { updatedAt: new Date(baseUpdatedAt) } : {}), ...reachableFiled() },
     data: { ...body, ...(body.titolo !== undefined ? { titolo: body.titolo.trim() } : {}) },
   });
   if (count === 0) {
@@ -144,7 +147,7 @@ router.put('/:id', wrap(async (req, res) => {
 }));
 
 router.delete('/:id', wrap(async (req, res) => {
-  const { count } = await prisma.atto.deleteMany({ where: { id: req.params.id, userId: req.user!.id } });
+  const { count } = await prisma.atto.deleteMany({ where: { id: req.params.id, userId: req.user!.id, ...reachableFiled() } });
   if (count === 0) throw new AppError(404, 'Atto non trovato.');
   res.status(204).end();
 }));

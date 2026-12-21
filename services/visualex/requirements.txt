@@ -21,3 +21,6 @@ pdfminer.six==20260107
 # Imported by visualex_api/tools/tls.py (the bundle the Italgiure context is built on).
 # The floor drops the compromised GLOBALTRUST root (CVE-2024-39689).
 certifi>=2024.7.4
+# The time zone database: zoneinfo reads it from the system, and Windows has none (the desktop app's
+# scrapers, Europe/Rome in normattiva_validity.py and readings/store.py).
+tzdata

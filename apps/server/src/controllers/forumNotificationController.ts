@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { parseItalian } from '../forum/parseItalian';
+import { decisionToldBy } from '../forum/appeals';
 import { decisionLabel, isOwn } from '../forum/views';
 import { parsePaging } from './articleDiscussionController';
 
@@ -15,7 +16,7 @@ const listSchema = z.object({
 /**
  * The user's notifications, newest first, each with the glossa it is about: its label and title, but
  * not the title of a glossa hidden by moderation unless it is the user's own. A «hidden» one says the
- * category a moderator chose, never the moderator.
+ * category a moderator chose, never the moderator; an «appeal» one how it was decided and why, never by whom.
  */
 export const listNotifications = async (req: Request, res: Response) => {
   const userId = req.user!.id;
@@ -41,6 +42,11 @@ export const listNotifications = async (req: Request, res: Response) => {
       },
     }),
   ]);
+  const told = rows.filter(row => row.kind === 'appeal');
+  const decided = told.length === 0 ? [] : await prisma.forumAppeal.findMany({
+    where: { userId, targetId: { in: told.map(row => row.commentId ?? row.threadId) }, status: { in: ['upheld', 'rejected'] } },
+    select: { targetKind: true, targetId: true, status: true, decidedAt: true, decisionNote: true },
+  });
   res.json({
     data: rows.map(row => {
       const own = isOwn(row.thread.userId, userId);
@@ -59,6 +65,7 @@ export const listNotifications = async (req: Request, res: Response) => {
           decisionLabel: decisionLabel(row.thread),
         },
         category: row.kind === 'hidden' ? (row.comment ? row.comment.hiddenReason : row.thread.hiddenReason) : null,
+        ...(row.kind === 'appeal' ? { appeal: decisionToldBy(decided, row) } : {}),
       };
     }),
     unread,

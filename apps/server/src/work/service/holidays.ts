@@ -4,6 +4,7 @@ import * as v from '../validation';
 import { assertUpdated, assertVersion, changedFields, inWork, logChanges } from './common';
 import { computedEventsWhere, recomputeEvents } from './computation';
 import { serializeHoliday } from './serialize';
+import { chunks } from '../chunks';
 
 /**
  * The firm's own non-working days (spec §2.5, §4.3): a court's patron saint, or a day for every court. The national
@@ -62,8 +63,12 @@ export function putHolidays(userId: string, input: z.infer<typeof putHolidaysSch
       courts.add(row.court);
     }
     if (courts.size > 0) {
-      const where = courts.has('') ? {} : { proceeding: { court: { in: [...courts] } } };
-      await recomputeEvents(tx, await computedEventsWhere(tx, userId, where));
+      // A list of courts in a relation filter with an order is not split by Prisma: past 999 values SQLite refuses the
+      // statement (P2029). The courts go in chunks, and the events found are recomputed once, in code order.
+      const wheres = courts.has('') ? [{}] : chunks([...courts]).map((part) => ({ proceeding: { court: { in: part } } }));
+      const found = new Map<string, Awaited<ReturnType<typeof computedEventsWhere>>[number]>();
+      for (const where of wheres) for (const event of await computedEventsWhere(tx, userId, where)) found.set(event.id, event);
+      await recomputeEvents(tx, [...found.values()].sort((a, b) => (a.code < b.code ? -1 : a.code > b.code ? 1 : 0)));
     }
     return (await tx.workHoliday.findMany({ where: { deletedAt: null }, orderBy: [{ date: 'asc' }, { court: 'asc' }] })).map(serializeHoliday);
   });

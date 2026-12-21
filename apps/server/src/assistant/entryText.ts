@@ -309,6 +309,8 @@ async function readDecision(content: unknown, signal: AbortSignal): Promise<Entr
     ...(identity.archivio ? { archivio: identity.archivio } : {}),
     ...(identity.sede ? { sede: identity.sede } : {}),
     ...(identity.provvedimento ? { provvedimento: identity.provvedimento } : {}),
+    // the ECtHR: the day of the judgment is part of the identity
+    ...(identity.data ? { data: identity.data } : {}),
   };
   const { status, data } = await postLegalApi('/fetch_decision', reference, { signal });
   if (status === 404 && data.esito === 'non_trovata') throw new SourceHasNoText();

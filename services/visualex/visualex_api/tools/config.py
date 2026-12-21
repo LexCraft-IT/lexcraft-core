@@ -2,6 +2,11 @@ import os
 from pathlib import Path
 
 BASE_PATH = Path(__file__).resolve().parents[2]
+# Where this process writes what it keeps (the caches, the indices, the decision bundles, the reviews'
+# store): the service's own folder by default, as in the container; the desktop app's scrapers'
+# process names the app's data folder instead (`local_app.py`), since the bundle it runs from may be
+# read-only. Read once, at import: `local_app.py` sets it before it imports anything of the package.
+DATA_PATH = Path(os.environ["VISUALEX_DATA_DIR"]).resolve() if os.getenv("VISUALEX_DATA_DIR") else BASE_PATH
 
 MAX_CACHE_SIZE = 10000
 # How many articles one request may expand to (a range, a comma list, the whole act), counted
@@ -19,7 +24,7 @@ RATE_LIMIT_WINDOW = int(os.getenv("RATE_LIMIT_WINDOW", 600))  # Window size in s
 # X-Forwarded-For header is not believed at all — see tools/client_ip.py.
 TRUSTED_PROXIES = int(os.getenv("TRUSTED_PROXIES") or 0)  # unset or empty = 0
 
-PERSISTENT_CACHE_DIR = BASE_PATH / "download" / "cache"
+PERSISTENT_CACHE_DIR = DATA_PATH / "download" / "cache"
 PERSISTENT_CACHE_TTL = int(os.getenv("PERSISTENT_CACHE_TTL", 86400))
 
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
@@ -57,3 +62,25 @@ AKN_CACHE_MAX_ACTS = int(os.getenv("AKN_CACHE_MAX_ACTS", "40"))
 
 FETCH_QUEUE_WORKERS = int(os.getenv("FETCH_QUEUE_WORKERS", 2))
 FETCH_QUEUE_DELAY = float(os.getenv("FETCH_QUEUE_DELAY", 0.3))
+
+# citex, the model that reads the citations of the public texts this service serves
+# (services/citex). Off by default: then no answer changes and nothing is contacted.
+CITEX_ENABLED = os.getenv("CITEX_ENABLED", "false").strip().lower() in {"true", "1", "yes"}
+# The surfaces it is on for, comma separated: «note», the «AGGIORNAMENTO (N)» notes (G-626);
+# «article», the whole text of a Normattiva article; «decision», each block of a decision's text;
+# «community», the glosses and discussion messages the server registers when they are written.
+CITEX_SURFACES = frozenset(s.strip() for s in (os.getenv("CITEX_SURFACES") or "note").split(",") if s.strip())
+CITEX_URL = (os.getenv("CITEX_URL") or "").strip()
+CITEX_TOKEN = os.getenv("CITEX_TOKEN") or ""
+# Over the longest reading: citex does not stop one when its caller goes away.
+CITEX_TIMEOUT = float(os.getenv("CITEX_TIMEOUT") or 120)
+# Code points of one reading, a «window»: a longer text is read in consecutive windows. citex takes
+# 30000, but one reading at a time: that many took 135 s in the container, with 2 processors of a busy
+# machine, and everyone else waited. An article's notes are far shorter.
+CITEX_MAX_CHARS = int(os.getenv("CITEX_MAX_CHARS") or 12000)
+# Code points of a whole text; past it the web keeps its own links. A reading costs 3 to 7 ms a
+# character on the deployment host (a decision of 44,631 took 181 s, 17 December 2026), one at a time.
+CITEX_MAX_TEXT_CHARS = int(os.getenv("CITEX_MAX_TEXT_CHARS") or 200000)
+# Also read the rinvii citex can deduce from the text's own words (owner's answer 2(a), 17 December 2026:
+# on, with a threshold in the core, `spans.CERTAIN_RULES`). Read at call time.
+CITEX_DEDUCED = os.getenv("CITEX_DEDUCED", "true").strip().lower() in {"true", "1", "yes"}

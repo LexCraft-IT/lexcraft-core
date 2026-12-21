@@ -19,8 +19,8 @@ import { chunks, logImport, type ImportChange, type UpgradeContext, type Upgrade
  *    back the other.
  * 3. One change-log row per field written, source `import`.
  *
- * It starts from an empty address book: it is switched on with the routes that write subjects (spec §9), so it runs
- * before any of them can. The written names stay where they were, and nothing reads them again.
+ * It starts from an empty address book: it is switched on with the routes that write subjects (spec §9), and runs
+ * behind the gate, so before any of them can. The written names stay where they were, and nothing reads them again.
  *
  * Nothing of what a practice says is lost on the way: a PEC written without the lawyer's name becomes a subject named
  * after the address, for the lawyer to rename. What names nobody («-», a blank) is left out (`cleanName`).

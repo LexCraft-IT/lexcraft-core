@@ -5,16 +5,18 @@ import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
 import { isClientIdUrl } from './cimd/url';
 import { matchesRedirectUri } from './redirectUri';
+import { cleanClientName } from './registration';
 
 export const AUTHORIZATION_CODE_LIFETIME_MS = 60 * 1000;
 
 /** What each scope lets an application do, as the consent page says it. */
 export const SCOPE_LABELS: Record<string, string> = {
-  'dossier:read': 'Leggere le tue pratiche: i nomi, le norme che contengono, le istruzioni che scrivi per l’IA e i nomi dei file degli atti',
+  // LexCraft (web) reaches study dossiers only (T170): the practices, their instructions and acts are the desktop app's.
+  'dossier:read': 'Leggere i tuoi dossier di studio: i nomi e le norme e le sentenze che contengono',
   'dossier:write':
-    'Creare pratiche, aggiungervi norme, note e atti (anche come versioni nuove: l’originale resta) e glossarne i passaggi come proposte che validi tu (non può modificare nulla; per eliminare serve il permesso qui sotto)',
+    'Creare dossier di studio, aggiungervi norme, sentenze e note e glossarne i passaggi come proposte che validi tu (non può modificare nulla; per eliminare serve il permesso qui sotto)',
   'dossier:text':
-    'Leggere il testo delle norme e delle sentenze delle tue pratiche, per citarlo alla lettera, le tue note e il testo dei loro atti, con i dati personali che contengono: il testo arriva al fornitore dell’applicazione collegata',
+    'Leggere il testo delle norme e delle sentenze dei tuoi dossier di studio, per citarlo alla lettera, e le tue note, con quello che contengono: il testo arriva al fornitore dell’applicazione collegata',
   'lingo:cards:read': 'Leggere le tue schede di studio',
   'lingo:cards:write': 'Creare schede di studio, sempre come tue bozze personali',
   // Percorsi (A1, spec 2026-10-23 §10.6): they join this one consent (G-372), worded as the spec proposes.
@@ -22,12 +24,12 @@ export const SCOPE_LABELS: Record<string, string> = {
   'lingo:courses:write': 'Creare percorsi di studio e aggiungervi moduli ed esami (non può modificare né cancellare nulla)',
   // Exam traces (spec 2026-12-03-learn-exam-traces-design, part 1a): the bank and the guide to the correction.
   'lingo:traces:read': 'Leggere le tracce d’esame di LexCraft e la guida alla correzione',
-  [DELETE_SCOPE]: 'Eliminare pratiche, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
+  [DELETE_SCOPE]: 'Eliminare dossier di studio, voci e schede (finiscono nel cestino per 30 giorni; ogni eliminazione ti chiede conferma)',
   // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
   [SOURCES_SCOPE]:
     'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
   // G-659, glosse (b): reading only; nothing is written from the app.
-  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse della comunità sugli articoli che apri (solo lettura: dall’app non si pubblica nulla)',
+  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse e le discussioni della comunità (solo lettura: dall’app non si pubblica nulla)',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
@@ -119,6 +121,7 @@ export async function decideAuthorizationRequest(
   userId: string,
   approve: boolean,
   allowDelete = false,
+  deviceName?: string,
 ): Promise<{ redirectTo: string }> {
   const request = await claimable(requestId, userId);
   const now = new Date();
@@ -151,7 +154,19 @@ export async function decideAuthorizationRequest(
   const code = randomSecret();
   // The user read the current words of the texts' permission on this page (G-381 (b)): the grant records which.
   const textConsent = scopes.includes(TEXT_SCOPE) ? { textConsentVersion: TEXT_CONSENT_VERSION } : {};
+  // The desktop app registers as «LexCraft — Mac» (G-679, D5): the lawyer may name the device here, as «App collegate»
+  // will list it. Cleaned as a registration's name; an empty one keeps the name it has. Any other client keeps its own.
+  const newName = isDesktopClient(request.client.metadata as { software_id?: string }) ? cleanClientName(deviceName) : undefined;
   await prisma.$transaction(async (tx) => {
+    if (newName) {
+      // A registration is per device, not per person: while another account holds a live connection on it, the name
+      // stays, so nobody renames what someone else lists (the review of #848).
+      const others = await tx.oAuthGrant.count({ where: { clientId: request.clientId, revokedAt: null, userId: { not: userId } } });
+      if (others === 0) {
+        const metadata = { ...(request.client.metadata as Record<string, unknown>), client_name: newName };
+        await tx.oAuthClient.update({ where: { id: request.clientId }, data: { clientName: newName, metadata } });
+      }
+    }
     const live = await tx.oAuthGrant.findFirst({
       where: { userId, clientId: request.clientId, resource: request.resource, revokedAt: null },
     });

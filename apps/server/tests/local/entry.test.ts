@@ -46,7 +46,8 @@ function newLaunch(): Launch {
     webDir,
     keyHex: randomBytes(32).toString('hex'),
     launchSecret: randomBytes(32).toString('base64url'),
-    port: 20000 + Math.floor(Math.random() * 30000),
+    // Below Windows' dynamic range (49152 and up), where Hyper-V and WinNAT reserve ports that answer EACCES.
+    port: 20000 + Math.floor(Math.random() * 25000),
   };
 }
 
@@ -246,6 +247,35 @@ describe('the local entry point', () => {
     } finally {
       again.child.stdin!.end();
       await again.exited;
+    }
+  }, 120_000);
+});
+
+describe('a preferred port that cannot be had', () => {
+  it('tries the next few, then takes a port the system assigns, and says so', async () => {
+    const taken = newLaunch();
+    const held: http.Server[] = [];
+    for (let port = taken.port; port < taken.port + 5; port += 1) {
+      const server = http.createServer();
+      await new Promise<void>((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(port, '127.0.0.1', () => resolve());
+      });
+      held.push(server);
+    }
+    try {
+      const other = await start(taken);
+      try {
+        expect(other.port < taken.port || other.port >= taken.port + 5).toBe(true);
+        expect(other.stderr()).toContain('a port the system assigns');
+        expect((await call(other.port, { path: '/api/health' })).status).toBe(403);
+      } finally {
+        other.child.stdin!.end();
+        await other.exited;
+      }
+    } finally {
+      await Promise.all(held.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
+      rmSync(path.dirname(taken.dataDir), { recursive: true, force: true });
     }
   }, 120_000);
 });

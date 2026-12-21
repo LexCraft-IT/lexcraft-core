@@ -67,7 +67,7 @@ describe('the derived local schema holds the fragment', () => {
     // This list grows on purpose: each directive gives a server model something that exists only locally.
     expect(directives.map((d) => `${d.model}.${d.field}`)).toEqual([
       'User.workRegisters', 'Dossier.workPractices', 'Task.workEventId', 'Task.workEvent',
-      'User.workMember', 'Task.workAssigneeMemberId', 'Task.workAssigneeMember',
+      'User.workMember', 'Task.workAssigneeMemberId', 'Task.workAssigneeMember', 'Task.isEventTask',
     ]);
     for (const { model, field, rest } of directives) {
       expect(body(derived, model)).toMatch(new RegExp(`^\\s+${field} ${rest.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'm'));

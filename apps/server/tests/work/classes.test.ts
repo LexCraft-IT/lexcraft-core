@@ -21,6 +21,18 @@ describe('the classes of the Work fields (spec §11.1)', () => {
     expect(new Set(classes.map((entry) => entry.model))).toEqual(new Set([
       'WorkRegister', 'WorkPractice', 'WorkProceeding', 'WorkEvent', 'WorkRule', 'WorkHoliday', 'WorkListItem', 'WorkDiaryEntry', 'WorkChange', 'WorkTaskTemplate', 'WorkAlertState',
       'WorkSubject', 'WorkSubjectAlias', 'WorkParty', 'WorkOrganisation', 'WorkMember', 'WorkGroup', 'WorkGroupMember', 'WorkUpgrade',
+      // Time, expenses and fee documents (spec 2026-12-07).
+      'WorkEntry', 'WorkFeeDocument', 'WorkCollection',
+      // The practice folder's base (spec §8.4).
+      'WorkFolderFile', 'WorkActivity',
+      // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
+      'WorkMcpConnection', 'WorkMcpEvent',
+      // A practice's documents (spec 2026-12-07-work-documents-design).
+      'WorkDocument', 'WorkDocumentVersion',
+      // The firm's document templates and its letterhead (spec 2026-12-10-work-document-templates-design §9).
+      'WorkDocumentTemplate', 'WorkDocumentTemplateVersion', 'WorkLetterhead',
+      // Quotes and an insolvency proceeding's data (spec 2026-12-17-work-firm-workbook-format-design §5).
+      'WorkQuote', 'WorkInsolvency',
     ]));
   });
 

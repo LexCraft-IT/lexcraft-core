@@ -11,7 +11,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
 - **`services/`** — `normattiva_scraper.py`, `eurlex_scraper.py`, `eurlex_fetch.py` (where an
   EU act's page comes from: CELLAR first, by CELEX through the shared client — `source="cellar"`,
   the 303 followed by hand over https and re-checked against the allow-list — and EUR-Lex's site
-  through Playwright second, since eur-lex.europa.eu answers a server with an AWS WAF challenge,
+  through Playwright second (where Playwright is not installed, CELLAR's answer stands), since eur-lex.europa.eu answers a server with an AWS WAF challenge,
   202 plus `x-amzn-waf-action` (`is_waf_challenge`); a page with no act's marker, `is_act_page`, is
   neither served nor kept; the URL the app holds and the copies' key stay EUR-Lex's; at most
   `BROWSER_SLOTS` (2) browsers at once per process; a call that finds none free within
@@ -93,6 +93,13 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     `/fetch_act_fingerprints`), which is kept apart from `parts_detail` so
     the hashes do not ride along on every `/fetch_rubriche` answer. With
     the fingerprints a codice's in-memory index is a few hundred KB.
+    `AktIndex.commi` / `parts_commi` keep, per article, the folded opening (48 letters and
+    digits) of each comma of the export's rendering (`comma_starts.comma_openings`): a code's
+    export separates two commi by an empty line and the items of a list by one line break,
+    where the served HTML text separates both by an empty line (art. 163 c.p.c.). Openings
+    only, never texts. `AktIndex.format` numbers what an index holds (`INDEX_FORMAT`, 1 since
+    the openings): an index stored with a lower one counts as absent and is fetched again, so the
+    day of an upgrade does not serve the index stored that morning without them.
     `AKN_ENABLED=false` disables the whole path and is read at call time.
     `normalize_article_key` in `akn_parser.py` is the pure canonicaliser for
     article numbers and needs no network; `comparable_article_key` is the same with an
@@ -119,6 +126,53 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     guess. It also holds the request guard `reject_future_version_date`, and
     `is_historical_request`, which guarded the Brocardi calls and has no caller since
     they stopped (D-078).
+  - `citex/` — the citation spans of the public texts this service serves, read by citex, a model in a
+    container of its own (`citex-service/1`). Off by default (`CITEX_ENABLED`): then no answer changes.
+    On, the surfaces in `CITEX_SURFACES` (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`):
+    `note`, an article answer whose text holds «AGGIORNAMENTO (N)» notes carries `article_text_sha256` (a note
+    outside the text, `testo_sha256`); `article`, every Normattiva article (never an EU one) carries the
+    fingerprint of its whole text; `decision`, a decision found carries `testo_sha256`, one fingerprint per block
+    of `testo`. `article_text_surface` says which, and a request whose surface is not the one the text was
+    registered with is `disabled`. `POST /extract_citations_spans` gives the spans of a fingerprint: never of a
+    text sent in (G-623). `service.py` reads a text once, when it is first asked for, in windows of
+    `CITEX_MAX_CHARS` that overlap by up to `WINDOW_OVERLAP` and are cut at a line's end, one window at a time
+    (so a note waits at most a window behind a long decision), up to `CITEX_MAX_TEXT_CHARS`; it keeps citex's
+    raw answer in the `citex` cache per engine, mode and region (`|deduced|` when `CITEX_DEDUCED`, on by
+    default); every failure is an item `status` the web answers with its own parser. citex's own deduced
+    references are links only when its model agrees or the rule is `same_article` or `ivi`; otherwise
+    `unresolved`, `not_certain`. A decision block's projection strips its ASCII edges, as the decisions'
+    reader does (`Offsets(strip_edges=True)`). `spans.py` converts code
+    points to UTF-16 and the rule-23 projection, reads each norm again with `identifies_act` and the
+    codes table (not identified: no link), and holds the core's two rules. **The amending act**: the
+    article of «La L. … ha disposto (con l'art. N)» goes to that act (`resolved`, `source: context`) when it
+    is the sentence's subject (`_amending_acts`). **The act being read** (`context_act`): a bare article goes
+    to it, never the article of the formula, one inside quotation marks, one whose own words name an act
+    («33 del suddetto D.Lgs.», «del/della …» after it), or the agent of a change. Where it cannot tell, it leaves the reference
+    to the reader. The shape is `conventions/contract/citations.json`; `tests/test_citex_spans.py`
+    never runs the model. On Normattiva's notes there is one small
+    comparison with the web's parser (30 notes, one reader's key, #863), not a blind measure: say so beside its figures.
+    **`community`** (spec §5), the glosses and discussion messages: not served by this service but sent by the web's
+    server when it saves one, `POST /citations_register {text}` (a string of 1 to `CITEX_MAX_TEXT_CHARS`, else 400) →
+    `{sha256}`, `{sha256, status: "disabled"}` with nothing registered while the switch or the surface is off; the
+    reading starts in the background at once, through the same queue and lock. `POST /citations_forget {sha256}` →
+    `{forgotten}` deletes the entry and the text in memory, whatever the switch. Internal: the ingress's list and Vite's
+    proxy do not hold them (`test_citex_spans.py` reads the Caddyfile). The reading is kept under
+    `community|deduced|<sha256>` (`community|<sha256>` when `CITEX_DEDUCED` is off), **no engine id in the key**, as
+    `{engine, spans, text}`: the public text beside its spans, so a restart answers from the cache
+    (`_recalled`, put back only when its sha256 is the key) and an entry read by another engine is read again. A
+    user's text has its own slot in memory (`community|<sha256>`), apart from a served text with the same words. A text
+    forgotten while it is being read is not stored. No act is being read (context forced to `{surface: "community"}`).
+    The same words in two glosses share one entry: deleting one forgets it for both until the other is registered
+    again (the one-off command, or an edit). **The nightly comparison**, `POST /citations_community_keep
+    {sha256s, complete: true}` (internal, not routed by the ingress; `complete` must be true, a 400 otherwise, the list
+    may be empty and holds at most 200,000): the server's complete list of the fingerprints of the glosses and messages
+    that still exist and are public; every `community` entry whose fingerprint is not in it is deleted (either mode),
+    dropped from memory and marked forgotten → `{kept, forgotten}`, counts only (501 where the cache cannot be listed,
+    Redis). A file of the cache does not keep its key, so an entry is a user's text when its value holds a `text`
+    whose key, in either mode, hashes to the file's name (exact, and true of the entries written before they carried
+    `surface: "community"`; `PersistentCache.entries` reads the namespace one entry at a time, in a thread). What is
+    younger than `KEEP_GRACE` (an hour), and a text registered within it, is kept: the list is a moment older than they
+    are. Entries of the other surfaces are never touched. With it a forget that was lost lasts a day at most.
   - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
     Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
     persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves
@@ -155,8 +209,10 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     articles have no parts). `NormattivaScraper.get_document` reads a part with `_get_part`:
     the page kept under its key, else `read_part_page`, which reads the article page (the request's URN, its date)
     and then the part's `caricaArticolo` page in one aiohttp session with its own cookie jar (Normattiva answers
-    500 without the article page's cookies; the shared session's single jar would mix two parts read at once), the
-    address from the article page's tree, the shared client's rate limit and retries. A range the page no longer
+    500 without the article page's cookies; the shared session's single jar would mix two parts read at once) — or,
+    while its act is open (`ActSessions`, G-652), the part's page alone in that session (`_read_part_in_open_act`:
+    Normattiva takes about 18 s for the page of an article of fourteen parts and 2 s for a part; never for a past text,
+    and any doubt reads the article page first) —, the address from the article page's tree, the shared client's rate limit and retries. A range the page no longer
     lists is refused with today's parts (Q3), never another range served; part 1 asked as a part (a tree the request
     could not read) is refused, never kept under a second key. The text is the same extractor's on the
     part's page, checked to open on the part's first comma; never the AKN export (the whole article). The answer's
@@ -173,7 +229,8 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     parsing moved from MERL-T (`paragraphs`, `citations`, `urns`, `rv_bands` + `rv_bands.json`,
     `identity`, the reading half of `volume`), the paragraph records with the volume's parse report
     (`records`, `PARSER_VERSION`), the store (`store`), its build command (`build`), the `Rv.` table's
-    builder (`rv_bands_build`) and the two routes (`routes`). It never imports MERL-T; MERL-T may read
+    builder (`rv_bands_build`) and the routes (`routes`: by norm, by words, and the volumes read as
+    books). It never imports MERL-T; MERL-T may read
     the records. `identity.py` is a copy of MERL-T's graph key, pinned to the golden file's decision keys
     (`tests/test_massimario_identity.py`), without the labels: the web writes a decision's label from
     its fields. Until MERL-T's adapter reads records (PR 3 of the design), MERL-T keeps its own copies of
@@ -196,12 +253,88 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     Consiglio di Stato, the C.G.A.R.S. and the TAR from giustizia-amministrativa.it: the portal's
     search form, read from the page each time, then the page the portal renders for the measure
     (G-650; the court's former XML gives the day only); the 29 seats, a copy
-    of `conventions/sources/tar-seats.json`; design 2026-10-12-administrative-courts), `resolver.py` (one outcome, lookups
+    of `conventions/sources/tar-seats.json`; design 2026-10-12-administrative-courts), `hudoc.py` (the
+    European Court of Human Rights from HUDOC, the Court's own database with no official API: one search by
+    application number, exact rows of the two official kinds of document only, `HEJUD` and `HFJUD`, never a
+    translation; then the text of the version first published, the other one only when that text says the
+    judgment was done in the other language; one request at a time, one attempt, and after a 403 or a 429
+    none for thirty minutes, `SourceRefused`; the identity is the first application's number and year with
+    the day of the judgment, `Identity.data`; design 2026-12-12-ecthr-reader), `resolver.py` (one outcome, lookups
     cached per archive), `http.py` (the readers' own `ThrottledHttpClient` and honest
     User-Agent); behind `POST /search_decisions` and `POST /fetch_decision_pdf`: `search.py`
     (an article or a topic as one Solr query), `search_route.py`, `pdf_route.py`; behind
     `POST /search_eu_case_law`: `eu_case_law.py` (the Union's courts' decisions that cite an article,
     from CELLAR).
+  - `authorities/` (in `services/`) — the measures and soft law of the independent authorities, the
+    Garante privacy and CONSOB, behind `POST /fetch_measure` and `POST /search_measures` (design
+    2026-12-12-authorities-soft-law; ported from mcp-legal-it's readers, whose Apache-2.0 notice the
+    two site modules carry, with `LICENSE-mcp-legal-it` beside them). `model.py` (the identity: the
+    authority, the kind where the authority numbers each kind apart, the date and the number, a
+    string; the reference a request carries; a number's closed alphabet, with no «:» and no «_»),
+    `citation.py` (a measure cited in words → its reference, pinned to the golden file's
+    `measure_citations`: the authority must be written by a name that is its alone, a bare «Garante»
+    counts only beside a «doc. web»; of two kinds written the first is the measure's, the other an
+    act it cites; the measure's own date is the one written before its number or within a few
+    characters after it, a date further on is another act's, and one that disagrees with the year
+    beside the number makes the words unreadable), `http.py` (the readers' gate, below), `html_text.py` (the text
+    rule), `garante.py` (the portal's search and a document's print page), `consob.py` (the
+    Bollettino's search and a document's page), `resolver.py` (one outcome; the copies),
+    `routes.py`.
+    - **The gate** (`SiteGate`): one request at a time to each site, at least a second after the last
+      one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
+      (`max_retries=0`: a timeout is not retried either). A 403 or a 429 closes the gate to that site
+      for ten minutes, and every request fails at once without leaving (`GateClosed`); the client's own
+      403 for an address the egress list does not hold is not the site's and does not close it. Never send
+      these sites a request outside the gate, and never lower its intervals.
+    - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
+      `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
+      address a search result gave (`page_of`: https, `www.consob.it`, under `/web/area-pubblica/-/`,
+      a slug `is_slug` accepts), and a request names a page by that slug, never by an address.
+    - **Identity.** The Garante's is read from the document's own page, so that it is the same
+      however the document was reached: the register line, a paragraph of its own and nothing more
+      («Registro dei provvedimenti n. 112 del 30 marzo 2023»: a paragraph of prose that opens by
+      quoting another measure's line is not one; the day from that line, or from the title when the
+      line's is not a day: the source has typing mistakes there). CONSOB's is read from the
+      Bollettino's list (the kind and the number a title opens with, the act's date the list gives:
+      a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
+      through the list. A document with no number is identified by what opens it and the day it
+      bears (the owner, G-752 and G-753): a Garante document with no register line by its web
+      document number and its title's day (key `garante_privacy:docweb:1712680`), a CONSOB document
+      with no number by its page and what it is (`genere`, from the start of its title, a closed
+      list: avviso, orientamenti, comunicazione_congiunta, documento), the day from the list or its
+      title (key `consob:pagina:<page>`). One that bears no day (an FAQ) has no identity: read, never
+      stored.
+    - **Looking one up.** The Garante: the portal's search for the phrase «Registro dei
+      provvedimenti n. N del», bounded to the year (its date field is the document's own date), the
+      documents dated to the day asked for opened first, at most four, each kept only if its own
+      register line says that number and that day; more candidates than were opened, and none the
+      measure, is `non_verificabile`. A web document number in the citation, or found before, is
+      read first and alone, and an absence remembered for the number never hides it (the copies'
+      key does not hold it). CONSOB: the number as a word in the list of its kind;
+      **the Bollettino bounds the day of publication, not the act's** (measured on 12 December 2026:
+      a communication of 4 July published on the 7th is listed under the 7th, and only there), so
+      a lookup asks from the act's day, or its year's first, to a year later. At most three pages
+      of the list are read: a longer one that names no such measure is `non_verificabile`, never
+      `inesistente`, and is not remembered; a list that states no total is whole only when its page
+      is not full. **`inesistente` is claimed only where the source is known to be whole**: a Garante
+      number of a year before 2012 (the register starts at the end of 2011) and a CONSOB act of a year
+      before 2020 or of no year the request names (the Bollettino's depth is not measured: the issuers'
+      regulation of 1999 is not in it) are `non_verificabile`. What a search listed opens with its page alone (`remember_listed`), unless the
+      list gave that kind, number and day to two pages.
+    - **The text** (root rule 23): blocks between block-level boundaries, a `<br>` a line end, the
+      markup's ASCII whitespace one space, each line stripped at its edges, nothing else changed
+      (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
+      line: the lines above it are the portal's (links to press releases, which grow over time, the
+      web document number, the title) and are served apart as `intestazione`, outside the
+      projection, or every mark would move the day a link is added. A document with no register
+      line, and a CONSOB document, is its whole element. `tests/test_measures_text_frozen.py`
+      (synthetic pages) and its `_local` twin (real pages in the git-ignored
+      `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; the freeze binds
+      from the pull request that first stores a mark on a measure.
+    - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
+      (`measures_found`), an absence and a page of a search an hour, a failure never;
+      `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
+      what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
 - **`tools/`**:
   - `norma.py` — core models `Norma` / `NormaVisitata` (both with
     `to_dict()`/`from_dict()`; `NormaVisitata` implements hash/equality and is
@@ -227,7 +360,7 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     no URL is visited, by the client or the browser, unless `is_allowed` and its host is
     Normattiva's or EUR-Lex's (`_source_of`): `POST /fetch_tree` passes the caller's URL here
   - `text_op.py` — text parsing **and** date handling (see Date System)
-  - `article_suffixes.py` — the ordinal table (`bis` … `vicies`) every
+  - `article_suffixes.py` — the ordinal table (`bis` … `quinquagies`, 2 to 50) every
     article-number regex reads, longest-first so a short entry cannot claim the
     head of a longer one. A leaf module, imported by `nl_parser`,
     `citation_linker`, `alias_resolver` and `services/akn_parser`; mirrored by
@@ -241,6 +374,9 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     are what `/fetch_rubriche` and the fingerprints answer
   - `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
     `get_playwright_manager()`
+  - `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
+    `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
+    it on request (G-765). The container installs it as before
   - `config.py` — rate limiting, cache size, Redis (`REDIS_ENABLED`, `REDIS_URL`)
   - `map.py` — act-type mappings, plus the act tables the resolver reads
     (`ATTI_NOTI` 61 aliases, `ATTI_DENOMINATI` 200 aliases over 81 acts, built
@@ -390,7 +526,12 @@ Loaded when Claude works in this folder; the root `CLAUDE.md` holds the reposito
     recent date keeps the day;
     `normattiva_scraper.dated_page_ttl`, `store_page`), but only once the extractor found the
     article's text in it (a part's page once `_part_text` checked it); the text in force and a
-    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow.
+    text at today keep `PERSISTENT_CACHE_TTL`, since the next version may come into force tomorrow,
+    except the text in force of an article of the Costituzione, c.c., c.p., c.p.c. and c.p.p.
+    (a whole page once the extractor found the text in it; a fragment and its extras), as a request
+    naming the code writes it, with its annex: `CODE_ARTICLE_TTL`, 8 days
+    (`code_article_ttl`, owner 17/12/2026). Another machine reads those codes again every week, and
+    a whole code the night its act's update date changes, and lays them in this cache (T195).
     `stamp(key)` reads an entry's write time from its head (None when `get` would answer
     nothing; it counts as a use for the prune): it names the stored value. `tools/page_memo.py`
     keeps, in memory and bounded, what a stored page says under that stamp, so a Normattiva
@@ -543,7 +684,13 @@ POST unless noted, JSON bodies.
   408 (a stalled body) and 413 (over 16 MB; 1 MB behind the ingress, whose own page
   answers). Italgiure (TLS pinned, own client) and the Corte costituzionale open data
   (bundle on disk; when its refresh fails, the copy on disk still confirms a decision it
-  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`).
+  holds for an earlier year, and a number it does not hold is a 503, never `non_trovata`; a year
+  before the current one is read from a copy of the 2001-today bundle, 56 MB and about 9 s to fetch,
+  for up to 30 days when the copy was written from the 15th of January after that year, not for a day
+  only: 242/2019 took 7.9 s for that download, 0.07 s from the copy, 13 December 2026). The court's
+  head (name and bench) is laid out apart from the epigrafe it opens, so its short lines never change
+  how the epigrafe's are joined; a record with no text yet gets no head, so it still reads as a
+  decision without its text.
   The Corte costituzionale's decisions link to the court's page; the
   Cassazione's have no source link. Lookups cached per archive: found 30 days, absent 1
   hour, a decision found without its text 24 hours (with the notice
@@ -552,8 +699,52 @@ POST unless noted, JSON bodies.
   instead of the PDF 24 hours too (notice `testo_da_archivio`), errors never. Expired entries are swept at
   start and every six hours (`sweep_decision_caches`). Design:
   docs/superpowers/specs/2026-10-01-sentenze-design.md
-- `/search_decisions` — the Cassazione decisions that mention an article or a topic:
-  `{norma?, tema?, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`
+- `/search_decisions` — the decisions that mention an article or a topic:
+  `{norma?, tema? | maschera?, corte?: cassazione | corte_costituzionale | giustizia_amministrativa | corte_edu, archivio?: civile | penale, modo?: indice | testo, pagina?, anno_dal?, anno_al?}`.
+  `maschera` (G-738) is `{tutte?, frase?, nessuna?}`, each at most 200 characters: every word, these words in
+  order, none of these words, each term quoted (Solr `ocr`, FTS5), so no syntax of the user's reaches a source;
+  a topic and a mask together are a 400, a mask with no word to look for too. `corte: "corte_costituzionale"`
+  (words only; a `norma` is a 400) answers from a local index of the court's open data, 1956 to today
+  (`decisions/corte_cost_search.py`: SQLite FTS5 over the text `to_decision` serves without the court's head, so a
+  judge's name never finds every decision they sat on, built from the range bundles
+  on disk into `download/cache/corte_cost/index-v2.sqlite3`, rebuilt when a bundle is newer or after a day; 18,554
+  decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build writes year by year, one year's rows
+  in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
+  a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
+  `_search` once the OS cache is warm (the first query after a cold read takes 0.3–0.5 s); `snippet()` runs on the
+  page's 20 ids only (it ran on every match before and a common word took 0.5–3.4 s). Each mask field is at most 80
+  characters and 12 words (a word at most 40 characters), for every court: more is a 400 `richiesta_non_valida` on
+  `maschera`, because the sources would cut it unseen (the topic is still cut). While the first build runs past 25 s
+  the route answers 503 `fonte_non_raggiungibile` with `in_preparazione: true`; a build that fails is logged
+  (`failure(exc)`) and not retried for an hour, the old index serving meanwhile, and with none the 503 has no
+  `in_preparazione`. `corte:
+  "giustizia_amministrativa"` (words only; a `norma` or a range of years is a 400) asks the portal's own search
+  (`decisions/ga_search.py`, G-737): its word fields «tutte le seguenti parole», «la seguente frase», «non deve
+  contenere» take the mask (a topic is the phrase), a page of 20, newest first, the Consiglio di Stato, the
+  C.G.A.R.S. and every TAR; page N is one GET of the form's action with the words and `cur` (the portal's own
+  paging link, no session), after the search page for the action. Each row is read as the lookup reads one
+  (`read_row`, without the title's link, which this list draws as «#»), its court and seat from the name it
+  writes (a name the seats' table does not hold is a changed source); a parere or a row with no ECLI is left out
+  and counted in `esclusi`; `frammento` is the portal's snippet and its `<em>`. Cached a day under
+  `ga-search:v1`; `archivio_dal` null, no `anni`. Measured 12 December 2026 (11 requests): 0.4 s a request,
+  «perdita chance» 11,576 measures. `corte: "corte_edu"` (words only; a `norma` is a 400; years allowed, as a range
+  of the judgment's day) asks HUDOC's own full-text search through the reader's `HudocReader.search_page` (its pace
+  and its half-hour pause after a refusal; `decisions/ecthr_search.py`): judgments only, shown in English and French
+  (`lingue: ["en", "fr"]`). The words are also looked for in the Italian translations (G-807, G-820; `lingue_cercate`
+  adds `it`), which are searched, never shown: page N of the translations gives its ECLIs only (checked to be a
+  judgment's before they enter a query), one more request finds the English and French rows of those ECLIs, read as
+  the others, and the two sets are merged, newest first; an Italian row with no ECLI or no original is counted in
+  `esclusi`. The translations are few (974 documents in December 2026, about half the judgments against Italy since
+  2015): the answer carries `avviso` saying so. Three paced requests a page, 45 s for the whole; a failure of any is
+  the page's 503, never the official page alone. Each word is
+  quoted, the phrase one quoted string, an excluded word `AND NOT ("…")`. The rows are merged per first application
+  and day (a judgment's English and French rows are one; the first application is the one its ECLI names, as the
+  reader chooses it, `hudoc.first_application`, so a hit and the judgment it opens have one identity; two rows on two
+  pages list it on both), the case's name in Italian in `attributi.parti`, its ECLI in `attributi.ecli`
+  (`italian_name`), `attributi.data_decisione` the day, `sezione: grande` for the Grand Chamber; `totale` is HUDOC's
+  count of documents in both languages, so `totale_approssimato: true`; no `anni`, no `frammento`; a row the reader
+  cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-search:v2`. Measured 13 December
+  2026 (2 requests): «medical negligence» 2015–2020, 465 documents. The rest of this entry is the Cassazione's:
   → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
   the matches per year of the decision's number (its deposit year), newest first, over every year
   whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a
@@ -583,6 +774,40 @@ POST unless noted, JSON bodies.
   an order or an Advocate General's opinion opens on EUR-Lex by its `celex` (decided 13 October 2026).
   Measured on 13 October 2026 for a regulation or a directive: 0.06 to 0.8 s, 35 to 114 decisions
   (5 to 25 KB with `identita`). Design: docs/superpowers/specs/2026-10-12-case-law-section-design.md
+- `/fetch_measure` — one measure of an authority, or one of its documents: a Garante reference
+  `{autorita: garante_privacy, numero, data | anno, docweb?}` (the register number, a string of
+  digits, with its day or its year; a web document number beside it is the page read first), a
+  CONSOB one `{autorita: consob, tipo: delibera | comunicazione | richiamo_attenzione, numero, data?,
+  anno?}`, or a document with no number: `{autorita: garante_privacy, docweb}`, `{autorita: consob,
+  pagina}` (a slug of the Bollettino, never an address). Unknown fields are refused, their names
+  never repeated in the answer. → `esito`
+  trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
+  `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
+  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
+  not tell an unknown number from one published as a file; `non_verificabile` when the
+  Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the
+  authority; a refusal, a closed gate, a timeout, a page the reader does not know),
+  richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
+  at worst a search and up to four documents (Garante) or up to three pages of the Bollettino and the
+  document (CONSOB); what was read is kept a day. Routed by the ingress's `@legal` behind the login,
+  priced 2 points by the scrape gate, forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`);
+  Vite's proxy is lexcraft-web's. Design:
+  docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md
+- `/search_measures` — a page of an authority's own list, newest first: `{autorita, q?, tipo?, dal?,
+  al?, pagina?}` (`q` at most 200 characters, sent to the source as typed: the Garante's portal
+  reads a quoted phrase; `tipo` one of the answer's `tipi`: for the Garante a kind's id, none being
+  the family of the measures, opinions and guidelines, `tutto` the whole portal; for CONSOB
+  `delibere`, `comunicazioni`, …, none being the whole Bollettino; `dal` and `al` days `AAAA-MM-GG`:
+  the document's own date for the Garante, the day of publication for CONSOB, as each site's
+  search reads them; `pagina` 1 to 10) → `esito` risultati 200 (`totale`, `pagina`, `per_pagina`: 10
+  for the Garante, 50 for CONSOB; `totale` absent when the list did not state it; `risultati`: for the Garante `{docweb, titolo, data, tipologia,
+  argomenti, estratto, url}`, for CONSOB `{titolo, pagina, url, data, data_pubblicazione, identita}`,
+  `identita` only where the title names a kind and a number; `tipi`), richiesta_non_valida 400,
+  fonte_non_raggiungibile 503 (never an empty list), errore_interno 500. One request to the source,
+  none to the documents listed; a page is kept an hour under a hash of the request. POST only, the
+  words never logged. Routed by the ingress's `@legal` behind the login at the default price (1
+  point), forwarded by the local mode, as `/fetch_measure`
 - `/fetch_decision_pdf` — `{corte: cassazione, archivio, numero, anno}` → the court's original
   PDF of a decision as `application/pdf` bytes (an attachment), the ones a lookup cached or
   fetched once; `non_disponibile` 404, fonte_non_raggiungibile 503, richiesta_non_valida 400.
@@ -590,8 +815,8 @@ POST unless noted, JSON bodies.
 - `GET /fetch_alias_catalog` — `act_names` (the names that name an act on their own, no bare
   type word: what «Analizza documento» looks for in the browser), the presets we ship plus the act names the
   resolver already understands. A GET, like `/fetch_massimario`; a POST answers 405
-- `GET /fetch_rassegne?urn=&anno=&archivio=&cursor=&limit=`, or `POST /fetch_rassegne` with the same
-  fields in a JSON body plus `q` — the Massimario's review paragraphs
+- `POST /fetch_rassegne` with `{urn, anno?, archivio?, cursor?, limit?, q?}` in a JSON body (POST only,
+  G-678: a norm read never sits in an address; a GET is 405) — the Massimario's review paragraphs
   citing a norm, from the store (`massimario/store.py`), for the article page: `urn` up to 500
   characters, put through `normalize_norm_urn`; `anno` 1900–2100; `archivio` civile | penale; `cursor`
   up to six digits; `limit` 1–50 (10). 200 `{urn, total, anni: [{anno, passi}], archivi, anno, items,
@@ -606,18 +831,56 @@ POST unless noted, JSON bodies.
   syntax), a blank `q` is no search; the counts, `archivi` and the pages all follow it. A body that is
   not an object, or a field that is not a string or a whole number, is a 400. In the Vite proxy and the
   ingress's `@legal` list, behind the login (ADR-001); the web calls it with POST through `legalFetch`
-- `POST /search_rassegne` — `{q, archivio?, cursor?, limit?}` in a JSON body: the paragraphs of every
+- `POST /search_rassegne` — `{q, archivio?, anno_dal?, anno_al?, ordine?, cursor?, limit?}` in a JSON body: the paragraphs of every
   volume holding each word of `q` (`store.search`), for the page «Rassegne» (spec
   `2026-11-01-rassegne-search-page`, G-404). `q` required, with `/fetch_rassegne`'s limits and reading;
   `archivio` civile | penale; `cursor` up to six digits; `limit` 1–50 (20); `urn` and `anno` are refused
-  (that is the panel's route). Newest review first (year, then volume), then the volume's reading order.
-  200 `{total, volumi, archivi: [{archivio, passi}], items, next_cursor}`: `total` under the archive
-  chosen, `archivi` whatever is chosen, `volumi` the store's (0: no store built); each item the panel's
+  (that is the panel's route). `anno_dal`, `anno_al` (1900–2100, the first not after the second) keep the
+  reviews of those years; `ordine` `desc` (the default) or `asc` (T175, the topic search's one year filter).
+  Newest review first (year, then volume), or oldest first, then the volume's reading order.
+  200 `{total, volumi, archivi: [{archivio, passi}], anni: [{anno, passi}], items, next_cursor}`: `total` under
+  the archive and the years chosen, `archivi` in those years whatever archive is chosen, `anni` per year in
+  the archive chosen whatever the years (the filter's chips), `volumi` the store's (0: no store built); each item the panel's
   `RassegnePasso` with no highlight, plus `articoli` (`{urn, citazione}`, each article once, in the order
   the text first cites it; an act without an article left out). 400 `richiesta_non_valida`, 503
   `rassegne_non_disponibili` as above. POST only (a GET is 405: no address keeps the words), never
   logged. In the Vite proxy and the ingress's `@legal` list, behind the login, at the quota's default
   price (a local file, nothing asked outside)
+- `POST /fetch_rassegne_volumi`, `POST /fetch_rassegne_indice`, `POST /fetch_rassegne_capitolo` — the
+  volumes read as books, for the view «Volumi» of the page «Rassegne» (spec
+  `2026-12-12-massimario-volumes`). A JSON object each, POST only (a GET is 405: what is read never sits
+  in an address), nothing of it logged; `q` and `urn` are refused (400): nothing is searched here. Routed
+  by the ingress's `/fetch_rassegne*` and Vite's `/fetch_rassegne` prefix, behind the login, at the
+  quota's default price, like `/parse_query_batch` under `/parse_query*`; the desktop's local mode
+  names each (`apps/server/src/local/sources.ts`). What a reader needs and no more: no parse report, no
+  build date, no `pieces`, no norm spans.
+  - `/fetch_rassegne_volumi` `{}` → 200 `{volumi: [{id, anno, archivio, numero, titolo, passi}]}`
+    (`store.catalogue`): newest review first, a year's civil volumes before its penal ones, then by number;
+    `archivio` civile | penale | misto; `volumi: []` when no store is built.
+  - `/fetch_rassegne_indice` `{volume}` (a whole number of up to nine digits, or its digits as text) →
+    200 `{volume: {…, passi}, parti: [{nome, titolo, capitoli: [{id, nome, titolo, autori, passi,
+    sezioni: [{id, numero, titolo, passi}]}]}]}` (`store.volume_index`), in reading order. A section
+    outside any chapter is an entry with `id: null` and no name, holding that section alone; what sits
+    outside any part is under a part with `nome` and `titolo` null. Sub-sections come flat, after their
+    section (`numero` «1.1»). 404 `volume_non_presente` (also with no store).
+  - `/fetch_rassegne_capitolo` `{volume, sezione}` → 200 the chapter that holds the section, whole
+    (`store.chapter`): `{volume, archivio, parte, capitolo: {id, nome, titolo, autori} | null, sezioni:
+    [{id, numero, titolo, url, items: [{id, testo, articoli, pronunce}]}], passi, precedente,
+    successivo, fonte}`. A chapter is addressed by any of its sections, which is what a passage found
+    by the other two routes carries (`volume.id`, `sezione.id`); an item's `id` is the passage's `id`
+    there, and its `testo` the same text (`test_the_text_read_in_a_volume_is_the_text_the_other_readers_serve`).
+    A section outside any chapter is read alone (`capitolo: null`). `precedente` and `successivo` are
+    the units before and after in the volume, `{sezione, tipo, nome, titolo}` (`tipo` capitolo | sezione;
+    a section's `nome` is its number) or null at its ends. Not paged:
+    measured on the 63 volumes (12 December 2026; 1,431 units), a chapter is 55 passages and 49 KB of
+    JSON at the median, 131 KB at the 90th percentile, 388 KB at most (356 passages). 404
+    `capitolo_non_presente` for a volume or a section the store does not hold.
+  - 400 `richiesta_non_valida` with `errori`, 503 `rassegne_non_disponibili` as the other two.
+  - Titles (a volume's, a part's, a chapter's, a section's, the authors' names) are served with the
+    portal's HTML entities decoded (`store._label`: 1,091 of the 9,160 section titles hold «&apos;» or
+    «&quot;»), by these three routes and by `/fetch_rassegne` and `/search_rassegne` alike. Whole
+    entities only, with their semicolon: a plain «&» in a title stays (`html.unescape` alone reads
+    «&parte» as «¶rte»). A passage's `testo` is never touched.
 - `GET /massimario/volume/<id>/records` — internal (MERL-T's ingestion, PR 3 of the design; not
   routed by the ingress, not proxied by Vite): a volume's records in reading order and its parse
   report, `{volume, parser_version, built_at, source, report, records}`; 404 `volume_non_presente`,
@@ -633,8 +896,14 @@ POST unless noted, JSON bodies.
 - `POST /parse_decision {"citazioni": [...]}` — internal (the server's `POST /api/dossiers/:id/decisions`;
   not routed by the ingress, not proxied by Vite): 1–10 decisions cited in words (at most 300
   characters each) → one reading each, in order: `{riferimento}` (what `/fetch_decision` takes),
-  `{corte_non_supportata: "<court>"}` (a court recognised that VisuaLex cannot read: the Consiglio di
-  Stato's pareri, the Garante, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
+  `{corte_non_supportata: "<court>"}` (a court recognised that LexCraft cannot read: the Consiglio di
+  Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
+  A measure of an authority is read first, by `authorities/citation.py`, and answered as
+  `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
+  «delibera Consob n. 23623»), which the server confirms with `/fetch_measure` and stores as a
+  `provvedimento` item; the decisions' reader is unchanged and still names the Garante as a
+  court it does not read, which only words the measures' reader refuses now reach («Garante privacy,
+  provv. n. 112», with no year).
   The Consiglio di Stato, the C.G.A.R.S. and a TAR are read with the section, the family the words
   name (`tipo`) and, for a TAR, the seat or the region (a region with one seat gives its seat; a
   T.R.G.A. needs its seat): design 2026-10-12-administrative-courts §4.
@@ -642,7 +911,8 @@ POST unless noted, JSON bodies.
   «T-612/17», «Corte giust., causa 26/62»: a case before 1989 only after the court's name): the case's letter names the court, whatever name precedes it.
   No request leaves. Anything else is a 400 `richiesta_non_valida`. Design:
   docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2.1
-- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). An
+- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
+  app before the download, G-765) a 503 `{"esito": "componente_mancante", "componente": "chromium"}`. An
   undated URN is exported as the text in force today, `!vig=<today>` in Europe/Rome
   (`export_url`, G-355); a dated one or `@originale` as asked, and a day after today is a
   400, as for an article. The file is cached in `download/` under the act's authority, type,
@@ -666,6 +936,30 @@ null when the page cannot be read or the text is the AKN export's, which opens w
 `note_non_lette` (true when some note, or the page, could not be read: «note di aggiornamento non lette: verificare
 su Normattiva») and `note_nel_testo` (true when `article_text` already holds them: the codes, the AKN export). They
 are read from the served page, today's when a later version was set aside.
+
+From those notes, `illegittimita_costituzionale` (F2, 13/12; absent when no note declares anything):
+`{intero, pronunce: [{nota, tipo, numero, anno, commi, parziale, diretta}]}`
+(`normattiva_unconstitutional.py`). Normattiva serves an article the Court struck down as «in vigore»
+(art. 559 c.p.). The reading is cautious, because a false `intero` tells a lawyer that a rule in force is
+dead: a judgment on another provision (the law that amended the article) is `diretta: false` and in part;
+`intero` only for a direct declaration with no paragraph and no words («nella parte in cui», «nel testo…»),
+or when the paragraphs struck are exactly those counted in the text. Its failure costs nothing else.
+
+So is `commi` (rifinitura R2, G-809; `comma_starts.py`; contract `conventions/contract/article-fields.json`):
+`[{numero, inizio, inizio_proiezione, testo}]`, where each comma begins in `article_text`, in UTF-16 units and in
+the anchors' projection (every `\n` removed), with the served characters found there. Each opening the act's AKN
+index keeps is aligned, in order and at the start of a line, on `article_text`; the AKN text is never served
+(rule 23). All or nothing: one comma that does not align, or a line printing a comma's number that is not a start,
+and the field is absent, because a wrong comma number ends up in a citation. Only the text in force from the HTML
+page, never a part, a dated or original version or an EU act; the index is read only if kept (`cached_act_index`),
+a cold one is fetched apart (`warm_act_index`) and the next read carries the field. `numero` is the number the line
+prints, the position when the article prints none, null for an unprinted comma among printed ones.
+
+A refusal of one article that is not in the act (`code: article_not_in_act`, 404) carries beside `error` and
+`code`, when the act's tree could be read, `last_article` (the last of the part looked in, «840-sexiesdecies») and
+`nearest_article` (for an article with a Latin ordinal, its own number with no ordinal, else the same number with
+the closest ordinal, T203; otherwise only an article a single slip away: a key pressed twice, two swapped, one
+dropped, added or changed; `tools/article_hints.py`, collaudo C1). The tree is the one the existence check has just read.
 
 So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
@@ -732,6 +1026,12 @@ range, or a whole act, whose index `get_tree` could not read answers
 `article_input_error`; until 13 October 2026 `get_tree`'s failure, a message and 0, was read as a
 list of characters and an EU range came back empty with no error), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
+The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
+`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
+(`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
+and an exception of no `VisuaLexError` class is `internal_error`. The web words its notice from the code (what
+happened, why, what to do), never from the status alone; the message stays as it was, which the server's
+`resolveReference.ts` reads («non presente»).
 What the handler does not write is not its own, on that route too: the per-IP rate
 limit's 429 `{"error": …}`, the login gate's 401/429 through the ingress, and the
 framework's own 405, 408 and 413 pages.
@@ -823,6 +1123,34 @@ Errors use the hierarchy in `services/visualex/visualex_api/tools/exceptions.py`
 (`ValidationError`, `ResourceNotFoundError`, `RateLimitExceededError`), surfaced
 by `NormaController.handle_error()`. Logging is structlog.
 
+### What the log holds
+
+The route, the outcome and counts. Never what a request asked for (G-621, G-678): the norm someone
+reads, the decision they open and the words they search say what a lawyer is working on.
+
+- **Never, at any level:** a request's body as it came, or a text (an article's, a decision's, a
+  document's). A body can hold what the client should not have sent: until December 2026 the web
+  sent the label of the place a search landed in, which is a dossier's, a practice's or a dropped
+  file's name, and `app.py` wrote the whole body at INFO.
+- **At INFO and above, which is what the deployed app writes:** no act, number, article, date, URN
+  or address of a norm, no key of a decision, no searched word, no file name built from them. A
+  line that helps in development says the same at debug beside it (`log.info("Fetching Normattiva
+  document")`, then `log.debug(..., norma=...)`).
+- **A failure is `**failure(exc)`** (`tools/failure_log.py`): the exception's class and the frames
+  it crossed, as «file:line function». Never its message, `log.exception` or `exc_info`: an
+  aiohttp error carries the address it could not reach, a source's error the query it was sent, a
+  refusal the norm it refuses («Articolo … non presente in …»), and a traceback ends with the
+  message. A message made of this service's own fixed words (`PdfRefused`) may go as `reason`.
+- **The deployed app logs at INFO** only because the root logger's first configuration, by a
+  module `app.py` imports, asks for INFO; `app.py`'s own `basicConfig(DEBUG)` comes later and
+  changes nothing.
+
+Tests: `test_request_logs.py` runs the reading routes, `/parse_query`, `/search_decisions`,
+`/export_pdf` and `/extract_citations` with the network faked under the shared client and reads
+what was written; `test_fetch_norm_links_logs.py` and `test_parse_query_batch.py` do the same for
+their routes; `test_log_lines_guard.py` reads every log call in the source (the names a field may
+have, no traceback, counts only in an interpolated message) and checks the deployed level.
+
 ## Shared utilities — check before writing a new one
 
 Duplicating any of these is a defect, not a shortcut.
@@ -878,7 +1206,9 @@ call time), `AKN_CACHE_MAX_ACTS` (`40` — parsed article indexes held in memory
 a few tens of KB for an ordinary act, a few hundred KB for a codice because of
 the per-article fingerprints), `HEALTH_DETAILED_TTL` (`120` — seconds the
 `/health/detailed` probe is cached, read at call time), `RASSEGNE_STORE` (unset:
-`data/rassegne-v<schema>.sqlite3`; a file path for another store). Template in
+`data/rassegne-v<schema>.sqlite3`; a file path for another store), `READING_COUNTS`
+(unset: off; `on` counts the norms read, below), `READING_COUNTS_STORE` (unset:
+`data/letture.sqlite3`). Template in
 `.env.example`.
 
 Runtime dependency worth knowing: `lxml` (`requirements.txt`) is what the AKN
@@ -912,6 +1242,41 @@ parser uses; it ships a `cp314` wheel, so installing it needs no compiler.
   timed out after ten seconds (a `504`), so a server that hangs fails the request instead
   of holding it.
 
+## The desktop app's scrapers' process
+
+`local_app.py` (spec `docs/superpowers/specs/2026-12-12-desktop-self-hosted-sources-design.md` §3): the same
+application, started by the desktop app's shell with the bundled Python, beside the Node local server, which alone
+calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header. In short:
+
+- **The launch secret** comes on the first stdin line (`secret=…`), never from a file, an argument or the
+  environment; every request carries it as `X-Lexcraft-Secret`, and `SecretGuard` answers 401 with no body before any
+  route runs to a request without it, with it twice, or with an `Origin`. The header is taken out before the app sees
+  the request. **No CORS** (`NormaController(cors_origins=[])`).
+- **A port the system chooses on 127.0.0.1**, told on stdout as `VISUALEX_READY port=<n>` once the lifespan has
+  started; nothing else ever goes to stdout. One Hypercorn worker (`worker_serve` on our own socket, Hypercorn pinned).
+- **Its data** under `--data-dir` (`VISUALEX_DATA_DIR`, read by `tools/config.py` as `DATA_PATH`: the caches, the
+  indices, the reviews' store) and its working folder; **its log** in `<log-dir>/scrapers.log` at INFO, colour codes
+  taken out, no access log. The Normattiva pages' ceiling is `--cache-max-mb` (1 GB by default, G-767).
+- **The end of stdin is its end.** Tests: `tests/test_local_app.py`.
+
+## The norms read, counted
+
+`data/letture.sqlite3`, design `docs/superpowers/specs/2026-12-15-norm-reading-counts-design.md`. With
+`READING_COUNTS=on` (the deployment, from `infra/.env`, once the privacy notice is online; off by default, in
+development and in the desktop app), every article
+`/fetch_article_text` or `/stream_article_text` hands back with its text to a request that came through
+the ingress (`X-Forwarded-For`; the server's watcher and MERL-T send none and are not counted; the
+plancia's check sends `X-Lexcraft-Monitor` with the secret in `data/monitor-token` and is not counted either) adds one to
+its norm's row of Rome's day, once per reader: an in-memory set of HMAC digests of address and norm under
+a random daily salt, never on disk or in the log, dropped at midnight and on restart. A row is the norm (`tipo_atto`, `data`, `numero_atto`, `allegato`, `numero_articolo`, the URN
+beside them), the day and the count of readers: never a reader, an address, a time or a searched word, and the version
+asked for is left out. A count runs off the loop and never fails a reading (`services/readings/store.py`).
+
+- **Read out by files only**, no route: `python -m visualex_api.services.readings top --day YYYY-MM-DD|yesterday
+  [--limit N]` (JSON lines) and `month --month YYYY-MM` (CSV). Both hold only the rows read by at least
+  `MIN_READINGS` (3) readers in their day; the floor is not an argument. `backup --to FILE` is the nightly copy's way in. Run them in the container (`docker compose
+  exec scrapers …`). Tests: `tests/test_reading_counts.py`.
+
 ## The Massimario's reviews store
 
 `data/rassegne-v2.sqlite3` (the schema version is in the name; `data/` is the `scrapers_data`
@@ -941,6 +1306,14 @@ no panel, and a deploy never waits on the portal.
   machine was busiest). One statement reads the index once for the counts and the page (`MATERIALIZED`);
   a deep page (offset 2,000) costs the same. FTS5 and the JSON functions are in the
   production image's SQLite (`python:3.12-slim-bookworm`, 3.40.1) and in macOS's.
+- **The volumes read as books** (`store.catalogue`, `volume_index`, `chapter`; 12 December 2026, the
+  63 volumes, medians on a development Mac): nothing new is stored. A volume's skeleton is read from
+  the first paragraph of each of its sections (`_SKELETON`: one JSON read a section, the join's order
+  fixed with `CROSS JOIN` — left to itself SQLite's planner walks the volume once per section, 3.7 s
+  on the largest volume instead of 4 ms); a chapter is then one range of the `(volume_id, ordine)`
+  index. The list 1.4 ms (7 KB); an index 2–4 ms, 15–40 ms the first time a volume is read (53 KB at
+  most); a chapter 3 ms, 11 ms at most. `tests/test_massimario_local.py` checks on every real volume
+  that the index's chapters, read one after the other, give each paragraph once, in reading order.
 - **Backups.** Not in `scripts/datakit`: the store is derived, and deleting it costs one rebuild.
 - **Schema changes.** The API refuses a store whose schema version it does not know (503, never a
   guess at an older layout). A release that raises `SCHEMA_VERSION` adds a step to the release
@@ -1078,7 +1451,13 @@ Breaking one of these breaks the product. Read before editing.
     start and every six hours, since the filesystem cache deletes one only when its key is
     read again.
     The Cassazione's text is read from the court's original PDF (`decisions/pdf_text.py`, then
-    `italgiure.py`): one more request per decision found, with a budget of its own (one try, 8 s,
+    `italgiure.py`). What comes before the first heading of the reasoning («FATTI DI CAUSA»,
+    «RILEVATO CHE», «RAGIONI DELLA DECISIONE»…, letters compared without spaces) is the
+    `epigrafe`, as for the Consiglio di Stato and the Corte costituzionale, when it holds the
+    court's words («REPUBBLICA ITALIANA», «ha pronunciato», «SENTENZA»…); the cut falls at a
+    paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 17
+    split; of the other two, one has no heading before its reasoning, one reads as four paragraphs). The field's text is not split: its cut would fall on a space the projection keeps.
+    The PDF costs one more request per decision found, with a budget of its own (one try, 8 s,
     parse 6 s, the whole step 15 s of the resolver's 25) so a slow PDF falls back instead of
     failing the lookup. The PDF is refused when its filename or its first-page header names
     another decision (a filename without tags or a PDF without a header is accepted; a damaged
@@ -1101,10 +1480,16 @@ Breaking one of these breaks the product. Read before editing.
     characters (the texts before about 2001): the page draws a paragraph only between blank
     lines, so without it a block is one paragraph. Both add line breaks and nothing else.
     Whatever changes the shape of what a reader returns must raise the version in its cache
-    key (`italgiure:v4:…`, `corte_cost:v2:…`, `curia:v1:…`, one answer per case: the list of its
+    key (`italgiure:v4:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
     judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
     number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
     so Task 7c raised no version of its own.
+    The Corte costituzionale's epigrafe opens with the court's head (`corte_cost.with_head`, the one
+    change of characters the freeze has allowed, the owner's order of 13 December 2026, key `v3`): the
+    record's `collegio` field, which the reader used to drop (22,449 of 22,450 records have it), after
+    «LA CORTE COSTITUZIONALE», and «SENTENZA» or «ORDINANZA» after «ha pronunciato la seguente»; those
+    two formulas are in no field of the open data, so they are ours, kept in `_COURT` and `_KIND_WORD`.
+    A record with no `collegio` is left as it was.
     The characters of a decision's text are to be frozen like an article's (root rule 23): the readers
     may add or move `\n` and move a boundary between blocks, never change another character, and a
     cache version bump is for shape only. `tests/test_decisions_text_frozen.py` (synthetic PDFs
@@ -1131,6 +1516,21 @@ Breaking one of these breaks the product. Read before editing.
     day only, and the texts cached from it (`ga:v1:…`) are not served: the key is `ga:v2:…`. Its
     search never drops a result row in silence: a row it cannot read, fewer rows than the portal's count, a
     seat the form does not offer or an answer for another seat is `fonte_non_raggiungibile`.
+    The ECtHR reader is in it too (`hudoc_synthetic_fr`, the layout until about 2019, and
+    `hudoc_synthetic_en`, the one since; real bodies as `private/hudoc_<number>_<year>_<day>_<en|fr>.html`
+    in the `_local` twin, keys `corte_edu_…`). A body is HTML converted from the Court's Word file: each
+    block-level element that holds words (a `<p>`, a list item, a cell) is a paragraph, a `<br>` a line, a
+    line feed of the markup a space; ASCII whitespace runs become one space and a line is stripped at its
+    edges; `<style>`, comments and the `<script>` the site's delivery network appends are not text. The list
+    of block-level elements (`_BLOCK`) is frozen with the characters: a line is stripped at its edges, so an
+    element that started breaking a line would drop the space beside it. The one thing the reader writes
+    that the bytes do not hold is the number of an ordered list's item («3.», «c.», «iii.» and a space), as
+    a browser draws it from `type`, `start`, `reversed` and an item's own `value` and `type`, since a
+    separate opinion is cited by it; an item with no words of its own is its number alone; a bullet is not
+    written. CSS is not applied (a heading typed in mixed case and shown in capitals keeps its letters). A
+    body with no «JUDGMENT» or «ARRÊT» on its cover is refused. A citation with no court is the Court's
+    only when it opens with a case against a State (`edu_states.py`) and holds «ric. n.». The cache keys are `hudoc:v1:list:…` (what an
+    application lists, a day) and `hudoc:v1:<key>` (the judgment with its text).
     The freeze binds now that notes and highlights on decisions are stored (PR 4): a change to a
     reader that moves the projection's hash is a bug in the reader, never a reason to re-record the
     golden. The web app reads the same projection (`decisionProjection` in

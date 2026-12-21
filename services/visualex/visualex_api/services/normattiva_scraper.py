@@ -4,7 +4,6 @@ from datetime import timedelta
 import warnings
 from typing import Tuple, Optional, Union, Dict, Any
 
-import aiohttp
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
 from aiocache import cached, Cache
 from aiocache.serializers import JsonSerializer
@@ -13,15 +12,15 @@ import structlog
 from ..tools.norma import NormaVisitata
 from ..tools.sys_op import BaseScraper
 from ..tools.cache_manager import get_cache_manager
-from ..tools.config import HTTP_TIMEOUT
 from ..tools.exceptions import DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError
+from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
 from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
-from .http_client import http_client, new_session
+from .http_client import http_client
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
-from .normattiva_fragments import ActSessions, act_of, fragment_link, fragment_meta_key
+from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
 
 # Configure structured logger
@@ -66,6 +65,39 @@ def dated_page_ttl(urn) -> "int | None":
         if day.group(1) <= threshold:
             return DATED_PAGE_TTL
     return None
+
+
+# The five codes' articles in force (T195, owner 17/12/2026): another machine reads all of them again
+# every week, and the whole code the night its act's update date changes, and lays them in this cache;
+# so their text in force is kept CODE_ARTICLE_TTL instead of the namespace's day. A week and a day:
+# the machine's rotation comes back to an article every seven nights, and its copy is laid hours after
+# it was written. Matched on the act's part of the URN, as `urngenerator` writes it for the code names.
+CODE_ARTICLE_TTL = 8 * 24 * 3600
+CODE_ACTS = frozenset({
+    # Each code with its annex, as a request naming the code writes it (app.py gives the annex from
+    # the table before any tree is read). The bare decree is the decree's own articles, «;262:1» the
+    # preleggi: neither is the code.
+    "regio.decreto:1942-03-16;262:2",                             # codice civile
+    "regio.decreto:1930-10-19;1398:1",                            # codice penale
+    "regio.decreto:1940-10-28;1443:1",                            # codice di procedura civile
+    "decreto.del.presidente.della.repubblica:1988-09-22;447",     # codice di procedura penale
+})
+_STATE_PREFIX = "urn:nir:stato:"
+
+
+def code_article_ttl(urn) -> "int | None":
+    """`CODE_ARTICLE_TTL` for the text in force of an article of the Costituzione or of the four
+    codes (`CODE_ACTS`), None (the namespace's day) for anything else: a dated or original text,
+    another act, an act's whole address, any key with a mark («#commi…», «#frammento», «#indice»).
+    A fragment's extras are stored under their own key with the article's lifetime: the caller asks
+    with the article's URN."""
+    if not isinstance(urn, str) or "~art" not in urn or "#" in urn or "@originale" in urn or _DATED.search(urn):
+        return None
+    act = urn.split("~art", 1)[0]
+    if _STATE_PREFIX not in act:
+        return None
+    act = act.split(_STATE_PREFIX, 1)[1]
+    return CODE_ARTICLE_TTL if act in CODE_ACTS or act == "costituzione" or act.startswith("costituzione:") else None
 
 
 async def store_page(cache, key: str, page: str, urn) -> None:
@@ -133,14 +165,17 @@ class NormattivaScraper(BaseScraper):
     @cached(ttl=86400, cache=Cache.MEMORY, serializer=JsonSerializer(), skip_cache_func=_is_akn_result)
     @single_flight(call_key)
     async def get_document(self, normavisitata: NormaVisitata) -> Tuple[str, str]:
-        log.info("Fetching Normattiva document", norma=str(normavisitata))
+        # What is read is named at debug only: the log keeps the route, the outcome and counts.
+        log.info("Fetching Normattiva document")
+        log.debug("Fetching Normattiva document", norma=str(normavisitata))
         if normavisitata.parte:
             return await self._get_part(normavisitata)
         urn: str = normavisitata.urn
-        log.info("Requesting URL", urn=urn[:100])
+        log.debug("Requesting URL", urn=urn[:100])
 
         cache_key = urn
         keep_long = False
+        code_ttl = None
         html_content: str = await self.cache.get(cache_key)
         if html_content:
             log.info("Cache hit", source="normattiva_persistent")
@@ -151,6 +186,9 @@ class NormattivaScraper(BaseScraper):
             if html_content is None:
                 html_content = await self.read_act_page(urn)
                 await self.cache.set(cache_key, html_content)
+                # A code's article page is kept its week and a day only once the extractor found
+                # the article's text in it (below), as a dated page is.
+                code_ttl = code_article_ttl(urn)
         else:
             html_content = await self.request_document(urn, source="normattiva")
             # A dated article's page is kept 30 days only once the extractor found its text in
@@ -160,7 +198,8 @@ class NormattivaScraper(BaseScraper):
                 await self.cache.set(cache_key, html_content)
 
         if not html_content:
-            log.error("Document not found or malformed", urn=urn)
+            log.error("Document not found or malformed")
+            log.debug("Document not found or malformed", urn=urn)
             raise DocumentNotFoundError(
                 f"Document not found for {normavisitata}",
                 urn=urn
@@ -170,8 +209,8 @@ class NormattivaScraper(BaseScraper):
             try:
                 document_text = await self.estrai_da_html(html_content)
             except Exception as exc:  # noqa: BLE001
-                log.warning("HTML extraction failed, trying the AKN export",
-                            urn=urn[:100], error=str(exc))
+                log.warning("HTML extraction failed, trying the AKN export", **failure(exc))
+                log.debug("HTML extraction failed, trying the AKN export", urn=urn[:100])
                 document_text = None
 
             if not document_text or not document_text.strip():
@@ -191,13 +230,15 @@ class NormattivaScraper(BaseScraper):
                     _akn_vigenza(normavisitata.data_versione),
                 )
                 if akn_text:
-                    log.info("Served article text from the AKN export",
-                             urn=urn[:100])
+                    log.info("Served article text from the AKN export")
+                    log.debug("Served article text from the AKN export", urn=urn[:100])
                     return AknArticleText(akn_text), urn
                 raise ParsingError(f"Impossibile estrarre il testo dell'articolo da {urn}")
 
             if keep_long:
                 await store_page(self.cache, cache_key, html_content, urn)
+            elif code_ttl is not None:
+                await self.cache.set(cache_key, html_content, ttl=code_ttl)
             return document_text, urn
         else:
             log.info("Returning full document text")
@@ -261,8 +302,8 @@ class NormattivaScraper(BaseScraper):
             "act_updated": read_act_updated(index_page),
             "parts": await asyncio.to_thread(extract_parts, index_page, article=nv.numero_articolo),
         }
-        await self.cache.set(urn, piece)
-        await self.cache.set(fragment_meta_key(urn), meta)
+        await self.cache.set(urn, piece, ttl=code_article_ttl(urn))
+        await self.cache.set(fragment_meta_key(urn), meta, ttl=code_article_ttl(urn))
         log.info("Article read from the fragment", bytes=len(piece))
         return piece
 
@@ -289,7 +330,7 @@ class NormattivaScraper(BaseScraper):
         key = part_cache_key(nv.urn, nv.parte)
         page = await self.cache.get(key)
         if page:
-            log.info("Cache hit", source="normattiva_persistent", parte=nv.parte)
+            log.info("Cache hit", source="normattiva_persistent")
             return await self._part_text(page, nv), key
         _, text = await self._read_part(nv)
         return text, key
@@ -302,27 +343,85 @@ class NormattivaScraper(BaseScraper):
     async def _read_part(self, nv: NormaVisitata) -> Tuple[str, str]:
         """`(page, text)` of a part, read from Normattiva; the page stored under its key.
 
-        The page (`/atto/caricaArticolo?…&art.progressivo=k`) opens only with the cookies of
-        the article's page (without them Normattiva answers 500), so both are read in a
-        session of their own, with its own cookie jar: the shared client's session has one
-        jar for every request, and two parts of two acts read at once would share it. The rate
-        limit, the host check and the retry budget are the shared client's. The part's address
-        is the one the article page's tree gives; the article page is the request's own (its
-        date, its version), stored as `get_document` stores it when the cache lacks it. A page
-        that is not the part asked for is never stored.
+        The page (`/atto/caricaArticolo?…&art.progressivo=k`) opens only with the cookies of a
+        page of its act (without them Normattiva answers 500). When the act is open
+        (`ActSessions`, G-652: its article has just been read, or another of its parts), the
+        part is the one request, in that session (`_read_part_in_open_act`): Normattiva takes
+        about 18 s to make the page of an article of fourteen parts, and 2 s for a part.
+
+        Otherwise both are read in a session of their own, with its own cookie jar: the shared
+        client's session has one jar for every request, and two parts of two acts read at once
+        would share it. For the text in force that session is then kept as the act's, so the
+        next part costs one request. The rate limit, the host check and the retry budget are the
+        shared client's. The part's address is the one the article page's tree gives; the article
+        page is the request's own (its date, its version), stored as `get_document` stores it
+        when the cache lacks it. A page that is not the part asked for is never stored.
         """
-        timeout = aiohttp.ClientTimeout(total=HTTP_TIMEOUT)
-        async with new_session(cookie_jar=aiohttp.CookieJar(), timeout=timeout) as session:
+        read = await self._read_part_in_open_act(nv)
+        if read is None:
+            read = await self._read_part_after_its_article(nv)
+        page, text = read
+        await store_page(self.cache, part_cache_key(nv.urn, nv.parte), page, nv.urn)
+        log.info("Read a part of a split article")
+        log.debug("Read a part of a split article", norma=str(nv))
+        return page, text
+
+    async def _read_part_in_open_act(self, nv: NormaVisitata) -> Optional[Tuple[str, str]]:
+        """`(page, text)` of a part of an act already open, in one request; None on any doubt —
+        a past text, no open act, its article page gone from the cache, a refused or unreadable
+        answer, another part's page — and the article page is read first, as before."""
+        act = act_of(nv.urn)
+        if not act or not _reads_text_in_force(nv) or self.sessions.paused():
+            return None
+        entry = self.sessions.get(act)
+        # The article's own page is what the answer reads its list of parts from.
+        if entry is None or not await self.cache.get(nv.urn):
+            return None
+        index_page = await self.cache.get(entry.index_key)
+        try:
+            parts = await asyncio.to_thread(extract_parts, index_page or "", article=nv.numero_articolo)
+            part = self._listed_part(nv, parts)
+        except (IndexUnavailableError, ResourceNotFoundError):
+            return None  # the article's page of now says whether the part is there
+        try:
+            page = (await http_client.request("GET", part["url"], source="normattiva", session=entry.session,
+                                              max_retries=0)).text
+            text = await self._part_text(page, nv)
+        except Exception as exc:  # noqa: BLE001 - the article page first, as before
+            log.info("Part not read in the open act, its article first", error_type=type(exc).__name__)
+            self.sessions.drop(act, entry.session)
+            self.sessions.failed()
+            return None
+        self.sessions.succeeded()
+        return page, text
+
+    async def _read_part_after_its_article(self, nv: NormaVisitata) -> Tuple[str, str]:
+        """`(page, text)` of a part, its article's page read first, in one session: kept as the
+        act's once the part is read, for a request of the text in force."""
+        act = act_of(nv.urn)
+        session = self.sessions.new()
+        kept = False
+        try:
             article_page = (await http_client.request("GET", nv.urn, source="normattiva", session=session)).text
-            if article_page and not await self.cache.get(nv.urn):
+            index_key = nv.urn
+            if article_page and await self.cache.get(nv.urn):
+                # The stored page stays. An open act's addresses come from the page that opened
+                # it, never an older one: kept beside, under a key of its own.
+                index_key = f"{nv.urn}{INDEX_MARK}"
+            elif article_page:
                 await self.cache.set(nv.urn, article_page)
             parts = await asyncio.to_thread(extract_parts, article_page or "", article=nv.numero_articolo)
             part = self._listed_part(nv, parts)
             page = (await http_client.request("GET", part["url"], source="normattiva", session=session)).text
-        text = await self._part_text(page, nv)
-        await store_page(self.cache, part_cache_key(nv.urn, nv.parte), page, nv.urn)
-        log.info("Read a part of a split article", norma=str(nv), progressivo=part["progressivo"])
-        return page, text
+            text = await self._part_text(page, nv)
+            if act and _reads_text_in_force(nv):
+                if index_key != nv.urn:
+                    await self.cache.set(index_key, article_page)
+                kept = self.sessions.keep(act, session, index_key)
+            return page, text
+        finally:
+            if not kept:
+                await session.close()
 
     @staticmethod
     def _listed_part(nv: NormaVisitata, parts) -> Dict[str, Any]:
@@ -350,7 +449,8 @@ class NormattivaScraper(BaseScraper):
         text = await self.estrai_da_html(page) if page else None
         first = nv.parte.split("-", 1)[0]
         if not isinstance(text, str) or not re.search(rf"(?m)^[\W_]{{0,6}}{re.escape(first)}(?![0-9])", text):
-            log.error("A part's page is not the part asked for", norma=str(nv))
+            log.error("A part's page is not the part asked for")
+            log.debug("A part's page is not the part asked for", norma=str(nv))
             raise ParsingError(f"Impossibile leggere i commi {nv.parte} dell'art. {nv.numero_articolo} di {nv.norma}")
         return text
 
@@ -392,7 +492,7 @@ class NormattivaScraper(BaseScraper):
             # Re-raise ParsingError as-is
             raise
         except Exception as e:
-            log.error("Failed to extract text from HTML", error=str(e), exc_info=True)
+            log.error("Failed to extract text from HTML", **failure(e))
             raise ParsingError(f"Failed to extract text from HTML: {e}", html_snippet=atto)
 
     def extract_text_recursive(
@@ -458,8 +558,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_dettagliato: {e}") from e
 
     def _estrai_testo_akn_semplice(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -492,8 +591,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_akn_semplice",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_akn_semplice", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_semplice: {e}") from e
 
     def _estrai_testo_allegato(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -549,8 +647,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_allegato",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_allegato", **failure(e))
             raise ParsingError(f"_estrai_testo_allegato: {e}") from e
 
     def _estrai_testo_fallback(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
@@ -582,8 +679,7 @@ class NormattivaScraper(BaseScraper):
             # is rendered to the reader as the text of the article, with HTTP
             # 200, and cached for 24h. Raising is what lets the AKN fallback
             # fire for the failure it was built for: a selector break here.
-            log.error("Article extraction failed", extractor="_estrai_testo_fallback",
-                      error=str(e), exc_info=True)
+            log.error("Article extraction failed", extractor="_estrai_testo_fallback", **failure(e))
             raise ParsingError(f"_estrai_testo_fallback: {e}") from e
 
     def parse_document(self, atto: str) -> BeautifulSoup:

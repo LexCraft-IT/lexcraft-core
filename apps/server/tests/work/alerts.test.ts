@@ -173,7 +173,7 @@ describe.skipIf(!onLocalFile)('the marks come with an alert and never raise one'
     expect(pairs(list)).toEqual([`${computed.code}:due`]);
     expect(list[0].event.marks.map((mark) => mark.code)).toContain('rule-unvalidated');
     // Validated, the mark goes, the alert stays.
-    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1, validatedBy: 'Avv. Bianchi' })).status).toBe(200);
+    expect((await api.post('/rules/MIA-REGOLA-12/validate', { version: 1 })).status).toBe(200);
     const validated = await alerts(api, '2027-03-18T09:00:00Z');
     expect(pairs(validated)).toEqual([`${computed.code}:due`]);
     expect(validated[0].event.marks.map((mark) => mark.code)).not.toContain('rule-unvalidated');
