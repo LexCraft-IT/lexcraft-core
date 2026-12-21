@@ -12,6 +12,30 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.86.0] - 2026-12-21
+
+For Learn: the community's cards, which anyone publishes, everyone votes on and reports, and a validator validates; the
+Forum's moderators decide on reported cards. New formats, true/false and fill-in-the-blank, and cards about a decision
+or an institute alone. The exam traces from 2010 to 2026, those taken from third-party collections said so to the
+reader with the collection; 2020 to 2022 had no written test. The Community's licence (CC BY 4.0) accepted once,
+before a first glossa, reply, comment or card. The privacy notice names the community's cards. Two migrations, in
+order: `20261219120000_lingo_traccia_testo_fonte` and `20261219130000_lingo_community_cards`. No new setting.
+
+Pins: lexcraft-web v1.87.0 (the note 1.86.0), lexcraft-mcp v1.75.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/tracce-esame — exam traces from third-party collections, said so to the reader (T210) (9fc43abcf)
+- feat/lingo-community-cards-data — true/false and fill-in-the-blank cards, cards about a decision or an institute alone, the community's tables (T209) (1b58da1e8)
+- feat/forum-licence-acceptance — the Community's licence accepted once before a first glossa, reply or comment (T209) (680c832f1)
+- feat/lingo-community-cards-routes — the community's cards, public with votes, reports and additions to one's review (T209) (da994a624)
+- feat/lingo-community-cards-moderation — the Forum's moderators decide on reported Learn cards (T209) (1272fb0e1)
+
+### Documentation
+
+- docs/learn-community-cards — the community's cards in Learn, spec and plan (T209) (052411d25)
+- docs/informativa-learn-cards — the community's cards of Learn in the privacy notice (T209) (989eab0aa)
+
 ## [1.85.0] - 2026-12-18
 
 For the desktop app: «Esporta tutto», one AES-encrypted zip of all of Work with the lawyer's password (it opens in
