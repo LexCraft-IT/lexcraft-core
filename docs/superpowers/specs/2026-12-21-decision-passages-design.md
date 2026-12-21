@@ -47,11 +47,11 @@ answer, word for word: «Sia le proposte e poi vorrei che ci fosse anche una sez
   is an ordinary `article_threads` row: replies, votes, reports, moderation, licence, export and account deletion
   work unchanged.
 - New column `passage_label` (text, nullable). Values `massima | principio | utile`. CHECK: not null only with
-  `target_kind = 'decision'` and `passage_quote IS NOT NULL`. Settable at creation and by the author's edit;
-  a moderator may clear it.
+  `target_kind = 'decision'` and `passage_quote IS NOT NULL`. Settable at creation and by the author's edit (a new
+  label counts as a new text: «modificata», validations withdrawn). A moderator hides a wrong one as any glossa.
 - Emptied threads (`deleted_at`) already have `title = '' AND body = ''`: nothing reads an empty body as
   «deleted» except through `deleted_at` (to verify in PR 1: grep every `body === ''` / `!body`).
-- The feed's view gains `passageLabel`, `passageStart` and the decision's label it already has; `excerpt` is
+- The feed's view gains `passageLabel` and `passage.start`, beside the decision's label it already has; `excerpt` is
   empty for a short glossa and the row shows the quotation instead.
 
 ### 3.2 The feed for the Forum section (core)
