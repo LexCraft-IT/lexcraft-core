@@ -145,6 +145,14 @@ describe('shared passages of a decision', () => {
       await expect(prisma.articleThread.update({ where: { id: shared.id }, data: { passageCheck: 'present' } })).rejects.toThrow();
     });
 
+    it('loses its label when its author empties it', async () => {
+      const created = (await share(alice, { label: 'massima' })).body;
+      await request(app).post(`/api/article-discussions/${created.id}/comments`).set(authHeader(bob)).send({ body: 'Una risposta.' });
+      const emptied = await request(app).delete(`/api/article-discussions/${created.id}`).set(authHeader(alice));
+      expect(emptied.status).toBeLessThan(300);
+      expect(await prisma.articleThread.findUniqueOrThrow({ where: { id: created.id } })).toMatchObject({ body: '', passageLabel: null });
+    });
+
     it('gives the reader’s panel the label, the line and the votes', async () => {
       await share(alice, { label: 'massima', body: 'Una riga.' });
       const listed = await request(app).get('/api/article-discussions/passages').set(authHeader(bob)).query({ normaKey: KEY, articleId: '' });
@@ -175,6 +183,7 @@ describe('shared passages of a decision', () => {
       expect((await feed(bob, { label: 'massima' })).status).toBe(400);
       expect((await feed(bob, { passages: 'true', kind: 'article' })).status).toBe(400);
       expect((await feed(bob, { passages: 'maybe' })).status).toBe(400);
+      expect((await feed(bob, { passages: 'false' })).status).toBe(400);
     });
 
     it('shows the quotation to others while the last check found it', async () => {
@@ -231,6 +240,17 @@ describe('shared passages of a decision', () => {
       nock(API).post('/fetch_decision').reply((_uri: string, body: unknown) => { asked = body; return [200, found(MOTIVAZIONE)]; });
       await checkThreadPassage(shared.id);
       expect(asked).toEqual({ corte: 'cassazione', archivio: 'civile', numero: 12345, anno: 2024 });
+    });
+
+    it('never overwrites the finding of a check begun later', async () => {
+      process.env.LEGAL_API_URL = API;
+      const shared = (await share(alice)).body;
+      const later = new Date();
+      await prisma.articleThread.update({ where: { id: shared.id }, data: { passageCheck: 'gone', passageCheckedAt: later } });
+      process.env.PASSAGE_CHECKS = 'on';
+      nock(API).post('/fetch_decision').reply(() => [200, found(MOTIVAZIONE)]);
+      await checkThreadPassage(shared.id, () => new Date(later.getTime() - 1000));
+      expect(await prisma.articleThread.findUniqueOrThrow({ where: { id: shared.id } })).toMatchObject({ passageCheck: 'gone', passageCheckedAt: later });
     });
 
     it('runs after a passage is shared, never for a glossa without one', async () => {

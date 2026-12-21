@@ -303,7 +303,7 @@ export const emptyContribution = async (req: Request, res: Response) => {
       if (thread.userId !== null) throw new AppError(409, 'La glossa ha un autore: la cancella lui');
       if (thread.deletedAt === null) {
         effects.forget(thread.body);
-        await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', deletedAt: new Date() } });
+        await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', passageLabel: null, deletedAt: new Date() } });
         await withdrawValidations(tx, { threadId: thread.id });
       }
     } else {

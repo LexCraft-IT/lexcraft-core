@@ -99,11 +99,16 @@ export async function checkThreadPassage(threadId: string, now: () => Date = () 
     });
     if (!thread || thread.targetKind !== 'decision' || !thread.decisionKey || thread.passageQuote === null
       || thread.passageStart === null || thread.deletedAt !== null) return null;
+    // The time the reading starts: a slower check begun earlier never overwrites a later one's finding.
+    const startedAt = now();
     const outcome = await findPassage(thread.decisionKey, {
       quote: thread.passageQuote, start: thread.passageStart, prefix: thread.passagePrefix ?? '', suffix: thread.passageSuffix ?? '',
     });
-    // The glossa may have gone meanwhile: nothing to store then.
-    await prisma.articleThread.updateMany({ where: { id: threadId }, data: { passageCheck: outcome, passageCheckedAt: now() } });
+    // The glossa may have gone meanwhile, or a check begun later may have stored its finding: nothing to store then.
+    await prisma.articleThread.updateMany({
+      where: { id: threadId, OR: [{ passageCheckedAt: null }, { passageCheckedAt: { lt: startedAt } }] },
+      data: { passageCheck: outcome, passageCheckedAt: startedAt },
+    });
     if (outcome !== 'present') console.warn(`[forum] passage check: ${outcome}`);
     return outcome;
   } catch (error) {

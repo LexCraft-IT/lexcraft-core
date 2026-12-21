@@ -60,7 +60,7 @@ const feedSchema = z.object({
   validated: trueOrFalse('validated'),
   // The Forum's «Passaggi delle sentenze» (spec 2026-12-21-decision-passages-design §3.2): the decisions' glosse that
   // quote a passage, not emptied; and, among them, one label.
-  passages: trueOrFalse('passages'),
+  passages: z.enum(['true'], { message: '«passages» deve essere «true»' }).optional(),
   label: passageLabelSchema.optional(),
 }).superRefine((q, ctx) => {
   if (q.label !== undefined && q.passages !== 'true') {
@@ -506,7 +506,7 @@ export async function deleteOwnThreadIn(
   }
   await tx.forumAppeal.deleteMany({ where: { targetKind: 'thread', targetId: thread.id } });
   effects.forget(thread.body);
-  await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', deletedAt: new Date() } });
+  await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', passageLabel: null, deletedAt: new Date() } });
   // What was validated is gone (§C); the replies keep theirs.
   await withdrawValidations(tx, { threadId: thread.id });
   return 'emptied';
