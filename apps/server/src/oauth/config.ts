@@ -95,12 +95,30 @@ export interface OAuthConfig {
    */
   cimdEnabled: boolean;
   /**
+   * The hosts whose metadata documents may be read (decision D2, (b), Guglielmo 21 Dec 2026), exact names; `'any'`
+   * for any public host (D2, (a)). Unset: `DEFAULT_CIMD_HOSTS`.
+   */
+  cimdHosts: readonly string[] | 'any';
+  /**
    * Requests per address per 15 minutes on authorize, token and revoke; unset
    * keeps the SDK's defaults (100, 50, 50). Introspection and the token
    * exchange, which the MCP server calls for every user from one address,
    * have a much higher ceiling of their own.
    */
   requestsPer15Minutes?: number;
+}
+
+/**
+ * The hosts of the clients that identify themselves by a metadata document today, each read on its maker's
+ * documentation (T214, 21 December 2026): Claude (claude.ai and Claude Code), VS Code (stable and Insiders),
+ * ChatGPT. Another client registers dynamically, as before; adding its host here is one line.
+ */
+export const DEFAULT_CIMD_HOSTS: readonly string[] = ['claude.ai', 'vscode.dev', 'insiders.vscode.dev', 'chatgpt.com'];
+
+/** `OAUTH_CIMD_HOSTS`: a comma-separated list of exact host names, or `*` for any public host. */
+function cimdHosts(value: string | undefined): readonly string[] | 'any' {
+  if (value?.trim() === '*') return 'any';
+  return list(value, DEFAULT_CIMD_HOSTS.join(',')).map((host) => host.toLowerCase());
 }
 
 const list = (value: string | undefined, fallback: string): string[] =>
@@ -121,6 +139,7 @@ export function readOAuthConfig(env: NodeJS.ProcessEnv): OAuthConfig {
     allowedRedirectUris: list(env.OAUTH_ALLOWED_REDIRECT_URIS, 'https://claude.ai/api/mcp/auth_callback'),
     registrationsPerHour: parseInt(env.OAUTH_REGISTRATIONS_PER_HOUR || '10', 10),
     cimdEnabled: env.OAUTH_CIMD_ENABLED === 'true',
+    cimdHosts: cimdHosts(env.OAUTH_CIMD_HOSTS),
     requestsPer15Minutes: env.OAUTH_REQUESTS_PER_15_MINUTES ? parseInt(env.OAUTH_REQUESTS_PER_15_MINUTES, 10) : undefined,
   };
 }

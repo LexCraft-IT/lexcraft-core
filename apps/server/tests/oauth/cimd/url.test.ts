@@ -149,3 +149,13 @@ describe('parseClientIdUrl', () => {
     expect(ok('https://clients.lexcraft.example/c').ok).toBe(true);
   });
 });
+
+describe('the list of hosts', () => {
+  it('accepts a listed host exactly, and nothing near it', () => {
+    const listed = ['vscode.dev'];
+    expect(parseClientIdUrl('https://vscode.dev/oauth/client-metadata.json', OWN, listed).ok).toBe(true);
+    for (const value of ['https://evil.vscode.dev/oauth/client-metadata.json', 'https://vscode.dev.evil.example/x', 'https://code.example/x']) {
+      expect(parseClientIdUrl(value, OWN, listed), value).toEqual({ ok: false, reason: 'host_not_listed' });
+    }
+  });
+});

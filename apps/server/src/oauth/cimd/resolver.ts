@@ -193,7 +193,7 @@ export function createCimdResolver(config: OAuthConfig, deps: CimdDeps = {}): Ci
 
   return {
     async ensure(clientId, address) {
-      const parsed = parseClientIdUrl(clientId, ownHosts);
+      const parsed = parseClientIdUrl(clientId, ownHosts, config.cimdHosts === 'any' ? undefined : config.cimdHosts);
       if (!parsed.ok) return { ok: false, kind: 'refused', reason: `identifier:${parsed.reason}`, detail: `the client identifier is not an acceptable address (${parsed.reason})` };
       const fresh = freshUntil.get(clientId);
       if (fresh !== undefined && fresh > now()) {

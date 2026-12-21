@@ -1,6 +1,8 @@
 import express from 'express';
-import type { Server } from 'node:http';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import http from 'node:http';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, type TestUser } from '../../helpers';
 import { prisma as serverPrisma } from '../../../src/lib/prisma';
 import { readOAuthConfig, type OAuthConfig } from '../../../src/oauth/config';
@@ -31,25 +33,25 @@ let alice: TestUser;
 let fetched: string[];
 let answer: (url: URL) => FetchOutcome | Promise<FetchOutcome>;
 let now: number;
-let server: Server;
+/** The router's app: supertest listens and closes for each request, so no request reaches another test's server. */
+type Served = ReturnType<typeof express>;
+let server: Served;
 let swept: number;
-const servers: Server[] = [];
 
 const document = (body: unknown, cacheControl?: string): FetchOutcome => ({ ok: true, body: JSON.stringify(body), cacheControl });
 /** A document for any identifier: what a host that publishes many clients would serve. */
 const documentFor = (url: URL) => document({ ...DOCUMENT, client_id: url.href });
 
 /** The router with the switch on, behind one proxy hop: `X-Forwarded-For` says which address a request comes from. */
-function serve(config: Partial<OAuthConfig> = {}, deps: CimdDeps = {}): Server {
+function serve(config: Partial<OAuthConfig> = {}, deps: CimdDeps = {}): Served {
   const router = createOAuthRouter(
-    { ...readOAuthConfig(process.env), cimdEnabled: true, ...config },
+    // Any public host: the list (D2, (b)) has tests of its own, below.
+    { ...readOAuthConfig(process.env), cimdEnabled: true, cimdHosts: 'any', ...config },
     { cimd: { now: () => now, fetch: async (url) => (fetched.push(url.href), answer(url)), sweep: async () => void (swept += 1), ...deps } },
   );
   const served = express();
   served.set('trust proxy', 1);
-  const listening = served.use(router).listen(0, '127.0.0.1');
-  servers.push(listening);
-  return listening;
+  return served.use(router);
 }
 
 beforeEach(async () => {
@@ -60,11 +62,7 @@ beforeEach(async () => {
   answer = () => document(DOCUMENT);
   server = serve();
 });
-afterEach(() => {
-  for (const one of servers.splice(0)) one.close();
-});
-
-function authorize(overrides: Record<string, string | undefined> = {}, options: { on?: Server | typeof app; from?: string; method?: 'GET' | 'POST'; path?: string } = {}) {
+function authorize(overrides: Record<string, string | undefined> = {}, options: { on?: Served | typeof app; from?: string; method?: 'GET' | 'POST'; path?: string } = {}) {
   const { verifier, challenge } = pkcePair();
   const query: Record<string, string | undefined> = {
     response_type: 'code',
@@ -85,7 +83,7 @@ function authorize(overrides: Record<string, string | undefined> = {}, options: 
 }
 const requestId = (location: string) => new URL(location).searchParams.get('request')!;
 const auth = () => ({ Authorization: `Bearer ${alice.token}` });
-const token = (form: Record<string, string>, on: Server = server) => request(on).post('/oauth/token').type('form').send(form);
+const token = (form: Record<string, string>, on: Served = server) => request(on).post('/oauth/token').type('form').send(form);
 const shownRequest = (id: string) => request(app).get(`/api/oauth/requests/${id}`).set(auth());
 const decide = (id: string) => request(app).post(`/api/oauth/requests/${id}/decision`).set(auth()).send({ approve: true });
 
@@ -148,7 +146,29 @@ describe('a client known by the address of its metadata document', () => {
   // The SDK's handler has a router of its own, which takes `//` for `/`: a path such as `/oauth/authorize///` reached
   // it while this server's steps judged the path differently, and skipped the reading (second attack review).
   describe('nothing under the endpoint reaches the handlers', () => {
-    const UNDER = ['/oauth/authorize///', '/oauth/authorize////', '/oauth/authorize/extra/path', '/oauth/authorize//x', '/oauth/authorize/%2e%2e/authorize'];
+    const UNDER = ['/oauth/authorize///', '/oauth/authorize////', '/oauth/authorize/extra/path', '/oauth/authorize//x'];
+
+    // A dot segment written percent-encoded: the test client resolves it before sending (WHATWG URL), so it goes out
+    // as the bare socket would send it.
+    it('a percent-encoded dot segment, sent as written', async () => {
+      const listening = http.createServer(server).listen(0, '127.0.0.1');
+      await once(listening, 'listening');
+      const { port } = listening.address() as AddressInfo;
+      const query = `client_id=${encodeURIComponent(CLIENT_ID)}&response_type=code`;
+      for (const method of ['GET', 'POST']) {
+        const status = await new Promise<number | undefined>((resolve, reject) => {
+          const sent = http.request({ host: '127.0.0.1', port, method, path: `/oauth/authorize/%2e%2e/authorize?${query}`, agent: false }, (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          });
+          sent.on('error', reject);
+          sent.end();
+        });
+        expect(status, method).toBe(404);
+      }
+      listening.close();
+      expect(fetched).toEqual([]);
+    });
 
     it('for a client never read: no fetch, no row', async () => {
       for (const path of UNDER) {
@@ -286,7 +306,7 @@ describe('what the consent page is told', () => {
 });
 
 describe('a request that ends before any redirect', () => {
-  const ended = async (overrides: Record<string, string | undefined>, status: number, error: string, on: Server = server) => {
+  const ended = async (overrides: Record<string, string | undefined>, status: number, error: string, on: Served = server) => {
     const { response } = await authorize(overrides, { on });
     expect(response.status).toBe(status);
     expect(response.headers.location).toBeUndefined();
@@ -690,5 +710,32 @@ describe('what is logged', () => {
     } finally {
       warn.mockRestore();
     }
+  });
+});
+
+describe('only the listed hosts (D2, (b))', () => {
+  it('reads a listed host, and refuses any other before fetching', async () => {
+    const listed = serve({ cimdHosts: ['client.example'] });
+    expect((await authorize({}, { on: listed })).response.status).toBe(302);
+    expect(fetched).toEqual([CLIENT_ID]);
+    for (const client_id of ['https://other.example/oauth/client.json', 'https://sub.client.example/oauth/client.json']) {
+      const { response } = await authorize({ client_id }, { on: listed });
+      expect(response.status, client_id).toBe(400);
+      expect(response.body.error).toBe('invalid_client');
+      expect(response.headers.location).toBeUndefined();
+    }
+    expect(fetched).toEqual([CLIENT_ID]);
+  });
+
+  it('refuses a client stored earlier once its host is off the list', async () => {
+    expect((await authorize()).response.status).toBe(302);
+    const narrowed = serve({ cimdHosts: ['vscode.dev'] });
+    expect((await authorize({}, { on: narrowed })).response.status).toBe(400);
+  });
+
+  it('defaults to Claude, VS Code and ChatGPT; `*` is any host', () => {
+    expect(readOAuthConfig({}).cimdHosts).toEqual(['claude.ai', 'vscode.dev', 'insiders.vscode.dev', 'chatgpt.com']);
+    expect(readOAuthConfig({ OAUTH_CIMD_HOSTS: ' * ' }).cimdHosts).toBe('any');
+    expect(readOAuthConfig({ OAUTH_CIMD_HOSTS: 'Claude.AI, vscode.dev' }).cimdHosts).toEqual(['claude.ai', 'vscode.dev']);
   });
 });

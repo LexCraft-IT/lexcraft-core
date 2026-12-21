@@ -947,7 +947,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   says `client_id_metadata_document_supported: false`; clients already stored keep their grants). **Only
   `/oauth/authorize` fetches** (the endpoint itself, not a path under it), in `cimdClients` (`resolver.ts`),
   mounted after the route's limit and before anything looks the client up; the token and revocation endpoints read
-  the stored row, so a refresh never depends on the client's host.
+  the stored row, so a refresh never depends on the client's host. **Only listed hosts** (decision D2 (b), 21 Dec
+  2026): `OAUTH_CIMD_HOSTS`, exact names, default `DEFAULT_CIMD_HOSTS` in `config.ts` (Claude, VS Code, ChatGPT);
+  an identifier on another host is refused in `url.ts` before any fetch (`host_not_listed`), so nobody can spend
+  the fetches; `*` reads any public host (D2 (a)).
   - *The identifier* (`url.ts`): `https`, no credentials, port, query or fragment, a path, a public DNS name (never
     an address in any notation, a single label, a special-use name, or one of this server's own hosts), at most 512
     characters, and written exactly as the parser writes it back.

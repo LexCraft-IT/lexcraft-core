@@ -31,7 +31,8 @@ export type ClientIdUrlRefusal =
   | 'host_is_address'
   | 'host_not_public_name'
   | 'own_host'
-  | 'rewritten';
+  | 'rewritten'
+  | 'host_not_listed';
 
 export type ClientIdUrl = { ok: true; url: URL } | { ok: false; reason: ClientIdUrlRefusal };
 
@@ -50,8 +51,10 @@ function isPublicName(host: string): boolean {
 /**
  * The identifier as a URL, or why it is refused. `ownHosts` are this server's own (the issuer's, the MCP
  * resource's, the consent page's): an identifier there would make the server fetch itself, and could pass for it.
+ * `listedHosts`, when given, are the only hosts whose documents may be read (decision D2, (b)): compared exactly,
+ * a subdomain is not its parent. An identifier off the list costs no fetch, so nobody can spend the fetches.
  */
-export function parseClientIdUrl(value: string, ownHosts: string[]): ClientIdUrl {
+export function parseClientIdUrl(value: string, ownHosts: string[], listedHosts?: readonly string[]): ClientIdUrl {
   const refuse = (reason: ClientIdUrlRefusal): ClientIdUrl => ({ ok: false, reason });
   if (typeof value !== 'string') return refuse('not_a_string');
   if (value.length > MAX_CLIENT_ID_LENGTH) return refuse('too_long');
@@ -76,5 +79,6 @@ export function parseClientIdUrl(value: string, ownHosts: string[]): ClientIdUrl
   // The identifier is compared as a string (the draft's §3: never normalised): one the parser would write
   // differently (an upper-case host, the default port, a dot segment plain or encoded, a space) is not one.
   if (url.href !== value) return refuse('rewritten');
+  if (listedHosts && !listedHosts.includes(url.hostname)) return refuse('host_not_listed');
   return { ok: true, url };
 }
