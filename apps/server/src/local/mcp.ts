@@ -32,7 +32,8 @@ import { FileAskRefused, type McpFileRequests } from './mcpFiles';
  * process, the page, a log or the file.
  */
 
-export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'other'] as const;
+/** The AI applications the shell configures (T214 adds every one it finds); `other`: the lawyer copies the entry. */
+export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio', 'other'] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 const isClient = (value: unknown): value is McpClient => typeof value === 'string' && (MCP_CLIENTS as readonly string[]).includes(value);
 /** What a connection may do, as the lawyer chose it (G-715): everything he does, or only read. */

@@ -164,7 +164,7 @@ CONSTRAINT "work_insolvencies_claim_status_check" CHECK ("claim_status" IS NULL 
 CONSTRAINT "work_collections_amount_check" CHECK ("amount_cents" > 0)
 
 -- table: work_mcp_connections
-CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other'))
+CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio', 'other'))
 CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64)
 CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
 

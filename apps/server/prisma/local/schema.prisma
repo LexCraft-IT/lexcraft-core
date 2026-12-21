@@ -3452,7 +3452,7 @@ model WorkActivity {
 /// the law, and a connection is the lawyer's own.
 model WorkMcpConnection {
   id         String    @id @default(uuid()) /// class: personal; mirror: never
-  // claude-desktop, claude-code or other.
+  // claude-desktop, claude-code, cursor, vscode, windsurf, codex, gemini, lm-studio or other (checks.sql).
   client     String /// class: personal; mirror: never
   // full (read and write, as the lawyer) or read (G-715: his choice, per application).
   access     String    @default("full") /// class: personal; mirror: never
