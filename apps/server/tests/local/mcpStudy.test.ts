@@ -306,9 +306,13 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
     const item = await prisma.dossierItem.create({ data: { dossierId: study.id, itemType: 'norm', title: 'Art. 3', content: { tipo_atto: 'legge', data: '1990-08-07', numero_atto: '241', numero_articolo: '3' }, position: 0 } });
     const path = `/api/dossiers/${study.id}/items/${item.id}/glosses`;
     const glosse = [{ testo: 'Ogni provvedimento amministrativo deve essere motivato', nota: '[PROVA] obbligo di motivazione' }];
+    // In local mode they are on with no row (G-839): only a row turns them off.
+    const keys = { key: { in: ['assistant_glosses', 'assistant_passages'] } };
+    await prisma.appSwitch.createMany({ data: keys.key.in.map((key) => ({ key, enabled: false })) });
     const off = await request(listener).post(path).set(auth).send({ glosse });
     expect(off.status).toBe(404);
-    for (const key of ['assistant_glosses', 'assistant_passages']) await prisma.appSwitch.create({ data: { key, enabled: true } });
+    if (process.env.LEXCRAFT_MODE === 'local') await prisma.appSwitch.deleteMany({ where: keys });
+    else await prisma.appSwitch.updateMany({ where: keys, data: { enabled: true } });
     const on = await request(listener).post(path).set(auth).send({ glosse });
     // No source in this run: the route read the text as a connected application's (never «Solo un’applicazione collegata»).
     expect(on.status).toBe(503);
