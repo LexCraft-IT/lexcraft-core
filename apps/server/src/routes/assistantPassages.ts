@@ -129,7 +129,6 @@ router.get('/dossiers/:id/items/:itemId/text', async (req, res) => {
   });
 });
 
-// Gone (D8): said in words to an application that still proposes coloured passages. Nothing is read or stored.
 /** At most this many of the lawyer's marks on one entry go to the model in one answer. */
 export const MARKS_MAX = 200;
 
@@ -146,7 +145,9 @@ router.get('/dossiers/:id/items/:itemId/segni', async (req, res) => {
   if (!key) throw new AppError(400, 'Questa voce non ha segni: non è una norma né una sentenza leggibile.');
   const [highlights, annotations] = await Promise.all([
     prisma.highlight.findMany({
-      where: { userId: req.user!.id, normaKey: key },
+      // The lawyer's own marks on the norm, and an application's rows on this entry only: those belong to their entry
+      // (a gloss on the same article in another dossier, a practice's say, is never this one's).
+      where: { userId: req.user!.id, normaKey: key, OR: [{ createdByClientId: null }, { dossierItemId: item.id }] },
       orderBy: [{ startOffset: 'asc' }, { createdAt: 'asc' }],
       take: MARKS_MAX,
       select: { text: true, color: true, note: true, kind: true, noteState: true, createdByClientName: true, assistantNote: true },
@@ -172,6 +173,7 @@ router.get('/dossiers/:id/items/:itemId/segni', async (req, res) => {
   });
 });
 
+// Gone (D8): said in words to an application that still proposes coloured passages. Nothing is read or stored.
 router.post('/dossiers/:id/items/:itemId/passages', () => {
   throw new AppError(410, NO_MORE_PASSAGES);
 });

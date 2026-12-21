@@ -240,7 +240,11 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
       ['POST', `/api/dossiers/${practice.id}/norms`, { references: ['art. 2043 c.c.'] }],
       ['POST', `/api/dossiers/${practice.id}/decisions`, { references: ['Cass. civ., n. 31310/2024'] }],
       ['GET', `/api/dossiers/${practice.id}/items/${entry.id}/text`],
+      ['GET', `/api/dossiers/${practice.id}/items/${entry.id}/segni`],
+      ['POST', `/api/dossiers/${practice.id}/items/${entry.id}/glosses`, { glosse: [{ testo: 'Qualunque fatto doloso o colposo', nota: '[PROVA] x' }] }],
     ];
+    // With the glosses on, so that a 404 is the gate's and not the switches'.
+    for (const key of ['assistant_glosses', 'assistant_passages']) await prisma.appSwitch.create({ data: { key, enabled: true } });
     for (const [method, path, body] of tries) {
       const answer = method === 'GET' ? await request(listener).get(path).set(auth) : await request(listener).post(path).set(auth).send(body as object);
       expect(answer.status, path).toBe(404);
@@ -279,6 +283,10 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
     await prisma.highlight.create({ data: { userId: user.id, normaKey: key, text: 'Ogni provvedimento amministrativo', color: 'yellow', startOffset: 10, endOffset: 43, note: '[PROVA] motivazione' } });
     await prisma.highlight.create({ data: { userId: user.id, normaKey: 'altra-norma', text: 'Altro testo di altra norma', color: 'green', startOffset: 0, endOffset: 26 } });
     await prisma.annotation.create({ data: { userId: user.id, normaKey: key, content: '[PROVA] nota sull’articolo' } });
+    // An application's gloss on the same article, on an entry of another dossier: that entry's, never this one's.
+    const other = await prisma.dossier.create({ data: { userId: user.id, name: '[PROVA] Altro', kind: 'lavoro' } });
+    const otherItem = await prisma.dossierItem.create({ data: { dossierId: other.id, itemType: 'norm', title: 'Art. 3', content: norm, position: 0 } });
+    await prisma.highlight.create({ data: { userId: user.id, normaKey: key, kind: 'gloss', color: null, text: 'deve essere motivato', startOffset: 50, endOffset: 70, note: '[PROVA] fatti di Rossi', createdByClientId: 'mcp:claude-code', createdByClientName: 'Claude Code', dossierItemId: otherItem.id, assistantText: 'deve essere motivato', assistantStartOffset: 50, assistantNote: '[PROVA] fatti di Rossi', noteState: 'validated' } });
     const answer = await request(listener).get(`/api/dossiers/${study.id}/items/${item.id}/segni`).set(auth);
     expect(answer.status).toBe(200);
     expect(answer.body).toMatchObject({
@@ -287,6 +295,10 @@ describe.skipIf(!isLocalRun())('the study dossiers through the channel, on the l
       note: [{ testo: '[PROVA] nota sull’articolo', tipo: 'note' }],
     });
     expect(JSON.stringify(answer.body)).not.toContain('Altro testo');
+    expect(JSON.stringify(answer.body)).not.toContain('Rossi');
+    // The window itself (no channel): the route is not there.
+    const { app, authHeader } = await import('../helpers');
+    expect((await request(app).get(`/api/dossiers/${study.id}/items/${item.id}/segni`).set(authHeader(user))).status).toBe(404);
   });
 
   it('a gloss reaches its route only while the glosses are on in the file', async () => {
