@@ -24,9 +24,11 @@ done <<EOF
 $jobs
 EOF
 
-# A newer run of the same branch would be cancelled by this one (ci.yml's concurrency group).
 run="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID")"
 field() { printf '%s' "$run" | jq -r "$1"; }
+# The rerun acts on the last attempt, which must be the one read above.
+if [ "$(field .run_attempt)" != "$RUN_ATTEMPT" ]; then echo "A later attempt exists: nothing to rerun."; exit 0; fi
+# A newer run of the same branch would be cancelled by this one (ci.yml's concurrency group).
 newest="$(gh api -X GET "repos/$GH_REPO/actions/workflows/$(field .workflow_id)/runs" \
   -f branch="$(field .head_branch)" -f event="$(field .event)" -F per_page=1 --jq '.workflow_runs[0].id')"
 if [ "$newest" != "$RUN_ID" ]; then echo "Run $newest is newer: nothing to rerun."; exit 0; fi

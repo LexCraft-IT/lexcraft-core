@@ -28,11 +28,11 @@ esac
 jq -r "$filter" "$BOX/$file"
 STUB
 chmod +x "$box/bin/gh"
-echo '{"workflow_id":7,"head_branch":"feat/a&b","event":"pull_request"}' >"$box/run"
 lost='[{"message":"The job was not acquired by Runner of type hosted even after multiple attempts"},{"message":"capacity"}]'
 ok='{"id":1,"conclusion":"success","steps":[{}]},{"id":2,"conclusion":"skipped","steps":[]}'
 
-check() {  # check <0|1 reruns> <description> <attempt> <jobs> [newest run]
+check() {  # check <0|1 reruns> <description> <attempt> <jobs> [newest run] [the run's last attempt]
+  echo "{\"workflow_id\":7,\"head_branch\":\"feat/a&b\",\"event\":\"pull_request\",\"run_attempt\":${6:-$3}}" >"$box/run"
   echo "{\"jobs\":[$4]}" >"$box/jobs"; echo "{\"workflow_runs\":[{\"id\":${5:-50}}]}" >"$box/newest"; : >"$box/reruns"
   if ! BOX="$box" PATH="$box/bin:$PATH" GH_REPO=o/r RUN_ID=50 RUN_ATTEMPT="$3" sh "$here/rerun_unacquired.sh" >"$box/out" 2>&1; then
     echo "FAIL $2 (the script failed)"; cat "$box/out"; fail=1; return
@@ -55,4 +55,5 @@ check 0 "a job cancelled by a newer push is not rerun" 1 "$ok,{\"id\":5,\"conclu
 check 0 "a job with no annotation is not rerun" 1 "$ok,{\"id\":7,\"conclusion\":\"failure\",\"steps\":[]}"
 check 0 "a run with no failed job is not rerun" 1 "$ok"
 check 0 "a run with a newer one on its branch is not rerun" 1 "$ok,$j3" 51
+check 0 "an attempt that is not the run's last is not rerun: the last may have failed a test" 1 "$ok,$j3" 50 2
 exit $fail
