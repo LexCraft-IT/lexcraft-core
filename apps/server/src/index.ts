@@ -7,6 +7,7 @@ import { startMerltErasureWorker } from './services/merlt/userData';
 import { startCommunitySweeper } from './forum/sweep';
 import { startUnverifiedAccountSweeper } from './auth/unverifiedSweep';
 import { startCommunityCitationSweeper } from './citex/communitySweep';
+import { startPassageSweeper } from './forum/passageSweep';
 import { installProcessGuards } from './utils/processGuards';
 import { describeUnexpectedError } from './middleware/errorHandler';
 import { cookieSecure } from './auth/webSession';
@@ -71,6 +72,10 @@ const stopUnverifiedAccountSweeper: (() => void) | null =
 // forget lost on the way lasts a day at most (citex/communitySweep.ts).
 const stopCommunityCitationSweeper: (() => void) | null =
   config.nodeEnv !== 'test' ? startCommunityCitationSweeper() : null;
+// Once a night the decisions' shared passages are checked again against the decisions' texts: a quotation is shown
+// away from its decision only while the last check found it, at most seven days ago (forum/passageSweep.ts).
+const stopPassageSweeper: (() => void) | null =
+  config.nodeEnv !== 'test' ? startPassageSweeper() : null;
 
 const server = app.listen(config.port, () => {
   normaWatcherInterval = startNormaWatcher();
@@ -121,6 +126,7 @@ function shutdown(signal: NodeJS.Signals | 'uncaughtException', exitCode = 0): v
   stopCommunitySweeper?.();
   stopUnverifiedAccountSweeper?.();
   stopCommunityCitationSweeper?.();
+  stopPassageSweeper?.();
   server.close(() => {
     prisma
       .$disconnect()

@@ -116,9 +116,16 @@ text is at hand; the Forum section has no text.
 ## 5. Privacy
 
 A shared passage is public content under CC BY 4.0 (the Forum's notice, §4 of the web's privacy notice already
-covers glosse). Decisions are published by the courts already anonymised where the law requires it; the check
-of D7 keeps a quotation the court has since obscured off the public lists. No aggregate of personal highlights
-is built (D3), so no new words in the privacy notice are needed.
+covers glosse). No aggregate of personal highlights is built (D3), so no new words in the privacy notice are needed.
+
+**Personal data in the decisions' text** (asked 21 December after the browser pass: the Court of Cassation's open
+archive does not always obscure names). The owner, word for word: «Non è un problema che non ha senso perché sono
+comunque sentenze pubbliche che si trovano su Italgiure. le finalità per cui vengono trattate in questo caso sono
+esattamente le finalità per cui sono divulgate, ovvero una discussione di diritto sul diritto, quindi non vedo alcuna
+criticità. Mai è onere del tribunale e della Cassazione, Suprema Corte, quando del caso oscurare. Se non lo fa lei non
+vedo perché debba preoccuparmene io.» So the composer carries no notice, no box to tick and no automatic check on
+the words shared. What stays: the Forum's report, and D7's check (a passage the court obscures later is no longer in
+the current text, and its quotation goes back to «in verifica»).
 
 ## 6. Out of scope
 
