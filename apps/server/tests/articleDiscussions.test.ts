@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 describe('article discussions', () => {
   let alice: TestUser;

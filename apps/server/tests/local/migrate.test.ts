@@ -75,8 +75,9 @@ describe('local migrations', () => {
     db.close();
     // The server's tables (the self-service `auth_tokens` and `username_holds` among them), Work in three levels, subjects and the firm's members, time and fees, the practice folder's
     // base and the activity events, the AI applications' connections and events, a practice's documents, the document
-    // templates and the letterhead, the quotes and an insolvency's data (T199), and the local mode's own two.
-    expect(tables.n).toBe(84 + 11 + 8 + 3 + 2 + 2 + 2 + 3 + 2 + 2);
+    // templates and the letterhead, the quotes and an insolvency's data (T199), the local mode's own two, and Learn's
+    // community cards: decisions, votes, reports and additions (T209).
+    expect(tables.n).toBe(84 + 11 + 8 + 3 + 2 + 2 + 2 + 3 + 2 + 2 + 4);
     expect(recorded.n).toBe(shippedMigrations(SQL_DIR).length);
   });
 
@@ -90,7 +91,7 @@ describe('local migrations', () => {
     const good = { ...local, sqlDir: SQL_DIR };
     expect(migrateLocal(good).created).toBe(true);
     const db = open(local);
-    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(84 + 11 + 8 + 3 + 2 + 2 + 2 + 3 + 2 + 2);
+    expect((db.prepare(`SELECT count(*) AS n FROM sqlite_master WHERE type='table'`).get() as { n: number }).n).toBe(84 + 11 + 8 + 3 + 2 + 2 + 2 + 3 + 2 + 2 + 4);
     db.close();
   });
 

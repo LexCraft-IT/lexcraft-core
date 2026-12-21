@@ -35,7 +35,7 @@ function cardCount(req: Request): number {
   return Array.isArray(cards) ? Math.max(1, Math.min(cards.length, 10)) : 1;
 }
 
-/** Two points per distinct anchor reference of the call (each is checked against the sources), at least two per card. */
+/** Two points per distinct anchor or decision reference of the call (each is checked against the sources), at least two per card. */
 function cardReferencesWeight(req: Request): number {
   const cards = (req.body as { cards?: unknown } | undefined)?.cards;
   if (!Array.isArray(cards)) return 2;
@@ -43,6 +43,9 @@ function cardReferencesWeight(req: Request): number {
   for (const card of cards.slice(0, 10)) {
     const anchors = (card as { ancore?: unknown } | null)?.ancore;
     if (Array.isArray(anchors)) for (const a of anchors.slice(0, 10)) references.add(String((a as { riferimento?: unknown } | null)?.riferimento ?? ''));
+    // A decision is looked up at its court too (T209); its key is told apart from a norm's.
+    const decisions = (card as { sentenze?: unknown } | null)?.sentenze;
+    if (Array.isArray(decisions)) for (const d of decisions.slice(0, 5)) references.add(`sentenza:${String((d as { riferimento?: unknown } | null)?.riferimento ?? '')}`);
   }
   return Math.max(references.size, cardCount(req)) * 2;
 }

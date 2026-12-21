@@ -121,6 +121,11 @@ model User {
   lingoAccettazioni     LingoAccettazioneTesto[]
   lingoImpostazioniAggiornate LingoImpostazione[]
   lingoImpostazioniLog        LingoImpostazioneLog[]
+  // The community's cards (T209): the votes, reports and additions to one's review this user made.
+  lingoVotiComunita           LingoVotoComunita[]
+  lingoSegnalazioniCard       LingoSegnalazioneCard[] @relation("LingoSegnalazioneAutore")
+  lingoSegnalazioniRisolte    LingoSegnalazioneCard[] @relation("LingoSegnalazioneRisolta")
+  lingoSchedeAggiunte         LingoSchedaAggiunta[]
 
   // Development mode: the administrator allows it (set only on the admin route), the
   // user then turns it on or off. It only shows or hides surfaces, never a permission.
@@ -1436,6 +1441,12 @@ enum LingoTipoProva {
   PARERE_MOTIVATO
 }
 
+enum LingoTestoFonte {
+  MINISTERO_GIUSTIZIA
+  TERZI
+  ORIGINALE
+}
+
 model LingoTraccia {
   id                String         @id @default(uuid())
   materia           LingoMateria
@@ -1451,6 +1462,13 @@ model LingoTraccia {
   questioniSostanza Json           @map("questioni_sostanza")
   // "sessione_<year>" | "scuola_forense" | "creata_validata"
   fonteTraccia      String         @map("fonte_traccia")
+  // Who published the text: the Ministry's collection, a third-party collection
+  // (not checked against an official text: the reader is told so) or LexCraft.
+  // The 2000-2009 rows came from the Ministry, hence the default.
+  testoFonte        LingoTestoFonte @default(MINISTERO_GIUSTIZIA) @map("testo_fonte")
+  // The collection the text was taken from: its name and its page.
+  raccoltaNome      String?        @map("raccolta_nome")
+  raccoltaUrl       String?        @map("raccolta_url")
   attiva            Boolean        @default(true)
   difficolta        Int            @default(3) // 1..5
   createdAt         DateTime       @default(now()) @map("created_at")
@@ -1474,6 +1492,13 @@ enum LingoCardStato {
 }
 
 // More kinds are expected: a new one is an additive ALTER TYPE … ADD VALUE.
+/// How a card is asked (T209); `tipo` says what it is about.
+enum LingoCardFormato {
+  DOMANDA_RISPOSTA
+  VERO_FALSO
+  COMPLETAMENTO
+}
+
 enum LingoCardTipo {
   ISTITUTO_DEFINIZIONE
   DISTINZIONE_CONCETTUALE
@@ -1499,6 +1524,17 @@ model LingoCard {
   // The connected application that created the card (Claude Code, LibreLex), as on DossierItem.
   createdByClientId   String?        @map("created_by_client_id")
   createdByClientName String?        @map("created_by_client_name")
+  // How the card is asked (T209). `vero`: the statement's truth, set exactly for VERO_FALSO (a CHECK).
+  formato              LingoCardFormato @default(DOMANDA_RISPOSTA)
+  vero                 Boolean?
+  // When the author declared the current proposal free of personal data (T209); null outside a proposal.
+  senzaDatiPersonaliIl DateTime?        @map("senza_dati_personali_il")
+  // Hidden by a moderator after a report (T209): out of the public list and of others' review. Both or neither (a CHECK).
+  nascostaIl           DateTime?        @map("nascosta_il")
+  nascostaMotivo       String?          @map("nascosta_motivo")
+  // The sum of the community's votes (+1 and -1), kept by a database trigger on `lingo_voti_comunita`, as the
+  // Forum's score: the public list orders by it, and an account's deletion takes its votes off by the same trigger.
+  punteggio            Int              @default(0)
   // The version of the notice the card was proposed under; null for a draft, cleared on withdrawal.
   propostaTestoId     String?        @map("proposta_testo_id")
   createdAt      DateTime       @default(now()) @map("created_at")
@@ -1512,6 +1548,9 @@ model LingoCard {
   ancore        LingoCardAncora[]
   propostaTesto LingoTestoVersione?    @relation(fields: [propostaTestoId], references: [id], onDelete: Restrict)
   validazioni   LingoValidazioneCard[]
+  sentenze      LingoCardSentenza[]
+  votiComunita  LingoVotoComunita[]
+  aggiunte      LingoSchedaAggiunta[]
   statiRipasso  LingoStatoRipasso[]
   revisioni     LingoRevisioneSRS[]
   // A course's card (Percorsi, A1): its module, Cascade (always its author's draft); `daPercorso` is set when it is
@@ -1523,6 +1562,7 @@ model LingoCard {
 
   @@index([materia, istituto, stato])
   @@index([stato])
+  @@index([stato, punteggio])
   @@index([autoreId])
   @@index([moduloId])
   @@map("lingo_cards")
@@ -1556,6 +1596,77 @@ enum LingoGiudizio {
   APPROVATA
   MIGLIORABILE
   ERRATA
+}
+
+/// A court decision a card is about (T209), resolved by the dossier's resolver: its key and its citation.
+model LingoCardSentenza {
+  id          String   @id @default(uuid())
+  cardId      String   @map("card_id")
+  decisionKey String   @map("decision_key")
+  etichetta   String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  card LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@unique([cardId, decisionKey])
+  @@index([decisionKey])
+  @@map("lingo_card_sentenze")
+}
+
+/// «Utile» (1) or «non utile» (-1) on a community card (T209): orders the public list, never changes the state.
+model LingoVotoComunita {
+  cardId    String   @map("card_id")
+  utenteId  String   @map("utente_id")
+  valore    Int     
+  createdAt DateTime @default(now()) @map("created_at")
+
+  card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
+
+  @@id([cardId, utenteId])
+  @@index([utenteId])
+  @@map("lingo_voti_comunita")
+}
+
+/// A report on a community card (T209), the Forum's report shape: the copy of the text is erased 90 days after closing.
+/// No foreign key on the card, as the Forum's reports: a report outlives its card, so an author cannot erase it.
+model LingoSegnalazioneCard {
+  id              String    @id @default(uuid())
+  cardId          String    @map("card_id")
+  utenteId        String?   @map("utente_id")
+  motivo          String
+  dettagli        String?
+  stato           String    @default("pending")
+  testoSegnalato  String?   @map("testo_segnalato")
+  risoltaDaId     String?   @map("risolta_da")
+  risoltaIl       DateTime? @map("risolta_il")
+  notaRisoluzione String?   @map("nota_risoluzione")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  utente    User?     @relation("LingoSegnalazioneAutore", fields: [utenteId], references: [id], onDelete: SetNull)
+  risoltaDa User?     @relation("LingoSegnalazioneRisolta", fields: [risoltaDaId], references: [id], onDelete: SetNull)
+
+  @@unique([cardId, utenteId])
+  @@index([cardId])
+  @@index([stato])
+  @@index([utenteId])
+  @@index([risoltaDaId])
+  @@index([risoltaIl])
+  @@map("lingo_segnalazioni_card")
+}
+
+/// A community card a person added to their review from the public page (T209).
+model LingoSchedaAggiunta {
+  utenteId  String   @map("utente_id")
+  cardId    String   @map("card_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
+  card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@id([utenteId, cardId])
+  @@index([cardId])
+  @@map("lingo_schede_aggiunte")
 }
 
 model LingoValidazioneCard {
@@ -1655,6 +1766,8 @@ model LingoRevisioneSRS {
   stability     Float
   difficulty    Float
   durataMs      Int?     @map("durata_ms")
+  // True/false and fill-in-the-blank (T209): whether the answer given was right; null for question and answer.
+  esatta        Boolean?
 
   utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
   card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)

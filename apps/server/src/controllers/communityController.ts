@@ -363,7 +363,7 @@ const editCommentSchema = z.object({
 /**
  * The author edits a glossa's title, body and subject, never its anchor (§5.5). «Modificata» marks a
  * change of the text, not of the subject; the last activity does not move. Not on a hidden or emptied
- * glossa. No licence check yet (pending PR2c).
+ * glossa. An edit asks no licence: it binds what is written from its acceptance on (T209, `forum/licence.ts`).
  */
 export const editThread = async (req: Request, res: Response) => {
   const data = parseItalian(editThreadSchema, req.body);

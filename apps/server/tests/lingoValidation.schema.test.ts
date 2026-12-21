@@ -9,12 +9,25 @@ async function proposedCard(authorId: string) {
 }
 
 describe('the notice to accept, as the migration leaves it', () => {
-  it('has exactly one version of PROPOSTA_SCHEDA, number 1, whose body names the licence', async () => {
-    const versions = await prisma.lingoTestoVersione.findMany({ where: { chiave: 'PROPOSTA_SCHEDA' } });
-    expect(versions).toHaveLength(1);
-    expect(versions[0].versione).toBe(1);
+  it('has version 1 of PROPOSTA_SCHEDA in CC BY-SA 4.0 and, since T209, version 2 in CC BY 4.0, both authorless', async () => {
+    const versions = await prisma.lingoTestoVersione.findMany({ where: { chiave: 'PROPOSTA_SCHEDA' }, orderBy: { versione: 'asc' } });
+    expect(versions.map((v) => v.versione)).toEqual([1, 2]);
     expect(versions[0].corpo).toContain('CC BY-SA 4.0');
-    expect(versions[0].autoreId).toBeNull();
+    expect(versions[1].corpo).toContain('(CC BY 4.0,');
+    expect(versions[1].corpo).not.toContain('BY-SA');
+    expect(versions[1]).toMatchObject({ titolo: 'Pubblica la scheda nella comunità', conferma: 'Ho letto e accetto', azione: 'Pubblica', autoreId: null });
+    expect(versions.every((v) => v.autoreId === null)).toBe(true);
+  });
+
+  it('moves the Forum’s text to CC BY 4.0 in a new version, version 1 left as it was (T209)', async () => {
+    const versions = await prisma.lingoTestoVersione.findMany({ where: { chiave: 'CONTRIBUTO_COMMUNITY' }, orderBy: { versione: 'asc' } });
+    expect(versions.map((v) => v.versione)).toEqual([1, 2]);
+    expect(versions[0].corpo).toContain('CC BY-SA 4.0');
+    expect(versions[1].corpo).toContain('(CC BY 4.0,');
+    expect(versions[1].corpo).not.toContain('BY-SA');
+    expect(versions[1].corpo).not.toContain('VisuaLex');
+    // Word for word but the licence and the product's name: the same paragraphs, in the same order.
+    expect(versions[1].corpo.split('\n\n')).toHaveLength(versions[0].corpo.split('\n\n').length);
   });
 
   it('carries the wording of the specification, paragraphs separated by one blank line', async () => {

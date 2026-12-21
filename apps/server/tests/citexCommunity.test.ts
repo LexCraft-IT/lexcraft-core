@@ -4,7 +4,10 @@ import { SourceUnavailable } from '../src/norms/resolveReference';
 import { FORGET_BACKOFF } from '../src/citex/community';
 
 const DEFAULT_BACKOFF = [...FORGET_BACKOFF.ms];
-import { app, authHeader, createTestUser, prisma, request, type TestUser } from './helpers';
+import { app, authHeader, createTestUser, prisma, request, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 /**
  * Glosse and replies are handed to citex when they are written and taken back when they leave (spec

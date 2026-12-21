@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { LingoMateria, LingoTipoProva } from '../../lib/db';
+import { LingoMateria, LingoTestoFonte, LingoTipoProva } from '../../lib/db';
 import { z } from 'zod';
 
 /**
@@ -9,9 +9,13 @@ import { z } from 'zod';
  *
  * Why `provenienza` travels with every row: the collections of traces found
  * around are mostly other people's work, and the repository is public. A row
- * enters the database only when its source is verified as official
- * (`isImportable`); a file with any other row is refused whole, so nothing of
- * unknown origin lands by omission.
+ * enters the database when its text is verified on the official source, or when
+ * it is taken, trace by trace, from a named third-party collection because the
+ * Ministry never published it (`da_verificare_ufficiale`, T210): the text of an
+ * exam trace is an official act, the collection is not. Who published the text
+ * is stored (`testoFonte`, `raccoltaNome`, `raccoltaUrl`) so that the reader is
+ * told. A file with any other row is refused whole, so nothing of unknown origin
+ * lands by omission.
  *
  * Every object is `.strict()`: a key the contract does not know is the cleaning
  * step drifting (a stray third-party solution, a renamed column), and the import
@@ -30,14 +34,22 @@ export const SOTTO_TIPO_ATTO = /^[a-z0-9]+(_[a-z0-9]+)*$/;
 export const lingoProvenienzaSchema = z
   .object({
     fonte: z.enum(['ministero_giustizia', 'terzi', 'originale']),
-    url: z.string().url().optional(),
-    statoUtilizzo: z.enum(['ufficiale_verificato', 'da_verificare', 'escluso']),
+    // Shown to the reader as a link: a web page only, never a `javascript:` or `data:` address.
+    url: z
+      .string()
+      .url()
+      .refine((u) => /^https?:\/\//i.test(u), 'the collection\'s page is an http(s) address')
+      .optional(),
+    /** The collection's name, shown to the reader with `url`: required for a text from third parties. */
+    raccolta: z.string().trim().min(1).max(120).optional(),
+    statoUtilizzo: z.enum(['ufficiale_verificato', 'da_verificare_ufficiale', 'da_verificare', 'escluso']),
     note: z.string().max(500).optional(),
   })
   .strict()
   // A collection of someone else's work cannot be "official" by being labelled so:
-  // it stays "da_verificare" or "escluso" until the trace is taken from the official
-  // source and imported from there.
+  // its text enters only as "da_verificare_ufficiale", with the collection named,
+  // and becomes official when the trace is taken from the official source and
+  // imported from there.
   .superRefine((p, ctx) => {
     if (p.fonte === 'terzi' && p.statoUtilizzo === 'ufficiale_verificato') {
       ctx.addIssue({
@@ -45,6 +57,21 @@ export const lingoProvenienzaSchema = z
         path: ['statoUtilizzo'],
         message: 'material from third parties cannot be "ufficiale_verificato": import the official source instead',
       });
+    }
+    if (p.statoUtilizzo === 'da_verificare_ufficiale') {
+      if (p.fonte !== 'terzi') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['statoUtilizzo'],
+          message: '"da_verificare_ufficiale" is for a text from third parties only',
+        });
+      }
+      if (!p.raccolta) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['raccolta'], message: 'a text from third parties names its collection' });
+      }
+      if (!p.url) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['url'], message: 'a text from third parties gives its collection\'s page' });
+      }
     }
   });
 export type LingoProvenienza = z.infer<typeof lingoProvenienzaSchema>;
@@ -68,9 +95,19 @@ export const lingoTracciaImportRowSchema = z
   .strict();
 export type LingoTracciaImportRow = z.infer<typeof lingoTracciaImportRowSchema>;
 
-/** Only a row whose source is verified as official may enter the database. */
+/** States a row may enter the database in: verified on the official source, or from a named third-party collection. */
+export const IMPORTABLE_STATES: ReadonlyArray<LingoProvenienza['statoUtilizzo']> = ['ufficiale_verificato', 'da_verificare_ufficiale'];
+
+/** Only a row verified as official, or one from a named third-party collection, may enter the database. */
 export function isImportable(row: LingoTracciaImportRow): boolean {
-  return row.provenienza.statoUtilizzo === 'ufficiale_verificato';
+  return IMPORTABLE_STATES.includes(row.provenienza.statoUtilizzo);
+}
+
+/** The stored `testoFonte` of a row's provenance. */
+export function testoFonteOf(p: LingoProvenienza): LingoTestoFonte {
+  if (p.fonte === 'terzi') return LingoTestoFonte.TERZI;
+  if (p.fonte === 'originale') return LingoTestoFonte.ORIGINALE;
+  return LingoTestoFonte.MINISTERO_GIUSTIZIA;
 }
 
 /**

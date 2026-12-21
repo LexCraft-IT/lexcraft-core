@@ -3,7 +3,7 @@ import { prisma } from '../lib/prisma';
 import { deleteOwnCommentIn, deleteOwnThreadIn } from '../controllers/communityController';
 import { maybeSweepCommunity } from '../forum/sweep';
 import { CitationEffects } from '../citex/community';
-import { removeOwnCommunityCard, withdrawOwnProposal } from '../lingo/removeOwnContributions';
+import { othersUse, removeOwnCommunityCard, withdrawOwnProposal } from '../lingo/removeOwnContributions';
 
 /** What «remove my contributions» did, kind by kind (G-558). */
 export type ContributionsRemoved = {
@@ -74,7 +74,8 @@ export async function removeAllOwnContributions(userId: string): Promise<Contrib
       WHERE autore_id = ${userId} AND stato IN ('PROPOSTA_COMMUNITY', 'VALIDATA', 'DA_RIVEDERE')
       ORDER BY id FOR UPDATE`;
     for (const card of cards) {
-      if (card.stato === 'PROPOSTA_COMMUNITY') {
+      // A proposal someone else uses cannot go back to a draft (spec 2026-12-19 §4.4b): it is removed as a validated one.
+      if (card.stato === 'PROPOSTA_COMMUNITY' && !(await othersUse(tx, userId, card.id, null))) {
         await withdrawOwnProposal(tx, userId, card.id);
         done.schede.ritirate += 1;
       } else if ((await removeOwnCommunityCard(tx, userId, card.id)).esito === 'cancellata') {

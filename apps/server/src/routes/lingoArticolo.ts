@@ -5,7 +5,7 @@ import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
 import { anchorUrn } from '../lingo/anchors';
 import { hasNoNul } from '../lingo/noNul';
-import { serialize } from '../lingo/serializeCard';
+import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
 
 /**
  * The study cards resting on an article, for the reader's side panel. The
@@ -29,7 +29,7 @@ router.get('/', async (req, res) => {
   const me = req.user!.id;
   const own = await prisma.lingoCard.findMany({
     where: { autoreId: me, stato: { not: 'ARCHIVIATA' }, ancore: { some: { urn } } },
-    include: { ancore: true },
+    include: CARD_INCLUDE,
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: MAX_CARDS,
   });
@@ -38,8 +38,9 @@ router.get('/', async (req, res) => {
       ? []
       : await prisma.lingoCard.findMany({
           // A card whose author's account is gone (null) is still the community's; `not` alone would drop it.
-          where: { stato: 'VALIDATA', OR: [{ autoreId: null }, { autoreId: { not: me } }], ancore: { some: { urn } } },
-          include: { ancore: true, _count: { select: { validazioni: { where: { giudizio: 'APPROVATA' } } } } },
+          // A card a moderator hid is shown to nobody but its author (T209).
+          where: { stato: 'VALIDATA', nascostaIl: null, OR: [{ autoreId: null }, { autoreId: { not: me } }], ancore: { some: { urn } } },
+          include: { ...CARD_INCLUDE, _count: { select: { validazioni: { where: { giudizio: 'APPROVATA' } } } } },
           orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
           take: MAX_CARDS - own.length,
         });
