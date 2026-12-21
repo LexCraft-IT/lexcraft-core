@@ -17,6 +17,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `present` and at most seven days old (or an admin released it). Never throws, logs the outcome's kind only;
   `PASSAGE_CHECKS=off` makes it a no-op (the suite's `tests/setup.ts` sets it; `tests/forumDecisionPassages.test.ts`
   turns it on with nock), and so does the desktop app.
+  `forum/passageSweep.ts` checks them again once a night (05:00-05:59 Rome time, a tick every twenty minutes,
+  started by `index.ts`): the public passages never checked or checked longest ago first, one at a time, at most
+  `PASSAGE_CHECKS_PER_NIGHT` (default 500); counts only in the log.
 - `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
   §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
   `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,
