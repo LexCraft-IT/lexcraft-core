@@ -387,7 +387,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect((await api.del(`/documents/${gone.id}?version=1`)).status).toBe(200);
     // A draft of a document that has since become an original PDF is left for the lawyer to discard.
     await prisma.workDocumentDraft.create({
-      data: { registerId: (await prisma.workDocument.findUniqueOrThrow({ where: { id: original.id } })).registerId, documentId: original.id, memberId: (await draftRow(a.id))!.memberId, baseNumber: 1, fileName: 'x.pdf', size: 1, wrappedKey: Buffer.from([1]), session: SESSION_A, heldUntil: new Date() },
+      data: { registerId: (await prisma.workDocument.findUniqueOrThrow({ where: { id: original.id } })).registerId, documentId: original.id, memberId: (await draftRow(a.id))!.memberId, baseNumber: 1, fileName: 'x.pdf', size: 1, sha256: hash(Buffer.from('x')), wrappedKey: Buffer.from([1]), session: SESSION_A, heldUntil: new Date() },
     });
     // Both are old, as after days of a closed app: the sweep never takes a named draft.
     const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
@@ -421,6 +421,67 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(sweep).toBeGreaterThan(recovery);
     expect(main.lastIndexOf('gate.passed.then', recovery)).toBeGreaterThan(0);
     expect(main.indexOf('=> localDocumentSweep()()', recovery)).toBeGreaterThan(recovery);
+  });
+
+  it('lets the session that holds a draft open it again (the page reloaded), and no other', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    expect((await save(api, doc.id, Buffer.from('bozza'), SESSION_A)).status).toBe(200);
+    expect((await api.get(`/documents/${doc.id}/editing?session=${SESSION_A}`)).body).toMatchObject({ from: 'draft', readOnly: false, heldBy: null });
+    expect((await api.get(`/documents/${doc.id}/editing?session=${SESSION_B}`)).body).toMatchObject({ readOnly: true, heldBy: 'other-session' });
+    expect((await api.get(`/documents/${doc.id}/editing?session=nessuna`)).status).toBe(400);
+  });
+
+  it('leaves to its editor a draft saved again while the launch was recovering', async () => {
+    const { commitFromDraft } = await import('../../src/work/service/documentDrafts');
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, doc.id, Buffer.from('prima'), SESSION_A);
+    const listed = (await draftRow(doc.id))!.id;
+    await save(api, doc.id, Buffer.from('dopo'), SESSION_A);
+    await expect(commitFromDraft(api.user.id, doc.id, { session: null, version: null, source: 'editor-recovered', note: null, draftId: listed })).rejects.toMatchObject({ code: 'version_conflict' });
+    expect(await prisma.workDocumentVersion.count({ where: { documentId: doc.id } })).toBe(1);
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('dopo'));
+  });
+
+  it('keeps the file an export may be reading until it ends: a save, a commit and a discard go on meanwhile', async () => {
+    const { releaseArchiveLock, takeArchiveLock } = await import('../../src/work/archive/lock');
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, doc.id, Buffer.from('uno'), SESSION_A);
+    const gone: string[] = [(await draftRow(doc.id))!.id];
+    takeArchiveLock();
+    try {
+      expect((await save(api, doc.id, Buffer.from('due'), SESSION_A)).status).toBe(200);
+      gone.push((await draftRow(doc.id))!.id);
+      expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-manual' })).status).toBe(201);
+      expect((await save(api, doc.id, Buffer.from('tre'), SESSION_A, 2)).status).toBe(200);
+      gone.push((await draftRow(doc.id))!.id);
+      expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}`)).status).toBe(204);
+      expect(readdirSync(dir)).toEqual(expect.arrayContaining(gone));
+    } finally {
+      releaseArchiveLock();
+    }
+    await expect.poll(() => readdirSync(dir).filter((name) => gone.includes(name))).toEqual([]);
+  });
+
+  it('keeps the draft as it was when a save cannot be written, and says so', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, doc.id, Buffer.from('salvata'), SESSION_A);
+    const draft = (await draftRow(doc.id))!;
+    // The store's folder is not writable, as a full or a detached disk.
+    process.env.WORK_FILES_DIR = path.join(dir, draft.id, 'non-si-scrive');
+    const refused = await save(api, doc.id, Buffer.from('persa?'), SESSION_A);
+    process.env.WORK_FILES_DIR = dir;
+    expect(refused.status).toBe(503);
+    expect(await draftRow(doc.id)).toMatchObject({ id: draft.id, version: draft.version });
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('salvata'));
+    expect((await save(api, doc.id, Buffer.from('riprovata'), SESSION_A)).status).toBe(200);
   });
 
   // --- Originals ------------------------------------------------------------------------------------------------------

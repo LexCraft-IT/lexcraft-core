@@ -74,19 +74,20 @@ One migration of the local fragment (`prisma/local/work.prisma`), reserved in th
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `id` | uuid | non-personal; never | Also the name of its file in the store; a new id at every save (the old file is removed after the row moves) |
-| `registerId`, `documentId` | uuid | non-personal; never | **One draft per document** (`@@unique([documentId])`), whoever edits it |
+| `id` | uuid | personal; never | Also the name of its file in the store; a new id at every save (the old file is removed after the row moves) |
+| `registerId`, `documentId` | uuid | personal; never | **One draft per document** (`@@unique([documentId])`), whoever edits it |
 | `memberId` | uuid | personal; never | Whose editing it is; required (the session's member) |
-| `baseNumber` | int | non-personal; never | The version the editing started from |
-| `fileName` | text | pseudonymisable; never | The name the engine gave the file |
-| `size` | int | non-personal; never | ≤ 100 MB, as any file (G-698) |
+| `baseNumber` | int | personal; never | The version the editing started from |
+| `fileName` | text | personal; never | The name the engine gave the file |
+| `size` | int | personal; never | ≤ 100 MB, as any file (G-698) |
+| `sha256` | text | personal; never | Of the plain file: «Esporta tutto» checks the draft's file against it |
 | `wrappedKey` | bytes | personal; never | As a version's |
-| `session` | uuid | non-personal; never | The editor's session that holds it (§2.4) |
-| `heldUntil` | datetime | non-personal; never | The session's hold, renewed at every save and every minute |
+| `session` | uuid | personal; never | The editor's session that holds it (§2.4) |
+| `heldUntil` | datetime | personal; never | The session's hold, renewed at every save and every minute |
 | `version`, `createdAt`, `updatedAt` | | as every Work row | |
 
 A draft is never mirrored: it is work in progress, and it becomes a version (which follows the documents spec's rules)
-or nothing. One draft per document, not per member: two members editing one act at once is the confusion versions
+or nothing. Every field is «personal; never», the only class the checker lets stay home. One draft per document, not per member: two members editing one act at once is the confusion versions
 exist to avoid, so the second gets it read-only (§2.4).
 
 ### 1.2 New columns of `WorkDocument`
@@ -129,6 +130,10 @@ verified (§11): no backfill, which would read every client file at launch.
   lost, as in any editor that saves continuously. At the next launch, behind the one-time steps' gate and **before the
   orphans' sweep**, every draft of a live document becomes a version, `source = editor-recovered`, with the note
   «Salvata alla riapertura dell'app» (no session survives a launch). The rule «a version at every closing» holds.
+- **On the disk before the old one goes.** The store flushes the new file and its rename to the disk, the row is committed
+  after (`synchronous=FULL`), and only then the old file is removed: a power cut leaves the draft before or the one after.
+- **«Esporta tutto» and «Importa tutto»** carry the drafts, each with its file (archive format version 2); while an export
+  runs, a replaced draft's file stays until it ends.
 - **The orphans' sweep** (`src/work/documents/sweep.ts`) counts a draft's id as named, as a version's: a draft older
   than a day is never an orphan.
 - **What the lawyer sees** (words for the bar; where they sit is the bar's): «Salvato · cifrato sul computer», «Modifiche
@@ -288,7 +293,7 @@ guarded). On every route **`version` is the row's version** (optimistic concurre
 
 | Route | What |
 | --- | --- |
-| `GET /documents/:id/editing` | What the editor opens (§2.3, §5): `Editing`; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
+| `GET /documents/:id/editing?session=` | What the editor opens (§2.3, §5): `Editing`; `session` (optional) is the editor's own, so that a page reloaded is not locked out by its own hold; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
 | `PUT /documents/:id/draft` | multipart: `file`, `session`, `base` (the number it started from). Creates or overwrites the document's draft. 200, `{ draft: { size, updatedAt }, document }` |
 | `POST /documents/:id/draft/hold` | `{ session }`: renews the hold |
 | `POST /documents/:id/draft/commit` | `{ session, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |

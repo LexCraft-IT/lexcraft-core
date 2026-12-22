@@ -970,17 +970,18 @@ model WorkDocumentVersion {
 /// last handed over, encrypted in the store under this row's id (a new id at every save), overwritten at every save. One
 /// per document, whoever edits it. Never mirrored: it is work in progress, and it becomes a version or nothing.
 model WorkDocumentDraft {
-  id         String   @id @default(uuid()) /// class: non-personal; mirror: never
-  registerId String   @map("register_id") /// class: non-personal; mirror: never
-  documentId String   @map("document_id") /// class: non-personal; mirror: never
+  id         String   @id @default(uuid()) /// class: personal; mirror: never
+  registerId String   @map("register_id") /// class: personal; mirror: never
+  documentId String   @map("document_id") /// class: personal; mirror: never
   memberId   String   @map("member_id") /// class: personal; mirror: never
-  baseNumber Int      @map("base_number") /// class: non-personal; mirror: never
-  fileName   String   @map("file_name") /// class: pseudonymisable; mirror: never
-  size       Int /// class: non-personal; mirror: never
+  baseNumber Int      @map("base_number") /// class: personal; mirror: never
+  fileName   String   @map("file_name") /// class: personal; mirror: never
+  size       Int /// class: personal; mirror: never
+  sha256     String /// class: personal; mirror: never
   wrappedKey Bytes    @map("wrapped_key") /// class: personal; mirror: never
-  session    String /// class: non-personal; mirror: never
-  heldUntil  DateTime @map("held_until") /// class: non-personal; mirror: never
-  version    Int      @default(1) /// class: non-personal; mirror: never
+  session    String /// class: personal; mirror: never
+  heldUntil  DateTime @map("held_until") /// class: personal; mirror: never
+  version    Int      @default(1) /// class: personal; mirror: never
   createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
   updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
 

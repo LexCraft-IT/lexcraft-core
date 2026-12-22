@@ -1139,4 +1139,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

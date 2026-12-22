@@ -363,7 +363,12 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   and never replaced. The two refusals that name a copy answer a fourth key, `copy`, built by the route (`CopyRefusal`). A document
   in the trash keeps its draft; `editing` refuses it (404); deleting it for good removes the draft's file with the versions'. At
   every launch, behind the one-time steps' gate and **before** the sweep, `recoverDrafts` turns every draft of a live document into a
-  version (`editor-recovered`, «Salvata alla riapertura dell'app»); the sweep counts a draft's id as named. `actType` (PATCH, closed
+  version (`editor-recovered`, «Salvata alla riapertura dell'app»); it leaves alone a draft saved again since it listed them (an editor opened
+  meanwhile). The sweep counts a draft's id as named. The store flushes a file and its rename to the disk before the row is
+  committed, since the old draft's file goes right after (`documents/store.ts`; `tests/local/draftsCrash.test.ts` kills the server
+  amid the saves). «Esporta tutto» carries the drafts (`D-<n>-bozza.<ext>`, format version 2; an archive of version 1 is read as one
+  with none), and a draft's file replaced while an export runs goes only when it ends (`archive/lock.ts`, `afterArchive`): every
+  removal of a draft's file passes there. `GET …/editing?session=` tells the editor's own hold from another's (a page reloaded). `actType` (PATCH, closed
   list) and the proceeding's value give `Editing.limit` (`documents/limit.ts`: 80,000 / 50,000 / 10,000 characters; applies below
   EUR 500,000, unknown with no proceeding, no value or an indeterminable one); nothing is ever blocked. Tests:
   `tests/work/documentDrafts.test.ts`.

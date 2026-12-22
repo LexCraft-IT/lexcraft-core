@@ -4,13 +4,14 @@ import type { WorkDocument, WorkDocumentDraft, WorkDocumentVersion } from '../..
 import { AppError } from '../../middleware/errorHandler';
 import type { DocumentDetail, DraftHold, DraftSaved, Editing } from '../contract';
 import { editorOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { afterArchive } from '../archive/lock';
 import { limitOf } from '../documents/limit';
 import { recorded, versionFacts, type DocumentFacts } from '../documents/record';
-import { MissingFile, readVersionFile, removeVersionFile } from '../documents/store';
+import { MissingFile, readVersionFile, removeVersionFile, type WorkStore } from '../documents/store';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, inWork, STALE_COPY, todayRome, type WorkTx } from './common';
 import {
-  around, detail, fileFacts, iso, liveDocument, logDocument, NOT_FOUND, practiceCodeOf, requireWorkStore, seenFile, storeFile, versionOf, versionUploadSchema, type Upload,
+  around, detail, fileFacts, iso, liveDocument, logDocument, NOT_FOUND, practiceCodeOf, requireWorkStore, seenFile, storeFile, versionUploadSchema, type Upload,
 } from './documents';
 import { selfOf } from './people';
 
@@ -40,6 +41,8 @@ const sessionId = v.uuid.transform((value) => value.toLowerCase());
 /** The fields of `PUT /documents/:id/draft`, as multipart text beside the part `file`. */
 export const putDraftSchema = z.object({ session: sessionId, base: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000, { message: 'Versione non valida.' }) }).strict();
 export const holdDraftSchema = z.object({ session: sessionId }).strict();
+/** `session` is the editor's own, when it opens the document again (the page reloaded): its own hold does not lock it out. */
+export const editingQuerySchema = z.object({ session: sessionId.optional() }).strict();
 export const discardDraftQuerySchema = z.object({ session: sessionId }).strict();
 export const commitDraftSchema = z
   .object({
@@ -104,8 +107,8 @@ async function assertEditable(tx: WorkTx, row: WorkDocument, current: WorkDocume
 }
 
 /** Whose a draft is, for a session: its own, another's still holding it, or one whose hold has expired. */
-function holdOf(draft: Pick<WorkDocumentDraft, 'session' | 'heldUntil'>, session: string, now: Date): 'mine' | 'other' | 'free' {
-  if (draft.session === session) return 'mine';
+function holdOf(draft: Pick<WorkDocumentDraft, 'session' | 'heldUntil'>, session: string | null, now: Date): 'mine' | 'other' | 'free' {
+  if (session !== null && draft.session === session) return 'mine';
   return draft.heldUntil.getTime() > now.getTime() ? 'other' : 'free';
 }
 
@@ -118,6 +121,20 @@ const missingStoreFile = (error: unknown): never => {
   throw error;
 };
 
+/**
+ * Removes a draft's file nobody names any more: its row moved on, or went. Not awaited by the answer when an export is
+ * reading the store (`afterArchive`); one that cannot be removed is the sweep's.
+ */
+const dropDraftFile = (store: WorkStore, id: string): Promise<void> =>
+  new Promise((resolve) => {
+    let ran = false;
+    afterArchive(() => {
+      ran = true;
+      void removeVersionFile(store, id).catch(() => undefined).then(() => resolve());
+    });
+    if (!ran) resolve();
+  });
+
 // --- What the editor opens (§2.3, §5, §7) ---------------------------------------------------------------------------------
 
 /**
@@ -125,7 +142,7 @@ const missingStoreFile = (error: unknown): never => {
  * which editor opens it; whether it is read-only and why; for an original PDF its annotated copy; the limit of D.M. 110/2023.
  * A document in the trash is not opened (404): it keeps its draft until it is restored (§2.5).
  */
-export function editing(userId: string, id: string): Promise<Editing> {
+export function editing(userId: string, id: string, session?: string): Promise<Editing> {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveDocument(tx, registerId, id);
     const current = await lastVersion(tx, row.id);
@@ -133,7 +150,7 @@ export function editing(userId: string, id: string): Promise<Editing> {
     const original = isOriginal(row, editor);
     // What the editor cannot write has no draft that counts: it opens the version, read-only (the draft stays, to be discarded).
     const draft = editor === null || original ? null : await draftOf(tx, row.id);
-    const held = draft !== null && draft.heldUntil.getTime() > Date.now();
+    const held = draft !== null && holdOf(draft, session ?? null, new Date()) === 'other';
     const proceeding = row.proceedingId === null ? null : await tx.workProceeding.findUnique({ where: { id: row.proceedingId }, select: { valueCents: true, valueIndeterminable: true } });
     return {
       document: await detail(tx, row),
@@ -209,7 +226,7 @@ export async function putDraft(userId: string, id: string, input: z.infer<typeof
       const now = new Date();
       const draft = await checkSave(tx, row, input.session, input.base, now);
       const memberId = selfOf(selfMemberId);
-      const data = { memberId, fileName: facts.fileName, size: facts.size, wrappedKey, session: input.session, heldUntil: heldUntil(now) };
+      const data = { memberId, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, session: input.session, heldUntil: heldUntil(now) };
       if (draft) {
         // The row's id is the file's name, and it moves with every save (the base it started from stays).
         assertUpdated((await tx.workDocumentDraft.updateMany({ where: { id: draft.id, version: draft.version }, data: { ...data, id: draftId, version: { increment: 1 } } })).count);
@@ -219,7 +236,7 @@ export async function putDraft(userId: string, id: string, input: z.infer<typeof
       const written = await tx.workDocumentDraft.findUniqueOrThrow({ where: { id: draftId }, select: { size: true, updatedAt: true } });
       return { replaced: draft?.id ?? null, saved: { draft: { size: written.size, updatedAt: iso(written.updatedAt) }, document: await detail(tx, row) } };
     });
-    if (replaced) await removeVersionFile(store, replaced).catch(() => undefined);
+    if (replaced) await dropDraftFile(store, replaced);
     return saved;
   } catch (error) {
     await removeVersionFile(store, draftId).catch(() => undefined);
@@ -259,7 +276,7 @@ export async function discardDraft(userId: string, id: string, session: string):
     assertUpdated((await tx.workDocumentDraft.deleteMany({ where: { id: draft.id, version: draft.version } })).count);
     return draft.id;
   });
-  if (gone) await removeVersionFile(store, gone).catch(() => undefined);
+  if (gone) await dropDraftFile(store, gone);
 }
 
 // --- A draft becomes a version (§2.1, §2.2) ----------------------------------------------------------------------------
@@ -271,6 +288,8 @@ export interface DraftCommit {
   version: number | null;
   source: 'editor-close' | 'editor-manual' | 'editor-recovered';
   note: string | null;
+  /** At launch: the draft as the recovery listed it. One saved since is a live session's, and is left to it. */
+  draftId?: string;
 }
 
 const extensionOf = (name: string): string => (name.includes('.') ? (name.toLowerCase().split('.').pop() ?? '') : '');
@@ -304,6 +323,7 @@ export async function commitFromDraft(userId: string, id: string, options: Draft
     if (options.version !== null) assertVersion(row.version, options.version);
     const found = await draftOf(tx, row.id);
     if (!found) throw new AppError(409, DRAFT_MISSING, 'document_draft_missing');
+    if (options.draftId !== undefined && found.id !== options.draftId) throw new AppError(409, STALE_COPY, 'version_conflict');
     if (options.session !== null && holdOf(found, options.session, new Date()) !== 'mine') throw new AppError(409, HELD, 'document_held');
     await assertEditable(tx, row, await lastVersion(tx, row.id));
     return found;
@@ -352,7 +372,7 @@ export async function commitFromDraft(userId: string, id: string, options: Draft
     throw error;
   }
   // A draft's file that cannot be removed now is the orphans' sweep's at a later launch.
-  await removeVersionFile(store, draft.id).catch(() => undefined);
+  await dropDraftFile(store, draft.id);
   return made;
 }
 

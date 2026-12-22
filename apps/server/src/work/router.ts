@@ -27,7 +27,7 @@ import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from
 import { balancesQuerySchema, balancesView, feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
 import { recordTooLarge } from './documents/record';
-import { CopyRefusal, annotatedCopy, annotatedCopySchema, commitDraft, commitDraftSchema, discardDraft, discardDraftQuerySchema, editing, editingContent, holdDraft, holdDraftSchema, putDraft, putDraftSchema } from './service/documentDrafts';
+import { CopyRefusal, annotatedCopy, annotatedCopySchema, commitDraft, commitDraftSchema, discardDraft, discardDraftQuerySchema, editing, editingContent, editingQuerySchema, holdDraft, holdDraftSchema, putDraft, putDraftSchema } from './service/documentDrafts';
 import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, documentText, textQuerySchema, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
@@ -649,7 +649,7 @@ function copyRefusal(error: unknown, res: Response): boolean {
 
 router.get('/documents/:documentId/editing', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.json(await editing(who(req), req.params.documentId));
+  res.json(await editing(who(req), req.params.documentId, editingQuerySchema.parse(req.query).session));
 });
 router.get('/documents/:documentId/editing/content', async (req, res) => {
   const { name, content } = await editingContent(who(req), req.params.documentId);

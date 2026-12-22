@@ -12,6 +12,7 @@ import { workStore } from './store';
  *   next opened (§2.5).
  * - A draft the editor may no longer write (the document's current file is now a PDF that is no copy, or one no editor
  *   opens) is left as it is, for the lawyer to discard.
+ * - A draft saved again after the list was read belongs to an editor opened since: it is left to it.
  * - One draft at a time, each its own transaction: a draft that fails (its file is gone) stops nothing else, and is counted,
  *   never named.
  *
@@ -22,14 +23,14 @@ export async function recoverDrafts(report: (message: string) => void = (message
   if (!workStore()) return 0;
   const drafts = await workDb.workDocumentDraft.findMany({
     where: { document: { deletedAt: null, practice: { deletedAt: null } } },
-    select: { documentId: true, register: { select: { userId: true } } },
+    select: { id: true, documentId: true, register: { select: { userId: true } } },
     orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   });
   let recovered = 0;
   let left = 0;
   for (const draft of drafts) {
     try {
-      await commitFromDraft(draft.register.userId, draft.documentId, { session: null, version: null, source: 'editor-recovered', note: RECOVERED_NOTE });
+      await commitFromDraft(draft.register.userId, draft.documentId, { session: null, version: null, source: 'editor-recovered', note: RECOVERED_NOTE, draftId: draft.id });
       recovered += 1;
     } catch {
       left += 1;

@@ -94,6 +94,7 @@ describe('the tables of «Esporta tutto»', () => {
 
   it('never writes the keys bound to this computer', () => {
     expect(EXPORTED.WorkDocumentVersion.omit).toContain('wrappedKey');
+    expect(EXPORTED.WorkDocumentDraft.omit).toContain('wrappedKey');
     expect(EXPORTED.PraticaFile.omit).toContain('chiaveCifrata');
     for (const model of models) {
       for (const field of model.fields) {

@@ -2006,12 +2006,18 @@ CREATE TABLE "work_documents" (
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
     "deleted_at" DATETIME,
+    "copy_of_id" TEXT,
+    "copy_of_number" INTEGER,
+    "made_by" TEXT,
+    "act_type" TEXT,
     CONSTRAINT "work_documents_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_documents_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_documents_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_documents_event_id_fkey" FOREIGN KEY ("event_id") REFERENCES "work_events" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_documents_name_check" CHECK (length("name") BETWEEN 1 AND 255 AND instr("name", char(0)) = 0),
-    CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)
+    CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0),
+    CONSTRAINT "work_documents_made_by_check" CHECK ("made_by" IS NULL OR "made_by" IN ('annotations', 'pdf')),
+    CONSTRAINT "work_documents_act_type_check" CHECK ("act_type" IS NULL OR "act_type" IN ('atto-introduttivo', 'memoria', 'note-127-ter'))
 );
 
 -- CreateTable
@@ -2034,13 +2040,41 @@ CREATE TABLE "work_document_versions" (
     "template_id" TEXT,
     "template_key" TEXT,
     "template_number" INTEGER,
+    "source" TEXT,
+    "base_number" INTEGER,
+    "signature" TEXT,
     CONSTRAINT "work_document_versions_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_document_versions_document_id_fkey" FOREIGN KEY ("document_id") REFERENCES "work_documents" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_document_versions_member_id_fkey" FOREIGN KEY ("member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_document_versions_number_check" CHECK ("number" >= 1),
     CONSTRAINT "work_document_versions_size_check" CHECK ("size" >= 1 AND "size" <= 104857600),
     CONSTRAINT "work_document_versions_preview_check" CHECK ("preview" IS NULL OR "preview" IN ('pdf', 'image', 'docx')),
-    CONSTRAINT "work_document_versions_pixels_check" CHECK ("pixels" IS NULL OR "pixels" >= 1)
+    CONSTRAINT "work_document_versions_pixels_check" CHECK ("pixels" IS NULL OR "pixels" >= 1),
+    CONSTRAINT "work_document_versions_source_check" CHECK ("source" IS NULL OR "source" IN ('editor-close', 'editor-manual', 'editor-recovered', 'copy', 'signature')),
+    CONSTRAINT "work_document_versions_signature_check" CHECK ("signature" IS NULL OR "signature" IN ('pades', 'cades', 'xades'))
+);
+
+-- CreateTable
+CREATE TABLE "work_document_drafts" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "register_id" TEXT NOT NULL,
+    "document_id" TEXT NOT NULL,
+    "member_id" TEXT NOT NULL,
+    "base_number" INTEGER NOT NULL,
+    "file_name" TEXT NOT NULL,
+    "size" INTEGER NOT NULL,
+    "sha256" TEXT NOT NULL,
+    "wrapped_key" BLOB NOT NULL,
+    "session" TEXT NOT NULL,
+    "held_until" DATETIME NOT NULL,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    CONSTRAINT "work_document_drafts_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_document_drafts_document_id_fkey" FOREIGN KEY ("document_id") REFERENCES "work_documents" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_document_drafts_member_id_fkey" FOREIGN KEY ("member_id") REFERENCES "work_members" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_document_drafts_size_check" CHECK ("size" >= 1 AND "size" <= 104857600),
+    CONSTRAINT "work_document_drafts_base_number_check" CHECK ("base_number" >= 1)
 );
 
 -- CreateTable
@@ -2949,6 +2983,9 @@ CREATE INDEX "work_documents_proceeding_id_idx" ON "work_documents"("proceeding_
 CREATE INDEX "work_documents_event_id_idx" ON "work_documents"("event_id");
 
 -- CreateIndex
+CREATE UNIQUE INDEX "work_documents_copy_of_id_copy_of_number_made_by_key" ON "work_documents"("copy_of_id", "copy_of_number", "made_by");
+
+-- CreateIndex
 CREATE INDEX "work_document_versions_template_id_idx" ON "work_document_versions"("template_id");
 
 -- CreateIndex
@@ -2959,6 +2996,15 @@ CREATE INDEX "work_document_versions_member_id_idx" ON "work_document_versions"(
 
 -- CreateIndex
 CREATE UNIQUE INDEX "work_document_versions_document_id_number_key" ON "work_document_versions"("document_id", "number");
+
+-- CreateIndex
+CREATE INDEX "work_document_drafts_register_id_idx" ON "work_document_drafts"("register_id");
+
+-- CreateIndex
+CREATE INDEX "work_document_drafts_member_id_idx" ON "work_document_drafts"("member_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "work_document_drafts_document_id_key" ON "work_document_drafts"("document_id");
 
 -- CreateIndex
 CREATE INDEX "work_document_template_versions_member_id_idx" ON "work_document_template_versions"("member_id");

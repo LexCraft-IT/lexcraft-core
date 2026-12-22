@@ -1,5 +1,5 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
 
 /**
@@ -11,7 +11,9 @@ import path from 'node:path';
  * - Each file has its own random 256-bit key; the version's id is the additional authenticated data, so a file moved
  *   under another id does not open. The file's key is returned wrapped with the store's key (iv | tag | 32 bytes), for
  *   the row; the store's key is derived from the database's (`src/local/main.ts`) and is never written anywhere.
- * - Written to a temporary name, then renamed: a file is there whole, or not at all.
+ * - Written to a temporary name, flushed to the disk, then renamed, and the rename flushed too: a file is there whole, or
+ *   not at all, after a power cut as well. The row that names it is committed after (`synchronous=FULL`), so a row never
+ *   outlives its file, and the file it replaces (an editor's draft) may go.
  */
 
 const ALG = 'aes-256-gcm';
@@ -53,14 +55,37 @@ function unseal(key: Buffer, sealed: Buffer, aad: string): Buffer {
   return Buffer.concat([decipher.update(sealed.subarray(IV + TAG)), decipher.final()]);
 }
 
+/** Writes a new file and waits for its bytes to be on the disk, not in the system's cache. */
+async function writeFlushed(file: string, data: Buffer): Promise<void> {
+  const handle = await open(file, 'w', 0o600);
+  try {
+    await handle.writeFile(data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+/** The folder's own entry (the rename) on the disk. Windows opens no folder, and journals its renames by itself. */
+async function flushFolder(dir: string): Promise<void> {
+  if (process.platform === 'win32') return;
+  const handle = await open(dir, 'r');
+  try {
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Encrypts and writes a version's file; answers its wrapped key, for the row. */
 export async function writeVersionFile(store: WorkStore, id: string, plain: Buffer): Promise<Buffer> {
   const target = fileOf(store.dir, id);
   const fileKey = randomBytes(32);
   await mkdir(store.dir, { recursive: true, mode: 0o700 });
   try {
-    await writeFile(`${target}.tmp`, seal(fileKey, plain, id), { mode: 0o600 });
+    await writeFlushed(`${target}.tmp`, seal(fileKey, plain, id));
     await rename(`${target}.tmp`, target);
+    await flushFolder(store.dir);
   } catch (error) {
     // A write cut short (a full disk) leaves nothing behind, not even its ciphertext.
     await unlink(`${target}.tmp`).catch(() => undefined);

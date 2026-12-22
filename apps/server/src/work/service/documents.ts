@@ -211,7 +211,7 @@ export async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDet
   }
   // The documents made from this one, live and trashed: one deleted for good has no row to find.
   const made = await tx.workDocument.findMany({ where: { copyOfId: row.id, registerId: row.registerId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, copyOfNumber: true, madeBy: true, deletedAt: true } });
-  const copies = made.flatMap((copy) =>
+  const copies = made.flatMap((copy): DocumentDetail['copies'] =>
     copy.madeBy === 'annotations' || copy.madeBy === 'pdf' ? [{ id: copy.id, number: copy.copyOfNumber ?? 0, madeBy: copy.madeBy, trashed: copy.deletedAt !== null }] : []);
   return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)), copies };
 }

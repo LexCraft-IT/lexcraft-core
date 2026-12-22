@@ -39,7 +39,8 @@ export function noticeText(input: NoticeInput): string {
     lines.push('- scadenzario.xlsx manca: il registro è troppo grande per un file di Excel. Tutto è in lexcraft-work.json.');
   }
   lines.push('- documenti/: i documenti delle pratiche, una cartella per pratica, e in documenti/<pratica>/atti/ i file degli');
-  lines.push('  atti. I nomi dei file sono solo codici e numeri; i nomi veri sono nella tabella qui sotto.');
+  lines.push('  atti. I nomi dei file sono solo codici e numeri; i nomi veri sono nella tabella qui sotto. Un file «bozza» è');
+  lines.push('  il testo che l’editor aveva salvato e che non era ancora una versione.');
   lines.push('- dati-personali.json: le ricerche, i dossier, le note e i segnalibri del profilo, come «Esporta i miei dati».');
   lines.push('  Non viene importato.');
   lines.push('');
@@ -56,6 +57,10 @@ export function noticeText(input: NoticeInput): string {
   lines.push('');
   if (input.files.length === 0) lines.push('Nessun documento.');
   for (const file of input.files) {
+    if (file.kind === 'draft') {
+      lines.push(`    ${oneLine(file.name)}  (bozza non ancora salvata come versione, pratica ${file.practice}, dalla versione ${file.version}, del ${DAY.format(file.at)})`);
+      continue;
+    }
     const kind = file.kind === 'atto' ? 'file di un atto' : 'documento';
     lines.push(`${file.entry}`);
     lines.push(`    ${oneLine(file.name)}  (${kind}, pratica ${file.practice}, versione ${file.version} del ${DAY.format(file.at)})`);
