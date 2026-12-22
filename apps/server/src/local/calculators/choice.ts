@@ -8,7 +8,7 @@ export const CALCULATORS_KEY = 'mcp-calculators';
 interface Bundled {
   version: string;
   tools: Map<string, { tables: string[]; writes: boolean; superseded: boolean }>;
-  tables: Map<string, { updated: string | null; until: string | null }>;
+  tables: Map<string, { updated: string | null; until: string | null; grace: number }>;
 }
 
 const NAME = /^[a-z][a-z0-9_]{0,63}$/;
@@ -25,8 +25,8 @@ export function readBundled(file: string): Bundled | null {
       if (typeof tool?.name !== 'string' || !NAME.test(tool.name) || !Array.isArray(tool.tables)) return null;
       tools.set(tool.name, { tables: tool.tables.filter((table): table is string => typeof table === 'string'), writes: tool.writes === true, superseded: tool.superseded === true });
     }
-    const tables: Bundled['tables'] = new Map(Object.entries(raw.tables as Record<string, { updated?: unknown; until?: unknown }>)
-      .map(([name, dates]) => [name, { updated: day(dates?.updated), until: day(dates?.until) }]));
+    const tables: Bundled['tables'] = new Map(Object.entries(raw.tables as Record<string, { updated?: unknown; until?: unknown; grace?: unknown }>)
+      .map(([name, dates]) => [name, { updated: day(dates?.updated), until: day(dates?.until), grace: typeof dates?.grace === 'number' && dates.grace > 0 ? dates.grace : 0 }]));
     return { version: raw.version, tools, tables };
   } catch {
     return null;
@@ -50,7 +50,7 @@ export interface CalculatorView {
   /** The oldest date among its tables: `until` when a table runs out, `updated` when it was last checked. */
   until: string | null;
   updated: string | null;
-  /** A table past its last day. */
+  /** A table past its last day, by more than its source's usual delay (ISTAT publishes in arrears). */
   expired: boolean;
 }
 
@@ -61,6 +61,7 @@ export interface CalculatorsOptions {
   now?: () => Date;
 }
 
+const addDays = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 const earliest = (dates: Array<string | null>): string | null => dates.filter((date): date is string => date !== null).sort()[0] ?? null;
 const strings = (value: unknown): string[] | null =>
   (Array.isArray(value) && value.length <= 500 && value.every((item) => typeof item === 'string') ? [...new Set(value as string[])] : null);
@@ -121,9 +122,9 @@ export class Calculators {
         title,
         tools: tools.map(({ name, title: toolTitle, line }): CalculatorView => {
           const { tables, writes, superseded } = bundled.tools.get(name)!;
-          const dates = tables.map((table) => bundled.tables.get(table) ?? { updated: null, until: null });
+          const dates = tables.map((table) => bundled.tables.get(table) ?? { updated: null, until: null, grace: 0 });
           const until = earliest(dates.map((date) => date.until));
-          return { name, title: toolTitle, line, on: on.has(name), writesFile: writes, superseded, until, updated: earliest(dates.map((date) => date.updated)), expired: until !== null && until < today };
+          return { name, title: toolTitle, line, on: on.has(name), writesFile: writes, superseded, until, updated: earliest(dates.map((date) => date.updated)), expired: dates.some((date) => date.until !== null && addDays(date.until, date.grace) < today) };
         }),
       })),
     };

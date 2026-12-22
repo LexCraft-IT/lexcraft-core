@@ -30,23 +30,28 @@ export class CalculatorFiles {
     return this.safe() ? this.dir : null;
   }
 
-  private safe(): boolean {
+  /** A real folder of this user's: never a link, nor another's. */
+  private own(): fs.Stats | null {
     const stat = fs.lstatSync(this.dir, { throwIfNoEntry: false });
-    if (!stat || !stat.isDirectory()) return false;
-    // Windows has no such bits: there the user's profile keeps others out.
-    if (process.platform === 'win32') return true;
-    return (stat.mode & 0o077) === 0 && stat.uid === process.getuid?.();
+    // Windows has neither owner nor bits here: there the user's profile keeps others out.
+    return stat?.isDirectory() && (process.platform === 'win32' || stat.uid === process.getuid?.()) ? stat : null;
   }
 
-  /** The files there now; nothing of a folder that is not safe. */
+  private safe(): boolean {
+    const stat = this.own();
+    return stat !== null && (process.platform === 'win32' || (stat.mode & 0o077) === 0);
+  }
+
+  /** The files there now. One with wider permissions takes no new file, and is still emptied: they are in clear. */
   private files(): string[] {
-    if (!this.safe()) return [];
+    if (!this.own()) return [];
     // `isFile` is false for a link: it is neither followed nor counted.
     return fs.readdirSync(this.dir, { withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => entry.name);
   }
 
+  /** How many a calculator wrote: not the system's `.DS_Store`, nor Word's `~$` beside an open file. */
   count(): number {
-    return this.files().length;
+    return this.files().filter((name) => !name.startsWith('.') && !name.startsWith('~$')).length;
   }
 
   /** Deletes the files older than `KEEP_DAYS`, or all of them; how many could not be (open in Word, on Windows). */
@@ -57,7 +62,7 @@ export class CalculatorFiles {
       try {
         if (all || this.now() - fs.lstatSync(file).mtimeMs > KEEP_DAYS * DAY_MS) fs.unlinkSync(file);
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') left += 1;
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT' && !name.startsWith('.') && !name.startsWith('~$')) left += 1;
       }
     }
     return left;

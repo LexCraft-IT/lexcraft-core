@@ -34,8 +34,8 @@ function bundled(without: string[] = [], more: string[] = []) {
   const names = [...ALL.filter((name) => !without.includes(name)), ...more];
   fs.writeFileSync(file, JSON.stringify({
     version: '3.0.0',
-    tools: names.map((name) => ({ name, tables: name === 'interessi_mora' ? ['tassi_mora', 'tassi_legali'] : [], writes: WRITERS.includes(name), superseded: name === 'termini_183_190_cpc' })),
-    tables: { tassi_mora: { updated: null, until: '2026-12-31' }, tassi_legali: { updated: '2026-12-22', until: '2027-12-31' } },
+    tools: names.map((name) => ({ name, tables: name === 'interessi_mora' ? ['tassi_mora', 'tassi_legali'] : name === 'calcolo_inflazione' ? ['indici_foi'] : [], writes: WRITERS.includes(name), superseded: name === 'termini_183_190_cpc' })),
+    tables: { indici_foi: { updated: null, until: '2026-10-31', grace: 92 }, tassi_mora: { updated: null, until: '2026-12-31' }, tassi_legali: { updated: '2026-12-22', until: '2027-12-31' } },
   }));
   return readBundled(file)!;
 }
@@ -110,9 +110,12 @@ describe('what is on', () => {
   });
 
   it('says until when the tables hold: the first to run out, in warning once past', async () => {
-    const find = async (now: Date) => (await make(null, bundled(), now).calculators.view()).groups.flatMap((group) => group.tools).find((tool) => tool.name === 'interessi_mora');
+    const find = async (now: Date, name = 'interessi_mora') => (await make(null, bundled(), now).calculators.view()).groups.flatMap((group) => group.tools).find((tool) => tool.name === name);
     expect(await find(new Date(2026, 11, 31))).toMatchObject({ until: '2026-12-31', updated: '2026-12-22', expired: false });
     expect(await find(new Date(2027, 0, 1))).toMatchObject({ until: '2026-12-31', expired: true });
+    // ISTAT publishes in arrears: past its last month by fewer than its 92 days is not stale.
+    expect(await find(new Date(2027, 0, 31), 'calcolo_inflazione')).toMatchObject({ until: '2026-10-31', expired: false });
+    expect(await find(new Date(2027, 1, 1), 'calcolo_inflazione')).toMatchObject({ expired: true });
   });
 
   it('has no calculators without a readable catalogue', () => {
@@ -130,6 +133,11 @@ describe('the folder of the files', () => {
     expect(fs.statSync(files.dir).mode & 0o777).toBe(0o700);
     fs.chmodSync(files.dir, 0o755);
     expect(files.ready()).toBeNull();
+    // Refused for a new file, and still emptied; the system's own files are not counted.
+    for (const name of ['procura.docx', '.DS_Store', '~$ocura.docx']) fs.writeFileSync(path.join(files.dir, name), 'x');
+    expect(files.count()).toBe(1);
+    expect(files.clean(true)).toBe(0);
+    expect(fs.readdirSync(files.dir)).toEqual([]);
     fs.rmdirSync(files.dir);
     const elsewhere = path.join(base, 'elsewhere');
     fs.mkdirSync(elsewhere, { mode: 0o700 });
