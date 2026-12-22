@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
-import { isCalculator } from './calculators/catalog';
+import { isCalculator, writesFile } from './calculators/catalog';
 import type { McpCalculator } from './calculators/routes';
 import { FileAskRefused, type McpFileRequests } from './mcpFiles';
 
@@ -626,7 +626,7 @@ export function mcpListener({ store, api, accessToken, files, sources, glosses =
       const said = req.headers['x-lexcraft-tool'];
       if (!isCalculator(calculator) || (outcome !== 'ok' && outcome !== 'refused' && outcome !== 'failed')) return refuse(res, 400, { detail: 'Evento non valido.' });
       store.record({
-        at: new Date(now()), connectionId, tool: typeof said === 'string' && TOOL.test(said) ? said : null, kind: 'read', outcome,
+        at: new Date(now()), connectionId, tool: typeof said === 'string' && TOOL.test(said) ? said : null, kind: writesFile(calculator) ? 'write' : 'read', outcome,
         method: 'POST', route: '/calculators', target: calculator,
         durationMs: typeof durationMs === 'number' && Number.isInteger(durationMs) && durationMs >= 0 && durationMs < 3_600_000 ? durationMs : null,
       }).then(() => void res.status(204).end()).catch(next);

@@ -124,6 +124,11 @@ tool the bundled version lacks. A kept choice that cannot be read turns nothing 
   allows): a switch holds at once. A calculation is recorded there by name, outcome and time, never an argument or a result.
 - **The answer** opens with the calculator's name, the data it was given and until when the tables it read hold, and asks
   the AI to say them, so the lawyer sees that the sum was made and not remembered.
+- **Refused before it starts**: besides a wrong name or argument, a size past any real case (a hundred children, two hundred
+  years), because mcp-legal-it builds a row for each and an AI led astray could take the computer's memory. A refusal
+  mcp-legal-it says as an answer (`{"errore": …}`) is told as a refusal, never as a sum made.
+- **A table past its last day**: mcp-legal-it refuses some sums and flags the others. On 1 January 2027 some 25 calculators
+  (IRPEF, late payment, usury, usufruct, INPS) rest on tables of 2026, until the app takes a release with the new ones.
 - **Without network.** The child process gets no proxy, `LEGAL_CACHE=off` and `LEGAL_TOOLS` with the names on (B1), so
   mcp-legal-it itself neither lists nor runs any other. The entry holds an allow-list of the
   tools on, never a pattern, so a network tool can never be called through it even if the lawyer's list were edited by
@@ -139,7 +144,8 @@ tool the bundled version lacks. A kept choice that cannot be read turns nothing 
   permissions) and starts the child with umask 077, so each file is 0600. A folder found with wider permissions, or
   a link in its place, is refused and the tool answers with an error.
 - **How the child writes there.** `MCP_OUTPUT_DIR` (3.0.0, B4) names the folder for all four, `/tmp` no more. The core
-  makes it and gives its path to the MCP process with the tools on; without a safe folder, or on a «Solo leggere»
+  makes it and gives its path to the MCP process with the tools on; Python's temporary files go there too, so one left by a
+  process killed midway is emptied with the rest. The workbook's own `nome_file` is not offered: it would write over another; without a safe folder, or on a «Solo leggere»
   connection, the four are not offered.
 - **What the lawyer is told.** Beside the four tools and in each answer: «Il file non è cifrato: è in una cartella sul
   tuo computer, che LexCraft svuota dopo 7 giorni. Salvalo dove ti serve.» The answer gives the path. On the page, «Apri la

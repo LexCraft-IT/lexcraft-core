@@ -312,6 +312,7 @@ async function main(): Promise<void> {
   // The process's folder is the data folder, which only this user can write, whatever folder the shell started it in.
   process.chdir(dataDir);
   const file = path.join(dataDir, 'lexcraft.db');
+  const newFile = !fs.existsSync(file);
   const filesDir = path.join(dataDir, 'pratica-files');
   fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
   const workFilesDir = path.join(dataDir, 'work-files');
@@ -379,6 +380,8 @@ async function main(): Promise<void> {
   const { CalculatorFiles } = await import('./calculators/files');
   const { calculatorsForMcp } = await import('./calculators/routes');
   const calculatorFiles = new CalculatorFiles(dataDir);
+  // A file finished while the lawyer deleted this computer's data (T201) made the folder again: none outlives the data.
+  if (newFile) calculatorFiles.clean(true);
   calculatorFiles.start();
   const bundledCalculators = readBundled(path.join(__dirname, '../legal-it/catalog.json'));
   const calculators = bundledCalculators && new Calculators({

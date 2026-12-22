@@ -230,3 +230,7 @@ export const CALCULATOR_PROFILES: ReadonlyArray<{ id: string; title: string; gro
 
 const NAMES: ReadonlySet<string> = new Set(CALCULATOR_GROUPS.flatMap(({ tools }) => tools.map(({ name }) => name)));
 export const isCalculator = (name: unknown): name is string => typeof name === 'string' && NAMES.has(name);
+
+/** The four that write a file (G-838), for the event of their use; whether one is offered as such is the bundle's to say. */
+const WRITERS: ReadonlySet<string> = new Set(['esporta_atto_docx', 'genera_procura_liti_docx', 'genera_quotazione_docx', 'genera_report_fornitori']);
+export const writesFile = (name: string): boolean => WRITERS.has(name);

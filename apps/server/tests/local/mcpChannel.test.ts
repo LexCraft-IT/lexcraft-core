@@ -551,7 +551,9 @@ describe('the listener', () => {
     const ran = (body: object) => request(listener).post(CALCULATORS_PATH).set(auth).set('x-lexcraft-tool', 'lexcraft_usa_calcolatore').send(body);
     expect((await ran({ calculator: 'fine_pena', outcome: 'ok', durationMs: 12, args: 'Rossi' })).status).toBe(204);
     for (const body of [{ calculator: 'Rossi', outcome: 'ok' }, { calculator: 'cite_law', outcome: 'ok' }, { calculator: 'fine_pena', outcome: 'Rossi' }, {}]) expect((await ran(body)).status).toBe(400);
-    expect(events).toHaveLength(1);
+    expect((await ran({ calculator: 'genera_procura_liti_docx', outcome: 'ok' })).status).toBe(204);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ kind: 'write', target: 'genera_procura_liti_docx' });
     expect(events[0]).toMatchObject({ tool: 'lexcraft_usa_calcolatore', kind: 'read', outcome: 'ok', route: '/calculators', target: 'fine_pena', durationMs: 12 });
     expect(JSON.stringify(events)).not.toContain('Rossi');
     const full = await setUp(undefined, undefined, 'full', undefined, calculators);
