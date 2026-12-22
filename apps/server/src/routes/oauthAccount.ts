@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
@@ -29,7 +30,9 @@ router.get('/requests/:id', async (req, res) => {
   res.json(await readAuthorizationRequest(req.params.id, userId(req)));
 });
 
-router.post('/requests/:id/decision', async (req, res) => {
+// A person decides a handful of connections; the server-wide limiters (app.ts) count them too. This one is the route's own.
+const decisionLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 100, standardHeaders: true, legacyHeaders: false, message: { detail: 'Troppe richieste. Riprova tra poco.' } });
+router.post('/requests/:id/decision', decisionLimit, async (req, res) => {
   const { approve, allowDelete, deviceName, communityConsentVersion } = decisionSchema.parse(req.body);
   res.setHeader('Cache-Control', 'no-store');
   res.json(await decideAuthorizationRequest(oauthConfig, req.params.id, userId(req), approve, allowDelete ?? false, deviceName, communityConsentVersion));
