@@ -9,7 +9,7 @@
   window ending today or later is `current` with its `valid_to` kept). Read
   from the raw page the scraper already keeps in its persistent cache (the key
   is the URN `get_document` returns), so it costs no request and never
-  touches `article_text` (gotcha 23). A repealed article keeps its update notes
+  touches `article_text` (root rule 23). A repealed article keeps its update notes
   and their markers on the page and they are not its text (art. 183-bis c.p.c.),
   so `abrogated` does not require an empty body; a whole-article or whole-act notice
   ("ARTICOLO ABROGATO", "PROVVEDIMENTO ABROGATO") is recognised by its words in any
@@ -38,8 +38,9 @@
 
 ## Update notes
 
-The update notes ride next to `article_text` in the same three handlers, for a Normattiva article
-(`_page_extras_for`; an EU act has none of the keys): `note_aggiornamento` (the list, `[]` when the page has none,
+The update notes ride next to `article_text` in the three handlers that serve an article (`/stream_article_text`,
+`/fetch_article_text`, `/fetch_all_data`), for a Normattiva article
+(`_page_extras_for`; an EU act has none of the keys; it has `eu_dates` instead, `docs/api/eu-acts.md`): `note_aggiornamento` (the list, `[]` when the page has none,
 null when the page cannot be read or the text is the AKN export's, which opens with «### » and holds its notes),
 `note_non_lette` (true when some note, or the page, could not be read: «note di aggiornamento non lette: verificare
 su Normattiva») and `note_nel_testo` (true when `article_text` already holds them: the codes, the AKN export). They
@@ -57,7 +58,7 @@ or when the paragraphs struck are exactly those counted in the text. Its failure
 
 ## Where each comma begins
 
-So is `commi` (rifinitura R2, G-809; `comma_starts.py`; contract `conventions/contract/article-fields.json`):
+Also read from outside the page's text, `commi` (rifinitura R2, G-809; `comma_starts.py`; contract `conventions/contract/article-fields.json`):
 `[{numero, inizio, inizio_proiezione, testo}]`, where each comma begins in `article_text`, in UTF-16 units and in
 the anchors' projection (every `\n` removed), with the served characters found there. Each opening the act's AKN
 index keeps is aligned, in order and at the start of a line, on `article_text`; the AKN text is never served
@@ -77,7 +78,7 @@ dropped, added or changed; `tools/article_hints.py`, collaudo C1). The tree is t
 
 ## Parts and partial text
 
-So are, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
+Beside `article_text` too, for an article Normattiva splits into parts (G-387), `parti` (`[{progressivo, commi_dal, commi_al, url}]`
 ordered by `progressivo`, `[]` for an article listed whole, null when the page has no tree, cannot be read (a
 dated request's page after a restart: no notice then, unlike the notes) or the text is the AKN export's, which holds
 the whole article) and `testo_parziale` (true when the text is one part: the first, the one the
@@ -93,7 +94,7 @@ leaves the other's answer.
 cannot be read): `{state, valid_from, valid_to, version_number, act_updated,
 request_in_window}`, dates in ISO form. It is the source's own statement of which
 version came back; `norma_data.data_versione` is only the date the caller sent (except for
-`upcoming: true`, below, where it is the later text's first day). A
+`upcoming: true`, «Which version is served», where it is the later text's first day). A
 `version_date` after today (Europe/Rome) is a 400 — Normattiva would answer with the
 current text and say nothing — and so is one that cannot be read as a date, and one with
 `version: "originale"` (a date asks for the text in force that day, G-353; mcp-legal-it refuses the pair too).
@@ -101,7 +102,7 @@ current text and say nothing — and so is one that cannot be read as a date, an
 ## Which version is served
 
 A date always asks for the text in force on that day, with or without «vigente» (owner,
-G-353; a request pairing it with «originale» is refused, above, and inside the API the date
+G-353; a request pairing it with «originale» is refused, and inside the API the date
 still wins: `append_version_info` writes `!vig=<day>`, and the AKN
 fallback reads the export at that day, never the original from today's). A request
 with no date is the text in force: Normattiva answers it with its latest version, also
@@ -138,15 +139,14 @@ unrecognised (and a watched norm does not flip between two texts).
 
 ## Errors
 
-Root `app.py` maps failures through `_error_response`, so the status now carries
+`app.py` maps failures through `_error_response`, so the status carries
 meaning: `ValidationError` → 400 (missing `act_type`/`article`, malformed article
 input), `ResourceNotFoundError` → 404 (the article is not in the act; a request whose ranges
 find no article in the act's index and that names nothing else), `RateLimitExceededError` → 429, `IndexUnavailableError` → 503 (a
 range, or a whole act, whose index `get_tree` could not read answers
 «Non riesco a leggere ora l'indice di quest'atto, quindi non posso aprire gli artt. 1-5: …»;
 `parse_article_input` returns its error dict with a `kind`, turned into the exception by
-`article_input_error`; until 13 October 2026 `get_tree`'s failure, a message and 0, was read as a
-list of characters and an EU range came back empty with no error), everything else 500, except `/fetch_decision`,
+`article_input_error`), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
 The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
 `bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
@@ -157,8 +157,6 @@ happened, why, what to do), never from the status alone; the message stays as it
 What the handler does not write is not its own, on that route too: the per-IP rate
 limit's 429 `{"error": …}`, the login gate's 401/429 through the ingress, and the
 framework's own 405, 408 and 413 pages.
-Before, every failure was a 500 — and `stream_article_text` raised through to
-Quart and answered an HTML error page instead of NDJSON.
 
 ## The request
 

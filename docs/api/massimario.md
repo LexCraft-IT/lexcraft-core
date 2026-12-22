@@ -108,8 +108,6 @@
   `[start, end]` of `split_for_vectors`, ≤ 2,000 characters)
 - `GET /fetch_massimario?kind=index|capitolo|sezione&id=<n>` — internal (MERL-T): one element of the Massimario portal, raw; paced at ≥1.5 s; 429 when the portal's firewall refuses (a 403 or 429 from the portal, or its "Request Rejected" page); a 5xx or a timeout is retried a few times by the module, then 500.
 
-## The store
-
 ## The Massimario's reviews store
 
 `data/rassegne-v2.sqlite3` (the schema version is in the name; `data/` is the `scrapers_data`

@@ -6,8 +6,6 @@
 
 ## Environment variables
 
-## Environment Variables
-
 **Python API** — `HOST` (`127.0.0.1`: `python app.py` in development serves this machine alone; `start.sh` passes `0.0.0.0` when `MERLT_ENABLED=true`, since MERL-T's containers reach it from the Docker network; production runs `hypercorn asgi:app`, which binds inside its container), `PORT` (`5000`), `REDIS_ENABLED` (`false`;
 filesystem cache when off, warned at startup), `REDIS_URL`,
 `REDIS_CACHE_PREFIX` (`vlx`), `PERSISTENT_CACHE_TTL` (`86400`),
@@ -31,14 +29,13 @@ a few tens of KB for an ordinary act, a few hundred KB for a codice because of
 the per-article fingerprints), `HEALTH_DETAILED_TTL` (`120` — seconds the
 `/health/detailed` probe is cached, read at call time), `RASSEGNE_STORE` (unset:
 `data/rassegne-v<schema>.sqlite3`; a file path for another store), `READING_COUNTS`
-(unset: off; `on` counts the norms read, below), `READING_COUNTS_STORE` (unset:
-`data/letture.sqlite3`). Template in
-`.env.example`.
+(unset: off; `on` counts the norms read, «The norms read, counted»), `READING_COUNTS_STORE` (unset:
+`data/letture.sqlite3`), `VISUALEX_DATA_DIR` (the desktop app's data folder), and the `CITEX_*` switches
+(`docs/api/citex.md`; `tools/config.py`). Template in
+`services/visualex/.env.example`.
 
 Runtime dependency worth knowing: `lxml` (`requirements.txt`) is what the AKN
-parser uses; it ships a `cp314` wheel, so installing it needs no compiler.
-
-## Container image
+parser uses; its wheels need no compiler.
 
 ## Container image
 
@@ -51,8 +48,7 @@ parser uses; it ships a `cp314` wheel, so installing it needs no compiler.
   their own. `python app.py` is still the development server.
 - **It mirrors the repository layout** (`/repo/services/visualex`, `/repo/version.txt`)
   because `/version` and the `data/` and `download/` paths are computed relative to the
-  source tree. `data/` (it held the global search history and dossier files, removed on
-  18 November 2026; nothing writes there now) and `download/` (the cache and the exported PDFs)
+  source tree. `data/` (the Massimario's store and the reading counts) and `download/` (the cache and the exported PDFs)
   are volumes.
 - **Chromium runs as a normal user** with every capability dropped and no `--shm-size`.
   Measured: about 280 MiB idle, about 1.06 GiB and 195 processes with four PDF exports at
@@ -70,8 +66,6 @@ parser uses; it ships a `cp314` wheel, so installing it needs no compiler.
 
 ## The desktop app's scrapers' process
 
-## The desktop app's scrapers' process
-
 `local_app.py` (spec `docs/superpowers/specs/2026-12-12-desktop-self-hosted-sources-design.md` §3): the same
 application, started by the desktop app's shell with the bundled Python, beside the Node local server, which alone
 calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header. In short:
@@ -86,8 +80,6 @@ calls it (`apps/server/src/local/sources.ts`). Its contract is the file's header
   indices, the reviews' store) and its working folder; **its log** in `<log-dir>/scrapers.log` at INFO, colour codes
   taken out, no access log. The Normattiva pages' ceiling is `--cache-max-mb` (1 GB by default, G-767).
 - **The end of stdin is its end.** Tests: `tests/test_local_app.py`.
-
-## The norms read, counted
 
 ## The norms read, counted
 

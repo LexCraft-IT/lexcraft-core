@@ -6,10 +6,10 @@
   resolver, verified by the page's title (type, year and number; State acts of nine
   kinds only, because the resolver answers a regional URN with the State's act of the
   same number), found dates cached a year. `complete_year` serves a search
-  (see Date System), `lookup_year` the same with whether the year stood only because the
+  (see «The date system»), `lookup_year` the same with whether the year stood only because the
   source did not answer (`/fetch_norm_links`); `resolve_many` serves MERL-T (`/resolve_act_dates`).
 
-- `text_op.py` — text parsing **and** date handling (see Date System)
+- `tools/text_op.py` — text parsing **and** date handling (see «The date system»)
 
 ## `/fetch_norm_links`
 
@@ -50,8 +50,6 @@
 
 ## The date system
 
-## Date System
-
 Two complementary paths, chosen by whether you need speed or truth.
 
 **Backend** (`services/visualex/visualex_api/tools/urngenerator.py`):
@@ -59,7 +57,7 @@ Two complementary paths, chosen by whether you need speed or truth.
   Year-only dates become `YYYY-01-01`. Used by `generate_urn` so URN generation
   never blocks on a lookup (the source convention's PR 3b is to stop writing it).
 - `complete_request_date(act_type, date, act_number)` — **async**, the date a
-  request names, as `create_norma_visitata_from_data` (both servers) builds the
+  request names, as `create_norma_visitata_from_data` builds the
   `Norma` with it. A year with a number goes to `act_dates.complete_year`: one
   request to Normattiva's resolver, the date read from the act's own title only
   when its type, year and number are the ones asked (cached a year). When the act
@@ -68,10 +66,8 @@ Two complementary paths, chosen by whether you need speed or truth.
   stands: never another act's date. A full date is read into ISO for `legge`,
   `decreto legge`, `decreto legislativo`, `d.p.r.` and `regio decreto` (a malformed
   one is a 400) and passed on as given for the others.
-- Until 9 October 2026 the year was completed by `complete_date`, which typed the
-  act into the portal's search with Playwright and took the first hit without
-  reading it: d.lgs. 231/2001 came back dated 2025-12-31, another act's day, and a
-  failed lookup was a 500. A norm saved from that answer (a tab, a dossier item, a
+- Until 9 October 2026 the year was completed from the first hit of the portal's
+  search, sometimes another act's day (d.lgs. 231/2001 dated 2025-12-31). A norm saved from that answer (a tab, a dossier item, a
   quick norm, a watched norm, an environment, a share link) keeps the wrong full
   date and sends it back, which skips the lookup; the date is also part of
   `buildItemKey`, so correcting it would orphan the notes made on it.

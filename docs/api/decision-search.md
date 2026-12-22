@@ -19,7 +19,7 @@ decisions 1981–2026 in 21 s and 451 MB, measured 12 December 2026; the build w
 in memory at a time, into `.building` and `os.replace`s it). A search takes 2–10 ms for a rare word and 20–65 ms for
 a common one («danno», 3,193 matches: 17 ms; «di», every decision: 65 ms), measured on that index through
 `_search` once the OS cache is warm (the first query after a cold read takes 0.3–0.5 s); `snippet()` runs on the
-page's 20 ids only (it ran on every match before and a common word took 0.5–3.4 s). Each mask field is at most 80
+page's 20 ids only (on every match a common word takes 0.5–3.4 s). Each mask field is at most 80
 characters and 12 words (a word at most 40 characters), for every court: more is a 400 `richiesta_non_valida` on
 `maschera`, because the sources would cut it unseen (the topic is still cut). While the first build runs past 25 s
 the route answers 503 `fonte_non_raggiungibile` with `in_preparazione: true`; a build that fails is logged
@@ -28,8 +28,7 @@ the route answers 503 `fonte_non_raggiungibile` with `in_preparazione: true`; a 
 
 ### Giustizia amministrativa
 
-`corte:
-"giustizia_amministrativa"` (words only; a `norma` or a range of years is a 400) asks the portal's own search
+`corte: "giustizia_amministrativa"` (words only; a `norma` or a range of years is a 400) asks the portal's own search
 (`decisions/ga_search.py`, G-737): its word fields «tutte le seguenti parole», «la seguente frase», «non deve
 contenere» take the mask (a topic is the phrase), a page of 20, newest first, the Consiglio di Stato, the
 C.G.A.R.S. and every TAR; page N is one GET of the form's action with the words and `cur` (the portal's own
@@ -63,7 +62,7 @@ cannot identify is left out and counted in `esclusi`. Cached a day under `hudoc-
 
 ### Cassazione
 
-The rest of this entry is the Cassazione's:
+The Cassazione's answer:
 → `esito` risultati (a page of 20 with `totale`, `modo`, `archivio_dal`, `anni` (`[{anno, n}]`,
 the matches per year of the decision's number (its deposit year), newest first, over every year
 whatever the range; absent when the archive sent no facet), and per decision its identity, attributes, `trovata` and `frammento`; cached a

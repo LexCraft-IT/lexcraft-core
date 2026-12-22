@@ -33,7 +33,8 @@
 ## `/fetch_decision`
 
 - `/fetch_decision` — one court decision: `{corte: cassazione | corte_costituzionale |
-  corte_giustizia_ue | tribunale_ue, numero, anno, archivio?, sezione?}` (the two courts of the Union
+  corte_giustizia_ue | tribunale_ue | corte_edu, numero, anno, archivio?, sezione?}` (`corte_edu` by the application's
+  number and year, with `data?`, the day of the judgment; the two courts of the Union
   by their case, C-634/21 as 634 and 2021, decided by the owner, Q10 of the 2026-10-12 design; a joined case answers the first case's judgment with the notice `causa_riunita`, two
   judgments of one case are `ambigua`; `consiglio_di_stato | cgars | tar` with `provvedimento?` (the
   kind, the ECLI's suffix: `sent`, `ocau`…), `tipo?` (`sentenza | ordinanza | decreto`), and for a TAR
@@ -77,7 +78,7 @@
   not routed by the ingress, not proxied by Vite): 1–10 decisions cited in words (at most 300
   characters each) → one reading each, in order: `{riferimento}` (what `/fetch_decision` takes),
   `{corte_non_supportata: "<court>"}` (a court recognised that LexCraft cannot read: the Consiglio di
-  Stato's pareri, the Corte EDU, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
+  Stato's pareri, the Corte di giustizia tributaria) or `{non_riconosciuta: true}`.
   A measure of an authority is read first, by `authorities/citation.py`, and answered as
   `{provvedimento}`, the reference `/fetch_measure` takes («Garante privacy, provv. n. 112/2023»,
   «delibera Consob n. 23623»), which the server confirms with `/fetch_measure` and stores as a
@@ -89,6 +90,7 @@
   T.R.G.A. needs its seat): design 2026-10-12-administrative-courts §4.
   The Court of Justice and the General Court are read by their case («CGUE, C-634/21», a bare
   «T-612/17», «Corte giust., causa 26/62»: a case before 1989 only after the court's name): the case's letter names the court, whatever name precedes it.
+  The Corte EDU is read by its application («Corte EDU, ric. n. 1234/05», with the judgment's day when written).
   No request leaves. Anything else is a 400 `richiesta_non_valida`. Design:
   docs/superpowers/specs/2026-10-12-decisions-mcp-and-eu-courts-design.md §2.1
 
@@ -161,10 +163,9 @@ A record with no `collegio` is left as it was.
 ## The cache keys' versions
 
 Whatever changes the shape of what a reader returns must raise the version in its cache
-key (`italgiure:v4:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
+key (`italgiure:v5:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
 judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
-number and year, kept a day), or the entries cached before are served for up to 30 days. The `v2` keys (`v3` for the Cassazione since the PDF, 2026-10-05; `v4`: carriage returns normalised, 7 October) cover the readers of Tasks 7a to 7c, none of which had shipped,
-so Task 7c raised no version of its own.
+number and year, kept a day), or the entries cached before are served for up to 30 days. What each version changed is in the comment of `resolver._cass`.
 
 ## The frozen texts
 

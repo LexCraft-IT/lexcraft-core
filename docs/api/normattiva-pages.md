@@ -76,7 +76,7 @@
 
 - `normattiva_notes.py` — the update notes («AGGIORNAMENTO (N)», `div.art_aggiornamento-akn`) of a
   Normattiva article page (G-386), read like `normattiva_validity` from the page the scraper keeps in its
-  persistent cache: no request, `article_text` never touched (gotcha 23). The comma formats' extractor leaves
+  persistent cache: no request, `article_text` never touched (root rule 23). The comma formats' extractor leaves
   them out (art. 3 d.lgs. 23/2015 lost its note on C. cost. 194/2018); the codes' format and the fallback append
   them to the text, so there they ride in both places with `note_nel_testo: true`. A note is `{numero, testo,
   ordine, corte_costituzionale}`, the shape mcp-legal-it 3.0.x writes: `numero` as written («129a»), `testo` with
@@ -156,9 +156,8 @@
 - `/fetch_tree` — article tree for a complete URN. An article Normattiva splits into parts is one
   article with its parts: «1 (commi 1-100)» … «1 (commi 1301-1364)» are entries `{numero: "1", parte,
   commi, label}`, the first with `parte: null` (the article), each other with its range («101-200»),
-  the article's URL for all; `count` and the annex's `article_numbers` count the article once. They
-  were 14 «articles» numbered «1 (commi 101-200)» (and the existence check found no art. 1); the
-  persistent keys carry `|parts`, so a tree stored before is read again
+  the article's URL for all; `count` and the annex's `article_numbers` count the article once. The
+  persistent keys carry `|parts`
 
 ## `/fetch_rubriche`
 

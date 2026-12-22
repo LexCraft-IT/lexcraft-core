@@ -2,7 +2,6 @@
 
 ## The shared HTTP client
 
-`brocardi_scraper.py` (switched off, below), `pdfextractor.py` (Playwright pool),
 `http_client.py` (the shared throttled aiohttp client — TLS verification on; one queue per
 source host (owner, G-647): `HTTP_MAX_CONCURRENCY` requests at once and `HTTP_MIN_INTERVAL`
 between two toward each host, as the one queue gave every source before, so Normattiva keeps
@@ -32,15 +31,6 @@ T133); a tree's followers get a deep copy).
   `/fetch_brocardi_info` answers 410, and its hosts are out of
   `ALLOWED_HOSTS`, so `ThrottledHttpClient` refuses them. The scraper, its
   tables in `map.py`, its tests and fixtures stay until they are deleted.
-
-## The browser
-
-- `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
-  `get_playwright_manager()`
-- `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
-  `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
-  it on request (G-765). The container installs it as before
-
 - `map.py` also holds `BROCARDI_CODICI` (label → page, one row per source at
   brocardi.it/fonti.html) and `find_brocardi_url(tipo, numero, data)`, which
   `brocardi_scraper.do_know` asks — unused since Brocardi was switched off (D-078). The lookup is **by identity**: every label
@@ -57,6 +47,14 @@ T133); a tree's followers get a deep copy).
   "(D.lgs. 8 giugno 2001, n. 231)", so no act outside the codici ever got its
   dottrina and massime (69 of 100 sources). An act that is not on Brocardi
   returns `None`, never the nearest label.
+
+## The browser
+
+- `sys_op.py` — `PlaywrightManager` singleton (browser pooling), reached through
+  `get_playwright_manager()`
+- `browser.py` — Playwright imported only when a browser is needed (`async_playwright()`), and
+  `BrowserUnavailable` where it is not installed: the desktop app ships without it and downloads
+  it on request (G-765). The container installs it as before
 
 ## The hosts allowed
 
@@ -138,14 +136,13 @@ the percentiles, reads per second and source requests per 100 reads. Baseline, t
 
 ## `/export_pdf`
 
-- `/export_pdf` — PDF via Playwright (rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
+- `/export_pdf` — PDF via Playwright (`services/pdfextractor.py`; rejects non-Normattiva URNs — SSRF guard). Without Playwright (the desktop
   app before the download, G-765) a 503 `{"esito": "componente_mancante", "componente": "chromium"}`. An
   undated URN is exported as the text in force today, `!vig=<today>` in Europe/Rome
   (`export_url`, G-355); a dated one or `@originale` as asked, and a day after today is a
   400, as for an article. The file is cached in `download/` under the act's authority, type,
   date, number, annex and version, each in its place joined by «_», which no part of a URN
-  holds (`urn_to_filename`; until 21 October 2026 the number and the year alone, until 25
-  October without the authority and with «:» and «;» read alike); a name over 150
+  holds (`urn_to_filename`); a name over 150
   characters is a 400, never cut. The PDFs there older than two days are deleted on the
   six-hour sweep (`sweep_exported_pdfs`, top-level `.pdf` files only)
 
