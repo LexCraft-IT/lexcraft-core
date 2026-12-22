@@ -832,7 +832,7 @@ export interface DocumentDetail extends Document {
 export interface Editing {
   document: DocumentDetail;
   from: 'draft' | 'version';
-  /** The draft opened, to name when this session goes on with it or discards it; null: none. */
+  /** The document's draft, to name when this session goes on with it or discards it; null: none. With `from: 'version'`, one no editor opens. */
   draft: string | null;
   /** The version the content is: the current one, or, from a draft, the one the editing started from. */
   number: number;

@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -550,6 +550,65 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect((await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content: WORD, name: 'b.docx' })).status).toBe(201);
     expect(await draftRow(doc.id)).not.toBeNull();
     expect((await api.get(`/documents/${doc.id}`)).body.currentVersion).toBe(2);
+  });
+
+  it('keeps the last save answered, too, when the editor saves while the other file is being uploaded', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const big = Buffer.concat([PDF, Buffer.alloc(40 * 1024 * 1024, 32)]);
+    for (let round = 0; round < 3; round += 1) {
+      const doc = await upload(api, practice.code, WORD, 'atto.docx');
+      expect((await save(api, doc.id, Buffer.from('salvataggio 0'))).status).toBe(200);
+      let done = false;
+      let answered = 0;
+      const typing = (async () => {
+        for (let n = 1; !done; n += 1) {
+          if ((await save(api, doc.id, Buffer.from(`salvataggio ${n}`))).status !== 200) return;
+          answered = n;
+          await new Promise((resolve) => setTimeout(resolve, 5));
+        }
+      })();
+      const uploaded = await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content: big, name: 'depositato.pdf' });
+      done = true;
+      await typing;
+      const texts = await Promise.all((await api.get(`/documents/${doc.id}`)).body.versions.map(async (version: { number: number }) => ((await download(api, `/documents/${doc.id}/content?number=${version.number}`)).body as Buffer).subarray(0, 40).toString()));
+      const draft = await draftRow(doc.id);
+      if (uploaded.status === 201) {
+        expect(draft).toBeNull();
+        expect(texts).toContain(`salvataggio ${answered}`);
+        expect(texts[0]).toContain('%PDF');
+      } else {
+        // Overtaken again and again: refused, and the draft goes on.
+        expect(uploaded.status).toBe(409);
+        expect((await api.get(`/documents/${doc.id}/editing`)).body.from).toBe('draft');
+      }
+    }
+  });
+
+  it('does not let a draft whose file is lost stop an upload, nor drop one the disk only refuses to read now', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const lost = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, lost.id, Buffer.from('bozza'));
+    rmSync(path.join(dir, (await draftRow(lost.id))!.id));
+    expect((await multipart(api, 'post', `/documents/${lost.id}/versions`, { version: '1' }, { content: PDF, name: 'a.pdf' })).status).toBe(201);
+    expect(await draftRow(lost.id)).toBeNull();
+    expect((await multipart(api, 'post', `/documents/${lost.id}/versions`, { version: '2' }, { content: Buffer.from('busta'), name: 'a.pdf.p7m' })).status).toBe(201);
+    // A folder where the file was: a read error that is not «not there».
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, doc.id, Buffer.from('testo di A'), SESSION_A);
+    const { id } = (await draftRow(doc.id))!;
+    const file = path.join(dir, id);
+    const sealed = readFileSync(file);
+    rmSync(file);
+    mkdirSync(file);
+    await expire(doc.id);
+    expect((await save(api, doc.id, Buffer.from('testo di B'), SESSION_B)).status).toBe(503);
+    expect((await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content: PDF, name: 'a.pdf' })).status).toBe(503);
+    rmSync(file, { recursive: true });
+    writeFileSync(file, sealed);
+    expect((await draftRow(doc.id))!.id).toBe(id);
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('testo di A'));
   });
 
   it('refuses a draft of another kind than its document, which would lock it out of its editor', async () => {

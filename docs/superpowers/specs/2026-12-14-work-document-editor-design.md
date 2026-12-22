@@ -198,7 +198,8 @@ The answer says which, and the page says «Bozza non ancora salvata come version
 
 ### 2.6 Nothing written is put aside unseen
 
-- **The session's order.** Each save, commit and discard carries `seq`, higher than the session's last. A save that arrives
+- **The session's order.** Each save, commit and discard carries `seq`, higher than the session's last (the time in
+  milliseconds will do, and survives a reload). A save that arrives
   or finishes after a later one is refused (409 `document_draft_superseded`), so a late request never brings an old text
   back. The page waits for its last save before a commit: a commit overtakes a save still on its way.
 - **The draft it opened.** `Editing.draft` names it. A session that takes over a draft whose hold expired names it (`draft`) and

@@ -13,7 +13,7 @@ import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
 import { builtinTemplate } from '../templates/builtin';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
+import { assertUpdated, assertVersion, STALE_COPY, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { placeOf } from './entries';
 import { loadPeople, memberRef, type People } from './people';
 import { livePractice } from './read';
@@ -539,32 +539,35 @@ export function addDocumentVersion(userId: string, id: string, input: z.infer<ty
 
 /**
  * A file of another kind over a document being edited (a signed envelope or a PDF over a Word file): the draft becomes a
- * version first, since no editor would open it again under the new file. Answers the document's version to go on from. A
- * draft whose file is gone holds no text to keep, and does not stop the upload.
+ * version first, since no editor would open it again under the new file. Answers the document's version to go on from,
+ * and the draft whose file is gone (`lost`), which holds no text to keep and does not stop the upload.
  */
-async function keepDraft(userId: string, id: string, version: number, facts: ReturnType<typeof fileFacts>): Promise<number> {
+async function keepDraft(userId: string, id: string, version: number, facts: ReturnType<typeof fileFacts>): Promise<{ version: number; lost: string | null }> {
   const draftId = await inWork(userId, async (tx, registerId) => {
     const row = await liveDocument(tx, registerId, id);
     assertVersion(row.version, version);
     return strandedBy(tx, row.id, facts);
   });
-  if (draftId === null) return version;
+  if (draftId === null) return { version, lost: null };
   // Loaded here: that module takes this one's schemas as it loads.
   const { commitFromDraft, KEPT_NOTE } = await import('./documentDrafts');
   try {
-    return (await commitFromDraft(userId, id, { session: null, version, source: 'editor-recovered', note: KEPT_NOTE, draftId })).version;
+    return { version: (await commitFromDraft(userId, id, { session: null, version, source: 'editor-recovered', note: KEPT_NOTE, draftId })).version, lost: null };
   } catch (error) {
-    if (error instanceof AppError && error.code === 'document_file_missing') return version;
+    if (error instanceof AppError && error.code === 'document_file_missing') return { version, lost: draftId };
     throw error;
   }
 }
 
-/** The document's draft, when the new file is not one its editor opens. */
+/** The document's draft, when the new file is not one its editor opens. One no editor opens already is left as it is. */
 async function strandedBy(tx: WorkTx, documentId: string, facts: ReturnType<typeof fileFacts>): Promise<string | null> {
   const draft = await tx.workDocumentDraft.findUnique({ where: { documentId }, select: { id: true } });
   if (!draft) return null;
   const last = await tx.workDocumentVersion.findFirst({ where: { documentId }, orderBy: { number: 'desc' }, select: { fileName: true, preview: true } });
-  return last && editorOf(last.fileName, last.preview as DocumentPreviewKind | null) === editorOf(facts.fileName, facts.preview) ? null : draft.id;
+  const { madeBy } = await tx.workDocument.findUniqueOrThrow({ where: { id: documentId }, select: { madeBy: true } });
+  const now = last ? editorOf(last.fileName, last.preview as DocumentPreviewKind | null) : null;
+  if (now === null || (now === 'pdfcraft' && madeBy !== 'annotations')) return null;
+  return now === editorOf(facts.fileName, facts.preview) ? null : draft.id;
 }
 
 async function addVersion(userId: string, id: string, input: z.infer<typeof versionUploadSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_version_added'>): Promise<DocumentDetail> {
@@ -572,13 +575,17 @@ async function addVersion(userId: string, id: string, input: z.infer<typeof vers
   const store = requireWorkStore();
   const facts = fileFacts(upload);
   Object.assign(seen, seenFile(facts));
-  const version = await keepDraft(userId, id, input.version, facts);
+  let kept = await keepDraft(userId, id, input.version, facts);
   const versionId = randomUUID();
   const wrappedKey = await storeFile(store, versionId, upload.buffer);
-  try {
-    return await inWork(userId, async (tx, registerId, selfMemberId) => {
+  /** The version's rows; null when a save came while the file was being written: that draft is kept first, and this done again. */
+  const write = ({ version, lost }: typeof kept) =>
+    inWork(userId, async (tx, registerId, selfMemberId) => {
       const row = await liveDocument(tx, registerId, id);
       assertVersion(row.version, version);
+      const draft = await strandedBy(tx, row.id, facts);
+      if (draft !== null && draft !== lost) return null;
+      if (draft !== null) await tx.workDocumentDraft.deleteMany({ where: { id: draft } });
       const last = await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' }, select: { number: true, fileName: true } });
       const number = (last?.number ?? 0) + 1;
       Object.assign(seen, { number, typeChanged: last !== null && typeOf(last.fileName) !== seen.fileType });
@@ -591,6 +598,13 @@ async function addVersion(userId: string, id: string, input: z.infer<typeof vers
       await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { ...row, fileVersion: number - 1 }, { ...renamed, fileVersion: number });
       return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
     });
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const made = await write(kept);
+      if (made) return made;
+      kept = await keepDraft(userId, id, kept.version, facts);
+    }
+    throw new AppError(409, STALE_COPY, 'version_conflict');
   } catch (error) {
     await removeVersionFile(store, versionId).catch(() => undefined);
     throw error;

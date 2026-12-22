@@ -38,8 +38,8 @@ export const RECOVERED_NOTE = "Salvata alla riapertura dell'app";
 /** The note of a version made of a draft another window, or a file of another kind, was about to put aside. */
 export const KEPT_NOTE = 'Bozza salvata prima di una modifica successiva';
 
-/** The session's own count of its writes on the draft (`../documents/draftOrder.ts`). */
-const seq = z.coerce.number().int().min(1, { message: 'Ordine non valido.' }).max(1_000_000_000, { message: 'Ordine non valido.' });
+/** The order of the session's writes on the draft (`../documents/draftOrder.ts`): a count, or the time in milliseconds. */
+const seq = z.coerce.number().int().min(1, { message: 'Ordine non valido.' }).max(Number.MAX_SAFE_INTEGER, { message: 'Ordine non valido.' });
 const sessionId = v.uuid.transform((value) => value.toLowerCase());
 
 /** The fields of `PUT /documents/:id/draft`, as multipart text beside the part `file`. */
@@ -125,7 +125,7 @@ const heldUntil = (now: Date): Date => new Date(now.getTime() + HOLD_MS);
 const draftOf = (tx: WorkTx, documentId: string): Promise<WorkDocumentDraft | null> => tx.workDocumentDraft.findUnique({ where: { documentId } });
 
 const missingStoreFile = (error: unknown): never => {
-  if (error instanceof MissingFile) throw new AppError(503, STORE_FILE_MISSING, 'document_file_missing');
+  if (error instanceof MissingFile) throw new AppError(503, STORE_FILE_MISSING, error.gone ? 'document_file_missing' : 'document_store_unavailable');
   throw error;
 };
 
@@ -143,13 +143,14 @@ export function editing(userId: string, id: string, session?: string): Promise<E
     const editor = editorOfVersion(current);
     const original = isOriginal(row, editor);
     // What the editor cannot write has no draft that counts: it opens the version, read-only (the draft stays, to be discarded).
-    const draft = editor === null || original ? null : await draftOf(tx, row.id);
+    const kept = await draftOf(tx, row.id);
+    const draft = editor === null || original ? null : kept;
     const held = draft !== null && holdOf(draft, session ?? null, new Date()) === 'other';
     const proceeding = row.proceedingId === null ? null : await tx.workProceeding.findUnique({ where: { id: row.proceedingId }, select: { valueCents: true, valueIndeterminable: true } });
     return {
       document: await detail(tx, row),
       from: draft ? 'draft' : 'version',
-      draft: draft?.id ?? null,
+      draft: kept?.id ?? null,
       number: draft ? draft.baseNumber : current.number,
       readOnly: editor === null || original || held,
       heldBy: held ? 'other-session' : null,

@@ -96,7 +96,8 @@ export async function writeVersionFile(store: WorkStore, id: string, plain: Buff
 
 /** Thrown when a version's file is not in the store, or does not open: the route says so, and sends nothing. */
 export class MissingFile extends Error {
-  constructor() {
+  /** `gone`: not there, or not what its row sealed, for good. False: the disk refused to read it now, and may not later. */
+  constructor(readonly gone = true) {
     super('missing or unreadable document file');
     this.name = 'MissingFile';
   }
@@ -107,8 +108,8 @@ export async function readVersionFile(store: WorkStore, id: string, wrappedKey: 
   let sealed: Buffer;
   try {
     sealed = await readFile(fileOf(store.dir, id));
-  } catch {
-    throw new MissingFile();
+  } catch (error) {
+    throw new MissingFile((error as NodeJS.ErrnoException).code === 'ENOENT');
   }
   try {
     return unseal(unseal(store.key, Buffer.from(wrappedKey), id), sealed, id);
