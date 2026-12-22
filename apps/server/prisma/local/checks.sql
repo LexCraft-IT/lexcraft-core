@@ -165,12 +165,20 @@ CONSTRAINT "work_mcp_events_outcome_check" CHECK ("outcome" IN ('ok', 'refused',
 -- table: work_documents
 CONSTRAINT "work_documents_name_check" CHECK (length("name") BETWEEN 1 AND 255 AND instr("name", char(0)) = 0)
 CONSTRAINT "work_documents_folder_check" CHECK (length("folder") <= 200 AND instr("folder", char(0)) = 0)
+CONSTRAINT "work_documents_made_by_check" CHECK ("made_by" IS NULL OR "made_by" IN ('annotations', 'pdf'))
+CONSTRAINT "work_documents_act_type_check" CHECK ("act_type" IS NULL OR "act_type" IN ('atto-introduttivo', 'memoria', 'note-127-ter'))
 
 -- table: work_document_versions
 CONSTRAINT "work_document_versions_number_check" CHECK ("number" >= 1)
 CONSTRAINT "work_document_versions_size_check" CHECK ("size" >= 1 AND "size" <= 104857600)
 CONSTRAINT "work_document_versions_preview_check" CHECK ("preview" IS NULL OR "preview" IN ('pdf', 'image', 'docx'))
 CONSTRAINT "work_document_versions_pixels_check" CHECK ("pixels" IS NULL OR "pixels" >= 1)
+CONSTRAINT "work_document_versions_source_check" CHECK ("source" IS NULL OR "source" IN ('editor-close', 'editor-manual', 'editor-recovered', 'copy', 'signature'))
+CONSTRAINT "work_document_versions_signature_check" CHECK ("signature" IS NULL OR "signature" IN ('pades', 'cades', 'xades'))
+
+-- table: work_document_drafts
+CONSTRAINT "work_document_drafts_size_check" CHECK ("size" >= 1 AND "size" <= 104857600)
+CONSTRAINT "work_document_drafts_base_number_check" CHECK ("base_number" >= 1)
 
 -- table: work_document_templates
 CONSTRAINT "work_document_templates_name_check" CHECK (length("name") BETWEEN 1 AND 120 AND instr("name", char(0)) = 0)

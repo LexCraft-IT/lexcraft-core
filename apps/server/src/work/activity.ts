@@ -192,7 +192,7 @@ export const ACTIVITY = {
     version: 1,
     schema: z.object({
       result: documentResult,
-      fields: z.array(z.enum(['name', 'folder', 'date', 'proceeding', 'event'])).max(5),
+      fields: z.array(z.enum(['name', 'folder', 'date', 'proceeding', 'event', 'actType'])).max(6),
       folderDepth: count,
       sorted: z.boolean(),
       ms: count,

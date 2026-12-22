@@ -23,6 +23,7 @@ import { createDiaryEntry, createDiarySchema, diaryQuerySchema, listDiary } from
 import { balancesQuerySchema, balancesView, feesQuerySchema, feesView, practiceAccounts, toBillQuerySchema, toBillView } from './service/accounts';
 import { collectionQuerySchema, createCollection, createCollectionSchema, listCollections, restoreCollection, trashCollection, updateCollection, updateCollectionSchema } from './service/collections';
 import { recordTooLarge } from './documents/record';
+import { CopyRefusal, annotatedCopy, annotatedCopySchema, commitDraft, commitDraftSchema, discardDraft, discardDraftQuerySchema, editing, editingContent, holdDraft, holdDraftSchema, putDraft, putDraftSchema } from './service/documentDrafts';
 import { MAX_DOCUMENT_BYTES, addDocumentVersion, contentQuerySchema, deleteDocumentForGood, documentContent, documentPreview, documentQuerySchema, documentsSummary, documentText, textQuerySchema, versionUploadSchema, getDocument, importDocument, importDocumentSchema, listDocuments, requireWorkStore, restoreDocument, trashDocument, updateDocument, updateDocumentSchema } from './service/documents';
 import { createEntry, createEntrySchema, entryQuerySchema, hoursQuerySchema, hoursView, listEntries, restoreEntry, trashEntry, updateEntry, updateEntrySchema } from './service/entries';
 import { createEvent, createEventSchema, doneSchema, eventQuerySchema, getEvent, heldSchema, listEvents, markDone, markHeld, paymentSchema, postponeHearing, postponeSchema, recheckEvent, recheckSchema, recordPayment, restoreEvent, trashEvent, updateEvent, updateEventSchema } from './service/events';
@@ -518,7 +519,8 @@ function beforeUpload(req: Request, res: Response, next: NextFunction): void {
   }
   const declared = Number(req.headers['content-length']);
   // Answered after its event is recorded, which never throws.
-  const tooLarge = () => void recordTooLarge(who(req), req.params.documentId !== undefined, declared).then(() => res.status(413).json(TOO_LARGE));
+  // A draft's save (PUT) is no import and no new version, and is recorded nowhere (editor spec §2.1): only answered.
+  const tooLarge = () => (req.method === 'PUT' ? void res.status(413).json(TOO_LARGE) : void recordTooLarge(who(req), req.params.documentId !== undefined, declared).then(() => res.status(413).json(TOO_LARGE)));
   if (Number.isFinite(declared) && declared > MAX_DOCUMENT_BYTES + 64 * 1024) {
     res.set('Connection', 'close');
     tooLarge();
@@ -572,6 +574,15 @@ router.get('/practices/:code/documents/summary', async (req, res) => {
 router.post('/documents/:documentId/restore', async (req, res) => {
   res.json(await restoreDocument(who(req), req.params.documentId, versionQuerySchema.parse(req.body).version));
 });
+/** A file's bytes as a download, never as something the window would draw or run. */
+function sendDownload(res: Response, name: string, content: Buffer): void {
+  res.set('Cache-Control', 'no-store');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  res.attachment(name);
+  res.type('application/octet-stream');
+  res.send(content);
+}
 /**
  * A document's file, always as a download (spec §2, «Risks first»): the app's pages and this server share an origin,
  * so nothing a client sent is ever answered as something the window would draw or run.
@@ -579,12 +590,57 @@ router.post('/documents/:documentId/restore', async (req, res) => {
 router.get('/documents/:documentId/content', async (req, res) => {
   const { number } = contentQuerySchema.parse(req.query);
   const { name, content } = await documentContent(who(req), req.params.documentId, number);
+  sendDownload(res, name, content);
+});
+
+// --- The document editor: what it opens, the draft, the annotated copy (editor spec 2026-12-14 §8) -----------------------
+
+/**
+ * A refusal that names a copy answers it as a fourth key beside `detail` and `error` (`document_original`: the copy of the
+ * original, or null; `document_copy_trashed`: the one in the trash). The copy's id and its version number, never a name.
+ */
+function copyRefusal(error: unknown, res: Response): boolean {
+  if (!(error instanceof CopyRefusal)) return false;
+  res.status(error.statusCode).json({ detail: error.message, error: error.code, copy: error.copy });
+  return true;
+}
+
+router.get('/documents/:documentId/editing', async (req, res) => {
   res.set('Cache-Control', 'no-store');
-  res.set('X-Content-Type-Options', 'nosniff');
-  res.set('Content-Security-Policy', "default-src 'none'; sandbox");
-  res.attachment(name);
-  res.type('application/octet-stream');
-  res.send(content);
+  res.json(await editing(who(req), req.params.documentId));
+});
+router.get('/documents/:documentId/editing/content', async (req, res) => {
+  const { name, content } = await editingContent(who(req), req.params.documentId);
+  sendDownload(res, name, content);
+});
+router.put('/documents/:documentId/draft', beforeUpload, async (req, res) => {
+  try {
+    res.json(await putDraft(who(req), req.params.documentId, putDraftSchema.parse(req.body ?? {}), req.file));
+  } catch (error) {
+    if (!copyRefusal(error, res)) throw error;
+  }
+});
+router.post('/documents/:documentId/draft/hold', async (req, res) => {
+  res.json(await holdDraft(who(req), req.params.documentId, holdDraftSchema.parse(req.body)));
+});
+router.post('/documents/:documentId/draft/commit', async (req, res) => {
+  try {
+    created(res, await commitDraft(who(req), req.params.documentId, commitDraftSchema.parse(req.body)));
+  } catch (error) {
+    if (!copyRefusal(error, res)) throw error;
+  }
+});
+router.delete('/documents/:documentId/draft', async (req, res) => {
+  await discardDraft(who(req), req.params.documentId, discardDraftQuerySchema.parse(req.query).session);
+  res.status(204).end();
+});
+router.post('/documents/:documentId/annotated-copy', async (req, res) => {
+  try {
+    const { document, created: made } = await annotatedCopy(who(req), req.params.documentId, annotatedCopySchema.parse(req.body).number);
+    res.status(made ? 201 : 200).json(document);
+  } catch (error) {
+    if (!copyRefusal(error, res)) throw error;
+  }
 });
 
 // --- Document templates and the letterhead (spec 2026-12-10-work-document-templates-design §10) ---------------------

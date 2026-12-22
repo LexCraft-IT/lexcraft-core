@@ -3,9 +3,10 @@ import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
 import { chunks } from '../chunks';
-import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
+import type { ActType, Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
 import { daysSince, folderDepth, importFacts, recorded, versionFacts, type DocumentFacts } from '../documents/record';
 import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { ACT_TYPES } from '../documents/limit';
 import { readDocumentText, TEXT_PART, textPart } from '../documents/text';
 import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
@@ -34,13 +35,13 @@ import { livePractice } from './read';
  * - No query takes a list of ids that grows with the register: the list is paged, 100 at a time.
  */
 
-const iso = (date: Date): string => date.toISOString();
+export const iso = (date: Date): string => date.toISOString();
 
 /** The largest file a document takes (G-698). */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 
-const STORE_UNAVAILABLE = "L'archivio dei documenti non è disponibile su questo computer.";
-const NOT_FOUND = 'Documento non trovato.';
+export const STORE_UNAVAILABLE = "L'archivio dei documenti non è disponibile su questo computer.";
+export const NOT_FOUND = 'Documento non trovato.';
 
 /** A file's name, as a form sends it: cleaned, or refused. */
 const fileName = z
@@ -82,6 +83,8 @@ export const updateDocumentSchema = z
     proceeding: v.proceedingCode.nullable(),
     event: v.eventCode.nullable(),
     date: v.day,
+    // The kind of act, for the limit of D.M. 110/2023 (editor spec §7); null: none chosen.
+    actType: v.closed(ACT_TYPES, 'Tipo di atto non previsto.').nullable(),
     version: v.version,
   })
   .partial()
@@ -115,7 +118,7 @@ export function requireWorkStore(): WorkStore {
 
 // --- How a document is answered ---------------------------------------------------------------------------------
 
-type Around = {
+export type Around = {
   practices: Map<string, string>;
   proceedings: Map<string, string>;
   events: Map<string, string>;
@@ -123,10 +126,12 @@ type Around = {
   versions: Map<string, WorkDocumentVersion[]>;
   /** Whether the current version's file is in the store, by version id. */
   present: Map<string, boolean>;
+  /** The documents the rows were made from, by id: in the trash or live; one deleted for good is not there. */
+  originals: Map<string, 'live' | 'trashed'>;
   people: People;
 };
 
-async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around> {
+export async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around> {
   const ids = (pick: (row: WorkDocument) => string | null): string[] => [...new Set(rows.flatMap((row) => (pick(row) === null ? [] : [pick(row) as string])))];
   const practices = new Map<string, string>();
   for (const part of chunks(ids((row) => row.practiceId))) {
@@ -155,7 +160,11 @@ async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around
     const current = list[0];
     present.set(current.id, store ? await hasVersionFile(store, current.id) : false);
   }
-  return { practices, proceedings, events, versions, present, people: await loadPeople(tx) };
+  const originals = new Map<string, 'live' | 'trashed'>();
+  for (const part of chunks(ids((row) => row.copyOfId))) {
+    for (const row of await tx.workDocument.findMany({ where: { id: { in: part } }, select: { id: true, deletedAt: true } })) originals.set(row.id, row.deletedAt === null ? 'live' : 'trashed');
+  }
+  return { practices, proceedings, events, versions, present, originals, people: await loadPeople(tx) };
 }
 
 function serializeDocument(row: WorkDocument, context: Around): Document {
@@ -176,6 +185,9 @@ function serializeDocument(row: WorkDocument, context: Around): Document {
     preview: (current?.preview ?? null) as DocumentPreviewKind | null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
+    copyOf: row.copyOfId === null ? null : { id: row.copyOfId, number: row.copyOfNumber ?? 0, state: context.originals.get(row.copyOfId) ?? 'deleted' },
+    madeBy: row.madeBy as Document['madeBy'],
+    actType: row.actType as ActType | null,
   };
 }
 
@@ -184,21 +196,26 @@ function serializeVersion(row: WorkDocumentVersion, people: People, templates: R
   const name = from === null ? undefined : (templates.get(from) ?? builtinTemplate(from)?.name);
   return {
     template: from === null || name === undefined ? null : { id: from, name, number: row.templateNumber ?? 1 },
-    number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt) };
+    number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt),
+    source: row.source as DocumentVersion['source'], baseNumber: row.baseNumber, signature: row.signature as DocumentVersion['signature'] };
 }
 
-async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
+export async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
   const context = await around(tx, [row]);
   const versions = context.versions.get(row.id) ?? [];
   const templates = new Map<string, string>();
   for (const part of chunks([...new Set(versions.flatMap((version) => version.templateId ?? []))])) {
     for (const template of await tx.workDocumentTemplate.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) templates.set(template.id, template.name);
   }
-  return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)) };
+  // The documents made from this one, live and trashed: one deleted for good has no row to find.
+  const made = await tx.workDocument.findMany({ where: { copyOfId: row.id, registerId: row.registerId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, copyOfNumber: true, madeBy: true, deletedAt: true } });
+  const copies = made.flatMap((copy) =>
+    copy.madeBy === 'annotations' || copy.madeBy === 'pdf' ? [{ id: copy.id, number: copy.copyOfNumber ?? 0, madeBy: copy.madeBy, trashed: copy.deletedAt !== null }] : []);
+  return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)), copies };
 }
 
 /** The live document of an id, in a live practice of the register (404 otherwise). */
-async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise<WorkDocument> {
+export async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise<WorkDocument> {
   const row = await tx.workDocument.findFirst({ where: { id, registerId, deletedAt: null, practice: { deletedAt: null } } });
   if (!row) throw new AppError(404, NOT_FOUND);
   return row;
@@ -212,7 +229,7 @@ const LABEL_CHANGED = '(modificato)';
  * changed, never with their text: a document deleted for good (G-699) leaves nothing of them in the log, which has no
  * key to find a document's earlier rows by.
  */
-async function logDocument(tx: WorkTx, registerId: string, code: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Promise<void> {
+export async function logDocument(tx: WorkTx, registerId: string, code: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Promise<void> {
   const was = before === null ? null : { ...before };
   const now = { ...after };
   for (const key of ['name', 'folder']) {
@@ -223,7 +240,7 @@ async function logDocument(tx: WorkTx, registerId: string, code: string, before:
   await logChanges(tx, registerId, 'document', code, was, now);
 }
 
-const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
+export const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
 
 // --- The list and the card -------------------------------------------------------------------------------------
 
@@ -276,7 +293,7 @@ export function getDocument(userId: string, id: string): Promise<DocumentDetail>
 export type Upload = { buffer: Buffer; originalname: string; size: number };
 
 /** What a version's row takes from its file, read before any transaction. */
-function fileFacts(upload: Upload) {
+export function fileFacts(upload: Upload) {
   if (upload.size === 0 || upload.buffer.length === 0) throw new AppError(400, 'Il file è vuoto.', 'document_empty');
   if (upload.buffer.length > MAX_DOCUMENT_BYTES) throw new AppError(413, 'Il file supera 100 MB.', 'document_too_large');
   return {
@@ -288,7 +305,7 @@ function fileFacts(upload: Upload) {
 }
 
 /** Writes a version's file to the store, or answers 503 with nothing written. */
-async function storeFile(store: WorkStore, versionId: string, buffer: Buffer): Promise<Uint8Array<ArrayBuffer>> {
+export async function storeFile(store: WorkStore, versionId: string, buffer: Buffer): Promise<Uint8Array<ArrayBuffer>> {
   try {
     return Uint8Array.from(await writeVersionFile(store, versionId, buffer));
   } catch {
@@ -319,7 +336,7 @@ export function storeMadeDocument(userId: string, input: z.infer<typeof importDo
 }
 
 /** What an event says of an upload. */
-const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
+export const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
 
 async function importFile(userId: string, input: z.infer<typeof importDocumentSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_imported'>, from?: MadeFrom): Promise<DocumentDetail> {
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
@@ -381,7 +398,7 @@ export function versionDestination(userId: string, id: string, version: number):
 // --- Changes, the trash ------------------------------------------------------------------------------------------
 
 /** A document's columns that a change may touch, by the name its event gives them. */
-const FIELDS = [['name', 'name'], ['folder', 'folder'], ['date', 'date'], ['proceedingId', 'proceeding'], ['eventId', 'event']] as const;
+const FIELDS = [['name', 'name'], ['folder', 'folder'], ['date', 'date'], ['proceedingId', 'proceeding'], ['eventId', 'event'], ['actType', 'actType']] as const;
 
 const versionCount = (tx: WorkTx, documentId: string): Promise<number> => tx.workDocumentVersion.count({ where: { documentId } });
 
@@ -395,7 +412,7 @@ export function updateDocument(userId: string, id: string, input: z.infer<typeof
       const event = await tx.workEvent.findUniqueOrThrow({ where: { id: row.eventId }, select: { proceedingId: true } });
       if (place.proceedingId !== event.proceedingId) throw new AppError(400, "Il procedimento indicato non è quello dell'evento: togliere anche l'evento.");
     }
-    const patch = { name: input.name, folder: input.folder, date: input.date, proceedingId: place.proceedingId, eventId: place.eventId };
+    const patch = { name: input.name, folder: input.folder, date: input.date, proceedingId: place.proceedingId, eventId: place.eventId, actType: input.actType };
     const diff = changedFields(row, patch);
     const folderNow = input.folder ?? row.folder;
     seen.folderDepth = folderDepth(folderNow);
@@ -456,7 +473,7 @@ export function documentContent(userId: string, id: string, number?: number): Pr
 }
 
 /** The version asked of a document (the highest, or `number`), and whether it is its current one. */
-async function versionOf(tx: WorkTx, documentId: string, number?: number): Promise<{ version: WorkDocumentVersion; current: boolean }> {
+export async function versionOf(tx: WorkTx, documentId: string, number?: number): Promise<{ version: WorkDocumentVersion; current: boolean }> {
   const last = await tx.workDocumentVersion.findFirst({ where: { documentId }, orderBy: { number: 'desc' } });
   const version = number === undefined || number === last?.number ? last : await tx.workDocumentVersion.findFirst({ where: { documentId, number } });
   if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
@@ -586,6 +603,8 @@ async function deleteForGood(userId: string, id: string, version: number, seen: 
     assertVersion(row.version, version);
     const versions = await tx.workDocumentVersion.findMany({ where: { documentId: row.id }, select: { id: true, size: true } });
     const ids = versions.map((entry) => entry.id);
+    // Its draft goes with the document too (a cascade of the table); its file with the versions' (editor spec §2.5).
+    const drafts = await tx.workDocumentDraft.findMany({ where: { documentId: row.id }, select: { id: true } });
     // Within the count's bound: past a thousand million bytes the event says only that much.
     const bytes = Math.min(versions.reduce((sum, entry) => sum + entry.size, 0), 1_000_000_000);
     Object.assign(seen, { versions: ids.length, bytes, trashedDays: daysSince(row.deletedAt) });
@@ -593,7 +612,7 @@ async function deleteForGood(userId: string, id: string, version: number, seen: 
     const { count } = await tx.workDocument.deleteMany({ where: { id: row.id, version: row.version } });
     assertUpdated(count);
     await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { deletedForGood: null }, { deletedForGood: 'true' });
-    return ids;
+    return [...ids, ...drafts.map((draft) => draft.id)];
   });
   const store = workStore();
   if (store) for (const versionId of versionIds) await removeVersionFile(store, versionId).catch(() => undefined);

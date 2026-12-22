@@ -292,6 +292,28 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   its own dialog with the real path, and only then is the file opened. The application is answered before the disk is
   looked at, and «not imported» is one answer whatever the reason (not there, never importable, a no, a silence): do
   not add a reason to it, nor a check of the disk before the 202. The event keeps the action, never the path.
+- The document editor's drafts, versions and annotated copies (editor spec `docs/superpowers/specs/2026-12-14-work-document-editor-design.md`,
+  G-794…G-797, PR 3; plan `docs/superpowers/plans/2026-12-14-work-document-editor-drafts.md`; `service/documentDrafts.ts`,
+  `documents/recoverDrafts.ts`, `documents/limit.ts`). `WorkDocumentDraft`: **one draft per document**, whoever edits it
+  (`@@unique([documentId])`), its file in the store under the row's id, **a new id at every save** (the new file first, the row
+  moves in one transaction, the old file last); never mirrored, never logged, no event (a save is no change of the document).
+  One editor at a time: `session` holds it for two minutes (`heldUntil`), renewed by a save and by `POST …/draft/hold`; another
+  session opens it read-only (`Editing.heldBy`) and takes it only by a save after the hold expired; a save after it was taken is
+  409 `document_held`. A commit re-seals the file under the new version's id with its facts and writes the version, the document's
+  `version` and the draft's removal in one transaction, the draft's file after; if the document moved meanwhile the note begins
+  «Da vN»; it is recorded as `document_version_added` and logged as a version is. `editorOf` (`documents/files.ts`) says which
+  editor opens a version: a PDF by its first bytes, a Word file by its bytes or by `.docx/.doc/.odt/.rtf`, **never** `.p7m`, `.tsd`,
+  `.m7m` or anything else (409 `document_not_editable`). **An original PDF is never written by the editor** (a PDF that is not an
+  annotated copy, `madeBy` other than `annotations`: 409 `document_original`, the body naming its copy): `POST
+  …/annotated-copy` makes a document of its own, `madeBy = annotations`, whose version 1 is the original version's exact bytes
+  re-sealed (`source = copy`), unique by `(copyOfId, copyOfNumber, madeBy)`; a copy in the trash is 409 `document_copy_trashed`
+  and never replaced. The two refusals that name a copy answer a fourth key, `copy`, built by the route (`CopyRefusal`). A document
+  in the trash keeps its draft; `editing` refuses it (404); deleting it for good removes the draft's file with the versions'. At
+  every launch, behind the one-time steps' gate and **before** the sweep, `recoverDrafts` turns every draft of a live document into a
+  version (`editor-recovered`, «Salvata alla riapertura dell'app»); the sweep counts a draft's id as named. `actType` (PATCH, closed
+  list) and the proceeding's value give `Editing.limit` (`documents/limit.ts`: 80,000 / 50,000 / 10,000 characters; applies below
+  EUR 500,000, unknown with no proceeding, no value or an indeterminable one); nothing is ever blocked. Tests:
+  `tests/work/documentDrafts.test.ts`.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
