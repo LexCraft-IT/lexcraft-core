@@ -139,7 +139,7 @@ bundled version does not have.
 
 ### 4.1 The files four tools write (G-838)
 
-- **Where.** A folder of the app's own, `calcolatori/` inside the app's data folder (Electron's `userData`), never the
+- **Where.** A folder of the app's own, `calcolatori/` inside the app's data folder (Tauri's `app_local_data_dir`), never the
   system's `/tmp`. The app creates it readable by the user alone (0700 on macOS; on Windows the user profile's own
   permissions) and starts the child with umask 077, so each file is 0600. A folder found with wider permissions, or
   a link in its place, is refused and the tool answers with an error.
