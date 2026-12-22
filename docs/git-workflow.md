@@ -165,6 +165,17 @@ preview carries no migration that `develop` lacks: the deploy refuses to move
 the host to a version without a migration it already applied, so such a
 preview could not go back to the release.
 
+**Going back** to the previous release: `git checkout vX.Y.Z`, `git submodule
+update --init --recursive`, `./start.sh --prod --no-pull`. The deploy asks the
+database which of the server's migrations it has applied and stops, before
+building, when that version lacks one: then the way back is
+`scripts/restore.sh` with the backup taken before the migration, and what was
+written since is lost. The check is in the version being deployed, so a tag
+older than the first release that carries it (after 1.88.0) does not make it:
+compare the migrations by hand (`git diff --stat vX.Y.Z HEAD --
+apps/server/prisma/migrations`) before checking it out. MERL-T's tables are not
+in that check: their changes are recorded in no table.
+
 ## Hotfix
 
 1. The fix lands first in the repository that holds the code, as a hotfix there (from its `main`,

@@ -141,6 +141,33 @@ if ! volumes="$(docker volume ls -q 2>&1)"; then
   err "cannot list the Docker volumes, so cannot tell whether a stack exists to back up: $volumes"
   exit 1
 fi
+# The migrations the database has already applied and this version does not carry: its code would run on a schema moved
+# past it. update.sh compares two commits, which `--no-pull`, the way back to an older version, never does; the database
+# is what tells for both. Prisma's record only: MERL-T's migrations leave none in its database.
+refuse_older_schema() {
+  _sql() { dc exec -T postgres psql -U postgres -d visualex_platform -v ON_ERROR_STOP=1 -Atc "$1" </dev/null; }
+  _unread="cannot read which migrations the database has applied, so cannot tell whether this version fits it: nothing was built or migrated"
+  _table="$(_sql "SELECT to_regclass('public._prisma_migrations') IS NOT NULL")" || { err "$_unread"; exit 1; }
+  case "$_table" in
+    t) ;;
+    f) return 0 ;; # a stack whose first deploy never got to migrate
+    *) err "$_unread"; exit 1 ;;
+  esac
+  # A migration that failed half way counts too: it may have changed the schema.
+  _applied="$(_sql "SELECT DISTINCT migration_name FROM _prisma_migrations WHERE rolled_back_at IS NULL ORDER BY 1")" \
+    || { err "$_unread"; exit 1; }
+  _missing=""
+  for _m in $_applied; do
+    [ -d "apps/server/prisma/migrations/$_m" ] || _missing="$_missing $_m"
+  done
+  [ -n "$_missing" ] || return 0
+  err "the database has already applied migrations that this version does not have:"
+  # shellcheck disable=SC2086
+  printf '         %s\n' $_missing >&2
+  err "its code would run on a schema moved past it, so nothing was built or migrated. Deploy a version that has them, or restore the backup taken before they were applied (scripts/restore.sh; what was written since is lost), then run this again"
+  exit 1
+}
+
 if printf '%s\n' "$volumes" | grep -Fqx "${stack}_postgres_data"; then
   if [ "$backup" = 1 ]; then
     command -v python3 >/dev/null 2>&1 \
@@ -152,12 +179,18 @@ if printf '%s\n' "$volumes" | grep -Fqx "${stack}_postgres_data"; then
       err "the data stores did not come up healthy, so no backup could be taken and nothing was built or migrated; look at them (docker compose $FILES ps), or deploy without a backup with --no-backup"
       exit 1
     fi
+    refuse_older_schema
     if ! sh scripts/backup.sh; then
       err "the backup failed, so nothing was built or migrated (the stores that were down are running now). Fix it, or deploy without one with --no-backup"
       exit 1
     fi
   else
     warn "an existing stack, and no backup (--no-backup)"
+    if ! dc up -d --wait --no-recreate postgres; then
+      err "the database did not come up healthy, so its migrations could not be read and nothing was built or migrated; look at it (docker compose $FILES logs postgres)"
+      exit 1
+    fi
+    refuse_older_schema
   fi
 else
   say "a first deploy: nothing to back up yet"
