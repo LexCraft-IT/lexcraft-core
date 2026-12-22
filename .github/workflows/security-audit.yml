@@ -2,7 +2,8 @@ name: Security Audit
 
 # A new advisory is about the dependencies, not about the pull request it happens to meet: a pull request runs this only
 # when it changes them, and once a day it runs on develop, where a new advisory shows within a day.
-# Python deps have lower bounds only, so a clean resolution can turn vulnerable with no change here.
+# What the images install is what is read: the server's lock file and the Python API's. MERL-T's dependencies are not
+# audited: its image installs from services/merlt/pyproject.toml, which has no lock file.
 
 on:
   pull_request:
@@ -36,7 +37,9 @@ jobs:
           python-version: '3.12'
       - uses: pypa/gh-action-pip-audit@1220774d901786e6f652ae159f7b6bc8fea6d266  # v1.1.0
         with:
-          inputs: services/visualex/requirements.txt
+          # The versions the image installs (services/visualex/Dockerfile), all of them listed there.
+          inputs: services/visualex/requirements-lock.txt
+          no-deps: true
 
   # What ships blocks; development tools are shown and never block (G-552). The runtime images
   # install with `npm ci --omit=dev` and the web ships as built files. The Prisma CLI, which the
