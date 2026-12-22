@@ -1,6 +1,8 @@
 # Writing to the community from the desktop app's reader (T220)
 
-Date: 22 December 2026. Status: **draft; nothing is built until the owner approves the text in §3**.
+Date: 22 December 2026. Status: **approved, in construction**. The owner, 22 December: on the consent's
+text (§3.1–3.4), «Sì, così» (G-851); on the privacy notice (§3.5), «Sì, con l'ok di Luca» (G-852).
+**The function is not released before Luca's yes**: the notice travels in a pull request of its own, merged only then.
 
 The owner, 22 December (G-850): «Però queste micro-interazioni di forum le terrei anche nell'app (se l'utente connette
 l'account web e acconsente all'inizio)».
@@ -41,7 +43,7 @@ Four things the inventory found, which the build must handle:
 4. **Two identities.** The app's profile is local; what is published is signed by the online account. The composer
    says with which name.
 
-## 3. The consent (**for the owner's approval, word for word**)
+## 3. The consent (approved, G-851: used word for word)
 
 ### 3.1 On the page «Collega questo computer a LexCraft»
 
@@ -110,7 +112,7 @@ of the token never widens it.
   request may ask for it; only the ticked box grants it, and going through the page unticked takes it away (as
   `content:delete`).
 - `oauth_grants` gains `community_consent_version` and `community_consent_at`: which words were accepted, and when. An
-  additive migration, **reserved with Alfred before the branch**.
+  additive migration (`20261222110000_oauth_community_consent`).
 - `desktopCommunityWrite`, on an exact list: `POST /article-discussions`, `…/:threadId/comments`, `…/:threadId/vote`,
   `…/:threadId/report`, `/article-discussion-comments/:commentId/vote`. It checks the scope on the token **and live on
   the grant**, so a withdrawal holds from the next call. Without it: 403 `community_write_required`. The per-address
@@ -164,9 +166,9 @@ text and a lost answer never sends twice; nothing asked online before the panel 
 1. core: scope, consent, migration, online routes, local forwarder. 2. web: consent page, reader, Impostazioni, privacy
 notice. 3. app: the scope, then a try of the whole path on a build with [PROVA] data. Released online first, then the app.
 
-## 8. Questions
+## 8. Still open
 
-For the owner: **(a)** the text of §3.1–3.4; **(b)** the notice of §3.5, with Luca. Luca proposed «una funzione in un
+Luca's yes to the notice of §3.5. He proposed «una funzione in un
 posto solo», which this narrows: his objections, if any, come before the build.
 
 Decided here unless he says otherwise: one permission for all the actions, votes included; editing and deleting stay on
