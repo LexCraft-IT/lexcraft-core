@@ -164,7 +164,7 @@ refuse_older_schema() {
   err "the database has already applied migrations that this version does not have:"
   # shellcheck disable=SC2086
   printf '         %s\n' $_missing >&2
-  err "its code would run on a schema moved past it, so nothing was built or migrated. Deploy a version that has them, or restore the backup taken before they were applied (scripts/restore.sh; what was written since is lost), then run this again"
+  err "its code would run on a schema moved past it, so nothing was built or migrated. Deploy a version that has them, or go back to the backup taken before they were applied, as docs/git-workflow.md says under «Going back» (scripts/restore.sh --force alone does not undo a newer schema)"
   exit 1
 }
 

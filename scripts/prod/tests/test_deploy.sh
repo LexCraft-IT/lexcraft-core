@@ -333,7 +333,7 @@ for flags in "" "--no-backup"; do
   expect_status nonzero "a version that lacks an applied migration is refused${flags:+ with $flags}"
   expect_out "20990101000000_newer" "naming the migration"
   expect_no_out "20260101000000_first" "and not the one it has"
-  expect_out "scripts/restore.sh" "and the way back that is left"
+  expect_out "«Going back»" "and where the way back that is left is written"
   expect_no_log "$d" "--build" "before anything is built"
   expect_no_log "$d" "BACKUP" "and before a backup"
 done
@@ -728,7 +728,7 @@ run "$d" scripts/prod/update.sh develop >/dev/null 2>&1
 outcome "$d" scripts/prod/update.sh main
 expect_status nonzero "a branch that lacks a migration the checked-out version has is refused"
 expect_out "20990101000000_newer" "naming the migration"
-expect_out "restore the backup" "and the way back"
+expect_out "«Going back»" "and the way back"
 [ "$(branch_of "$d")" = develop ] && ok "before the checkout moves" || bad "before the checkout moves ($(branch_of "$d"))"
 
 d="$(mkorigin pulldirty)"
