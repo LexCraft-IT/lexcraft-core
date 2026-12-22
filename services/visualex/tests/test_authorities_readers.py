@@ -136,6 +136,27 @@ def test_the_day_is_the_register_line_s_or_the_title_s(line, expected):
     assert garante.read_document(text, 9990001, TODAY).identita.data == expected
 
 
+@pytest.mark.parametrize("line", [
+    "n. 31 del 25 gennaio&nbsp;2012",             # doc. web 1870212
+    "n.&nbsp;031 del 25&nbsp;gennaio&nbsp;2012",  # as in doc. web 1793203
+    "n. 31 del&nbsp;25 gennaio &nbsp;2012",
+])
+def test_a_no_break_space_in_the_register_line_s_day_does_not_lose_the_identity(line):
+    source = (page("garante_measure.html")
+              .replace("Provvedimento del 14 maggio 2024 [9990001]", "Linee guida di prova [9990001]"))
+    text = source.replace("n. 301 del 14 maggio 2024</p>", line + "</p>")
+    measure = garante.read_document(text, 9990001, TODAY)
+    assert measure.identita.key() == "garante_privacy:2012-01-25:31" and measure.data == "2012-01-25"
+    # root rule 23: the text keeps the source's own spaces
+    assert measure.testo.startswith("Registro dei provvedimenti\n" + line.replace("&nbsp;", "\u00a0") + "\n\nIL GARANTE")
+
+
+def test_a_measure_its_title_already_dated_keeps_its_key():
+    """Its register line has a no-break space and another day: the key saved so far is the title's."""
+    text = page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", "n. 301 del 16 maggio&nbsp;2024</p>")
+    assert garante.read_document(text, 9990001, TODAY).identita.key() == "garante_privacy:2024-05-14:301"
+
+
 def test_a_paragraph_that_opens_by_quoting_another_measure_s_line_is_not_the_register_line():
     text = page("garante_old_document.html").replace(
         "<p>Come indicato nel Registro dei provvedimenti n. 5 del 2008, il titolare",
