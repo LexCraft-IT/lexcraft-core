@@ -235,7 +235,7 @@ async function writeRows(userId: string, work: WorkArchive, keys: Map<string, Bu
       const table = work.tables[model];
       const rows = table.rows.map((row) => {
         const revived = revive(model, row, table.dates, table.bytes, userId);
-        if (model === 'WorkDocumentVersion') revived.wrappedKey = keys.get(String(row.id));
+        if (model === 'WorkDocumentVersion' || model === 'WorkDocumentDraft') revived.wrappedKey = keys.get(String(row.id));
         if (model === 'PraticaFile') revived.chiaveCifrata = keys.get(String(row.id));
         return revived;
       });
@@ -265,7 +265,7 @@ export async function applyArchiveImport(userId: string, previewId: string): Pro
     Object.assign(event, { formatVersion: work.version, ...pick(countsOf(work)), rows: rowCount(work) });
     const documentStore = workStore();
     const attiStore = storeConfig();
-    if ((work.files.some((file) => file.kind === 'document') && !documentStore) || (work.files.some((file) => file.kind === 'atto') && !attiStore)) {
+    if ((work.files.some((file) => file.kind !== 'atto') && !documentStore) || (work.files.some((file) => file.kind === 'atto') && !attiStore)) {
       throw archiveRefusal('archive_no_store', 'L’archivio dei documenti di questo computer non è disponibile.', 503);
     }
     // The files' room, before the first is written: what the index declares, and a tenth more for the encryption and the disk.
@@ -285,7 +285,7 @@ export async function applyArchiveImport(userId: string, previewId: string): Pro
         if (data === null) throw archiveRefusal('archive_file_missing', 'Un documento dell’archivio non corrisponde a quello esportato: l’importazione non è stata fatta.');
         // A file a row of this computer points to is not this archive's to replace (an archive made up to overwrite one).
         if (await stored(file)) throw archiveRefusal('archive_not_archive', NOT_ARCHIVE);
-        if (file.kind === 'document' && documentStore) {
+        if (file.kind !== 'atto' && documentStore) {
           keys.set(file.id, await writeVersionFile(documentStore, file.id, data));
           written.push(() => removeVersionFile(documentStore, file.id));
         } else if (file.kind === 'atto' && attiStore) {
@@ -322,8 +322,9 @@ export async function applyArchiveImport(userId: string, previewId: string): Pro
  */
 async function stored(file: WorkArchive['files'][number]): Promise<boolean> {
   const where = { where: { id: file.id }, select: { id: true } } as const;
-  const row = file.kind === 'document' ? await workDb.workDocumentVersion.findUnique(where) : await workDb.praticaFile.findUnique(where);
-  return row !== null;
+  // Versions and drafts share one store.
+  if (file.kind === 'atto') return (await workDb.praticaFile.findUnique(where)) !== null;
+  return (await workDb.workDocumentVersion.findUnique(where)) !== null || (await workDb.workDocumentDraft.findUnique(where)) !== null;
 }
 
 const pick = (counts: Record<string, number>) => ({ practices: counts.practices, documents: counts.documents, attiFiles: counts.attiFiles });

@@ -28,7 +28,7 @@ describe('the classes of the Work fields (spec §11.1)', () => {
       // The AI applications' connections and their events (spec 2026-12-08-desktop-local-mcp-design §5, §8).
       'WorkMcpConnection', 'WorkMcpEvent',
       // A practice's documents (spec 2026-12-07-work-documents-design).
-      'WorkDocument', 'WorkDocumentVersion',
+      'WorkDocument', 'WorkDocumentVersion', 'WorkDocumentDraft',
       // The firm's document templates and its letterhead (spec 2026-12-10-work-document-templates-design §9).
       'WorkDocumentTemplate', 'WorkDocumentTemplateVersion', 'WorkLetterhead',
       // Quotes and an insolvency proceeding's data (spec 2026-12-17-work-firm-workbook-format-design §5).

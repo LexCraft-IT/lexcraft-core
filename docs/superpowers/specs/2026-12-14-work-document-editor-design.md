@@ -5,6 +5,30 @@ It extends `2026-12-07-work-documents-design.md` (the «documents spec», B2) an
 (the «templates spec», B4), and changes nothing online. The shell's side is lexcraft-app's; the page's side is
 lexcraft-web's; this file is the contract the three meet on.
 
+**State, 22 December 2026.** Done: PR 3 of §13, the server's side of drafts, versions, annotated copies, the kind of act and
+its limit. **No page uses it yet**: the app has no document editor (lexcraft-web has the short bar, the sheet and the
+counter, used by the templates' editor, which passes the counter nothing). Decided and not scheduled, in this order:
+
+1. The spike (PR 2), first in a headless browser on the local server, then in the app's own window (WKWebView, WebView2). To
+   be answered: WordCraft web 0.21.0 (9 December, `wordcraft-web-0.21.0.zip`, 44 MB) opens and saves a `.docx` in
+   same-document host mode, `view.focus`, `ui.focusRibbon` and `ui.statusCount` exist there, WebGL2 works where WebGPU does
+   not, typing with accents, what stays in `localStorage`, and whether every byte comes from 127.0.0.1.
+2. The policy (below), with its attack review.
+3. The page for Word (PR 7): the engine fetched at the build with its SHA-256, the bridge, the save every 3-30 s, the hold,
+   the recovery on reopening, «Salva come versione», the counter fed by the engine and by `Editing.limit`.
+4. The same page for PDFs in their annotated copy (PdfCraft).
+5. A trial in the app's window on macOS and Windows before any release.
+
+**The risk of the policy, an estimate made by reading, not by trial: medium.** `'wasm-unsafe-eval'` alone allows compiling
+WebAssembly, not `eval` of JavaScript, so it opens little by itself. What weighs more is what it is for: a large third-party
+engine, in the same document as every practice, that parses files received from others. A flaw in it, or a poisoned release,
+would act with the page's rights: read all of Work through the local server, and write to it. `connect-src 'self'` limits
+where it could send anything, but a navigation is not covered by it. The exact version and SHA-256 cover a changed download,
+not a flaw. The alternative to weigh first is the engine in a frame of another origin of the local server, which sees only
+the one document it is given and keeps the page's policy as it is; the price is a second listener or host name, the
+`postMessage` bridge (WordCraft's `?host=parent` answers only a page of its own origin, so it needs a relay) and the window
+guard of `src/local/guards.ts` for that origin.
+
 ## The owner's answers (14 December, verbatim)
 
 - **G-794**, the editor's bar: «La nostra, corta, con «Tutti i comandi…» per il resto». The bar is drawn by the
@@ -74,26 +98,27 @@ One migration of the local fragment (`prisma/local/work.prisma`), reserved in th
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `id` | uuid | non-personal; never | Also the name of its file in the store; a new id at every save (the old file is removed after the row moves) |
-| `registerId`, `documentId` | uuid | non-personal; never | **One draft per document** (`@@unique([documentId])`), whoever edits it |
+| `id` | uuid | personal; never | Also the name of its file in the store; a new id at every save (the old file is removed after the row moves) |
+| `registerId`, `documentId` | uuid | personal; never | **One draft per document** (`@@unique([documentId])`), whoever edits it |
 | `memberId` | uuid | personal; never | Whose editing it is; required (the session's member) |
-| `baseNumber` | int | non-personal; never | The version the editing started from |
-| `fileName` | text | pseudonymisable; never | The name the engine gave the file |
-| `size` | int | non-personal; never | ≤ 100 MB, as any file (G-698) |
+| `baseNumber` | int | personal; never | The version the editing started from |
+| `fileName` | text | personal; never | The name the engine gave the file |
+| `size` | int | personal; never | ≤ 100 MB, as any file (G-698) |
+| `sha256` | text | personal; never | Of the plain file: «Esporta tutto» checks the draft's file against it |
 | `wrappedKey` | bytes | personal; never | As a version's |
-| `session` | uuid | non-personal; never | The editor's session that holds it (§2.4) |
-| `heldUntil` | datetime | non-personal; never | The session's hold, renewed at every save and every minute |
+| `session` | uuid | personal; never | The editor's session that holds it (§2.4) |
+| `heldUntil` | datetime | personal; never | The session's hold, renewed at every save and every minute |
 | `version`, `createdAt`, `updatedAt` | | as every Work row | |
 
 A draft is never mirrored: it is work in progress, and it becomes a version (which follows the documents spec's rules)
-or nothing. One draft per document, not per member: two members editing one act at once is the confusion versions
+or nothing. Every field is «personal; never», the only class the checker lets stay home. One draft per document, not per member: two members editing one act at once is the confusion versions
 exist to avoid, so the second gets it read-only (§2.4).
 
 ### 1.2 New columns of `WorkDocument`
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `copyOfId` | uuid? | non-personal; yes | The document it was made from; same practice. Not a relation (SQLite would rebuild the table) |
+| `copyOfId` | uuid? | non-personal; yes | The document it was made from; same practice. Not a relation: it stays when the original is deleted for good |
 | `copyOfNumber` | int? | non-personal; yes | That document's version. With `madeBy = annotations`, `@@unique([copyOfId, copyOfNumber, madeBy])`: one annotated copy per version of an original |
 | `madeBy` | text? | non-personal; yes | `annotations` (a PDF's annotated copy, §5) or `pdf` (a Word document exported to PDF, §6); null for anything else |
 | `actType` | text? | non-personal; yes | §7: `atto-introduttivo`, `memoria`, `note-127-ter`; null: none chosen, no limit shown |
@@ -129,6 +154,10 @@ verified (§11): no backfill, which would read every client file at launch.
   lost, as in any editor that saves continuously. At the next launch, behind the one-time steps' gate and **before the
   orphans' sweep**, every draft of a live document becomes a version, `source = editor-recovered`, with the note
   «Salvata alla riapertura dell'app» (no session survives a launch). The rule «a version at every closing» holds.
+- **On the disk before the old one goes.** The store flushes the new file and its rename to the disk, the row is committed
+  after (`synchronous=FULL`), and only then the old file is removed: a power cut leaves the draft before or the one after.
+- **«Esporta tutto» and «Importa tutto»** carry the drafts, each with its file (archive format version 2); while an export
+  runs, a replaced draft's file stays until it ends.
 - **The orphans' sweep** (`src/work/documents/sweep.ts`) counts a draft's id as named, as a version's: a draft older
   than a day is never an orphan.
 - **What the lawyer sees** (words for the bar; where they sit is the bar's): «Salvato · cifrato sul computer», «Modifiche
@@ -166,6 +195,19 @@ The answer says which, and the page says «Bozza non ancora salvata come version
   version when the document is restored and opened.
 - Deleting a document for good removes its draft's row with the document's, and the draft's file with the versions'
   files (documents spec G-699).
+
+### 2.6 Nothing written is put aside unseen
+
+- **The session's order.** Each save, commit and discard carries `seq`, higher than the session's last (the time in
+  milliseconds will do, and survives a reload). A save that arrives
+  or finishes after a later one is refused (409 `document_draft_superseded`), so a late request never brings an old text
+  back. The page waits for its last save before a commit: a commit overtakes a save still on its way.
+- **The draft it opened.** `Editing.draft` names it. A session that takes over a draft whose hold expired names it (`draft`) and
+  goes on with it; one that does not name it never saw that text, which becomes a version first («Bozza salvata prima di
+  una modifica successiva»). Another session's draft is discarded only by naming it.
+- **A file of another kind over the document** (a PDF, a `.p7m`, uploaded as a version while a Word draft is open): the
+  draft becomes a version first, under the new file, which stays the current one, untouched.
+- **A draft is of its document's kind**: bytes another editor, or none, would open are refused (409 `document_not_editable`).
 
 ## 3. Opening the engines (the page's side, lexcraft-web)
 
@@ -288,11 +330,11 @@ guarded). On every route **`version` is the row's version** (optimistic concurre
 
 | Route | What |
 | --- | --- |
-| `GET /documents/:id/editing` | What the editor opens (§2.3, §5): `Editing`; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
-| `PUT /documents/:id/draft` | multipart: `file`, `session`, `base` (the number it started from). Creates or overwrites the document's draft. 200, `{ draft: { size, updatedAt }, document }` |
+| `GET /documents/:id/editing?session=` | What the editor opens (§2.3, §5): `Editing`; `session` (optional) is the editor's own, so that a page reloaded is not locked out by its own hold; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
+| `PUT /documents/:id/draft` | multipart: `file`, `session`, `seq`, `base` (the number it started from), `draft?` (§2.6). Creates or overwrites the document's draft. 200, `{ draft: { id, size, updatedAt }, document }` |
 | `POST /documents/:id/draft/hold` | `{ session }`: renews the hold |
-| `POST /documents/:id/draft/commit` | `{ session, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |
-| `DELETE /documents/:id/draft?session=` | «Scarta le modifiche»: the draft and its file go; nothing else changes |
+| `POST /documents/:id/draft/commit` | `{ session, seq, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |
+| `DELETE /documents/:id/draft?session=&seq=&draft=` | «Scarta le modifiche»: the draft and its file go; nothing else changes |
 | `POST /documents/:id/annotated-copy` | `{ number }`: §5; 201 (or 200 when it exists), the copy's `DocumentDetail` |
 | `POST /documents/:id/export-pdf` | multipart: `file` (WordCraft's PDF), `number` (the Word document's version): §6; 201, the PDF document |
 | `PATCH /documents/:id` | as in the documents spec, plus `actType` (§7) |
@@ -309,6 +351,8 @@ Errors, beside the documents spec's:
 | 409 `document_copy` | signing an annotated copy |
 | 409 `document_copy_trashed` | an annotated copy asked for a version whose copy is in the trash (§5) |
 | 409 `document_held` | a draft held by another session, or a save from a session whose hold expired and was taken |
+| 409 `document_draft_superseded` | a save, commit or discard not later than the session's last (§2.6) |
+| 503 `document_file_missing` | the draft's or the version's file is not in the store, or does not open |
 | 409 `document_draft_missing` | a commit with no draft |
 | 409 `document_draft_newer` | an export naming a version older than the draft (§6) |
 | 400 `document_not_pdf` | an export whose bytes are not a PDF |
@@ -333,6 +377,7 @@ interface DocumentDetail { copies: Array<{ id: string; number: number; madeBy: '
 interface Editing {
   document: DocumentDetail;
   from: 'draft' | 'version';
+  draft: string | null;
   number: number;
   readOnly: boolean;
   heldBy: 'other-session' | null;

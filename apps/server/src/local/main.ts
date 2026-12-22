@@ -356,7 +356,7 @@ async function main(): Promise<void> {
   await sourcesMode.load();
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localDocumentSweep, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localDocumentSweep, localDraftRecovery, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   let stopping = false;
@@ -494,8 +494,12 @@ async function main(): Promise<void> {
     noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
     if (folderOptions) folderJob = localFolderJob()({ userId: profile.id, ...folderOptions });
     if (channel) void mcpStore.countLive().then(syncMcp, () => undefined);
-    // The documents' orphans, once, after the steps: a failure is reported by kind and never stops the app.
-    void localDocumentSweep()().catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
+    // The editor's drafts become versions first (no session survives a launch; editor spec §2.1), then the documents' orphans
+    // are swept, once: a failure of either is reported by kind and never stops the app nor the other.
+    void localDraftRecovery()()
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents draft recovery failed: ${error instanceof Error ? error.name : typeof error}\n`))
+      .then(() => localDocumentSweep()())
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
   });
 
   stop = (why: string) => {
