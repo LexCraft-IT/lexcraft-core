@@ -98,6 +98,14 @@ async function openWindow(running: Running, launch: Launch): Promise<string> {
   return cookieHeader((JSON.parse(answer.text) as { cookies: Array<{ name: string; value: string }> }).cookies);
 }
 
+/**
+ * Removes a launch's folder, the working directory of the entry point and of the esbuild service tsx starts under it. Windows
+ * does not remove a process's working directory (EPERM), and the service ends a moment after the entry point: Node retries.
+ */
+function removeFolder(dir: string): void {
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+
 const launch = newLaunch();
 let running: Running;
 let window: string;
@@ -115,7 +123,7 @@ afterAll(async () => {
     running.child.stdin!.end();
     await running.exited;
   }
-  rmSync(path.dirname(launch.dataDir), { recursive: true, force: true });
+  removeFolder(path.dirname(launch.dataDir));
   await new Promise<void>((resolve) => legalApi.server.close(() => resolve()));
 });
 
@@ -275,7 +283,7 @@ describe('a preferred port that cannot be had', () => {
       }
     } finally {
       await Promise.all(held.map((server) => new Promise<void>((resolve) => server.close(() => resolve()))));
-      rmSync(path.dirname(taken.dataDir), { recursive: true, force: true });
+      removeFolder(path.dirname(taken.dataDir));
     }
   }, 120_000);
 });
@@ -293,7 +301,7 @@ describe('the configuration in local mode', () => {
       expect(run({})).toBe('read');
       expect(run({ LEXCRAFT_MODE: 'local' })).toBe('unset');
     } finally {
-      rmSync(dir, { recursive: true, force: true });
+      removeFolder(dir);
     }
   }, 60_000);
 });
@@ -313,7 +321,7 @@ describe('a shell gone during start-up', () => {
       expect(err).toMatch(/stopping \(stdin closed( during start-up)?\)/);
     } finally {
       if (child.exitCode === null) child.kill('SIGKILL');
-      rmSync(path.dirname(own.dataDir), { recursive: true, force: true });
+      removeFolder(path.dirname(own.dataDir));
     }
   }, 60_000);
 });
@@ -356,7 +364,7 @@ describe('a killed shell', () => {
     } finally {
       if (parent.exitCode === null) parent.kill('SIGKILL');
       if (pid) { try { process.kill(pid, 'SIGKILL'); } catch { /* already gone */ } }
-      rmSync(path.dirname(own.dataDir), { recursive: true, force: true });
+      removeFolder(path.dirname(own.dataDir));
     }
   }, 120_000);
 });

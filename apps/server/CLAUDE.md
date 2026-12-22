@@ -345,6 +345,35 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   its own dialog with the real path, and only then is the file opened. The application is answered before the disk is
   looked at, and «not imported» is one answer whatever the reason (not there, never importable, a no, a silence): do
   not add a reason to it, nor a check of the disk before the 202. The event keeps the action, never the path.
+- The document editor's drafts, versions and annotated copies (editor spec `docs/superpowers/specs/2026-12-14-work-document-editor-design.md`,
+  G-794…G-797, PR 3; plan `docs/superpowers/plans/2026-12-14-work-document-editor-drafts.md`; `service/documentDrafts.ts`,
+  `documents/recoverDrafts.ts`, `documents/limit.ts`). `WorkDocumentDraft`: **one draft per document**, whoever edits it
+  (`@@unique([documentId])`), its file in the store under the row's id, **a new id at every save** (the new file first, the row
+  moves in one transaction, the old file last); never mirrored, never logged, no event (a save is no change of the document).
+  One editor at a time: `session` holds it for two minutes (`heldUntil`), renewed by a save and by `POST …/draft/hold`; another
+  session opens it read-only (`Editing.heldBy`) and takes it only by a save after the hold expired; a save after it was taken is
+  409 `document_held`. A commit re-seals the file under the new version's id with its facts and writes the version, the document's
+  `version` and the draft's removal in one transaction, the draft's file after; if the document moved meanwhile the note begins
+  «Da vN»; it is recorded as `document_version_added` and logged as a version is. `editorOf` (`documents/files.ts`) says which
+  editor opens a version: a PDF by its first bytes, a Word file by its bytes or by `.docx/.doc/.odt/.rtf`, **never** `.p7m`, `.tsd`,
+  `.m7m` or anything else (409 `document_not_editable`). **An original PDF is never written by the editor** (a PDF that is not an
+  annotated copy, `madeBy` other than `annotations`: 409 `document_original`, the body naming its copy): `POST
+  …/annotated-copy` makes a document of its own, `madeBy = annotations`, whose version 1 is the original version's exact bytes
+  re-sealed (`source = copy`), unique by `(copyOfId, copyOfNumber, madeBy)`; a copy in the trash is 409 `document_copy_trashed`
+  and never replaced. The two refusals that name a copy answer a fourth key, `copy`, built by the route (`CopyRefusal`). A document
+  in the trash keeps its draft; `editing` refuses it (404); deleting it for good removes the draft's file with the versions'. At
+  every launch, behind the one-time steps' gate and **before** the sweep, `recoverDrafts` turns every draft of a live document into a
+  version (`editor-recovered`, «Salvata alla riapertura dell'app»); it leaves alone a draft saved again since it listed them (an editor opened
+  meanwhile). The sweep counts a draft's id as named. The store flushes a file and its rename to the disk before the row is
+  committed, since the old draft's file goes right after (`documents/store.ts`; `tests/local/draftsCrash.test.ts` kills the server
+  amid the saves). «Esporta tutto» carries the drafts (`D-<n>-bozza.<ext>`, format version 2; an archive of version 1 is read as one
+  with none), and a draft's file replaced while an export runs goes only when it ends (`archive/lock.ts`, `afterArchive`): every
+  removal of a file by a draft's writes or a deletion for good passes there (`dropFile`). A session numbers its writes (`seq`,
+  `documents/draftOrder.ts`) and a late one is 409 `document_draft_superseded`; a draft another session never named, or that a file of
+  another kind is about to cover, becomes a version first (spec §2.6): no text is put aside unseen. `GET …/editing?session=` tells the editor's own hold from another's (a page reloaded). `actType` (PATCH, closed
+  list) and the proceeding's value give `Editing.limit` (`documents/limit.ts`: 80,000 / 50,000 / 10,000 characters; applies below
+  EUR 500,000, unknown with no proceeding, no value or an indeterminable one); nothing is ever blocked. Tests:
+  `tests/work/documentDrafts.test.ts`.
 - The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
   `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
   is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
@@ -1020,8 +1049,16 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   in two places, both read by `desktopToken` (`middleware/desktopToken.ts`) for one scope: `GET /api/auth/verify`
   with `sources:read` (`desktopSourcesToken` in `middleware/scrapeGate.ts`), then the quota applies; and, with
   `community:read` (G-659, glosse (b), asked by the app besides the sources), the community's readings
-  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (never a write; mounted in `app.ts`
-  before the general limiter, so it counts per user);
+  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (mounted in `app.ts`
+  before the general limiter, so it counts per user). **Publishing** (G-850, spec
+  `docs/superpowers/specs/2026-12-22-app-community-writes-design.md`) is a third scope, `community:write`, on five POST
+  routes (`DESKTOP_COMMUNITY_WRITE`): granted only by the box of the consent page, whose words the owner approved one by
+  one (`oauth/communityConsent.ts`: a change needs a new approval and a new version), never merged from an earlier grant,
+  read live on the grant at each use (403 `community_write_required`), and given back by the app itself with
+  `POST /api/oauth/desktop/withdraw-community`. On the app's local server the writes have a door of their own
+  (`local/communityWrites.ts`, on the window's port only: never the AI channel's nor the internal listener's), which
+  sends the named fields of `WRITES` and nothing else, never queues and never sends twice; the withdrawal is kept there
+  too (`local/communityPermission.ts`). All of it exists only for a shell that sets `LEXCRAFT_COMMUNITY_WRITE=1`;
   introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
   route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
   keeps that it exists and its last use (written at most every five minutes), never what it searched; the over-quota
@@ -1598,7 +1635,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `FORUM_DAILY_GLOSSE` 10, `FORUM_DAILY_REPLIES` 60, `FORUM_DAILY_REPORTS` 20, `FORUM_DAILY_EDITS` 60,
   `FORUM_DAILY_VOTES` 300; an Italian 429; a refused write gives its point back; fail-open). None of these
   routes is in `oauth/delegatedRoutes.ts`: no MCP client can read or write the Community. The desktop app reads
-  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and writes nothing.
+  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and publishes from its
+  reader with `community:write` (five POST routes, G-850).
   **Votes up and down** (spec `docs/superpowers/specs/2026-11-14-forum-community-server-design.md` §A, D-248;
   migration `20261116100000_forum_votes_up_down`; `forum/votes.ts`): `PUT /article-discussions/:threadId/vote`
   and `PUT /article-discussion-comments/:commentId/vote` `{ value: 1 | -1 | 0 }` → `{ value, score, upvotes,

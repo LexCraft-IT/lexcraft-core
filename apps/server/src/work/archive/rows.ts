@@ -19,8 +19,9 @@ export type ArchiveTable = {
 };
 
 /** A file the archive will hold, decrypted from this computer's store after the transaction. */
+/** `draft`: what the editor last saved of a document, not yet a version; its `version` is the one it started from. */
 export type ArchiveFile =
-  | { kind: 'document'; entry: string; id: string; wrappedKey: Uint8Array; sha256: string; size: number; practice: string; name: string; version: number; at: Date }
+  | { kind: 'document' | 'draft'; entry: string; id: string; wrappedKey: Uint8Array; sha256: string; size: number; practice: string; name: string; version: number; at: Date }
   | { kind: 'atto'; entry: string; id: string; userId: string; dossierId: string; chiaveCifrata: Uint8Array; sha256: string; size: number; practice: string; name: string; version: number; at: Date };
 
 /**
@@ -101,7 +102,7 @@ export function extensionOf(name: string): string {
 
 /**
  * The files of the archive and their entries: `documenti/<practice>/D-<n>-v<version>.<ext>` for a document, numbered in
- * the order the practice's documents were made; `documenti/<practice>/atti/F-<n>-v<version>.<ext>` for an atto's file,
+ * the order the practice's documents were made, and `D-<n>-bozza.<ext>` for its editor's draft; `documenti/<practice>/atti/F-<n>-v<version>.<ext>` for an atto's file,
  * numbered by its original. Only codes and numbers: the names of a zip's entries are read without the password.
  */
 export function listFiles(rows: Record<ExportedModel, AnyRow[]>): ArchiveFile[] {
@@ -146,6 +147,24 @@ export function listFiles(rows: Record<ExportedModel, AnyRow[]>): ArchiveFile[] 
       name: String(version.fileName),
       version: version.number as number,
       at: version.createdAt as Date,
+    });
+  }
+
+  for (const draft of rows.WorkDocumentDraft) {
+    const document = documents.get(draft.documentId as string);
+    if (!document) throw archiveRefusal('archive_file_missing', FILE_WITHOUT_ROW);
+    const practice = folderOf.get(document.practiceId as string) as string;
+    files.push({
+      kind: 'draft',
+      entry: `documenti/${practice}/D-${NUMBER(documentNumber.get(document.id as string) as number)}-bozza.${extensionOf(String(draft.fileName))}`,
+      id: draft.id as string,
+      wrappedKey: draft.wrappedKey as Uint8Array,
+      sha256: String(draft.sha256),
+      size: draft.size as number,
+      practice,
+      name: String(draft.fileName),
+      version: draft.baseNumber as number,
+      at: draft.updatedAt as Date,
     });
   }
 

@@ -5,7 +5,7 @@ import { workDb } from '../db';
 import { removeVersionFile, storedFiles, workStore } from './store';
 
 /**
- * The orphans' sweep (spec 2026-12-07-work-documents-design §4): a file of the store that no version names, older than
+ * The orphans' sweep (spec 2026-12-07-work-documents-design §4): a file of the store that no version and no draft names, older than
  * a day, is removed. Orphans are files written for an import whose rows were never written (the app stopped in
  * between), temporary files of a write cut short, and the files of an account deleted with its rows.
  *
@@ -26,6 +26,8 @@ export async function sweepOrphanDocuments(report: (message: string) => void = (
   const named = new Set<string>();
   for (const part of chunks(candidates)) {
     for (const row of await workDb.workDocumentVersion.findMany({ where: { id: { in: part } }, select: { id: true } })) named.add(row.id);
+    // A draft's file is named by its row as a version's is: a draft older than a day is never an orphan (editor spec §2.1).
+    for (const row of await workDb.workDocumentDraft.findMany({ where: { id: { in: part } }, select: { id: true } })) named.add(row.id);
   }
   const orphans = candidates.filter((id) => !named.has(id));
   let removed = 0;

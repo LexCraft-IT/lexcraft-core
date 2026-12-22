@@ -3,7 +3,7 @@ import { InvalidGrantError, InvalidScopeError, InvalidTargetError } from '@model
 import type { OAuthGrant, OAuthToken, Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { randomSecret, sha256 } from './hash';
-import { DELETE_SCOPE, IGNORED_SCOPES, SOURCES_ACCESS_TOKEN_LIFETIME_MS, SOURCES_SCOPE } from './config';
+import { COMMUNITY_WRITE_SCOPE, DELETE_SCOPE, IGNORED_SCOPES, SOURCES_ACCESS_TOKEN_LIFETIME_MS, SOURCES_SCOPE } from './config';
 
 export const ACCESS_TOKEN_LIFETIME_MS = 8 * 60 * 60 * 1000;
 export const REFRESH_TOKEN_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -260,7 +260,10 @@ export async function exchangeRefresh(
   if (asked && asked.some((scope) => !row.scopes.includes(scope))) {
     throw new InvalidScopeError('scope exceeds what was granted');
   }
-  const accessScopes = asked && asked.length > 0 ? [...new Set(asked)] : row.scopes;
+  // Publishing in the community is read live from the grant (G-850): once withdrawn, a renewal no longer names it, so the
+  // app knows; the routes check the grant anyway.
+  const accessScopes = (asked && asked.length > 0 ? [...new Set(asked)] : row.scopes)
+    .filter((scope) => scope !== COMMUNITY_WRITE_SCOPE || row.grant.scopes.includes(COMMUNITY_WRITE_SCOPE));
 
   const result = await prisma.$transaction(async (tx) => {
     const rotated = await tx.oAuthToken.updateMany({

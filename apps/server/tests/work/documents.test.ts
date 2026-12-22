@@ -169,7 +169,7 @@ describe.skipIf(!onLocalFile)('a practice\'s documents, through the routes', () 
       versions: [{ number: 1, fileName: 'Atto di citazione.pdf', size: PDF.length, note: null, addedBy: expect.objectContaining({ id: expect.any(String) }) }],
     });
     expect(document.date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-    expect(Object.keys(document).sort()).toEqual(['createdAt', 'currentVersion', 'date', 'event', 'folder', 'hasFile', 'id', 'name', 'practice', 'preview', 'proceeding', 'size', 'type', 'updatedAt', 'version', 'versions']);
+    expect(Object.keys(document).sort()).toEqual(['actType', 'copies', 'copyOf', 'createdAt', 'currentVersion', 'date', 'event', 'folder', 'hasFile', 'id', 'madeBy', 'name', 'practice', 'preview', 'proceeding', 'size', 'type', 'updatedAt', 'version', 'versions']);
     // No fingerprint and no key leave the server.
     expect(JSON.stringify(document)).not.toMatch(/sha256|wrappedKey/);
     // One file in the store, named by nothing of the document.

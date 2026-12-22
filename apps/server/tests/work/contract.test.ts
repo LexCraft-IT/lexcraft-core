@@ -24,7 +24,7 @@ describe('the contract file', () => {
       'listEntries', 'createEntry', 'updateEntry', 'restoreEntry', 'hoursView',
       'listFeeDocuments', 'getFeeDocument', 'createFeeDocument', 'updateFeeDocument', 'takeEntries', 'issueFeeDocument', 'reopenFeeDocument', 'restoreFeeDocument',
       'listCollections', 'createCollection', 'updateCollection', 'restoreCollection', 'practiceAccounts', 'toBillView', 'feesView',
-      'listDocuments', 'getDocument', 'importDocument', 'updateDocument', 'restoreDocument', 'addDocumentVersion', 'documentsSummary', 'documentPreview', 'documentText',
+      'listDocuments', 'getDocument', 'importDocument', 'updateDocument', 'restoreDocument', 'addDocumentVersion', 'editing', 'putDraft', 'holdDraft', 'commitDraft', 'documentsSummary', 'documentPreview', 'documentText',
       'getTemplate', 'createTemplate', 'updateTemplate', 'previewTemplate', 'makeDocument', 'getLetterhead', 'TemplateBody',
       'listSubjects', 'getSubject', 'createSubject', 'updateSubject', 'restoreSubject', 'listDuplicates', 'mergeSubject', 'listParties', 'orderParties', 'createParty', 'updateParty',
       'getOrganisation', 'listMembers', 'claimMember', 'listGroups', 'serializePractice', 'serializeEvent', 'serializeDiaryEntry', 'serializeRule',

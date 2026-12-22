@@ -15,6 +15,7 @@ import { inWork, todayRome } from '../service/common';
 import { AesZipWriter } from './aesZip';
 import { archiveName, keychainLine } from './lines';
 import { collectArchive, type Collected } from './collect';
+import { CURRENT } from './format';
 import type { ArchiveFile } from './rows';
 import { noticeText } from './leggimi';
 import { passwordProblem } from './passwords';
@@ -48,7 +49,7 @@ const APP_VERSION = typeof __LEXCRAFT_CORE_VERSION__ === 'string' ? __LEXCRAFT_C
 function* workJson(collected: Collected, exportedAt: Date): Generator<string> {
   // Where each file is in the archive, by the id of its row: the import reads them by this, never by working the names out.
   const files = collected.files.map((file) => ({ kind: file.kind, id: file.id, entry: file.entry, sha256: file.sha256, size: file.size }));
-  const head = { format: 'lexcraft-work', version: 1, exportedAt: exportedAt.toISOString(), appVersion: APP_VERSION, migration: collected.migration, files };
+  const head = { format: 'lexcraft-work', version: CURRENT, exportedAt: exportedAt.toISOString(), appVersion: APP_VERSION, migration: collected.migration, files };
   yield `${JSON.stringify(head).slice(0, -1)},"tables":{`;
   let first = true;
   for (const model of EXPORTED_MODELS) {
@@ -70,7 +71,7 @@ const FILE_UNREADABLE = 'Un documento delle pratiche non si legge su questo comp
 async function readFile(file: ArchiveFile): Promise<Buffer> {
   let plain: Buffer;
   try {
-    if (file.kind === 'document') {
+    if (file.kind !== 'atto') {
       const store = workStore();
       if (!store) throw archiveRefusal('archive_no_store', 'L’archivio dei documenti di questo computer non è disponibile.', 503);
       plain = await readVersionFile(store, file.id, file.wrappedKey);
@@ -106,7 +107,7 @@ export async function exportArchive(userId: string, input: z.infer<typeof export
     event.rows = EXPORTED_MODELS.reduce((sum, model) => sum + collected.tables[model].rows.length, 0);
     event.practices = collected.tables.WorkPractice.rows.length;
     event.documents = collected.files.filter((file) => file.kind === 'document').length;
-    event.attiFiles = collected.files.length - event.documents;
+    event.attiFiles = collected.files.filter((file) => file.kind === 'atto').length;
 
     let workbook: Uint8Array | null = null;
     try {

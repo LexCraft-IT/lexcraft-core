@@ -34,6 +34,24 @@ export function typeOf(fileName: string): DocumentType {
   return BY_EXTENSION[ext] ?? 'other';
 }
 
+/** The extensions WordCraft opens: `.doc`, `.odt` and `.rtf` it converts, and saves as `.docx` (editor spec §4). */
+const WORD_EDITABLE = new Set(['docx', 'doc', 'odt', 'rtf']);
+/** A signed envelope and the time-stamped files: opened by the verification, never by an editor (editor spec §4). */
+const NOT_EDITED = new Set(['p7m', 'tsd', 'm7m']);
+
+/**
+ * Which editor opens a version (editor spec §4), from its first bytes and its name: a PDF by its first bytes, as the
+ * preview does; a Word file by its bytes or by one of the extensions WordCraft converts; a signed envelope, a
+ * time-stamped file and anything else by none.
+ */
+export function editorOf(fileName: string, preview: DocumentPreviewKind | null): 'wordcraft' | 'pdfcraft' | null {
+  const extension = fileName.toLowerCase().split('.').pop() ?? '';
+  if (fileName.includes('.') && NOT_EDITED.has(extension)) return null;
+  if (preview === 'pdf') return 'pdfcraft';
+  if (preview === 'docx') return 'wordcraft';
+  return fileName.includes('.') && WORD_EDITABLE.has(extension) ? 'wordcraft' : null;
+}
+
 const startsWith = (buf: Buffer, bytes: number[] | string, at = 0): boolean => {
   const sig = typeof bytes === 'string' ? Buffer.from(bytes, 'latin1') : Buffer.from(bytes);
   return buf.length >= at + sig.length && buf.subarray(at, at + sig.length).equals(sig);

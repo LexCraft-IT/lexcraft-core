@@ -34,7 +34,7 @@ export const SOURCES_STARTING_COPY = 'Le fonti sul computer si stanno avviando: 
 export const SOURCE_ROUTES = [
   '/fetch_norma_data', '/fetch_article_text', '/stream_article_text', '/fetch_brocardi_info', '/fetch_all_data',
   '/fetch_tree', '/fetch_rubriche', '/fetch_alias_catalog', '/fetch_decision', '/fetch_decision_pdf',
-  '/search_decisions', '/search_eu_case_law', '/fetch_rassegne', '/search_rassegne', '/parse_query',
+  '/search_decisions', '/search_eu_case_law', '/search_corte_cost_massime', '/fetch_rassegne', '/search_rassegne', '/parse_query',
   '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals',
   // The reviews' volumes read as books: each its own entry (an entry matches whole segments, so '/fetch_rassegne' does
   // not cover them here, as the ingress's prefix does online).
@@ -69,7 +69,8 @@ const ALIAS_CATALOG_MAX_BYTES = 5 * 1024 * 1024;
 /**
  * The community, read-only: an article's discussions, its passages' and one discussion (G-659, glosse (b)), and the
  * Forum's Community feed (G-677), GET only, forwarded with the account's token when it holds `community:read`. Never a
- * write: those fall through to the app, which answers 503 «sezione online».
+ * write: the reader's five have a door of their own (`communityWrites.ts`, G-850), and any other falls through to the
+ * app, which answers 503 «sezione online».
  */
 export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
 const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
@@ -124,6 +125,15 @@ export interface LocalForward {
 }
 
 /**
+ * Whether the glosse may be read online: the lawyer's switch, or, before he answered, wherever the sources are not read
+ * on the computer. Publishing asks the same (`communityWrites.ts`).
+ */
+export function glosseAllowed(local: Pick<LocalForward, 'glosse' | 'mode'> | null | undefined): boolean {
+  const switched = local?.glosse() ?? null;
+  return switched === 'on' || (switched === null && local?.mode() !== 'local');
+}
+
+/**
  * What one forwarder carries: the sources (the default), or the glosse read-only. The glosse are quiet: without a
  * usable token, or refused online (a connection made before the app asked for `community:read`), they answer 503
  * «sezione online», which the web shows as a neutral note, and never ask the shell for a sign-in.
@@ -166,6 +176,7 @@ export const BODY_FIELDS: Record<string, Shape> = {
     maschera: keys('tutte', 'frase', 'nessuna'),
   },
   '/search_eu_case_law': keys('celex', 'articolo'),
+  '/search_corte_cost_massime': keys('urn', 'pagina', 'ruolo'),
   '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
   // `urn` and `anno` are read to be refused: they go up, so the refusal still says so.
   '/search_rassegne': keys('q', 'archivio', 'anno_dal', 'anno_al', 'ordine', 'cursor', 'limit', 'urn', 'anno'),
@@ -697,9 +708,7 @@ export function localSources(version: string, forward?: SourcesForward | null, l
   if (online) {
     const glosse = online(GLOSSE_KIND);
     router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
-      const switched = local?.glosse() ?? null;
-      const allowed = switched === 'on' || (switched === null && local?.mode() !== 'local');
-      if (!allowed) return void onlineSection(res);
+      if (!glosseAllowed(local)) return void onlineSection(res);
       return void glosse(req, res);
     });
   }

@@ -546,11 +546,13 @@ describe.skipIf(!onLocalFile)('the export into the firm\'s template', () => {
     // The target is the template itself.
     const shell = fakeShell();
     const templatePath = path.join(dir, 'modello.xlsx');
-    fs.writeFileSync(templatePath, firmTemplate());
+    // Made once: a zip carries the time it was made at, so a second one, two seconds later, has other bytes.
+    const templateBytes = firmTemplate();
+    fs.writeFileSync(templatePath, templateBytes);
     const same = await exportFirm(api, shell, { template: templatePath, target: templatePath });
     expect(same.res.status).toBe(409);
     expect(same.res.body.error).toBe('excel_template_target');
-    expect(Buffer.from(fs.readFileSync(templatePath)).equals(Buffer.from(firmTemplate()))).toBe(true);
+    expect(Buffer.from(fs.readFileSync(templatePath)).equals(Buffer.from(templateBytes))).toBe(true);
     // An input cell that holds a formula is never written over.
     const formula = firmTemplate({ prepared: 6, filled: { practices: [{ Codice: { formula: '"P-X"' } }] } });
     const refused = await exportFirm(api, fakeShell(), { template: formula, target: path.join(dir, 'y.xlsx'), body: { changeTemplate: true } });

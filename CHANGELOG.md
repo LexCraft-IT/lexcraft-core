@@ -12,6 +12,40 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.88.0] - 2026-12-22
+
+The Corte costituzionale's massime under each article, from the Court's open data, online and in the desktop app: the
+newest decision first, each with the role the article has in it; on the Costituzione those where it is the parameter,
+the others on request. The index is built from three bundles on the first request (about 24 MB to download, about 110 MB
+on disk). Server side only, and used by no page or app released today: the document editor's drafts, versions and
+annotated copies in the app's local server, and publishing in the community from the app's reader, off until the app
+asks for it. «Esporta tutto» writes format 2, which the app refuses up to 0.4.4; older archives are still read. One
+migration online, `20261222110000_oauth_community_consent`; two of the app's local database,
+`20261222094150_oauth_community_consent` and `20261222100000_work_document_editor`, which rebuilds the documents' tables
+after an encrypted backup. No new setting online.
+
+Pins: lexcraft-web v1.89.0 (the note 1.88.0), lexcraft-mcp v1.76.0 (unchanged), lexcraft-contracts v2.3.0.
+
+### Features
+
+- feat/massime-corte-costituzionale-api — the Corte costituzionale's massime under each article, online and in the app (G-281, G-847) (e597fac23)
+- feat/editor-drafts — the document editor's drafts, versions and annotated copies, server only: no page uses them yet (T189) (5d76a621a)
+- feat/app-community-writes — publishing in the community from the app's reader, server side, off until the app asks (T220) (4658deb94)
+
+### Fixes
+
+- fix/unstable-server-tests — three unstable tests corrected at their cause (493029f1a)
+- fix/measure-log-test-clock — the measures' log test no longer trips on the clock (bb0daa3ff)
+- fix/import-scale-counts — the import's scale test counts the database's work, not the runner's time
+
+### Documentation
+
+- docs/learn-ready-courses — ready courses decided, two approvals an item (G-825…G-829, G-843) (241e9ceab)
+- docs/new-sources — transposition, the Gazzetta, the bills and CeRDEF, decided (G-831…G-836) (8ea2521a5)
+- docs/app-calculators — the app's calculators decided, all on, by profile, file tools in (G-837, G-838) (4e5a445da)
+- docs/app-community-writes — publishing in the community from the app's reader, spec approved (T220) (ff08ee53b)
+- docs/app-client-warning — the spec says the client warning is at every writing in the app (T220) (835c4c946)
+
 ## [1.87.0] - 2026-12-22
 
 A decision's passage shared with the community, with a label (massima, principle of law, useful passage), a view of its

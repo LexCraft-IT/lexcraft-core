@@ -64,6 +64,8 @@
  *   no space or backslash, at most 512 characters (`webPagePath`), so it stands in the line as it is; the
  *   shell checks it again, joins it to its own online origin and opens the browser. A shell that does not know the
  *   line ignores it;
+ * - `LEXCRAFT_COMMUNITY_WRITE=1` in the environment: the shell's sign-in asks for `community:write` (G-850), so the app
+ *   offers publishing in the community; without it no such route exists here;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
  * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
@@ -354,9 +356,22 @@ async function main(): Promise<void> {
     write: (line) => process.stdout.write(line),
   });
   await sourcesMode.load();
+  // Publishing in the community (G-850): the yes is the account's, on the web's page; the no is kept here too.
+  const { CommunityPermission, WITHDRAWN_KEY } = await import('./communityPermission');
+  const { withdrawOnline } = await import('./communityWrites');
+  // Only for a shell that asks for the permission when it signs in, and says so (`LEXCRAFT_COMMUNITY_WRITE=1`): with an
+  // older one the page would send the lawyer to a consent page without the box.
+  const community = onlineOrigin && process.env.LEXCRAFT_COMMUNITY_WRITE === '1'
+    ? new CommunityPermission({
+      access,
+      withdrawOnline: (token) => withdrawOnline(onlineOrigin, token),
+      kept: (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${WITHDRAWN_KEY}`)[0]?.value ?? null,
+      save: async (value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${WITHDRAWN_KEY}, ${value})`),
+    })
+    : null;
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localDocumentSweep, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localDocumentSweep, localDraftRecovery, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   let stopping = false;
@@ -467,7 +482,7 @@ async function main(): Promise<void> {
     const manifest = await localFolderWipeManifest()();
     fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, community, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
     online: Boolean(onlineOrigin),
     choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
     // The lawyer's click in the page, taken as the shell's own line is.
@@ -494,8 +509,12 @@ async function main(): Promise<void> {
     noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
     if (folderOptions) folderJob = localFolderJob()({ userId: profile.id, ...folderOptions });
     if (channel) void mcpStore.countLive().then(syncMcp, () => undefined);
-    // The documents' orphans, once, after the steps: a failure is reported by kind and never stops the app.
-    void localDocumentSweep()().catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
+    // The editor's drafts become versions first (no session survives a launch; editor spec §2.1), then the documents' orphans
+    // are swept, once: a failure of either is reported by kind and never stops the app nor the other.
+    void localDraftRecovery()()
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents draft recovery failed: ${error instanceof Error ? error.name : typeof error}\n`))
+      .then(() => localDocumentSweep()())
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
   });
 
   stop = (why: string) => {

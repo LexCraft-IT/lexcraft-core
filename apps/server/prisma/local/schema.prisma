@@ -2320,6 +2320,10 @@ model OAuthGrant {
   // without the texts. A lower version never receives a note's text until reconnected (G-381 (b); the grants that held
   // `dossier:text` when the column came were given 1, G-385).
   textConsentVersion Int? @map("text_consent_version")
+  // The words of `community:write` last accepted (`COMMUNITY_CONSENT_VERSION`) and when: a record. Whether the
+  // permission holds is `scopes`' to say; a withdrawal leaves these two as they are.
+  communityConsentAt      DateTime? @map("community_consent_at")
+  communityConsentVersion Int?      @map("community_consent_version")
 
   user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   client OAuthClient              @relation(fields: [clientId], references: [id], onDelete: Cascade)
@@ -2678,6 +2682,7 @@ model WorkRegister {
   collections  WorkCollection[]
   documents    WorkDocument[]
   documentVersions WorkDocumentVersion[]
+  documentDrafts WorkDocumentDraft[]
   practices    WorkPractice[]
   proceedings  WorkProceeding[]
   events       WorkEvent[]
@@ -3200,6 +3205,7 @@ model WorkMember {
   groups         WorkGroupMember[]
   entries        WorkEntry[]
   documentVersions WorkDocumentVersion[]
+  documentDrafts WorkDocumentDraft[]
   templateVersions WorkDocumentTemplateVersion[]
   feeDocuments     WorkFeeDocument[] @relation("WorkFeeDocumentResponsible")
   quotes           WorkQuote[]       @relation("WorkQuoteResponsible")
@@ -3518,13 +3524,23 @@ model WorkDocument {
   createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
   deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+  // The editor's (spec 2026-12-14-work-document-editor-design §1.2). What document and version this one was made from,
+  // and how (`annotations`: a PDF's annotated copy; `pdf`: a Word document exported to PDF); the kind of act, for the
+  // limit of D.M. 110/2023 (§7). `copyOfId` is not a relation: it stays when the original is deleted for good.
+  copyOfId     String?   @map("copy_of_id") /// class: non-personal; mirror: yes
+  copyOfNumber Int?      @map("copy_of_number") /// class: non-personal; mirror: yes
+  madeBy       String?   @map("made_by") /// class: non-personal; mirror: yes
+  actType      String?   @map("act_type") /// class: non-personal; mirror: yes
 
   register   WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
   practice   WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
   proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
   event      WorkEvent?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
   versions   WorkDocumentVersion[]
+  drafts     WorkDocumentDraft[]
 
+  // One copy of each kind per version of an original (NULLs are distinct: a document that is no copy is never refused).
+  @@unique([copyOfId, copyOfNumber, madeBy])
   @@index([practiceId, date])
   @@index([registerId, date])
   @@index([proceedingId])
@@ -3558,6 +3574,11 @@ model WorkDocumentVersion {
   templateId     String? @map("template_id") /// class: non-personal; mirror: yes
   templateKey    String? @map("template_key") /// class: non-personal; mirror: yes
   templateNumber Int?    @map("template_number") /// class: non-personal; mirror: yes
+  // How the version came to be, from which version, and what signature its bytes carry (editor spec §1.3). Null `source`:
+  // brought in or uploaded; null `signature`: none found (or not read yet: no backfill).
+  source         String? /// class: non-personal; mirror: yes
+  baseNumber     Int?    @map("base_number") /// class: non-personal; mirror: yes
+  signature      String? /// class: non-personal; mirror: yes
 
   register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
   document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
@@ -3568,6 +3589,35 @@ model WorkDocumentVersion {
   @@index([registerId])
   @@index([memberId])
   @@map("work_document_versions")
+}
+
+/// The draft of one document being edited (editor spec 2026-12-14-work-document-editor-design §1.1): the file the editor
+/// last handed over, encrypted in the store under this row's id (a new id at every save), overwritten at every save. One
+/// per document, whoever edits it. Never mirrored: it is work in progress, and it becomes a version or nothing.
+model WorkDocumentDraft {
+  id         String   @id @default(uuid()) /// class: personal; mirror: never
+  registerId String   @map("register_id") /// class: personal; mirror: never
+  documentId String   @map("document_id") /// class: personal; mirror: never
+  memberId   String   @map("member_id") /// class: personal; mirror: never
+  baseNumber Int      @map("base_number") /// class: personal; mirror: never
+  fileName   String   @map("file_name") /// class: personal; mirror: never
+  size       Int /// class: personal; mirror: never
+  sha256     String /// class: personal; mirror: never
+  wrappedKey Bytes    @map("wrapped_key") /// class: personal; mirror: never
+  session    String /// class: personal; mirror: never
+  heldUntil  DateTime @map("held_until") /// class: personal; mirror: never
+  version    Int      @default(1) /// class: personal; mirror: never
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  member   WorkMember   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([documentId])
+  @@index([registerId])
+  @@index([memberId])
+  @@map("work_document_drafts")
 }
 
 /// A document template of the firm (B4, spec 2026-12-10-work-document-templates-design §9): firm-wide, as the lists. Its

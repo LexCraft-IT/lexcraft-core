@@ -26,6 +26,11 @@ export function localDocumentSweep(): () => Promise<number> {
   return (require('../work/documents/sweep') as { sweepOrphanDocuments: () => Promise<number> }).sweepOrphanDocuments;
 }
 
+/** The editor's drafts' recovery (editor spec 2026-12-14-work-document-editor-design §2.1), reached the same way. */
+export function localDraftRecovery(): () => Promise<number> {
+  return (require('../work/documents/recoverDrafts') as { recoverDrafts: () => Promise<number> }).recoverDrafts;
+}
+
 /** Work's alert job (spec §6.3), reached the same way: the online type check never follows it into `src/work/`. */
 export function localNoticeJob(): (options: { userId: string; write: (line: string) => void }) => { stop: () => void } {
   return (require('../work/noticeJob') as { startNoticeJob: (options: { userId: string; write: (line: string) => void }) => { stop: () => void } })

@@ -11,6 +11,8 @@ router.get('/article-discussions', controller.listThreads);
 router.get('/article-discussions/passages', controller.listPassages);
 // The Community (spec 2026-10-20-forum-community-glosse-design): before `/:threadId`, which would take «feed».
 router.get('/article-discussions/feed', community.listFeed);
+// Who the desktop app would publish as (G-850): before `/:threadId`, as the feed.
+router.get('/article-discussions/writer', community.getWriter);
 router.get('/article-discussions/:threadId', community.getThread);
 router.post('/article-discussions', controller.createThread);
 router.patch('/article-discussions/:threadId', community.editThread);

@@ -2,16 +2,18 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
+import { afterArchive } from '../archive/lock';
 import { chunks } from '../chunks';
-import type { Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
+import type { ActType, Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
 import { daysSince, folderDepth, importFacts, recorded, versionFacts, type DocumentFacts } from '../documents/record';
-import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { cleanFileName, cleanFolder, DOCUMENT_TYPES, editorOf, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { ACT_TYPES } from '../documents/limit';
 import { readDocumentText, TEXT_PART, textPart } from '../documents/text';
 import { WordPreviewError, wordPreview } from '../documents/wordPreview';
 import { hasVersionFile, MissingFile, readVersionFile, removeVersionFile, workStore, writeVersionFile, type WorkStore } from '../documents/store';
 import { builtinTemplate } from '../templates/builtin';
 import * as v from '../validation';
-import { assertUpdated, assertVersion, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
+import { assertUpdated, assertVersion, STALE_COPY, changedFields, inWork, logChanges, todayRome, type WorkTx } from './common';
 import { placeOf } from './entries';
 import { loadPeople, memberRef, type People } from './people';
 import { livePractice } from './read';
@@ -34,13 +36,13 @@ import { livePractice } from './read';
  * - No query takes a list of ids that grows with the register: the list is paged, 100 at a time.
  */
 
-const iso = (date: Date): string => date.toISOString();
+export const iso = (date: Date): string => date.toISOString();
 
 /** The largest file a document takes (G-698). */
 export const MAX_DOCUMENT_BYTES = 100 * 1024 * 1024;
 
-const STORE_UNAVAILABLE = "L'archivio dei documenti non è disponibile su questo computer.";
-const NOT_FOUND = 'Documento non trovato.';
+export const STORE_UNAVAILABLE = "L'archivio dei documenti non è disponibile su questo computer.";
+export const NOT_FOUND = 'Documento non trovato.';
 
 /** A file's name, as a form sends it: cleaned, or refused. */
 const fileName = z
@@ -82,6 +84,8 @@ export const updateDocumentSchema = z
     proceeding: v.proceedingCode.nullable(),
     event: v.eventCode.nullable(),
     date: v.day,
+    // The kind of act, for the limit of D.M. 110/2023 (editor spec §7); null: none chosen.
+    actType: v.closed(ACT_TYPES, 'Tipo di atto non previsto.').nullable(),
     version: v.version,
   })
   .partial()
@@ -117,7 +121,7 @@ export function requireWorkStore(): WorkStore {
 
 // --- How a document is answered ---------------------------------------------------------------------------------
 
-type Around = {
+export type Around = {
   practices: Map<string, string>;
   proceedings: Map<string, string>;
   events: Map<string, string>;
@@ -125,10 +129,12 @@ type Around = {
   versions: Map<string, WorkDocumentVersion[]>;
   /** Whether the current version's file is in the store, by version id. */
   present: Map<string, boolean>;
+  /** The documents the rows were made from, by id: in the trash or live; one deleted for good is not there. */
+  originals: Map<string, 'live' | 'trashed'>;
   people: People;
 };
 
-async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around> {
+export async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around> {
   const ids = (pick: (row: WorkDocument) => string | null): string[] => [...new Set(rows.flatMap((row) => (pick(row) === null ? [] : [pick(row) as string])))];
   const practices = new Map<string, string>();
   for (const part of chunks(ids((row) => row.practiceId))) {
@@ -157,7 +163,11 @@ async function around(tx: WorkTx, rows: readonly WorkDocument[]): Promise<Around
     const current = list[0];
     present.set(current.id, store ? await hasVersionFile(store, current.id) : false);
   }
-  return { practices, proceedings, events, versions, present, people: await loadPeople(tx) };
+  const originals = new Map<string, 'live' | 'trashed'>();
+  for (const part of chunks(ids((row) => row.copyOfId))) {
+    for (const row of await tx.workDocument.findMany({ where: { id: { in: part } }, select: { id: true, deletedAt: true } })) originals.set(row.id, row.deletedAt === null ? 'live' : 'trashed');
+  }
+  return { practices, proceedings, events, versions, present, originals, people: await loadPeople(tx) };
 }
 
 function serializeDocument(row: WorkDocument, context: Around): Document {
@@ -178,6 +188,9 @@ function serializeDocument(row: WorkDocument, context: Around): Document {
     preview: (current?.preview ?? null) as DocumentPreviewKind | null,
     createdAt: iso(row.createdAt),
     updatedAt: iso(row.updatedAt),
+    copyOf: row.copyOfId === null ? null : { id: row.copyOfId, number: row.copyOfNumber ?? 0, state: context.originals.get(row.copyOfId) ?? 'deleted' },
+    madeBy: row.madeBy as Document['madeBy'],
+    actType: row.actType as ActType | null,
   };
 }
 
@@ -186,21 +199,26 @@ function serializeVersion(row: WorkDocumentVersion, people: People, templates: R
   const name = from === null ? undefined : (templates.get(from) ?? builtinTemplate(from)?.name);
   return {
     template: from === null || name === undefined ? null : { id: from, name, number: row.templateNumber ?? 1 },
-    number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt) };
+    number: row.number, fileName: row.fileName, size: row.size, addedBy: memberRef(people, row.memberId), note: row.note, createdAt: iso(row.createdAt),
+    source: row.source as DocumentVersion['source'], baseNumber: row.baseNumber, signature: row.signature as DocumentVersion['signature'] };
 }
 
-async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
+export async function detail(tx: WorkTx, row: WorkDocument): Promise<DocumentDetail> {
   const context = await around(tx, [row]);
   const versions = context.versions.get(row.id) ?? [];
   const templates = new Map<string, string>();
   for (const part of chunks([...new Set(versions.flatMap((version) => version.templateId ?? []))])) {
     for (const template of await tx.workDocumentTemplate.findMany({ where: { id: { in: part } }, select: { id: true, name: true } })) templates.set(template.id, template.name);
   }
-  return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)) };
+  // The documents made from this one, live and trashed: one deleted for good has no row to find.
+  const made = await tx.workDocument.findMany({ where: { copyOfId: row.id, registerId: row.registerId }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }], select: { id: true, copyOfNumber: true, madeBy: true, deletedAt: true } });
+  const copies = made.flatMap((copy): DocumentDetail['copies'] =>
+    copy.madeBy === 'annotations' || copy.madeBy === 'pdf' ? [{ id: copy.id, number: copy.copyOfNumber ?? 0, madeBy: copy.madeBy, trashed: copy.deletedAt !== null }] : []);
+  return { ...serializeDocument(row, context), versions: versions.map((version) => serializeVersion(version, context.people, templates)), copies };
 }
 
 /** The live document of an id, in a live practice of the register (404 otherwise). */
-async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise<WorkDocument> {
+export async function liveDocument(tx: WorkTx, registerId: string, id: string): Promise<WorkDocument> {
   const row = await tx.workDocument.findFirst({ where: { id, registerId, deletedAt: null, practice: { deletedAt: null } } });
   if (!row) throw new AppError(404, NOT_FOUND);
   return row;
@@ -214,7 +232,7 @@ const LABEL_CHANGED = '(modificato)';
  * changed, never with their text: a document deleted for good (G-699) leaves nothing of them in the log, which has no
  * key to find a document's earlier rows by.
  */
-async function logDocument(tx: WorkTx, registerId: string, code: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Promise<void> {
+export async function logDocument(tx: WorkTx, registerId: string, code: string, before: Record<string, unknown> | null, after: Record<string, unknown>): Promise<void> {
   const was = before === null ? null : { ...before };
   const now = { ...after };
   for (const key of ['name', 'folder']) {
@@ -225,7 +243,7 @@ async function logDocument(tx: WorkTx, registerId: string, code: string, before:
   await logChanges(tx, registerId, 'document', code, was, now);
 }
 
-const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
+export const practiceCodeOf = async (tx: WorkTx, practiceId: string): Promise<string> => (await tx.workPractice.findUniqueOrThrow({ where: { id: practiceId }, select: { code: true } })).code;
 
 // --- The list and the card -------------------------------------------------------------------------------------
 
@@ -278,7 +296,7 @@ export function getDocument(userId: string, id: string): Promise<DocumentDetail>
 export type Upload = { buffer: Buffer; originalname: string; size: number };
 
 /** What a version's row takes from its file, read before any transaction. */
-function fileFacts(upload: Upload) {
+export function fileFacts(upload: Upload) {
   if (upload.size === 0 || upload.buffer.length === 0) throw new AppError(400, 'Il file è vuoto.', 'document_empty');
   if (upload.buffer.length > MAX_DOCUMENT_BYTES) throw new AppError(413, 'Il file supera 100 MB.', 'document_too_large');
   return {
@@ -290,7 +308,7 @@ function fileFacts(upload: Upload) {
 }
 
 /** Writes a version's file to the store, or answers 503 with nothing written. */
-async function storeFile(store: WorkStore, versionId: string, buffer: Buffer): Promise<Uint8Array<ArrayBuffer>> {
+export async function storeFile(store: WorkStore, versionId: string, buffer: Buffer): Promise<Uint8Array<ArrayBuffer>> {
   try {
     return Uint8Array.from(await writeVersionFile(store, versionId, buffer));
   } catch {
@@ -320,8 +338,22 @@ export function storeMadeDocument(userId: string, input: z.infer<typeof importDo
   return importFile(userId, input, { buffer: file, originalname: input.name ?? 'documento.docx', size: file.length }, importFacts(), from);
 }
 
+/**
+ * Removes a file no row names any more. Not awaited by the answer when an export is reading the store (`afterArchive`: it
+ * goes when the export ends); one that cannot be removed is the sweep's.
+ */
+export const dropFile = (store: WorkStore, id: string): Promise<void> =>
+  new Promise((resolve) => {
+    let ran = false;
+    afterArchive(() => {
+      ran = true;
+      void removeVersionFile(store, id).catch(() => undefined).then(() => resolve());
+    });
+    if (!ran) resolve();
+  });
+
 /** What an event says of an upload. */
-const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
+export const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
 
 async function importFile(userId: string, input: z.infer<typeof importDocumentSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_imported'>, from?: MadeFrom): Promise<DocumentDetail> {
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
@@ -383,7 +415,7 @@ export function versionDestination(userId: string, id: string, version: number):
 // --- Changes, the trash ------------------------------------------------------------------------------------------
 
 /** A document's columns that a change may touch, by the name its event gives them. */
-const FIELDS = [['name', 'name'], ['folder', 'folder'], ['date', 'date'], ['proceedingId', 'proceeding'], ['eventId', 'event']] as const;
+const FIELDS = [['name', 'name'], ['folder', 'folder'], ['date', 'date'], ['proceedingId', 'proceeding'], ['eventId', 'event'], ['actType', 'actType']] as const;
 
 const versionCount = (tx: WorkTx, documentId: string): Promise<number> => tx.workDocumentVersion.count({ where: { documentId } });
 
@@ -397,7 +429,7 @@ export function updateDocument(userId: string, id: string, input: z.infer<typeof
       const event = await tx.workEvent.findUniqueOrThrow({ where: { id: row.eventId }, select: { proceedingId: true } });
       if (place.proceedingId !== event.proceedingId) throw new AppError(400, "Il procedimento indicato non è quello dell'evento: togliere anche l'evento.");
     }
-    const patch = { name: input.name, folder: input.folder, date: input.date, proceedingId: place.proceedingId, eventId: place.eventId };
+    const patch = { name: input.name, folder: input.folder, date: input.date, proceedingId: place.proceedingId, eventId: place.eventId, actType: input.actType };
     const diff = changedFields(row, patch);
     const folderNow = input.folder ?? row.folder;
     seen.folderDepth = folderDepth(folderNow);
@@ -458,7 +490,7 @@ export function documentContent(userId: string, id: string, number?: number): Pr
 }
 
 /** The version asked of a document (the highest, or `number`), and whether it is its current one. */
-async function versionOf(tx: WorkTx, documentId: string, number?: number): Promise<{ version: WorkDocumentVersion; current: boolean }> {
+export async function versionOf(tx: WorkTx, documentId: string, number?: number): Promise<{ version: WorkDocumentVersion; current: boolean }> {
   const last = await tx.workDocumentVersion.findFirst({ where: { documentId }, orderBy: { number: 'desc' } });
   const version = number === undefined || number === last?.number ? last : await tx.workDocumentVersion.findFirst({ where: { documentId, number } });
   if (!version) throw new AppError(400, 'Il documento non ha questa versione.');
@@ -505,17 +537,55 @@ export function addDocumentVersion(userId: string, id: string, input: z.infer<ty
   return recorded(userId, 'document_version_added', { ...versionFacts(), note: Boolean(input.note) }, (seen) => addVersion(userId, id, input, upload, seen));
 }
 
+/**
+ * A file of another kind over a document being edited (a signed envelope or a PDF over a Word file): the draft becomes a
+ * version first, since no editor would open it again under the new file. Answers the document's version to go on from,
+ * and the draft whose file is gone (`lost`), which holds no text to keep and does not stop the upload.
+ */
+async function keepDraft(userId: string, id: string, version: number, facts: ReturnType<typeof fileFacts>): Promise<{ version: number; lost: string | null }> {
+  const draftId = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    assertVersion(row.version, version);
+    return strandedBy(tx, row.id, facts);
+  });
+  if (draftId === null) return { version, lost: null };
+  // Loaded here: that module takes this one's schemas as it loads.
+  const { commitFromDraft, KEPT_NOTE } = await import('./documentDrafts');
+  try {
+    return { version: (await commitFromDraft(userId, id, { session: null, version, source: 'editor-recovered', note: KEPT_NOTE, draftId })).version, lost: null };
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'document_file_missing') return { version, lost: draftId };
+    throw error;
+  }
+}
+
+/** The document's draft, when the new file is not one its editor opens. One no editor opens already is left as it is. */
+async function strandedBy(tx: WorkTx, documentId: string, facts: ReturnType<typeof fileFacts>): Promise<string | null> {
+  const draft = await tx.workDocumentDraft.findUnique({ where: { documentId }, select: { id: true } });
+  if (!draft) return null;
+  const last = await tx.workDocumentVersion.findFirst({ where: { documentId }, orderBy: { number: 'desc' }, select: { fileName: true, preview: true } });
+  const { madeBy } = await tx.workDocument.findUniqueOrThrow({ where: { id: documentId }, select: { madeBy: true } });
+  const now = last ? editorOf(last.fileName, last.preview as DocumentPreviewKind | null) : null;
+  if (now === null || (now === 'pdfcraft' && madeBy !== 'annotations')) return null;
+  return now === editorOf(facts.fileName, facts.preview) ? null : draft.id;
+}
+
 async function addVersion(userId: string, id: string, input: z.infer<typeof versionUploadSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_version_added'>): Promise<DocumentDetail> {
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
   const store = requireWorkStore();
   const facts = fileFacts(upload);
   Object.assign(seen, seenFile(facts));
+  let kept = await keepDraft(userId, id, input.version, facts);
   const versionId = randomUUID();
   const wrappedKey = await storeFile(store, versionId, upload.buffer);
-  try {
-    return await inWork(userId, async (tx, registerId, selfMemberId) => {
+  /** The version's rows; null when a save came while the file was being written: that draft is kept first, and this done again. */
+  const write = ({ version, lost }: typeof kept) =>
+    inWork(userId, async (tx, registerId, selfMemberId) => {
       const row = await liveDocument(tx, registerId, id);
-      assertVersion(row.version, input.version);
+      assertVersion(row.version, version);
+      const draft = await strandedBy(tx, row.id, facts);
+      if (draft !== null && draft !== lost) return null;
+      if (draft !== null) await tx.workDocumentDraft.deleteMany({ where: { id: draft } });
       const last = await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' }, select: { number: true, fileName: true } });
       const number = (last?.number ?? 0) + 1;
       Object.assign(seen, { number, typeChanged: last !== null && typeOf(last.fileName) !== seen.fileType });
@@ -528,6 +598,13 @@ async function addVersion(userId: string, id: string, input: z.infer<typeof vers
       await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { ...row, fileVersion: number - 1 }, { ...renamed, fileVersion: number });
       return detail(tx, await tx.workDocument.findUniqueOrThrow({ where: { id: row.id } }));
     });
+  try {
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const made = await write(kept);
+      if (made) return made;
+      kept = await keepDraft(userId, id, kept.version, facts);
+    }
+    throw new AppError(409, STALE_COPY, 'version_conflict');
   } catch (error) {
     await removeVersionFile(store, versionId).catch(() => undefined);
     throw error;
@@ -588,6 +665,8 @@ async function deleteForGood(userId: string, id: string, version: number, seen: 
     assertVersion(row.version, version);
     const versions = await tx.workDocumentVersion.findMany({ where: { documentId: row.id }, select: { id: true, size: true } });
     const ids = versions.map((entry) => entry.id);
+    // Its draft goes with the document too (a cascade of the table); its file with the versions' (editor spec §2.5).
+    const drafts = await tx.workDocumentDraft.findMany({ where: { documentId: row.id }, select: { id: true } });
     // Within the count's bound: past a thousand million bytes the event says only that much.
     const bytes = Math.min(versions.reduce((sum, entry) => sum + entry.size, 0), 1_000_000_000);
     Object.assign(seen, { versions: ids.length, bytes, trashedDays: daysSince(row.deletedAt) });
@@ -595,10 +674,10 @@ async function deleteForGood(userId: string, id: string, version: number, seen: 
     const { count } = await tx.workDocument.deleteMany({ where: { id: row.id, version: row.version } });
     assertUpdated(count);
     await logDocument(tx, registerId, await practiceCodeOf(tx, row.practiceId), { deletedForGood: null }, { deletedForGood: 'true' });
-    return ids;
+    return [...ids, ...drafts.map((draft) => draft.id)];
   });
   const store = workStore();
-  if (store) for (const versionId of versionIds) await removeVersionFile(store, versionId).catch(() => undefined);
+  if (store) for (const versionId of versionIds) await dropFile(store, versionId);
 }
 
 // --- The preview of a Word file (B2, part 3; spec §8.3) ---------------------------------------------------------------
