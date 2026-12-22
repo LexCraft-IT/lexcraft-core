@@ -1020,8 +1020,16 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   in two places, both read by `desktopToken` (`middleware/desktopToken.ts`) for one scope: `GET /api/auth/verify`
   with `sources:read` (`desktopSourcesToken` in `middleware/scrapeGate.ts`), then the quota applies; and, with
   `community:read` (G-659, glosse (b), asked by the app besides the sources), the community's readings
-  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (never a write; mounted in `app.ts`
-  before the general limiter, so it counts per user);
+  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (mounted in `app.ts`
+  before the general limiter, so it counts per user). **Publishing** (G-850, spec
+  `docs/superpowers/specs/2026-12-22-app-community-writes-design.md`) is a third scope, `community:write`, on five POST
+  routes (`DESKTOP_COMMUNITY_WRITE`): granted only by the box of the consent page, whose words the owner approved one by
+  one (`oauth/communityConsent.ts`: a change needs a new approval and a new version), never merged from an earlier grant,
+  read live on the grant at each use (403 `community_write_required`), and given back by the app itself with
+  `POST /api/oauth/desktop/withdraw-community`. On the app's local server the writes have a door of their own
+  (`local/communityWrites.ts`, on the window's port only: never the AI channel's nor the internal listener's), which
+  sends the named fields of `WRITES` and nothing else, never queues and never sends twice; the withdrawal is kept there
+  too (`local/communityPermission.ts`). All of it exists only for a shell that sets `LEXCRAFT_COMMUNITY_WRITE=1`;
   introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
   route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
   keeps that it exists and its last use (written at most every five minutes), never what it searched; the over-quota
@@ -1598,7 +1606,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `FORUM_DAILY_GLOSSE` 10, `FORUM_DAILY_REPLIES` 60, `FORUM_DAILY_REPORTS` 20, `FORUM_DAILY_EDITS` 60,
   `FORUM_DAILY_VOTES` 300; an Italian 429; a refused write gives its point back; fail-open). None of these
   routes is in `oauth/delegatedRoutes.ts`: no MCP client can read or write the Community. The desktop app reads
-  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and writes nothing.
+  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and publishes from its
+  reader with `community:write` (five POST routes, G-850).
   **Votes up and down** (spec `docs/superpowers/specs/2026-11-14-forum-community-server-design.md` §A, D-248;
   migration `20261116100000_forum_votes_up_down`; `forum/votes.ts`): `PUT /article-discussions/:threadId/vote`
   and `PUT /article-discussion-comments/:commentId/vote` `{ value: 1 | -1 | 0 }` → `{ value, score, upvotes,

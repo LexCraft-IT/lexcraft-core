@@ -2320,6 +2320,10 @@ model OAuthGrant {
   // without the texts. A lower version never receives a note's text until reconnected (G-381 (b); the grants that held
   // `dossier:text` when the column came were given 1, G-385).
   textConsentVersion Int? @map("text_consent_version")
+  // The words of `community:write` last accepted (`COMMUNITY_CONSENT_VERSION`) and when: a record. Whether the
+  // permission holds is `scopes`' to say; a withdrawal leaves these two as they are.
+  communityConsentAt      DateTime? @map("community_consent_at")
+  communityConsentVersion Int?      @map("community_consent_version")
 
   user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   client OAuthClient              @relation(fields: [clientId], references: [id], onDelete: Cascade)

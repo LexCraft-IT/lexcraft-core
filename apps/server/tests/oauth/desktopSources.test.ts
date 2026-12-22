@@ -9,7 +9,7 @@ import { app, authHeader, cookieOnly, createTestUser, prisma, request, type Test
 communityLicenceForNewUsers();
 import { COMMUNITY_READ_SCOPE, DESKTOP_SOFTWARE_ID, SOURCES_SCOPE } from '../../src/oauth/config';
 import { LAST_USED_EVERY_MS, createScrapeGate } from '../../src/middleware/scrapeGate';
-import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from '../../src/middleware/desktopToken';
+import { DESKTOP_COMMUNITY_READ, DESKTOP_COMMUNITY_WRITE, DESKTOP_WITHDRAW_PATH, desktopCommunityRead } from '../../src/middleware/desktopToken';
 import { forgetRecentRotations } from '../../src/oauth/tokens';
 import expressApp from '../../src/app';
 import { RESOURCE, connectedTokens, introspect, mcpBasicAuth, pkcePair, startAuthorization, tokenExchange } from './oauthHelpers';
@@ -232,7 +232,8 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
     const both = await connectDesktop(alice, {}, `${SOURCES_SCOPE} ${COMMUNITY_READ_SCOPE}`);
     expect(both.body.scope.split(' ').sort()).toEqual([COMMUNITY_READ_SCOPE, SOURCES_SCOPE].sort());
     expect(both.consent.scopes.map((s: { scope: string }) => s.scope)).toEqual([SOURCES_SCOPE, COMMUNITY_READ_SCOPE]);
-    expect(both.consent.scopes[1].label).toContain('solo lettura');
+    expect(both.consent.scopes[1].label).toBe('Leggere le glosse e le discussioni della comunità');
+    expect(both.consent.community).toBeNull();
     const only = await connectDesktop(alice);
     expect(only.body.scope).toBe(SOURCES_SCOPE);
   });
@@ -301,7 +302,10 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
       request(app).post('/api/article-discussions/feed/comments').set(bearer).send({ body: 'y' }),
       request(app).put('/api/article-discussions/feed/vote').set(bearer).send({ value: 1 }),
     ];
-    for (const write of writes) expect((await write).status).toBe(401);
+    // The two among the five writes answer that the permission is missing (G-850); every other, as a made-up token.
+    const statuses: number[] = [];
+    for (const write of writes) statuses.push((await write).status);
+    expect(statuses).toEqual([403, 401, 401, 401, 403, 401]);
     expect(await prisma.articleThread.count()).toBe(0);
   });
 
@@ -502,7 +506,18 @@ describe('the desktop token is accepted at the ingress\'s question only', () => 
 const COMMUNITY_READINGS = ['/api/article-discussions', '/api/article-discussions/passages', '/api/article-discussions/feed', '/api/article-discussions/:threadId'];
 const acceptsDesktop = (route: { method: string; path: string }) =>
   route.path === '/api/auth/verify' ||
-  (route.method === 'get' && COMMUNITY_READINGS.includes(route.path));
+  (route.method === 'get' && [...COMMUNITY_READINGS, '/api/article-discussions/writer'].includes(route.path)) ||
+  (route.method === 'post' && [...COMMUNITY_WRITES, '/api/oauth/desktop/withdraw-community'].includes(route.path));
+
+/** The five writes of `community:write` (G-850): refused without it (403), and tested in `desktopPublish.test.ts`. */
+const COMMUNITY_WRITES = [
+  '/api/article-discussions', '/api/article-discussions/:threadId/comments', '/api/article-discussions/:threadId/vote',
+  '/api/article-discussions/:threadId/report', '/api/article-discussion-comments/:commentId/vote',
+];
+it('opens community:write on the five writes written here, and no other: widening the list must change this test', () => {
+  expect([...DESKTOP_COMMUNITY_WRITE].sort()).toEqual([...COMMUNITY_WRITES].sort());
+  expect(DESKTOP_WITHDRAW_PATH).toBe('/api/oauth/desktop/withdraw-community');
+});
 
 it('opens community:read on the four readings written here, and no other: widening the list must change this test', () => {
   expect([...DESKTOP_COMMUNITY_READ].sort()).toEqual([...COMMUNITY_READINGS].sort());

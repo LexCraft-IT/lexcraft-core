@@ -43,6 +43,8 @@ export function webPagePath(path: unknown): string | null {
 
 /** The scope that lets the app read the community's glosse (G-659, glosse (b)). */
 export const COMMUNITY_READ_SCOPE = 'community:read';
+/** The scope that lets the app publish in the community (G-850), given only by the box on the web's page. */
+export const COMMUNITY_WRITE_SCOPE = 'community:write';
 
 export type AccessLine = { kind: 'set'; token: string; expires: number; scopes: string[] } | { kind: 'clear' };
 
@@ -113,6 +115,7 @@ export class AccessHolder {
   private readonly write: (line: string) => void;
   private readonly now: () => number;
   private readonly onSetListeners: Array<() => void> = [];
+  private readonly onClearListeners: Array<() => void> = [];
   private readonly waiters = new Set<() => void>();
   /** The shell said `access=`: the lawyer signed out, and no renewal will come until a new sign-in. */
   private signedOut = false;
@@ -148,6 +151,12 @@ export class AccessHolder {
     this.scopes = [];
     this.signedOut = true;
     this.wake();
+    for (const listener of this.onClearListeners) listener();
+  }
+
+  /** Called when the shell says the account is signed out (its connection is given back there). */
+  onClear(listener: () => void): void {
+    this.onClearListeners.push(listener);
   }
 
   /**
@@ -192,6 +201,11 @@ export class AccessHolder {
   /** Whether the held token, usable, may read the glosse (contract §7.3: what `GET /api/local/online` says). */
   readsGlosse(): boolean {
     return this.current().ok && this.scopes.includes(COMMUNITY_READ_SCOPE);
+  }
+
+  /** Whether the held token was granted the publishing (its time apart: `current()` says that). */
+  mayPublish(): boolean {
+    return this.scopes.includes(COMMUNITY_WRITE_SCOPE);
   }
 
   /**

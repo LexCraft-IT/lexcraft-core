@@ -19,8 +19,9 @@ router.use(authenticate);
 
 const userId = (req: Request): string => req.user!.id;
 // `deviceName`: the name the lawyer gives the desktop app's device on the consent page (G-679, D5); ignored for any
-// other client, whose name is its own.
-const decisionSchema = z.object({ approve: z.boolean(), allowDelete: z.boolean().optional(), deviceName: z.string().max(200).optional() }).strict();
+// other client, whose name is its own. `communityConsentVersion`: the box «Voglio pubblicare nella comunità…» ticked, with
+// the version of the words the page showed (G-851); absent when it is not.
+const decisionSchema = z.object({ approve: z.boolean(), allowDelete: z.boolean().optional(), deviceName: z.string().max(200).optional(), communityConsentVersion: z.number().int().optional() }).strict();
 const permissionSchema = z.object({ canDelete: z.boolean() }).strict();
 
 router.get('/requests/:id', async (req, res) => {
@@ -29,9 +30,9 @@ router.get('/requests/:id', async (req, res) => {
 });
 
 router.post('/requests/:id/decision', async (req, res) => {
-  const { approve, allowDelete, deviceName } = decisionSchema.parse(req.body);
+  const { approve, allowDelete, deviceName, communityConsentVersion } = decisionSchema.parse(req.body);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await decideAuthorizationRequest(oauthConfig, req.params.id, userId(req), approve, allowDelete ?? false, deviceName));
+  res.json(await decideAuthorizationRequest(oauthConfig, req.params.id, userId(req), approve, allowDelete ?? false, deviceName, communityConsentVersion));
 });
 
 router.get('/grants', async (req, res) => {

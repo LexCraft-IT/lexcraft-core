@@ -19,7 +19,7 @@ import {
   isOwn, isPassageWithheld, isVisible, type Authors, type Viewer,
 } from '../forum/views';
 import { castVote, voteSummary, voteSummaryOf, type VoteValue } from '../forum/votes';
-import { readAuthors, requireWriter } from '../forum/profiles';
+import { readAuthors, readWriter, requireWriter } from '../forum/profiles';
 import { CitationEffects } from '../citex/community';
 import { registerCommentText } from '../citex/communityTexts';
 import { COMMENT_MAX, REPLY_MAX, materiaSchema, parsePaging, passageLabelSchema } from './articleDiscussionController';
@@ -247,6 +247,12 @@ function itemView(item: CommentRow, page: PageContext) {
     isOwner: own,
   };
 }
+
+/** `GET /article-discussions/writer`: the name the reader would publish under, and what keeps them from it (G-850). */
+export const getWriter = async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json(await readWriter(prisma, req.user!));
+};
 
 /**
  * One glossa with its discussion, for its page in the Community. Replies come with their comments

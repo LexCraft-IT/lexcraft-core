@@ -83,7 +83,7 @@ describe.skipIf(!isLocalRun())('the local server, while the file is being made r
     // What does not read the database is answered at once: the page, the online status, the sources' routes.
     const page = await call(port, { path: '/pratiche/P-001', headers: window() });
     expect({ status: page.status, html: page.text.includes('<title>LexCraft</title>') }).toEqual({ status: 200, html: true });
-    expect(JSON.parse((await call(port, { path: '/api/local/online', headers: window() })).text)).toEqual({ available: false, signedIn: false, glosse: false });
+    expect(JSON.parse((await call(port, { path: '/api/local/online', headers: window() })).text)).toEqual({ available: false, signedIn: false, glosse: false, publishOffered: false, publish: false });
     expect((await call(port, { path: '/version', headers: window() })).status).toBe(200);
     // So is the wipe: it reads no file, and with the window it tells the shell.
     const wipe = await call(port, { method: 'POST', path: '/api/local/wipe', headers: { ...window(), 'x-visualex-client': 'web' }, body: { confirm: 'CANCELLA', folders: false } });

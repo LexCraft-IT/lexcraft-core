@@ -69,7 +69,8 @@ const ALIAS_CATALOG_MAX_BYTES = 5 * 1024 * 1024;
 /**
  * The community, read-only: an article's discussions, its passages' and one discussion (G-659, glosse (b)), and the
  * Forum's Community feed (G-677), GET only, forwarded with the account's token when it holds `community:read`. Never a
- * write: those fall through to the app, which answers 503 «sezione online».
+ * write: the reader's five have a door of their own (`communityWrites.ts`, G-850), and any other falls through to the
+ * app, which answers 503 «sezione online».
  */
 export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
 const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
@@ -121,6 +122,15 @@ export interface LocalForward {
   headersTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
+}
+
+/**
+ * Whether the glosse may be read online: the lawyer's switch, or, before he answered, wherever the sources are not read
+ * on the computer. Publishing asks the same (`communityWrites.ts`).
+ */
+export function glosseAllowed(local: Pick<LocalForward, 'glosse' | 'mode'> | null | undefined): boolean {
+  const switched = local?.glosse() ?? null;
+  return switched === 'on' || (switched === null && local?.mode() !== 'local');
 }
 
 /**
@@ -698,9 +708,7 @@ export function localSources(version: string, forward?: SourcesForward | null, l
   if (online) {
     const glosse = online(GLOSSE_KIND);
     router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
-      const switched = local?.glosse() ?? null;
-      const allowed = switched === 'on' || (switched === null && local?.mode() !== 'local');
-      if (!allowed) return void onlineSection(res);
+      if (!glosseAllowed(local)) return void onlineSection(res);
       return void glosse(req, res);
     });
   }

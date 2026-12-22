@@ -1,6 +1,7 @@
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
-import { COMMUNITY_READ_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
+import { COMMUNITY_CONSENT, COMMUNITY_CONSENT_VERSION } from './communityConsent';
+import { COMMUNITY_READ_SCOPE, COMMUNITY_WRITE_SCOPE, DELETE_SCOPE, SOURCES_SCOPE, TEXT_CONSENT_VERSION, TEXT_SCOPE, isDesktopClient, type OAuthConfig } from './config';
 import { randomSecret, sha256 } from './hash';
 import { canonicalResource } from './authorize';
 import { isClientIdUrl } from './cimd/url';
@@ -28,8 +29,8 @@ export const SCOPE_LABELS: Record<string, string> = {
   // G-659: the desktop app's one permission. The words say what leaves the computer and what never does.
   [SOURCES_SCOPE]:
     'Cercare e leggere le fonti pubbliche (norme e sentenze) con il tuo account, dall’app LexCraft su questo computer: le parole che cerchi arrivano a LexCraft, come sul web; i dati delle tue pratiche restano sul computer',
-  // G-659, glosse (b): reading only; nothing is written from the app.
-  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse e le discussioni della comunità (solo lettura: dall’app non si pubblica nulla)',
+  // G-659, glosse (b): reading only. Publishing is `community:write`, a box of its own (`communityConsent.ts`).
+  [COMMUNITY_READ_SCOPE]: 'Leggere le glosse e le discussioni della comunità',
 };
 
 const hostOf = (uri: string): string => new URL(uri).hostname;
@@ -73,15 +74,25 @@ export async function readAuthorizationRequest(requestId: string, userId: string
     },
     // Deletion is never one of the listed permissions: the page offers it apart, unticked (spec §4.2). The desktop app
     // (G-659) reads the sources and nothing else: it is never offered deletion.
-    scopes: request.scopes.filter((scope) => scope !== DELETE_SCOPE).map((scope) => ({ scope, label: SCOPE_LABELS[scope] ?? scope })),
+    scopes: request.scopes.filter((scope) => !OFFERED_APART.has(scope)).map((scope) => ({ scope, label: SCOPE_LABELS[scope] ?? scope })),
     // Ticked when this user's live connection with this client already may delete: a reconnect (for a
     // new permission, say) keeps what the user chose unless they untick it (final review of the round).
     deletion: isDesktopClient(request.client.metadata as { software_id?: string })
       ? null
       : { label: SCOPE_LABELS[DELETE_SCOPE], granted: await alreadyMayDelete(userId, request.clientId, request.resource) },
+    // Publishing in the community from the desktop app (G-851): offered apart, when the app asks for it, with the
+    // approved words. Never ticked in advance, whatever the connection holds already: the page says nothing of it.
+    community: asksToPublish(request) ? COMMUNITY_CONSENT : null,
     expiresAt: request.expiresAt,
   };
 }
+
+/** The permissions the page offers as a box of their own, never among those the connection brings by itself. */
+const OFFERED_APART = new Set<string>([DELETE_SCOPE, COMMUNITY_WRITE_SCOPE]);
+
+/** Whether this is the desktop app asking to publish: the sources' resource, whose requests only it can make. */
+const asksToPublish = (request: { scopes: string[]; client: { metadata: unknown } }): boolean =>
+  request.scopes.includes(COMMUNITY_WRITE_SCOPE) && isDesktopClient(request.client.metadata as { software_id?: string });
 
 async function alreadyMayDelete(userId: string, clientId: string, resource: string): Promise<boolean> {
   const live = await prisma.oAuthGrant.findFirst({ where: { userId, clientId, resource, revokedAt: null }, select: { scopes: true } });
@@ -122,8 +133,13 @@ export async function decideAuthorizationRequest(
   approve: boolean,
   allowDelete = false,
   deviceName?: string,
+  communityConsentVersion?: number,
 ): Promise<{ redirectTo: string }> {
   const request = await claimable(requestId, userId);
+  // The box ticked on words that are no longer the current ones is no consent to these: nothing is decided.
+  if (approve && communityConsentVersion !== undefined && communityConsentVersion !== COMMUNITY_CONSENT_VERSION) {
+    throw new AppError(409, 'Il testo del permesso di pubblicare è cambiato: ricarica la pagina e rileggilo.', 'community_consent_stale');
+  }
   const now = new Date();
   const taken = await prisma.oAuthAuthorizationRequest.updateMany({
     where: {
@@ -148,12 +164,20 @@ export async function decideAuthorizationRequest(
   }
 
   // Whatever the client asked, deletion is what the user ticked on this page; never for the desktop app's sources
-  // (G-659), whose one scope is `sources:read`.
+  // (G-659). Publishing in the community is the other box, the desktop app's alone.
   const sources = request.resource === canonicalResource(config.sourcesResource);
-  const scopes = [...request.scopes.filter((scope) => scope !== DELETE_SCOPE), ...(allowDelete && !sources ? [DELETE_SCOPE] : [])];
+  const publishes = sources && asksToPublish(request) && communityConsentVersion === COMMUNITY_CONSENT_VERSION;
+  const scopes = [
+    ...request.scopes.filter((scope) => !OFFERED_APART.has(scope)),
+    ...(allowDelete && !sources ? [DELETE_SCOPE] : []),
+    ...(publishes ? [COMMUNITY_WRITE_SCOPE] : []),
+  ];
   const code = randomSecret();
   // The user read the current words of the texts' permission on this page (G-381 (b)): the grant records which.
-  const textConsent = scopes.includes(TEXT_SCOPE) ? { textConsentVersion: TEXT_CONSENT_VERSION } : {};
+  const consents = {
+    ...(scopes.includes(TEXT_SCOPE) ? { textConsentVersion: TEXT_CONSENT_VERSION } : {}),
+    ...(publishes ? { communityConsentVersion: COMMUNITY_CONSENT_VERSION, communityConsentAt: now } : {}),
+  };
   // The desktop app registers as «LexCraft — Mac» (G-679, D5): the lawyer may name the device here, as «App collegate»
   // will list it. Cleaned as a registration's name; an empty one keeps the name it has. Any other client keeps its own.
   const newName = isDesktopClient(request.client.metadata as { software_id?: string }) ? cleanClientName(deviceName) : undefined;
@@ -173,11 +197,11 @@ export async function decideAuthorizationRequest(
     const grant = live
       ? await tx.oAuthGrant.update({
           where: { id: live.id },
-          // Read and write merge with what was granted before; deletion follows this decision.
-          data: { scopes: [...new Set([...live.scopes.filter((scope) => scope !== DELETE_SCOPE), ...scopes])], ...textConsent },
+          // Read and write merge with what was granted before; deletion and publishing follow this decision.
+          data: { scopes: [...new Set([...live.scopes.filter((scope) => !OFFERED_APART.has(scope)), ...scopes])], ...consents },
         })
       : await tx.oAuthGrant.create({
-          data: { userId, clientId: request.clientId, scopes, resource: request.resource, ...textConsent },
+          data: { userId, clientId: request.clientId, scopes, resource: request.resource, ...consents },
         });
     await tx.oAuthAuthorizationCode.create({
       data: {

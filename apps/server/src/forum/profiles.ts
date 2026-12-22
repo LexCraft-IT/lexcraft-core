@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { isSwitchOn } from '../assistant/switches';
 import { AppError } from '../middleware/errorHandler';
 import { personalScores } from './votes';
-import type { AuthorProfile, Authors } from './views';
+import { userView, type AuthorProfile, type Authors } from './views';
 
 /**
  * The Forum's minimal profile (spec 2026-11-14-forum-community-server-design §B; D-246, D-247, D-249, G-477,
@@ -100,10 +100,37 @@ type WriterDb = Pick<Prisma.TransactionClient, 'forumProfile' | 'appSwitch' | '$
 export async function requireWriter(db: WriterDb, userId: string, act: 'glossa' | 'reply' | 'edit') {
   await db.$queryRaw`SELECT id FROM users WHERE id = ${userId} FOR SHARE`;
   const profile = await db.forumProfile.findUnique({ where: { userId }, select: { identity: true, nameWithdrawnAt: true } });
-  if (profile?.nameWithdrawnAt) throw new AppError(403, MESSAGES.withdrawn.text, MESSAGES.withdrawn.code);
-  if (act === 'edit') return;
-  if (act === 'glossa' && profile?.identity === 'pseudonym') throw new AppError(403, MESSAGES.sign.text, MESSAGES.sign.code);
-  if (!(await isSwitchOn('forum_identity', db))) return;
-  if (act === 'glossa' && profile?.identity !== 'real_name') throw new AppError(403, MESSAGES.sign.text, MESSAGES.sign.code);
-  if (!profile) throw new AppError(403, MESSAGES.write.text, MESSAGES.write.code);
+  const refused = await writerRefusal(profile, act, () => isSwitchOn('forum_identity', db));
+  if (refused) throw new AppError(403, refused.text, refused.code);
+}
+
+/** Why this profile may not write `act` now, or null: the one rule, for the write and for what the app says before it. */
+async function writerRefusal(
+  profile: Pick<AuthorProfile, 'identity' | 'nameWithdrawnAt'> | null | undefined,
+  act: 'glossa' | 'reply' | 'edit',
+  identityRequired: () => Promise<boolean>,
+): Promise<{ text: string; code: string } | null> {
+  if (profile?.nameWithdrawnAt) return MESSAGES.withdrawn;
+  if (act === 'edit') return null;
+  if (act === 'glossa' && profile?.identity === 'pseudonym') return MESSAGES.sign;
+  if (!(await identityRequired())) return null;
+  if (act === 'glossa' && profile?.identity !== 'real_name') return MESSAGES.sign;
+  return profile ? null : MESSAGES.write;
+}
+
+/**
+ * The name the person's contributions are signed with, and what keeps them from writing a glossa or a reply (the
+ * refusal's words and code, or null): the desktop app says both before the lawyer writes (G-850), since its own profile
+ * is the computer's, not the account's.
+ */
+export async function readWriter(db: Prisma.TransactionClient, user: { id: string; username: string }) {
+  const authors = await readAuthors(db, [user.id]);
+  const profile = authors.profiles.get(user.id);
+  const on = () => isSwitchOn('forum_identity', db);
+  const said = (refused: { text: string; code: string } | null) => (refused ? { detail: refused.text, error: refused.code } : null);
+  return {
+    name: userView(user, authors).name,
+    glossa: said(await writerRefusal(profile, 'glossa', on)),
+    reply: said(await writerRefusal(profile, 'reply', on)),
+  };
 }
