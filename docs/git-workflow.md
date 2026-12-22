@@ -165,6 +165,36 @@ preview carries no migration that `develop` lacks: the deploy refuses to move
 the host to a version without a migration it already applied, so such a
 preview could not go back to the release.
 
+### Going back
+
+To the previous release: `git checkout vX.Y.Z`, `git submodule update --init
+--recursive`, `./start.sh --prod --no-pull`. The deploy asks the database which
+of the server's migrations it has applied and stops, before building, when that
+version lacks one. The check is in the version being deployed, so a tag up to
+v1.88.0 does not make it: compare the migrations by hand before checking it out
+(`git diff --stat vX.Y.Z HEAD -- apps/server/prisma/migrations`). MERL-T's
+tables are not in the check: their changes are recorded in no table.
+
+When it stops, what is left is the backup taken before the migration, and what
+was written since is not in it. `scripts/restore.sh --force` alone is not enough:
+it replaces what the backup holds and leaves, or trips on, the tables that came
+later. The databases are set aside first, not deleted (names for the default
+stack, `visualex`):
+
+```bash
+./start.sh --prod --stop
+docker start visualex-postgres visualex-falkordb visualex-qdrant   # wait until `docker ps` says healthy
+docker exec visualex-postgres psql -U postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE visualex_platform RENAME TO visualex_platform_newer' \
+  -c 'CREATE DATABASE visualex_platform OWNER visualex' \
+  -c 'ALTER DATABASE merlt RENAME TO merlt_newer' \
+  -c 'CREATE DATABASE merlt OWNER merlt'
+scripts/restore.sh <backup folder> --force                          # the graph and the vectors are replaced
+./start.sh --prod --no-pull                                         # with the older tag checked out
+```
+
+Never tried on the real stack (G-857); the Postgres steps were, on a throwaway one.
+
 ## Hotfix
 
 1. The fix lands first in the repository that holds the code, as a hotfix there (from its `main`,
