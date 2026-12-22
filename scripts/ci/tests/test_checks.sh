@@ -33,6 +33,8 @@ systems "the local SQL and the local HTTP side: Linux" "$linux" pull_request dev
 systems "the Work folder: Windows too" "$windows" pull_request develop README.md apps/server/src/work/folder/writer.ts
 systems "the zip's test: Windows too" "$windows" pull_request develop apps/server/tests/work/aesZip.test.ts
 systems "the start-up: Windows too" "$windows" pull_request develop apps/server/src/local/main.ts
+systems "the documents' files: Windows too" "$windows" pull_request develop apps/server/src/work/service/documents.ts
+systems "the suite's local folders: Windows too" "$windows" pull_request develop apps/server/tests/localRun.ts
 systems "a new file of local mode: Windows too" "$windows" pull_request develop apps/server/src/local/somethingNew.ts
 systems "the dependencies: Windows too" "$windows" pull_request develop apps/server/package-lock.json
 systems "a Work route: Linux" "$linux" pull_request develop apps/server/src/work/router.ts

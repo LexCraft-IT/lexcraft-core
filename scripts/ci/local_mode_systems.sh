@@ -1,6 +1,6 @@
 #!/bin/sh
 # Which systems the job «Local mode» (ci.yml) runs on, as a JSON list for its matrix; [] when it need not run.
-#   git diff --name-only <base> <head> | sh scripts/ci/local_mode_systems.sh <event> <base branch>
+#   git -c core.quotePath=false diff --no-renames --name-only <base> <head> | sh scripts/ci/local_mode_systems.sh <event> <base branch>
 # - a push, and a pull request into main: Linux, Windows and macOS;
 # - any other pull request: nothing if it touches none of what local mode is made of; else Linux, and Windows too when
 #   it touches what differs between systems (folders, files, zips, start-up, dependencies). macOS waits for the merge:
@@ -30,5 +30,6 @@ windows="$windows"'|^apps/server/([^/]+$|scripts/)'
 windows="$windows"'|^apps/server/(src|tests)/local/|^apps/server/src/pratica/'
 windows="$windows"'|^apps/server/src/routes/praticaFiles\.ts$|^apps/server/tests/praticaFiles'
 windows="$windows"'|^apps/server/src/work/((archive|documents|excel|folder|templates|upgrade)/|classes\.ts$)'
+windows="$windows"'|^apps/server/src/work/service/document(s|Drafts)\.ts$|^apps/server/tests/(localRun|setup|globalSetup)\.ts$'
 windows="$windows"'|^apps/server/tests/work/(fixtures/|support|aesZip|archive|classes|document|excel|firm|folder|template|upgrade)'
 if touches "$windows"; then echo '["ubuntu-latest","windows-latest"]'; else echo '["ubuntu-latest"]'; fi

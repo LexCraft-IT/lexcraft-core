@@ -139,7 +139,7 @@ jobs:
         # the script answers every system.
         run: |
           files=""
-          if [ "$EVENT" = pull_request ]; then files=$(git diff --name-only HEAD^1 HEAD) || files=""; fi
+          if [ "$EVENT" = pull_request ]; then files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD) || files=""; fi
           systems=$(printf '%s' "$files" | sh scripts/ci/local_mode_systems.sh "$EVENT" "$BASE")
           echo "Local mode runs on: $systems"
           echo "systems=$systems" >> "$GITHUB_OUTPUT"
