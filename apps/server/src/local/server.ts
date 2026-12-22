@@ -7,7 +7,7 @@ import { sessionCookieName } from '../auth/webSession';
 import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, whenReady, windowGuard } from './guards';
 import { openWindowSession } from './profile';
 import { communityPermissionRoutes, type CommunityPermission } from './communityPermission';
-import { communityWrites, usableToken } from './communityWrites';
+import { communityWrites, refusedQuietly, usableToken } from './communityWrites';
 import { glosseAllowed, localSources, type LocalForward, type SourcesForward } from './sources';
 import { onlineStatus } from './onlineStatus';
 import { wipeRoute } from './wipe';
@@ -94,7 +94,11 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   local.use(windowGuard(windowToken));
 
   // The page's view of the online access and its «Collega» (contract §7.3), behind the same guards.
-  local.use(onlineStatus(online?.access ?? null, community));
+  local.use(onlineStatus(online?.access ?? null, online && community ? {
+    holds: () => community.holds(),
+    signInAsked: () => community.signInAsked(),
+    beforeSignIn: () => community.readyForConsent(() => usableToken(online.access)),
+  } : null));
   // «Cancella i dati di questo computer» (T201): the shell deletes; the route only tells it, behind the same guards.
   if (shellLine) local.use(wipeRoute({ write: shellLine, prepare: prepareWipe }));
   // Connecting an account on LexCraft online (T201): the choices, the sign-out, the sources; behind the same guards.
@@ -128,5 +132,7 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
     res.setHeader('Cache-Control', 'no-cache');
     res.type('html').send(indexHtml);
   });
+  // The last word on a request that cannot be read: fixed, and nothing of it on stderr.
+  local.use(refusedQuietly);
   return local;
 }

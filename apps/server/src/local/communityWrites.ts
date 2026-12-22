@@ -1,6 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
-import express, { Router, type Request, type Response } from 'express';
+import express, { Router, type ErrorRequestHandler, type Request, type Response } from 'express';
 import { ACCESS_WAIT_MS, type AccessHolder } from './access';
 import type { CommunityPermission } from './communityPermission';
 
@@ -20,7 +20,8 @@ import type { CommunityPermission } from './communityPermission';
 
 /** The web's header on every write (middleware/csrfGuard.ts). */
 const WEB_HEADER = 'x-visualex-client';
-const SEND_TIMEOUT_MS = 30_000;
+/** With the token's wait (`ACCESS_WAIT_MS`, 8 s) under the 30 seconds after which the page gives up. */
+const SEND_TIMEOUT_MS = 20_000;
 /** A glossa's text is at most 10,000 characters, its passage a few thousand: well above both. */
 const MAX_BODY = '256kb';
 const MAX_ANSWER_BYTES = 1024 * 1024;
@@ -82,8 +83,10 @@ export type Sent =
 /**
  * One request to LexCraft online with the account's token, on a connection of its own (never one kept open, whose
  * closing by the other side could not be told from a lost answer), never followed elsewhere, never repeated.
+ * `wanted` is asked at the last moment, once connected and before a byte of the request goes: false, and nothing leaves.
+ * `gone` drops it while it has not left yet.
  */
-export function sendOnline(origin: string, token: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = SEND_TIMEOUT_MS): Promise<Sent> {
+export function sendOnline(origin: string, token: string, method: 'GET' | 'POST', path: string, body?: unknown, timeoutMs = SEND_TIMEOUT_MS, wanted: () => boolean = () => true, gone?: AbortSignal): Promise<Sent> {
   const url = new URL(origin);
   const secure = url.protocol === 'https:';
   const payload = method === 'POST' ? Buffer.from(JSON.stringify(body ?? {})) : null;
@@ -129,17 +132,22 @@ export function sendOnline(origin: string, token: string, method: 'GET' | 'POST'
     const timer = setTimeout(() => request.destroy(new Error('timeout')), timeoutMs);
     // The bytes go once the connection stands (TLS included): until then, nothing has left.
     request.on('socket', (socket) => socket.once(secure ? 'secureConnect' : 'connect', () => {
+      if (gone?.aborted || !wanted()) return void request.destroy(new Error('no longer wanted'));
       left = true;
       request.end(payload ?? undefined);
     }));
+    gone?.addEventListener('abort', () => { if (!left) request.destroy(new Error('no longer wanted')); }, { once: true });
     request.on('error', () => finish({ kind: left ? 'unknown' : 'not_sent' }));
   });
 }
 
-/** «Togli il permesso», told online: confirmed, or the connection is no longer there (401), which is as much. */
+/**
+ * «Togli il permesso», told online: confirmed by its 204 and nothing else. A 401 is no confirmation: the token may only be
+ * past its time (the computer slept, its clock moved) while the connection and its permission stand.
+ */
 export async function withdrawOnline(origin: string, token: string): Promise<boolean> {
   const sent = await sendOnline(new URL(origin).origin, token, 'POST', '/api/oauth/desktop/withdraw-community');
-  return sent.kind === 'answer' && (sent.status === 204 || sent.status === 401);
+  return sent.kind === 'answer' && sent.status === 204;
 }
 
 export interface CommunityWritesOptions {
@@ -187,12 +195,18 @@ export function communityWrites({ origin, access, permission, glosseAllowed, acc
   router.get('/api/local/community', async (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const state = await ready();
-    if (!('token' in state)) return void res.json({ state: state.code });
+    if (!('token' in state)) {
+      // The permission is said apart from what else is missing: with the glosse turned off it can still be taken away.
+      if (state.code === 'glosse_off') await usableToken(access, accessWaitMs);
+      return void res.json({ state: state.code, permission: permission.holds() });
+    }
     const sent = await sendOnline(allowedOrigin, state.token, 'GET', '/api/article-discussions/writer', undefined, timeoutMs);
-    if (sent.kind !== 'answer') return void res.json({ state: 'network_needed' });
-    if (sent.status === 401) return void res.json({ state: 'online_sign_in' });
+    if (sent.kind !== 'answer') return void res.json({ state: 'network_needed', permission: true });
+    if (sent.status === 401) return void res.json({ state: 'online_sign_in', permission: false });
     const writer = sent.status === 200 ? (sent.body as { name?: unknown; glossa?: unknown; reply?: unknown } | null) : null;
-    res.json({ state: 'ready', name: typeof writer?.name === 'string' ? writer.name : null, glossa: writer?.glossa ?? null, reply: writer?.reply ?? null });
+    // Never «ready» without the name: the composer says who publishes.
+    if (typeof writer?.name !== 'string') return void res.json({ state: 'network_needed', permission: true });
+    res.json({ state: 'ready', permission: true, name: writer.name, glossa: writer.glossa ?? null, reply: writer.reply ?? null });
   });
 
   const json = express.json({ limit: MAX_BODY });
@@ -208,15 +222,19 @@ export function communityWrites({ origin, access, permission, glosseAllowed, acc
       const body = namedFields(req.body ?? {}, fields);
       if ((id !== undefined && !ID.test(id)) || body === null) return void answer(400, 'bad_request', 'Richiesta non valida.');
 
+      const gone = new AbortController();
+      res.once('close', () => { if (!res.writableFinished) gone.abort(); });
       const state = await ready();
       if (!('token' in state)) return void answer(state.status, state.code, state.detail);
-      // The page gave up while the token was being renewed: what the lawyer saw fail is not published behind their back.
-      if (res.destroyed || req.socket.destroyed) return;
-      // Asked again after the wait: the permission may have been taken away meanwhile.
-      if (!permission.holds()) return void answer(403, 'community_write_required', PERMISSION_COPY);
-
-      const sent = await sendOnline(allowedOrigin, state.token, 'POST', id === undefined ? route : route.replace(':id', id), body, timeoutMs);
-      if (sent.kind === 'not_sent') return void answer(503, 'network_needed', NOT_SENT_COPY);
+      if (gone.signal.aborted) return;
+      // Asked once more by `sendOnline` when the connection stands: the page may have given up, or the permission been
+      // taken away, while it was being made. What the lawyer saw fail is never published behind their back.
+      const path = id === undefined ? route : route.replace(':id', () => id);
+      const sent = await sendOnline(allowedOrigin, state.token, 'POST', path, body, timeoutMs, () => permission.holds(), gone.signal);
+      if (gone.signal.aborted && sent.kind === 'not_sent') return void log(`[lexcraft] community POST ${route} gone`);
+      if (sent.kind === 'not_sent') {
+        return void (permission.holds() ? answer(503, 'network_needed', NOT_SENT_COPY) : answer(403, 'community_write_required', PERMISSION_COPY));
+      }
       // An error after the request arrived (a gateway's, a crash) does not say whether the contribution was kept; a 503
       // is LexCraft's own «not now», said before anything is written.
       if (sent.kind === 'unknown' || (sent.status >= 500 && sent.status !== 503)) return void answer(502, 'outcome_unknown', UNKNOWN_COPY);
@@ -234,5 +252,16 @@ export function communityWrites({ origin, access, permission, glosseAllowed, acc
       res.status(sent.status).json(sent.body);
     });
   }
+  router.use(refusedQuietly);
   return router;
 }
+
+/**
+ * A request that cannot be read (a body that is not JSON, or too large; an address that does not decode), answered with
+ * fixed words. Express's own handler writes the parser's message on stderr, and it quotes the request (OWASP A09).
+ */
+export const refusedQuietly: ErrorRequestHandler = (error: { status?: unknown; statusCode?: unknown } | null, _req, res, next) => {
+  const status = Number(error?.status ?? error?.statusCode);
+  if (!(status >= 400 && status < 500) || res.headersSent) return next(error);
+  res.status(status).json({ detail: 'Richiesta non valida.', code: 'bad_request' });
+};

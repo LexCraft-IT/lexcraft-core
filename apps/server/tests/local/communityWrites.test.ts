@@ -1,6 +1,6 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
+import net, { type AddressInfo } from 'node:net';
 import express from 'express';
 import { AccessHolder } from '../../src/local/access';
 import { CommunityPermission, communityPermissionRoutes } from '../../src/local/communityPermission';
@@ -129,6 +129,27 @@ describe('what leaves the computer', () => {
   });
 });
 
+describe('a request that cannot be read', () => {
+  it('is refused with fixed words, and nothing of it is written anywhere', async () => {
+    await start();
+    const stderr = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const raw = (path: string, body: string) => new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const request = http.request({ host: '127.0.0.1', port, method: 'POST', path, agent: false, headers: { ...WEB, 'content-type': 'application/json' } }, (res) => {
+        let text = '';
+        res.on('data', (chunk) => { text += String(chunk); });
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, text }));
+      });
+      request.on('error', reject);
+      request.end(body);
+    });
+    const answers = [await raw('/api/article-discussions', 'Rossi-cliente'), await raw('/api/article-discussions/Rossi%E0%A4%A/vote', '{}'), await raw('/api/article-discussions', JSON.stringify({ body: 'x'.repeat(300_000) }))];
+    expect(answers.map((a) => a.status)).toEqual([400, 400, 413]);
+    expect(answers.map((a) => a.text).join() + JSON.stringify(stderr.mock.calls)).not.toContain('Rossi');
+    expect(stderr).not.toHaveBeenCalled();
+    stderr.mockRestore();
+  });
+});
+
 describe('who may ask', () => {
   it('only the page: without its header nothing leaves', async () => {
     await start();
@@ -222,6 +243,54 @@ describe('the network', () => {
   });
 });
 
+describe('while the connection is being made', () => {
+  /** An address that accepts nothing for a while: the name resolves late. */
+  const slow = async (then: () => void | Promise<void>) => {
+    let connected!: () => void;
+    const waiting = new Promise<void>((resolve) => { connected = resolve; });
+    const real = net.Socket.prototype.connect;
+    const spy = vi.spyOn(net.Socket.prototype, 'connect').mockImplementation(function (this: net.Socket, ...args: unknown[]) {
+      const target = JSON.stringify(args);
+      if (target.includes(String(new URL(origin).port))) void waiting.then(() => (real as (...a: unknown[]) => net.Socket).apply(this, args));
+      else (real as (...a: unknown[]) => net.Socket).apply(this, args);
+      return this;
+    } as never);
+    try {
+      await then();
+      connected();
+      await new Promise((resolve) => setTimeout(resolve, 80));
+    } finally {
+      spy.mockRestore();
+    }
+  };
+
+  it('the page gives up: nothing is published behind the lawyer\'s back', async () => {
+    await start();
+    await slow(async () => {
+      const request = http.request({ host: '127.0.0.1', port, method: 'POST', path: '/api/article-discussions', agent: false, headers: { ...WEB, 'content-type': 'application/json' } });
+      request.on('error', () => undefined);
+      request.end(JSON.stringify(GLOSSA));
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      request.destroy();
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    });
+    expect(seen).toEqual([]);
+    expect(logs).toEqual(['[lexcraft] community POST /api/article-discussions gone']);
+  });
+
+  it('the permission is taken away: nothing leaves', async () => {
+    await start();
+    let pending!: Promise<{ status: number; text: string }>;
+    await slow(async () => {
+      pending = write('/api/article-discussions', GLOSSA);
+      await new Promise((resolve) => setTimeout(resolve, 80));
+      permission.refused();
+    });
+    expect(code(await pending)).toBe('community_write_required');
+    expect(seen).toEqual([]);
+  });
+});
+
 describe('LexCraft\'s own answers reach the page as they are', () => {
   it('the licence to accept, a missing profile, a daily limit, an empty answer', async () => {
     await start();
@@ -256,6 +325,7 @@ describe('«Togli il permesso»', () => {
     expect(permission.holds()).toBe(false);
     access.set('tok_renewed', later(), ['sources:read', 'community:read']);
     expect(permission.holds()).toBe(false);
+    await write('/api/local/community/allow');
     access.set('tok_consented', later(), SCOPES);
     expect(permission.holds()).toBe(true);
     expect(kept).toEqual(['pending', 'done', '']);
@@ -287,12 +357,47 @@ describe('«Togli il permesso»', () => {
     expect(permission.holds()).toBe(false);
   });
 
-  it('signed out while still to be told: a new consent after a new sign-in is not undone', async () => {
-    await start({ at: 'http://127.0.0.1:1' });
+  it('«signed out» from the shell (which says so for a keychain it cannot read too) does not end it: the online server is told all the same', async () => {
+    await start({ keptValue: null });
+    respond = (_seen, res) => json(res, 503, {});
     expect(JSON.parse((await withdraw()).text)).toEqual({ confirmed: false });
     access.clear();
-    access.set('tok_new', later(), SCOPES);
+    seen = [];
+    respond = (_seen, res) => void res.writeHead(204).end();
+    access.set('tok_same_grant', later(), SCOPES);
+    await expect.poll(() => kept.at(-1)).toBe('done');
+    expect(permission.holds()).toBe(false);
+    expect(seen.map((s) => s.url)).toEqual(['/api/oauth/desktop/withdraw-community']);
+  });
+
+  it('a 401 confirms nothing: the token may only be past its time, and its renewal does not bring the permission back', async () => {
+    await start();
+    respond = (_seen, res) => json(res, 401, { code: 'invalid_token' });
+    expect(JSON.parse((await withdraw()).text)).toEqual({ confirmed: false });
+    access.set('tok_renewed', later(), SCOPES);
+    expect(code(await write('/api/article-discussions', GLOSSA))).toBe('community_write_required');
+    expect(seen.every((s) => s.url.endsWith('/withdraw-community'))).toBe(true);
+  });
+
+  it('a renewal already on its way when it was confirmed does not lift it; a sign-in asked for does', async () => {
+    await start();
+    respond = (_seen, res) => void res.writeHead(204).end();
+    await withdraw();
+    access.set('tok_in_flight', later(), SCOPES);
+    expect(permission.holds()).toBe(false);
+    await write('/api/local/community/allow');
+    access.set('tok_consented', later(), SCOPES);
     expect(permission.holds()).toBe(true);
+  });
+
+  it('is told even when it cannot be kept; neither is an error the page shows', async () => {
+    await start();
+    permission = new CommunityPermission({ access, withdrawOnline: () => Promise.resolve(true), save: () => Promise.reject(new Error('disk')), kept: null });
+    expect(await permission.withdraw()).toBe(true);
+    expect(permission.holds()).toBe(false);
+    permission = new CommunityPermission({ access, withdrawOnline: () => Promise.resolve(false), save: () => Promise.reject(new Error('disk')), kept: null });
+    await expect(permission.withdraw()).rejects.toThrow('disk');
+    expect(permission.holds()).toBe(false);
   });
 });
 
@@ -300,11 +405,22 @@ describe('what the page asks before the lawyer writes', () => {
   it('whether they may, and under which name, without naming a text', async () => {
     await start();
     respond = (_seen, res) => json(res, 200, { name: 'Avv. Prova', glossa: null, reply: null, id: 'x' });
-    expect(JSON.parse((await call(port, { path: '/api/local/community?norma=art-1453' })).text)).toEqual({ state: 'ready', name: 'Avv. Prova', glossa: null, reply: null });
+    expect(JSON.parse((await call(port, { path: '/api/local/community?norma=art-1453' })).text)).toEqual({ state: 'ready', permission: true, name: 'Avv. Prova', glossa: null, reply: null });
     expect(seen.map((s) => [s.method, s.url, s.body])).toEqual([['GET', '/api/article-discussions/writer', '']]);
     seen = [];
     access.set('tok_2', later(), ['sources:read', 'community:read']);
-    expect(JSON.parse((await call(port, { path: '/api/local/community' })).text)).toEqual({ state: 'community_write_required' });
+    expect(JSON.parse((await call(port, { path: '/api/local/community' })).text)).toEqual({ state: 'community_write_required', permission: false });
     expect(seen).toEqual([]);
+  });
+
+  it('says the permission apart from the glosse turned off, and is never ready without a name', async () => {
+    await start();
+    const ask = async () => JSON.parse((await call(port, { path: '/api/local/community' })).text) as Record<string, unknown>;
+    glosse = false;
+    expect(await ask()).toEqual({ state: 'glosse_off', permission: true });
+    expect(seen).toEqual([]);
+    glosse = true;
+    respond = (_seen, res) => json(res, 429, { detail: 'x' });
+    expect(await ask()).toEqual({ state: 'network_needed', permission: true });
   });
 });

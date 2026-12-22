@@ -17,15 +17,18 @@ const WEB_HEADER = 'x-visualex-client';
  *   shell joins it to its own origin, which the page never learns. 202, 400 `bad_path`, 409 `online_unavailable`, 429
  *   `too_soon` within a second of the last.
  */
-export function onlineStatus(access: AccessHolder | null, community: { holds: () => boolean } | null = null): Router {
+export function onlineStatus(access: AccessHolder | null, community: { holds: () => boolean; signInAsked: () => void; beforeSignIn: () => Promise<unknown> } | null = null): Router {
   const router = Router();
   router.get('/api/local/online', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.json({ available: access !== null, signedIn: access?.current().ok ?? false, glosse: access?.readsGlosse() ?? false, publishOffered: access !== null && community !== null, publish: community?.holds() ?? false });
   });
-  router.post('/api/local/online/sign-in', (req: Request, res: Response) => {
+  router.post('/api/local/online/sign-in', async (req: Request, res: Response) => {
     if (req.header(WEB_HEADER) !== 'web') return void res.status(403).json({ code: 'csrf_refused' });
     if (!access) return void res.status(409).json({ code: 'online_unavailable' });
+    // A withdrawal of the permission to publish still to be told goes first: told after, it would undo a new consent.
+    await community?.beforeSignIn();
+    community?.signInAsked();
     access.signInAsked();
     res.status(202).json({});
   });

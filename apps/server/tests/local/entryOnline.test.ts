@@ -214,7 +214,7 @@ describe('publishing in the community, at the entry point (G-850)', () => {
     await first.exited;
     const second = await start(env, line, { root: first.root, keyHex: first.keyHex });
     expect((await get(second, '/api/local/online')).body).toMatchObject({ publishOffered: true, publish: false });
-    expect((await get(second, '/api/local/community')).body).toEqual({ state: 'community_write_required' });
+    expect((await get(second, '/api/local/community')).body).toEqual({ state: 'community_write_required', permission: false });
   }, 40_000);
 });
 

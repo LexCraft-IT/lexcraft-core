@@ -1,5 +1,6 @@
 import express, { Router, type Request, type Response } from 'express';
 import type { AccessHolder } from './access';
+import { refusedQuietly } from './communityWrites';
 
 /** The key of `_lexcraft_meta` that keeps a withdrawal of the permission to publish. */
 export const WITHDRAWN_KEY = 'community_write_withdrawn';
@@ -11,10 +12,12 @@ const WEB_HEADER = 'x-visualex-client';
  * without the network too, and across launches.
  *
  * - `null`: nothing withdrawn here; the token decides.
- * - `pending`: withdrawn here, LexCraft online not told yet. Nothing is published, whatever the token says, and each new
- *   token tries again to tell it (a withdrawal may be repeated by the app on its own; a publication never is).
- * - `done`: withdrawn there too. From then on a renewed token no longer holds the scope: one that does comes from a new
- *   consent, and lifts the block.
+ * - `pending`: withdrawn here, LexCraft online has not confirmed. Nothing is published, whatever the token says, and each
+ *   new token tries again to tell it (a withdrawal may be repeated by the app on its own; a publication never is). Only
+ *   the confirmation ends it: not a sign-out, since the shell also says «signed out» when it cannot read the keychain,
+ *   and the connection then stands online. A consent given meanwhile without passing by «Attiva» is undone: the safe side.
+ * - `done`: confirmed there. From then on a renewed token no longer holds the scope: one that does, after a sign-in was
+ *   asked for, comes from a new consent and lifts the block.
  */
 type Withdrawn = 'pending' | 'done' | null;
 
@@ -32,17 +35,16 @@ export class CommunityPermission {
   /** A token not to be believed again: the one in hand when the permission was withdrawn, or refused online. */
   private distrusted: string | null = null;
   private telling: Promise<boolean> | null = null;
+  /**
+   * Whether a token with the scope may come from a new consent: a sign-in was asked for (or the account left, or this is
+   * a new launch) since the withdrawal. A renewal already on its way when it was confirmed is not one.
+   */
+  private consentMayCome = true;
 
   constructor(private readonly options: CommunityPermissionOptions) {
     this.withdrawn = options.kept === 'pending' || options.kept === 'done' ? options.kept : null;
     options.access.onSet(() => void this.onToken());
-    // Signed out: the shell gives the whole connection back, the permission with it. Nothing is left to tell, and a new
-    // consent after a new sign-in must not be undone by the old withdrawal.
-    options.access.onClear(() => {
-      if (this.withdrawn !== 'pending') return;
-      this.withdrawn = 'done';
-      void options.save('done').catch(() => undefined);
-    });
+    options.access.onClear(() => { this.consentMayCome = true; });
     // A token that came with the launch line, before this was made.
     void this.onToken();
   }
@@ -59,19 +61,34 @@ export class CommunityPermission {
     if (held.ok) this.distrusted = held.token;
   }
 
-  /** «Togli il permesso»: blocked at once, kept, then told. True when LexCraft online has confirmed. */
+  /**
+   * «Togli il permesso»: blocked at once, kept, then told. True when LexCraft online has confirmed. Told even when it
+   * could not be kept; it throws only when neither worked, since the block would then end with this launch.
+   */
   async withdraw(): Promise<boolean> {
     this.withdrawn = 'pending';
-    await this.options.save('pending');
-    return this.tell();
+    this.consentMayCome = false;
+    let failure: unknown = null;
+    await this.options.save('pending').catch((error: unknown) => { failure = error ?? new Error('not kept'); });
+    const confirmed = await this.tell();
+    if (!confirmed && failure) throw failure;
+    return confirmed;
+  }
+
+  /** The lawyer is being sent to sign in, where the permission is given. */
+  signInAsked(): void {
+    this.consentMayCome = true;
   }
 
   /**
    * Before the lawyer goes to the web's page to give the permission: a withdrawal still to be told is told first, or the
    * next token would tell it after the new consent and undo it. False when it could not be.
    */
-  async readyForConsent(): Promise<boolean> {
-    return this.withdrawn === 'pending' ? this.tell() : true;
+  async readyForConsent(freshToken: () => Promise<unknown>): Promise<boolean> {
+    if (this.withdrawn !== 'pending' || (await this.tell())) return true;
+    await freshToken();
+    // The new token may have told it already (`onToken`).
+    return (this.withdrawn as Withdrawn) !== 'pending' || this.tell();
   }
 
   private tell(): Promise<boolean> {
@@ -81,7 +98,8 @@ export class CommunityPermission {
       if (!(await this.options.withdrawOnline(held.token).catch(() => false))) return false;
       this.distrusted = held.token;
       this.withdrawn = 'done';
-      await this.options.save('done');
+      // Not kept: the next launch tells it again, which changes nothing online.
+      await this.options.save('done').catch(() => undefined);
       return true;
     })().finally(() => { this.telling = null; });
     return this.telling;
@@ -93,7 +111,7 @@ export class CommunityPermission {
       return;
     }
     const held = this.options.access.current();
-    if (this.withdrawn === 'done' && held.ok && held.token !== this.distrusted && this.options.access.mayPublish()) {
+    if (this.withdrawn === 'done' && this.consentMayCome && held.ok && held.token !== this.distrusted && this.options.access.mayPublish()) {
       this.withdrawn = null;
       await this.options.save('').catch(() => undefined);
     }
@@ -116,24 +134,16 @@ export function communityPermissionRoutes(permission: CommunityPermission, acces
   router.use('/api/local/community', express.json({ limit: '1kb' }));
   router.post('/api/local/community/withdraw', async (req, res) => {
     if (!fromPage(req, res)) return;
-    let confirmed = await permission.withdraw();
-    // A token past its time: the block holds already; a renewal (which `onToken` uses too) may let it be told now.
-    if (!confirmed) {
-      await freshToken();
-      confirmed = await permission.readyForConsent();
-    }
-    res.json({ confirmed });
+    // The block holds from here; with a token past its time, a renewal lets it be told now.
+    res.json({ confirmed: (await permission.withdraw()) || (await permission.readyForConsent(freshToken)) });
   });
   router.post('/api/local/community/allow', async (req, res) => {
     if (!fromPage(req, res)) return;
-    if (!(await permission.readyForConsent())) {
-      await freshToken();
-      if (access.renewalMayCome() && !(await permission.readyForConsent())) {
-        return void res.status(503).json({ code: 'network_needed' });
-      }
-    }
+    if (!(await permission.readyForConsent(freshToken)) && access.renewalMayCome()) return void res.status(503).json({ code: 'network_needed' });
+    permission.signInAsked();
     access.signInAsked();
     res.status(202).json({});
   });
+  router.use(refusedQuietly);
   return router;
 }
