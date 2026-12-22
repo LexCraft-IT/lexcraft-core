@@ -30,11 +30,13 @@ from ..tools.exceptions import (
     ValidationError,
 )
 from .http_client import http_client
+from ..tools.failure_log import failure
+# The project's own User-Agent, as the decision readers send it: never a person's account (G-678 §6 #18).
+from .decisions.http import USER_AGENT
 
 log = structlog.get_logger()
 
 PORTAL_BASE = "https://www.portaledelmassimario.ipzs.it"
-USER_AGENT = "VisuaLex (+https://github.com/capazme/VisuaLexAPI)"
 # The environment can only slow the portal down: 1.5 s is the floor.
 MIN_INTERVAL = max(1.5, float(os.getenv("MASSIMARIO_MIN_INTERVAL", "1.5")))
 INVALID_RETRIES = 3
@@ -89,10 +91,9 @@ async def fetch_element(kind: str, element_id: str) -> dict[str, Any]:
         except NetworkError as exc:
             if exc.status_code in _FIREWALL_STATUSES:
                 raise RateLimitExceededError("il firewall del portale ha rifiutato la richiesta") from exc
-            log.warning(
-                "massimario.network_error",
-                url=url, attempt=attempt + 1, status=exc.status_code, error=str(exc),
-            )
+            log.warning("massimario.network_error", attempt=attempt + 1, status=exc.status_code,
+                        **failure(exc))
+            log.debug("massimario.network_error", url=url)
             if attempt == INVALID_RETRIES:
                 raise
             # never sooner than the portal asked (the client gives up without waiting it out)
@@ -106,7 +107,8 @@ async def fetch_element(kind: str, element_id: str) -> dict[str, Any]:
             payload = None
         if isinstance(payload, dict) and payload.get("valid") is True:
             return payload.get("objectData") or {}
-        log.warning("massimario.invalid_payload", url=url, attempt=attempt + 1, head=text[:120])
+        log.warning("massimario.invalid_payload", attempt=attempt + 1, length=len(text))
+        log.debug("massimario.invalid_payload", url=url)
         if attempt < INVALID_RETRIES:
             await asyncio.sleep(INVALID_PAUSE * (attempt + 1))
     raise NetworkError(

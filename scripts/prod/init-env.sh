@@ -40,4 +40,5 @@ add_missing() { # add_missing <file> <KEY> [quote]
   fi
 }
 add_missing "$infra" MCP_CLIENT_SECRET
+add_missing "$infra" CITEX_TOKEN
 add_missing "$server" OAUTH_DELEGATION_SECRET '"'

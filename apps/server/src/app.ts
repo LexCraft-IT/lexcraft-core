@@ -30,9 +30,11 @@ import articleDiscussionRoutes from './routes/articleDiscussions';
 import forumCommunityRoutes from './routes/forumCommunity';
 import merltRoutes from './routes/merlt';
 import lingoSimulazioniRoutes from './routes/lingoSimulazioni';
+import rassegneVolumiRoutes from './routes/rassegneVolumi';
 import lingoCardsRoutes from './routes/lingoCards';
 import lingoArticoloRoutes from './routes/lingoArticolo';
 import lingoValidazioneRoutes from './routes/lingoValidazione';
+import lingoComunitaRoutes from './routes/lingoComunita';
 import lingoTestiRoutes from './routes/lingoTesti';
 import adminStudiaTestiRoutes from './routes/adminStudiaTesti';
 import adminStudiaSoglieRoutes from './routes/adminStudiaSoglie';
@@ -48,11 +50,16 @@ import { createOAuthRouter } from './routes/oauth';
 import oauthAccountRoutes from './routes/oauthAccount';
 import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
+import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
-import { webSession } from './middleware/webSession';
+import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
+import { localSections } from './local/online';
+import { localBusyGate, localWork } from './local/work';
 
 const app = express();
+// The desktop app's local mode (G-612, spec §6): started by src/local/main.ts, behind its port's checks.
+const LOCAL_MODE = process.env.LEXCRAFT_MODE === 'local';
 
 // The client's address past the ingress and the host's own hops (lib/trustProxy.ts).
 app.set('trust proxy', TRUST_PROXY);
@@ -68,10 +75,21 @@ app.use(helmet({
 // (429, 401) miss the Access-Control-Allow-Origin header and the
 // browser flags them as CORS failures instead of surfacing the real
 // status code.
-app.use(cors({
-  origin: config.cors.origins,
-  credentials: true,
-}));
+// Locally there is no CORS at all: the window's page is same-origin, and no other page may read an answer.
+if (!LOCAL_MODE) {
+  app.use(cors({
+    origin: config.cors.origins,
+    credentials: true,
+  }));
+}
+
+// Locally, the online sections and the sign-in routes answer that they are not here, before the session, the
+// limiters and any route that reads the database.
+if (LOCAL_MODE) app.use(localSections());
+// While an import holds the file's one connection every request that reads the database (Work, tasks, dossiers, notes…) would queue,
+// unanswered, in the session or the limiters below, until the page gives up on it and writes it all the same: it is answered 503
+// `work_busy` at once, first of all (the few routes that never read the database are named in `work/busy.ts`).
+if (LOCAL_MODE) app.use('/api', localBusyGate());
 
 // The web's session (A.1): the cookie's session and its user, for everything below that reads `req.user`: the
 // ingress's login check, the limiters (a web user counts as a user, not as an address) and `authenticate`. A Bearer
@@ -101,15 +119,21 @@ app.get('/api/features', features);
 // it is counted per user rather than per address.
 app.use('/api', delegatedAuth);
 
+// The desktop app's token on the community's readings (G-659 glosse (b), G-677 feed), before the general limiter so
+// that it counts per user. GET only: a write with it stays what a made-up token is.
+app.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead());
+
 // Requests another site starts (CSRF): a write that carries the session cookie, or says it comes from the web,
 // must carry the web's header and a matching origin. After `delegatedAuth`, whose tokens it exempts.
 app.use('/api', csrfGuard);
 
 // The session check, which the web asks at every load: its own limit, wider than the general one and outside
 // it (G-484), so that a page making many calls does not make the check fail and look like a lost session (#459).
+// A dead session cookie is cleared in the session check's answer (G-774, middleware/webSession.ts).
+app.use('/api/auth/me', forgetDeadSession);
 app.get('/api/auth/me', sessionCheckRateLimiter, authenticate, getCurrentUser);
 
-// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min
+// Rate limiting: anonymous 100/min, authenticated 300/min, writes 200/min (local mode: 1500 and 1000)
 // Uses Redis if REDIS_ENABLED=true, otherwise in-memory
 app.use(globalRateLimiter);
 
@@ -117,7 +141,12 @@ app.use(globalRateLimiter);
 // full text (art. 1 of a legge di bilancio is close to 1 MB), and dossier
 // items carry article content too. Bounded again per field by the Zod
 // schemas, and per client by the rate limiter above.
-app.use(express.json({ limit: '2mb' }));
+// One route takes more: a dossier's entries in one request (G-595), up to 8 MB. Its own parser runs in the route,
+// after the session check (routes/dossiers.ts), so no anonymous body that size is ever read. Any other spelling
+// of the path is parsed here at 2 MB.
+const BULK_ITEMS_PATH = /^\/api\/dossiers\/[^/]+\/items\/bulk$/;
+const jsonBody = express.json({ limit: '2mb' });
+app.use((req, res, next) => (BULK_ITEMS_PATH.test(req.path) ? next() : jsonBody(req, res, next)));
 app.use(express.urlencoded({ extended: true }));
 
 // Additional write rate limit on mutation endpoints (POST/PUT/PATCH/DELETE)
@@ -162,9 +191,11 @@ app.use('/api/merlt', merltKillSwitch, merltRoutes);
 // Same reason for LingoLex: a prefixed router authenticates once, here, instead
 // of passing through every catch-all router below first.
 app.use('/api/lingo/simulazioni', lingoSimulazioniRoutes);
+app.use('/api/rassegne', rassegneVolumiRoutes);
 app.use('/api/lingo/cards', lingoCardsRoutes);
 app.use('/api/lingo/articolo', lingoArticoloRoutes);
 app.use('/api/lingo/validazione', lingoValidazioneRoutes);
+app.use('/api/lingo/comunita', lingoComunitaRoutes);
 app.use('/api/lingo/testi', lingoTestiRoutes);
 // Behind its own authenticate + requireAdmin, like the rest of /api/admin, but ahead of the catch-all routers.
 app.use('/api/admin/studia/testi', adminStudiaTestiRoutes);
@@ -175,6 +206,8 @@ app.use('/api/lingo/lezioni', lingoLezioniRoutes);
 app.use('/api/lingo/corsi', lingoCorsiRoutes);
 // The planner's tasks, same reason.
 app.use('/api/tasks', taskRoutes);
+// Work in three levels (practices, proceedings, events): only in the desktop app; online `/api/work` is not mounted and answers 404.
+if (LOCAL_MODE) app.use('/api/work', localWork());
 // The acts (Atti, draft for Alfred and Guglielmo), same reason.
 app.use('/api/atti', attiRoutes);
 // A case's act files and instructions (LC50): its own paths under /api/dossiers, before the dossier routes.

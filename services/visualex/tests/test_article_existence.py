@@ -265,7 +265,9 @@ class TestHttpStatusAndBody:
     async def test_missing_act_type_is_a_400_with_a_message(self, client, endpoint):
         response = await client.post(endpoint, json={"article": "1"})
         assert response.status_code == 400
-        assert "act_type" in (await response.get_json())["error"]
+        body = await response.get_json()
+        assert "act_type" in body["error"]
+        assert body["code"] == "bad_request"
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("endpoint", [
@@ -285,7 +287,31 @@ class TestHttpStatusAndBody:
                 "act_type": "codice di procedura civile", "article": "669-terdecies",
             })
         assert response.status_code == 404
-        assert "non presente" in (await response.get_json())["error"]
+        body = await response.get_json()
+        assert "non presente" in body["error"]
+        assert body["code"] == "not_found"
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("endpoint", [
+        "/fetch_norma_data",
+        "/fetch_article_text",
+        "/stream_article_text",
+    ])
+    async def test_an_article_not_in_the_act_says_so_in_its_code(self, client, endpoint):
+        """The web words «art. 20433 c.c. non esiste» from the code, not from the message."""
+        from visualex_api.tools.exceptions import ArticleNotInActError
+
+        boom = AsyncMock(side_effect=ArticleNotInActError(
+            "Articolo 20433 non presente in codice civile"
+        ))
+        with patch.object(NormaController, "create_norma_visitata_from_data", boom):
+            response = await client.post(endpoint, json={
+                "act_type": "codice civile", "article": "20433",
+            })
+        assert response.status_code == 404
+        body = await response.get_json()
+        assert body["code"] == "article_not_in_act"
+        assert body["error"].startswith("Articolo 20433 non presente in ")
 
     @pytest.mark.asyncio
     async def test_a_scraper_failure_is_still_a_500(self, client):
@@ -296,7 +322,9 @@ class TestHttpStatusAndBody:
                 "act_type": "legge", "article": "1",
             })
         assert response.status_code == 500
-        assert "Normattiva is down" in (await response.get_json())["error"]
+        body = await response.get_json()
+        assert "Normattiva is down" in body["error"]
+        assert body["code"] == "internal_error"
 
 
 # D.lgs. 104/2010 as Normattiva's tree gives it: the c.p.a. is its annex 2 (the act calls it

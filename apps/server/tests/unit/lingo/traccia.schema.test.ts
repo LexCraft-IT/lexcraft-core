@@ -138,3 +138,29 @@ describe('tracciaIdFromChiave', () => {
     );
   });
 });
+
+describe('a row from a third-party collection (T210)', () => {
+  const terzi = { fonte: 'terzi', url: 'https://example.test/raccolta', raccolta: '[PROVA] Raccolta', statoUtilizzo: 'da_verificare_ufficiale' };
+
+  it('is importable as not checked against the official text', () => {
+    const parsed = lingoTracciaImportRowSchema.parse(validRow({ provenienza: terzi }));
+    expect(isImportable(parsed)).toBe(true);
+  });
+
+  it.each([
+    ['without a collection name', { ...terzi, raccolta: undefined }],
+    ['without a page', { ...terzi, url: undefined }],
+    ['from the Ministry', { ...terzi, fonte: 'ministero_giustizia' }],
+    ['as verified official', { ...terzi, statoUtilizzo: 'ufficiale_verificato' }],
+    ['with a page that is not a web address', { ...terzi, url: 'javascript:alert(1)' }],
+  ])('is refused %s', (_case, provenienza) => {
+    expect(lingoTracciaImportRowSchema.safeParse(validRow({ provenienza })).success).toBe(false);
+  });
+
+  it('still keeps out what is only to be checked, or excluded', () => {
+    for (const statoUtilizzo of ['da_verificare', 'escluso']) {
+      expect(isImportable(lingoTracciaImportRowSchema.parse(validRow({ provenienza: { ...terzi, statoUtilizzo } })))).toBe(false);
+    }
+  });
+});
+

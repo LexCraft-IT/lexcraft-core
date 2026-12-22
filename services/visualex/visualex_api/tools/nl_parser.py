@@ -12,9 +12,9 @@ from typing import Optional
 
 from .act_resolver import act_typed_with, ambiguous_act, resolve_atto
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
 from .map import ANNEX_SIGLE, NORMATTIVA_SEARCH, NORMATTIVA_URN_CODICI, code_row_of_annex
-from .regional_law import cites_regional_law
+from .regional_law import cites_local_law
 from .sources import SIGLA_BY_ANNEX
 
 # Italian month names → month number
@@ -25,8 +25,9 @@ _MESI = {
 }
 
 # Article prefix patterns (order matters — longest first)
+# «art. 5», «art 5», «articolo 5», and «art.615ter» with no space after the dot.
 _ART_RE = re.compile(
-    r"\b(artt?\.?|articol[oi])\s+",
+    r"\b(artt?\.\s*|(?:artt?|articol[oi])\s+)",
     re.IGNORECASE,
 )
 
@@ -204,8 +205,8 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
     Parse a natural language legal query into structured parameters.
 
     Returns ParsedQuery if the input was recognized, None if it couldn't be parsed
-    (caller should fall back to existing parser). A regional law is None, never a
-    State law (`regional_law`). A dated name («art. 1 tuir») is read at `day`, today in
+    (caller should fall back to existing parser). A regional or a provincial law is
+    None, never a State law (`regional_law`). A dated name («art. 1 tuir») is read at `day`, today in
     Rome when None (`dated_names`), with its annex and its notice.
 
     Examples:
@@ -221,7 +222,7 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
     if len(raw_input) > 500:
         return None
 
-    if cites_regional_law(raw_input):
+    if cites_local_law(raw_input):
         return None
 
     raw_input, annex = _extract_annex(raw_input)
@@ -391,8 +392,7 @@ def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Opt
     # "5 e 6" → "5,6".
     items = []
     for item in _ART_SEPARATOR_RE.split(num_match.group(0).strip()):
-        item = re.sub(r"(\d+)\s*[-‑]?\s*(" + _ART_SUFFIX + r")",
-                      r"\1-\2", item.strip(), flags=re.IGNORECASE)
+        item = canonical_article_spelling(item)
         item = re.sub(r"(\d+)\s*[-‑]\s*(\d+)", r"\1-\2", item)
         items.append(item)
     full_match_str = ",".join(items)

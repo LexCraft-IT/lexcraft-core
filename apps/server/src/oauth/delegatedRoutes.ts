@@ -35,7 +35,7 @@ function cardCount(req: Request): number {
   return Array.isArray(cards) ? Math.max(1, Math.min(cards.length, 10)) : 1;
 }
 
-/** Two points per distinct anchor reference of the call (each is checked against the sources), at least two per card. */
+/** Two points per distinct anchor or decision reference of the call (each is checked against the sources), at least two per card. */
 function cardReferencesWeight(req: Request): number {
   const cards = (req.body as { cards?: unknown } | undefined)?.cards;
   if (!Array.isArray(cards)) return 2;
@@ -43,6 +43,9 @@ function cardReferencesWeight(req: Request): number {
   for (const card of cards.slice(0, 10)) {
     const anchors = (card as { ancore?: unknown } | null)?.ancore;
     if (Array.isArray(anchors)) for (const a of anchors.slice(0, 10)) references.add(String((a as { riferimento?: unknown } | null)?.riferimento ?? ''));
+    // A decision is looked up at its court too (T209); its key is told apart from a norm's.
+    const decisions = (card as { sentenze?: unknown } | null)?.sentenze;
+    if (Array.isArray(decisions)) for (const d of decisions.slice(0, 5)) references.add(`sentenza:${String((d as { riferimento?: unknown } | null)?.riferimento ?? '')}`);
   }
   return Math.max(references.size, cardCount(req)) * 2;
 }
@@ -101,13 +104,20 @@ export const DELEGATED_ROUTES: DelegatedRoute[] = [
   { method: 'POST', path: '/lingo/corsi', scope: 'lingo:courses:write', weight: 2, counter: 'corso' },
   { method: 'POST', path: '/lingo/corsi/:id/moduli', scope: 'lingo:courses:write', weight: 3, counter: 'modulo' },
   { method: 'POST', path: '/lingo/corsi/:id/esami', scope: 'lingo:courses:write', weight: 3, counter: 'modulo' },
-  // LC56, a case's act files (owner, 16 November 2026, with the co-owner's review afterwards; testing only). Claude
-  // reads the instructions and the list of live files, the text extracted from a file (never its bytes, and only
-  // with the texts' consent: routes/praticaFiles.ts), and deposits an act as a new DOCX or a new version. Uploads,
-  // the raw file, trash, restore, deletion and writing the instructions stay the session's only.
-  { method: 'GET', path: '/dossiers/:id/contesto', scope: 'dossier:read', weight: 1 },
-  { method: 'GET', path: '/dossiers/:id/files/:id/text', scope: 'dossier:text', weight: 1, counter: 'text' },
-  { method: 'POST', path: '/dossiers/:id/files/atto', scope: 'dossier:write', weight: 3 },
+  // Exam traces (spec 2026-12-03-learn-exam-traces-design, part 1a): the bank, read-only. The list and the detail
+  // carry no answer key; the correction package (the guide, the trace and what the bank knows of it) is for a
+  // connected application only, two points: its route refuses a browser session.
+  { method: 'GET', path: '/lingo/simulazioni/tracce', scope: 'lingo:traces:read', weight: 1 },
+  { method: 'GET', path: '/lingo/simulazioni/tracce/:id', scope: 'lingo:traces:read', weight: 1 },
+  { method: 'GET', path: '/lingo/simulazioni/tracce/:id/correzione', scope: 'lingo:traces:read', weight: 2 },
+  // LC56's act files (contesto, a file's text, an act deposited) left with the practices (T170): a practice is the
+  // desktop app's, and its own MCP reaches it through the local channel.
+  // The Massimario's volumes read as books (G-749, the owner on 12 December 2026: «Subito»; design
+  // 2026-12-12-massimario-volumes): public reviews from the core's local store, the passages a signed-in user reads
+  // in the web. Under `dossier:read`, which every connection holds, rather than a scope of their own: one point a call.
+  { method: 'POST', path: '/rassegne/volumi', scope: 'dossier:read', weight: 1 },
+  { method: 'POST', path: '/rassegne/indice', scope: 'dossier:read', weight: 1 },
+  { method: 'POST', path: '/rassegne/capitolo', scope: 'dossier:read', weight: 1 },
 ];
 
 const SEGMENT = /^[A-Za-z0-9_-]{1,64}$/;

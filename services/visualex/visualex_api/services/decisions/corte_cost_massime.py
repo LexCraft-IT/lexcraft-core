@@ -44,6 +44,7 @@ import structlog
 
 from ...tools.article_suffixes import ARTICLE_ORDINAL_SUFFIXES
 from ...tools.config import PERSISTENT_CACHE_DIR
+from ...tools.failure_log import failure
 from ...tools.map import NORMATTIVA_URN_CODICI, act_default_annex, codice_urn
 from ...tools.sources import NORMATTIVA_RESOLVER, normalize_norm_urn
 from .corte_cost import _CP1252, _TIPI, PAGE_URL, _iso, _store_bundle
@@ -414,8 +415,7 @@ class CorteCostMassime:
             self._checked_at, self._failed_at = self.clock(), None
         except Exception as exc:  # a cancellation is not an Exception: it propagates
             self._failed_at = self.clock()
-            log.warning("Corte costituzionale massime not refreshed", error=str(exc),
-                        error_type=type(exc).__name__)
+            log.warning("Corte costituzionale massime not refreshed", **failure(exc))
             raise
 
     def _start_refresh(self) -> asyncio.Task:
@@ -458,7 +458,7 @@ class CorteCostMassime:
             built_at = await asyncio.to_thread(index_built_at, index)
         except sqlite3.DatabaseError as exc:
             # a damaged index: dropped, so the next request builds it again from the bundles
-            log.warning("Corte costituzionale massime index unreadable; dropped", error=str(exc))
+            log.warning("Corte costituzionale massime index unreadable; dropped", **failure(exc))
             index.unlink(missing_ok=True)
             self._checked_at = self._failed_at = None
             raise MassimeUnavailable(preparing=True) from None

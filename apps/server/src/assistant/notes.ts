@@ -1,4 +1,4 @@
-import type { AssistantNoteState, Highlight } from '@prisma/client';
+import type { AssistantNoteState, Highlight } from '../lib/db';
 import { z } from 'zod';
 import type { Request } from 'express';
 import { prisma } from '../lib/prisma';
@@ -160,6 +160,9 @@ type ItemForView = {
   noteEditedBy: string | null;
 };
 
+/** Entries asked for in one query: the local file's SQLite takes 999 bound values, and a list of dossiers has no limit of its own. */
+const TARGETS_PER_QUERY = 500;
+
 export async function assistantViewFor(req: Request, items: ItemForView[]): Promise<AssistantView | null> {
   if (req.delegation || !req.user) return null;
   if (!(await isSwitchOn('assistant_passages'))) return null;
@@ -170,17 +173,18 @@ export async function assistantViewFor(req: Request, items: ItemForView[]): Prom
     counts.set(itemId, c);
   };
   const targets = items.filter((i) => i.itemType === 'norm' || i.itemType === 'sentenza').map((i) => i.id);
-  if (targets.length > 0) {
+  const known = new Map(items.map((i) => [i.id, i]));
+  for (let from = 0; from < targets.length; from += TARGETS_PER_QUERY) {
+    const some = targets.slice(from, from + TARGETS_PER_QUERY);
     const groups = await prisma.highlight.groupBy({
       by: ['dossierItemId', 'noteState'],
-      where: { userId: req.user.id, dossierItemId: { in: targets }, noteState: { not: null } },
+      where: { userId: req.user.id, dossierItemId: { in: some }, noteState: { not: null } },
       _count: { _all: true },
     });
     for (const g of groups) if (g.dossierItemId && g.noteState) add(g.dossierItemId, g.noteState, g._count._all);
     // The assistant's note entries about them, in the same dossier (a moved note loses its entry).
-    const known = new Map(items.map((i) => [i.id, i]));
     const about = await prisma.dossierItem.findMany({
-      where: { aboutItemId: { in: targets }, noteState: { not: null }, dossier: { userId: req.user.id } },
+      where: { aboutItemId: { in: some }, noteState: { not: null }, dossier: { userId: req.user.id } },
       select: { id: true, dossierId: true, aboutItemId: true, noteState: true },
     });
     for (const note of about) {

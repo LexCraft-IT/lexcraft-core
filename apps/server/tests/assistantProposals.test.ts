@@ -62,17 +62,20 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
   beforeEach(async () => {
     alice = await createTestUser('d7b-alice');
     bob = await createTestUser('d7b-bob');
-    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Pratica' })).body.id;
+    dossierId = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Pratica' })).body.id;
     itemId = (await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send({ itemType: 'norm', title: 'Art. 1453', content: NORM })).body.id;
   });
 
   describe('the switch', () => {
-    it('is off by default: GET /features says so and every route answers 404', async () => {
+    it('is off by default, or when a row says so in local mode (G-839): GET /features says so and every route answers 404', async () => {
+      if (process.env.LEXCRAFT_MODE === 'local') {
+        for (const key of ['assistant_passages', 'assistant_glosses']) await prisma.appSwitch.create({ data: { key, enabled: false } });
+      }
       const features = await request(app).get('/api/features').set(authHeader(alice));
       expect(features.status).toBe(200);
-      expect(features.body).toEqual({ assistantPassages: false, assistantGlosses: false, lingoCourses: false, articleParts: false });
+      expect(features.body).toEqual({ assistantPassages: false, assistantGlosses: false, lingoCourses: false, lingoTraces: false, articleParts: false });
       // Public: the MCP server asks it with no token before a session lists its tools.
-      expect((await request(app).get('/api/features')).body).toEqual({ assistantPassages: false, assistantGlosses: false, lingoCourses: false, articleParts: false });
+      expect((await request(app).get('/api/features')).body).toEqual({ assistantPassages: false, assistantGlosses: false, lingoCourses: false, lingoTraces: false, articleParts: false });
       const p = await proposal(alice.id, itemId);
       for (const call of [
         request(app).get(`${base()}/proposals`),
@@ -96,19 +99,20 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
       const on = await request(app).put('/api/admin/switches/assistant_passages').set(authHeader(alice)).send({ enabled: true });
       expect(on.status).toBe(200);
       expect(on.body).toMatchObject({ key: 'assistant_passages', enabled: true });
-      expect((await request(app).get('/api/features').set(authHeader(bob))).body).toEqual({ assistantPassages: true, assistantGlosses: false, lingoCourses: false, articleParts: false });
+      expect((await request(app).get('/api/features').set(authHeader(bob))).body).toEqual({ assistantPassages: true, assistantGlosses: false, lingoCourses: false, lingoTraces: false, articleParts: false });
       const list = await request(app).get('/api/admin/switches').set(authHeader(alice));
       expect(list.body.switches).toEqual([
         expect.objectContaining({ key: 'assistant_passages', enabled: true }),
         // D8's, off until an admin switches it.
         expect.objectContaining({ key: 'assistant_glosses', enabled: false }),
         expect.objectContaining({ key: 'lingo_courses', enabled: false }),
+        expect.objectContaining({ key: 'lingo_traces', enabled: false }),
         expect.objectContaining({ key: 'article_parts', enabled: false }),
         expect.objectContaining({ key: 'forum_identity', enabled: false }),
       ]);
       const glosses = await request(app).put('/api/admin/switches/assistant_glosses').set(authHeader(alice)).send({ enabled: true });
       expect(glosses.body).toMatchObject({ key: 'assistant_glosses', enabled: true });
-      expect((await request(app).get('/api/features')).body).toEqual({ assistantPassages: true, assistantGlosses: true, lingoCourses: false, articleParts: false });
+      expect((await request(app).get('/api/features')).body).toEqual({ assistantPassages: true, assistantGlosses: true, lingoCourses: false, lingoTraces: false, articleParts: false });
       expect((await request(app).put('/api/admin/switches/nope').set(authHeader(alice)).send({ enabled: true })).status).toBe(404);
       expect((await request(app).put('/api/admin/switches/assistant_passages').set(authHeader(alice)).send({ enabled: 'yes' })).status).toBe(400);
     });
@@ -154,7 +158,7 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
 
     it('never answers another user’s dossier, entry or proposal', async () => {
       const p = await proposal(alice.id, itemId);
-      const other = (await request(app).post('/api/dossiers').set(authHeader(bob)).send({ name: 'Altro' })).body.id;
+      const other = (await request(app).post('/api/dossiers').set(authHeader(bob)).send({ kind: 'studio', name: 'Altro' })).body.id;
       const bobItem = (await request(app).post(`/api/dossiers/${other}/items`).set(authHeader(bob)).send({ itemType: 'norm', title: 'x', content: NORM })).body.id;
       expect((await request(app).get(`${base()}/proposals`).set(authHeader(bob))).body.detail).toBe('Pratica non trovata');
       expect((await request(app).put(`${base()}/proposals/${p.id}/state`).set(authHeader(bob)).send({ state: 'validated' })).status).toBe(404);
@@ -164,7 +168,7 @@ describe('D7b — the assistant’s proposals, for the web app', () => {
       expect(cross.status).toBe(404);
       expect(cross.body.detail).toBe('Proposta non trovata');
       // An entry of another dossier of hers.
-      const second = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Seconda' })).body.id;
+      const second = (await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Seconda' })).body.id;
       expect((await request(app).get(`/api/dossiers/${second}/items/${itemId}/proposals`).set(authHeader(alice))).body.detail).toBe('Voce non trovata');
       expect((await prisma.highlight.findUniqueOrThrow({ where: { id: p.id } })).noteState).toBe('proposed');
     });

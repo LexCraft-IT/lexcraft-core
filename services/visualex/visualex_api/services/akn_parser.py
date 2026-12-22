@@ -31,6 +31,7 @@ import structlog
 from lxml import etree
 
 from ..tools.article_suffixes import ARTICLE_ORDINAL_SUFFIXES, ARTICLE_SUFFIX_ALTERNATION
+from ..tools.failure_log import failure
 
 log = structlog.get_logger()
 
@@ -818,8 +819,7 @@ def parse_akn(xml: str) -> ParsedAct:
         # An empty body or an HTML error page reaches here. The caller treats an
         # article-less act as "AKN had nothing to say" and falls back to the
         # HTML path, so return that shape rather than propagating — but say so.
-        log.warning("AKN payload is not parseable XML",
-                    length=len(xml_bytes), error=str(exc))
+        log.warning("AKN payload is not parseable XML", length=len(xml_bytes), **failure(exc))
         return ParsedAct(title="")
     if root is None:
         log.warning("AKN payload parsed to no root element", length=len(xml_bytes))

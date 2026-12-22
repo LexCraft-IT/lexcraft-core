@@ -12,11 +12,11 @@ from visualex_api.services.massimario.identity import DecisionIdentity
 def test_the_reviews_key_is_the_golden_key(case):
     ref = case["input"]["reference"]
     identity = DecisionIdentity(ref["corte"], ref["numero"], ref["anno"], ref.get("archivio"),
-                                ref.get("sede"), ref.get("provvedimento"))
+                                ref.get("sede"), ref.get("provvedimento"), ref.get("data"))
     assert identity.key == case["identity"]["key"]["value"]
     # and the decision page's own model agrees
     assert identity.key == Identity(ref["corte"], ref["numero"], ref["anno"], ref.get("archivio"),
-                                    ref.get("sede"), ref.get("provvedimento")).key()
+                                    ref.get("sede"), ref.get("provvedimento"), ref.get("data")).key()
 
 
 @pytest.mark.parametrize("args", [
@@ -27,6 +27,12 @@ def test_the_reviews_key_is_the_golden_key(case):
     ("tar", 1, 2020, None, "atlantide", "sent"),
     ("tribunale_ue", 1, 1980),
     ("corte_suprema", 1, 2024),
+    # the ECtHR: no day, a day that is not one, a day before the application's year, an application before 1955
+    ("corte_edu", 43517, 2009),
+    ("corte_edu", 43517, 2009, None, None, None, "2013-02-31"),
+    ("corte_edu", 43517, 2009, None, None, None, "2008-12-31"),
+    ("corte_edu", 43517, 1954, None, None, None, "1960-01-01"),
+    ("corte_edu", 43517, 2009, "civile", None, None, "2013-01-08"),
 ])
 def test_an_impossible_identity_is_refused(args):
     with pytest.raises(ValueError):

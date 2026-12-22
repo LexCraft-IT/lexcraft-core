@@ -17,7 +17,6 @@ not import the scraper.
 """
 from __future__ import annotations
 
-import asyncio
 import html
 import re
 from datetime import date, datetime, timedelta, timezone
@@ -29,7 +28,10 @@ from bs4 import BeautifulSoup, Tag
 
 from ..tools.article_suffixes import ARTICLE_SUFFIX_ALTERNATION
 from ..tools.exceptions import ValidationError
+from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
+from ..tools.page_memo import PAGE_MEMO
+from .normattiva_fragments import fragment_meta_key
 from .akn_parser import comparable_article_key
 
 log = structlog.get_logger()
@@ -263,8 +265,9 @@ def extract_validity(
     if article:
         label = _LABEL.search(text[:400])
         if label is None or comparable_article_key(label.group(1)) != comparable_article_key(article):
-            log.info("Validity not read: the page is not the article asked for",
-                     asked=article, found=label.group(1) if label else None)
+            log.info("Validity not read: the page is not the article asked for")
+            log.debug("Validity not read: the page is not the article asked for",
+                      asked=article, found=label.group(1) if label else None)
             return None
 
     if valid_from is None:
@@ -288,8 +291,9 @@ def extract_validity(
         "act_updated": _read_act_updated(raw_html),
         "request_in_window": _in_window(day, valid_from, valid_to) if day else None,
     }
-    log.info("Validity read", state=state, valid_from=valid_from, valid_to=valid_to,
-             version=validity["version_number"], request_in_window=validity["request_in_window"])
+    # The window's days and the version number tell one article from another: debug only.
+    log.info("Validity read", state=state, request_in_window=validity["request_in_window"])
+    log.debug("Validity read", valid_from=valid_from, valid_to=valid_to, version=validity["version_number"])
     return validity
 
 
@@ -309,15 +313,30 @@ async def read_validity(
     if cache is None or not urn:
         return None
     try:
-        raw = await cache.get(urn)
-        if not isinstance(raw, str) or not raw:
-            return None
-        return await asyncio.to_thread(
-            extract_validity, raw, article=article, requested_date=requested_date,
+        # Computed once per stored page (`page_memo`): the state depends on today, so the day
+        # is part of the answer's name, and passed to the extractor that judges it.
+        today = _today_in_rome()
+        validity = await PAGE_MEMO.derive(
+            cache, urn, "validity", (article, requested_date, today.isoformat()),
+            lambda raw: extract_validity(raw, article=article, requested_date=requested_date, today=today),
         )
+        if (validity is not None and validity.get("act_updated") is None
+                and not re.search(r"!vig=\d|@originale", urn)):
+            # A fragment (only ever for the text in force) has no head: the day the act was last
+            # updated comes from its index (G-652).
+            meta = await cache.get(fragment_meta_key(urn))
+            if isinstance(meta, dict) and meta.get("act_updated"):
+                validity = dict(validity, act_updated=meta["act_updated"])
+        return validity
     except Exception as exc:  # noqa: BLE001 - best effort by contract
-        log.warning("Validity could not be read", error=str(exc), urn=str(urn)[:100])
+        log.warning("Validity could not be read", **failure(exc))
+        log.debug("Validity could not be read", urn=str(urn)[:100])
         return None
+
+
+def read_act_updated(raw_html: Optional[str]) -> Optional[str]:
+    """The day the act was last updated, from a whole page's head, or None."""
+    return _read_act_updated(raw_html) if isinstance(raw_html, str) and raw_html else None
 
 
 def is_historical_request(version: Any, version_date: Any) -> bool:

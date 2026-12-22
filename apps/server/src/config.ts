@@ -1,6 +1,8 @@
 import dotenv from 'dotenv';
 
-dotenv.config();
+// Not in the desktop app's local mode: its entry point sets every variable it needs, and a `.env` in whatever folder
+// the process started from must not set the others.
+if (process.env.LEXCRAFT_MODE !== 'local') dotenv.config();
 
 const readBoolean = (value: string | undefined, defaultValue = false): boolean => {
   if (value === undefined) return defaultValue;
@@ -46,6 +48,17 @@ export const config = {
     userPoints: parseInt(process.env.SCRAPE_QUOTA_POINTS || '300', 10),
     windowSeconds: parseInt(process.env.SCRAPE_QUOTA_WINDOW_SECONDS || '60', 10),
     ipPoints: parseInt(process.env.SCRAPE_IP_POINTS || '1200', 10),
+    // The norms without a login (G-774): 60 readings every 10 minutes and 300 a day per address. 0 shuts it.
+    anonymous: (process.env.SCRAPE_ANON_SHORT_POINTS ?? '60') === '0' ? undefined : {
+      shortPoints: parseInt(process.env.SCRAPE_ANON_SHORT_POINTS || '60', 10),
+      shortWindowSeconds: parseInt(process.env.SCRAPE_ANON_SHORT_WINDOW_SECONDS || '600', 10),
+      dayPoints: parseInt(process.env.SCRAPE_ANON_DAY_POINTS || '300', 10),
+      // The other requests without a login (reading the search field, an act's data, the aliases): a wider cap.
+      otherShortPoints: parseInt(process.env.SCRAPE_ANON_OTHER_SHORT_POINTS || '300', 10),
+      otherDayPoints: parseInt(process.env.SCRAPE_ANON_OTHER_DAY_POINTS || '1500', 10),
+      // Every reader without a login together, per short window: the cap on a quota multiplied by many addresses.
+      globalPoints: parseInt(process.env.SCRAPE_ANON_GLOBAL_POINTS || '3000', 10),
+    },
   },
 
   merlt: {

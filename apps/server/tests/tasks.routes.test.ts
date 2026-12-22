@@ -4,6 +4,7 @@ import { addDays, romeDay } from '../src/lingo/studyDay';
 import { RECURRENCE_RULES } from '../src/tasks/recurrence';
 import { completeTask, listTasks, sweepTrashedTasks, TASK_TRASH_RETENTION_MS } from '../src/tasks/tasks';
 import { trashDossier, BY_THE_USER } from '../src/trash/trash';
+import { forUpdate } from '../src/lib/sqlDialect';
 
 // The planner's tasks (wave 1): routes, views, subtasks, ticks, repetition, trash.
 
@@ -29,7 +30,7 @@ async function view(user: TestUser, name: string, dossierId?: string) {
 const titles = (body: { tasks: { title: string }[] }) => body.tasks.map((task) => task.title).sort();
 
 async function dossierWithItem(user: TestUser, name = 'Pratica') {
-  const dossier = await prisma.dossier.create({ data: { name, userId: user.id } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', name, userId: user.id } });
   const item = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'Nota', position: 0 } });
   return { dossier, item };
 }
@@ -87,7 +88,7 @@ describe('creating a task', () => {
     const child = await created(user, { title: 'Bozza', parentId: parent.id });
     expect(child).toMatchObject({ parent_id: parent.id, dossier_id: dossier.id, position: 0 });
 
-    const elsewhere = await prisma.dossier.create({ data: { name: 'Altro', userId: user.id } });
+    const elsewhere = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altro', userId: user.id } });
     expect((await post(user, { title: 'x', parentId: parent.id, dossierId: elsewhere.id })).status).toBe(400);
     expect((await post(user, { title: 'x', parentId: parent.id, dossierId: null })).status).toBe(400);
     // An entry of another dossier, and an entry with no dossier.
@@ -207,7 +208,7 @@ describe('changing a task', () => {
   it('moves a task and its subtasks to another dossier, without their entries', async () => {
     const user = await createTestUser('tasks-move');
     const { dossier, item } = await dossierWithItem(user);
-    const other = await prisma.dossier.create({ data: { name: 'Altra pratica', userId: user.id } });
+    const other = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra pratica', userId: user.id } });
     const parent = await created(user, { title: 'p', dossierId: dossier.id, dossierItemId: item.id });
     const child = await created(user, { title: 'c', parentId: parent.id });
     await prisma.task.update({ where: { id: child.id }, data: { dossierItemId: item.id } });
@@ -227,7 +228,7 @@ describe('changing a task', () => {
   it('refuses to keep an entry of the old dossier when the task moves', async () => {
     const user = await createTestUser('tasks-move-entry');
     const { dossier, item } = await dossierWithItem(user);
-    const other = await prisma.dossier.create({ data: { name: 'Altra pratica', userId: user.id } });
+    const other = await prisma.dossier.create({ data: { kind: 'studio', name: 'Altra pratica', userId: user.id } });
     const task = await created(user, { title: 't', dossierId: dossier.id, dossierItemId: item.id });
     const host = await created(user, { title: 'h', dossierId: other.id });
     const put = (body: Record<string, unknown>) => request(app).put(`/api/tasks/${task.id}`).set(authHeader(user)).send(body);
@@ -488,7 +489,7 @@ describe('a dossier going to the trash while one of its tasks changes', () => {
     let trashing: Promise<{ trashId: string }> | undefined;
     // An edit in flight on another connection: the row locked and changed, not yet committed.
     await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${task.id} FOR UPDATE`;
+      await tx.$queryRaw`SELECT id FROM tasks WHERE id = ${task.id}${forUpdate()}`;
       await tx.task.update({ where: { id: task.id }, data: { title: 'dopo' } });
       trashing = trashDossier(user.id, dossier.id, null, BY_THE_USER);
       await new Promise((resolve) => setTimeout(resolve, 500));

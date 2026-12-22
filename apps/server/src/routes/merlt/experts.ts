@@ -1,8 +1,9 @@
 import { Router } from 'express';
 import type { Request, Response } from 'express';
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../../lib/db';
 import { prisma } from '../../lib/prisma';
 import { authenticate } from '../../middleware/auth';
+import { MERLT_QUESTIONS_PER_HOUR, perUserLimit } from '../../middleware/rateLimiter';
 import { internalAuth } from '../../middleware/internalAuth';
 import { consentGuard } from '../../services/merlt/consentGuard';
 import { contributionGuard } from '../../services/merlt/contributionGuard';
@@ -252,7 +253,11 @@ async function requireTraceOwner(res: Response, userId: string, traceId: string)
   return false;
 }
 
-router.post('/experts/query', authenticate, consentGuard, async (req: Request, res: Response): Promise<void> => {
+// A question runs four experts and a synthesis, each a paid model call: a count of its own per user (the query, its
+// asynchronous twin and a refinement share it).
+const limitQuestions = perUserLimit('rl:merlt-questions', MERLT_QUESTIONS_PER_HOUR, 3600);
+
+router.post('/experts/query', authenticate, limitQuestions, consentGuard, async (req: Request, res: Response): Promise<void> => {
   if (!req.user) {
     res.status(401).json({ detail: 'Authentication required' });
     return;
@@ -295,7 +300,7 @@ router.post('/experts/query', authenticate, consentGuard, async (req: Request, r
  * sweeper is the safety net that eventually flips it to timeout. The FE
  * starts polling GET /experts/jobs/:jobId/status regardless.
  */
-router.post('/experts/query/async', authenticate, consentGuard, async (req: Request, res: Response): Promise<void> => {
+router.post('/experts/query/async', authenticate, limitQuestions, consentGuard, async (req: Request, res: Response): Promise<void> => {
   if (!req.user) {
     res.status(401).json({ detail: 'Authentication required' });
     return;
@@ -580,7 +585,7 @@ router.post('/experts/feedback/relation', authenticate, contributionGuard, async
   }
 });
 
-router.post('/experts/refine', authenticate, consentGuard, async (req: Request, res: Response): Promise<void> => {
+router.post('/experts/refine', authenticate, limitQuestions, consentGuard, async (req: Request, res: Response): Promise<void> => {
   if (!req.user) {
     res.status(401).json({ detail: 'Authentication required' });
     return;

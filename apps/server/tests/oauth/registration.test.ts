@@ -27,7 +27,7 @@ describe('GET /.well-known/oauth-authorization-server', () => {
       ],
       token_endpoint_auth_methods_supported: ['none', 'client_secret_basic'],
       scopes_supported: [
-        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write',
+        'dossier:read', 'dossier:write', 'dossier:text', 'lingo:cards:read', 'lingo:cards:write', 'lingo:courses:read', 'lingo:courses:write', 'lingo:traces:read',
         'content:delete',
       ],
       authorization_response_iss_parameter_supported: true,
@@ -68,6 +68,26 @@ describe('POST /oauth/register', () => {
     expect(response.status).toBe(201);
   });
 
+  it("accepts VS Code's and ChatGPT's registrations as they send them (T214)", async () => {
+    const vscode = await registerClient({
+      redirect_uris: ['https://insiders.vscode.dev/redirect', 'https://vscode.dev/redirect', 'http://127.0.0.1/', 'http://127.0.0.1:33418/'],
+    });
+    expect(vscode.status).toBe(201);
+    const chatgpt = await registerClient({ redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'] });
+    expect(chatgpt.status).toBe(201);
+  });
+
+  // MCP 2026-07-28 asks clients to send `application_type` (SEP-837): an OpenID provider would refuse a loopback
+  // redirect from a client it takes for a web one. This server is not one and attaches no rule to the field.
+  it('accepts a registration that says its application_type, native or web', async () => {
+    const native = await registerClient({ application_type: 'native' });
+    expect(native.status).toBe(201);
+    expect(native.body.redirect_uris).toEqual([LOOPBACK_REDIRECT]);
+    const web = await registerClient({ application_type: 'web', redirect_uris: ['https://claude.ai/api/mcp/auth_callback'] });
+    expect(web.status).toBe(201);
+    expect(web.body.token_endpoint_auth_method).toBe('none');
+  });
+
   it('refuses an HTTPS callback outside the allow-list', async () => {
     const response = await registerClient({ redirect_uris: ['https://evil.test/callback'] });
     expect(response.status).toBe(400);
@@ -97,6 +117,26 @@ describe('POST /oauth/register', () => {
     expect(response.body.client_name).not.toMatch(/[‮\u0000]/);
     expect(response.body.client_name.length).toBeLessThanOrEqual(80);
     expect(cleanClientName('‮⁦')).toBeUndefined();
+    // Every character that is drawn as nothing: zero-width marks, the word joiner, the soft hyphen, the Arabic
+    // letter mark, the tag characters. With them «Claude» could be two different names that read the same.
+    expect(cleanClientName('Cl\u200ba\u200cu\u200dd\u2060e')).toBe('Claude');
+    expect(cleanClientName('Cl\u061cau\u00adde\u{e0041}\u{e007f}')).toBe('Claude');
+    expect(cleanClientName('\ufeffClaude Code')).toBe('Claude Code');
+    // What is drawn stays: accents, other scripts, emoji.
+    expect(cleanClientName('Caffè 法律 ⚖')).toBe('Caffè 法律 ⚖');
+    // Characters that are letters or symbols by their class and are drawn as a blank: a name made of them is no name.
+    expect(cleanClientName('\u3164\u115f\u1160\uffa0\u2800')).toBeUndefined();
+    expect(cleanClientName('Cla\u3164ude\ufffc')).toBe('Claude');
+    // Something to read in it: a letter or a digit.
+    expect(cleanClientName('⚖ — …')).toBeUndefined();
+    // Private-use and unassigned characters, and half a surrogate pair (which the database cannot store either).
+    expect(cleanClientName('Cla\ue000u\ud83dde')).toBe('Claude');
+    // Marks piled on one letter are cut to three.
+    expect(cleanClientName(`a${'\u0301'.repeat(60)}b`)).toBe(`a${'\u0301'.repeat(3)}b`);
+    // Cut by characters, never through one: the 80th is whole.
+    const long = cleanClientName(`${'a'.repeat(79)}😀😀`);
+    expect(long).toBe(`${'a'.repeat(79)}😀`);
+    expect(long?.isWellFormed()).toBe(true);
   });
 
   it('stops a flood from one address', async () => {

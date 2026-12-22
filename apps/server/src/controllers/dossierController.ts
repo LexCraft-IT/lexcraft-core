@@ -1,17 +1,22 @@
 import { Request, Response } from 'express';
-import { Prisma, DossierItemType } from '@prisma/client';
-import { createHash } from 'node:crypto';
+import { Prisma, DossierItemType } from '../lib/db';
+import { createHash, randomUUID } from 'node:crypto';
 import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { boundedTags, boundedText, parseBody } from '../utils/bodyLimits';
 import { atMostUnits } from '../utils/utf16Length';
-import { AppError } from '../middleware/errorHandler';
-import { assertDossierRoom } from '../utils/dossierCaps';
+import { ZodError } from 'zod';
+import { AppError, validationDetail } from '../middleware/errorHandler';
+import { chargeWrites } from '../middleware/rateLimiter';
+import { assertDossierRoom, formatThousands, itemRoom, MAX_ITEMS_PER_DOSSIER } from '../utils/dossierCaps';
 import { resolveReferences } from '../norms/resolveReference';
 import { decisionKeyOf, resolveDecisionReferences, type DecisionOutcome } from '../norms/resolveDecisions';
 import { citeStoredAct } from '../norms/citation';
 import { citeDecision, citeStoredItem } from '../norms/decisionCitation';
-import { decisionItemContentSchema, parseDecisionItemContent } from '../schemas/decisionItem';
+import { decisionItemContentSchema, parseDecisionItemContent, withoutClientName, type DecisionItemContent } from '../schemas/decisionItem';
+import { withSourceName } from '../norms/eduSourceName';
+import { measureItemContentSchema, parseMeasureItemContent } from '../schemas/measureItem';
+import { citeMeasure, measureKeyOf } from '../norms/measures';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { citeRecital } from '../norms/recital';
 import { BY_THE_USER, trashDossier, trashDossierItems } from '../trash/trash';
@@ -19,6 +24,7 @@ import { importStudyDossiers, spendStudyImport } from '../services/studyImport';
 import { readableContent } from '../utils/publishedContent';
 import { assistantFieldsOf, assistantViewFor, type AssistantView } from '../assistant/notes';
 import { partOf } from '../norms/parts';
+import { defaultDossierKind, practiceDossiersHidden, reachableDossiers, refusePracticeKind } from '../middleware/practiceGate';
 
 /** Who created a row: the connected application when the request is delegated, else nobody (the user). */
 export function provenanceFromRequest(req: Request) {
@@ -113,6 +119,14 @@ export async function serializeItemFor(req: Request, item: ItemRow) {
   return serializeItem(item, await assistantViewFor(req, [item]), hidesNoteText(req), hidesNormText(req));
 }
 
+/** Several entries' answers, with one view of the assistant's notes for all of them. */
+async function serializeItemsFor(req: Request, items: ItemRow[]) {
+  const view = await assistantViewFor(req, items);
+  const hideNotes = hidesNoteText(req);
+  const hideNormText = hidesNormText(req);
+  return items.map((item) => serializeItem(item, view, hideNotes, hideNormText));
+}
+
 /** Dossiers' answers, with one view of the assistant's notes for all their entries. */
 async function serializeDossiersFor(req: Request, dossiers: Parameters<typeof serializeDossier>[0][]) {
   const view = await assistantViewFor(req, dossiers.flatMap((d) => d.items));
@@ -192,18 +206,21 @@ const updateDossierSchema = z.object({
   kind: dossierKindSchema.optional(),
 });
 
+// An entry's position is a Postgres integer: a fraction or a number past its range is a 400, not a failed write.
+const itemPosition = z.number().int().min(-2_147_483_648).max(2_147_483_647);
+
 const createDossierItemSchema = z.object({
-  itemType: z.enum(['norm', 'note', 'section', 'sentenza']),
+  itemType: z.enum(['norm', 'note', 'section', 'sentenza', 'provvedimento']),
   title: boundedText(1_000, 'titolo').min(1),
   content: z.any().optional(),
-  position: z.number().optional(),
+  position: itemPosition.optional(),
   status: z.enum(['unread', 'reading', 'important', 'done']).optional(),
 });
 
 const updateDossierItemSchema = z.object({
   title: boundedText(1_000, 'titolo').min(1).optional(),
   content: z.any().optional(),
-  position: z.number().optional(),
+  position: itemPosition.optional(),
   status: z.enum(['unread', 'reading', 'important', 'done']).optional(),
   // A note's article (or null to detach it): how the web app reattaches a note
   // to an article it restored with a new id. User session only: this route is
@@ -220,7 +237,9 @@ const moveDossierItemSchema = z.object({
  */
 export const listDossiers = async (req: Request, res: Response) => {
   const dossiers = await prisma.dossier.findMany({
-    where: { userId: req.user!.id },
+    // Online, study dossiers only: the practices are the desktop app's (T170 for a connected application, G-800 for
+    // the web). The desktop app's own server lists them all, but to a connected application.
+    where: { userId: req.user!.id, ...(req.delegation ? { kind: 'studio' as const } : reachableDossiers()), ...(await practiceDossiersHidden(req)) },
     include: DOSSIER_INCLUDE,
     orderBy: { createdAt: 'desc' },
   });
@@ -235,7 +254,7 @@ export const getDossier = async (req: Request, res: Response) => {
   const { id } = req.params;
 
   const dossier = await prisma.dossier.findFirst({
-    where: { id, userId: req.user!.id },
+    where: { id, userId: req.user!.id, ...reachableDossiers() },
     include: DOSSIER_INCLUDE,
   });
 
@@ -251,6 +270,7 @@ export const getDossier = async (req: Request, res: Response) => {
  */
 export const createDossier = async (req: Request, res: Response) => {
   const data = parseBody(createDossierSchema, req.body);
+  refusePracticeKind(data.kind, req);
 
   const dossier = await prisma.$transaction(async (tx) => {
     await assertDossierRoom(tx, req.user!.id, { dossiers: 1 });
@@ -260,7 +280,7 @@ export const createDossier = async (req: Request, res: Response) => {
         description: data.description,
         color: data.color,
         tags: data.tags ?? [],
-        kind: data.kind ?? 'lavoro',
+        kind: data.kind ?? defaultDossierKind(req),
         userId: req.user!.id,
         ...provenanceFromRequest(req),
       },
@@ -277,10 +297,11 @@ export const createDossier = async (req: Request, res: Response) => {
 export const updateDossier = async (req: Request, res: Response) => {
   const { id } = req.params;
   const data = parseBody(updateDossierSchema, req.body);
+  refusePracticeKind(data.kind, req);
 
-  // Check ownership
+  // Check ownership (online, of a study dossier: `practiceGate` answers a practice first, this holds it again)
   const existing = await prisma.dossier.findFirst({
-    where: { id, userId: req.user!.id },
+    where: { id, userId: req.user!.id, ...reachableDossiers() },
   });
 
   if (!existing) {
@@ -360,16 +381,41 @@ function recitalItem(content: unknown): { content: Prisma.InputJsonObject; title
 }
 
 /**
+ * One entry as an add checks it, before anything is written: the schema (a field over its limit refused in its
+ * Italian words), a decision's content (its identity, design 2026-10-01 §6) and a recital's (spec 2026-11-17 §6.2)
+ * checked, the title set from them. Throws what the single route answers. Shared by the single add and the bulk.
+ */
+function prepareItem(body: unknown) {
+  const data = parseBody(createDossierItemSchema, body);
+  // A decision and an authority's measure are checked by their item schemas, and titled by their labels. A case's
+  // name (the ECtHR's) is the source's: whatever the request holds is dropped here, and the routes that can ask the
+  // source set it after (`withSourceNameOf`); the bulk, which asks nothing, writes none.
+  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(withoutClientName(data.content))
+    : data.itemType === 'provvedimento' ? parseMeasureItemContent(data.content) : null;
+  const recital = data.itemType === 'norm' && isRecitalContent(data.content) ? recitalItem(data.content) : null;
+  return {
+    itemType: data.itemType as DossierItemType,
+    title: decision ? decision.etichetta : recital ? recital.title : data.title,
+    // As the single add always wrote it: no content is a plain null.
+    content: (decision ?? recital?.content ?? (data.content || null)) as Prisma.InputJsonValue,
+    position: data.position,
+    status: data.status,
+  };
+}
+
+/** A prepared decision with the case's name the source gives for it (G-745), its title following its label. */
+async function withSourceNameOf(prepared: ReturnType<typeof prepareItem>): Promise<ReturnType<typeof prepareItem>> {
+  if (prepared.itemType !== 'sentenza') return prepared;
+  const decision = await withSourceName(prepared.content as unknown as DecisionItemContent);
+  return { ...prepared, title: decision.etichetta, content: decision as unknown as Prisma.InputJsonValue };
+}
+
+/**
  * Add item to dossier
  */
 export const addDossierItem = async (req: Request, res: Response) => {
   const { id } = req.params;
-  const data = parseBody(createDossierItemSchema, req.body);
-
-  // A decision's content is its identity: checked before anything is written (design 2026-10-01 §6).
-  const decision = data.itemType === 'sentenza' ? parseDecisionItemContent(data.content) : null;
-  // So is a recital's (spec 2026-11-17 §6.2).
-  const recital = data.itemType === 'norm' && isRecitalContent(data.content) ? recitalItem(data.content) : null;
+  const checked = prepareItem(req.body);
 
   // Check ownership
   const dossier = await prisma.dossier.findFirst({
@@ -380,7 +426,15 @@ export const addDossierItem = async (req: Request, res: Response) => {
     throw new AppError(404, 'Dossier not found');
   }
 
+  // Outside the transaction: a decision of the ECtHR asks its source for the case's name.
+  const prepared = await withSourceNameOf(checked);
   const item = await prisma.$transaction(async (tx) => {
+    // The lookup above can take seconds: read again, in the transaction, that the dossier is still there (it may
+    // have gone to the trash meanwhile), as `/decisions` does. A read with no lock, so the account's row is still
+    // the first lock `assertDossierRoom` takes.
+    if (prepared !== checked && !(await tx.dossier.findFirst({ where: { id, userId: req.user!.id }, select: { id: true } }))) {
+      throw new AppError(404, 'Dossier not found');
+    }
     await assertDossierRoom(tx, req.user!.id, { items: 1, into: { dossierId: id, items: 1 } });
     const maxPos = await tx.dossierItem.aggregate({
       where: { dossierId: id },
@@ -389,17 +443,113 @@ export const addDossierItem = async (req: Request, res: Response) => {
     return tx.dossierItem.create({
       data: {
         dossierId: id,
-        itemType: data.itemType as DossierItemType,
-        title: decision ? decision.etichetta : recital ? recital.title : data.title,
-        content: decision ?? recital?.content ?? (data.content || null),
-        position: data.position ?? (maxPos._max.position ?? -1) + 1,
-        ...(data.status !== undefined && { status: data.status }),
+        itemType: prepared.itemType,
+        title: prepared.title,
+        content: prepared.content,
+        position: prepared.position ?? (maxPos._max.position ?? -1) + 1,
+        ...(prepared.status !== undefined && { status: prepared.status }),
         ...provenanceFromRequest(req),
       },
     });
   });
 
   res.status(201).json(await serializeItemFor(req, item));
+};
+
+/** Entries per bulk request: a dossier's whole cap. */
+export const MAX_BULK_ITEMS = MAX_ITEMS_PER_DOSSIER;
+/** Entries a bulk request carries for the one write point every request costs; each 50 more cost one more. */
+export const BULK_ITEMS_PER_WRITE = 50;
+
+const bulkItemsSchema = z.object({
+  items: z.array(z.unknown()).min(1, 'Nessuna voce da aggiungere.')
+    .max(MAX_BULK_ITEMS, `Al massimo ${formatThousands(MAX_BULK_ITEMS)} voci per richiesta.`),
+});
+
+/** Why one entry of a bulk write was refused: the single route's code and its words. */
+function entryRefusal(err: unknown): { error: string; detail: string } {
+  if (err instanceof AppError) return { error: err.code ?? 'invalid', detail: err.message };
+  if (err instanceof ZodError) return { error: 'invalid', detail: validationDetail(err) };
+  throw err;
+}
+
+/**
+ * A dossier's entries in one request (G-595, the owner's words: «il server riceve tutte le voci in una richiesta,
+ * applica i limiti della G-576 in una volta e risponde con quante sono entrate»). One transaction: every entry is
+ * checked as a single add checks it; the caps once, for the batch, the account's row locked first; the entries that
+ * hold go in, in order, up to the room left, after the dossier's last entry. The answer says how many entered and,
+ * for each one that did not (by its index in the request), why: the single route's code and Italian sentence, or
+ * the cap's.
+ *
+ * At most `MAX_BULK_ITEMS` entries and 8 MB per request (app.ts): beyond that a client sends several requests, in
+ * order. On the write limiter it costs one write, as any request, plus one for each `BULK_ITEMS_PER_WRITE` entries
+ * past the first 50: a full batch of 2,000 costs 40 of the 200 writes a minute, so at most five a minute, 10,000
+ * entries, the account's own ceiling. Session only: not in the delegated table.
+ */
+export const addDossierItemsBulk = async (req: Request, res: Response) => {
+  const { id } = req.params;
+  const userId = req.user!.id;
+  const { items } = parseBody(bulkItemsSchema, req.body);
+  const extra = Math.ceil(Math.max(0, items.length - BULK_ITEMS_PER_WRITE) / BULK_ITEMS_PER_WRITE);
+  if (!(await chargeWrites(req, res, extra))) return;
+
+  const dossier = await prisma.dossier.findFirst({ where: { id, userId }, select: { id: true } });
+  if (!dossier) throw new AppError(404, 'Dossier not found');
+
+  const valid: { index: number; entry: ReturnType<typeof prepareItem> }[] = [];
+  const refused: { index: number; error: string; detail: string }[] = [];
+  items.forEach((body, index) => {
+    try {
+      valid.push({ index, entry: prepareItem(body) });
+    } catch (err) {
+      refused.push({ index, ...entryRefusal(err) });
+    }
+  });
+
+  // Each entry's id is set here, so the answer can say which entry of the request each created one is.
+  const indexOf = new Map<string, number>();
+  const created = await prisma.$transaction(async (tx) => {
+    const { room, refusalAfter } = await itemRoom(tx, userId, id);
+    const fits = valid.slice(0, room);
+    // The cap's sentence as a single add would read it after these went in («Questa ne ha già 2.000.»).
+    const refusal = refusalAfter(fits.length);
+    for (const over of valid.slice(room)) refused.push({ index: over.index, ...refusal });
+    if (fits.length === 0) return [];
+    const last = await tx.dossierItem.aggregate({ where: { dossierId: id }, _max: { position: true } });
+    // As one add after another: an entry without a position goes after the last one, its own or one the
+    // request set.
+    let next = (last._max.position ?? -1) + 1;
+    const provenance = provenanceFromRequest(req);
+    return tx.dossierItem.createManyAndReturn({
+      data: fits.map(({ index, entry }) => {
+        const itemId = randomUUID();
+        indexOf.set(itemId, index);
+        const position = entry.position ?? next;
+        next = Math.max(next, position + 1);
+        return {
+          id: itemId,
+          dossierId: id,
+          itemType: entry.itemType,
+          title: entry.title,
+          content: entry.content,
+          position,
+          ...(entry.status !== undefined && { status: entry.status }),
+          ...provenance,
+        };
+      }),
+    });
+  }, { maxWait: 10_000, timeout: 60_000 });
+
+  refused.sort((a, b) => a.index - b.index);
+  const ordered = created.sort((a, b) => indexOf.get(a.id)! - indexOf.get(b.id)!);
+  const serialized = await serializeItemsFor(req, ordered);
+  res.status(created.length > 0 ? 201 : 200).json({
+    entered: created.length,
+    total: items.length,
+    // In the request's order, each with its index in the request.
+    items: serialized.map((item, i) => ({ index: indexOf.get(ordered[i].id)!, ...item })),
+    refused,
+  });
 };
 
 /**
@@ -499,9 +649,12 @@ export const updateDossierItem = async (req: Request, res: Response) => {
     // which keeps the original and stamps the edit: here its content stays as stored. The web sends the whole
     // content back with a change of star or position, and that must never make the note «modificata da te».
     if (existing?.noteState) delete data.content;
-    if (existing?.itemType === 'sentenza') {
+    if (existing?.itemType === 'sentenza' || existing?.itemType === 'provvedimento') {
       if (data.content !== undefined) {
-        const decision = parseDecisionItemContent(data.content);
+        // A decision's name is the source's: kept when the item still names the same judgment, else asked of the source.
+        const decision = existing.itemType === 'sentenza'
+          ? await withSourceName(parseDecisionItemContent(withoutClientName(data.content)), existing.content)
+          : parseMeasureItemContent(data.content);
         data.content = decision;
         data.title = decision.etichetta;
       } else {
@@ -583,8 +736,8 @@ export const moveDossierItem = async (req: Request, res: Response) => {
   // needs the same check or an authenticated user could file an item into — or
   // pull one out of — a dossier they do not own.
   const [source, target] = await Promise.all([
-    prisma.dossier.findFirst({ where: { id, userId: req.user!.id }, select: { id: true } }),
-    prisma.dossier.findFirst({ where: { id: targetDossierId, userId: req.user!.id }, select: { id: true } }),
+    prisma.dossier.findFirst({ where: { id, userId: req.user!.id, ...reachableDossiers() }, select: { id: true } }),
+    prisma.dossier.findFirst({ where: { id: targetDossierId, userId: req.user!.id, ...reachableDossiers() }, select: { id: true } }),
   ]);
 
   if (!source || !target) {
@@ -820,6 +973,20 @@ const addDecisionsSchema = z.object({
 
 type DecisionResultOutcome = Exclude<DecisionOutcome, 'resolved'> | 'added' | 'already_present';
 
+/** The item types a key tells apart in a dossier: a decision's and a measure's keys never meet (a
+ *  court's name opens one, an authority's the other). */
+const KEYED_TYPES: DossierItemType[] = ['sentenza', 'provvedimento'];
+
+/** The key of a stored decision or measure; none for a content its schema refuses. */
+function storedKey(item: { itemType: DossierItemType; content: unknown }): string[] {
+  if (item.itemType === 'provvedimento') {
+    const measure = measureItemContentSchema.safeParse(item.content);
+    return measure.success ? [measureKeyOf(measure.data)] : [];
+  }
+  const decision = decisionItemContentSchema.safeParse(item.content);
+  return decision.success ? [decisionKeyOf(decision.data)] : [];
+}
+
 /**
  * Adds court decisions to a dossier from references in words («Cass. civ., sez. un., n.
  * 31310/2024»), 1 to 10 per call (design 2026-10-12 §2.2). The Python API reads the words and
@@ -828,23 +995,22 @@ type DecisionResultOutcome = Exclude<DecisionOutcome, 'resolved'> | 'added' | 'a
  * stop the others. The confirmed ones are created in one transaction as `sentenza` items, after
  * the dossier's last item, with the label the server computes; a decision already in the dossier
  * (by its key) or twice in the call is added once. Nothing is updated, moved or deleted.
+ *
+ * The words may name a measure of an authority instead (the Garante privacy, CONSOB; design
+ * 2026-12-12 §7): it is confirmed at its source and stored the same way, as a `provvedimento`
+ * item. A document the authority publishes without a number is read and not stored (`not_storable`).
  */
 export const addDossierDecisions = async (req: Request, res: Response) => {
   const { references } = addDecisionsSchema.parse(req.body);
   const dossier = await prisma.dossier.findFirst({
     where: { id: req.params.id, userId: req.user!.id },
-    include: { items: { where: { itemType: 'sentenza' }, select: { content: true } } },
+    include: { items: { where: { itemType: { in: KEYED_TYPES } }, select: { itemType: true, content: true } } },
   });
   if (!dossier) throw new AppError(404, 'Dossier not found');
 
   const resolutions = await resolveDecisionReferences(references);
-  // The decisions already kept, by key; a stored content the schema refuses names none.
-  const present = new Set(
-    dossier.items.flatMap((item) => {
-      const parsed = decisionItemContentSchema.safeParse(item.content);
-      return parsed.success ? [decisionKeyOf(parsed.data)] : [];
-    }),
-  );
+  // The decisions and the measures already kept, by key; a stored content the schema refuses names none.
+  const present = new Set(dossier.items.flatMap(storedKey));
 
   type DecisionResult = {
     reference: string; outcome: DecisionResultOutcome; citation?: string; court?: string; candidates?: string[]; detail?: string; itemId?: string;
@@ -859,8 +1025,7 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
         ...(resolution.candidates ? { candidates: resolution.candidates } : {}),
       };
     }
-    const decision = resolution.decision!;
-    const citation = citeDecision(decision);
+    const citation = resolution.measure ? citeMeasure(resolution.measure) : citeDecision(resolution.decision!);
     if (present.has(resolution.key!)) return { ...base, outcome: 'already_present', citation };
     present.add(resolution.key!);
     toCreate.push(index);
@@ -873,13 +1038,10 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
       // now (another call may have added the same decision, or the dossier may be gone).
       const current = await tx.dossier.findFirst({
         where: { id: dossier.id, userId: req.user!.id },
-        include: { items: { where: { itemType: 'sentenza' }, select: { content: true } } },
+        include: { items: { where: { itemType: { in: KEYED_TYPES } }, select: { itemType: true, content: true } } },
       });
       if (!current) throw new AppError(404, 'Dossier not found');
-      const kept = new Set(current.items.flatMap((item) => {
-        const parsed = decisionItemContentSchema.safeParse(item.content);
-        return parsed.success ? [decisionKeyOf(parsed.data)] : [];
-      }));
+      const kept = new Set(current.items.flatMap(storedKey));
       // The caps, on what this call will add: a decision already present adds nothing. The reads above take no lock,
       // so the account's row is still the first lock of this transaction.
       const adding = toCreate.filter((index) => !kept.has(resolutions[index].key!)).length;
@@ -893,12 +1055,13 @@ export const addDossierDecisions = async (req: Request, res: Response) => {
           continue;
         }
         // Checked by the item schema like any other write, the label recomputed (D9).
-        const decision = parseDecisionItemContent(resolutions[index].decision);
+        const measure = resolutions[index].measure;
+        const decision = measure ? parseMeasureItemContent(measure) : parseDecisionItemContent(resolutions[index].decision);
         rows.push(
           await tx.dossierItem.create({
             data: {
               dossierId: dossier.id,
-              itemType: 'sentenza',
+              itemType: measure ? 'provvedimento' : 'sentenza',
               title: decision.etichetta,
               content: decision as unknown as Prisma.InputJsonValue,
               position: position++,

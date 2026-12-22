@@ -1,11 +1,12 @@
-import { Router } from 'express';
+import express, { Router } from 'express';
 import * as dossierController from '../controllers/dossierController';
 import { authenticate } from '../middleware/auth';
+import { practiceGate } from '../middleware/practiceGate';
 
 const router = Router();
 
 // All dossier routes require authentication
-router.use(authenticate);
+router.use(authenticate, practiceGate);
 
 // Dossier CRUD
 router.get('/dossiers', dossierController.listDossiers);
@@ -18,6 +19,10 @@ router.delete('/dossiers/:id', dossierController.deleteDossier);
 
 // Dossier items
 router.post('/dossiers/:id/items', dossierController.addDossierItem);
+// A dossier's entries in one request (G-595): up to 2,000 entries and 8 MB, the caps once for the batch. The
+// 8 MB parser is this route's own, after `authenticate` (app.ts skips this path); 8 MB stays under the ingress's
+// 10 MB on /api, and beyond it the client sends several requests.
+router.post('/dossiers/:id/items/bulk', express.json({ limit: '8mb' }), dossierController.addDossierItemsBulk);
 // Norms from references in free text, checked for existence (MCP spike).
 router.post('/dossiers/:id/norms', dossierController.addDossierNorms);
 // Court decisions from references in words, confirmed at their source (design 2026-10-12 §2.2).

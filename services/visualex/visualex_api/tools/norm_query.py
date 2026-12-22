@@ -10,13 +10,13 @@ import re
 from datetime import date
 from typing import Optional
 
-from .act_identity import identifies_act
+from .act_identity import NUMBERED_ACT_TYPES, identifies_act
 from .act_resolver import ambiguous_act, known_act_names, resolve_atto
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
 from .alias_resolver import get_all_presets, resolve_alias, split_article
 from .nl_parser import parse_nl_query
 from .recital_clause import split_recital_clause
-from .regional_law import cites_regional_law
+from .regional_law import local_law
 from .sources import cite_act
 
 # The acts with numbered recitals (spec 2026-11-17 §1): a regulation or a directive of the Union.
@@ -28,9 +28,82 @@ _ACT_FIELDS = ("act_type", "act_number", "date")
 _ARTICLE_HEAD = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*[0-9]", re.IGNORECASE)
 
 
+# A law named by its number alone («legge 40», «l. 104»), with no year anywhere in the words.
+_LAW_BY_NUMBER = re.compile(r"\b(?:legge|l\.)\s*(\d{1,5})\b(?!\s*(?:/|del\b|,?\s*n\.))", re.IGNORECASE)
+_A_YEAR = re.compile(r"\b(?:1[89]|20)\d{2}\b")
+# The article named («art. 1950»): its number is not a year.
+_ARTICLE_NUMBER = re.compile(r"\bart(?:icol[oi]|t?\.)?\s*\d+\S*", re.IGNORECASE)
+
+
+def _number_only_notice(query: str, params: dict) -> Optional[str]:
+    """C10: the presets read a few laws by their number alone («legge 40» is the l. 40/2004, as lawyers
+    say it). Every year has a law with that number, so the reading says which it took and how to ask
+    for another: the one line the search shows with it (`notice`)."""
+    found = _LAW_BY_NUMBER.search(query)
+    if not found or _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", query)) or str(params.get("act_type", "")).casefold() != "legge":
+        return None
+    number = found.group(1)
+    year = str(params.get("date", ""))[:4]
+    if params.get("act_number") != number or not year:
+        return None
+    return (f"«legge {number}» è letta come la legge n. {number} del {year}, la più citata con questo "
+            f"numero: per un’altra scrivi anche l’anno (l. {number}/AAAA).")
+
+
+# A number with no «art.» at either end of the words, with its ordinal if any: «2043 c.c.», «615-ter c.p.»,
+# «615ter cp», «cp 615 ter». The words are first squeezed to single spaces and capped, and no two `\s*` touch:
+# a long run of spaces costs no backtracking.
+_BARE_MAX = 200
+_BARE_NUMBER = (r"(\d{1,5}(?: ?(?:[-\u2010\u2011\u2013\u2014] ?)?(?:" + ARTICLE_SUFFIX_ALTERNATION
+                + r")\b)?)")
+_BARE_ARTICLE_FIRST = re.compile(r"^" + _BARE_NUMBER + r"(?![\d/.]) (\D.*)$", re.IGNORECASE)
+_BARE_ARTICLE_LAST = re.compile(r"^(\D*) " + _BARE_NUMBER + r"$", re.IGNORECASE)
+
+
+def _read_bare_article(query: str, day: Optional[date]) -> Optional[tuple[dict, str]]:
+    """«2043 c.c.», «615-ter c.p.», «cp 615 ter»: an act with no number or year of its own (a code,
+    the Constitution) and one number beside it with no «art.»: the number is the article, never a
+    year or an act number (the owners' walkthrough, 12 December 2026: «se io inverto cc e 2043 non lo
+    piglia»; the web's search reads it so too). None when the rest names a numbered act, or holds a
+    digit of its own («cp 575 e 576», «cost. 1 comma 2»: which number is the article is not guessed)."""
+    words = " ".join(query.split())
+    if len(words) > _BARE_MAX:
+        return None
+    found = _BARE_ARTICLE_FIRST.match(words)
+    if found:
+        number, rest = found.group(1), found.group(2)
+    else:
+        found = _BARE_ARTICLE_LAST.match(words)
+        if not found:
+            return None
+        rest, number = found.group(1), found.group(2)
+    if re.search(r"\d", rest):
+        return None
+    params, source = _read_named(rest, day)
+    if (not params or not params.get("act_type") or params.get("article") or params.get("annex")
+            or str(params["act_type"]).casefold() in NUMBERED_ACT_TYPES):
+        return None
+    return {**params, "article": canonical_article_spelling(number)}, source
+
+
 def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
+    params, source = _read_named(query, day)
+    # Only where the first reading named no article and no annex, and no numbered act: «codice appalti 2006»
+    # is the d.lgs. 163/2006, «cpa allegato 1» the c.p.a.'s annex, never an article.
+    if params is None or not (params.get("article") or params.get("annex")
+                              or str(params.get("act_type") or "").casefold() in NUMBERED_ACT_TYPES):
+        bare = _read_bare_article(query, day)
+        if bare is not None:
+            return bare
+    return params, source
+
+
+def _read_named(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params = resolve_alias(query, day)
     if params:
+        notice = _number_only_notice(query, params)
+        if notice and not params.get("notice"):
+            params = {**params, "notice": notice}
         return params, "alias"
     parsed = parse_nl_query(query, day)
     if parsed is None:
@@ -42,8 +115,9 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
     """(parameters, source): the preset aliases first («gdpr» → regolamento UE 2016/679),
     then the parser («art 1453 cc»). (None, None) when neither reads it.
 
-    A regional law is never read as a State law (G-577): `({"refusal": "regional_law"},
-    "regional")`, before anything else reads the query. A dated name («art. 1 tuir»,
+    A regional or a provincial law is never read as a State law (G-577): `({"refusal":
+    "regional_law"}, "regional")` or `({"refusal": "provincial_law"}, "provincial")`, before
+    anything else reads the query. A dated name («art. 1 tuir»,
     `dated_names`) is read at `day`, today in Rome when None: the reading adds `annex` when the
     act's text is an annex, and `notice`, the one line the search shows with it. An ambiguous
     name («art. 1 tua») reads nothing: `ambiguous_choices` names the acts it could mean.
@@ -60,8 +134,9 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
     beside one: the «considerando» is the gerund, and the query is read as if the clause were not
     there, as before.
     """
-    if cites_regional_law(query):
-        return {"refusal": "regional_law"}, "regional"
+    refusal = local_law(query)
+    if refusal:
+        return {"refusal": refusal}, refusal.removesuffix("_law")
     spec, rest = split_recital_clause(query)
     if spec is None:
         return _read(query, day)

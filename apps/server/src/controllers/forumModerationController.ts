@@ -14,6 +14,8 @@ import { withdrawValidations } from '../forum/validation';
 import { REPORT_REASONS } from '../forum/reportReasons';
 import { decisionLabel, profileFace } from '../forum/views';
 import { parsePaging } from './articleDiscussionController';
+import { CitationEffects } from '../citex/community';
+import { forgetThreadTexts, registerThreadTexts, registerCommentText } from '../citex/communityTexts';
 
 // The Community's moderation (spec 2026-10-20-forum-community-glosse-design §5.7, G-266): the reports'
 // queue, one decision per reported item, hiding and locking, every act in the log with its reason. For
@@ -123,6 +125,7 @@ export const resolveReports = async (req: Request, res: Response) => {
   const body = parseItalian(resolveSchema, req.body);
   const actorId = req.user!.id;
   await maybeSweepCommunity();
+  const effects = new CitationEffects();
   const outcome = await prisma.$transaction(async (tx) => {
     const roles = await requireModerator(tx, actorId);
     const itemId = req.params.itemId;
@@ -141,7 +144,7 @@ export const resolveReports = async (req: Request, res: Response) => {
     }
 
     if (body.action === 'hide') {
-      const hidden = await hideItem(tx, kind, itemId, body.category!, actorId);
+      const hidden = await hideItem(tx, kind, itemId, body.category!, actorId, effects);
       if (!hidden) throw new AppError(409, 'Il contributo non c’è più: si può solo archiviare la segnalazione');
     }
     const closing = {
@@ -158,6 +161,7 @@ export const resolveReports = async (req: Request, res: Response) => {
       : { actorId, action: 'dismiss', targetKind: 'report', targetId: `${kind}:${itemId}`, reason: body.reason });
     return { closed: count, status: closing.status };
   });
+  void effects.flush();
   res.json(outcome);
 };
 
@@ -171,17 +175,22 @@ async function hideItem(
   itemId: string,
   category: string,
   actorId: string,
+  effects: CitationEffects,
 ): Promise<boolean> {
   if (kind === 'thread') {
     if (!(await lockThread(tx, itemId))) return false;
     if ((await tx.articleThread.findUniqueOrThrow({ where: { id: itemId } })).isHidden) return true;
+    // Out of sight with all its replies: citex forgets every text under it.
+    await forgetThreadTexts(tx, effects, itemId);
     const thread = await tx.articleThread.update({ where: { id: itemId }, data: { isHidden: true, hiddenReason: category, hiddenAt: new Date() } });
     await notify(tx, { to: thread.userId, by: actorId, kind: 'hidden', threadId: thread.id });
     return true;
   }
   const found = await tx.articleComment.findUnique({ where: { id: itemId }, select: { threadId: true } });
   if (!found || !(await lockThread(tx, found.threadId)) || !(await lockComment(tx, itemId))) return false;
-  if ((await tx.articleComment.findUniqueOrThrow({ where: { id: itemId } })).isHidden) return true;
+  const hiding = await tx.articleComment.findUniqueOrThrow({ where: { id: itemId } });
+  if (hiding.isHidden) return true;
+  effects.forget(hiding.body);
   const comment = await tx.articleComment.update({ where: { id: itemId }, data: { isHidden: true, hiddenReason: category, hiddenAt: new Date() } });
   await notify(tx, { to: comment.userId, by: actorId, kind: 'hidden', threadId: comment.threadId, commentId: comment.id });
   return true;
@@ -213,6 +222,7 @@ const moderateCommentSchema = z.object({
 export const moderateThread = async (req: Request, res: Response) => {
   const body = parseItalian(moderateThreadSchema, req.body);
   const actorId = req.user!.id;
+  const effects = new CitationEffects();
   const answer = await prisma.$transaction(async (tx) => {
     const roles = await requireModerator(tx, actorId);
     if (!(await lockThread(tx, req.params.threadId))) throw new AppError(404, 'Glossa non trovata');
@@ -233,14 +243,19 @@ export const moderateThread = async (req: Request, res: Response) => {
       await logModeration(tx, { actorId, action: body.locked ? 'lock' : 'unlock', targetKind: 'thread', targetId: thread.id, reason: body.reason });
     }
     const updated = await tx.articleThread.update({ where: { id: thread.id }, data });
+    // Hidden: every text under it leaves citex; shown again: the visible ones are read again.
+    if (data.isHidden === true) await forgetThreadTexts(tx, effects, thread.id);
+    if (data.isHidden === false) await registerThreadTexts(tx, effects, thread.id);
     return { id: updated.id, hidden: updated.isHidden, hiddenReason: updated.hiddenReason, locked: updated.lockedAt !== null };
   });
+  void effects.flush();
   res.json(answer);
 };
 
 export const moderateComment = async (req: Request, res: Response) => {
   const body = parseItalian(moderateCommentSchema, req.body);
   const actorId = req.user!.id;
+  const effects = new CitationEffects();
   const answer = await prisma.$transaction(async (tx) => {
     const roles = await requireModerator(tx, actorId);
     const found = await tx.articleComment.findUnique({ where: { id: req.params.commentId }, select: { threadId: true } });
@@ -258,10 +273,13 @@ export const moderateComment = async (req: Request, res: Response) => {
       if (!body.hidden) await closeAppealsShown(tx, 'comment', comment.id, actorId);
       await logModeration(tx, { actorId, action: body.hidden ? 'hide' : 'unhide', targetKind: 'comment', targetId: comment.id, reason: body.reason });
       if (body.hidden) await notify(tx, { to: comment.userId, by: actorId, kind: 'hidden', threadId: comment.threadId, commentId: comment.id });
+      if (body.hidden) effects.forget(comment.body);
+      else await registerCommentText(tx, effects, comment.id);
     }
     const current = await tx.articleComment.findUniqueOrThrow({ where: { id: comment.id } });
     return { id: current.id, hidden: current.isHidden, hiddenReason: current.hiddenReason };
   });
+  void effects.flush();
   res.json(answer);
 };
 
@@ -276,6 +294,7 @@ export const emptyContribution = async (req: Request, res: Response) => {
   const kind = parseItalian(kindSchema, req.params.kind);
   const { reason } = parseItalian(emptySchema, req.body);
   const actorId = req.user!.id;
+  const effects = new CitationEffects();
   await prisma.$transaction(async (tx) => {
     if (!(await readRoles(tx, actorId)).isAdmin) throw new AppError(403, 'Riservato agli amministratori');
     if (kind === 'thread') {
@@ -283,7 +302,8 @@ export const emptyContribution = async (req: Request, res: Response) => {
       const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: req.params.itemId } });
       if (thread.userId !== null) throw new AppError(409, 'La glossa ha un autore: la cancella lui');
       if (thread.deletedAt === null) {
-        await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', deletedAt: new Date() } });
+        effects.forget(thread.body);
+        await tx.articleThread.update({ where: { id: thread.id }, data: { title: '', body: '', passageLabel: null, deletedAt: new Date() } });
         await withdrawValidations(tx, { threadId: thread.id });
       }
     } else {
@@ -294,11 +314,13 @@ export const emptyContribution = async (req: Request, res: Response) => {
       const comment = await tx.articleComment.findUniqueOrThrow({ where: { id: req.params.itemId } });
       if (comment.userId !== null) throw new AppError(409, 'La risposta ha un autore: la cancella lui');
       if (comment.deletedAt === null) {
+        effects.forget(comment.body);
         await tx.articleComment.update({ where: { id: comment.id }, data: { body: '', deletedAt: new Date() } });
         await withdrawValidations(tx, { commentId: comment.id });
       }
     }
     await logModeration(tx, { actorId, action: 'empty', targetKind: kind, targetId: req.params.itemId, reason });
   });
+  void effects.flush();
   res.json({ outcome: 'emptied' });
 };

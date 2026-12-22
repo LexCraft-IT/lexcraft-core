@@ -1,5 +1,5 @@
 import { randomInt } from 'crypto';
-import { Prisma, type LingoMateria } from '@prisma/client';
+import { Prisma, type LingoMateria } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { settleMissions, type XpEsito } from './missions';
@@ -169,7 +169,9 @@ export async function createLesson(userId: string, materia: LingoMateria) {
     const { materieComunita } = await readPreferences(tx, userId);
     const rows = await tx.lingoCard.findMany({
       // Validated cards only (L-67): never a draft, not even one's own.
-      where: { AND: [reviewScope(userId, materieComunita, await courseDayFor(tx, today), materia), { stato: 'VALIDATA' }] },
+      // Question-and-answer only (T209): an exercise pairs a question with its answer, which a true/false card's reason
+      // and a fill-in-the-blank card's text are not.
+      where: { AND: [reviewScope(userId, materieComunita, await courseDayFor(tx, today), materia), { stato: 'VALIDATA', formato: 'DOMANDA_RISPOSTA' }] },
       select: { domanda: true, risposta: true, istituto: true, ancore: { where: { isPrimary: true }, select: { normaKey: true, articleId: true }, take: 1 } },
       // shortcut: the first CARDS_READ by id, shuffled after; a random sample in SQL if a subject ever holds more.
       orderBy: { id: 'asc' },

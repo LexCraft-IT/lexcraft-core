@@ -11,10 +11,13 @@ import { lockComment, lockThread } from '../forum/locks';
 import { notify } from '../forum/notify';
 import { logModeration } from '../forum/moderationLog';
 import {
-  ACCEPTED_SELECT, LISTED_THREAD, VISIBLE, acceptedId, authorView, isOwn, isVisible, type Authors,
+  ACCEPTED_SELECT, LISTED_THREAD, VISIBLE, acceptedId, authorView, excerpt, isOwn, isVisible, type Authors,
 } from '../forum/views';
 import { castVote, voteSummaryOf } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
+import { LICENCE_TO_ACCEPT, LicenceToAccept, requireLicence } from '../forum/licence';
+import { registerCitations } from '../citex/community';
+import { checkThreadPassage } from '../forum/passageCheck';
 
 export { parseItalian };
 
@@ -77,16 +80,32 @@ const passageSchema = z.object({
   suffix: z.string({ message: 'Il contesto del passo non è valido' }).max(32, 'Il contesto del passo non è valido'),
 }, { message: 'Il passo citato non è valido' });
 
+/** The reader's label for a decision's passage shared with the community (D2). */
+export const PASSAGE_LABELS = ['massima', 'principio', 'utile'] as const;
+export const passageLabelSchema = z.enum(PASSAGE_LABELS, { message: 'L’etichetta deve essere «massima», «principio» o «utile»' });
+
 const createThreadSchema = anchorSchema.extend({
+  accettoTestoId: z.string().min(1).max(64).optional(),
   materia: materiaSchema.optional(),
   title: z.string({ message: 'Il titolo non è valido' }).trim().max(200, 'Il titolo può avere al massimo 200 caratteri').optional(),
-  body: z.string({ message: 'Il testo è obbligatorio' }).trim().min(3, 'Il testo deve avere almeno 3 caratteri')
-    .max(10000, 'Il testo può avere al massimo 10000 caratteri'),
+  // Optional only for a short glossa: a decision's passage with no words of the author's, or one line (checked below).
+  body: z.string({ message: 'Il testo è obbligatorio' }).trim()
+    .max(10000, 'Il testo può avere al massimo 10000 caratteri').default(''),
   passage: passageSchema.optional(),
+  label: passageLabelSchema.optional(),
   articleUrn: z.string({ message: 'L’URN non è valido' }).trim().min(1, 'L’URN non è valido').max(1000, 'L’URN non è valido').optional(),
   textHash: z.string().regex(/^[0-9a-f]{64}$/, 'Impronta del testo non valida').optional(),
 }).superRefine((data, ctx) => {
   const title = data.title ?? '';
+  // A short glossa (spec 2026-12-21-decision-passages-design §3.1): a decision's passage, with a label, and one line
+  // of the author's or none. Every other glossa says something of its own, as before.
+  const decisionPassage = data.passage !== undefined && inDecisionKeySpace(data.normaKey);
+  if (data.body.length < (decisionPassage ? 0 : 3) || (data.body.length > 0 && data.body.length < 3)) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['body'], message: 'Il testo deve avere almeno 3 caratteri' });
+  }
+  if (data.label !== undefined && !decisionPassage) {
+    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['label'], message: 'L’etichetta vale solo per un passo di una decisione' });
+  }
   if (!data.passage && title.length < 3) {
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['title'],
       message: 'Il titolo è obbligatorio (almeno 3 caratteri) per una glossa senza un passo citato' });
@@ -97,7 +116,11 @@ const createThreadSchema = anchorSchema.extend({
   }
 });
 
+// The id of the licence's version the person accepts with this write (T209, plan C4): see `forum/licence.ts`.
+const licenceAcceptance = z.string().min(1).max(64).optional();
+
 const createCommentSchema = z.object({
+  accettoTestoId: licenceAcceptance,
   body: z.string({ message: 'Il testo è obbligatorio' }).trim().min(1, 'Il testo è obbligatorio')
     .max(REPLY_MAX, `Il testo può avere al massimo ${REPLY_MAX} caratteri`),
   parentId: z.string().guid('La risposta non è valida').optional().nullable(),
@@ -145,6 +168,7 @@ function threadView(thread: {
   targetKind: string;
   decisionKey: string | null;
   passageReleasedAt: Date | null;
+  passageLabel: string | null;
   title: string;
   body: string;
   user: { id: string; username: string } | null;
@@ -171,6 +195,7 @@ function threadView(thread: {
       ? { kind: 'decision' as const, key: thread.decisionKey }
       : { kind: 'article' as const },
     passageReleased: thread.passageReleasedAt !== null,
+    passageLabel: thread.passageLabel,
     title: thread.title,
     body: thread.body,
     passage: thread.passageQuote === null || thread.passageStart === null
@@ -274,6 +299,9 @@ export const listPassages = async (req: Request, res: Response) => {
     select: {
       id: true,
       title: true,
+      body: true,
+      passageLabel: true,
+      score: true,
       passageQuote: true,
       passageStart: true,
       passagePrefix: true,
@@ -295,6 +323,10 @@ export const listPassages = async (req: Request, res: Response) => {
     data: threads.map(thread => ({
       id: thread.id,
       title: thread.title,
+      // A shared passage's label and line (spec 2026-12-21-decision-passages-design §3.4), the votes it orders by.
+      label: thread.passageLabel,
+      excerpt: thread.deletedAt === null ? excerpt(thread.body) : '',
+      score: thread.score,
       passage: {
         quote: thread.passageQuote!,
         start: thread.passageStart!,
@@ -310,6 +342,20 @@ export const listPassages = async (req: Request, res: Response) => {
   });
 };
 
+/**
+ * Runs a contribution's write; when the licence must be accepted first (`LicenceToAccept`), answers 409 with the text
+ * and gives back null, as a card's proposal answers its notice.
+ */
+async function answeringLicence<T>(res: Response, write: () => Promise<T>): Promise<T | null> {
+  try {
+    return await write();
+  } catch (error) {
+    if (!(error instanceof LicenceToAccept)) throw error;
+    res.status(409).json({ detail: LICENCE_TO_ACCEPT, richiedeTesto: error.text });
+    return null;
+  }
+}
+
 export const createThread = async (req: Request, res: Response) => {
   const data = parseItalian(createThreadSchema, req.body);
   const target = parseItalian(targetSchema, req.body?.target);
@@ -321,10 +367,11 @@ export const createThread = async (req: Request, res: Response) => {
     }
   }
   await maybeSweepCommunity();
-  // No licence check yet (pending PR2c): `licence_text_id` stays null, like the rows written before the text.
-  // The glossa is signed (D-246): the profile is checked in the write's transaction (spec 2026-11-14 §B).
-  const thread = await withDailyLimit('glossa', req.user!.id, () => prisma.$transaction(async (tx) => {
+  // The glossa is signed (D-246): the profile is checked in the write's transaction (spec 2026-11-14 §B), then the
+  // licence's acceptance (T209, `forum/licence.ts`), whose version the glossa keeps.
+  const thread = await answeringLicence(res, () => withDailyLimit('glossa', req.user!.id, () => prisma.$transaction(async (tx) => {
     await requireWriter(tx, req.user!.id, 'glossa');
+    const licenceTextId = await requireLicence(tx, req.user!.id, data.accettoTestoId);
     return tx.articleThread.create({
     data: {
       targetKind: kind,
@@ -339,14 +386,21 @@ export const createThread = async (req: Request, res: Response) => {
       passageStart: data.passage?.start ?? null,
       passagePrefix: data.passage?.prefix ?? null,
       passageSuffix: data.passage?.suffix ?? null,
+      passageLabel: data.label ?? null,
       articleUrn: data.articleUrn ?? null,
       textHash: data.textHash ?? null,
       materia: data.materia ?? null,
       userId: req.user!.id,
+      licenceTextId,
     },
     include: THREAD_INCLUDE,
     });
-  }));
+  })));
+  if (!thread) return;
+  // Public as it is written: citex reads it in the background, after the commit (a failure never fails the write).
+  void registerCitations(thread.body);
+  // A decision's passage is checked against the decision's current text (D7), after the commit, never failing the write.
+  if (thread.targetKind === 'decision' && thread.passageQuote !== null) void checkThreadPassage(thread.id);
   res.status(201).json(threadView(thread, req.user!.id, await readAuthors(prisma, [thread.userId])));
 };
 
@@ -360,7 +414,7 @@ export const createComment = async (req: Request, res: Response) => {
   const data = parseItalian(createCommentSchema, req.body);
   const userId = req.user!.id;
   await maybeSweepCommunity();
-  const comment = await withDailyLimit('reply', userId, () => prisma.$transaction(async (tx) => {
+  const comment = await answeringLicence(res, () => withDailyLimit('reply', userId, () => prisma.$transaction(async (tx) => {
     if (!(await lockThread(tx, req.params.threadId))) throw new AppError(404, 'Glossa non trovata');
     const thread = await tx.articleThread.findUniqueOrThrow({ where: { id: req.params.threadId } });
     if (thread.isHidden || (thread.deletedAt !== null && !(await tx.articleComment.count({ where: { threadId: thread.id, ...VISIBLE } })))) {
@@ -378,11 +432,12 @@ export const createComment = async (req: Request, res: Response) => {
       if (data.body.length > COMMENT_MAX) throw new AppError(400, `Un commento può avere al massimo ${COMMENT_MAX} caratteri`);
       parent = found;
     }
-    // After the locks on the glossa and the reply (spec 2026-11-14 §B).
+    // After the locks on the glossa and the reply (spec 2026-11-14 §B), then the licence (T209).
     await requireWriter(tx, userId, 'reply');
+    const licenceTextId = await requireLicence(tx, userId, data.accettoTestoId);
 
     const created = await tx.articleComment.create({
-      data: { threadId: thread.id, parentId: data.parentId ?? null, body: data.body, userId },
+      data: { threadId: thread.id, parentId: data.parentId ?? null, body: data.body, userId, licenceTextId },
       include: { user: { select: { id: true, username: true } }, votes: true },
     });
     // The feed's «Attive» reads the last activity, which only moves forward.
@@ -391,7 +446,9 @@ export const createComment = async (req: Request, res: Response) => {
     if (parent) await notify(tx, { to: parent.userId, by: userId, kind: 'comment', threadId: thread.id, commentId: created.id });
     else if (thread.deletedAt === null) await notify(tx, { to: thread.userId, by: userId, kind: 'reply', threadId: thread.id, commentId: created.id });
     return created;
-  }));
+  })));
+  if (!comment) return;
+  void registerCitations(comment.body);
   res.status(201).json(commentView(comment, userId, await readAuthors(prisma, [comment.userId])));
 };
 

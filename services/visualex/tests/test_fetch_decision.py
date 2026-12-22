@@ -180,6 +180,7 @@ async def test_a_failed_sweep_is_logged_and_the_next_one_still_runs(monkeypatch)
         while len(sweeps) < 3:
             await asyncio.sleep(0)
     await controller.stop_background_services()
-    assert ("exception", "Decision cache sweep failed") in log.events
-    assert ("exception", "Normattiva cache prune failed") in log.events
-    assert ("exception", "Exported PDF sweep failed") in log.events
+    # An error with the failure's class and place, never a traceback (it ends with the message).
+    assert ("error", "Decision cache sweep failed") in log.events
+    assert ("error", "Normattiva cache prune failed") in log.events
+    assert ("error", "Exported PDF sweep failed") in log.events

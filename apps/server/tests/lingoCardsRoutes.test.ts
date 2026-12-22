@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../src/lib/db';
 import nock from 'nock';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
@@ -140,10 +140,14 @@ describe('the study-card routes', () => {
     expect(await prisma.lingoCard.count()).toBe(1);
   });
 
-  it('takes 1 to 10 cards and 1 to 10 anchors each', async () => {
+  it('takes 1 to 10 cards and 0 to 10 anchors each (T209: a card may be about an institute alone)', async () => {
     expect((await create(authHeader(alice), [])).status).toBe(400);
     expect((await create(authHeader(alice), Array.from({ length: 11 }, () => CARD))).status).toBe(400);
-    expect((await create(authHeader(alice), [{ ...CARD, ancore: [] }])).status).toBe(400);
+    const many = Array.from({ length: 11 }, (_, i) => ({ riferimento: `art. ${1400 + i} c.c.` }));
+    expect((await create(authHeader(alice), [{ ...CARD, ancore: many }])).status).toBe(400);
+    const none = await create(authHeader(alice), [{ ...CARD, ancore: [] }]);
+    expect(none.status).toBe(200);
+    expect(none.body.results[0]).toMatchObject({ outcome: 'created' });
   });
 
   it('checks at most 20 references a call, and charges each one like the dossier’s norms (security review of 89de00d2)', async () => {

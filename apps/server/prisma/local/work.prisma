@@ -1,0 +1,1069 @@
+// The local-only tables of Work in three levels (G-630, spec docs/superpowers/specs/2026-11-28-work-three-levels-design.md
+// §1-2): practice, proceeding, event, with the rules, holidays, lists, diary, change log, task templates and alert
+// state around them; and of the subjects and the firm's members (G-663…G-668, spec
+// docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md §2-4): the address book, the parties of a practice,
+// the organisation, its members and groups, and the one-time steps. Hand-written, in SQLite terms (no `@db.*`);
+// scripts/local-schema.ts appends these blocks to the schema it derives from schema.prisma, after placing the lines
+// below. The online schema never names any of this.
+//
+// The header's directives, one per line, before the first block (anything else that starts with `///` here fails):
+//   back-relation <Model>.<field> <Type...>   a relation field on a server model, for a relation declared below
+//   local-field   <Model>.<field> <rest>      a column that exists only locally, with its attributes
+/// back-relation User.workRegisters WorkRegister[]
+/// back-relation Dossier.workPractices WorkPractice[]
+/// local-field Task.workEventId String? @map("work_event_id") /// class: non-personal; mirror: yes
+/// local-field Task.workEvent WorkEvent? @relation(fields: [workEventId], references: [id], onDelete: SetNull)
+/// back-relation User.workMember WorkMember?
+/// local-field Task.workAssigneeMemberId String? @map("work_assignee_member_id") /// class: personal; mirror: never
+/// local-field Task.workAssigneeMember WorkMember? @relation("TaskWorkAssignee", fields: [workAssigneeMemberId], references: [id], onDelete: SetNull)
+/// local-field Task.isEventTask Boolean @default(false) @map("is_event_task") /// class: non-personal; mirror: yes
+
+// Every scalar field carries `/// class: <personal|pseudonymisable|non-personal>; mirror: <never|confirm|pseudonymise|yes>`
+// (spec §11.1), which tests/local/workClasses.test.ts holds to the rules. State lists are text with a CHECK in
+// prisma/local/checks.sql, not Prisma enums: the list lives in one place, a change of it is one CHECK, and the
+// derived schema keeps the same enums as the server's. A civil day is `YYYY-MM-DD`, a time `HH:MM`, money integer
+// cents. Every row has a `version` (increased at each write) and a trash mark (`deletedAt`), except the change log,
+// the alert state, the organisation and the one-time steps, which are never trashed.
+//
+// A subject, a member, and every reference to one (`subjectId`, `*MemberId`, `organisationId`) is `personal; never`
+// (spec 2026-12-03 «Risks first»): no such id ever enters the mirror, which shows a role and a side, never who.
+
+/// The branches of the firm's register: `main` (one per profile), a `branch` written in the app while diverged, or an
+/// `excel` register read from the workbook (read-only). Nothing is deleted: a merged branch stays readable.
+model WorkRegister {
+  id             String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  userId         String    @map("user_id") /// class: non-personal; mirror: yes
+  name           String /// class: pseudonymisable; mirror: pseudonymise
+  kind           String /// class: non-personal; mirror: yes
+  parentId       String?   @map("parent_id") /// class: non-personal; mirror: yes
+  forkedAt       DateTime? @map("forked_at") /// class: personal; mirror: confirm
+  // The snapshot it separated from: a plain id, its table comes with the workbook link (a later stage).
+  forkSnapshotId String?   @map("fork_snapshot_id") /// class: non-personal; mirror: yes
+  state          String    @default("active") /// class: non-personal; mirror: yes
+  version        Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt      DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt      DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt      DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  // NoAction, not Restrict: the check comes at the end of the statement, so a cascade from the user that deletes
+  // a branch with its parent in one go is not refused row by row.
+  parent       WorkRegister?   @relation("WorkRegisterBranches", fields: [parentId], references: [id], onDelete: NoAction)
+  branches     WorkRegister[]  @relation("WorkRegisterBranches")
+  entries      WorkEntry[]
+  feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
+  insolvencies WorkInsolvency[]
+  collections  WorkCollection[]
+  documents    WorkDocument[]
+  documentVersions WorkDocumentVersion[]
+  practices    WorkPractice[]
+  proceedings  WorkProceeding[]
+  events       WorkEvent[]
+  diaryEntries WorkDiaryEntry[]
+  changes      WorkChange[]
+  alertStates  WorkAlertState[]
+  parties      WorkParty[]
+  folderFiles  WorkFolderFile[]
+  activity     WorkActivity[]
+
+  @@index([userId])
+  @@index([parentId])
+  @@map("work_registers")
+}
+
+/// A practice (P-001): one per work dossier per register. It adds the firm's data to the dossier, which keeps its
+/// sources, notes and highlights.
+model WorkPractice {
+  id                    String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId            String    @map("register_id") /// class: non-personal; mirror: yes
+  dossierId             String    @map("dossier_id") /// class: non-personal; mirror: yes
+  code                  String /// class: non-personal; mirror: yes
+  client                String? /// class: personal; mirror: never
+  counterparty          String? /// class: personal; mirror: never
+  counterpartyLawyer    String?   @map("counterparty_lawyer") /// class: personal; mirror: never
+  counterpartyLawyerPec String?   @map("counterparty_lawyer_pec") /// class: personal; mirror: never
+  responsible           String? /// class: personal; mirror: never
+  collaborator          String? /// class: personal; mirror: never
+  // Who answers for the practice: members of the firm (spec 2026-12-03 §3.3). The four names above them and these two
+  // texts are what the one-time steps read (§4); once a step is switched on they are no longer written.
+  responsibleMemberId   String?   @map("responsible_member_id") /// class: personal; mirror: never
+  collaboratorMemberId  String?   @map("collaborator_member_id") /// class: personal; mirror: never
+  // `firm`, `group` (then `groupId` is set) or `own`: stored and served, not enforced (§3.5, G-667).
+  visibility            String    @default("firm") /// class: non-personal; mirror: yes
+  groupId               String?   @map("group_id") /// class: non-personal; mirror: yes
+  // The key of the practice in the web mirror, drawn at random when the lawyer first turns the mirror on (§5): never
+  // derived from the code, a name or the dossier. Empty until then.
+  mirrorId              String?   @unique @map("mirror_id") /// class: non-personal; mirror: yes
+  status                String    @default("active") /// class: non-personal; mirror: yes
+  outcome               String? /// class: pseudonymisable; mirror: pseudonymise
+  quoteStatus           String?   @map("quote_status") /// class: non-personal; mirror: yes
+  quoteAmountCents      Int?      @map("quote_amount_cents") /// class: personal; mirror: confirm
+  notes                 String? /// class: pseudonymisable; mirror: pseudonymise
+  // A flag kept for the later insolvency sheet.
+  insolvencyProcedure   Boolean   @default(false) @map("insolvency_procedure") /// class: personal; mirror: confirm
+  version               Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt             DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt             DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt             DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+  // What was agreed for this matter, an hour (spec 2026-12-07 §3): it comes before the member's own rate.
+  hourlyRateCents       Int?      @map("hourly_rate_cents") /// class: personal; mirror: confirm
+  // How the practice is billed (spec 2026-12-13 §2.3): hourly, flat, per act. Empty: the firm's.
+  billingMode           String?   @map("billing_mode") /// class: non-personal; mirror: yes
+
+  register    WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  // NoAction (checked at the end of the statement): deleting a dossier never silently deletes the firm's practice with
+  // it, yet deleting the account, which cascades to both, still goes through.
+  dossier     Dossier          @relation(fields: [dossierId], references: [id], onDelete: NoAction)
+  // A member is never deleted from under a practice: the link is emptied (it leaves with the state `left` instead).
+  responsibleMember  WorkMember? @relation("WorkPracticeResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+  collaboratorMember WorkMember? @relation("WorkPracticeCollaborator", fields: [collaboratorMemberId], references: [id], onDelete: SetNull)
+  // NoAction: a group is never deleted from under a practice that is visible to it.
+  group       WorkGroup?       @relation(fields: [groupId], references: [id], onDelete: NoAction)
+  entries      WorkEntry[]
+  feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
+  collections  WorkCollection[]
+  documents    WorkDocument[]
+  proceedings WorkProceeding[]
+  diaryEntries WorkDiaryEntry[]
+  parties     WorkParty[]
+
+  @@unique([registerId, dossierId])
+  @@unique([registerId, code])
+  @@index([dossierId])
+  @@index([responsibleMemberId])
+  @@index([collaboratorMemberId])
+  @@index([groupId])
+  @@map("work_practices")
+}
+
+/// A proceeding (P-001-A): the practice's code, a dash and a letter. `type`, `rite`, `degree`, `clientRole` and
+/// `court` are values of the firm's lists (WorkListItem).
+model WorkProceeding {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId          String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId          String    @map("practice_id") /// class: non-personal; mirror: yes
+  code                String /// class: non-personal; mirror: yes
+  type                String? /// class: non-personal; mirror: yes
+  rite                String? /// class: non-personal; mirror: yes
+  degree              String? /// class: non-personal; mirror: yes
+  subject             String? /// class: pseudonymisable; mirror: pseudonymise
+  clientRole          String?   @map("client_role") /// class: non-personal; mirror: yes
+  court               String? /// class: personal; mirror: confirm
+  section             String? /// class: personal; mirror: confirm
+  judge               String? /// class: personal; mirror: never
+  docketNumber        String?   @map("docket_number") /// class: personal; mirror: never
+  decisionNumber      String?   @map("decision_number") /// class: personal; mirror: never
+  valueCents          Int?      @map("value_cents") /// class: personal; mirror: confirm
+  valueIndeterminable Boolean   @default(false) @map("value_indeterminable") /// class: personal; mirror: confirm
+  costsAwardedCents   Int?      @map("costs_awarded_cents") /// class: personal; mirror: confirm
+  costsCollectedCents Int?      @map("costs_collected_cents") /// class: personal; mirror: confirm
+  status              String    @default("open") /// class: non-personal; mirror: yes
+  outcome             String? /// class: pseudonymisable; mirror: pseudonymise
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  // `yes` or `no`; null is «not stated» (the engine then gives the earlier date and marks it).
+  summerSuspension    String?   @map("summer_suspension") /// class: non-personal; mirror: yes
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice WorkPractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  events   WorkEvent[]
+  parties  WorkParty[]
+  entries  WorkEntry[]
+  documents WorkDocument[]
+  feeDocuments WorkFeeDocument[]
+  quotes   WorkQuote[]
+  insolvency WorkInsolvency?
+
+  @@unique([registerId, code])
+  @@index([practiceId])
+  @@map("work_proceedings")
+}
+
+/// An event (E-0001): a hearing, a deadline or a check. Its date is written by hand (`date`, with an optional `time`)
+/// or computed from another event by a rule (`originEventId` and `ruleCode`), never both; the origin carries a date
+/// written by hand. `manualOverride` is a day written by hand on a computed event: it wins, `computedDate` stays
+/// visible beside it. A civil day is `YYYY-MM-DD`, a time `HH:MM`.
+model WorkEvent {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId          String    @map("register_id") /// class: non-personal; mirror: yes
+  proceedingId        String    @map("proceeding_id") /// class: non-personal; mirror: yes
+  code                String /// class: non-personal; mirror: yes
+  type                String /// class: non-personal; mirror: yes
+  title               String /// class: pseudonymisable; mirror: pseudonymise
+  date                String? /// class: personal; mirror: confirm
+  time                String? /// class: personal; mirror: confirm
+  originEventId       String?   @map("origin_event_id") /// class: non-personal; mirror: yes
+  ruleCode            String?   @map("rule_code") /// class: non-personal; mirror: yes
+  manualOverride      String?   @map("manual_override") /// class: personal; mirror: confirm
+  computedDate        String?   @map("computed_date") /// class: personal; mirror: confirm
+  // The engine and rule versions that produced `computedDate`.
+  computedBy          String?   @map("computed_by") /// class: non-personal; mirror: yes
+  mode                String? /// class: non-personal; mirror: yes
+  peremptory          Boolean   @default(false) /// class: non-personal; mirror: yes
+  responsible         String? /// class: personal; mirror: never
+  // The member who answers for the event; empty, the practice's responsible does (spec 2026-12-03 §3.3).
+  responsibleMemberId String?   @map("responsible_member_id") /// class: personal; mirror: never
+  // The alert threshold in days; null means 7.
+  noticeDays          Int?      @map("notice_days") /// class: non-personal; mirror: yes
+  toVerify            Boolean   @default(false) @map("to_verify") /// class: non-personal; mirror: yes
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  status              String    @default("to_do") /// class: non-personal; mirror: yes
+  // Received or filed.
+  doneDate            String?   @map("done_date") /// class: personal; mirror: confirm
+  recheckOn           String?   @map("recheck_on") /// class: personal; mirror: confirm
+  hearingOutcome      String?   @map("hearing_outcome") /// class: pseudonymisable; mirror: pseudonymise
+  channel             String? /// class: non-personal; mirror: yes
+  receiptsComplete    Boolean   @default(false) @map("receipts_complete") /// class: non-personal; mirror: yes
+  // The firm's «Ricevute complete: Anomalia» (spec 2026-12-17-work-firm-workbook-format-design §5): a receipt says the
+  // filing went wrong. It raises its own alarm, whatever `receiptsComplete` says.
+  receiptsAnomaly     Boolean   @default(false) @map("receipts_anomaly") /// class: non-personal; mirror: yes
+  receiptsArchived    Boolean   @default(false) @map("receipts_archived") /// class: non-personal; mirror: yes
+  receiptsArchivedOn  String?   @map("receipts_archived_on") /// class: personal; mirror: confirm
+  // For an event that starts from a PEC notification (spec §4.5).
+  receivedAtTime      String?   @map("received_at_time") /// class: personal; mirror: confirm
+  expectedAmountCents Int?      @map("expected_amount_cents") /// class: personal; mirror: confirm
+  paidAmountCents     Int?      @map("paid_amount_cents") /// class: personal; mirror: confirm
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register    WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  proceeding  WorkProceeding   @relation(fields: [proceedingId], references: [id], onDelete: Cascade)
+  // NoAction (checked at the end of the statement): an origin is never deleted from under its computed events, yet a
+  // practice that goes with all its events does.
+  originEvent WorkEvent?       @relation("WorkEventOrigin", fields: [originEventId], references: [id], onDelete: NoAction)
+  derived     WorkEvent[]      @relation("WorkEventOrigin")
+  responsibleMember WorkMember? @relation("WorkEventResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+  // The planner's tasks generated by this event (G-643): they lose the link when the event goes.
+  tasks       Task[]
+  alertStates WorkAlertState[]
+  entries     WorkEntry[]
+  documents   WorkDocument[]
+
+  @@unique([registerId, code])
+  @@index([proceedingId])
+  @@index([originEventId])
+  @@index([registerId, date])
+  @@index([responsibleMemberId])
+  @@map("work_events")
+}
+
+/// A term rule, in data and never in code: the firm's, whatever the register. `origin` is LexCraft's catalogue, an
+/// example of a firm's practice, the firm's own, or imported.
+model WorkRule {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  code                String    @unique /// class: non-personal; mirror: yes
+  description         String /// class: pseudonymisable; mirror: pseudonymise
+  reference           String? /// class: non-personal; mirror: yes
+  direction           String /// class: non-personal; mirror: yes
+  quantity            Int /// class: non-personal; mirror: yes
+  unit                String /// class: non-personal; mirror: yes
+  summerSuspension    Boolean   @default(false) @map("summer_suspension") /// class: non-personal; mirror: yes
+  holidayPolicy       String    @default("extend") @map("holiday_policy") /// class: non-personal; mirror: yes
+  saturdayIsHoliday   Boolean   @default(false) @map("saturday_is_holiday") /// class: non-personal; mirror: yes
+  followsPostponement Boolean   @default(false) @map("follows_postponement") /// class: non-personal; mirror: yes
+  validatedAt         DateTime? @map("validated_at") /// class: personal; mirror: confirm
+  validatedBy         String?   @map("validated_by") /// class: personal; mirror: never
+  // The member who validated it, for the firm's validations. The text above stays: the catalogue's rules carry
+  // «LexCraft (G-633)» there, which is not a member (spec 2026-12-03 §1).
+  validatedByMemberId String?   @map("validated_by_member_id") /// class: personal; mirror: never
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  origin              String    @default("firm") /// class: non-personal; mirror: yes
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  validatedByMember WorkMember? @relation("WorkRuleValidator", fields: [validatedByMemberId], references: [id], onDelete: SetNull)
+
+  @@index([validatedByMemberId])
+  @@map("work_rules")
+}
+
+/// A holiday of a court, added by the firm; `court` is empty for a national one (those are computed in code).
+model WorkHoliday {
+  id        String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  date      String /// class: personal; mirror: confirm
+  label     String /// class: pseudonymisable; mirror: pseudonymise
+  court     String    @default("") /// class: personal; mirror: confirm
+  version   Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  @@index([date])
+  @@map("work_holidays")
+}
+
+/// One value of one of the firm's lists: persons, courts, proceeding types, rites, client roles, hearing modes.
+/// A value takes the class of its list, and the persons list is personal, so `value` is `never` for every list.
+/// `extra` holds a proceeding type's area and nothing personal.
+model WorkListItem {
+  id        String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  list      String /// class: non-personal; mirror: yes
+  value     String /// class: personal; mirror: never
+  position  Int       @default(0) /// class: non-personal; mirror: yes
+  extra     Json      @default("{}") /// class: non-personal; mirror: yes
+  version   Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  @@index([list, position])
+  @@map("work_list_items")
+}
+
+/// The diary of a practice.
+model WorkDiaryEntry {
+  id         String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId String    @map("practice_id") /// class: non-personal; mirror: yes
+  date       String /// class: personal; mirror: confirm
+  author     String? /// class: personal; mirror: never
+  // The member who wrote it, for what the app writes. The text above stays for an author that comes as a written
+  // name: the workbook or an import (spec 2026-12-03 §1).
+  authorMemberId String? @map("author_member_id") /// class: personal; mirror: never
+  text       String /// class: pseudonymisable; mirror: pseudonymise
+  kind       String    @default("note") /// class: non-personal; mirror: yes
+  version    Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt  DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice WorkPractice @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  authorMember WorkMember? @relation("WorkDiaryAuthor", fields: [authorMemberId], references: [id], onDelete: SetNull)
+
+  @@index([practiceId, date])
+  @@index([registerId])
+  @@index([authorMemberId])
+  @@map("work_diary_entries")
+}
+
+/// The change log, one row per field written. `before` and `after` log any field, so the whole table is personal and
+/// never mirrored; it is never trashed.
+model WorkChange {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId String   @map("register_id") /// class: non-personal; mirror: yes
+  at         DateTime /// class: personal; mirror: never
+  author     String? /// class: personal; mirror: never
+  // The session's member, on every write the app makes. The text above stays for the workbook, imports and the MCP
+  // server (spec 2026-12-03 §3.3).
+  authorMemberId String? @map("author_member_id") /// class: personal; mirror: never
+  entity     String /// class: non-personal; mirror: yes
+  code       String /// class: non-personal; mirror: yes
+  field      String /// class: non-personal; mirror: yes
+  before     String? /// class: personal; mirror: never
+  after      String? /// class: personal; mirror: never
+  // The app, the workbook, an import, a merge, the MCP server, or an edit in the practice's folder.
+  source     String /// class: non-personal; mirror: yes
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  authorMember WorkMember? @relation("WorkChangeAuthor", fields: [authorMemberId], references: [id], onDelete: SetNull)
+
+  @@index([registerId, entity, code])
+  @@index([registerId, at])
+  @@index([authorMemberId])
+  @@map("work_changes")
+}
+
+/// A task template of the firm (G-643): for an event type or for a rule, a title, a number of days before the event
+/// and optional subtasks. Exactly one of `eventType` and `ruleCode` is set. `subtasks` is a list of titles.
+model WorkTaskTemplate {
+  id         String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  eventType  String?   @map("event_type") /// class: non-personal; mirror: yes
+  ruleCode   String?   @map("rule_code") /// class: non-personal; mirror: yes
+  title      String /// class: pseudonymisable; mirror: pseudonymise
+  daysBefore Int       @default(0) @map("days_before") /// class: non-personal; mirror: yes
+  subtasks   Json      @default("[]") /// class: pseudonymisable; mirror: pseudonymise
+  version    Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt  DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  @@index([eventType])
+  @@index([ruleCode])
+  @@map("work_task_templates")
+}
+
+/// What the alerts remember (spec §6): when one was last shown and until when it is snoozed. `alertKey` names the
+/// code, the day and the state it was raised for; `eventId` is the event it concerns, if any. Never trashed.
+model WorkAlertState {
+  id           String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId   String    @map("register_id") /// class: non-personal; mirror: yes
+  eventId      String?   @map("event_id") /// class: non-personal; mirror: yes
+  alertKey     String    @map("alert_key") /// class: personal; mirror: confirm
+  snoozedUntil DateTime? @map("snoozed_until") /// class: personal; mirror: confirm
+  lastShownAt  DateTime? @map("last_shown_at") /// class: personal; mirror: confirm
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  event    WorkEvent?   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  @@unique([registerId, alertKey])
+  @@index([eventId])
+  @@map("work_alert_states")
+}
+
+/// A subject of the firm's address book («Rubrica», spec 2026-12-03 §2.1): a client, a counterparty, a lawyer, a
+/// judge. One table for the firm, whatever the register. Every field is personal and never mirrored, the id and the
+/// kind included; a subject has no code, and nothing is unique: two subjects may share a name or a tax code.
+/// `searchName` is the name in lower case, without accents and titles, which the service writes for the search.
+model WorkSubject {
+  id           String    @id @default(uuid()) /// class: personal; mirror: never
+  kind         String /// class: personal; mirror: never
+  name         String /// class: personal; mirror: never
+  searchName   String    @map("search_name") /// class: personal; mirror: never
+  taxCode      String?   @map("tax_code") /// class: personal; mirror: never
+  vatNumber    String?   @map("vat_number") /// class: personal; mirror: never
+  address      String? /// class: personal; mirror: never
+  phone        String? /// class: personal; mirror: never
+  email        String? /// class: personal; mirror: never
+  pec          String? /// class: personal; mirror: never
+  notes        String? /// class: personal; mirror: never
+  // Set when the subject was merged into another (§2.5); it is then in the trash.
+  mergedIntoId String?   @map("merged_into_id") /// class: personal; mirror: never
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: never
+  deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: never
+
+  // NoAction, as a register's parent: the subject merged into is never deleted from under the ones it took in.
+  mergedInto WorkSubject?       @relation("WorkSubjectMerged", fields: [mergedIntoId], references: [id], onDelete: NoAction)
+  mergedFrom WorkSubject[]      @relation("WorkSubjectMerged")
+  aliases    WorkSubjectAlias[]
+  parties    WorkParty[]
+  feeDocuments WorkFeeDocument[]
+
+  @@index([searchName])
+  @@index([taxCode])
+  @@index([mergedIntoId])
+  @@map("work_subjects")
+}
+
+/// A name a subject kept from one merged into it (spec 2026-12-03 §2.5): the search reads it, and so does the
+/// pseudonymiser, or a text that still says the old name would pass in clear.
+model WorkSubjectAlias {
+  id         String    @id @default(uuid()) /// class: personal; mirror: never
+  subjectId  String    @map("subject_id") /// class: personal; mirror: never
+  name       String /// class: personal; mirror: never
+  searchName String    @map("search_name") /// class: personal; mirror: never
+  version    Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: never
+  deletedAt  DateTime? @map("deleted_at") /// class: personal; mirror: never
+
+  subject WorkSubject @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+
+  @@index([subjectId])
+  @@index([searchName])
+  @@map("work_subject_aliases")
+}
+
+/// A subject in a practice, or in one of its proceedings when `proceedingId` is set (a judge, a CTU), with its role and
+/// its side (spec 2026-12-03 §2.2-2.3). Per register, like practices. A live party with the same practice, proceeding,
+/// subject and role is refused by the service: SQLite takes two NULL proceedings as distinct, so no index can say it.
+model WorkParty {
+  id           String    @id @default(uuid()) /// class: personal; mirror: never
+  registerId   String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId   String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  subjectId    String    @map("subject_id") /// class: personal; mirror: never
+  role         String /// class: non-personal; mirror: yes
+  side         String /// class: non-personal; mirror: yes
+  position     Int       @default(0) /// class: non-personal; mirror: yes
+  // Free words for the role `other`: «custode», «delegato alla vendita».
+  label        String? /// class: pseudonymisable; mirror: pseudonymise
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice   WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: Cascade)
+  // NoAction: a subject is never deleted from under a party, live or in the trash; it is merged or trashed instead.
+  subject    WorkSubject     @relation(fields: [subjectId], references: [id], onDelete: NoAction)
+
+  @@index([practiceId, position])
+  @@index([proceedingId])
+  @@index([subjectId])
+  @@index([registerId])
+  @@map("work_parties")
+}
+
+/// The firm (spec 2026-12-03 §3.1): one row per local file, made by the members step. With the firm's server it will
+/// be the unit that synchronises. Its name names people («Studio Marchetti e Conti»). Never trashed.
+model WorkOrganisation {
+  id        String   @id @default(uuid()) /// class: personal; mirror: never
+  name      String /// class: personal; mirror: never
+  // The firm's accounting (spec 2026-12-13-work-contabilita-design §2.4, §3.1): the regime, the percentages a document
+  // starts from (basis points), how a practice is billed by default, and whether hours are recorded at all. The regime
+  // and the percentages are personal: for a lawyer alone, the flat-rate regime says how much he earns.
+  taxRegime         String   @default("ordinary") @map("tax_regime") /// class: personal; mirror: confirm
+  generalExpensesBp Int      @default(1500) @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp             Int      @default(400) @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp             Int      @default(2200) @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp     Int      @default(2000) @map("withholding_bp") /// class: personal; mirror: confirm
+  billingMode       String   @default("hourly") @map("billing_mode") /// class: non-personal; mirror: yes
+  timeTracking      Boolean  @default(true) @map("time_tracking") /// class: non-personal; mirror: yes
+  version   Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  // The firm's own workbook template for the export in its format (spec 2026-12-17-work-firm-workbook-format-design §6.2, answer 1a):
+  // the path the lawyer chose once with the native dialog. A path is personal (a folder's name may be a client's): never mirrored,
+  // never logged, never sent to the page; it lives only in the encrypted local file.
+  firmTemplatePath String? @map("firm_template_path") /// class: personal; mirror: never
+
+  members WorkMember[]
+  groups  WorkGroup[]
+
+  @@map("work_organisations")
+}
+
+/// A member of the firm (spec 2026-12-03 §3.2). `userId` is the account, when the member has one on this computer:
+/// the member whose account is the session's is the «self» member. A member who left keeps its row (state `left`), so
+/// the history keeps its author; every link to a member is emptied if its row ever goes.
+model WorkMember {
+  id             String    @id @default(uuid()) /// class: personal; mirror: never
+  organisationId String    @map("organisation_id") /// class: personal; mirror: never
+  userId         String?   @unique @map("user_id") /// class: personal; mirror: never
+  name           String /// class: personal; mirror: never
+  shortName      String?   @map("short_name") /// class: personal; mirror: never
+  // For the invitation of the firm's server (B6); unused until then.
+  email          String? /// class: personal; mirror: never
+  role           String    @default("collaborator") /// class: non-personal; mirror: yes
+  state          String    @default("active") /// class: non-personal; mirror: yes
+  // True on the self member the members step made up from the account's name, when the file held several written
+  // names and none was the account's (spec §4): the page then asks once which of them the user is. A claim, or the
+  // lawyer saying none is, sets it back.
+  claimPending   Boolean   @default(false) @map("claim_pending") /// class: non-personal; mirror: yes
+  position       Int       @default(0) /// class: non-personal; mirror: yes
+  version        Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt      DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt      DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt      DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+  // What an hour of this member is charged, where nothing else was agreed (spec 2026-12-07 §3).
+  hourlyRateCents Int?     @map("hourly_rate_cents") /// class: personal; mirror: never
+  // What a lawyer signs with (G-725, spec 2026-12-10 §8): the fields of a document's template, on this computer only.
+  // In the order the migration adds them: a migrated file and a new one have the same columns in the same order.
+  address   String? /// class: personal; mirror: never
+  bar       String? /// class: personal; mirror: never
+  pec       String? /// class: personal; mirror: never
+  phone     String? /// class: personal; mirror: never
+  taxCode   String? @map("tax_code") /// class: personal; mirror: never
+  title     String? /// class: personal; mirror: never
+  vatNumber String? @map("vat_number") /// class: personal; mirror: never
+
+  organisation WorkOrganisation @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  user         User?            @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  responsibleOf  WorkPractice[]    @relation("WorkPracticeResponsible")
+  collaboratorOf WorkPractice[]    @relation("WorkPracticeCollaborator")
+  events         WorkEvent[]       @relation("WorkEventResponsible")
+  diaryEntries   WorkDiaryEntry[]  @relation("WorkDiaryAuthor")
+  validatedRules WorkRule[]        @relation("WorkRuleValidator")
+  changes        WorkChange[]      @relation("WorkChangeAuthor")
+  assignedTasks  Task[]            @relation("TaskWorkAssignee")
+  groups         WorkGroupMember[]
+  entries        WorkEntry[]
+  documentVersions WorkDocumentVersion[]
+  templateVersions WorkDocumentTemplateVersion[]
+  feeDocuments     WorkFeeDocument[] @relation("WorkFeeDocumentResponsible")
+  quotes           WorkQuote[]       @relation("WorkQuoteResponsible")
+
+  @@index([organisationId, position])
+  @@map("work_members")
+}
+
+/// A group of members (spec 2026-12-03 §3.4): the «Gruppi» of the firm and the visibility «Il mio gruppo». A firm may
+/// name a group after a client, so the name is pseudonymised.
+model WorkGroup {
+  id             String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  organisationId String    @map("organisation_id") /// class: personal; mirror: never
+  name           String /// class: pseudonymisable; mirror: pseudonymise
+  version        Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt      DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt      DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt      DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  organisation WorkOrganisation  @relation(fields: [organisationId], references: [id], onDelete: Cascade)
+  members      WorkGroupMember[]
+  practices    WorkPractice[]
+
+  @@index([organisationId])
+  @@map("work_groups")
+}
+
+/// A member in a group. The pair is unique among the live rows, which the service keeps (a trashed row may share it).
+model WorkGroupMember {
+  id        String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  groupId   String    @map("group_id") /// class: non-personal; mirror: yes
+  memberId  String    @map("member_id") /// class: personal; mirror: never
+  version   Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  group  WorkGroup  @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  // Cascade, the one link to a member that is not emptied: the row is nothing but the link.
+  member WorkMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([groupId])
+  @@index([memberId])
+  @@map("work_group_members")
+}
+
+/// A one-time step that has run on this file (spec 2026-12-03 §4): the written names turned into members, then into
+/// subjects. A step runs in the transaction that records it here, so it runs whole or not at all. Never trashed.
+model WorkUpgrade {
+  id        String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  name      String   @unique /// class: non-personal; mirror: yes
+  doneAt    DateTime @map("done_at") /// class: personal; mirror: confirm
+  version   Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  @@map("work_upgrades")
+}
+
+/// A piece of work or a cost on a practice (spec 2026-12-07 §2): «voce», a time or an expense. Time has its minutes
+/// and who worked; an expense has its amount. `rateCents` is the entry's own hourly rate: empty, the practice's or the
+/// member's applies, until the entry's document is issued and the rate that applied is written here. Whether it is to
+/// bill, drafted or billed is read from its document, never stored.
+model WorkEntry {
+  id            String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId    String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId  String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  eventId       String?   @map("event_id") /// class: non-personal; mirror: yes
+  kind          String /// class: non-personal; mirror: yes
+  // An expense's kind for a document's lines (spec 2026-12-13 §2.2): advanced in the client's name, or taxable. Empty
+  // on time and fees; an expense written before it reads «exempt».
+  expenseKind   String?   @map("expense_kind") /// class: non-personal; mirror: yes
+  date          String /// class: personal; mirror: confirm
+  minutes       Int? /// class: personal; mirror: confirm
+  amountCents   Int?      @map("amount_cents") /// class: personal; mirror: confirm
+  rateCents     Int?      @map("rate_cents") /// class: personal; mirror: confirm
+  memberId      String?   @map("member_id") /// class: personal; mirror: never
+  description   String /// class: pseudonymisable; mirror: pseudonymise
+  billable      Boolean   @default(true) /// class: non-personal; mirror: yes
+  feeDocumentId String?   @map("fee_document_id") /// class: non-personal; mirror: yes
+  version       Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt     DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register    WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice    WorkPractice     @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding  WorkProceeding?  @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  event       WorkEvent?       @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  member      WorkMember?      @relation(fields: [memberId], references: [id], onDelete: SetNull)
+  feeDocument WorkFeeDocument? @relation(fields: [feeDocumentId], references: [id], onDelete: SetNull)
+
+  @@index([registerId, date])
+  @@index([practiceId, date])
+  @@index([memberId, date])
+  @@index([feeDocumentId])
+  @@index([proceedingId])
+  @@index([eventId])
+  @@map("work_entries")
+}
+
+/// A request for money, as a record (spec 2026-12-07 §4): a proforma or an invoice, with one amount, the one the
+/// lawyer writes. No tax, no page, no fiscal number: `invoiceNumber` is typed by the lawyer. `number` is the firm's
+/// label, the practice's code and a counter never given twice (`seq`). An invoice may follow a proforma
+/// (`proformaId`): two records of one request, counted once.
+model WorkFeeDocument {
+  id                 String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId         String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId         String    @map("practice_id") /// class: non-personal; mirror: yes
+  kind               String /// class: non-personal; mirror: yes
+  status             String    @default("draft") /// class: non-personal; mirror: yes
+  number             String /// class: non-personal; mirror: yes
+  seq                Int /// class: non-personal; mirror: yes
+  proformaId         String?   @map("proforma_id") /// class: non-personal; mirror: yes
+  invoiceNumber      String?   @map("invoice_number") /// class: personal; mirror: never
+  invoicedOn         String?   @map("invoiced_on") /// class: personal; mirror: confirm
+  recipientSubjectId String?   @map("recipient_subject_id") /// class: personal; mirror: never
+  reason             String? /// class: pseudonymisable; mirror: pseudonymise
+  amountCents        Int?      @map("amount_cents") /// class: personal; mirror: confirm
+  issuedOn           String?   @map("issued_on") /// class: personal; mirror: confirm
+  notes              String? /// class: pseudonymisable; mirror: pseudonymise
+  // A document's lines (spec 2026-12-13-work-contabilita-design §3): the withholding chosen on each document (C3),
+  // the stamp charged or not, and the draft's own percentages (empty: the firm's). Written when it is issued, with the
+  // regime, the lines and their two totals, and never recomputed; empty on a draft, which follows the firm's settings.
+  // A document issued before them has none: one amount, its total and net.
+  withholding        Boolean   @default(false) /// class: non-personal; mirror: yes
+  stamp              Boolean   @default(true) /// class: non-personal; mirror: yes
+  generalExpensesBp  Int?      @map("general_expenses_bp") /// class: personal; mirror: confirm
+  cpaBp              Int?      @map("cpa_bp") /// class: personal; mirror: confirm
+  vatBp              Int?      @map("vat_bp") /// class: personal; mirror: confirm
+  withholdingBp      Int?      @map("withholding_bp") /// class: personal; mirror: confirm
+  taxRegime          String?   @map("tax_regime") /// class: personal; mirror: confirm
+  linesJson          String?   @map("lines_json") /// class: personal; mirror: confirm
+  totalCents         Int?      @map("total_cents") /// class: personal; mirror: confirm
+  netCents           Int?      @map("net_cents") /// class: personal; mirror: confirm
+  // An advance's document (spec §4, C5): billed when the advance is paid. `settledCents` is how much of its fee the
+  // issued documents of the practice deducted so far, kept on the proforma of an advance's pair (the pair is one
+  // advance); `deductionsJson` is what an issued document deducted, advance by advance, given back when it is reopened.
+  advance            Boolean   @default(false) /// class: non-personal; mirror: yes
+  settledCents       Int       @default(0) @map("settled_cents") /// class: personal; mirror: confirm
+  deductionsJson     String?   @map("deductions_json") /// class: personal; mirror: confirm
+  // The firm's workbook (spec 2026-12-17-work-firm-workbook-format-design §2.5, §5): the proceeding a fee note is for,
+  // the day it is due by («Entro il»), and the member who follows it. In the order the migration adds them.
+  proceedingId        String?  @map("proceeding_id") /// class: non-personal; mirror: yes
+  dueOn               String?  @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?  @map("responsible_member_id") /// class: personal; mirror: never
+  version            Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt          DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register  WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice  WorkPractice     @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  // NoAction, as a register's parent: a proforma is never deleted from under its invoice, yet a practice that goes
+  // with all its documents does.
+  proforma  WorkFeeDocument? @relation("WorkFeeDocumentProforma", fields: [proformaId], references: [id], onDelete: NoAction)
+  invoices  WorkFeeDocument[] @relation("WorkFeeDocumentProforma")
+  // NoAction: a subject is never deleted from under a document, live or in the trash; it is merged or trashed instead.
+  recipient WorkSubject?     @relation(fields: [recipientSubjectId], references: [id], onDelete: NoAction)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember? @relation("WorkFeeDocumentResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+  entries     WorkEntry[]
+  collections WorkCollection[]
+
+  @@unique([practiceId, seq])
+  @@index([registerId, status])
+  @@index([proformaId])
+  @@index([recipientSubjectId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
+  @@map("work_fee_documents")
+}
+
+/// Money that came in (spec 2026-12-07 §5): «incasso», a record. On a document, or an advance on the practice. No
+/// money moves through LexCraft.
+model WorkCollection {
+  id            String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId    String    @map("practice_id") /// class: non-personal; mirror: yes
+  feeDocumentId String?   @map("fee_document_id") /// class: non-personal; mirror: yes
+  date          String /// class: personal; mirror: confirm
+  amountCents   Int       @map("amount_cents") /// class: personal; mirror: confirm
+  note          String? /// class: pseudonymisable; mirror: pseudonymise
+  version       Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt     DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register    WorkRegister     @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice    WorkPractice     @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  feeDocument WorkFeeDocument? @relation(fields: [feeDocumentId], references: [id], onDelete: SetNull)
+
+  @@index([practiceId, date])
+  @@index([registerId, date])
+  @@index([feeDocumentId])
+  @@map("work_collections")
+}
+
+/// The last version the app wrote of each file of the practice folder (spec §2.7, §8.4), the base a later read-back
+/// compares the file with. LOCAL ONLY, like every model of this fragment: the online schema never names it. `path` is
+/// relative to the folder's root and may carry a practice's title, `content` is the file itself (a client's text, a
+/// source's article byte for byte), `fingerprint` is the SHA-256 of that content: all three personal, never mirrored.
+/// `entity` names the kind of file (practice, proceeding, event, task, diary, note, anchored-note, source, view, app)
+/// and `code` the code or id of what it shows, when it has one. Never trashed: a row goes when the plan no longer has the file and it is gone from the folder (a file still there, edited or not, keeps its row).
+model WorkFolderFile {
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId  String   @map("register_id") /// class: non-personal; mirror: yes
+  path        String /// class: personal; mirror: never
+  entity      String /// class: non-personal; mirror: yes
+  code        String? /// class: non-personal; mirror: yes
+  fingerprint String /// class: personal; mirror: never
+  content     String /// class: personal; mirror: never
+  writtenAt   DateTime @map("written_at") /// class: personal; mirror: never
+  version     Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@unique([registerId, path])
+  @@index([registerId, entity, code])
+  @@map("work_folder_files")
+}
+
+/// Typed, versioned events of what the app does on its own with the firm's data (the folder, the workbook): the
+/// granularity rule of 7 December 2026, `src/work/activity.ts`. `data` holds counts, codes and closed values only, by a
+/// strict schema per `type`; never a name, a title, a path or a client's text. It describes what one lawyer did, so it
+/// and its instant are personal and leave the computer only on the lawyer's word. LOCAL ONLY.
+model WorkActivity {
+  id            String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String   @map("register_id") /// class: non-personal; mirror: yes
+  type          String /// class: non-personal; mirror: yes
+  schemaVersion Int      @map("schema_version") /// class: non-personal; mirror: yes
+  data          Json     @default("{}") /// class: personal; mirror: confirm
+  at            DateTime /// class: personal; mirror: confirm
+  version       Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+
+  @@index([registerId, type, at])
+  @@map("work_activity")
+}
+
+/// An AI application the lawyer connected to his Work (spec 2026-12-08-desktop-local-mcp §5): the token lives in that
+/// application's own configuration, written by the app's shell after its dialog; only its SHA-256 is kept here. A
+/// revoked connection keeps its row (the events name it) and opens nothing. Never mirrored: nothing of it is about
+/// the law, and a connection is the lawyer's own.
+model WorkMcpConnection {
+  id         String    @id @default(uuid()) /// class: personal; mirror: never
+  // claude-desktop, claude-code, cursor, vscode, windsurf, codex, gemini, lm-studio or other (checks.sql).
+  client     String /// class: personal; mirror: never
+  // full (read and write, as the lawyer) or read (G-715: his choice, per application).
+  access     String    @default("full") /// class: personal; mirror: never
+  tokenHash  String    @unique @map("token_hash") /// class: personal; mirror: never
+  lastUsedAt DateTime? @map("last_used_at") /// class: personal; mirror: never
+  revokedAt  DateTime? @map("revoked_at") /// class: personal; mirror: never
+  version    Int       @default(1) /// class: personal; mirror: never
+  createdAt  DateTime  @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt  DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([client, revokedAt])
+  @@map("work_mcp_connections")
+}
+
+/// What an AI application did through its connection (spec 2026-12-08-desktop-local-mcp §8, the granularity rule of
+/// 7 December 2026): one row per request and per step of a deletion's confirmation, typed (`v`). The route's pattern,
+/// never its path's values but the one code or id it names; the refusal's stable name, never its sentence; no value
+/// of a body, a query or an answer. Never mirrored, never sent: sharing these is a separate decision of the owners.
+model WorkMcpEvent {
+  id           String   @id @default(uuid()) /// class: personal; mirror: never
+  v            Int      @default(1) /// class: personal; mirror: never
+  at           DateTime /// class: personal; mirror: never
+  connectionId String   @map("connection_id") /// class: personal; mirror: never
+  // The tool the MCP process says it is running, when it says one ([a-z0-9_], up to 64).
+  tool         String? /// class: personal; mirror: never
+  // read, write, delete or confirm.
+  kind         String /// class: personal; mirror: never
+  // ok, refused, failed, rate_limited, or a confirmation's step (confirm_asked, confirm_accepted, confirm_declined,
+  // confirm_expired, confirm_refused).
+  outcome      String /// class: personal; mirror: never
+  // The refusal's stable name (`error` of the answer), when it gave one.
+  error        String? /// class: personal; mirror: never
+  status       Int? /// class: personal; mirror: never
+  method       String? /// class: personal; mirror: never
+  // The allow-list's pattern, as `/practices/:code`.
+  route        String? /// class: personal; mirror: never
+  // The code or id the path names (P-001, E-007, a row's id), made by the app: never a name.
+  target       String? /// class: personal; mirror: never
+  durationMs   Int?     @map("duration_ms") /// class: personal; mirror: never
+  // Rows are never changed: as on every row, a version and the dates all the same.
+  version      Int      @default(1) /// class: personal; mirror: never
+  createdAt    DateTime @default(now()) @map("created_at") /// class: personal; mirror: never
+  updatedAt    DateTime @updatedAt @map("updated_at") /// class: personal; mirror: never
+
+  @@index([connectionId, at])
+  @@index([connectionId, kind, outcome, at])
+  @@map("work_mcp_events")
+}
+
+/// A document of a practice (B2, spec 2026-12-07-work-documents-design §2.1): a name, a folder, a date and what it is
+/// linked to. Its files are its versions; the bytes are in the encrypted store outside the database (§4), never here.
+/// A folder is a label: a path of names, the empty one «Da smistare».
+model WorkDocument {
+  id           String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId   String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId   String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  eventId      String?   @map("event_id") /// class: non-personal; mirror: yes
+  name         String /// class: pseudonymisable; mirror: pseudonymise
+  folder       String    @default("") /// class: pseudonymisable; mirror: pseudonymise
+  date         String /// class: personal; mirror: confirm
+  version      Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt    DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt    DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice   WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  event      WorkEvent?      @relation(fields: [eventId], references: [id], onDelete: SetNull)
+  versions   WorkDocumentVersion[]
+
+  @@index([practiceId, date])
+  @@index([registerId, date])
+  @@index([proceedingId])
+  @@index([eventId])
+  @@map("work_documents")
+}
+
+/// One file of a document (§2.2): the first, then each version put over it. Written once, never edited. Its id names
+/// the file in the store; its key is kept wrapped with the store's key. What the preview may draw is read from the
+/// file's first bytes at import (§8.2).
+model WorkDocumentVersion {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId String   @map("register_id") /// class: non-personal; mirror: yes
+  documentId String   @map("document_id") /// class: non-personal; mirror: yes
+  number     Int /// class: non-personal; mirror: yes
+  fileName   String   @map("file_name") /// class: pseudonymisable; mirror: pseudonymise
+  size       Int /// class: non-personal; mirror: yes
+  sha256     String /// class: personal; mirror: never
+  wrappedKey Bytes    @map("wrapped_key") /// class: personal; mirror: never
+  memberId   String?  @map("member_id") /// class: personal; mirror: never
+  note       String? /// class: pseudonymisable; mirror: pseudonymise
+  preview    String? /// class: non-personal; mirror: yes
+  pixels     Int? /// class: non-personal; mirror: yes
+  // Written once: as every Work row it has a version and its dates, and they never move.
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  // Which template the file was made from (spec 2026-12-10 §9): one of the firm's, or the key of one of the app's, and its
+  // version. Null for a file that was brought in, and once the template is deleted for good (the service empties them). Not a
+  // relation: SQLite would rebuild the table that holds every file's key to add one.
+  templateId     String? @map("template_id") /// class: non-personal; mirror: yes
+  templateKey    String? @map("template_key") /// class: non-personal; mirror: yes
+  templateNumber Int?    @map("template_number") /// class: non-personal; mirror: yes
+
+  register WorkRegister @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  document WorkDocument @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  member   WorkMember?  @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@unique([documentId, number])
+  @@index([templateId])
+  @@index([registerId])
+  @@index([memberId])
+  @@map("work_document_versions")
+}
+
+/// A document template of the firm (B4, spec 2026-12-10-work-document-templates-design §9): firm-wide, as the lists. Its
+/// text is its versions'; the ones that come with the app are in the code, not here.
+model WorkDocumentTemplate {
+  id          String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  name        String /// class: pseudonymisable; mirror: pseudonymise
+  description String? /// class: pseudonymisable; mirror: pseudonymise
+  folder      String    @default("") /// class: pseudonymisable; mirror: pseudonymise
+  letterhead  Boolean   @default(false) /// class: non-personal; mirror: yes
+  // The key of the app's template it was copied from.
+  copiedFrom  String?   @map("copied_from") /// class: non-personal; mirror: yes
+  version     Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt   DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  versions WorkDocumentTemplateVersion[]
+
+  @@map("work_document_templates")
+}
+
+/// A template's text as it was saved, written once (§4.5): a tree checked by `src/work/templates/body.ts`. It may be an old
+/// act with the names taken out, or almost: it stays home.
+model WorkDocumentTemplateVersion {
+  id         String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  templateId String   @map("template_id") /// class: non-personal; mirror: yes
+  number     Int /// class: non-personal; mirror: yes
+  body       Json /// class: personal; mirror: never
+  memberId   String?  @map("member_id") /// class: personal; mirror: never
+  version    Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt  DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt  DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  template WorkDocumentTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+  member   WorkMember?          @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@unique([templateId, number])
+  @@index([memberId])
+  @@map("work_document_template_versions")
+}
+
+/// The firm's letterhead and the look of the documents made from a template (§4.4): one row per file.
+model WorkLetterhead {
+  id          String   @id @default(uuid()) /// class: non-personal; mirror: yes
+  above       Json     @default("[]") /// class: personal; mirror: never
+  below       Json     @default("[]") /// class: personal; mirror: never
+  logo        Bytes? /// class: personal; mirror: never
+  logoType    String?  @map("logo_type") /// class: non-personal; mirror: yes
+  logoPlace   String   @default("left") @map("logo_place") /// class: non-personal; mirror: yes
+  pageNumbers Boolean  @default(false) @map("page_numbers") /// class: non-personal; mirror: yes
+  font        String /// class: non-personal; mirror: yes
+  size        Int /// class: non-personal; mirror: yes
+  spacing     String /// class: non-personal; mirror: yes
+  // Millimetres: top, right, bottom, left.
+  margins     Json /// class: non-personal; mirror: yes
+  version     Int      @default(1) /// class: non-personal; mirror: yes
+  createdAt   DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+
+  @@map("work_letterheads")
+}
+
+/// A quote («Preventivo», spec 2026-12-17-work-firm-workbook-format-design, the owner's answer 2): a document of the
+/// accounting, apart from the fee documents, which carry lines, entries and the accounts' totals a quote never enters.
+/// `number` is the firm's code, PP-001, one counter per register (`seq`), as the firm's workbook numbers them. The
+/// practice's quote status and amount are its latest live quote's (by date, then number), written by the service.
+model WorkQuote {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId          String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId          String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId        String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  number              String /// class: non-personal; mirror: yes
+  seq                 Int /// class: non-personal; mirror: yes
+  date                String? /// class: personal; mirror: confirm
+  description         String? /// class: pseudonymisable; mirror: pseudonymise
+  amountCents         Int?      @map("amount_cents") /// class: personal; mirror: confirm
+  status              String    @default("to_do") /// class: non-personal; mirror: yes
+  dueOn               String?   @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?   @map("responsible_member_id") /// class: personal; mirror: never
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register          WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice          WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding        WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember?     @relation("WorkQuoteResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+
+  @@unique([registerId, number])
+  @@index([practiceId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
+  @@map("work_quotes")
+}
+
+/// An insolvency proceeding's own data (spec 2026-12-17-work-firm-workbook-format-design §2.6): the four columns of the
+/// firm's «Fallimenti e passivo» that nothing else computes. One per proceeding; the debtor and the curator are parties,
+/// the credit is the proceeding's value, the dates are events. It follows its proceeding into the trash and back.
+model WorkInsolvency {
+  id            String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String    @map("register_id") /// class: non-personal; mirror: yes
+  proceedingId  String    @unique @map("proceeding_id") /// class: non-personal; mirror: yes
+  procedureType String?   @map("procedure_type") /// class: non-personal; mirror: yes
+  rank          String? /// class: pseudonymisable; mirror: pseudonymise
+  claimStatus   String?   @map("claim_status") /// class: non-personal; mirror: yes
+  notes         String? /// class: pseudonymisable; mirror: pseudonymise
+  version       Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt     DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister   @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding @relation(fields: [proceedingId], references: [id], onDelete: Cascade)
+
+  @@index([registerId])
+  @@map("work_insolvencies")
+}

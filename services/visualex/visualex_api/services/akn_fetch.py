@@ -24,14 +24,18 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import time
 from dataclasses import dataclass, field
 from datetime import date
+from types import SimpleNamespace
 
 import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import AKN_CACHE_MAX_ACTS, AKN_ENABLED
+from ..tools.failure_log import failure
 from .akn_parser import parse_akn
+from .comma_starts import comma_openings
 from .http_client import http_client
 
 log = structlog.get_logger()
@@ -85,6 +89,14 @@ class AktIndex:
     # index open, and the hashes rode along at +114 B per article — some
     # 340 KB the frontend never read. Only /fetch_act_fingerprints reads this.
     parts_fingerprints: dict[str, dict[str, dict]] = field(default_factory=dict)
+    # Article key -> the folded openings of its commi (`comma_starts.comma_openings`), dominant
+    # part, and the same per part: where each comma begins in the served text (rifinitura R2).
+    # Openings only, never the texts. Not in `parts_detail`, which /fetch_rubriche serves whole.
+    commi: dict[str, list[str]] = field(default_factory=dict)
+    parts_commi: dict[str, dict[str, list[str]]] = field(default_factory=dict)
+    # What this index holds, as `INDEX_FORMAT` numbers it: an index stored by an earlier version
+    # (0: before the field) lacks what a later one reads, and is fetched again.
+    format: int = 0
 
 
 def akn_disabled() -> bool:
@@ -134,6 +146,30 @@ def _fingerprints(articles: dict[str, str], dates: dict[str, str]) -> dict[str, 
     }
 
 
+#: The index's format: 1 since it carries the commi's openings (R2). An index stored with a lower
+#: one is taken for absent and fetched again, or the day it was stored on would serve no commi.
+INDEX_FORMAT = 1
+
+
+def _index_from(stored: dict) -> AktIndex | None:
+    """A stored index, read with the keys this version knows (one written by a later version, a
+    key more, still reads), or None when an earlier format stored it: then it is fetched again."""
+    if not isinstance(stored, dict) or not isinstance(stored.get("format"), int) \
+            or stored["format"] < INDEX_FORMAT:
+        return None
+    known = AktIndex.__dataclass_fields__
+    return AktIndex(**{k: v for k, v in stored.items() if k in known})
+
+
+def _commi(articles: dict[str, str]) -> dict[str, list[str]]:
+    out = {}
+    for key, text in articles.items():
+        openings = comma_openings(text)
+        if openings:
+            out[key] = openings
+    return out
+
+
 def _to_index(act, codice: str, data_gu: str) -> AktIndex:
     return AktIndex(
         title=act.title,
@@ -158,25 +194,30 @@ def _to_index(act, codice: str, data_gu: str) -> AktIndex:
             name: _fingerprints(part.articles, part.dates)
             for name, part in act.parts.items()
         },
+        commi=_commi(act.articles),
+        parts_commi={name: _commi(part.articles) for name, part in act.parts.items()},
+        format=INDEX_FORMAT,
     )
 
 
 async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     act_url = norma.url
     if not act_url:
-        log.warning("AKN skipped: no act URL", norma=str(norma))
+        log.warning("AKN skipped: no act URL")
+        log.debug("AKN skipped: no act URL", norma=str(norma))
         return None
 
     try:
         landing = await http_client.request("GET", act_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001 - AKN is a fallback; never fail the request
-        log.warning("AKN landing page failed", norma=str(norma), error=str(exc))
+        log.warning("AKN landing page failed", **failure(exc))
+        log.debug("AKN landing page failed", norma=str(norma))
         return None
 
     params = _extract_params(landing.text)
     if params is None:
-        log.warning("AKN export params not found on landing page",
-                    norma=str(norma), url=act_url[:100])
+        log.warning("AKN export params not found on landing page")
+        log.debug("AKN export params not found on landing page", norma=str(norma), url=act_url[:100])
         return None
 
     codice, data_gu = params
@@ -185,24 +226,26 @@ async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     try:
         export = await http_client.request("GET", export_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN export request failed", norma=str(norma), error=str(exc))
+        log.warning("AKN export request failed", **failure(exc))
+        log.debug("AKN export request failed", norma=str(norma))
         return None
 
     xml = export.text
     if not xml.lstrip().startswith("<?xml"):
-        log.warning("AKN export was not XML (cold session?)",
-                    norma=str(norma), length=len(xml))
+        log.warning("AKN export was not XML (cold session?)", length=len(xml))
+        log.debug("AKN export was not XML (cold session?)", norma=str(norma))
         return None
     if len(xml) < _MIN_XML_CHARS:
-        log.warning("AKN export too short to be a real act",
-                    norma=str(norma), length=len(xml))
+        log.warning("AKN export too short to be a real act", length=len(xml))
+        log.debug("AKN export too short to be a real act", norma=str(norma))
         return None
 
     # Parsing a 10.6 MB export takes ~250 ms of CPU. On Quart that would stall
     # every concurrent request (CLAUDE.md gotcha 2).
     act = await asyncio.to_thread(parse_akn, xml)
     if not act.article_count:
-        log.warning("AKN export parsed to zero articles", norma=str(norma))
+        log.warning("AKN export parsed to zero articles")
+        log.debug("AKN export parsed to zero articles", norma=str(norma))
         return None
 
     return _to_index(act, codice, data_gu)
@@ -227,8 +270,8 @@ async def fetch_act_index(norma, data_vigenza: str | None = None) -> AktIndex | 
 
     persistent = get_cache_manager().get_persistent("akn")
     stored = await persistent.get(f"{act_url}|{data_vigenza}")
-    if stored:
-        index = AktIndex(**stored)
+    index = _index_from(stored) if stored else None
+    if index is not None:
         _memory[key] = index
         return index
 
@@ -262,12 +305,82 @@ async def fetch_act_index(norma, data_vigenza: str | None = None) -> AktIndex | 
             future.set_result(None)
         raise
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN index fetch failed", norma=str(norma), error=str(exc))
+        log.warning("AKN index fetch failed", **failure(exc))
+        log.debug("AKN index fetch failed", norma=str(norma))
         if not future.done():
             future.set_result(None)
         return None
     finally:
         _inflight.pop(key, None)
+
+
+async def cached_act_index(act_urls, data_vigenza: str | None = None) -> AktIndex | None:
+    """The act's index if it is already kept, under any of `act_urls`, or None: no request.
+
+    The reader asks this on every article it serves (the commi's starts, R2), so it never waits
+    on a 10 MB export; `warm_act_index` fetches it apart, for the next read.
+    """
+    if akn_disabled():
+        return None
+    data_vigenza = data_vigenza or _today_vigenza()
+    persistent = get_cache_manager().get_persistent("akn")
+    for act_url in act_urls:
+        if not act_url:
+            continue
+        cached = _memory.get((act_url, data_vigenza, "index"))
+        if cached is not None:
+            return cached
+        stored = await persistent.get(f"{act_url}|{data_vigenza}")
+        index = _index_from(stored) if stored else None
+        if index is not None:
+            _memory[(act_url, data_vigenza, "index")] = index
+            while len(_memory) > AKN_CACHE_MAX_ACTS:
+                _memory.pop(next(iter(_memory)))
+            return index
+    return None
+
+
+_warming: set = set()
+#: (act URL, day) -> when a background fetch of that index last failed (monotonic seconds).
+_warm_failed: dict = {}
+#: After a failure the act is not asked again for this long: every read of its articles would
+#: otherwise download the landing page and up to 10 MB of export again.
+WARM_RETRY_SECONDS = 600
+
+
+def warm_act_index(act_url) -> None:
+    """Fetch the act's index in the background (single flight, `fetch_act_index`), for a read
+    that found it cold. `act_url` is the article-free URN, as `/fetch_rubriche` keys it
+    («…;262:2»), so the two share one download. Never raises; the task is held until it ends,
+    its failure is remembered for `WARM_RETRY_SECONDS` and its exception read."""
+    if akn_disabled() or not act_url:
+        return
+    day = _today_vigenza()
+    if (act_url, day, "index") in _inflight:
+        return
+    failed_at = _warm_failed.get((act_url, day))
+    if failed_at is not None and time.monotonic() - failed_at < WARM_RETRY_SECONDS:
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:  # no running loop: nothing to run it on
+        return
+    task = loop.create_task(fetch_act_index(SimpleNamespace(url=act_url)))
+    _warming.add(task)
+
+    def done(finished: asyncio.Task) -> None:
+        _warming.discard(finished)
+        failed = finished.cancelled() or finished.exception() is not None or finished.result() is None
+        if failed:
+            _warm_failed[(act_url, day)] = time.monotonic()
+            while len(_warm_failed) > 1000:
+                _warm_failed.pop(next(iter(_warm_failed)))
+            if not finished.cancelled() and finished.exception() is not None:
+                log.warning("AKN index warm-up failed", **failure(finished.exception()))
+        else:
+            _warm_failed.pop((act_url, day), None)
+
+    task.add_done_callback(done)
 
 
 async def fetch_act_article(norma, article: str, data_vigenza: str | None = None) -> str | None:
@@ -292,8 +405,8 @@ async def fetch_act_article(norma, article: str, data_vigenza: str | None = None
         export = await http_client.request("GET", export_url, source="normattiva")
         act = await asyncio.to_thread(parse_akn, export.text)
     except Exception as exc:  # noqa: BLE001
-        log.warning("AKN article fallback failed",
-                    norma=str(norma), article=article, error=str(exc))
+        log.warning("AKN article fallback failed", **failure(exc))
+        log.debug("AKN article fallback failed", norma=str(norma), article=article)
         return None
 
     return act.article(article)

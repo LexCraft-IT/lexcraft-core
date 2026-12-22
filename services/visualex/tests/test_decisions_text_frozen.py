@@ -23,7 +23,7 @@ import pathlib
 import pytest
 
 from tests.decisions_pdf_synth import Text, make_pdf
-from visualex_api.services.decisions import corte_cost, curia, giustizia_amministrativa
+from visualex_api.services.decisions import corte_cost, curia, giustizia_amministrativa, hudoc
 from visualex_api.services.decisions.italgiure import to_decision
 from visualex_api.services.decisions.pdf_text import text_from_pdf
 
@@ -172,9 +172,13 @@ def synthetic_cases() -> dict:
     # The CGUE reader (design 2026-10-12 §4): documents written for the test in the source's shapes.
     cases["curia_synthetic_xhtml"] = curia.text_from_xhtml((FIX / "curia_synthetic.xhtml").read_text(encoding="utf-8"))[0]
     cases["curia_synthetic_old_html"] = curia.text_from_old_html((FIX / "curia_synthetic_old.html").read_text(encoding="utf-8"))
-    # The administrative courts' reader (design 2026-10-12-administrative-courts): a document written
-    # for the test in the court's GA shape.
-    cases["ga_synthetic_document"] = giustizia_amministrativa.text_from_document((FIX / "ga_document.xml").read_bytes())
+    # The administrative courts' reader (design 2026-10-12-administrative-courts; since G-650 the
+    # page the portal renders): a page written for the test in the portal's shape.
+    cases["ga_synthetic_page"] = giustizia_amministrativa.read_document((FIX / "ga_document_rendered.html").read_bytes())[0]
+    # The ECtHR reader (design 2026-12-12-ecthr-reader §3.7): bodies written for the test in HUDOC's
+    # shapes, the old layout in French and the one since 2020 in English.
+    for name in ("hudoc_synthetic_fr", "hudoc_synthetic_en"):
+        cases[name] = hudoc.text_from_body((FIX / f"{name}.html").read_text(encoding="utf-8"))[0]
     return cases
 
 
@@ -199,6 +203,8 @@ def test_the_cases_exercise_what_they_claim():
     empty = {k for k, v in CASES.items() if not projection(v)}
     assert empty == {"synthetic_field_withheld", "italgiure_snciv_10787_2024.json"}
     assert "dispositivo" in CASES["synthetic_pdf_with_dispositivo"]
+    # the freeze covers the PDF's cut of the epigrafe (F12): it says so, and fails if the cut goes
+    assert "epigrafe" in CASES["synthetic_pdf_with_dispositivo"]
     assert "dispositivo" not in CASES["synthetic_pdf_without_dispositivo"]
     assert CASES["synthetic_corte_cost_epigrafe_split"]["motivazione"].startswith("Ritenuto")
     assert "Emilia-Romagna" in projection(CASES["synthetic_pdf_with_dispositivo"])
@@ -207,3 +213,10 @@ def test_the_cases_exercise_what_they_claim():
     assert "del rinvio ha deciso" in pdf and "cid:" not in pdf
     assert "dell'ASSESSORATO" not in pdf and "dell' ASSESSORATO COMPETENTE" in pdf
     assert "(A," not in pdf and "Pag. 2 di 3" not in pdf and "Pag." not in pdf
+    french, english = projection(CASES["hudoc_synthetic_fr"]), projection(CASES["hudoc_synthetic_en"])
+    # the numbers the reader writes before the items of an ordered list, and nothing of the script
+    assert "2. Je m’écarte du raisonnement." in french and "3. Voilà pourquoi." in french
+    assert "ii. EUR 2 (two euros)" in english and "II. APPLICATION OF ARTICLE 98" in english
+    assert "remainder.8.9. A last item" in english  # an empty item's number, alone
+    assert "[1], tel" in french and french.endswith("[1].\xa0\xa0Une note d’essai.")
+    assert "__CF" not in french + english and set(CASES["hudoc_synthetic_en"]) == set(BLOCKS)

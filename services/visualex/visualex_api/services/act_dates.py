@@ -31,6 +31,7 @@ import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.exceptions import DocumentNotFoundError, NetworkError, ValidationError
+from ..tools.failure_log import failure
 from ..tools.text_op import normalize_act_type
 from .http_client import http_client
 from .massimario_portal import USER_AGENT
@@ -145,13 +146,15 @@ async def resolve_many(urns) -> dict[str, Optional[str]]:
     resolved: dict[str, Optional[str]] = {}
     for urn in dict.fromkeys(urns):
         if time.monotonic() - started >= BATCH_BUDGET:
-            log.warning("act_dates.budget_spent", urn=urn, budget=BATCH_BUDGET)
+            log.warning("act_dates.budget_spent", budget=BATCH_BUDGET)
+            log.debug("act_dates.budget_spent", urn=urn)
             resolved[urn] = None
             continue
         try:
             resolved[urn] = await _resolve_one(urn)
         except NetworkError as exc:
-            log.warning("act_dates.network_error", urn=urn, status=exc.status_code, error=str(exc))
+            log.warning("act_dates.network_error", status=exc.status_code, **failure(exc))
+            log.debug("act_dates.network_error", urn=urn)
             resolved[urn] = None
     return resolved
 

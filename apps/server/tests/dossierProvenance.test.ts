@@ -15,7 +15,7 @@ describe('dossier provenance', () => {
     const created = await request(app)
       .post('/api/dossiers')
       .set({ Authorization: `Bearer ${apiToken}` })
-      .send({ name: 'Da Claude' });
+      .send({ kind: 'studio', name: 'Da Claude' });
     expect(created.status).toBe(201);
     expect(created.body.created_by).toEqual({ clientName: 'Claude Code' });
     const read = await request(app).get(`/api/dossiers/${created.body.id}`).set(authHeader(alice));
@@ -42,7 +42,7 @@ describe('dossier provenance', () => {
   });
 
   it('every entry carries about_item_id, null unless a note is about an article', async () => {
-    const dossier = await request(app).post('/api/dossiers').set(authHeader(alice)).send({ name: 'Prova' });
+    const dossier = await request(app).post('/api/dossiers').set(authHeader(alice)).send({ kind: 'studio', name: 'Prova' });
     await request(app)
       .post(`/api/dossiers/${dossier.body.id}/items`)
       .set(authHeader(alice))

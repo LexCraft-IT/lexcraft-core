@@ -57,11 +57,36 @@ export interface Resolution {
 }
 
 const TIMEOUT_MS = 30_000;
+const LOCAL_TIMEOUT_MS = 95_000;
 export const CONCURRENCY = 5;
 
 const apiBase = (): string => (process.env.LEGAL_API_URL || 'http://localhost:5000').replace(/\/+$/, '');
 
-export class SourceUnavailable extends Error {}
+/** A source that did not answer. `copy`, when set, is the sentence for the person (the desktop app's switch says why). */
+export class SourceUnavailable extends Error {
+  constructor(message: string, readonly copy?: string) {
+    super(message);
+  }
+}
+
+/**
+ * The desktop app's own reads (T216, spec 2026-12-21-local-mcp-sources-design §4): in local mode `postLegalApi` asks
+ * the core's internal listener (`local/coreReads.ts`), which reads as the window does, through the lawyer's switch; only
+ * for these paths, with this secret. Set once by `local/main.ts`; never in the online server.
+ */
+interface LocalReads {
+  base: string;
+  secret: string;
+  routes: ReadonlySet<string>;
+}
+let localReads: LocalReads | null = null;
+export function useLocalReads(reads: LocalReads | null): void {
+  localReads = reads;
+}
+const LOCAL_READS_HEADER = 'x-lexcraft-core-reads';
+const NETWORK_NEEDED = 'Per questo testo serve la rete.';
+/** The local sources' own refusals (`local/sources.ts`): their `detail` is a sentence for the person. */
+const LOCAL_REFUSALS = new Set(['network_needed', 'online_sign_in', 'online_unavailable', 'sources_starting', 'computer_needed']);
 
 /** A status that says nothing about the reference: the source is down, slow or limiting us. */
 const sourceFailed = (status: number): boolean => status === 429 || status >= 500 || status === 0;
@@ -74,18 +99,28 @@ export async function postLegalApi(
   body: unknown,
   options: { signal?: AbortSignal } = {},
 ): Promise<{ status: number; data: Record<string, unknown> }> {
+  // In local mode never the Python API's default address, which another program on the computer could be: only the
+  // core's internal listener, for the sources' paths (T216). The rest (the citations' registry, the fingerprints) stays
+  // refused, as in the app's first version (spec 2026-11 §6).
+  const local = process.env.LEXCRAFT_MODE === 'local';
+  if (local && (!localReads || !localReads.routes.has(path))) throw new SourceUnavailable(NETWORK_NEEDED, NETWORK_NEEDED);
   let response: Response;
   try {
-    response = await fetch(`${apiBase()}${path}`, {
+    response = await fetch(local ? `${localReads!.base}${path}` : `${apiBase()}${path}`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json' },
+      headers: { 'content-type': 'application/json', ...(local ? { [LOCAL_READS_HEADER]: localReads!.secret } : {}) },
       body: JSON.stringify(body),
-      signal: options.signal ?? AbortSignal.timeout(TIMEOUT_MS),
+      // On the computer a cold read may take the local sources' whole wait (`LOCAL_HEADERS_TIMEOUT_MS`, 90 s).
+      signal: options.signal ?? AbortSignal.timeout(local ? LOCAL_TIMEOUT_MS : TIMEOUT_MS),
     });
   } catch (error) {
     throw new SourceUnavailable(error instanceof Error ? error.message : String(error));
   }
   const data = (await response.json().catch(() => ({}))) as unknown;
+  if (local && response.status === 503 && data && typeof data === 'object') {
+    const { code, detail } = data as { code?: unknown; detail?: unknown };
+    if (typeof code === 'string' && LOCAL_REFUSALS.has(code) && typeof detail === 'string') throw new SourceUnavailable(code, detail);
+  }
   return { status: response.status, data: data && typeof data === 'object' ? (data as Record<string, unknown>) : {} };
 }
 
@@ -120,8 +155,11 @@ export const articleKey = (article: string): string => {
   return split && ORDINALS.has(split[2] + split[3]) ? `${split[1]}-${split[2]}${split[3]}${split[4]}` : key;
 };
 
-/** The API's sentence for a regional law (services/visualex `regional_law.REGIONAL_LAW_REFUSAL`). */
-const REGIONAL_LAW = 'Le leggi regionali non sono coperte: verifica il testo sul Bollettino ufficiale o sulla banca dati della Regione.';
+/** The API's sentences for a regional and a provincial law (services/visualex `regional_law.LOCAL_LAW_REFUSALS`). */
+const LOCAL_LAW: Readonly<Record<string, string>> = {
+  regional_law: 'Le leggi regionali non sono coperte: verifica il testo sul Bollettino ufficiale o sulla banca dati della Regione.',
+  provincial_law: 'Le leggi provinciali non sono coperte: verifica il testo sul Bollettino ufficiale o sulla banca dati della Provincia autonoma.',
+};
 
 /** «codice dell'ambiente (d.lgs. 3 aprile 2006, n. 152) o testo unico accise (…)» from `/parse_query`'s
  * `ambiguous`, or null when the answer names no such acts. */
@@ -139,9 +177,11 @@ async function identify(reference: string): Promise<Resolution> {
   const parsed = await postLegalApi('/parse_query', { query: reference });
   if (parsed.status !== 200) throw new SourceUnavailable(`parse_query ${parsed.status}`);
   const params = parsed.data.parsed as Record<string, string> | null | undefined;
-  // A regional law (G-577): no source covers it, and the API never reads it as the State's law of that number.
-  if (parsed.data.refusal === 'regional_law') {
-    return { outcome: 'not_recognised', detail: REGIONAL_LAW };
+  // A regional or a provincial law (G-577): no source covers it, and the API never reads it as the State's law of
+  // that number.
+  const localLaw = typeof parsed.data.refusal === 'string' ? LOCAL_LAW[parsed.data.refusal] : undefined;
+  if (localLaw) {
+    return { outcome: 'not_recognised', detail: localLaw };
   }
   // A recital clause («considerando 26 GDPR», refused or not): added from the reader, not by reference
   // (spec 2026-11-17 §6.3). Checked first: a refused reading must never fall through to an article.
@@ -223,7 +263,11 @@ async function confirmExistence(resolutions: Resolution[]): Promise<void> {
 
 /** Fingerprints for a single-part act; the tree, annex by annex, otherwise. */
 async function normattivaVerdicts(act: string, norms: NormaVisitata[]): Promise<Verdict[]> {
-  const answer = await postLegalApi('/fetch_act_fingerprints', { urn: act });
+  // Without the fingerprints (a source that failed, or the desktop app, which does not ask for them) the tree decides.
+  const answer = await postLegalApi('/fetch_act_fingerprints', { urn: act }).catch((error: unknown) => {
+    if (error instanceof SourceUnavailable) return { status: 0, data: {} as Record<string, unknown> };
+    throw error;
+  });
   const fingerprints =
     answer.status === 200 && answer.data.available === true && answer.data.fingerprints && typeof answer.data.fingerprints === 'object'
       ? (answer.data.fingerprints as Record<string, unknown>)
@@ -291,7 +335,7 @@ export async function resolveReferences(references: string[]): Promise<Resolutio
       return await identify(reference);
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
-      return { outcome: 'unavailable', detail: 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
+      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
     }
   });
   await confirmExistence(resolutions);

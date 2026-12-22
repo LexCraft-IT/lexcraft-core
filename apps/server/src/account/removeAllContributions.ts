@@ -1,8 +1,9 @@
-import type { LingoCardStato } from '@prisma/client';
+import type { LingoCardStato } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { deleteOwnCommentIn, deleteOwnThreadIn } from '../controllers/communityController';
 import { maybeSweepCommunity } from '../forum/sweep';
-import { removeOwnCommunityCard, withdrawOwnProposal } from '../lingo/removeOwnContributions';
+import { CitationEffects } from '../citex/community';
+import { othersUse, removeOwnCommunityCard, withdrawOwnProposal } from '../lingo/removeOwnContributions';
 
 /** What «remove my contributions» did, kind by kind (G-558). */
 export type ContributionsRemoved = {
@@ -30,7 +31,8 @@ export type ContributionsRemoved = {
  */
 export async function removeAllOwnContributions(userId: string): Promise<ContributionsRemoved> {
   await maybeSweepCommunity();
-  return prisma.$transaction(async (tx) => {
+  const effects = new CitationEffects();
+  const removed = await prisma.$transaction(async (tx) => {
     const done: ContributionsRemoved = {
       glosse: { cancellate: 0, svuotate: 0 },
       risposte: { cancellate: 0, svuotate: 0 },
@@ -51,7 +53,7 @@ export async function removeAllOwnContributions(userId: string): Promise<Contrib
     const repliesBefore = await ownReplies();
     const glosse = await tx.articleThread.findMany({ where: { userId, deletedAt: null }, select: { id: true }, orderBy: { id: 'asc' } });
     for (const { id } of glosse) {
-      done.glosse[(await deleteOwnThreadIn(tx, userId, id)) === 'deleted' ? 'cancellate' : 'svuotate'] += 1;
+      done.glosse[(await deleteOwnThreadIn(tx, userId, id, effects)) === 'deleted' ? 'cancellate' : 'svuotate'] += 1;
     }
     // A glossa deleted for good took the person's own replies under it: they count as deleted replies.
     done.risposte.cancellate += repliesBefore - (await ownReplies());
@@ -61,7 +63,7 @@ export async function removeAllOwnContributions(userId: string): Promise<Contrib
       where: { userId, deletedAt: null }, select: { id: true }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
     for (const { id } of risposte) {
-      done.risposte[(await deleteOwnCommentIn(tx, userId, id)) === 'deleted' ? 'cancellate' : 'svuotate'] += 1;
+      done.risposte[(await deleteOwnCommentIn(tx, userId, id, effects)) === 'deleted' ? 'cancellate' : 'svuotate'] += 1;
     }
     done.validazioniForum = (await tx.forumValidation.deleteMany({ where: { validatorId: userId } })).count;
 
@@ -72,7 +74,8 @@ export async function removeAllOwnContributions(userId: string): Promise<Contrib
       WHERE autore_id = ${userId} AND stato IN ('PROPOSTA_COMMUNITY', 'VALIDATA', 'DA_RIVEDERE')
       ORDER BY id FOR UPDATE`;
     for (const card of cards) {
-      if (card.stato === 'PROPOSTA_COMMUNITY') {
+      // A proposal someone else uses cannot go back to a draft (spec 2026-12-19 §4.4b): it is removed as a validated one.
+      if (card.stato === 'PROPOSTA_COMMUNITY' && !(await othersUse(tx, userId, card.id, null))) {
         await withdrawOwnProposal(tx, userId, card.id);
         done.schede.ritirate += 1;
       } else if ((await removeOwnCommunityCard(tx, userId, card.id)).esito === 'cancellata') {
@@ -86,4 +89,7 @@ export async function removeAllOwnContributions(userId: string): Promise<Contrib
     })).count;
     return done;
   }, { maxWait: 10_000, timeout: 120_000 });
+  // Their texts leave citex's cache only once the removal has committed.
+  void effects.flush();
+  return removed;
 }

@@ -19,7 +19,7 @@ from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
 from .map import NORMATTIVA_SEARCH
 from .nl_parser import build_eu_act_pattern, eu_act_from_groups
-from .regional_law import regional_law_spans
+from .regional_law import local_law_spans
 
 # Pre-build lowercase lookup for case-insensitive resolution
 _SEARCH_LOWER = {k.lower(): v for k, v in NORMATTIVA_SEARCH.items()}
@@ -58,7 +58,7 @@ _NUMBERED_ACT_TYPES = NUMBERED_ACT_TYPES
 # article that exists, so the wrong link looked right (2026-10-07).
 _SUFFIX_SOURCE = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
 _ARTICLE_NUMBER_RE = re.compile(
-    r"\d+(?:\s*+(?:-\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
+    r"\d+(?:\s*+(?:[-\u2010\u2011\u2013\u2014]\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
     re.IGNORECASE,
 )
 _SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$", re.IGNORECASE)
@@ -67,7 +67,8 @@ _SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$
 def _article(raw: str) -> str:
     """An article as the convention writes it: «615 bis», «615bis», «615 - BIS» →
     «615-bis». A range («1-10») and a plain number come back without spaces."""
-    flat = re.sub(r"\s+", "", raw)
+    # A dash that is not the hyphen («615‑ter», «615 – ter», pasted from a word processor) is one.
+    flat = re.sub(r"[\u2010\u2011\u2013\u2014]", "-", re.sub(r"\s+", "", raw))
     return _SPELLED_SUFFIX_RE.sub(lambda m: f"{m.group(1)}-{m.group(2).lower()}", flat)
 
 
@@ -271,11 +272,11 @@ def extract_citations(
             used_starts.insert(i, c.start)
             used_ends.insert(i, c.end)
 
-    # A regional law is never read as a State law (G-577): its citation, with the article written
-    # before it, is taken before any pass, so no pattern links «legge 65/2014 della Regione
-    # Toscana» to the legge 65/2014; and it ends the context, so a bare «art. 4» after it does
-    # not fall to the act named before it.
-    regional = regional_law_spans(text)
+    # A regional or a provincial law is never read as a State law (G-577): its citation, with the
+    # article written before it, is taken before any pass, so no pattern links «legge 65/2014
+    # della Regione Toscana» or «l.p. 9/2018» to the State's act of that number; and it ends the
+    # context, so a bare «art. 4» after it does not fall to the act named before it.
+    regional = local_law_spans(text)
     for start, end in regional:
         if not _overlaps(start, end):
             i = bisect_right(used_starts, start)

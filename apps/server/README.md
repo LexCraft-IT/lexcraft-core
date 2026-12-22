@@ -1,6 +1,6 @@
-# VisuaLex Platform Backend
+# LexCraft Platform Backend
 
-Node.js/Express/TypeScript backend for the VisuaLex platform - handles user authentication, document organization, and data persistence.
+Node.js/Express/TypeScript backend for the LexCraft platform - handles user authentication, document organization, and data persistence.
 
 ## Architecture
 
@@ -15,7 +15,7 @@ Node.js/Express/TypeScript backend for the VisuaLex platform - handles user auth
 
 **Separation of Concerns:**
 - This backend handles **platform features** (users, folders, bookmarks, annotations)
-- The **VisualEx API** (Python/Quart) handles **legal data fetching** (norms, articles, Brocardi)
+- The **Python API** (Quart, `services/visualex`) handles **legal data fetching** (norms, articles, decisions)
 - Frontend calls both backends as needed
 
 ## Quick Start
@@ -23,7 +23,7 @@ Node.js/Express/TypeScript backend for the VisuaLex platform - handles user auth
 ### 1. Install Dependencies
 
 ```bash
-cd backend
+cd apps/server
 npm install
 ```
 
@@ -81,7 +81,7 @@ Server will start at `http://localhost:3001`
 | `npm run prisma:generate` | Generate Prisma Client |
 | `npm run prisma:migrate` | `prisma migrate dev` — never on the development database: on drift it offers to reset it (see "Create New Migration") |
 | `npm run prisma:studio` | Open Prisma Studio (visual DB editor) |
-| `npm run prisma:reset` | Reset the database it points at (⚠️ deletes all data; the test setup runs it on `visualex_test`) |
+| `npm run prisma:reset` | Reset the database it points at (⚠️ deletes all data). The test setup no longer uses it: each run creates and drops a database of its own |
 | `npm run db:seed` | Seed database with test data |
 
 ## API Endpoints

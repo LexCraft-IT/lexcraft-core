@@ -1,27 +1,32 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma } from '../lib/db';
 import type { OAuthRegisteredClientsStore } from '@modelcontextprotocol/sdk/server/auth/clients.js';
 import type { OAuthClientInformationFull } from '@modelcontextprotocol/sdk/shared/auth.js';
 import { CustomOAuthError, InvalidClientMetadataError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { prisma } from '../lib/prisma';
-import type { OAuthConfig } from './config';
-import { isRegistrableRedirectUri } from './redirectUri';
+import { isDesktopClient, type OAuthConfig } from './config';
+import { isDesktopRedirectUri, isRegistrableRedirectUri } from './redirectUri';
 import { sweepAtMostEvery } from './sweep';
-
-const SWEEP_INTERVAL_MS = 10 * 60 * 1000;
 
 export const MAX_REDIRECT_URIS = 5;
 const MAX_CLIENT_NAME = 80;
 
-// Control characters and the Unicode bidirectional overrides and isolates: a
-// name built with them can show the consent page one thing and mean another.
-// eslint-disable-next-line no-control-regex
-const UNSAFE_NAME_CHARACTERS = /[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]/g;
+// What a name must not carry, because it can show the consent page one thing and mean another, or show nothing:
+// control and format characters (the bidirectional overrides and isolates, the zero-width marks, the soft hyphen,
+// the tag characters), half a surrogate pair (which the database cannot store either), private-use and unassigned
+// characters, and the few that are drawn as a blank though they are letters or symbols (the Hangul fillers, the
+// blank Braille pattern, the object replacement character). Emoji joined by a zero-width joiner come apart, and
+// Persian loses its zero-width non-joiner: a client's name on a consent page can bear it.
+const UNSAFE_NAME_CHARACTERS = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\u115F\u1160\u3164\uFFA0\u2800\uFFFC]/gu;
+/** More than three combining marks on one character is not writing: it is a way to hide text, or to spill over the page. */
+const STACKED_MARKS = /(\p{M}{3})\p{M}+/gu;
 
-/** The client's name as the consent page may show it: plain, short, or none. */
+/** The client's name as the consent page may show it: plain, short, with something to read in it; or none. */
 export function cleanClientName(name: string | undefined): string | undefined {
   if (name === undefined) return undefined;
-  const cleaned = name.replace(UNSAFE_NAME_CHARACTERS, '').replace(/\s+/g, ' ').trim().slice(0, MAX_CLIENT_NAME);
-  return cleaned || undefined;
+  const cleaned = name.replace(UNSAFE_NAME_CHARACTERS, '').replace(STACKED_MARKS, '$1').replace(/\s+/g, ' ').trim();
+  // Cut by characters, never through one.
+  const short = [...cleaned].slice(0, MAX_CLIENT_NAME).join('').trim();
+  return /[\p{L}\p{N}]/u.test(short) ? short : undefined;
 }
 
 type Registration = Omit<OAuthClientInformationFull, 'client_id' | 'client_id_issued_at'> &
@@ -57,6 +62,11 @@ export function createClientsStore(config: OAuthConfig): OAuthRegisteredClientsS
           );
         }
       }
+      // The desktop app (G-659) answers on this computer only: 127.0.0.1 over plain HTTP, as RFC 8252 §7.3 asks of a
+      // native app, never `localhost` (a name another program may answer to) and never an HTTPS callback.
+      if (isDesktopClient(client) && !uris.every(isDesktopRedirectUri)) {
+        throw new CustomOAuthError('invalid_redirect_uri', 'the desktop app registers only http://127.0.0.1 redirect URIs');
+      }
       if (!client.client_id) throw new InvalidClientMetadataError('client id generation is required');
 
       const {
@@ -91,7 +101,7 @@ export function createClientsStore(config: OAuthConfig): OAuthRegisteredClientsS
       // Housekeeping rides on registration, the one route anyone can call: no
       // timer to stop, and the tables cannot grow faster than it runs. Awaited,
       // not fired and forgotten, so it never outlives the request.
-      await sweepAtMostEvery(SWEEP_INTERVAL_MS);
+      await sweepAtMostEvery();
       return info;
     },
   };

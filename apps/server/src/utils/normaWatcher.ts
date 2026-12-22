@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/client';
+import { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { citeStoredNorm } from '../norms/citation';
 import { partOf } from '../norms/parts';
@@ -24,8 +24,11 @@ export function changeMessage(normaKey: string, normaData: unknown): string {
  * a snapshot written by the other.
  *
  * Per gotcha 23, `article_text` is the scraper's frozen output contract —
- * equal text means unchanged, full stop. `norma_data` is metadata and is
- * never compared.
+ * equal text means unchanged. Equal is read in the anchors' projection, where
+ * only `\n` is invisible: a reader that adds or moves a line break (the
+ * Official Journal's paragraphs, 13/12) changes no character a lawyer reads,
+ * and must not notify every watcher of the act. `norma_data` is metadata and
+ * is never compared.
  *
  * 'baseline' marks a transition away from a pre-existing watch that predates
  * this contract (metadata-only, no article_text stored): the caller stores
@@ -39,7 +42,8 @@ export function compareNormaSnapshots(
   const prev = previous && typeof previous === 'object' ? (previous as Record<string, unknown>) : {};
   const prevText = typeof prev.article_text === 'string' ? prev.article_text : '';
   if (!prevText) return 'baseline';
-  return prevText === next.article_text ? 'unchanged' : 'changed';
+  const projection = (text: string) => text.replace(/\n/g, '');
+  return projection(prevText) === projection(next.article_text) ? 'unchanged' : 'changed';
 }
 
 function requestBody(data: Record<string, unknown>) {

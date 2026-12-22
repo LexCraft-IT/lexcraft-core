@@ -372,7 +372,8 @@ class CuriaReader:
         for hit in await self.find(corte, numero, anno):
             testo, language = await self.text(hit.celex)
             if not testo:
-                log.warning("CGUE judgment found without a readable Italian text", celex=hit.celex)
+                log.warning("CGUE judgment found without a readable Italian text")
+                log.debug("CGUE judgment found without a readable Italian text", celex=hit.celex)
             decisions.append(to_decision(hit, corte, testo, language))
         return decisions
 

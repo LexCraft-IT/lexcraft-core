@@ -1,4 +1,4 @@
-import { LingoMateria, Prisma } from '@prisma/client';
+import { LingoCardFormato, LingoMateria, Prisma } from '../lib/db';
 import { Router } from 'express';
 import { z } from 'zod';
 import { isSwitchOn } from '../assistant/switches';
@@ -12,13 +12,14 @@ import { settleMissions } from '../lingo/missions';
 import { readProgress } from '../lingo/progress';
 import { readPercorso } from '../lingo/percorso';
 import { courseDayFor, previewIntervals, reviewScope } from '../lingo/reviewQueue';
-import { serialize } from '../lingo/serializeCard';
+import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
 import { computeStreak } from '../lingo/streak';
 import { countedDays, markQueueFinished, recordGradeDay, recountToday } from '../lingo/studyDays';
 import { answerPreferences, readPreferences } from '../lingo/studyPreferences';
 import { daysBetween, romeDay, startOfRomeDay } from '../lingo/studyDay';
 import { dueWhere, introducedToday, newCardsWhere, queueFinished } from '../lingo/todayQueue';
-import { review } from '../srs/fsrsEngine';
+import { review, type Rating } from '../srs/fsrsEngine';
+import { CLOZE_LIMITS, checkCloze, parseCloze } from '../lingo/cloze';
 
 /**
  * The review of study cards (Studia PR C, spec §5): today's session, a grade,
@@ -67,8 +68,38 @@ const gradeSchema = z
     cardId: z.string().min(1).max(64).refine(hasNoNul, { message: 'Identificativo non valido.' }),
     rating: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     durataMs: z.number().int().min(0).max(3_600_000).optional(),
+    // The answer given to a card that can be checked (T209, spec 2026-12-19 §5): true/false or the gaps' words.
+    risposta: z
+      .union([
+        z.object({ vero: z.boolean() }).strict(),
+        z.object({ lacune: z.array(z.string().max(200).refine(hasNoNul, { message: 'Il testo contiene un carattere non valido.' })).min(1).max(CLOZE_LIMITS.gaps.max) }).strict(),
+      ])
+      .optional(),
   })
   .strict();
+
+type Answer = z.infer<typeof gradeSchema>['risposta'];
+
+/**
+ * Whether the answer to a checkable card was right, and each gap's outcome (spec §5); null for question and answer.
+ * The format decides what must be sent: a 400 for a missing or wrong-shaped answer, or for one sent to a card whose
+ * answer the person judges alone.
+ */
+function checkAnswer(card: { formato: LingoCardFormato; vero: boolean | null; domanda: string }, answer: Answer): { esatta: boolean; lacune?: boolean[] } | null {
+  if (card.formato === 'DOMANDA_RISPOSTA') {
+    if (answer !== undefined) throw new AppError(400, 'Questa scheda si valuta da sé: non si manda una risposta.');
+    return null;
+  }
+  if (card.formato === 'VERO_FALSO') {
+    if (!answer || !('vero' in answer)) throw new AppError(400, 'Per una scheda vero/falso manda «vero» o «falso».');
+    return { esatta: answer.vero === card.vero };
+  }
+  const cloze = parseCloze(card.domanda);
+  if (!answer || !('lacune' in answer) || !cloze.ok) throw new AppError(400, 'Per una scheda da completare manda una parola per lacuna.');
+  const checked = checkCloze(cloze.cloze, answer.lacune);
+  if (!checked) throw new AppError(400, `Questa scheda ha ${cloze.cloze.gaps.length} lacune: manda una parola per ciascuna.`);
+  return checked;
+}
 const preferencesSchema = z
   .object({
     nuoveAlGiorno: z.number().int().min(1).max(200).optional(),
@@ -109,7 +140,7 @@ router.get('/sessione', async (req, res) => {
   // left out. Read as the state's relation, Prisma's second statement found no card and the session was a 500
   // (tests/lingoCardGoneMidRead.test.ts).
   const dueCards = new Map(
-    (await prisma.lingoCard.findMany({ where: { id: { in: dueStates.map((state) => state.cardId) } }, include: { ancore: true } }))
+    (await prisma.lingoCard.findMany({ where: { id: { in: dueStates.map((state) => state.cardId) } }, include: CARD_INCLUDE }))
       .map((card) => [card.id, card]),
   );
   const dueRows = dueStates.flatMap((state) => {
@@ -122,7 +153,7 @@ router.get('/sessione', async (req, res) => {
     ? []
     : await prisma.lingoCard.findMany({
         where: newCardsWhere(userId, scope),
-        include: { ancore: true },
+        include: CARD_INCLUDE,
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         take: newSlots,
       });
@@ -155,7 +186,7 @@ router.get('/sessione', async (req, res) => {
   const mastery = (await masteryFor(prisma, userId, [enrolment], today)).get(enrolment.corsoId)!;
   const checkIds = await checkCardIds(prisma, userId, scope, mastery, dueStates.map((state) => state.cardId), today);
   const checkCards = new Map(
-    (await prisma.lingoCard.findMany({ where: { id: { in: checkIds } }, include: { ancore: true, statiRipasso: { where: { utenteId: userId } } } })).map((card) => [card.id, card]),
+    (await prisma.lingoCard.findMany({ where: { id: { in: checkIds } }, include: { ...CARD_INCLUDE, statiRipasso: { where: { utenteId: userId } } } })).map((card) => [card.id, card]),
   );
   const checks = checkIds.flatMap((id) => {
     const card = checkCards.get(id);
@@ -194,7 +225,7 @@ router.get('/conteggi', async (req, res) => {
 
 router.post('/revisioni', async (req, res) => {
   const userId = req.user!.id;
-  const { cardId, rating, durataMs } = gradeSchema.parse(req.body);
+  const { cardId, rating: sent, durataMs, risposta } = gradeSchema.parse(req.body);
   const now = new Date();
   const today = romeDay(now);
 
@@ -214,14 +245,20 @@ router.post('/revisioni', async (req, res) => {
     const courseDay = await courseDayFor(tx, today);
     const inScope = await tx.lingoCard.findFirst({
       where: { AND: [{ id: cardId }, reviewScope(userId, materieComunita, courseDay)] },
-      select: { id: true, materia: true, modulo: { select: { corsoId: true } } },
+      select: { id: true, materia: true, formato: true, vero: true, domanda: true, modulo: { select: { corsoId: true } } },
     });
     if (!inScope) throw cardNotFound();
+
+    // A checkable card's grade is half the check's (spec §5): wrong is «Di nuovo» whatever was sent; right is the
+    // person's 2–4, never 1.
+    const esito = checkAnswer(inScope, risposta);
+    if (esito?.esatta && sent === 1) throw new AppError(400, 'Risposta giusta: scegli tra «Difficile», «Bene» e «Facile».');
+    const rating: Rating = esito && !esito.esatta ? 1 : sent;
 
     const previous = await tx.lingoStatoRipasso.findUnique({ where: { utenteId_cardId: { utenteId: userId, cardId } } });
     if (previous && romeDay(previous.lastReviewAt) === today) {
       const dueDay = romeDay(previous.dueAt);
-      return { registrata: false, prossimoRipasso: dueDay, scheduledDays: daysBetween(today, dueDay), day: null, xp: null };
+      return { registrata: false, prossimoRipasso: dueDay, scheduledDays: daysBetween(today, dueDay), day: null, xp: null, ...(esito ? { esito } : {}) };
     }
 
     const elapsedDays = previous ? Math.max(0, daysBetween(romeDay(previous.lastReviewAt), today)) : 0;
@@ -245,6 +282,7 @@ router.post('/revisioni', async (req, res) => {
         stability: result.stability,
         difficulty: result.difficulty,
         durataMs: durataMs ?? null,
+        esatta: esito?.esatta ?? null,
       },
     });
     // Due by the end of today, as `dueWhere` reads it: only these grades count toward «dovute» (G-334).
@@ -265,7 +303,7 @@ router.post('/revisioni', async (req, res) => {
     const xp = await settleMissions(tx, userId, today, {
       tipo: 'revisione', logId: log.id, cardId, materia: inScope.materia, isNew: !previous, intervallo: result.scheduledDays, iscrizioneId,
     });
-    return { registrata: true, prossimoRipasso: romeDay(dueAt), scheduledDays: result.scheduledDays, day, xp };
+    return { registrata: true, prossimoRipasso: romeDay(dueAt), scheduledDays: result.scheduledDays, day, xp, ...(esito ? { esito } : {}) };
   }).catch((error: unknown) => {
     // Belt: a card that vanished under the insert is a missing card, never a 500.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2003') throw cardNotFound();

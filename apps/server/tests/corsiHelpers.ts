@@ -48,7 +48,7 @@ export const DECISION = {
 
 /** A study dossier with a norm, a decision and a note: `ids.norm`, `ids.decision`, `ids.note`. */
 export async function studyDossier(user: TestUser, kind: 'studio' | 'lavoro' = 'studio') {
-  const dossier = await prisma.dossier.create({ data: { userId: user.id, name: 'Proprietà intellettuale', kind } });
+  const dossier = await prisma.dossier.create({ data: { kind: 'studio', userId: user.id, name: 'Proprietà intellettuale', kind } });
   const norm = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'norm', title: 'Art. 2563 c.c.', content: normContent('2563'), position: 0 } });
   const decision = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'sentenza', title: 'Cass. civ.', content: DECISION, position: 1 } });
   const note = await prisma.dossierItem.create({ data: { dossierId: dossier.id, itemType: 'note', title: 'Nota', content: 'Una nota', position: 2 } });

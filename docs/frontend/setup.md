@@ -1,5 +1,7 @@
 # Frontend Setup
 
+> **Superseded.** The web app moved to its own repository, [lexcraft-web](https://github.com/LexCraft-IT/lexcraft-web), pinned here as the submodule `apps/web`; its guide is `app/CLAUDE.md` there. This page describes the app as it was before the split and is kept as history.
+
 The frontend is a modern React 19 Single Page Application built with TypeScript and Vite. It provides a rich interface for searching, visualizing, and studying Italian legal texts.
 
 **Development Server:** http://localhost:5173

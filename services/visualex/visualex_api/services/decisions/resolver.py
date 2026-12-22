@@ -25,13 +25,15 @@ import structlog
 from ...tools.cache_manager import get_cache_manager
 from ...tools.config import PERSISTENT_CACHE_DIR
 from ...tools.exceptions import DocumentNotFoundError, NetworkError
+from ...tools.failure_log import failure
 from ...tools.tls import IntermediateCertificateMismatch
 from .corte_cost import CorteCostReader
 from .curia import CuriaReader
 from . import giustizia_amministrativa as ga
+from . import hudoc
 from .tar_seats import BY_SLUG, fold, seats_of
 from .italgiure import ItalgiureReader, SourceAnswerError
-from .model import ADMIN_COURTS, EU_COURTS, FAMIGLIE, Decision, Identity, Reference
+from .model import ADMIN_COURTS, EDU_COURT, EU_COURTS, FAMIGLIE, Decision, Identity, Reference
 from .pdf_text import MAX_BYTES
 
 log = structlog.get_logger()
@@ -40,6 +42,7 @@ ITALGIURE_TIMEOUT = 25.0
 CORTE_COST_TIMEOUT = 240.0  # covers the first download of a bundle
 CURIA_TIMEOUT = 45.0  # two requests (the query, the document), a long judgment is over a megabyte
 GA_TIMEOUT = 60.0  # two requests a seat searched (page, search), one for the text; a region has up to two seats
+HUDOC_TIMEOUT = 60.0  # one request for the search, one or two for the text (up to 800 KB), a second apart
 FOUND_NS, ABSENT_NS, PENDING_NS = "decisions_found", "decisions_absent", "decisions_pending"
 SEARCH_NS = "decisions_search"  # one page of /search_decisions, kept a day
 PDF_NS = "decisions_pdf"  # the court's PDFs, base64, kept 30 days
@@ -93,7 +96,7 @@ def _text_notices(decision: Decision) -> list[dict[str, str]]:
 
 def _cass_key(archivio: str, numero: int, anno: int) -> str:
     """The cache key of a Cassazione decision's text (see the version note in `_cass`)."""
-    return f"italgiure:v4:{archivio}:{numero}:{anno}"
+    return f"italgiure:v5:{archivio}:{numero}:{anno}"
 
 
 def _citata(raw: str | None) -> str | None:
@@ -107,10 +110,11 @@ def _citata(raw: str | None) -> str | None:
 
 class Resolver:
     def __init__(self, italgiure, corte_cost, cache=None,
-                 today: Callable[[], date] = date.today, curia=None, admin=None):
+                 today: Callable[[], date] = date.today, curia=None, admin=None, edu=None):
         self.italgiure, self.corte_cost, self.today = italgiure, corte_cost, today
         self.curia = curia if curia is not None else CuriaReader()
         self.admin = admin if admin is not None else ga.GiustiziaAmministrativaReader()
+        self.edu = edu if edu is not None else hudoc.HudocReader()
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
         self.absent = manager.get_persistent(ABSENT_NS)
@@ -131,8 +135,9 @@ class Resolver:
         try:
             decision = await asyncio.wait_for(call(), timeout)
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte=fonte, key=key, error=str(exc),
-                        error_type=type(exc).__name__)
+            # Which decision is named at debug only; the message may carry its address.
+            log.warning("Decision source failed", fonte=fonte, **failure(exc))
+            log.debug("Decision source failed", fonte=fonte, key=key)
             raise SourceUnavailable(fonte, str(exc)) from exc
         if decision is None:
             await self.absent.set(key, True)
@@ -157,7 +162,8 @@ class Resolver:
         # (the sweep deletes them once expired). Raise the version whenever the reader changes the
         # shape of what it returns — the shape only (blocks, `\n`): a change of characters is refused
         # by test_decisions_text_frozen.py (design 2026-10-05 §8.5); the last change of characters
-        # was italgiure:v4's (carriage returns normalised, 7 October).
+        # was italgiure:v4's (carriage returns normalised, 7 October). v5 (13 December): the PDF's
+        # epigrafe is a block of its own (F12), a change of shape only.
         pdf: list[bytes] = []
 
         async def read() -> Decision | None:
@@ -177,8 +183,8 @@ class Resolver:
             try:
                 await self.pdfs.set(decision.identita.key(), base64.b64encode(pdf[0]).decode())
             except Exception as exc:  # noqa: BLE001
-                log.warning("Decision PDF not cached", key=decision.identita.key(),
-                            error_type=type(exc).__name__)
+                log.warning("Decision PDF not cached", error_type=type(exc).__name__)
+                log.debug("Decision PDF not cached", key=decision.identita.key())
         return decision
 
     async def original_pdf(self, identity: Identity) -> bytes | None:
@@ -191,7 +197,8 @@ class Resolver:
         try:
             cached = await self.pdfs.get(key)
         except Exception as exc:  # noqa: BLE001 - a broken cache costs a request, not the answer
-            log.warning("Decision PDF cache not read", key=key, error_type=type(exc).__name__)
+            log.warning("Decision PDF cache not read", error_type=type(exc).__name__)
+            log.debug("Decision PDF cache not read", key=key)
             cached = None
         if cached is not None:
             # served only while the decision's text is kept too: when the court withholds a
@@ -213,7 +220,8 @@ class Resolver:
             try:
                 await self.pdfs.delete(key)  # stale, or not a PDF
             except Exception as exc:  # noqa: BLE001
-                log.warning("Decision PDF entry not dropped", key=key, error_type=type(exc).__name__)
+                log.warning("Decision PDF entry not dropped", error_type=type(exc).__name__)
+                log.debug("Decision PDF entry not dropped", key=key)
         data = await asyncio.wait_for(
             self.italgiure.original_pdf(identity.archivio, identity.numero, identity.anno),
             ITALGIURE_TIMEOUT)
@@ -222,7 +230,8 @@ class Resolver:
         try:
             await self.pdfs.set(key, base64.b64encode(data).decode())
         except Exception as exc:  # noqa: BLE001
-            log.warning("Decision PDF not cached", key=key, error_type=type(exc).__name__)
+            log.warning("Decision PDF not cached", error_type=type(exc).__name__)
+            log.debug("Decision PDF not cached", key=key)
         return data
 
     async def _start(self, archivio: str) -> tuple[int, str] | None:
@@ -232,8 +241,7 @@ class Resolver:
                 start = await asyncio.wait_for(
                     self.italgiure.archive_start(archivio), ITALGIURE_TIMEOUT)
             except _SOURCE_ERRORS as exc:
-                log.warning("Italgiure archive start unknown", archivio=archivio,
-                            error=str(exc))
+                log.warning("Italgiure archive start unknown", archivio=archivio, **failure(exc))
                 return None  # not cached: tried again on the next miss
             if start is None:
                 return None  # unreadable: not kept either
@@ -263,8 +271,8 @@ class Resolver:
                 decisions = await asyncio.wait_for(
                     self.curia.lookup(ref.corte, ref.numero, ref.anno), CURIA_TIMEOUT)
             except _SOURCE_ERRORS as exc:
-                log.warning("Decision source failed", fonte="curia", key=key, error=str(exc),
-                            error_type=type(exc).__name__)
+                log.warning("Decision source failed", fonte="curia", **failure(exc))
+                log.debug("Decision source failed", fonte="curia", key=key)
                 raise SourceUnavailable("curia", str(exc)) from exc
             if not decisions:
                 await self.absent.set(key, True)
@@ -304,8 +312,9 @@ class Resolver:
         return results
 
     async def _admin_text(self, decision: Decision, result: ga.Result) -> Decision:
-        """The chosen measure with its text, kept 30 days (a day when its text could not be read)."""
-        key = f"ga:v1:{decision.identita.key()}"
+        """The chosen measure with its text, kept 30 days (a day when its text could not be read).
+        `v2`: the text read from the page the portal renders, no longer from the court's XML (G-650)."""
+        key = f"ga:v2:{decision.identita.key()}"
         cached = await self.found.get(key) or await self.pending.get(key)
         if cached is not None:
             return Decision.from_dict(cached)
@@ -337,8 +346,7 @@ class Resolver:
                 # a measure with that number the reader cannot identify could be the one asked for
                 raise ga.SourceChanged("giustizia-amministrativa: un provvedimento senza ECLI leggibile")
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte="giustizia_amministrativa", error=str(exc),
-                        error_type=type(exc).__name__)
+            log.warning("Decision source failed", fonte="giustizia_amministrativa", **failure(exc))
             raise SourceUnavailable("giustizia_amministrativa", str(exc)) from exc
         measures = [(d, r) for sede, r in same if (d := ga.to_decision(r, ref.corte, sede)) is not None]
         wanted = ((ref.provvedimento,) if ref.provvedimento
@@ -357,8 +365,7 @@ class Resolver:
         try:
             decision = await asyncio.wait_for(self._admin_text(decision, result), GA_TIMEOUT)
         except _SOURCE_ERRORS as exc:
-            log.warning("Decision source failed", fonte="giustizia_amministrativa", error=str(exc),
-                        error_type=type(exc).__name__)
+            log.warning("Decision source failed", fonte="giustizia_amministrativa", **failure(exc))
             raise SourceUnavailable("giustizia_amministrativa", str(exc)) from exc
         avvisi: list[dict[str, str]] = []
         if ref.corte == "tar" and not ref.sede and decision.identita.sede:
@@ -366,20 +373,82 @@ class Resolver:
             avvisi.append({"tipo": "sede_dedotta", "sede": BY_SLUG[decision.identita.sede].sede})
         return Outcome("trovata", decisione=decision, avvisi=avvisi + _text_notices(decision))
 
+    async def _edu_judgments(self, numero: int, anno: int) -> list[hudoc.Judgment]:
+        """What HUDOC lists for an application, kept a day: a later judgment on the same
+        application (the Grand Chamber's, the one on just satisfaction) must show up."""
+        key = f"hudoc:v1:list:{numero}:{anno}"
+        cached = await self.pending.get(key)
+        if cached is not None:
+            return [hudoc.Judgment.from_dict(j) for j in cached]
+        if await self.absent.get(key) is not None:
+            return []
+        judgments = await self.edu.find(numero, anno)
+        if judgments:
+            await self.pending.set(key, [j.to_dict() for j in judgments])
+        else:
+            await self.absent.set(key, True)
+        return judgments
+
+    async def _edu_text(self, judgment: hudoc.Judgment) -> Decision:
+        """The judgment with its text, kept 30 days (a day when its text could not be read).
+        `v1`: the first shape of hudoc.py; raise it for a change of shape (blocks, line breaks), never for
+        characters (root rule 23)."""
+        key = f"hudoc:v1:{judgment.identity().key()}"
+        cached = await self.found.get(key) or await self.pending.get(key)
+        if cached is not None:
+            return Decision.from_dict(cached)
+        decision = await self.edu.read(judgment)
+        await (self.found if decision.testo else self.pending).set(key, decision.to_dict())
+        return decision
+
+    async def _edu(self, ref: Reference) -> Outcome:
+        """The European Court of Human Rights (design 2026-12-12-ecthr-reader §3.4): the
+        application's judgments, then the one of the day the reference names. With no day, or a
+        day no judgment has, one judgment is the answer or the suggestion and several are the
+        choice offered. A judgment on joined applications has the first one's identity."""
+        try:
+            judgments = await asyncio.wait_for(self._edu_judgments(ref.numero, ref.anno), HUDOC_TIMEOUT)
+        except _SOURCE_ERRORS as exc:
+            log.warning("Decision source failed", fonte="hudoc", **failure(exc))
+            raise SourceUnavailable("hudoc", str(exc)) from exc
+        if not judgments:
+            return Outcome("non_trovata", motivo="inesistente")
+        hits = [j for j in judgments if j.data == ref.data] if ref.data else judgments
+        if not hits:
+            if len(judgments) == 1:
+                # the application has one judgment, of another day: named, never opened in its place
+                return Outcome("non_trovata", motivo="inesistente", suggerimento=judgments[0].identity())
+            return Outcome("ambigua", candidati=[hudoc.to_decision(j) for j in judgments])
+        if len(hits) > 1:
+            return Outcome("ambigua", candidati=[hudoc.to_decision(j) for j in hits])
+        try:
+            decision = await asyncio.wait_for(self._edu_text(hits[0]), HUDOC_TIMEOUT)
+        except _SOURCE_ERRORS as exc:
+            log.warning("Decision source failed", fonte="hudoc", **failure(exc))
+            raise SourceUnavailable("hudoc", str(exc)) from exc
+        avvisi: list[dict[str, str]] = []
+        if decision.identita.numero != ref.numero or decision.identita.anno != ref.anno:
+            avvisi.append({"tipo": "causa_riunita", "numero": str(decision.identita.numero),
+                           "anno": str(decision.identita.anno)})
+        return Outcome("trovata", decisione=decision, avvisi=avvisi + _text_notices(decision))
+
     async def resolve(self, ref: Reference) -> Outcome:
         if ref.corte in ADMIN_COURTS:
             return await self._admin(ref)
+        if ref.corte == EDU_COURT:
+            return await self._edu(ref)
         if ref.corte in EU_COURTS:
             return await self._eu(ref)
         if ref.corte == "corte_costituzionale":
-            # v2 since the reader splits an epigrafe that holds the reasoning (2026-10-04): the
-            # entries cached before, under "corte_cost:<numero>:<anno>", keep it unsplit for up
-            # to 30 days, and a new key never serves them (the sweep deletes them once expired).
-            # Raise the version whenever the reader changes the shape of what it returns — the
-            # shape only (blocks, `\n`): a change of characters is refused by
-            # test_decisions_text_frozen.py (design 2026-10-05 §8.5).
+            # v3 since the epigrafe opens with the court's head, the bench included (13 December
+            # 2026, owner's order: the one change of characters the freeze has allowed); v2
+            # since the reader splits an epigrafe that holds the reasoning (2026-10-04). The
+            # entries cached under an older key keep the old text for up to 30 days, and a new key
+            # never serves them (the sweep deletes them once expired). Raise the version whenever
+            # the reader changes the shape of what it returns: a change of characters is refused
+            # by test_decisions_text_frozen.py (design 2026-10-05 §8.5) unless the owner orders it.
             decision = await self._lookup(
-                f"corte_cost:v2:{ref.numero}:{ref.anno}", "corte_costituzionale",
+                f"corte_cost:v3:{ref.numero}:{ref.anno}", "corte_costituzionale",
                 CORTE_COST_TIMEOUT, lambda: self.corte_cost.lookup(ref.numero, ref.anno))
             if decision is None:
                 return Outcome("non_trovata", motivo="inesistente")

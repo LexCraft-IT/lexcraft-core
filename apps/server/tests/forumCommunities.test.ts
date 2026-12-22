@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
-import { request, app, createTestUser, authHeader, type TestUser } from './helpers';
+import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
+
+// The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
+communityLicenceForNewUsers();
 
 // The Forum's communities by subject (spec 2026-11-14-forum-community-server-design §C; D-214, D-267,
 // G-478): moderators and validators per subject, appointed by the owners; a number of validations makes a
@@ -392,7 +395,9 @@ describe('the Forum’s communities', () => {
       expect((await decide({ action: 'uphold', reason: 'Ci ripenso' })).status).toBe(409);
       expect(await prisma.forumModerationLog.count({ where: { action: 'appeal_rejected', targetKind: 'comment', targetId: replyId } })).toBe(1);
       expect(await prisma.forumNotification.count({ where: { userId: bob.id, kind: 'appeal', commentId: replyId } })).toBe(1);
-      expect((await page(bob, threadId)).body.replies[0].hidden).toEqual({ category: 'offensivo', appeal: 'rejected' });
+      // The reason is the author's: the moderators read the state alone.
+      expect((await page(bob, threadId)).body.replies[0].hidden).toEqual({ category: 'offensivo', appeal: 'rejected', appealReason: 'Il tono resta offensivo' });
+      expect((await page(marco, threadId)).body.replies[0].hidden).toEqual({ category: 'offensivo', appeal: 'rejected' });
       expect((await appeal(bob, replyId)).status).toBe(409);
 
       // Shown again, then hidden again: a new hiding, a new appeal, upheld.
@@ -403,6 +408,12 @@ describe('the Forum’s communities', () => {
       expect((await request(app).post(`/api/moderation/appeals/${second.body.id}/decide`).set(as(owner)).send({ action: 'uphold', reason: 'Era una citazione' })).body).toEqual({ status: 'upheld' });
       expect((await page(carla, threadId)).body.replies[0]).toMatchObject({ body: 'Risposta di Bob', hidden: null });
       expect(await prisma.forumModerationLog.count({ where: { action: 'unhide', targetId: replyId, reason: 'Era una citazione' } })).toBe(1);
+      const told = (await request(app).get('/api/forum/notifications').set(as(bob))).body.data as { kind: string; appeal?: unknown }[];
+      // Each decision with its own reason, newest first; the other kinds carry none.
+      expect(told.filter(row => row.kind === 'appeal').map(row => row.appeal)).toEqual([
+        { status: 'upheld', reason: 'Era una citazione' }, { status: 'rejected', reason: 'Il tono resta offensivo' },
+      ]);
+      expect(told.filter(row => row.kind !== 'appeal').every(row => !('appeal' in row))).toBe(true);
     });
 
     it('works on a glossa hidden from the reports’ queue, and goes when the author empties it', async () => {

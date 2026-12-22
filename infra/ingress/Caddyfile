@@ -107,10 +107,11 @@
 		}
 		reverse_proxy {$SCRAPERS_UPSTREAM:scrapers:5000} {
 			header_up -Authorization
+			header_up -Cookie
 		}
 	}
 	@legal {
-		path /fetch_norma_data* /fetch_article_text* /stream_article_text* /fetch_brocardi_info* /fetch_all_data* /fetch_tree* /fetch_recitals* /fetch_rubriche* /fetch_alias_catalog* /fetch_decision* /fetch_decision_pdf* /search_decisions* /search_eu_case_law* /fetch_rassegne* /search_rassegne* /parse_query* /fetch_norm_links* /extract_citations* /export_pdf* /version* /health*
+		path /fetch_norma_data* /fetch_article_text* /stream_article_text* /fetch_brocardi_info* /fetch_all_data* /fetch_tree* /fetch_recitals* /fetch_rubriche* /fetch_alias_catalog* /fetch_decision* /fetch_decision_pdf* /search_decisions* /search_eu_case_law* /search_corte_cost_massime* /fetch_rassegne* /search_rassegne* /fetch_measure* /search_measures* /parse_query* /fetch_norm_links* /extract_citations* /export_pdf* /version* /health*
 		not path /version /health
 	}
 	handle @legal {
@@ -126,10 +127,12 @@
 			}
 		}
 		# /stream_article_text answers NDJSON, one line per article: no buffering.
-		# The scrapers never see the login token.
+		# The scrapers never see the login token, nor the session cookie (G-678 §6 #3): the
+		# server's login check above reads it; the sources have no use for who asks.
 		reverse_proxy {$SCRAPERS_UPSTREAM:scrapers:5000} {
 			flush_interval -1
 			header_up -Authorization
+			header_up -Cookie
 		}
 	}
 

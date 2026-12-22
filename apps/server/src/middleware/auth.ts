@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
-import { verifyToken, verifyTokenType } from '../utils/jwt';
+import { isCurrentVersion, verifyToken, verifyTokenType } from '../utils/jwt';
+import { channelDelegation } from './channelDelegation';
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // An exchanged token was already verified, held to its table of routes and
@@ -13,6 +14,12 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
   // The web's session, from its cookie, already resolved with its user by `webSession`
   // (middleware/webSession.ts). Only that middleware sets `req.webSessionId`.
   if (req.webSessionId && req.user) {
+    next();
+    return;
+  }
+  // The desktop app's token, already read by `desktopToken` for the one scope its route allows (G-659): only that
+  // middleware sets `authClient = 'desktop'`, and it is mounted only on those routes.
+  if (req.authClient === 'desktop' && req.user) {
     next();
     return;
   }
@@ -51,7 +58,17 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
       return;
     }
 
+    // A password reset or change since the token was signed ends it.
+    if (!isCurrentVersion(payload, user)) {
+      res.status(401).json({ detail: 'Invalid or expired token' });
+      return;
+    }
+
     req.user = user;
+    req.authClient = 'token';
+    // The desktop app's AI applications on the study routes: the channel's mark, never a header (`channelDelegation`).
+    const delegation = channelDelegation(req);
+    if (delegation) req.delegation = delegation;
     next();
   } catch (error) {
     // Only the checks above prove a session is over. A throw here is our fault

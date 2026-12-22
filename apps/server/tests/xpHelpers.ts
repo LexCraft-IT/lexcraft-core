@@ -1,4 +1,4 @@
-import type { LingoCardStato, LingoFonteXp, LingoMateria, LingoMissione } from '@prisma/client';
+import type { LingoCardStato, LingoFonteXp, LingoMateria, LingoMissione } from '../src/lib/db';
 import jwt from 'jsonwebtoken';
 import { vi } from 'vitest';
 import { request, app, prisma, createTestUser, type TestUser } from './helpers';
@@ -21,7 +21,7 @@ export type Headers = { Authorization: string };
 
 /** A token signed for 90 days: the clock jumps days in these suites. */
 export function session(user: TestUser, jti = 'xp'): Headers {
-  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access' }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: jti });
+  const token = jwt.sign({ userId: user.id, email: user.email, type: 'access', tv: 0 }, process.env.JWT_SECRET || 'test-secret', { expiresIn: '90d', jwtid: jti });
   return { Authorization: `Bearer ${token}` };
 }
 
@@ -96,7 +96,7 @@ export async function makeValidator(name: string) {
 const notice = () => prisma.lingoTestoVersione.findFirstOrThrow({ where: { chiave: 'PROPOSTA_SCHEDA' }, orderBy: { versione: 'desc' } });
 /** Proposes the card, accepting the current notice in the same call. */
 export async function propose(h: Headers, id: string) {
-  return request(app).post(`/api/lingo/cards/${id}/proponi`).set(h).send({ accettoTestoId: (await notice()).id });
+  return request(app).post(`/api/lingo/cards/${id}/proponi`).set(h).send({ accettoTestoId: (await notice()).id, senzaDatiPersonali: true });
 }
 export const withdraw = (h: Headers, id: string) => request(app).post(`/api/lingo/cards/${id}/ritira`).set(h);
 export const vote = (h: Headers, id: string, giudizio: 'APPROVATA' | 'MIGLIORABILE' | 'ERRATA' = 'APPROVATA') =>

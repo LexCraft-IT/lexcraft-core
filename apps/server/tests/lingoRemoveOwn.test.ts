@@ -1,4 +1,4 @@
-import type { LingoCardStato } from '@prisma/client';
+import type { LingoCardStato } from '../src/lib/db';
 import { describe, expect, it } from 'vitest';
 import { app, authHeader, createTestUser, prisma, request, type TestUser } from './helpers';
 import { delegated } from './delegatedHelper';
@@ -87,15 +87,16 @@ describe('removing one’s own validated card (G-556)', () => {
     expect((await remove(author, card.id)).body).toEqual({ esito: 'cancellata' });
   });
 
-  it('refuses other states with the way that fits them, and another person’s card as not found', async () => {
+  it('refuses a draft with the way that fits it, another person’s card as not found, and removes a proposal', async () => {
     const [author, other] = await Promise.all(['own-card-states', 'own-card-other'].map((n) => createTestUser(n)));
     const draft = await makeCard(author.id, 'BOZZA_PERSONALE');
     const proposed = await makeCard(author.id, 'PROPOSTA_COMMUNITY');
     const validated = await makeCard(author.id, 'VALIDATA');
     expect((await remove(author, draft.id)).status).toBe(409);
-    expect((await remove(author, proposed.id)).status).toBe(409);
     expect((await remove(other, validated.id)).status).toBe(404);
-    expect(await prisma.lingoCard.count({ where: { autoreId: author.id } })).toBe(3);
+    // A proposal is public since T209 (spec 2026-12-19 §4.4b): it is removed as a validated card, deleted when unused.
+    expect((await remove(author, proposed.id)).body).toEqual({ esito: 'cancellata' });
+    expect(await prisma.lingoCard.count({ where: { autoreId: author.id } })).toBe(2);
   });
 
   it('is not open to a connected application', async () => {

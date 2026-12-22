@@ -1,4 +1,4 @@
-import type { LingoMateria, Prisma } from '@prisma/client';
+import type { LingoMateria, Prisma } from '../lib/db';
 
 export type ModerationAction =
   | 'hide' | 'unhide' | 'lock' | 'unlock' | 'dismiss' | 'release_passage' | 'withhold_passage'
@@ -14,7 +14,7 @@ export type ModerationAction =
 export async function logModeration(
   tx: Prisma.TransactionClient,
   act: {
-    actorId: string; action: ModerationAction; targetKind: 'thread' | 'comment' | 'report' | 'user' | 'profile';
+    actorId: string; action: ModerationAction; targetKind: 'thread' | 'comment' | 'report' | 'user' | 'profile' | 'card';
     targetId: string; reason: string | null; materia?: LingoMateria | null;
   },
 ) {

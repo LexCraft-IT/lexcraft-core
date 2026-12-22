@@ -119,6 +119,22 @@ describe('a session that is over', () => {
     expect((await me(asCookie('x'.repeat(43)))).status).toBe(401);
   });
 
+  it('clears the dead cookie in the session check\'s 401, so the browser stops sending it (G-774)', async () => {
+    const user = await createTestUser('ws-dead-cookie');
+    await prisma.webSession.updateMany({ where: { userId: user.id }, data: { expiresAt: new Date(Date.now() - 1000) } });
+    const answer = await me(authHeader(user));
+    expect(answer.status).toBe(401);
+    const cleared = ([] as string[]).concat(answer.headers['set-cookie'] ?? []).find((c) => c.startsWith(`${sessionCookieName()}=`));
+    expect(cleared).toMatch(/Expires=Thu, 01 Jan 1970/);
+  });
+
+  it('clears nothing for a live session', async () => {
+    const user = await createTestUser('ws-live-cookie');
+    const answer = await me(authHeader(user));
+    expect(answer.status).toBe(200);
+    expect(([] as string[]).concat(answer.headers['set-cookie'] ?? []).some((c) => /Expires=Thu, 01 Jan 1970/.test(c))).toBe(false);
+  });
+
   it('records its last use at most every 10 minutes', async () => {
     const user = await createTestUser('ws-last-used');
     const recent = new Date(Date.now() - LAST_USED_RESOLUTION_MS + 60_000);

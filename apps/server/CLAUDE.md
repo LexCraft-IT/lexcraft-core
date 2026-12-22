@@ -8,13 +8,766 @@ MERL-T integration across server and web (routes, gates, guards, surfaces, slice
 
 Express + Prisma. Auth, and the persistence for every user-owned slice.
 
+- `src/forum/passageCheck.ts` — a decision's passage shared in the Forum, checked against the decision's current
+  text (spec `docs/superpowers/specs/2026-12-21-decision-passages-design.md` §3.3, D7): `checkThreadPassage(id)` reads
+  the decision through the Python API (`fetchDecision` in `assistant/entryText.ts`), looks for the quotation by the
+  web panel's rule (`passageLands`, the twin of the web's `locatePassage`: keep them in step) and stores `present`,
+  `gone` or `unread` with its time. Run after the commit of a passage glossa, never failing the write.
+  `forum/views.ts` `isPassageWithheld` shows a decision's quotation away from the text only while the last check is
+  `present` and at most seven days old (or an admin released it). Never throws, logs the outcome's kind only;
+  `PASSAGE_CHECKS=off` makes it a no-op (the suite's `tests/setup.ts` sets it; `tests/forumDecisionPassages.test.ts`
+  turns it on with nock), and so does the desktop app.
+  `forum/passageSweep.ts` checks them again once a night (05:00-05:59 Rome time, a tick every twenty minutes,
+  started by `index.ts`): the public passages never checked or checked longest ago first, one at a time, at most
+  `PASSAGE_CHECKS_PER_NIGHT` (default 500), not those an admin released; counts only in the log, with how many are
+  «behind» (checked more than six days ago, or never). With a budget B, past about 6×B public passages some go past
+  the seven days before their turn and read «in verifica» (fail closed): raise the budget when «behind» grows. Five
+  reads in a row without an answer stop the night, so a source that is down does not withhold the rest.
+- `src/citex/` — the glosse and replies handed to citex (spec `docs/superpowers/specs/2026-12-17-citex-everywhere-design.md`
+  §5; the Python API's `POST /citations_register` and `/citations_forget`, internal, never routed by the ingress).
+  `community.ts`: `registerCitations(text)`, `forgetCitations(text)` (SHA-256 of the UTF-8 bytes in Node), 3 s each,
+  never throwing, logging the outcome and never a text; `CITEX_COMMUNITY_CALLS=off` makes them no-ops (the suite's
+  `tests/setup.ts` sets it, so no test reaches a real Python API; the two citex test files turn it on with a recorder); `CitationEffects` collects what a write wants and `flush()`
+  asks **after the commit** (forgets first), never inside a transaction. Every path that writes or removes the body of
+  a glossa or a reply goes through it: create (`articleDiscussionController`), edit and the author's deletion
+  (`communityController`, `deleteOwnThreadIn`/`deleteOwnCommentIn` take the collector, so «remove my contributions»
+  passes its own), moderation (`forumModerationController`: hide, show, a report's «hide», an administrator's empty),
+  an appeal upheld (`forumCommunitiesController`). A glossa hidden takes its replies out of sight: all its texts are
+  forgotten, and shown again the visible ones are registered (`communityTexts.ts`). The cache keeps an entry a year
+  (the `citex` namespace's TTL). A forget that fails is retried in this process, after 1 s, 5 s and 30 s, then given up
+  (`FORGET_BACKOFF`); one lost to a restart or to a Python API that stays down is made up
+  the same night: `communitySweep.ts` sends, once a night (03:00-04:59 Rome time, a check every twenty minutes, started
+  by `index.ts`), the SHA-256 of every public glossa body and reply (`PUBLIC_THREAD` and `PUBLIC_REPLY` in
+  `communityTexts.ts`, the rule of the per-item functions as a filter) in one call, `complete: true`, to the Python
+  API's `/citations_community_keep`, which deletes the entries of every other text: a lost forget lasts a day at most.
+  The list is sent only whole (a database error midway sends nothing), is skipped with `CITEX_COMMUNITY_CALLS=off` and in
+  the desktop app, and logs counts only. Two glosse with the same words share one entry: forgetting one
+  forgets it for both until the other is edited or the one-off command is run again. A new write path on
+  `article_threads` or `article_comments` must do the same (`tests/citexCommunity.test.ts`). `registerExisting.ts` is
+  the one-off command for the texts written before: `node dist/citex/registerExisting.js`, one at a time, counts only.
 - `src/lib/prisma.ts` — the one `PrismaClient`; every module under `src/`
-  imports `prisma` from it. Each client owns a connection pool (physical CPUs
-  × 2 + 1 connections by default in Prisma 5; a flat 10 from Prisma 7), and
-  until September 2026 the server loaded eighteen, one per module — eighteen
-  pools against Postgres' `max_connections`. `tests/prismaClient.test.ts`
-  fails when a module under `src/` constructs another; the test harness
-  (`tests/setup.ts`, `tests/helpers.ts`) keeps its own clients on purpose.
+  imports `prisma` from it. Each client owns a connection pool, and until
+  September 2026 the server loaded eighteen, one per module — eighteen pools
+  against Postgres' `max_connections`. `tests/prismaClient.test.ts` fails when
+  a module under `src/` constructs another (the generated client in
+  `src/generated/` is skipped); the test harness (`tests/setup.ts`,
+  `tests/helpers.ts`, `tests/globalSetup.ts`) keeps its own clients on purpose.
+- Prisma 7 (G-612). The client is generated by `npx prisma generate` into
+  `src/generated/prisma` (not committed) and compiled with the rest of `src/`;
+  every module imports `Prisma`, the enums and the model types from
+  `src/lib/db.ts`, never from the generated folder. Postgres is reached through
+  `@prisma/adapter-pg`: `src/lib/pgAdapter.ts` maps Prisma 5's URL parameters
+  (`connection_limit`, `pool_timeout`, `schema`) onto node-postgres and keeps
+  Prisma 5's pool size and timeouts, whose node-postgres defaults differ. The
+  CLI reads the URL from `prisma.config.ts`, which loads `.env` itself (Prisma 7
+  no longer does).
+- The desktop app's local schema (G-612,
+  `docs/superpowers/specs/2026-11-26-desktop-local-mode-design.md` §2):
+  `prisma/local/schema.prisma` and `prisma/local/init.sql` are generated by
+  `npm run local:schema` from `schema.prisma` and committed; never edit them by
+  hand. `tests/local/schema.test.ts` fails when either is stale, so a change to
+  `schema.prisma` runs `npm run local:schema` in the same pull request.
+  `prisma/local/checks.sql` is hand-written: the SQLite twins of the CHECK
+  constraints on the tables the local mode writes, which `tests/local/checks.test.ts`
+  holds to the live Postgres ones (the `work_` tables of the fragment below have no
+  Postgres twin: that test leaves them out, and holds each of their CHECKs to the
+  local file). After a change to `schema.prisma`, `npm run
+  local:schema` then `npm run local:migration -- <name>` writes
+  `prisma/local/migrations/<timestamp>_<name>/migration.sql` (the diff from the
+  last commit's local schema); the desktop app applies pending ones at start-up
+  after an encrypted backup (`src/local/migrate.ts`), with foreign keys off around
+  the transaction. The local client (`src/local/database.ts`) is built only in
+  `LEXCRAFT_MODE=local`, by `src/lib/prisma.ts`, behind one lock on its single
+  connection (spec §3). `npm test` generates the local client
+  (`pretest`, into `src/generated/prisma-local`). `better-sqlite3` is
+  `better-sqlite3-multiple-ciphers` (SQLite3MultipleCiphers) through
+  `overrides`: a development dependency of the server, and the one the Prisma
+  CLI's own `better-sqlite3` resolves to; the runtime image carries neither.
+- The local-only tables of Work in three levels (G-630,
+  `docs/superpowers/specs/2026-11-28-work-three-levels-design.md` §1-2, §11.1) are
+  not in `schema.prisma`, which names no `Work*` model: they are the hand-written
+  fragment `prisma/local/work.prisma`, in SQLite terms, which `scripts/local-schema.ts`
+  appends to the schema it derives. Its header holds the directives that give server
+  models what exists only locally, one per line before the first block:
+  `/// back-relation <Model>.<field> <Type>` and `/// local-field <Model>.<field>
+  <rest of the line>`; the derivation fails when the model is missing or already has
+  the field, or when a `///` line of the header is not a directive
+  (`tests/local/workFragment.test.ts`). `Task.workEventId` and its relation are such
+  a local field: online `Task` has no such column. State lists are text with CHECKs
+  in `checks.sql`, not Prisma enums; days are `YYYY-MM-DD`, times `HH:MM`, money
+  integer cents. Every scalar field of the fragment, and of `Dossier`, `DossierItem`,
+  `Task`, `Highlight` and `Annotation` in `schema.prisma`, carries a trailing doc
+  comment `/// class: personal|pseudonymisable|non-personal; mirror:
+  never|confirm|pseudonymise|yes` (spec §11.1: a personal field is `never` or
+  `confirm`, free text is `pseudonymise`, the docket and decision numbers are
+  `never`); `tests/local/workClasses.test.ts` fails on a field without one, so a new
+  field of those models is classified in the same change. Code of this design lives
+  under `src/work/`, reaches the database through `src/work/db.ts` (the local client
+  of `lib/prisma.ts`, refusing to load outside `LEXCRAFT_MODE=local`), is excluded
+  from `tsconfig.json` and type-checked against the local client by
+  `tsconfig.work.json` (`npm run typecheck:work`, run by `tests/local/workTypes.test.ts`),
+  and nothing outside `src/local/`, `src/work/` and the tests may import it
+  (`tests/local/workImports.test.ts`). `tests/local/m1-init.sql` is the local schema
+  as the first release made it, kept as it was, for the migration test of the `work_`
+  tables (`tests/local/workMigration.test.ts`).
+- The API of Work in three levels (spec §2, §7; `src/work/router.ts`, `/api/work`) is
+  mounted by `app.ts` only when `LEXCRAFT_MODE=local`, through `src/local/work.ts`, which
+  reaches the router with a loosely typed `require` (never an import: the online build
+  needs neither `src/work/` nor the local client; online the path answers 404,
+  `tests/work/online.test.ts`). Under `src/work/`: `codes.ts` (P-001, P-001-A, E-0001:
+  the highest ever given plus one, over live rows, trashed rows and the change log, so
+  a code is never reused), `registers.ts` (the main register, one per profile, made at
+  first use), `catalogueSeed.ts` (the catalogue's rules inserted if missing, never
+  overwritten), `service/` (one transaction per request: the row with `version` + 1, a
+  `WorkChange` row per field, the dates of dependent events recomputed; a write names
+  the `version` it read, another is a 409), `alarms.ts` (the legal alarms, a pure
+  function `alerts.ts` builds on), `views.ts`, `classes.ts` (`GET /classes`, read from the
+  fragment's class comments; the bundle carries that file as text). Rows go to the
+  trash with `deletedAt`, a practice with its proceedings, events and diary. A dossier
+  that has a practice, live or in the Work trash, is not deleted (409:
+  `src/trash/dossierGuard.ts` is the seam the local mode fills; nothing purges Work rows
+  yet). A computed event never loses its date: an operation that would leave one without
+  its origin, rule or proceeding (a restore out of order, a rule in the trash) is refused
+  with 409, and `recomputeEvents` throws instead of writing a null. An event may also have no date at all (T199, the firm's register has them): neither a hand
+  date nor a computation, `work_events_date_origin_check` forbids only both. It is open, raises the `no_date` alert («Senza data»,
+  named `E-0001.none.to_do.no_date`) and is in the week and the alarms views, after the dated ones, but in no day of the month
+  and in no interval of impegni; it has no time of day, no override, and no event is computed from it (nor may its date be
+  taken away while another is). Messages are fixed Italian text, never an echo of what was sent: a title or
+  a name may be a client's. A Work route test that needs the database is
+  `describe.skipIf(!onLocalFile)` (`tests/work/support.ts`); `npm run test:local` runs
+  `tests/work/` after `tests/local/`, and the server job runs its pure tests.
+- Alerts and tasks of events (spec §6, §2.8; `/alerts`, `/task-templates`, an event's
+  `task-proposals` and `tasks`). `work/alerts.ts` is the pure engine (the conditions, an
+  alert's name `E-0001.2027-03-10.to_do.due` = its `alertKey`, the merge across active
+  registers, the snooze limits); `service/alerts.ts` reads the rows and keeps the snoozes
+  and «shown» marks in `WorkAlertState`; the missed alerts are the raised ones never shown.
+  The receipt alerts apply to a telematic filing in its closing states on purpose. No
+  request names `now` (a client's clock would walk round the snooze limits): the server's
+  clock is `work/clock.ts`'s `workNow`, which only a test replaces. The sidecar's notice: `noticeJob.ts`
+  (started by `local/main.ts`, every 60 s and after each successful write the router
+  announces through `notifier.ts`) writes `LEXCRAFT_NOTIFY count=<n> text=<base64>` on
+  stdout, counts by kind from `notice.ts`, never a name, and nothing between 00:00 and
+  07:00 in Rome (the first notices of a day wait for the morning); tests inject the writer. A
+  task made from an event carries `Task.workEventId`; its `dueDate` is the event's
+  effective date, kept by `service/linkedTasks.ts` in the transaction of every write that
+  moves it, and `tasks/linkedTaskGuard.ts` is the seam through which, in local mode only,
+  the task routes refuse to change it, and refuse a recurrence on a linked task (409). The event's answers carry `openTasks` and
+  `taskWarnings`.
+- Subjects and the firm's members (G-663…G-668,
+  `docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): the schema, the one-time steps and the routes
+  (the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
+  code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
+  side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
+  self member; `claimPending` marks the one a step made up; `title`, `taxCode`, `vatNumber`, `bar`, `address`, `phone` and
+  `pec` are what a lawyer signs with, G-725, checked as a subject's), `WorkGroup`, `WorkGroupMember` and `WorkUpgrade`; the links
+  to a member on practices (`responsibleMemberId`, `collaboratorMemberId`), events, the diary, rules and the change
+  log, all `onDelete: SetNull`; `WorkPractice.visibility`, `groupId` and `mirrorId`, stored and not enforced (G-667);
+  and the local field `Task.workAssigneeMemberId`. Every id of a subject or a member, and every reference to a
+  subject, a member or the organisation, is `personal; never`, which `tests/local/workClasses.test.ts` holds by name
+  and by relation (the scalar of every relation to a subject, an alias, a party, a member or the organisation). A name
+  names somebody: `cleanName` keeps only one with a letter or a digit («-», a zero-width space, a lone accent are no
+  name: the pseudonymiser replaces the exact names, and such a one would match everywhere), and the CHECKs are what is
+  left without the code (no NUL, not blank, not ASCII punctuation alone). A tax code is 16 capital letters and digits or
+  11 digits. The text columns no
+  route writes any more (a practice's client, counterparty, lawyer and PEC, responsible and collaborator; a
+  proceeding's judge; an event's responsible) are what the steps read; they stay in the tables for one release. `src/work/names.ts` is how names are compared, pure:
+  `nameKey` (the same name: trimmed, case ignored, nothing else), `searchNameOf` (lower case, no accents, titles set
+  aside, `%` and `_` read as spaces), `kindOfName` (an organisation when the name ends in a company form). `src/work/upgrade/`: `runUpgrades(tx,
+  { userId, registerId }, enabled)` runs the enabled steps that `work_upgrades` does not record, in the caller's
+  transaction (whole or not at all), and answers each with its counts, never a name; the caller reports them
+  (`reportUpgrades`) once its transaction has committed. `members_from_names` makes the organisation and the members
+  and writes their ids, `subjects_from_names` makes the subjects and the parties (names equal ignoring case are one
+  subject; a lawyer of the same name with another PEC is another, since two can be merged and one cannot be split, and
+  a PEC is in the pseudonymiser's list only as a subject's `pec`). The local profile's username is a
+  constant that names nobody (`LOCAL_ACCOUNT_NAME`, held equal to `LOCAL_PROFILE.username`): it is never given as a
+  name, and an organisation or a self member made without a name to go by is «Studio» and «Titolare». A step never
+  throws on what a row holds, since its failure would fail every Work route, and never selects through a relation:
+  Prisma gives SQLite 999 bound values a statement and does not split the list of a relation's nested rows, which
+  failed at a thousand practices (P2029), nor an ordered or limited `findMany`, a `count` or a `notIn` with a long
+  `in`: those go through `chunks` of `src/work/chunks.ts`. It does split a plain `findMany` and the load of a to-one
+  `include` (`tests/work/views.test.ts` holds it at 1,100 proceedings). **Which steps run** is `ENABLED_UPGRADES` of
+  `upgrade/index.ts` (`tests/work/upgrades.test.ts`): all four, `members_from_names` (G-680, G-681),
+  `subjects_from_names`, `event_tasks_from_events` (below, the impegno) and `draft_fees_without_expenses` (K6: a
+  draft whose amount was written before the document's lines held the expenses too; it becomes the fee, a reduction
+  kept, only for drafts whose `updated_at` precedes the time `_lexcraft_migrations` records for the lines' migration,
+  so it never touches a draft written since, nor one it already set). A step goes in the list only in the pull request that stops the routes from writing the text
+  it reads, or what is written after it runs is never migrated. `upgrade/index.ts` and the steps open
+  no database of their own, so a test of the server job may load them; `upgrade/startup.ts` does, and a test loads it
+  only on the local file. The steps run once per launch behind a gate (`upgradeGate` of `startup.ts`): the answer to
+  the shell's session exchange starts them (`src/local/server.ts`), in a transaction of their own with half an hour
+  (`upgradeWork`; a request's has 30 s, and the file has one connection behind one lock), and every request that
+  reaches the app waits in `src/local/guards.ts`'s `whenReady`, while the page's files, the online status and the
+  sources' routes do not. A request waits 20 s at most, then gets 503 `work_upgrading` with `Retry-After` and is never
+  run afterwards (the web gives up at 30 s of its own); one whose client went away while it waited is not run either
+  (a write the lawyer saw fail must not happen later). The alert job and the practice folder start after the gate. Never before READY, which
+  the app's shell waits 30 s for before it kills the process, nor before the exchange, which it gives 10 s and which
+  uses the database; and not left to the page's first request, since a window started at login is hidden and the
+  alerts would wait on it. A step that fails leaves the file as it was and the gate open: every Work route answers 503
+  `work_upgrade_failed` until the next launch, the alert job does not start, the rest of the app works, and stderr gets
+  the kind of the error (`describeUnexpectedError`), never its message. Any change there runs
+  `tests/local/guards.test.ts`, `tests/local/serverGate.test.ts` (the real `buildLocalServer` with the gate held) and
+  `tests/work/upgradeStartup.test.ts`.
+- Subjects and parties in use (spec §2, §6, §7). `service/subjects.ts`: the address book, one table for the firm.
+  A subject has no code and is addressed by its id (`/subjects/:subjectId`, a uuid guard; `/subjects/duplicates` is
+  registered before it); its changes are logged as `subject` with an empty code, a party's as `party` with its
+  practice's code, so the log's keys name nobody. Every answer of these routes is personal: none is mirrored, none is
+  among the local MCP server's routes. The list is 50 a page by `searchName`, its cursor the last row's id (a name
+  never travels in a URL but in `q`, which the lawyer types); `q` reads names and aliases as `searchNameOf` does,
+  which reads `%` and `_` as spaces on both sides (SQLite takes them as wildcards in a `contains`, and Prisma does not
+  escape them), and the practices' `text` filter reads what it found again (`withText`). A
+  subject is in use while a live party of a live practice names it, in any register (409 `subject_in_use`); a merge
+  moves every party of the merged subject, live or in the trash with its practice (its answer counts the session's
+  register's), fills the other's empty fields, says what it left aside, keeps the names as aliases and trashes the merged one (`mergedIntoId`); a rename makes no alias
+  (the old name is in the change log). `conflictsOf` is the warning «compare anche dall'altra parte»: the same subject,
+  or a live one with the same tax code, on the other side (`ours` against `theirs`) in a live practice of the session's
+  register; it never refuses. `service/parties.ts`: a subject with a role and a side in a practice or in one of its
+  proceedings, per register; one subject, one role, once (409 `party_exists`, checked in the transaction: SQLite takes
+  two empty proceedings as distinct); the side is the role's default unless the lawyer says (`DEFAULT_SIDE`); the
+  parties follow their practice and their proceeding into the trash and back at the same instant
+  (`trashPartiesWith`, `restorePartiesWith`), and a subject trashed meanwhile comes back with them. A practice's
+  answer carries `parties: { client, counterparty }`, the names of its first client and counterparty (`partyNames`),
+  for the app's own lists; its client, counterparty, lawyer and PEC, and a proceeding's judge, are no longer written
+  nor answered, and a body that carries one is 400. The practices' `text` filter reads the parties' names.
+- Time and expenses (`docs/superpowers/specs/2026-12-07-work-time-fees-design.md`, G-687…G-690; plan
+  `docs/superpowers/plans/2026-12-07-work-time-fees.md`). The schema of the whole block (`WorkEntry`,
+  `WorkFeeDocument`, `WorkCollection`, `hourlyRateCents` on a member and on a practice: two columns added, three
+  tables made, no table rebuilt), the entries, the rates and the hours; then the fee documents, the collections and
+  the totals. `service/entries.ts`: `/entries` (100 a page, the newest day first, the cursor
+  an id), `/views/hours`. Records only (G-687): no tax, no page, no fiscal number, no payment deadline. What a time
+  entry is worth is `src/work/money.ts`, pure: `timeValue` rounds half up to the cent, once, on the entry, in whole
+  numbers, so a total is a sum of entries already rounded; `appliedRate` is the entry's own rate, else the
+  practice's, else the member's (G-690), and a rate of zero is a rate. With no rate the entry counts its minutes and
+  is worth nothing yet. `billing` (not billable, to bill, drafted, billed) is read from the entry's document, never
+  stored; an entry on an issued document is neither changed nor trashed (409 `entry_billed`); a document in the trash
+  holds nothing. An entry of a practice in the trash is neither listed nor counted (the queries ask for a live
+  practice; nothing is written on the entries). Amounts, durations and dates are `personal; confirm`, the member
+  `personal; never`, a description `pseudonymisable`: no message repeats one. An amount is `v.money`: at most one
+  billion euro (10^11 cents), lower than Work's other amounts (`v.cents`) because these are summed by the database,
+  and a sum past 2^53 is an error Prisma throws (P2023), which turns every page that totals them into a 500 (91 rows
+  at `v.cents`' bound, measured through the routes; ninety thousand at this one); an hourly rate is `v.hourlyRate`.
+  A zod refinement runs on fields that failed their own rule too: one that computes on a day checks `v.isDay` first,
+  or a date that is not one becomes a 500 (`hoursQuerySchema`, `rangeQuerySchema`).
+- The billable event (T169, `docs/superpowers/specs/2026-12-13-work-contabilita-design.md` §2, §3.1). An entry may be
+  a **fixed fee** (`kind: 'fee'`): an amount, no minutes, no rate; it counts with the time (`Accounts.timeCents`, and
+  `feesCents` for its part). An expense has a kind, `exempt` (advanced in the client's name, art. 15 d.P.R. 633/1972;
+  the default, and how a row written before reads) or `taxable`. A practice has `billingMode`; the organisation holds
+  the tax regime, the percentages a document starts from (basis points; the regime and the percentages are
+  `personal; confirm`), the default billing mode and `timeTracking`. Its local migration rebuilds `work_entries` and
+  `work_practices` **by hand**, from `init.sql`'s DDL: SQLite adds a column but not a CHECK, and the new kind needs one.
+- The firm's own workbook (T199, `docs/superpowers/specs/2026-12-17-work-firm-workbook-format-design.md` §5, plan
+  `docs/superpowers/plans/2026-12-17-work-firm-workbook-format.md`). A **quote** is `WorkQuote` (`service/quotes.ts`,
+  `/quotes`), apart from the fee documents so that no total of theirs meets it; numbered `PP-001` per register; after
+  each write the practice's `quoteStatus` and `quoteAmountCents` become its latest live quote's. A fee document names a
+  proceeding (by code), a due day and a responsible member, and may be **cancelled** (`POST …/cancel`): it keeps its
+  lines and counts nowhere, its entries leave it, and only a reopen (to a draft) changes it. An insolvency proceeding's
+  own data is `WorkInsolvency` (`service/insolvency.ts`, `/proceedings/:code/insolvency`, written whole by `PUT`). An
+  event's channel may be `unep` or `other`, and `receiptsAnomaly` raises `receipt_anomaly` on a telematic filing or a
+  PEC. A party's role may be `trustee` («Curatore»).
+- A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
+  `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
+  from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
+  the firm's settings, its own percentages first; **issuing writes** them (`linesJson`, `totalCents`, `netCents`, the
+  regime and the percentages) and they are never recomputed. The withholding is a switch on each document (C3).
+  `issuedCents` sums the totals, `outstandingCents` the nets less what came in; a document issued before the lines has
+  one amount for both. An advance's document is asked by its net (`feeForNet`; 400 when the stamp's jump makes that
+  net impossible). A draft deducts what is left of each issued advance of its practice, the oldest first, up to its
+  fee; issued, it writes what it took (`deductionsJson`) and adds it to the advance's `settledCents`, kept on the
+  proforma of an advance's pair so the pair is one advance; reopened, it gives back exactly that. An invoice that
+  follows a proforma bills what the proforma deducted and takes nothing itself. 409 `advance_settled` on reopening an
+  advance something deducted from. An issue may name the `totalCents` and `netCents` the page showed: 409
+  `fee_document_changed` when the firm's settings or the advances moved them. `/views/balances`: by recipient.
+- Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
+  `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
+  a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;
+  `/collections` (100 a page, with `totalCents` of all the filter finds); `/practices/:code/accounts`,
+  `/views/to-bill`, `/views/fees`, and `accounts` in `/views/practice/:code`. A draft's amount follows its entries
+  until the lawyer writes his own; **issuing writes** the amount on the document and the applied rate on each of its
+  time entries, so neither moves again; reopened, it is a draft with what it was issued with. **On an issued document
+  an entry follows no rate but its own** (`appliedRate`'s `billed`, in `money.ts`; the three places that value an
+  entry pass it: `serializeEntry`, `describe`, `accounts.ts`): one that had no rate at the issue stays without one,
+  worth nothing while issued and following the rates again once reopened. No zero is written for it: a zero is the
+  lawyer's own, and would outlive the reopening. With something missing the issue writes nothing and answers 409
+  `fee_document_incomplete` with `missing` (the one refusal with a third key: the route builds it, `AppError` carries
+  no payload). **A write on an entry of a live draft is a write on the draft** (`touchDraft` in `entries.ts`): changed,
+  trashed or made not billable, the entry gives its draft a new version, so that an issue naming the version a page
+  read never writes an amount the lawyer did not see. What was collected and where a document stands (`state`) are
+  read, never stored, from the documents and the collections alone (`standingOf` in `feeDocuments.ts`: what a
+  `FeeDocumentRef` needs, so a page of entries reads no entry of the documents it names); `describe` adds the entries
+  for a card and a list row. **A proforma and its invoice are two records of
+  one request (G-689)**: the invoice starts as the proforma's copy, has no entries of its own (it reads the
+  proforma's), counts what the proforma collected, and once it is issued the proforma is `invoiced` and is left out
+  of `issuedCents` and of what is outstanding, in `accounts.ts` as in the months of `/views/fees`: a total that sums
+  documents skips a proforma an issued invoice follows, or it counts the request twice. «Da fatturare» is what the
+  entries are worth (to bill or on a draft); «Emesso» is what the issued documents say: two numbers, never
+  reconciled. The totals are read in groups by the database (`groupBy` on practice, member, rate, minutes) with a
+  relation filter for the live practices, never with a list of ids. The number is the practice's code and the
+  highest `seq` of its documents plus one, the trash included: nothing deletes a document's row, so a number is never
+  given twice. `drafts` (a practice's accounts, `/views/to-bill`) are the drafts that take entries: an invoice that
+  follows a proforma is not offered. A recipient is a subject of the address book: one a live document of a live
+  practice names is in use (409 `subject_in_use`; the refusal says what names it only when that is in the session's
+  register), a merge moves the documents to the surviving subject, and a practice back from the trash brings its
+  documents' recipients back, as a party's. No message repeats a reason, a note or a recipient; the log names a
+  document and a collection by their practice's code, and holds each entry that joins or leaves a document and each
+  rate the issue writes (`logChangesOf`, one write for many rows), the document by its number.
+- A practice's documents (B2, `docs/superpowers/specs/2026-12-07-work-documents-design.md`, G-696…G-699; plan
+  `docs/superpowers/plans/2026-12-08-work-documents.md`; `service/documents.ts`, `src/work/documents/`). Two local
+  tables, `WorkDocument` and `WorkDocumentVersion`; **the bytes are in the encrypted store** (`documents/store.ts`,
+  `<data folder>/work-files/`, `WORK_FILES_DIR` and `WORK_FILES_KEY`, the key derived from the database's in
+  `src/local/main.ts` with a label of its own): one file per version named by its id, its own key wrapped in
+  `wrappedKey`, the id as AAD. Never in the database, never in `PraticaFile` (G-665), never in the practice folder
+  (G-697). A file is written **before** its rows and outside any transaction (the one connection is not held while
+  100 MB are encrypted), and removed if the rows are not written; a download is read after its transaction too.
+  **Always a download** (`router.ts`): `application/octet-stream`, `attachment`, `nosniff`, `sandbox` CSP, whatever
+  the file is, since the app's pages share this server's origin. A name and a folder are labels
+  (`documents/files.ts`: `cleanFileName`, `cleanFolder`); nothing on the disk is named after them. `type` is from the
+  extension and is a label; `preview` is from the first bytes, at import (PDF, PNG, JPEG, GIF, WebP within 40
+  megapixels; never SVG). `/documents` (100 a page, the newest date first; `type` filters the page's own rows).
+  A new version is numbered after the highest the document ever had; a document is deleted for good only from the
+  trash (rows first, files after); the change log never holds a document's name or folder (`logDocument`), since it
+  has no key to find a deleted document's rows by. The orphans' sweep (`documents/sweep.ts`) runs once per launch
+  after the one-time steps (`src/local/main.ts`) and removes a store file no version names, or a `.tmp`, older than
+  a day.
+  The Word preview (`documents/wordPreview.ts`, `GET /documents/:id/preview`) **builds** its HTML from its own tags
+  around escaped text (paragraphs, headings, bold, italic, underline, lists, tables with spans); nothing of the
+  file's markup is passed through, so there is nothing to filter. It reads the part in **one linear pass, tag by
+  tag with `indexOf`**, never a regular expression over the body: unclosed tags made the first version quadratic
+  and blind to its deadline (attack review). Bounds: 20 MB of file, 50 MB inflated
+  (`zipEntry` of `src/pratica/docText.ts`, now taking a bound), 5 MB of HTML, a deadline. PDF and images are the
+  page's to draw from `/content`.
+  A document's text for the lawyer's AI application (G-716; `GET /documents/:id/text`, 50,000 characters a part) is
+  **read in a worker thread** (`documents/text.ts`, `textWorker.ts`): a counterparty's file may hang a parser, and the
+  server's thread serves the window. The thread gets one file and no environment (the store's key is in it), and is
+  stopped after 30 s or 512 MB. `build:local` bundles it as `document-text.cjs` beside `main.cjs`; without that bundle
+  (`tsx`, the tests) the text is read in place. In a bundle pdf.js cannot import its own worker: `textWorker.ts` hands
+  it over. The AI applications' channel (`src/local/mcp.ts`) serves this route, the list and the card, never
+  `/content`, `/preview`, Work's upload routes or the deletion for good. **A file comes in through it only by the
+  lawyer's yes** (G-726; `src/local/mcpFiles.ts`, `mcpFilePath.ts`): the application names a path, the shell asks him in
+  its own dialog with the real path, and only then is the file opened. The application is answered before the disk is
+  looked at, and «not imported» is one answer whatever the reason (not there, never importable, a no, a silence): do
+  not add a reason to it, nor a check of the disk before the 202. The event keeps the action, never the path.
+- The impegno (`docs/superpowers/specs/2026-12-04-agenda-impegni-design.md`, G-686; `service/impegni.ts`,
+  `/impegni`): one way in for a task, a hearing, a term or a check. It is the `Task` row; a hearing, a term or a check
+  is the task that IS the event (`Task.isEventTask`, local only, beside `workEventId`), as against the tasks an event
+  generated from the firm's templates. Every event has its own task, made in the transaction that makes the event
+  whichever door it comes through (`POST /events` too), and for the events made before by the one-time step
+  `event_tasks_from_events` (`upgrade/eventTasksFromEvents.ts`: read plainly, each task for the account whose register
+  holds the event). The task follows its event in the event's transaction (`linkedTasks.ts`: `syncLinkedDueDates`,
+  `syncEventTask`, `syncEventTasksOf`): its due and planned day and the day its repetition keeps, its title, closed
+  and reopened with it, in the trash and back with it, with its practice and its proceeding too. An event that comes
+  back without its task gets one again (`src/work/ownTasks.ts`, `ensureOwnTasks`: the planner empties its trash after
+  thirty days, an event stays restorable; a postponed hearing hands its task on and has none). The planner's own
+  routes leave to the event what is the event's (409, through `tasks/linkedTaskGuard.ts`'s `state`): no close, reopen,
+  trash or restore, no move, rename or new planned day, and it is nobody's parent; `POST /tasks/:taskId/assignee`
+  refuses it too. **Who answers** is a member: a write takes
+  `responsibleMemberId`, an answer carries `responsible` as a `MemberRef`; for an event impegno it is the event's own
+  responsible, for a plain task `Task.workAssigneeMemberId` (with `assigneeId` when the member has an account). No
+  name is text. **Each write is one `inWork`** for a hearing, a term or a check (`updateEventIn`, `markDoneIn`,
+  `markHeldIn`, `trashEventIn`); a plain task's completion and trash are the planner's own transaction. The starting
+  priorities are one table (`src/work/priorities.ts`). Only a check repeats, and it goes on however it is closed
+  (`repeatCheck`, called by `writeEvent`). An event's answer carries
+  `impegno` (its own task's id, priority, labels, repetition), and `openTasks` lists only what it generated.
+- The firm's members in use (spec §3, §6, §7; G-667: data only, nothing here grants or refuses anything).
+  `service/members.ts`: `/org`, `/members`, `/members/:memberId/claim`, `/groups` (the whole set, as the lists). The
+  self member holds the session's account: it stays the owner, never leaves, is never trashed (409 `self_member`), and
+  the same holds for a member that holds any account of the file (`src/work/self.ts` puts an account's member back if
+  anything else ever trashed it); a member a row names is not trashed, it leaves (409 `member_in_use`); a file the
+  members step has not been through answers 409 `members_pending` there. The claim (`claimMember`) gives a member the
+  account, makes it the owner and active, and moves what named the made-up self member: each practice, event, diary
+  entry and rule with a change-log row in its own register, the log's own authors with a count (`changesTakenOver`),
+  the tasks with the account in `assigneeId`. **Who writes**: `inWork` sets the session's member for the length of its
+  transaction (`src/work/author.ts`, an `AsyncLocalStorage`) and `logChanges` reads it, so every change a request
+  makes is the self member's and the services keep their calls; `inWork`'s callback gets the self member's id as its
+  third argument; `src/work/self.ts` gives an account that opens Work after the step its own self member. A row
+  without a code (a member, a group, the organisation) logs an empty `code`, never an id or a name. **People in the
+  answers**: `service/people.ts` loads the firm's members and groups (`loadPeople`, two small reads) and the
+  serializers answer a member as a `MemberRef` (a practice's `responsible` and `collaborator`, an event's `responsible`
+  and `answeringMember`, a diary entry's `author` beside `authorText`, a rule's `validatedBy` beside
+  `validatedByText`); a write takes the `*MemberId`, checked by `assertAssignable` (the member exists and has not left;
+  one the row already names is kept). The text columns for people are no longer written by any route (a body that
+  carries one is 400); two are still read, for what came as a written name: a diary entry's (`authorText`) and the
+  catalogue's mark on a rule (`validatedByText`). No text the app writes names a member (a validation's diary line is
+  «Regola X validata.», its author the member): a name in a text would outlive a change of the member's name. The
+  `persons` list answers 404. A practice's `visibility` and `groupId` are stored, served and filterable, never
+  enforced; a practice restored after its group went to the trash comes back as `own`. `scope=firm|mine` on the week,
+  the month, the acts, the alarms and the practices is a way of looking, not a permission; an event is a member's when
+  the member answers for it (its own responsible, or else the practice's), the rule of `/views/person/:memberId`. A
+  task's assignee is a member (`Task.workAssigneeMemberId`, local only), the one who answers for the event unless he
+  left, and the planner's own `assigneeId` takes the member's account when it has one (`POST /tasks/:taskId/assignee`;
+  read back on an event's `openTasks` and with `GET /tasks/assignees`); that column is classed `personal; never` in
+  `schema.prisma` for this reason, though online nothing writes it. `src/work/contract.ts` is
+  the contract's types (B5), types only: its last lines hold the serializers to them at compile time, so a changed
+  answer fails `npm run typecheck:work`. In the tests, `lawyer()` of `tests/work/support.ts` passes the gate of the
+  members step at its first request, as the shell's exchange does in the app; `lawyer(name, { gate: false })` leaves
+  the file before the step.
+- A local migration that changes a table rebuilds it (SQLite adds a foreign key no other way) and copies only the
+  columns the schema it was written from knew. Two written on two branches for the same table lose each other's
+  columns. `tests/local/workMigration.test.ts` takes a file of the first release (`m1-init.sql`) through every
+  migration shipped, in order, and holds the result to `init.sql` (tables, columns, indexes, foreign keys, CHECKs by
+  rule), and holds each rebuilt table of the subjects' migration to its rows, value by value. The branch that merges
+  second merges develop, deletes its own migration folder and runs `npm run local:migration -- <name>` again.
+- Deleting a bookmark never deletes the notes and highlights linked to it (`bookmarkId`, `onDelete: SetNull` on both):
+  they stay, unlinked. Deleting a folder deletes its subfolders, and leaves every bookmark in them without a folder
+  (`tests/bookmarkDelete.test.ts`).
+- The practice folder (spec §8, G-629; `src/work/folder/`), written by the app and read back (see «The read-back» below). On only when the shell passes `LEXCRAFT_FOLDER_DIR`
+  (absolute, chosen with its native dialog like `LEXCRAFT_DATA_DIR`; `folderRootProblem` in `main.ts` refuses the
+  filesystem root and anything that holds or sits in the data folder, `tests/local/folderRoot.test.ts`). `LEXCRAFT_FOLDER_NAMES=codes` names the practices' folders by code alone (default:
+  code and short title): an environment flag, because the app keeps no settings table yet. `job.ts` writes at start-up and,
+  debounced, after each Work write (`notifier.ts`), reached from `main.ts` through `localFolderJob()` in `src/local/work.ts`
+  (loosely typed `require`, never an import); a failure is logged by error code only and never fails a Work write.
+  `GET /api/work/folder` (state) and `POST /api/work/folder/rewrite`; no route takes a path (spec §5.8).
+  `model.ts` is the plain data, `load.ts` reads it from the database (the only file here that does), `layout.ts` is a pure
+  function from the model to the list of files (paths, names, keys), `keys.ts` the one table of front matter keys the files
+  and the JSON Schemas of `_lexcraft/schema/` are both made from, `guide.ts` the text of `AGENTS.md`, `names.ts` the
+  sanitising of every name that becomes a path (`safeName`) and the lock (`resolveInside`), `frontMatter.ts` the flat YAML
+  (the `yaml` package, core schema, no custom tags; keys are Italian labels, computed ones `calcolato_*`, links wikilinks),
+  `writer.ts` the atomic write. The writer touches only a file whose text changed, never writes over an editable file
+  changed or removed outside (`heldBack`; a rewrite on request brings back the removed ones), keeps a practice's folder and
+  a note's or source's name once written but only a name of the style in force (`pinsFrom`: with `codes` no title is ever
+  carried over, and when the style changes the files nobody touched are moved to their new names), and takes the names from
+  one table passed to `layoutFolder`, so files and wikilinks agree (a pinned name is never given to another item, in any
+  case). It never reads, changes or replaces through a link at the file itself (`ELINK`) and checks the real path of the
+  deepest existing folder before every `mkdir` (`EOUTSIDE`). `Fonti/` is the stored `article_text` byte for byte, `0o444`;
+  one changed outside is put back and its copy kept in `_lexcraft/fonti-modificate/` (an update of the stored text keeps no
+  copy: rule 23). A file of the app's own that was in a chosen folder before it (a vault's README) is copied to
+  `_lexcraft/preesistenti/` first. The job also runs every 60 s, so a write that does not go through `/api/work` (a task, a
+  dossier entry, an anchored note, the MCP server) reaches the folder within a minute. `WorkFolderFile` (local only) is the base the read-back
+  compares with: path, content and fingerprint are personal and never mirrored. The files carry members and parties,
+  never the old texts: `responsabile` and `collaboratore` (and an event's or a task's `responsabile`) are a member's
+  name, the parties of a practice and of a proceeding are `calcolato_parti` («Cliente: name», read-only: parties
+  change in the app only), and the task that IS an event (`Task.isEventTask`) is the event's file, never a task's.
+  `AGENTS.md` and `README.md` say what the read-back (below) reads and applies. A trouble that stays the same (a failure, the same error codes) is told once
+  in the log and as an event, not once a pass. Before a file is read or replaced its folder is checked to be the root's
+  once links are resolved (`assertParentInside`), and an editable file is replaced only if its size and last change are
+  still those read (spec §5.7). `folderRootProblem` compares real paths, case-folded on Windows and macOS. Every file of the folder is read through `safeRead.ts`'s
+  `readRegular`: no link, no hard link, no FIFO or device, at most a bound read from the open handle (`ETOOBIG`). With
+  `codes`, a source that has no citation (its name would be the title the lawyer typed) is `fonte-<id>`.
+  The job starts after the one-time steps' gate, as the alert job does. Each pass that writes, puts back or fails is a
+  typed event `folder_written` of `src/work/activity.ts` (below). The pure tests are
+  `tests/work/folderLayout.test.ts` and `tests/work/folderMerge.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
+  The writer also never rewrites an editable file that says what the plan says in other words (`sameDocument`: quoting, key order,
+  line ends, Obsidian's own keys), carries `tags`, `aliases` and `cssclasses` over a rewrite, writes no second file for an identity
+  whose record sits at another path where a file still is, and, for a path the lawyer settled for the app (`force`), writes the plan
+  over whatever is there after keeping that in `_lexcraft/versioni-sostituite/`.
+- **What is in the trash leaves the practices** (G-727, `writer.ts`): the file of a practice, proceeding, event, task, note or
+  source the plan has no more is renamed, never rewritten, to `_lexcraft/rimossi/<the path it had>` (`setAside`;
+  `copia-<n>/` before the path when that name is taken), before the pass writes anything. Its `WorkFolderFile` row follows
+  with its base, so an edit made by hand survives; the read-back does not read it there nor call it deleted. When the
+  identity is live again `moveRecorded` moves the file to its place, edited or not, and a second pass at once reads the
+  edit (applied, or a conflict). A file the app did not write stays where it is, and so does its practice's folder; an
+  empty one goes. Nothing empties `rimossi/`: it is the lawyer's to delete, and plain text like the rest of the folder.
+- **The read-back** (spec §8.2, §8.4, §8.5; `readback.ts`, `merge.ts`, `resolve.ts`, `review.ts`; PR 6). Every run of the folder job
+  first scans, then applies, then writes, all under one lock with the answers to it. **Identity is the code in the file, not its
+  path**: `codice` (practice, proceeding, event), `id` (task, note), `tipo` + `pratica` (diary, documents); a file moved or renamed,
+  or a practice folder renamed as a whole, keeps its record (the record follows the new path and the writer puts the file back in
+  its place); when the file at the recorded path is still there it is the file and only a second file with its code is refused (a copy); when it is gone and two or more files claim the code, all are refused and no deletion is proposed while a file stands for it; on macOS and Windows paths compare without regard to case, so a rename that changes only the case is no move. Front matter goes through `frontMatter.parseDocument` (YAML core
+  schema, no tags, no aliases, no merge keys, 256 KiB, flat) and `keys.ts`; a file over 1 MiB is not read. **Three-way** (`merge.ts`):
+  base = the text of `WorkFolderFile`, file = disk, ours = what the plan says now; a field changed only in the file is applied, one
+  changed on both sides differently is a conflict, applied nowhere (the rest of the file is applied); a key missing from the file is
+  no change, an empty value clears. **Applied through the services** (`updatePractice`, `updateProceeding`, `updateEvent` with the
+  version read with the model, so a row that moved meanwhile is a `version_conflict` and waits for the next run; `renamePractice`
+  for `titolo`; `updateTask`, `completeTask`, `reopenTask`; `service/notes.ts`; `createDiaryEntry`; `createEvent`), inside
+  `withChangeSource('folder', …)`, so the `WorkChange` rows carry source `folder`. A file with nothing left to settle becomes the base
+  (its text and fingerprint), after which the writer rewrites it from the database; one with a conflict or an invalid reason is left
+  byte for byte as it is. `calcolato_*` and every other key the app owns are never applied: the edit is reported (`ignored`) and the
+  file rewritten. **Invalid** (broken or tagged YAML, unknown key, wrong type, value outside a closed list, impossible date, a changed
+  code, a refusal of a service) is listed with an Italian reason that names keys, never values. **The diary is append-only**: a new
+  entry (`## AAAA-MM-GG · nota|esito`, no id comment) is created; a changed or removed earlier entry is a conflict and nothing of the
+  file is applied, and only the app's version can be kept. An entry with no id that the base already holds was created when that base was accepted, and is not new again (a multiset by `entryKey`); a line of an entry's text that looks like a heading is written with a backslash before it and read without (`escapeDiaryText`), so the text round-trips whatever it holds. A write with no `version` (a task, a note, the dossier's name for `titolo`) is checked inside the service's own transaction against what the scan read, and refused as a `version_conflict` if it changed (`TaskExpectation` for tasks). **A deleted file deletes nothing**: it is a proposal (`deletions`), answered
+  `trash` (the services' trash, 30 days) or `keep` (the file comes back); the diary and `Documenti.md` (never read, but a deletion is told) only `keep`. **New files**: an
+  event in `Eventi/` without `codice` (needs `procedimento`, `tipo`, `titolo`, `data`; it takes the next code and its file is renamed),
+  a note in `Note/` (any name, front matter optional, an empty file waits); a new task, a new anchored note or an unknown code is invalid.
+  **Anchored notes** (owner, 2 December, option b): an `Annotation` has no dossier, only an article's key, so a note is **one file
+  in the common `Note ancorate/` folder beside `Pratiche/`** (`layout.ts` `anchoredFiles`; identity `id`; named by the article's
+  citation, `A-<short id>` with `codes`, pinned like the other names), and the file of **each practice that holds the article links
+  to it** in its «Note ancorate» block. Its body is the note's text and is read back through `service/anchoredNotes.ts` (the
+  annotation route's own write: only `content`); `passaggio`, `fonte` and `calcolato_pratiche` are the app's and an edit is ignored
+  and reported; the anchor (`textContext`, `position`, the key) is never written from a file (rule 23, tested). A deleted file is a
+  proposal answered only `keep` (no trash holds annotations: a note is deleted from the app, where its anchor is). The per-practice
+  copies an earlier layout wrote are removed by the writer when untouched; an edited one stays, and is listed as invalid. **Not read
+  back:** `Fonti/` (rule 23: restored by the writer), `Scadenzario/`, the guides, `_lexcraft/`, `Documenti.md`. Nothing is read through a link (`Pratiche/` or a folder
+  in a path that leads outside the root is not read). **Answers by id** (`router.ts`; no path anywhere): `GET /folder/review`,
+  `POST /folder/conflicts/:id/resolve {keep: database|file}`, `POST /folder/invalid/:id/restore`, `POST /folder/deletions/:id/resolve
+  {action: trash|keep}`; an id is a hash of the finding's kind, path and text, so it names nothing once the file changes (404), and each
+  answer takes a fresh scan under the lock. `_lexcraft/conflitti.md` lists the same (paths and field labels, never a value). Tests:
+  `tests/work/folderRead.test.ts` (local file only) and `tests/work/folderMerge.test.ts` (pure). **Members and parties**: a
+  `responsabile` or `collaboratore` (and an event's or a task's `responsabile`, a new diary entry's `*author*` line) is read
+  as the name of a member not in the trash (`memberOf`: the same name ignoring case, or the short name); none, two, or one
+  who left makes the file invalid with a reason that names the key, never the name, and no member is ever made from a
+  file. A task's member is given through `updateImpegno`. The parties (`calcolato_parti`) are never read back, and the
+  old keys (`cliente`, `controparte`, `avvocato_controparte`, `pec_avvocato_controparte`, `giudice`) are unknown keys.
+  **Typed events**: `folder_read` (counts by kind of file applied, created, moved, refused, the lists' sizes; recorded
+  when something was done or the lists changed, so a waiting conflict is one event) and `folder_settled` (the finding's
+  kind, the choice, the kind of file).
+  **Bounds** (the attack review): every file is read through `readRegular` (no link, no hard link, no FIFO, 1 MiB from the
+  open handle); a pass reads at most `PASS_LIMITS.bytes` (64 MiB: the recorded files first, then the others in the walk's
+  order; a folder larger than that has its last files unread pass after pass, which `folder_read` says as
+  `budgetExhausted`) and creates at most `PASS_LIMITS.creations` (100) events and notes, the rest on the next passes; a
+  pass that ran out proposes no deletion; a file elsewhere in a practice's folder is read by its head (its front
+  matter) and whole only when it names one of the app's own; a front matter has at most 1,000
+  lines; the app's blocks are cut by `indexOf`, bodies trimmed by `trimEnd` (both were quadratic as regular
+  expressions). A text a service refused is not sent again while it stays the same (`Refusals`); a diary file's new
+  entries are one transaction (`createDiaryEntries`); an answer applies or removes a file only if it still holds the
+  text the lawyer answered about, in a folder inside the root; a file name's control characters never leave its code
+  span in `conflitti.md`.
+  **Not atomic across services**: a file whose fields go to several services (a task's member, fields and completion;
+  a practice's fields and its name) is applied one service after the other; a refusal of a later one leaves the
+  earlier ones written and the file listed as invalid (its «restore» rewrites it from the database). A task's member
+  is written first, checked in the impegno's transaction against the member the plan was written with, by id. A
+  member named by short name or in other letters is the same member, not a change nor a conflict.
+- Document templates (B4, spec `docs/superpowers/specs/2026-12-10-work-document-templates-design.md`):
+  `service/documentTemplates.ts` (the firm's), `service/templateUse.ts` (the app's, preview, document, copy, export),
+  `service/letterhead.ts`, `src/work/templates/`. A template's text is a tree of our own (`templates/body.ts`): every node,
+  mark and key is checked on the way in, and what is beyond them is refused, never dropped in silence nor stored. A new
+  node goes in that schema, in `contract.ts`, in the Word writer (`templates/docx.ts`) and in the editor together. The
+  fields are the closed list of `templates/fields.ts`, each read from one named place (`templates/values.ts`): no note,
+  outcome, rate, fee or computed term is ever in it. A value goes in as text and is not read again (`templates/fill.ts`);
+  what is missing is written «[manca: …]», in yellow. The app's own templates are `templates/builtin/`, each with its
+  source, licence and norms; `approvedOn` is set only on the owner's words, and until then the document says so.
+  `WorkDocumentVersion`'s `templateId`, `templateKey` and `templateNumber` are plain columns, emptied by the service: a
+  relation would rebuild the table that holds every file's key. An export looks for what this computer knows
+  (`templates/known.ts`). `tests/work/templateBody.test.ts` and `templateDocx.test.ts` (pure),
+  `documentTemplates.test.ts` and `templateUse.test.ts`.
+- Typed events (`src/work/activity.ts`, `WorkActivity`, local only): the granularity rule of 7 December 2026. What the
+  app does on its own with the firm's data (the folder, the workbook) is recorded as a `type`, a `schemaVersion` and
+  `data` validated by a strict zod schema of counts, error codes and closed values, so a name, a path or a client's
+  text is refused rather than stored; `data` and `at` are `personal; confirm`. Recording never throws and never fails
+  the work it describes. A new type is a new entry of `ACTIVITY`; a change of its fields bumps its version.
+  The workbook's are `excel_exported`, `excel_import_previewed` and `excel_imported` (`excel/record.ts`): one for each
+  operation however it ends, `result` being `done`, `failed` or a name of the closed list `EXCEL_REFUSALS`
+  (`excel/refusals.ts`), which the page is answered too, as `error`. A new refusal of the workbook takes its name there.
+  The documents' are `document_imported`, `document_version_added`, `document_updated`, `document_trashed`,
+  `document_restored`, `document_deleted`, `document_opened`, `document_previewed` and `document_text_read`: an action of
+  `service/documents.ts` runs inside `recorded` (`documents/record.ts`), which records it after its transaction, however
+  it ends. `result` is `done`, `failed` or a name of `DOCUMENT_REFUSALS` (`documents/refusals.ts`); no document's id is in
+  one, since a document deleted for good leaves nothing to follow it by. A request whose fields are not valid never
+  reaches the service and is not recorded; nor are the lists.
+  `tests/work/activity.test.ts`, `tests/work/excelActivity.test.ts`, `tests/work/documentActivity.test.ts`.
+- The workbook of Work (spec §5, `src/work/excel/`; this stage is the export, plan
+  `docs/superpowers/plans/2026-12-03-work-excel.md`). `layout.ts` is LexCraft's own layout, pure: the eight sheets
+  (Pratiche, Procedimenti, Eventi, Diario, Regole, Festivi, Elenchi, and Registro only on request), the Italian
+  headers, each column input or computed (a computed header ends with ` (calcolato)`, a read-only sheet carries no
+  suffix), typed (text, day, time, datetime, integer, cents shown as euro, boolean) and required or not, with the
+  Italian text of each fixed list, `findColumns` (columns found by header text, never by letter), and the serials
+  (a day is Excel's date serial, with its 1900 quirk). Every scalar field of the models is either a column or on
+  `NOT_IN_WORKBOOK` (`tests/work/excelLayout.test.ts`): a new field of a Work model is placed in the same change.
+  Tasks are not in it (the task that IS an event, `Task.isEventTask`, least of all: the event is its row). People are
+  written by name: a practice's responsible and collaborator, an event's responsible and a diary entry's author are
+  input columns marked `member` (the id on the model, `responsibleMemberId` and so on, the name in the cell; a diary
+  entry that came as a written name shows that name), a rule's validator is a read only name. The parties are one
+  computed column «Parti» on the practices sheet («Cliente: name; Controparte: name») and on the proceedings sheet (the
+  proceeding's own, the judge), read only: the old columns Cliente, Controparte, Avvocato controparte, PEC and Giudice are
+  gone, the old text fields are on `NOT_IN_WORKBOOK`, and the parties change in the app only. The log sheet shows
+  a member by name, never by id. `xlsx.ts` writes a new workbook from rows: SpreadsheetML by hand, zipped with `fflate`, values
+  only (no `<f>` anywhere), text as inline strings (never a formula; a text that starts like one also gets the style
+  flag `quotePrefix`; Excel's `_xHHHH_` escape is itself escaped), dates as serials under a date format, the same bytes
+  for the same rows (fixed zip timestamp, no date in the properties). `csv.ts` prefixes OWASP's list (`=`, `+`, `-`,
+  `@`, tab, CR, LF, the full-width forms) in any CSV; nothing writes a CSV yet. `data.ts` reads the live rows of the
+  main register in the layout's terms (the computed columns by the views' own code), `export.ts` is the route's
+  service. The file is chosen by the shell, never by the page: `pick.ts` writes `LEXCRAFT_PICK ...` on stdout and
+  waits for the shell's `pick id=<uuid> path=<base64>` or `pick id=<uuid> cancel` on stdin (the exact lines are in
+  `src/local/main.ts`'s header); one request at a time (409), five minutes (409 «Nessun file scelto.»), a cancel is a
+  409 «Esportazione annullata.»; `file.ts` writes only that file, absolute and `.xlsx`, through a temporary sibling
+  that is flushed and renamed, never through a symbolic link, with fixed messages that name no path. Routes:
+  `GET /api/work/excel` (`{ linked: false, export: true, import: true }`) and `POST /api/work/excel/export` (`{ includeLog? }`, a
+  strict body: a path or any other key is a 400; answers `{ written: true, name }`, the base name only).
+  The import (spec §5.2, §5.10; `POST /api/work/excel/import/preview`, then `.../:previewId/apply`, both with an empty strict
+  body): `read.ts` reads the bytes of an `.xlsx` under limits enforced while inflating (20 MB, 2,000 entries, no entry named twice, 200 MB
+  inflated, counted from what comes out of fflate's streaming `Unzip` fed 16 KB at a time, never from a header), refuses a
+  macro or binary workbook and any part that holds `<!DOCTYPE` or `<!ENTITY` (checked as text before `saxes`, ISC, parses it;
+  its `doctype` event is an error too), bounds the work as well as the bytes (elements nested at most 64 deep, at most 32 sheets and
+  none sharing a part, 50,000 rows counted even when empty and 500,000 cells, a number format code read in one linear pass up
+  to 255 characters, rows and cells in order and once each or the file is refused), reads values only (a formula's cached value is kept apart, never taken for an input);
+  `rows.ts` finds the sheets and columns by name and header text and types each cell (dates only under a date number format,
+  Italian list texts back to their values, a cell that cannot be read is a problem of its row); `plan.ts` classifies each
+  row against the register (create, update with field-level before and after, unchanged, conflict, invalid) and runs the pane's
+  checks to a fixpoint; `applyOps.ts` writes the plan through the services' `…In(tx)` variants in one transaction, every
+  change log row `import` (`writingFrom` of `author.ts`, whoever the session's member is), after comparing a fingerprint of every row it can touch (id and version) with
+  the preview's (409); `import.ts` holds one preview for 15 minutes (`workNow`), runs the plan once as a dry run that is
+  rolled back (a refusal of the services is a `blocking` entry and `canApply` false), and takes the preview out of the store
+  before applying. The file is chosen by the shell (`mode=open`), read once through `importFile.ts` (no symbolic link, a
+  zero-byte file is «non disponibile»). Never deleted, a rule imported is `imported` and unvalidated, a computed column is
+  never input, a diary entry is added only when the practice has no entry with the same day and text (one in the trash is a
+  conflict). People are names: a member column (a practice's responsible and collaborator, an event's responsible, a diary
+  entry's author) is matched in `plan.ts` to a live member of the firm by `nameKey` (the same name, case ignored) or the
+  member's short name; an unknown or ambiguous name, or a member who left the firm (unless the row already has them),
+  refuses that row with its reason, an empty cell is none (a diary entry the file gives no author has none, not the
+  member who runs the import), and an import never makes a member. The parties are the app's: the old columns Cliente,
+  Controparte, Avvocato controparte, PEC avvocato controparte and Giudice are ignored with a `warnings` entry on the sheet's
+  report (`RETIRED_COLUMNS` of `rows.ts`) and «Parti (calcolato)» is a computed column; no subject and no party is written.
+  An event is made through `createEventRowIn` (the page's own door without the page's answer, five queries an event the import has no use for), so it has the task that IS it as any event does, its position in the practice's list counted once per dossier (`positions` of `createEventTask`) instead of one `max` over the dossier's tasks per event; a computed event whose origin the app's own events (not in the file) compute from is refused as a row; the
+  workbook has no task row and the import never writes one. The preview's fingerprint covers the members too. The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), the next checks it makes (`nextChecks`, G-721: a check that repeats, closed by the file, gives the next one as in the app; the states of the checks are written after every other operation, and its code is past every one the file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply that would make another one is a 409), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (50,000, a bound against abuse far above a firm's register: since T199 the apply is still ONE transaction, all or nothing, whose time limit grows with the plan: `transactionMs` = 30 s and 15 ms a write, at most ten minutes, measured at about 1.5-2 ms a write; the dry run has the same function, fed with `dryRunWrites`, an upper bound (2 + 3 × the names of the party cells, split on «;», for each row) since its plan is made inside the transaction; the one SQLite connection is busy meanwhile, and its lock is a FIFO queue with no time limit, in which a request waits already in the session and the limiters: so `busyGate` (`work/busy.ts`, mounted first on `/api` in `app.ts`, through `local/work.ts`, after the online sections and the sign-in routes it never needs to hold) answers every request that reads the database (Work, tasks, dossiers, notes, highlights, notifications…) 503 `work_busy`, all but `GET /api/health` (the sources are asked of the Python API by the page, not through this server), «Importazione in corso: riprovare tra poco.», at once while the import (the dry run or the apply) is inside its transaction, before the page's 30 s timeout, writing nothing; `TX_OPTIONS.maxWait` is 20 s for ordinary requests (the import's own transactions keep 30 s) and a start-P2028 past it is the same 503 from `inWork`, saying «Importazione in corso» only while an import runs and «L'archivio è occupato: riprovare tra poco.» for any other long transaction; the page says «Importazione in corso…») writes is blocked and a transaction that runs out of its time is a 409 with a fixed text (`isTransactionExpired`), and a hidden sheet is a warning. A new event is made `to_do` and its state written after; `held` and `postponed` are taken as recorded facts, without
+  the hearing's action. A code has at most six digits after its prefix (`codeWasGiven`, which an import asks once per row, is two
+  indexed lookups).
+  `src/local/work.ts` reaches the picker with a loose `require`; `src/local/main.ts`'s one reader of stdin hands it the
+  `pick` lines the access holder does not take. Runtime dependencies: `fflate` 0.8.3 (MIT) and `saxes` 6.0.0 (ISC, with `xmlchars`); development only: `exceljs`
+  4.4.0 (MIT), the independent reader of the tests. `tests/work/excelLibreOffice.test.ts` converts an export with
+  `soffice` and runs only where it is on the PATH; Excel itself is checked by hand.
+  The firm's template (T199, spec `2026-12-17-work-firm-workbook-format-design.md` §6) is edited in place by pure modules, never
+  loaded and saved by a library: `ooxml.ts` (the archive's parts, a scanner that gives each element's offsets, edits as «replace
+  these characters»), `inPlace.ts` (`writeInPlace`: only the cells a plan names change, a cell keeps its `s`, text is an inline
+  string with a `quotePrefix` copy of the style when it looks like a formula, a cell holding a formula is never written and is an
+  `InPlaceRefusal`, `fullCalcOnLoad` is set and the calc chain dropped, every other part is copied byte for byte), `formula.ts`
+  (an A1 tokenizer and `fillDown`) and `lengthen.ts` (`lengthenWorkbook`: an input sheet is given the data and a fifth more rows
+  to the next hundred, by copying its last prepared row, moving every range over it in every sheet, name, validation, conditional
+  format, autofilter and chart; what it cannot read with certainty is a `LengthenStop` with an Italian message, and nothing is
+  returned). `read.ts`'s `openArchive` is the one place that opens an archive under the limits. Their tests build a synthetic
+  template in code (`tests/work/support.firmTemplate.ts`), never a firm's file.
+  The import of the firm's own workbook (T199, PR D, spec `2026-12-17-work-firm-workbook-format-design.md` §1–§8): `recogniseFormat`
+  (`firmLayout.ts`) tells the firm's format from LexCraft's by the header rows (row 2 of Pratiche, Procedimenti, Eventi), never by the
+  file's name, and both at once is `excel_unknown_format`. `firmLayout.ts` declares the firm's sheets and columns by header text (Regole
+  and Festività have theirs in row 3, Liste in row 1, read by column: `firmRows.ts`); `firmPlan.ts` plans them: the sheets both formats
+  have through `plan.ts` with the firm's layout (the plan functions take a layout and, for practices and proceedings, hooks for the
+  parties), the parties in `firmParties.ts` (the rules of `subjects_from_names`: cells split on «;», the n-th PEC to the n-th lawyer, the
+  search name, a name that is several subjects of the address book is asked), «Preventivi e parcelle» (a quote with `quotes.ts`, a fee note
+  written whole by `feeNotes.ts` with its one collection), «Fallimenti e passivo». A name that is no member (a practice's responsible…)
+  does not refuse its row: the preview lists it (`choices.people`, with the rows that use it and, for a composite name or one that is
+  also a party's, the reason it is never made a member by a click) and the apply's strict body (`applyBodySchema`) says what to do for each:
+  create, which member it is, or leave empty; the preview itself runs the same operations with every open name left empty and every open
+  subject new, and rolls back. A computed event with a day in «Data» is judged against the app's computation at the write
+  (`settleWrittenDay`): the same day is no override. `firmApply.ts` runs the firm's own operations in the apply's transaction
+  (`executePlan(…, firm)`), and `firmFingerprint` adds the address book, the parties, the quotes, the fee notes, their collections, the
+  entries that sit on a fee note and the insolvency data to what a preview holds fixed. `tests/work/excelFirmImport.test.ts` (routes),
+  `excelFirmRows.test.ts` (pure). **What the owner's test of his real file settled** (T199, `fix/work-firm-import-real-file`): a row of an input sheet whose input cells are all empty
+  is no row (`nothingTyped` in `rows.ts`: formulas and cached values of the computed columns, and formulas of columns the layout does not know,
+  are not content; the parties and a rule's «Validata», typed all the same, are: `WRITTEN_ALL`), so the template's prepared rows are neither
+  counted nor «senza codice» — a row with any typed cell and no code still is; «Da verificare» (`Column.freeText`) is «Sì», «No», or a text
+  of the firm's own that reads as yes and is appended to the event's notes as a paragraph «Da verificare: …» (`keepVerifyText` in `plan.ts`:
+  once, and not again where the notes already hold it; the export still writes «Sì»/«No» and the notes as they are); an «Atto / evento» longer than the title's limit (300) becomes the title cut with «…» and its whole text a paragraph «Atto / evento (testo intero): …» of the notes, once (`keepLongTitle`); an origin that is a refused row of the file says «L'evento di partenza è tra le righe non importate.» (`ORIGIN_NOT_IMPORTED`), one that is nowhere «non esiste»; an event with neither a
+  day nor a computation is created undated, as in LexCraft's format (#994); in the firm's format only, a computed event whose origin has no day written by hand or is computed itself (a computation the template cannot make either) is created UNDATED, to verify, with a notes paragraph «Calcolo da ripristinare: dall'evento … con la regola …» (`restoreCalculation`, once; it is computed again as soon as its origin has a day), counted in the sheet's `adjustedBy` (`{ reason, rows }`, fixed texts) and said in the row's notes, not a refusal; LexCraft's format keeps refusing it; each sheet's report has `refusedBy` (`{ reason, rows }` over ALL refused rows, counted by a FIXED group text: a refusal that names a code or a name
+  is an `about(group, text)` and never cleaned with a pattern; the sum is always counts.invalid + counts.conflict), and each of `choices.people` a `suggested` (`create` for a name that answers for something,
+  `leave` for one that only wrote the diary, `null` when there is a reason). What the review of PR D settled: **a fee note is stated and amounted by the file only when it is the
+  file's own kind** (`ownsAmounts`, in `firmPlan.ts` and again in `feeNotes.ts`: no lines, entries, advance, proforma or deduction;
+  any other is a conflict, «si cambia nell'app»), a cancelled note is changed by nothing, an issued invoice keeps its number, an issued
+  or cancelled note has an amount above zero and a day, and a number written makes the note an invoice. The party hooks of `plan.ts`
+  run **after** a row's schema has passed (a subject the book registers for a refused row is one nobody creates); a party cell and its PEC
+  cell are read as pairs by position and deduplicated on (name, PEC); a name or a PEC the address book, and a field the fee note's or the
+  insolvency's schema, would refuse make the row invalid. A name with no letter or digit in a person cell is an empty cell. The
+  choices of the apply are settled **before** the preview is taken out of the store (`settlePeopleChoices`: a member who is gone, a short
+  name that cannot be given, two spellings for one member's one short name; a composite name never becomes a short name). An insolvency
+  row writes `insolvencyProcedure` on its practice and its «Responsabile» when the practice has none (`insolvencyPractice`, through the
+  practice service, logged as an import). A quote never takes the number of a fee note.
+  The export into the firm's template (T199, PR E, `POST /excel/firm/export`, body `{ changeTemplate? }`, never a path): `firmExport.ts` asks
+  the shell for the template (`mode=open`; once it is the firm's it is remembered in `WorkOrganisation.firmTemplatePath`, `templateMemory.ts`:
+  personal, never mirrored, logged or sent to the page, written without a new version of the organisation; `changeTemplate` forgets it, and a
+  file gone or no longer the firm's is asked for again) and for the file to save, refuses the template as the target, checks its headers with
+  `recogniseFormat`, discovers each sheet's columns by header text and its prepared rows, lengthens (`lengthenArchive`) every sheet the data and
+  a fifth more do not fit, and writes the register's input cells in place (`writeCells`: never a formula, the prepared rows after the data
+  emptied, every other part the template's bytes). The register is read by `firmExportData.ts`; the support sheets (Regole, Festività, Liste)
+  are merged with what the template has (its national holidays, courts, rules), «Persone» is the members. A computed event is written with an
+  empty «Data» and its origin and rule; `templateEngine.ts` is the template's own engine, the formulas of its sheet «Eventi» (Base, Grezza,
+  ConFer, DataCalc: the suspension by rule and proceeding, the prudent «Sì» back when the proceeding says nothing, WORKDAY over weekends and the
+  sheet «Festività» whatever the rule's «Se cade di festivo»), and where it gives another day than the app's the app's day goes in «Data» and the
+  event is in `differentDates` (codes). A fee note's «Importo totale» is its total. The report counts what the template cannot say (lists past
+  39 values, partial costs, several collections, court holidays, parties with no column, a code twice); the typed event keeps counts only.
+  `tests/work/excelFirmExport.test.ts` (routes, with a round trip through the import), `excelTemplateEngine.test.ts` (the engine, days worked
+  out by hand from the formulas).
+- The encrypted zip of «Esporta tutto» (`docs/superpowers/specs/2026-12-17-desktop-export-all-design.md`, «Encryption»;
+  `src/work/archive/aesZip.ts`, over `node:crypto` and `node:zlib`, since fflate does not encrypt): WinZip's AES format,
+  every entry AES-256 AE-2 (PBKDF2-SHA1 1,000 rounds, AES-CTR with a little-endian counter from 1, HMAC-SHA1 cut to
+  10 bytes), so 7-Zip, Keka, WinRAR and libarchive open it and the Finder's Archive Utility does not. The writer streams
+  each entry into a new file it creates exclusively (mode 600, never through a link) and writes its sizes back into its
+  header, and removes the file at `abort()`; the caller writes under a temporary name and renames; an entry past 4 GB is refused, an archive past 4 GB or 65,535 entries gets the Zip64
+  records. The reader takes AE-1 and AE-2, AES-128 to 256 and entries in clear, refuses ZIP's old cipher, checks the
+  password on the verifier, and streams an entry from its offset, throwing `ZipIntegrityError` at the end when the MAC,
+  the CRC (AE-1) or the size fail, so what it gives is written somewhere that can be thrown away. `strict` (the import)
+  refuses at `open` an entry in clear, a name given twice and an unsafe one: no MAC protects an entry in clear. A writer
+  whose entry failed half-way can only be aborted. Names are never encrypted: they carry codes and numbers only.
+  `tests/work/aesZip.test.ts` reads archives 7-Zip, bsdtar and pyzipper wrote, and holds the writer to archives the three
+  opened (`tests/work/fixtures/aesZip/README.md`).
+- «Esporta tutto» (the same spec; plan `docs/superpowers/plans/2026-12-18-desktop-export-all.md`; `src/work/archive/`,
+  `GET /api/work/archive`, `POST /archive/password`, `POST /archive/export`). `tables.ts` names every model of the local
+  schema as exported or left out with a reason, and for an exported one the columns never written (the keys bound to this
+  computer), the links written as null (to a table not in the archive) and the links to a user (the profile as
+  `"<profile>"`, another user as null); `tests/work/archiveTables.test.ts` holds both lists to the schema, so a new table
+  is decided in the change that adds it. `rows.ts` (pure, so the server job tests it) makes a row and the files' list
+  as the archive holds them; `collect.ts` reads every row in one transaction (the Work tables whole; of the
+  others, the practices' dossiers, their items, snapshots, atti, instructions and files' metadata, the tasks of those
+  dossiers and of events with their subtasks (one moved to a study dossier comes back in the general list), the notes and
+  highlights on their sources, their assistant's note versions, the trash entries of those dossiers), then `export.ts` reads the
+  files after it, one at a time, each checked against its `sha256` (a version is written once, so it is the same moment);
+  a file that does not read refuses the whole export. Entries are named by codes and numbers only
+  (`documenti/P-001/D-001-v1.pdf`, `documenti/P-001/atti/F-001-v1.pdf`; an extension only if it is a known type, else
+  `bin`, since «Procura Avv.Bianchi» ends in a name); `lexcraft-work.json` indexes each file by its row's id (`files`);
+  the real names are in the encrypted
+  `LEGGIMI.txt` (`leggimi.ts`). The password is checked before the dialog (`passwords.ts`: 16 characters or four words,
+  not known, not one run repeated; the phrase is five of BIP-39's 2,048 Italian words, `wordsIt.ts`, MIT), never stored
+  or logged, and handed to the shell's keychain only when asked (`LEXCRAFT_ARCHIVE_PASSWORD`, `src/local/main.ts`). The
+  archive is written beside the target under a temporary name and put in place by `excel/file.ts`'s `placeFile`. One at a
+  time; the typed event `archive_exported` holds counts only. `dati-personali.json` is `accountExportData` of
+  `controllers/authController.ts`, what `GET /api/auth/export` answers.
+- «Importa tutto» (the same spec, «Importa tutto»; `src/work/archive/import.ts`, `format.ts`; `POST /api/work/archive/import/preview`
+  with the password or `useSaved` (the one the shell's keychain sends with the path, ` saved=`, for an archive of that name),
+  then `.../:previewId/apply`). Only while Work is empty: every Work table holds only what first start made, unchanged
+  (`isEmptyWork`, checked again inside the apply's transaction), since the import replaces it. The preview opens the archive the shell's «Open» dialog gave in strict mode, brings `lexcraft-work.json` to
+  the current format (`format.ts`: `CURRENT`, one adapter per older version with its test; a later version, or a later
+  local migration than this app's, is refused with words), reads every file through against the index's size and
+  `sha256`, writes nothing and holds what it found, with the password, for 15 minutes in memory. The apply checks the
+  disk's room, writes the files first under their rows' ids with this computer's keys (names no row points to yet), then
+  one transaction (10 minutes; foreign keys checked at its commit) that clears what first start made, writes
+  every row as it was (ids kept, `"<profile>"` made this profile, instants and bytes revived from the table's `dates` and
+  `bytes`, a null of a nullable JSON column as `DbNull`, `NULLABLE_JSON` held to the schema by its test) and adds the
+  catalogue's rules the archive lacks. Any failure removes the files written and leaves Work as it was. One export or
+  import at a time (`lock.ts`); the typed event `archive_imported` holds counts only. `tests/work/archiveImport.test.ts`
+  exports, empties Work, changes the stores' keys (another computer) and imports under another profile.
+- Hand-written SQL in the parts the desktop app runs (Work: dossiers, notes,
+  tasks, Atti, the trash, the assistant) is SQL both Postgres and SQLite take.
+  Row locks and advisory locks go through `src/lib/sqlDialect.ts`
+  (`forUpdate()`, `forNoKeyUpdate()`, `advisoryXactLock()`), which writes them on
+  Postgres and nothing on SQLite (spec §5); `tests/local/dialect.test.ts` fails
+  on a lock clause written anywhere else, but in the files of the sections that
+  stay online (Learn, the Forum).
+- The desktop app's local server (spec §6) starts from `src/local/main.ts`, never
+  from `src/index.ts` (which refuses `LEXCRAFT_MODE=local`, so the online
+  background jobs never start there). Its contract with the app's shell is in
+  that file's header: the database key and a launch secret on stdin, a READY line
+  on stdout, the alert job's `LEXCRAFT_NOTIFY` lines and the file dialog's `LEXCRAFT_PICK` request (answered on stdin
+  by one `pick` line), the end when stdin closes. Its port listens on 127.0.0.1 only, and
+  every request passes `src/local/guards.ts`: the exact Host (421), no foreign
+  Origin or `Sec-Fetch-Site` (403), the window's per-launch cookie, which only
+  the shell obtains (`POST /__lexcraft/session` with the launch secret as a
+  Bearer header, never in a URL). Locally there is no CORS, the online sections
+  and the sign-in routes answer before the session (`src/local/online.ts`), and
+  the sources go where the lawyer chose (G-764, `src/local/scrapers.ts`, spec
+  2026-12-12-desktop-self-hosted-sources): on the computer, to the scrapers' process the shell starts
+  (`services/visualex/local_app.py`; `scrapers port=<n> secret=<s>` on stdin, the secret sent as
+  `X-Lexcraft-Secret`, the same `BODY_FIELDS`), or online. Before the choice, and online,
+  they say the text needs the network (`src/local/sources.ts`), unless the
+  shell names an online origin (G-659): with `LEXCRAFT_ONLINE_ORIGIN=https://<host>` (https
+  only, else a warning and the 503) the source routes, exactly `SOURCE_ROUTES`, are forwarded
+  there with the account's access token, which the shell writes on stdin as `access=<token>
+  expires=<unix s>` (`access=` signs out) and the server keeps in memory only
+  (`src/local/access.ts`, usable until 30 s before it expires). Only `Authorization`,
+  content-type and accept go up (not accept-language), and of a source's body only the fields its route reads
+  (`BODY_FIELDS`, rebuilt, nested ones too; a body that is not a JSON object is a 400), and no query string (G-678 §6
+  #7), only content-type, content-disposition,
+  content-length, cache-control and retry-after come back, redirects are never followed (502),
+  the upstream address is built from the origin, the `SOURCE_ROUTES` entry the path begins with and
+  a rest whose segments are all `[A-Za-z0-9._~-]` (never `.` or `..`: so no `%2f`, `%5c`, `%2e` the
+  ingress would decode, no backslash), with the query (the glosse's only) rebuilt by `URLSearchParams`; anything else is
+  refused (400); `/health` and `/health/detailed` are answered here (`{ status: 'ok', local: true }`), and a good alias
+  catalogue is kept 24 h in memory; forwarded bodies carry
+  `nosniff` and `default-src 'none'; sandbox` set here, no forwarding when `NODE_TLS_REJECT_UNAUTHORIZED=0`,
+  30 s to the headers. The web is never answered 401: no usable token or an upstream 401 is 503
+  `online_sign_in` (the web's background call, `/fetch_alias_catalog`, never asks the shell
+  for a token without one) and one `LEXCRAFT_ACCESS_NEEDED reason=missing|expired|refused` line on
+  stdout (at most one per 5 s); unless the lawyer signed out, the request first waits up to 8 s for the shell's next
+  access line, since the shell renews only when asked (G-678), and the glosse ask with `reason=quiet`; a network failure is 503 `network_needed`. Nothing logs a
+  query, a body or the token. The whole contract is the header of `src/local/main.ts`. Any
+  change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
+  `tests/local/entryOnline.test.ts` and `tests/local/sourcesForward.test.ts`.
+- `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
+  `tests/local/work-files.txt` on the encrypted local file
+  (`LEXCRAFT_TEST_DB=local`: no Postgres; `tests/localRun.ts`), as the CI job
+  «local» does on macOS and Windows. A Work test that cannot run locally in M1
+  (a connected application, the Forum, Learn, signing in, the sources) is listed
+  by name in `tests/local/skips.txt` under its reason, and a whole file in
+  `work-files.txt` as «not run» with its reason; `tests/local/workFiles.test.ts`
+  fails on an entry that no longer names a test. Raw SQL a test writes itself
+  uses `src/lib/sqlDialect.ts` too.
+- `npm run build:local` bundles the local server into `dist-local/` (esbuild:
+  `main.cjs` with both generated clients, `sql/`, and the encrypted driver's
+  native addon for this platform); `npm run local:flow` drives that bundle as the
+  app's shell would (36 checks, the export's and the import's pick exchanges among them). The CI job «local» runs both after the tests.
 - `src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
   watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
   keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
@@ -23,7 +776,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   (~6 s, measured), past what a process manager waits before its SIGKILL (pm2,
   on the old server, waited 1.6 s).
 - `src/middleware/rateLimiter.ts` — tiers: anonymous 100/min (by IP),
-  authenticated 300/min (by userId), writes 200/min. Every limiter comes from
+  authenticated 300/min (by userId), writes 200/min; in the desktop app's local
+  mode 1500 and 1000, since the window and the AI applications share one user's
+  count there (each AI connection keeps its own 120). Every limiter comes from
   `createLimiter`: `RateLimiterRedis` when `REDIS_ENABLED=true`, else in-memory
   with a startup warning. On Redis, a store error (down, not ready; a Redis that hangs without erring is not covered, there is no command timeout) hands the
   count to an in-memory limiter with the same limits (the insurance limiter),
@@ -31,6 +786,11 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   The session check (`GET /api/auth/me`, G-484) has its own counter,
   `SESSION_CHECK_POINTS` (600) a minute per user or address, mounted in `app.ts`
   after `delegatedAuth` and before the general limiter, which it skips.
+  A route that costs far more than a request has a count of its own on top, `perUserLimit` (per user, an hour):
+  the assistant's questions (`/experts/query`, `/query/async`, `/refine`; `MERLT_QUESTIONS_PER_HOUR`, 60, each a
+  paid model call) and a case's uploads (`praticaFiles.ts`: a file, a version, an act as text;
+  `PRATICA_UPLOADS_PER_HOUR`, 120). Every route mounted after `globalRateLimiter` in `app.ts` is counted by it:
+  CodeQL's `js/missing-rate-limiting` does not recognise `rate-limiter-flexible` and flags them anyway.
 - `src/routes/auth.ts` — failed sign-ins and registrations: 5 per 15 minutes per
   address (shared, as before, with the wrong passwords of `PUT /auth/change-password`,
   `POST /auth/contributions/remove` and `DELETE /auth/account`); failed attempts on those three
@@ -43,6 +803,42 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   held too) and given back on success. A refusal is 429 with `Retry-After`.
   Someone who knows an email can block that sign-in for up to an hour: the
   accepted price of stopping guesses spread over many addresses.
+- **Self-service sign-up and password recovery** (spec `docs/superpowers/specs/2026-12-13-auth-self-service-design.md`).
+  Two flags, two meanings: `isVerified` is the address confirmed (by the mailed link), `isActive` an account that may
+  sign in; sign-in needs both. **Confirming never activates an account**: `isActive` comes from the registration
+  (`!REQUIRE_ADMIN_APPROVAL`, default off: the switch that closes sign-up again without a release) and from an
+  administrator; an account an administrator creates or resets is confirmed. Routes, all JSON only (415 otherwise:
+  another site's form must not post them): `POST /auth/register`, `/auth/resend-verification`, `/auth/forgot-password`
+  (**one answer, byte for byte, whatever the address**; token and mail after the answer, `mailTokenLater`), and their
+  side effects tell nothing either: a sign-in to an address not confirmed answers 401 «Invalid credentials» as a wrong
+  password, and a sign-up whose email has an account holds the username it asked for (`username_holds`) as a new
+  account would; a username in use (an account or a hold) is a 400 `username_taken`, checked before the email.
+  Addresses are lower-cased at sign-up and found without regard to case (`userByEmail`: exact, then `lower(email) =`
+  with the index `users_email_lower_idx`; **never Prisma's case-blind `equals`, an ILIKE where `_` is a wildcard**).
+  Registering an unconfirmed address again sets the new password and username (the old one held), and `POST /auth/verify-email {token, password}` checks it before spending the
+  link (a wrong one, 400 `wrong_password`, leaves it usable): whoever registered the address first cannot share the
+  account its owner confirms. It opens a session as a sign-in does, unless the account is not active
+  (`pending_approval: true`, no session). `POST /auth/reset-password {token, new_password}`: no session;
+  `tokenVersion` + 1, every web session ended, every OAuth grant revoked, every open link spent, as the
+  administrator's reset. The links live in `auth_tokens` (`src/auth/authTokens.ts`, the only writer): SHA-256 only,
+  single use, purpose checked, 24 h and 1 h, at most one live per account and purpose (a partial unique index in the
+  migration, which Prisma cannot express); a mail of one kind at most once a minute and five times an hour per
+  account (`issueToken` answers null: send nothing, answer the same); a password change, a reset and a deactivation
+  spend the open ones (`spendOpenTokens`). Mail through `src/auth/mailer.ts` (Resend's HTTP API with `fetch`,
+  `RESEND_API_KEY`, `MAIL_FROM`), the texts in `mailTemplates.ts`, the token in the link's fragment
+  (`/verify-email#token=`), the base `APP_BASE_URL` or the first `ALLOWED_ORIGINS` entry. Without the key: in
+  development the mail is logged, in production the three mail routes answer 503 `mail_unavailable` (never a crash at
+  boot). **A limiter that gives back successes does not limit a route that always succeeds**: the three mail routes
+  have their own count, every request, 10 an hour per address (an IPv6 address by its /64, `mailAddressKey`;
+  `rl:auth-mail-ip`), and at most 300 mails **sent** an hour of each kind from everyone (`AUTH_MAILS_PER_HOUR`; past
+  it nothing is issued, the user's earlier link stays valid, the log says `MAIL_BUDGET_SPENT`, the answer is
+  unchanged; a reset link goes only to a confirmed account), beside the failed-attempts
+  count of `register`; the two link routes count their failures apart from the sign-in's, 10 in 15 minutes per address
+  (`rl:auth-link-ip`). The desktop app's local mode refuses all five (`SIGN_IN_ROUTES`). Signed tokens (Bearer) carry
+  `tv`, the account's `tokenVersion`; `authenticate` and `refresh` refuse another value or none, and a password
+  change, the administrator's reset, `db:reset-admin` and the self-service reset raise it. Tests:
+  `tests/authSelfService.test.ts`, `tests/authEnumeration.test.ts` (the mailer mocked at module level, never through
+  `fetch`, which the suite's nock shim owns).
 - `src/utils/redis.ts` — `getRedisClient()`, returns `null` when disabled;
   connection errors go to the limiters' memory fallback.
 - **The web's session (A.1, step 1 of `docs/superpowers/specs/2026-11-16-web-session-cookies-design.md`).**
@@ -55,7 +851,10 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   10 minutes; dead rows swept at most daily on a sign-in.
   `middleware/webSession.ts`, mounted on `/api` before the ingress's login check
   and the limiters, sets `req.user` and `req.webSessionId`; a Bearer token takes
-  precedence until the web has moved. Sign-in opens a session only for a request
+  precedence until the web has moved. Its `forgetDeadSession`, at `GET /api/auth/me`,
+  clears in the 401 a session cookie that opens no session (over, revoked), so the
+  browser stops sending it: the ingress never reads a request carrying one as
+  anonymous (G-774). Sign-in opens a session only for a request
   with `X-VisuaLex-Client: web` (answering the user, no tokens), otherwise the
   tokens as before. Routes: `POST /auth/logout`, `GET /auth/sessions`,
   `DELETE /auth/sessions/:id`, `POST /auth/logout-all`. What ends sessions
@@ -80,7 +879,22 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
   the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
   request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-  minute: a flood with no token stops here), `authenticate`, the user's quota
+  minute: a flood with no token stops here), the desktop app's sources token (G-659, below), the norms without a
+  login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
+  to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings nor the stream, matched on
+  the path exactly as written, `anonymousPath`; per address (an IPv6 one by its /64, `addressKey`), an article opened
+  (`ANONYMOUS_READING_ROUTES`: `/fetch_article_text`, `/fetch_recitals`) is one reading per request — whatever range
+  of articles its body names, which the gate cannot see (`forward_auth` sends no body) — against
+  `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and `SCRAPE_ANON_DAY_POINTS` 300 a day —
+  «una lettura è un articolo aperto», Guglielmo 13/12 —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
+  300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
+  3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
+  `SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the
+  login. Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
+  client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
+  header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
+  range or a list under it: `infra/`, to reserve); and `/fetch_tree` and `/fetch_rubriche` would need their address
+  checked before they could join), `authenticate`, the user's quota
   (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
   the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
   detailed health page 5, a decision lookup 2, a batch of norm readings
@@ -95,10 +909,22 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `routes/oauth.ts`, mounted at the root **before** the general limiter and the
   body parsers: `/.well-known/oauth-authorization-server`, `/oauth/register`,
   `/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, `/oauth/introspect`.
-  Built on the MCP SDK's handlers one by one (pinned 1.31.0), not its
+  Built on the MCP SDK's handlers one by one (pinned 1.32.0), not its
   `mcpAuthRouter`, whose metadata puts the endpoints at the root and knows no
   token exchange; the metadata is ours (`oauth/metadata.ts`) and `iss` equals
-  its `issuer` character for character. Registration makes every client public
+  its `issuer` character for character. Every redirect `/oauth/authorize` sends to a client carries `iss`, errors
+  included (RFC 9207; a client of MCP 2026-07-28 rejects a response without it): the SDK's handler writes some
+  redirects by itself, without it, so `oauth/issRedirect.ts` sits in front of that handler and adds it to whatever is
+  redirected; the redirect to the consent page is not an authorization response and goes through `redirectToOwnPage`.
+  A redirect URI `oauth/redirectUri.ts` refuses is never followed: `refuseUnregisteredRedirect` (`oauth/authorize.ts`)
+  applies the rule before the SDK's handler and answers 400; a `client_id` or `redirect_uri` that is not one string
+  (a parameter given twice is an array) is refused there before anything is compared, and the rule itself compares
+  only a string. The SDK compares more loosely (the port free on a
+  loopback host over any scheme; a fragment and credentials not looked at) and, for a request of the wrong shape,
+  redirects by itself before `beginAuthorization` runs; that one checks again and answers, never throws (a throw from
+  the provider becomes a redirect too). The route's limit is the SDK's, taken out of its handler (`rateLimit: false`)
+  and put first, so that nothing reads the database before it (it therefore also counts what the SDK used to refuse
+  before counting: other methods, a body it cannot parse). Registration makes every client public
   (no secret, whatever it asked) and accepts only loopback redirect URIs and
   the `OAUTH_ALLOWED_REDIRECT_URIS` allow-list, at most five; on a loopback
   address only the port may differ (`oauth/redirectUri.ts`). `/oauth/authorize`
@@ -109,7 +935,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   issues a 60-second code bound to client, redirect, challenge and resource.
   Codes and tokens are stored only as SHA-256. Access tokens last 8 hours,
   refresh tokens 30 days and rotate; a replayed code revokes its chain, a
-  replayed refresh token the whole grant. Introspection answers only the MCP
+  replayed refresh token the whole grant, except a retry within 30 s (`GRACE_MS` in `oauth/tokens.ts`, the Security
+  BCP's grace): the immediately previous refresh token, same client, grant and resource and no other scope, gets the
+  same new pair again, and only while that pair's refresh token is still current (one entry per chain, replaced at
+  each rotation: a token from two rotations back is a replay). Two presentations of one token at the same moment are
+  still a replay that revokes (finding 1b of the PR #53 review): the grace answers only a retry after the rotation. The pair is held in this process's memory only (at most
+  1000, each for 30 s); a restart or a second instance remembers nothing and revokes, the safe side. Revoking (RFC 7009) a desktop app's refresh token
+  revokes its whole grant, so signing out of the app removes the device from «App collegate»; an MCP client's still
+  takes its chain only. Introspection answers only the MCP
   server's credential (`mcp-omnilex`, HTTP Basic, `OAUTH_MCP_CLIENT_SECRET`).
   `GET`/`DELETE /api/oauth/grants` list and revoke the user's connected
   applications. `GET /api/oauth/connection` gives the «Collega un'app AI» page the MCP
@@ -121,6 +954,80 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   deadlocked the test suite's TRUNCATE (the suite now empties tables with DELETEs, which
   take no table lock but still wait on the rows a write in flight holds, and can deadlock
   with it; a write that commits after its table's DELETE leaves a row for the next test).
+- **CIMD clients** (MCP 2026-07-28; spec `docs/superpowers/specs/2026-12-05-mcp-2026-07-28-design.md` §5;
+  `src/oauth/cimd/`). A client may identify itself by the HTTPS address of its metadata document instead of
+  registering; the server fetches that address on a stranger's word, so **this is a server-side request forgery
+  surface, and every rule below is a limit on it: loosening one is a security decision.** Behind
+  `OAUTH_CIMD_ENABLED` (off unless `true`: off, such a client does not exist on `/oauth/authorize` and the metadata
+  says `client_id_metadata_document_supported: false`; clients already stored keep their grants). **Only
+  `/oauth/authorize` fetches** (the endpoint itself, not a path under it), in `cimdClients` (`resolver.ts`),
+  mounted after the route's limit and before anything looks the client up; the token and revocation endpoints read
+  the stored row, so a refresh never depends on the client's host. **Only listed hosts** (decision D2 (b), 21 Dec
+  2026): `OAUTH_CIMD_HOSTS`, exact names, default `DEFAULT_CIMD_HOSTS` in `config.ts` (Claude, VS Code, ChatGPT);
+  an identifier on another host is refused in `url.ts` before any fetch (`host_not_listed`), so nobody can spend
+  the fetches; `*` reads any public host (D2 (a)).
+  - *The identifier* (`url.ts`): `https`, no credentials, port, query or fragment, a path, a public DNS name (never
+    an address in any notation, a single label, a special-use name, or one of this server's own hosts), at most 512
+    characters, and written exactly as the parser writes it back.
+  - *The name's addresses* (`dns.ts`, `address.ts`): asked of the DNS from the event loop with a `Resolver`, both
+    families, the name as it is with its final dot. **Never `dns.lookup`**: `getaddrinfo` runs on libuv's four
+    threads and cannot be interrupted (a few names whose DNS never answers would stall file reads and the server's
+    own connections), and it reads `/etc/hosts` and adds the network's search domains. The look-up is cancelled at
+    the fetch's deadline. The name is refused unless **every** address is public (IPv4: every special-use block out;
+    IPv6: only 2000::/3 less the blocks set apart inside it); a family that could not be asked leaves the name
+    unresolved.
+  - *The fetch* (`fetch.ts`): the connection goes to the addresses just checked (the socket's `lookup` is pinned to
+    them, and Node tries each in turn), with the name kept for TLS; no redirect is followed; `GET`, `Accept:
+    application/json`, nothing of the user; only a 200 with a JSON media type, not encoded; 5 kB read, 5 seconds for
+    everything; not at all when `NODE_TLS_REJECT_UNAUTHORIZED=0`; it never throws. Nothing else is ever fetched (no
+    `logo_uri`, no `jwks_uri`).
+  - *The document* (`document.ts`): `client_id` exactly the address; one to five redirect URIs under
+    `isRegistrableRedirectUri` (CIMD does not widen where a code may be sent); a name, required and cleaned; a public
+    client (`none`), no secret, the authorization code flow; nothing else is kept, in particular not `software_id`,
+    so a CIMD client is never the desktop app.
+  - *What is kept* (`resolver.ts`): what is accepted becomes an `oauth_clients` row whose id is the address (no
+    migration), fresh for the document's `Cache-Control` `max-age` between 5 minutes and 24 hours; a failure is
+    never kept as an answer. Storing a document runs the sweep (`sweepAtMostEvery`), as registration does: once
+    clients prefer their document nobody registers, and nothing else would run it. A CIMD row with no grant and no
+    request under way is swept after an hour (`sweep.ts`; it is a copy of a document read again at the next sign-in,
+    and anyone who publishes documents can have rows made); a row is never deleted otherwise (its grants would go
+    with it).
+  - *The limits*, counted in this process: one fetch for requests arriving together; at most 6 a minute towards one
+    host and 30 in all; at most 3 a minute caused by one address for identifiers never accepted here; after a
+    failure the same identifier is not fetched again for 30 seconds. They bound what a stranger can make the server
+    do; they are also a lever to hold a client back, so **a client read well within the last 24 hours keeps signing
+    in on its stored row when its document cannot be read now** (its host down, a limit met; the draft's §6.1), and
+    is logged as `stale`. Not after its document was read and refused. What remains: sign-ins of clients never seen
+    here can be held back by whoever spends the fetches.
+  - *The answers*: a document that cannot be read or is refused ends the request, 503 or 400, never a redirect to
+    the client. The log has the host and the reason's code; the answer never says why a fetch was refused, and a
+    name that resolves to an address that is not public is answered exactly as one that does not resolve (the
+    difference would say which names exist on the network the server sits in).
+  - *The consent*: the request carries `client.idHost` (the document's host, null for a registered client) and
+    `client.loopbackRedirect` (this request goes back to this computer); `GET /api/oauth/grants` carries `idHost`. A
+    pending request whose redirect is no longer among the client's (its document changed meanwhile) can neither be
+    shown nor approved (410). Client names are cleaned of every control and format character (`cleanClientName`).
+  - Tests script the DNS, the resolver and the connection (`tests/oauth/cimd/`; `dns.test.ts` runs a DNS server on
+    the test machine): none reaches the network.
+- **The desktop app's sources token** (G-659; spec
+  `docs/superpowers/specs/2026-12-03-desktop-sources-token-design.md`). The app registers one client per device
+  (RFC 7591, `software_id` `it.lexcraft.app`, a neutral `client_name`, «LexCraft — Mac», with no computer name and no
+  system version: G-679, D5; the lawyer may name the device on the consent page, `deviceName` in the decision, cleaned
+  as a registration's name and ignored for any other client), only with
+  `http://127.0.0.1` redirects. Its one resource is `OAUTH_SOURCES_RESOURCE` (default `{issuer}/sources`) and its one
+  scope `sources:read`; neither is offered to MCP clients, nor listed in `scopes_supported`, and the app may not ask
+  for the MCP resource. Its access token lives ten minutes (the refresh token rotates as every other). It is accepted
+  in two places, both read by `desktopToken` (`middleware/desktopToken.ts`) for one scope: `GET /api/auth/verify`
+  with `sources:read` (`desktopSourcesToken` in `middleware/scrapeGate.ts`), then the quota applies; and, with
+  `community:read` (G-659, glosse (b), asked by the app besides the sources), the community's readings
+  `GET /api/article-discussions`, `/passages`, `/feed` (G-677) and `/:threadId` (never a write; mounted in `app.ts`
+  before the general limiter, so it counts per user);
+  introspection calls it inactive and the token exchange refuses it. `tests/oauth/desktopSources.test.ts` walks every
+  route of the app and checks the token gets there what a made-up token gets. Of a desktop connection the server
+  keeps that it exists and its last use (written at most every five minutes), never what it searched; the over-quota
+  warning logs the route without its query. `req.authClient` says which kind of client made a request (`web`,
+  `desktop`, `mcp`, `token`), set only by the middleware that authenticated it. `GET /api/oauth/grants` gives each
+  connection its `kind` (`desktop` or `mcp`), and so does the consent request.
 - **Exchanged tokens: how the MCP server acts for a user** (spec section 5).
   `grant_type=urn:ietf:params:oauth:grant-type:token-exchange` on
   `/oauth/token` (`oauth/exchange.ts`), for `mcp-omnilex` only: the client's
@@ -138,13 +1045,38 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   scope, `alsoScope`). A delegated POST must be JSON (415): the weight is read from the body
   before the app's parsers run. A refused call (4xx/5xx) gives back its points
   and the counter it spent; a route may give back part of both on a 200 (`res.locals.delegatedRefund`,
-  `res.locals.delegatedCounterRefund`). Then it sets `req.user` and `req.delegation`, and `authenticate` lets
+  `res.locals.delegatedCounterRefund`). **Study dossiers only** (T170, spec `2026-12-13-mcp-web-app-design.md`): a
+  delegated `POST /dossiers` whose `kind` is not `studio` is 403 `practice_in_app` (`PRACTICES_IN_APP`), a delegated
+  call under `/dossiers/:id` on a dossier of another kind is the route's own 404, and `listDossiers` lists only
+  `studio` to a delegated caller: the practices are the desktop app's, whose MCP reaches them through the local
+  channel. Then it sets `req.user` and `req.delegation`, and `authenticate` lets
   the request through; nothing else sets `req.delegation`. **Adding a route to
   the table is a security decision**: every entry is reachable by any MCP
   client the user connected. None updates or moves, and none deletes for
   good: the three trash routes (below) move rows to a trash only the user's
   session restores or empties.
   `GET /api/oauth/quota` reports what is left (`{ points, counters }`).
+- **The practices stay in the app: the web session** (G-800, the owner, 14 December 2026: «Sì, anche nel server»;
+  `middleware/practiceGate.ts`; nothing filtered in `LEXCRAFT_MODE=local`). Online the user's own session sees what a
+  connected application sees: the list holds study dossiers only, and every route under `/api/dossiers/:id` answers a
+  practice with its own 404. `practiceGate` runs after `authenticate` with no path in `routes/dossiers.ts`, which
+  `app.ts` mounts on `/api` before the other routers with such routes (the assistant's proposals and passages, the
+  trash): it reads `baseUrl` + `path` without regard to case and decodes the id, as Express routes it (`/api/Dossiers/
+  %70…` is that dossier). A new dossier with no kind is `studio`; a body asking for `lavoro` is 403 `practice_in_app`
+  (`refusePracticeKind`, in the controller). A practice is no target of a move, a restore, a publication or an act's
+  file (`reachableDossiers` in the query); the tasks and the acts filed under one are left out of every list and
+  answered 404 (`reachableFiled`); the trash neither lists, restores nor empties a practice or the entries taken from
+  one (`hiddenTrashEntries`; a dossier trashed before kinds counts as a practice). Nothing is deleted: the rows stay,
+  unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks
+  for all the server holds (decided 14 December 2026).
+- **The Massimario's volumes for a connected application** (`routes/rassegneVolumi.ts`, design
+  `docs/superpowers/specs/2026-12-12-massimario-volumes-design.md` §8; G-749): `POST /api/rassegne/volumi` `{}`,
+  `/api/rassegne/indice` `{volume}`, `/api/rassegne/capitolo` `{volume, sezione}` pass the Python API's three readings
+  on (`postLegalApi`), since the MCP server never reaches the Python API (D-037). Behind `authenticate`; the body a JSON
+  object holding only those whole numbers (else 400 `richiesta_non_valida`, nothing sent up); the API's answer as it
+  gives it, its 404 with its reason as `error`, 503 `rassegne_non_disponibili` for the store or the API down (and in
+  the desktop's local mode, which reaches no source). Delegated under `dossier:read`, one point a call, no counter.
+  Nothing of what is read is logged, no event recorded (G-748). Tests: `tests/rassegne/volumiRoutes.test.ts`.
 - **Provenance and notes** (MCP second round; spec
   `docs/superpowers/specs/2026-10-04-mcp-second-round-design.md` §5). Dossiers
   and items carry `created_by_client_id`/`_name`: the connected application
@@ -160,6 +1092,15 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   suggestion, and both trash restores. A refusal is 409 with an Italian `detail` that
   names the cap and `error` `dossier_limit`, `dossier_items_limit` or
   `account_items_limit`. A new creation path must call it too.
+  `POST /dossiers/:id/items/bulk { items }` (G-595) takes a dossier's entries in one
+  request: up to 2,000 entries and 8 MB (its own JSON parser in `app.ts`, under the
+  ingress's 10 MB). One transaction; each entry is checked as `POST /items` checks it
+  (`prepareItem`), the caps once (`itemRoom`): what fits goes in, in order, the rest is
+  listed. The answer is `{ entered, total, items, refused: [{ index, error, detail }] }`
+  with the single route's code and sentence per refused entry (`validationDetail` for a
+  schema error; `invalid` where the single route answers no code), and each created
+  entry carries its `index` in the request. It costs one write plus one per 50 entries past the first 50
+  (`chargeWrites`). Session only.
   A dossier has a `kind`, `lavoro` (a practice: it may hold a client's data; the default, and
   what every dossier older than the column became) or `studio` (a topic studied: a dossier
   taken from a Forum suggestion is one); `POST`/`PUT /dossiers` take it. Each dossier answer
@@ -192,14 +1133,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   connection, a state and a shown note that is not empty), anchored by `(startOffset, text)` as every highlight (root rule
   23), with the same original position, boundary move and note states as a proposal. The general gloss on a norm is the
   dossier note about the whole article (`POST /dossiers/:id/notes` with `aboutItemId`), unchanged. Two runtime switches
-  (`assistant/switches.ts`, table `app_switches`, a missing row is off; `GET /api/features` is public, mounted before every
-  limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, articleParts }` from five seconds' memory, which an admin's change clears;
+  (`assistant/switches.ts`, table `app_switches`, a missing row is off, except in the desktop app's local mode, where these two read on, as online (G-839), and a row still wins; `GET /api/features` is public, mounted before every
+  limiter, and answers `{ assistantPassages, assistantGlosses, lingoCourses, lingoTraces, articleParts }` from five seconds' memory, which an admin's change clears;
   an admin switches them with `PUT /api/admin/switches/:key { enabled }`): `assistant_passages` is the web app's side (off,
   its routes below answer 404 and the dossier answers carry no state); `assistant_glosses` is the connected application's
-  side of glosses (off, the glosses route answers 404 and the MCP does not list `omnilex_glossa_voce`). An entry's text is
+  side of glosses (off, the glosses route answers 404 and the MCP does not list `lexcraft_glossa_voce`). An entry's text is
   behind no switch: it is how an application quotes it verbatim (G-372). The glosses route needs **both** switches (a
-  gloss written while the web's side is off is one the user could neither see nor remove), and `assistant_glosses` is
-  switched on only once the web shows glosses: today's web draws an unknown colour as yellow. `article_parts` (G-387 (a),
+  gloss written while the web's side is off is one the user could neither see nor remove). The web shows
+  glosses as cards and on the blocks' signs, never as a coloured mark. `article_parts` (G-387 (a),
   spec 2026-10-29): a part of an article Normattiva splits as an entry of its own; on, a reference's comma reaches the
   API and the part that holds it is stored (`parte`, below); off, the article is stored as before. Switched on only once
   the web opens parts (3c).
@@ -294,7 +1235,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   Consiglio di Stato, the C.G.A.R.S. and the TAR (`norms/adminCourts.ts`: `provvedimento`, the kind,
   required and part of the key; a TAR's `sede`, one of the 29 of `conventions/sources/tar-seats.json`,
   of which `SEATS` is a copy pinned by `tests/norms/adminCourts.test.ts`; numbers to 99999, years from
-  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`). Its content is checked by
+  1990; design `docs/superpowers/specs/2026-10-12-administrative-courts-design.md`), and the European
+  Court of Human Rights (`norms/eduCourt.ts`: `corte_edu`, `numero` and `anno` the first application's,
+  `data` the day of the judgment, required and part of the key `corte_edu:43517:2009:2013-01-08`; the
+  formation, the joined applications as «43517/09»; and the case's name `parti` (G-745), which is the
+  source's and never a client's: `withoutClientName` drops it from every request and from every entry
+  rebuilt from someone else's data, `norms/eduSourceName.ts` reads it from the reader's answer when the
+  single add or an update writes (an update keeps the stored one for the same judgment; the bulk asks
+  nothing and writes none), `/decisions` takes it from the answer it has already read, and
+  `eduLabelName` is the one gate: letters, digits, spaces and `. ' ’ - , & ( )`, at most 120
+  characters, a «c.» between two words, else the name is left out. The label is
+  «Corte EDU, sez. II, sent. 8 gennaio 2013, Torreggiani e altri c. Italia, ric. n. 43517/09 e altri», the
+  short one has no name; design `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md` §3.2). Its content is checked by
   `schemas/decisionItem.ts` (unknown keys refused) when an item is added and
   when a decision's content is updated; it must stay aligned with the web's
   `parseSentenzaContent`, so change both together. The item's `title` follows
@@ -309,6 +1261,25 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   sources' addresses kept only when they are Normattiva's or EUR-Lex's; unknown keys dropped),
   a decision through the item schema with its label recomputed. One refused entry refuses the
   proposal whole, with an Italian 400 naming the entry, the field and why; nothing applied.
+- **Measures of the authorities in a dossier** (design
+  `docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md` §7): an item may be
+  `provvedimento`, a measure of the Garante privacy or of CONSOB: its identity and a label, never
+  its text. `norms/measures.ts` holds the identity (the authority, CONSOB's kind, the date, the
+  number as a string; a document with no number by what opens it and its day, G-752 and G-753: a
+  Garante document by its web document number, a CONSOB one by its page and `genere`), the key
+  (`garante_privacy:2023-03-30:112`, `consob:delibera:2025-07-02:23623`,
+  `garante_privacy:docweb:1712680`, `consob:pagina:<page>`) and the two labels, pinned to the golden file's `measures` by
+  `tests/norms/measures.test.ts`; the Python API holds the same identity
+  (`services/authorities/model.py`). Its content is checked by `schemas/measureItem.ts` (unknown keys
+  refused) when an item is added and when its content is updated: the identity, the Garante's
+  `docweb` or CONSOB's `pagina` and `data_pubblicazione`, `etichetta`. **The source's own title is
+  never stored** (it names the persons a measure concerns, and a dossier's content reaches the
+  mirror and the MCP dialogs), nor the portal's kind (an open list). `title` follows `etichetta`,
+  recomputed on every write (`withMeasureLabel`), and `citeStoredItem` cites a stored one from its
+  identity (`citeStoredMeasure`). The published environments, the Forum proposals, the study
+  import and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
+  unknown kind of entry), and the assistant's text routes read norms and decisions only. The web
+  must know the type before this is released: until then it shows the entry as an empty note.
 - **Deleting through a connected application, and the trash** (second-round
   spec §4.2–4.3). Scope `content:delete`: the consent page offers it apart and
   unticked, `PATCH /api/oauth/grants/:id {canDelete}` switches it, and
@@ -381,7 +1352,14 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   or `anno_parziale`, which the source cannot verify). Each stored decision is what the item
   schema admits, labelled by the server; `citation` names it in the answer, and a TAR read at a
   seat deduced from its region (D3) says which in `detail` («Sede dedotta dalla regione: Roma.»,
-  the seat named from the identity, never from the notice's words). In the delegated
+  the seat named from the identity, never from the notice's words). The same words may name a
+  measure of an authority (design 2026-12-12 §7; one route and one MCP tool for both, the owner's
+  decision of 13 October 2026): `/parse_decision` answers `provvedimento` for it, read before the
+  authority's name that travels beside it, `/fetch_measure` confirms it at its source, and it is
+  stored as a `provvedimento` item, told from the ones already kept by its key. One outcome is
+  the measures' alone, `not_storable`: a document that bears neither a number nor a day (an FAQ),
+  read and not kept. A measure the source does not show (`non_disponibile`) or could not check
+  (`non_verificabile`) is `unavailable`, never `does_not_exist`. In the delegated
   table with `dossier:write`, two points per reference, the unverified ones given back.
 - **`norms/citation.ts`** and **`norms/decisionCitation.ts`** — how the server names a
   source, in the source convention (spec
@@ -521,7 +1499,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   text) — plus `GET /notifications/normas`, `GET …/unread-count`,
   `POST …/mark-read`. One `NormaWatch` row per `(userId, normaKey)` holds
   the last snapshot; a `NormaChangeNotification` is written when the
-  **text** differs. `compareNormaSnapshots` in `utils/normaWatcher.ts` is
+  **text** differs in the anchors' projection (a change of `\n` alone is none). `compareNormaSnapshots` in `utils/normaWatcher.ts` is
   the one definition of "changed" for both writers of those rows (this
   endpoint and the background watcher): compare anything but `article_text`
   and the two ping-pong false notifications forever, because each stores
@@ -619,7 +1597,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   the total) for moderators. Daily per-user limits (`forum/limits.ts`, 24 hours from the first write:
   `FORUM_DAILY_GLOSSE` 10, `FORUM_DAILY_REPLIES` 60, `FORUM_DAILY_REPORTS` 20, `FORUM_DAILY_EDITS` 60,
   `FORUM_DAILY_VOTES` 300; an Italian 429; a refused write gives its point back; fail-open). None of these
-  routes is in `oauth/delegatedRoutes.ts`: a connected application can neither read nor write the Community.
+  routes is in `oauth/delegatedRoutes.ts`: no MCP client can read or write the Community. The desktop app reads
+  its glosse and its feed, GET only, with `community:read` (`DESKTOP_COMMUNITY_READ`, G-659, G-677), and writes nothing.
   **Votes up and down** (spec `docs/superpowers/specs/2026-11-14-forum-community-server-design.md` §A, D-248;
   migration `20261116100000_forum_votes_up_down`; `forum/votes.ts`): `PUT /article-discussions/:threadId/vote`
   and `PUT /article-discussion-comments/:commentId/vote` `{ value: 1 | -1 | 0 }` → `{ value, score, upvotes,
@@ -706,7 +1685,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `appeal_rejected`; the author told, `appeal`; the queue's `hidingReason` is the log's, so after 12 months
   it reads «(tolto dopo 12 mesi)» and only the category is left, G-550); showing an item by any route closes its pending appeal as
   upheld with a fixed note, never the moderator's free reason (it may name who reported); the author's deletion of the item deletes its appeals; the hidden notice carries `appeal`
-  (`pending` | `rejected` | null). The profiles carry `roles` (public) and `validatedCount`; `GET
+  (`pending` | `rejected` | null) and, to the author alone after a rejection, `appealReason`; an `appeal` notification carries
+  `appeal: { status, reason } | null`, the decision it tells of (`forum/appeals.ts` `decisionToldBy`). The profiles carry `roles` (public) and `validatedCount`; `GET
   /forum/profiles/:profileId/validated` lists the visible contributions at the threshold. The export
   carries the roles, the validations given and the appeals, never who appointed or decided.
 - **LingoLex trace bank** (first slice of the study layer; plan in
@@ -716,10 +1696,18 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `npx tsx src/utils/importLingoTracce.ts <file.json> [--apply]` (dry run
   unless `--apply`; it prints the counts by subject, kind of test and
   session). The file's contract is `schemas/lingo/traccia.ts`, strict
-  on purpose: every row carries a `provenienza` block that is checked and
-  **not stored**, and only `statoUtilizzo: "ufficiale_verificato"` rows
-  enter; material with `fonte: "terzi"` can never carry that state, so a
-  collection of someone else's work cannot pass by being labelled official.
+  on purpose: every row carries a `provenienza` block that is checked, and
+  two states enter: `ufficiale_verificato` (the text read on the official
+  source) and `da_verificare_ufficiale` (T210: a trace the Ministry never
+  published, taken trace by trace from a third-party collection, which the row
+  must name in `raccolta` and `url`; only with `fonte: "terzi"`). Material with
+  `fonte: "terzi"` can never be `ufficiale_verificato`, so a collection cannot
+  pass by being labelled official. Of `provenienza` the bank keeps who
+  published the text (`testoFonte`: `MINISTERO_GIUSTIZIA`, the default of the
+  2000-2009 rows, `TERZI`, `ORIGINALE`) and the collection (`raccoltaNome`,
+  `raccoltaUrl`), rewritten with the text; the rest is not stored. The official
+  text wins: a third party's text for a key whose stored text is the Ministry's
+  refuses the file, and an official row replaces a third party's one.
   One bad row refuses the whole file. The repository is public and the
   collections of traces found around are mostly other people's work, so a
   file of unknown origin never lands by omission. A row's id derives from its
@@ -737,6 +1725,29 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   correction compares an essay against) and never an inactive trace (404, like
   a missing one). The list carries no text; the detail does. Keep it that way
   when adding fields: a new column stays hidden until someone shows it.
+  **The correction through MCP** (spec `docs/superpowers/specs/2026-12-03-learn-exam-traces-design.md`,
+  part 1a; nothing stored, no model called, the essay never reaches the server). The whole router is behind
+  the switch `lingo_traces` (`GET /features` answers `lingoTraces`; off, every route 404, for a session too) and
+  the three routes are in the delegated table under the scope `lingo:traces:read` (worded on the consent page
+  in `SCOPE_LABELS`; offered as soon as the core is released, whatever the switch says). Both answers carry
+  `origine` (`lingo/tracciaOrigine.ts`, derived from `fonteTraccia`, which stays in them, and from
+  `testoFonte`, `raccoltaNome` and `raccoltaUrl`, which are read for it and never answered as columns:
+  «Ministero della giustizia, sessione 2005», or «Esame di avvocato, sessione 2015» for a third party's text;
+  `daAttualizzare` is true for a session before 2023; `raccolta` `{ nome, url }` or null; `avviso` is
+  «Testo da una raccolta di terzi, non verificato sul testo ufficiale» for a third party's text, else null; a
+  trace that is not of a session has a label, `sessione` null and `daAttualizzare` false). The list also
+  carries `sessioniSenzaScritto` (2022, 2021, 2020, each «Nessuna prova scritta (orale rafforzato)»), so the
+  gap reads as the exam's. The detail also has `condizioni`
+  (`lingo/condizioniProva.ts`: the next session's duration and admitted texts, with the article of the decree
+  they come from; a new session changes that file). `GET /tracce/:id/correzione` (two points) answers a
+  connected application only (a session gets 403) with `{ guida, traccia, origine, chiave }`: `guida` is
+  `lingo/guidaCorrezione.ts`, one versioned Italian text addressed to a model, quoting the criteria of art. 9
+  and the pass mark of art. 10 of the D.M. 3 settembre 2026 (the decree states no maximum total, and the code
+  states none; raise `versione` when the words change); `chiave` is the key as stored, empty lists when the
+  bank has none (every act today). The route has its own `select`, so the key is shown nowhere else.
+  `router.param('id')` makes an id that is not a uuid a 404 on the detail and the correction; an id with a
+  `%00` never reaches it from a connected application, whose path fails the delegated table's segment
+  pattern first (403, default deny).
 - **`src/srs/fsrsEngine.ts`** — the spaced-repetition engine: FSRS v4 as a pure
   function (`review(previous, rating, elapsedDays, options)`), no database and
   no dependency. Checked against `ts-fsrs@3.0.0`, which is FSRS v4 proper
@@ -921,7 +1932,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
 - **Gymnasium's courses, «Percorsi»** (A1; spec `docs/superpowers/specs/2026-10-23-gymnasium-courses-design.md`
   §10; migrations `20261029100000_lingo_courses`, the thirteen tables, the two columns on `lingo_cards` and the
   CHECKs, and `20261029100001_lingo_courses_declaration`, the ledger's `periodo` CHECK for `MODULO` (`M:<uuid>`)
-  and `PERCORSO` (`C:<uuid>`) and version 1 of `MATERIALE_STUDIO`). S1 holds the content side; S2 (no migration)
+  and `PERCORSO` (`C:<uuid>`) and version 1 of `MATERIALE_STUDIO`; version 2,
+  `20261211100000_lingo_courses_declaration_v2`, says «LexCraft» and is skipped where an administrator saved one first). S1 holds the content side; S2 (no migration)
   the study, mastery, the exam's attempts, the missions, the course page and `/oggi`, below. Content
   (`LingoCorso` and the tables under it, the author's) is apart from progress (`LingoCorsoIscrizione` and under
   it, one person's): content rows are never updated but for a course's title and `moduliPrevisti`, and a
@@ -1116,7 +2128,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   assigned to a deleted account loses its assignee.
 - **A case's act files** (LC50, server part; testing only, no real client files until the volume has a
   backup off the host). `routes/praticaFiles.ts`, mounted at `/api/dossiers` before the dossier routes;
-  the user's session, except the three LC56 routes below. `GET /:dossierId/files` (originals with
+  the user's session only (the three LC56 rows left the delegated table with the practices, T170). `GET /:dossierId/files` (originals with
   `versioni`, and `cestino`), `POST /:dossierId/files` and `/:dossierId/files/:fileId/versions` (multipart
   `file`; 25 MB a file, 500 MB a case, 2 GB a user, the trash counted; PDF, DOCX, DOC, ODT, RTF, TXT,
   JPG, PNG, the extension agreeing with the first bytes, 415 otherwise; 413 over a ceiling),
@@ -1136,15 +2148,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `purgeTrashEntry` and `sweepExpiredTrash` remove them (`removeDossierFiles`), and `deleteUserAccount`
   removes the user's directory after its transaction. `readPraticaFileContent` is an internal reader no
   route calls. `tests/praticaFiles.test.ts`.
-  **For an exchanged MCP token** (LC56, owner, 16 November 2026, the co-owner's review afterwards; testing only),
-  three rows of the delegated table, owner only (404 otherwise): `GET /:dossierId/contesto` (`dossier:read`; the
-  instructions and the live files, no trash, an `elenco` line), `GET /:dossierId/files/:fileId/text?parte=n`
-  (`dossier:text` and a grant approved with consent words version 2, else 403; the text extracted in parts of 50,000 characters,
-  a `scaricamento` line with the client; PDF, DOC, RTF and images answer `testo: null` and a `motivo`), `POST
-  /:dossierId/files/atto { nome, testo ≤ 500,000, versioneDi? }` (`dossier:write`; the text made a DOCX and stored
-  through the uploads' own `deposit`: ceilings, lock, `autore: claude`, the client, a `deposito` line; a version
-  beside the original, never over it). The raw file, uploads, trash, restore, deletion and the instructions' writing
-  stay 403 to a token. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
+  **An exchanged MCP token** reaches none of these routes since T170 (13 December 2026): LC56 (16 November 2026) had
+  opened three to it (`contesto`, a file's text, an act deposited), and they left with the practices, which are the
+  desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
   and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.
 - **Search history** (`controllers/historyController.ts`, `/api/history`): a row is a
   norm (`act_type`) or a court decision (`decision_key`), never both and never neither: the
@@ -1232,11 +2238,20 @@ schema> --to-schema-datamodel prisma/schema.prisma --script`. Do not run
 
 ## Tests
 
-Only through `npm test`: the setup refuses a database whose name lacks "test". The database is
-reset once per run (`tests/globalSetup.ts`, vitest's `globalSetup`: `prisma migrate reset`), and
-before every test `tests/setup.ts` empties every table of `public` but `_prisma_migrations` and
-puts back the text versions the migrations insert (`lingo_testi_versioni`, read once right after
-the reset): every test starts from empty tables plus version 1 of each text to accept, as a fresh
+Only through `npm test`: the setup refuses a database whose name lacks "test". Each run creates a
+database of its own beside the one `DATABASE_URL` names (`<name>_run_<pid>_<random>`), applies the
+migrations to it with `prisma migrate deploy` and drops it at the end (`tests/globalSetup.ts`,
+vitest's `globalSetup`); `tests/setup.ts` points `DATABASE_URL` at it before anything reads the
+variable. No Prisma command that drops data runs: Prisma 7 refuses its reset when an AI agent runs
+it, a safeguard never worked around (G-542). The role in `DATABASE_URL` must be allowed to create
+databases (the CI service's is; locally it may need `CREATEDB`). A run stopped with Ctrl-C or killed
+skips the teardown and leaves its database behind: list them with
+`SELECT datname FROM pg_database WHERE datname LIKE '%\_run\_%'` on the test server and drop the
+ones no run is using. Nothing drops them automatically, since two runs on one server cannot tell an
+orphan from a live one. Before every test
+`tests/setup.ts` empties every table of `public` but `_prisma_migrations` and puts back the text
+versions the migrations insert (`lingo_testi_versioni`, read once right after the migrations):
+every test starts from empty tables plus the versions of each text to accept that a fresh
 database has. The seeded `lingo_impostazioni` rows are not put back: a missing row reads as the
 default, as it always has in the suite. The tables come from the catalog, so a new table is
 emptied with no change to the setup; one statement deletes them, each table after those that
@@ -1249,13 +2264,12 @@ in insertion order (a sequential scan of rows never updated); after DELETEs Post
 compares a list in order must ask for one. And a schema change a test leaves behind (a `CHECK`
 added for a moment, undone in a `finally`) would reach the next files: each file compares the
 schema with the one the run started from (`SCHEMA_FINGERPRINT`) and refuses to run when it
-differs. Under `npm run test:watch` the reset runs once, at start: restart it after adding a
-migration. The global setup builds a Prisma client in vitest's main process, whose environment the
+differs. Under `npm run test:watch` the run's database is made once, at start: restart it after
+adding a migration. The global setup builds a Prisma client in vitest's main process, whose environment the
 test processes inherit, and takes out what it loads at once, as below. The suite's environment is `.env.test` and the setup's own
 values, never a development `.env`: `dotenv` is mocked in the setup (so `src/config.ts` reads
-nothing); `@prisma/client` is wrapped there too, because Prisma loads `apps/server/.env` (when the
-client was generated in a checkout that has one) at the import and again at every construction,
-and whatever it adds is taken out at once; and every `OAUTH_*` / `MERLT_*` that `.env.test` does
+nothing); Prisma 7 loads no `.env` of its own (G-612), so nothing else needs wrapping; and every
+`OAUTH_*` / `MERLT_*` that `.env.test` does
 not name is dropped, a shell export too — `tests/devEnvGuard.ts`. A development MCP secret once made the whole
 OAuth suite answer `invalid_client` in the main checkout only. nock is replaced by a fetch shim (vitest
 alias) because nock 14 corrupted supertest's sockets, and the suite shares one
@@ -1265,12 +2279,14 @@ port with another local process).
 ## Container image
 
 `apps/server/Dockerfile` (context: this folder) has two targets. `runtime` carries the
-production dependencies and `dist/`, on Debian slim with openssl for Prisma's query engine,
-as user `node`, with an exec-form `CMD` so SIGTERM reaches the graceful shutdown.
+production dependencies and `dist/` (the generated Prisma client inside it), on Debian slim,
+as user `node`, with an exec-form `CMD` so SIGTERM reaches the graceful shutdown. Prisma 7 has
+no query engine binary; openssl stays for the CLI's schema engine in the `migrate` target.
 `migrate` is a one-shot (`prisma migrate deploy`) from the build stage, which has the
 `prisma/` folder (schema and migrations) the runtime does not. `prisma` is a production
 dependency since G-555, so the blocking `npm audit` covers the CLI that writes to the
-production database; the runtime therefore holds it too, unused. `.dockerignore` excludes every `.env*`: a secret never
+production database; the runtime takes it out again (`npm uninstall --no-save prisma`), since
+from Prisma 7 it brings about 200 MB the server never loads (G-612). `.dockerignore` excludes every `.env*`: a secret never
 enters an image. The admin seed runs compiled: `node dist/utils/seed.js`.
 
 Under `infra/compose.app.yml` the server's `DATABASE_URL` and the secrets it shares with
@@ -1288,7 +2304,10 @@ volume and the root filesystem is read-only.
 `NORMA_WATCH_ENABLED` / `NORMA_WATCH_INTERVAL_MS` / `LEGAL_API_URL` drive the
 saved-norm watcher (see the Node backend section); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
-300, 60, 1200) size the quota behind `GET /api/auth/verify`.
+300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
+`SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (articles opened: 60, 600, 300; 0 short points turns
+it off), `SCRAPE_ANON_OTHER_SHORT_POINTS` / `SCRAPE_ANON_OTHER_DAY_POINTS` (the other requests: 300, 1500) and
+`SCRAPE_ANON_GLOBAL_POINTS` (3000) the norms read without a login (G-774).
 `PRATICA_FILES_KEY` (32 bytes, base64; `openssl rand -base64 32`) and `PRATICA_FILES_DIR` drive a
 case's act files (no default for either: without them the file routes answer 503).
 `OAUTH_*` configure the authorization server (see `.env.example`);

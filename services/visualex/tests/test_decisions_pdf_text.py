@@ -203,7 +203,7 @@ def test_unmapped_glyphs_are_removed(out):
 
 
 def test_an_indent_and_a_vertical_gap_each_start_a_paragraph(out):
-    m = out["motivazione"]
+    m = _whole(out)
     # a gap of 34 pt before «Udita la relazione»
     assert "stabilito.\n\nUdita la relazione" in m
     # an indented first line, then continuation lines back at the margin
@@ -216,7 +216,8 @@ def test_an_indent_and_a_vertical_gap_each_start_a_paragraph(out):
 
 def test_a_centred_heading_starts_its_own_paragraph(out):
     m = out["motivazione"]
-    assert "\n\nFATTI DI CAUSA\n\nLa societa" in m
+    # «FATTI DI CAUSA» opens the reasoning: what comes before it is the epigrafe (F12)
+    assert m.startswith("FATTI DI CAUSA\n\nLa societa")
     assert "\n\nCONSIDERATO CHE\n\nil ricorso si articola" in m
 
 
@@ -226,8 +227,9 @@ def test_a_line_ending_in_a_hyphen_joins_without_a_space(out):
 
 def test_a_line_ending_in_a_spaced_dash_joins_with_a_space(out):
     # the character before the dash is a space, not a letter: two words, not one broken in two
-    assert "CORTE DEI CONTI - SEZIONI RIUNITE" in out["motivazione"]
-    assert "CONTI -SEZIONI" not in out["motivazione"] and "CONTI-SEZIONI" not in out["motivazione"]
+    whole = _whole(out)
+    assert "CORTE DEI CONTI - SEZIONI RIUNITE" in whole
+    assert "CONTI -SEZIONI" not in whole and "CONTI-SEZIONI" not in whole
 
 
 def test_numbered_points_are_separate_paragraphs_even_when_ocr_misreads_them(out):
@@ -365,3 +367,42 @@ async def test_a_timeout_is_refused_not_hung(decision):
 async def test_the_async_form_runs_in_a_thread_with_a_time_limit(decision):
     out = await text_from_pdf_async(decision)
     assert out["motivazione"] and out["dispositivo"]
+
+
+def test_the_epigrafe_ends_where_the_reasoning_opens(out):
+    # F12 (13/12): the court, the parties and the hearing were labelled «Motivazione»
+    assert list(out) == ["epigrafe", "motivazione", "dispositivo"]
+    assert "ORDINANZA" in out["epigrafe"] and "Udita la relazione" in out["epigrafe"]
+    assert "FATTI DI CAUSA" not in out["epigrafe"]
+
+
+@pytest.mark.parametrize("heading", ["FATTI DI CAUSA", "F A T T I  D I  C A U S A", "Rilevato che:", "RAGIONI DELLA DECISIONE"])
+def test_the_reasoning_headings(heading):
+    from visualex_api.services.decisions.pdf_text import _reasoning_at
+    paragraphs = ["REPUBBLICA ITALIANA", "LA CORTE SUPREMA DI CASSAZIONE", "ha pronunciato la seguente", heading, "Testo."]
+    assert _reasoning_at(paragraphs, len(paragraphs)) == 3
+
+
+def test_no_epigrafe_without_the_court_s_words_before_the_heading():
+    from visualex_api.services.decisions.pdf_text import _reasoning_at
+    assert _reasoning_at(["Una frase qualsiasi.", "FATTI DI CAUSA", "Testo."], 3) is None
+    # a heading after the P.Q.M. is not read
+    assert _reasoning_at(["REPUBBLICA ITALIANA", "P.Q.M.", "FATTO"], 1) is None
+
+
+@pytest.mark.parametrize("paragraphs", [
+    # an unknown heading before a known one: no cut, the facts never go to the epigrafe
+    ["REPUBBLICA ITALIANA", "ha pronunciato la seguente SENTENZA", "Rilevato che con ricorso la parte", "Considerato che:", "x"],
+    ["REPUBBLICA ITALIANA", "SENTENZA", "Ritenuto, in fatto, quanto segue:", "il ricorso", "CONSIDERATO CHE", "x"],
+    # a heading at the very start: nothing before it is an epigrafe
+    ["FATTI DI CAUSA", "la sentenza impugnata", "RAGIONI DELLA DECISIONE", "x"],
+])
+def test_no_cut_that_would_put_the_reasoning_in_the_epigrafe(paragraphs):
+    from visualex_api.services.decisions.pdf_text import _reasoning_at
+    assert _reasoning_at(paragraphs, len(paragraphs)) is None
+
+
+def test_compound_headings():
+    from visualex_api.services.decisions.pdf_text import _reasoning_at
+    paragraphs = ["REPUBBLICA ITALIANA", "ha pronunciato la seguente", "RITENUTO IN FATTO e CONSIDERATO IN DIRITTO", "x"]
+    assert _reasoning_at(paragraphs, len(paragraphs)) == 2

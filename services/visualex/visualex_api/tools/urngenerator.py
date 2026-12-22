@@ -334,7 +334,7 @@ def urn_to_filename(urn):
     Returns:
     str -- The generated filename: always a bare file name, safe to join to a directory
     """
-    logging.info(f"Converting URN to filename: {urn}")
+    logging.debug(f"Converting URN to filename: {urn}")
     parts = _URN_PARTS.fullmatch(_exported_urn(urn))
     if not parts:
         raise ValueError("Invalid URN format")
@@ -344,7 +344,7 @@ def urn_to_filename(urn):
     if len(name) > _MAX_FILENAME:
         raise ValueError(URN_TOO_LONG)
     filename = _safe_filename(name)
-    logging.info(f"Generated filename: {filename}")
+    logging.debug(f"Generated filename: {filename}")
     return filename
 
 

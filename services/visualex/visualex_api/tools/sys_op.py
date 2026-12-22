@@ -1,10 +1,19 @@
+from __future__ import annotations
+
 import os
+from typing import TYPE_CHECKING
+
 import structlog
 from bs4 import BeautifulSoup
-from playwright.async_api import async_playwright, Browser, BrowserContext
+
+from visualex_api.tools.browser import async_playwright
+
+if TYPE_CHECKING:  # the types only: Playwright is imported when a browser is needed (tools/browser.py)
+    from playwright.async_api import Browser, BrowserContext
 
 from visualex_api.services.http_client import http_client
 from visualex_api.tools.exceptions import NetworkError, ParsingError
+from visualex_api.tools.failure_log import failure
 
 log = structlog.get_logger()
 
@@ -75,13 +84,17 @@ WebDriverManager = PlaywrightManager
 
 
 class BaseScraper:
-    async def request_document(self, url, *, source: str = "base_scraper"):
-        log.info(f"Consulting source - URL: {url}")
+    async def request_document(self, url, *, source: str = "base_scraper", **kwargs):
+        """The page at `url` through the shared client. `kwargs` go to its `request`: `session`
+        (the caller's own, for cookies of its own) and `max_retries`."""
+        # The address names the norm: debug only.
+        log.info("Consulting source", source=source)
+        log.debug("Consulting source", url=url)
         try:
-            result = await http_client.request("GET", url, source=source)
+            result = await http_client.request("GET", url, source=source, **kwargs)
             return result.text
         except Exception as e:
-            log.error(f"Error during consultation: {e}")
+            log.error("Error during consultation", source=source, **failure(e))
             # Network errors are already handled by http_client, re-raise as-is
             raise NetworkError(f"Failed to fetch document: {e}")
 
@@ -90,5 +103,5 @@ class BaseScraper:
         try:
             return BeautifulSoup(html_content, 'html.parser')
         except Exception as e:
-            log.error(f"Failed to parse HTML: {e}")
+            log.error("Failed to parse HTML", **failure(e))
             raise ParsingError(f"Failed to parse HTML content: {e}", html_snippet=html_content)

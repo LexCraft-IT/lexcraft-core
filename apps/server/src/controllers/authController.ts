@@ -1,11 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { Request, Response } from 'express';
-import { Prisma, type User } from '@prisma/client';
+import { Prisma, type User } from '../lib/db';
 import { prisma } from '../lib/prisma';
+import type { RateLimiterAbstract } from 'rate-limiter-flexible';
+import { createLimiter } from '../middleware/rateLimiter';
 import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { MAX_PASSWORD_LENGTH, hashPassword, passwordSchema, verifyPassword } from '../utils/password';
-import { generateAccessToken, generateRefreshToken, verifyToken, verifyTokenType } from '../utils/jwt';
+import { generateAccessToken, generateRefreshToken, isCurrentVersion, verifyToken, verifyTokenType } from '../utils/jwt';
 import { AppError } from '../middleware/errorHandler';
 import { WEB_CLIENT_HEADER } from '../middleware/csrfGuard';
 import {
@@ -18,25 +20,46 @@ import {
   setSessionCookie,
   sweepWebSessionsAtMostDaily,
 } from '../auth/webSession';
+import { TOKEN_PATTERN, consumeToken, issueToken, peekToken, spendOpenTokens, type TokenPurpose } from '../auth/authTokens';
+import { MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
+import { alreadyRegisteredMail, resetMail, verificationMail } from '../auth/mailTemplates';
+import { revokeUserGrants } from '../oauth/tokens';
 import { exportUserCourses } from '../lingo/courses';
 import { deleteUserAccount } from '../lingo/deleteUserAccount';
 import { removeAllOwnContributions } from '../account/removeAllContributions';
 import { dateToDay } from '../lingo/studyDays';
 
 // Validation schemas
+/** An address as typed, trimmed and lower-cased: `Mario.Rossi@studio.it` and `mario.rossi@studio.it` are one inbox. */
+const normalEmail = () => boundedText(254, 'email').trim().toLowerCase().email();
+
 const registerSchema = z.object({
-  email: boundedText(254, 'email').email(),
+  email: normalEmail(),
   username: boundedText(50, 'nome utente').min(3),
   password: passwordSchema(),
 });
 
 const loginSchema = z.object({
-  email: boundedText(254, 'email').email(),
+  email: boundedText(254, 'email').trim().email(),
   password: boundedText(MAX_PASSWORD_LENGTH, 'password'),
 });
 
 const refreshSchema = z.object({
   refresh_token: boundedText(4_096, 'token'),
+});
+
+const emailOnlySchema = z.object({
+  email: normalEmail(),
+});
+
+const verifyEmailSchema = z.object({
+  token: z.string().regex(TOKEN_PATTERN, 'link non valido'),
+  password: boundedText(MAX_PASSWORD_LENGTH, 'password').min(1),
+});
+
+const resetPasswordSchema = z.object({
+  token: z.string().regex(TOKEN_PATTERN, 'link non valido'),
+  new_password: passwordSchema(),
 });
 
 const changePasswordSchema = z.object({
@@ -75,53 +98,250 @@ const toMeResponse = (user: User) => ({
   last_login_at: user.lastLoginAt,
 });
 
-const REGISTRATION_REFUSED = 'Registrazione non riuscita con questi dati.';
-
 const isUniqueClash = (error: unknown): error is Prisma.PrismaClientKnownRequestError =>
   error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
 
 /**
- * Register - creates inactive user pending admin approval.
- *
- * Which emails have an account is nobody's business (item 9 of the security inventory). The owner chose one refusal
- * for an email or a username already in use (G-520), in Italian so the web shows it as it comes: it never says which
- * of the two.
- *
- * Accepted limit of that choice, until the e-mail is confirmed (self-service sign-up, parked): a refusal still says
- * that one of the two is in use, so with a username nobody has it points to the email. The failed attempts limit on
- * this route slows that down; it does not close it.
+ * The self-service sign-up and recovery (spec 2026-12-13-auth-self-service-design). `REQUIRE_ADMIN_APPROVAL` (default
+ * off) decides only whether a new account also waits for an administrator: the switch that closes sign-up again
+ * without a release. A confirmed address is always required to sign in.
+ */
+export const requireAdminApproval = (): boolean =>
+  ['1', 'true', 'yes', 'on'].includes((process.env.REQUIRE_ADMIN_APPROVAL ?? '').trim().toLowerCase());
+
+/**
+ * The one answer of `register`, `resend-verification` and `forgot-password`, whatever the address: with an account
+ * or without, confirmed or not, a mail sent, held back by a brake or failed. Anything that told them apart would say
+ * which emails have an account (item 9 of the security inventory).
+ */
+const MAIL_SENT_ANSWER = {
+  message: 'Se l’indirizzo può ricevere il messaggio, ti abbiamo inviato un’email. Controlla la posta, anche nella cartella spam.',
+};
+
+const USERNAME_TAKEN = 'Questo nome utente è già in uso. Scegline un altro; se hai già un account, accedi o recupera la password.';
+
+const mailUnavailable = (): AppError =>
+  new AppError(503, 'L’invio delle email è momentaneamente non disponibile: riprova più tardi.', 'mail_unavailable');
+
+/**
+ * The mails actually sent in an hour, from all callers together, one budget per kind (`AUTH_MAILS_PER_HOUR`, 300
+ * each): a flood of fake sign-ups must neither spend the provider's quota and the domain's reputation nor stop the
+ * reset mails of real accounts. Past it a mail is dropped and logged; the answer has already gone, the same as ever.
+ */
+const mailsPerHour = (): number => {
+  const value = Number.parseInt(process.env.AUTH_MAILS_PER_HOUR ?? '', 10);
+  return Number.isFinite(value) && value > 0 ? value : 300;
+};
+let mailBudget: RateLimiterAbstract | null = null;
+const budget = (): RateLimiterAbstract => (mailBudget ??= createLimiter('rl:auth-mails-sent', mailsPerHour(), 60 * 60));
+
+/**
+ * Read before a token is issued: past the budget nothing is issued, so the link already in the user's inbox stays
+ * valid and the per-account brake is not spent. Counted only when a mail goes.
+ */
+async function mailBudgetLeft(purpose: TokenPurpose): Promise<boolean> {
+  try {
+    const used = await budget().get(purpose);
+    return !used || used.consumedPoints < mailsPerHour();
+  } catch {
+    return true; // the limiter itself failed: send, as every limiter here fails open
+  }
+}
+async function spendMailBudget(purpose: TokenPurpose): Promise<void> {
+  await budget().consume(purpose).catch(() => undefined);
+}
+
+/**
+ * Issues a token and mails it, after the answer has gone: neither the token's writes nor Resend's time may tell an
+ * address with an account from one without. Nothing is sent when a brake holds (`issueToken` answers null). A failure
+ * is logged by kind, never with the address, and never reaches the caller.
+ */
+function mailTokenLater(
+  user: { id: string; email: string },
+  purpose: TokenPurpose,
+  compose: (to: string, token: string) => Mail,
+): void {
+  setImmediate(() => {
+    void (async () => {
+      if (!(await mailBudgetLeft(purpose))) {
+        // Recognisable on purpose: a flood is under way, and real users get no mail of this kind until the hour turns.
+        console.error(`[mail] MAIL_BUDGET_SPENT ${purpose}: not sent, the hourly budget is spent`);
+        return;
+      }
+      const token = await issueToken(user.id, purpose);
+      if (!token) return;
+      await spendMailBudget(purpose);
+      await sendMail(compose(user.email, token));
+    })().catch((error: unknown) => {
+      // Resend's refusal says its status only; any other error is named by kind (a database error may quote data).
+      const kind = error instanceof MailUnavailable
+        ? 'no transport'
+        : error instanceof Error ? (/^Resend answered \d+$/.test(error.message) ? error.message : error.name) : 'unknown';
+      console.error(`[mail] not delivered: ${kind}`);
+    });
+  });
+}
+
+/**
+ * The account with this address: the address as stored first, else the same letters in another case (accounts made
+ * before addresses were lower-cased). Online only: the desktop app's local mode refuses these routes.
+ */
+async function userByEmail(email: string) {
+  const exact = await prisma.user.findUnique({ where: { email } });
+  if (exact) return exact;
+  // `lower(email) =`, never Prisma's case-blind `equals` (an ILIKE, where `_` and `%` match any character: `m_rio@…`
+  // would find `mario@…`, a new key for the per-account limit each time). Index `users_email_lower_idx`.
+  const [found] = await prisma.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "users" WHERE lower("email") = lower(${email}) ORDER BY "created_at" ASC LIMIT 1`;
+  return found ? prisma.user.findUnique({ where: { id: found.id } }) : null;
+}
+
+/** A username is taken by an account, or held by a sign-up whose email already had one (`UsernameHold`). */
+async function usernameTaken(username: string): Promise<boolean> {
+  const [user, hold] = await Promise.all([
+    prisma.user.findUnique({ where: { username }, select: { id: true } }),
+    prisma.usernameHold.findUnique({ where: { username }, select: { username: true } }),
+  ]);
+  return Boolean(user || hold);
+}
+
+/**
+ * Register. Whatever happens to the email, the caller sees what a new account would give:
+ * - a username already in use (by an account, or held) is said plainly (it is public in the Forum, and hiding it would
+ *   make sign-up unusable), and checked before anything about the email;
+ * - a new email gets an unconfirmed account, which holds the username;
+ * - an email with an account gets no account, but the username is held all the same, so trying it again says nothing
+ *   about the email; the address's owner gets a mail (the link again if never confirmed, a way back in if confirmed);
+ * - an unconfirmed account registered again takes the new password: confirming asks for the password, so whoever
+ *   registered the address first and kept a password of their own cannot enter the account its owner confirms.
+ * One password hash on every path, the mail after the answer.
  */
 export const register = async (req: Request, res: Response) => {
   const { email, username, password } = parseBody(registerSchema, req.body);
-
-  const inUse = await prisma.user.findFirst({ where: { OR: [{ email }, { username }] }, select: { id: true } });
-  if (inUse) {
-    throw new AppError(400, REGISTRATION_REFUSED);
-  }
+  if (!mailAvailable()) throw mailUnavailable();
 
   const hashedPassword = await hashPassword(password);
-  try {
-    // Create user with isActive: false (requires admin approval)
-    await prisma.user.create({
-      data: {
-        email,
-        username,
-        password: hashedPassword,
-        isActive: false, // User must be approved by admin
-      },
-    });
-  } catch (error) {
-    // Two registrations at once with the same email or username: the second meets the unique index, and gets the
-    // refusal the check above would have given it.
-    if (isUniqueClash(error)) throw new AppError(400, REGISTRATION_REFUSED);
-    throw error;
+  if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
+
+  const existing = await userByEmail(email);
+  if (existing) {
+    if (existing.isVerified) {
+      await prisma.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
+      mailTokenLater(existing, 'password_reset', alreadyRegisteredMail);
+    } else {
+      // The account takes this sign-up's password and username: whoever confirms it is the one who knows the password,
+      // and keeps the name they chose, not one someone else registered the address with. The old name stays held.
+      try {
+        await prisma.$transaction([
+          prisma.usernameHold.createMany({ data: [{ username: existing.username }], skipDuplicates: true }),
+          prisma.usernameHold.deleteMany({ where: { username } }),
+          prisma.user.update({ where: { id: existing.id }, data: { password: hashedPassword, username } }),
+        ]);
+      } catch (error) {
+        // Another sign-up took the username in between.
+        if (isUniqueClash(error)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
+        throw error;
+      }
+      mailTokenLater(existing, 'email_verification', verificationMail);
+    }
+    res.status(200).json(MAIL_SENT_ANSWER);
+    return;
   }
 
-  // Don't generate tokens - user cannot login until approved
-  res.status(201).json({
-    message: 'Registrazione completata. Il tuo account è in attesa di approvazione da parte di un amministratore.',
-    pending_approval: true,
+  let created: { id: string; email: string };
+  try {
+    created = await prisma.user.create({
+      data: { email, username, password: hashedPassword, isActive: !requireAdminApproval(), isVerified: false },
+      select: { id: true, email: true },
+    });
+  } catch (error) {
+    // Two registrations at once met a unique index: a username is said, an email never (the address's owner was
+    // mailed by the other one).
+    if (isUniqueClash(error)) {
+      if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
+      await prisma.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
+      res.status(200).json(MAIL_SENT_ANSWER);
+      return;
+    }
+    throw error;
+  }
+  mailTokenLater(created, 'email_verification', verificationMail);
+  res.status(200).json(MAIL_SENT_ANSWER);
+};
+
+/** Another confirmation link, for an account whose address is not confirmed yet. The same answer for any address. */
+export const resendVerification = async (req: Request, res: Response) => {
+  const { email } = parseBody(emailOnlySchema, req.body);
+  if (!mailAvailable()) throw mailUnavailable();
+  const user = await userByEmail(email);
+  if (user && !user.isVerified) mailTokenLater(user, 'email_verification', verificationMail);
+  res.status(200).json(MAIL_SENT_ANSWER);
+};
+
+/** A link to choose a new password, for an account with that address. The same answer for any address. */
+export const forgotPassword = async (req: Request, res: Response) => {
+  const { email } = parseBody(emailOnlySchema, req.body);
+  if (!mailAvailable()) throw mailUnavailable();
+  const user = await userByEmail(email);
+  // Only a confirmed account: an unconfirmed one registers again with a new password (which its link then asks for),
+  // and fake sign-ups cannot spend the reset mails' budget.
+  if (user?.isVerified) mailTokenLater(user, 'password_reset', resetMail);
+  res.status(200).json(MAIL_SENT_ANSWER);
+};
+
+const INVALID_LINK = (): AppError =>
+  new AppError(400, 'Il link non è valido o è scaduto. Chiedine uno nuovo.', 'invalid_token');
+
+/**
+ * The click on the confirmation link, with the account's password: holding the mailbox proves the address, the
+ * password proves the account is the one its owner registered (else whoever registered the address first, with a
+ * password of their own, would share the account its owner then confirms). A wrong password leaves the link usable.
+ * Confirming never activates an account: one waiting for an administrator, or disabled, stays so. An active account
+ * is signed in, as at sign-in (a cookie for the web, the tokens for another client).
+ */
+export const verifyEmail = async (req: Request, res: Response) => {
+  const { token, password } = parseBody(verifyEmailSchema, req.body);
+  const user = await peekToken(token, 'email_verification');
+  if (!user) {
+    await spendAPasswordCheck(password);
+    throw INVALID_LINK();
+  }
+  if (!(await verifyPassword(password, user.password))) {
+    throw new AppError(400, 'La password non è quella scelta nella registrazione.', 'wrong_password');
+  }
+  if (!(await consumeToken(token, 'email_verification'))) throw INVALID_LINK();
+  // Only if the password is still the one checked: a sign-up of the same address in between set another.
+  const { count } = await prisma.user.updateMany({ where: { id: user.id, password: user.password }, data: { isVerified: true } });
+  if (count !== 1) throw INVALID_LINK();
+  const updated = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+  if (!updated.isActive) {
+    res.json({ verified: true, pending_approval: true });
+    return;
+  }
+  await openSession(req, res, updated, { verified: true, pending_approval: false });
+};
+
+/**
+ * The new password from the reset link. Every session of the account ends (web sessions, signed tokens through
+ * `tokenVersion`), every connected application is revoked and every other open link spent, as when an administrator
+ * resets it; no session is opened here: the user signs in with the new password. The link also proves the address;
+ * it never activates an account.
+ */
+export const resetPassword = async (req: Request, res: Response) => {
+  const { token, new_password } = parseBody(resetPasswordSchema, req.body);
+  const hashedPassword = await hashPassword(new_password);
+  const user = await consumeToken(token, 'password_reset');
+  if (!user) throw INVALID_LINK();
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({
+      where: { id: user.id },
+      data: { password: hashedPassword, tokenVersion: { increment: 1 }, isVerified: true },
+    });
+    await revokeUserWebSessions(user.id, undefined, tx);
+    await revokeUserGrants(user.id, tx);
+    await spendOpenTokens(user.id, tx);
   });
+  res.json({ message: 'Password aggiornata. Accedi con la nuova password.' });
 };
 
 /**
@@ -138,10 +358,8 @@ const spendAPasswordCheck = async (password: string): Promise<void> => {
 export const login = async (req: Request, res: Response) => {
   const { email, password } = parseBody(loginSchema, req.body);
 
-  // Find user
-  const user = await prisma.user.findUnique({
-    where: { email },
-  });
+  // The address as typed, else in another case: sign-up stores it lower-cased, older accounts as they were written.
+  const user = await userByEmail(email);
 
   if (!user) {
     await spendAPasswordCheck(password);
@@ -152,6 +370,13 @@ export const login = async (req: Request, res: Response) => {
   const isPasswordValid = await verifyPassword(password, user.password);
 
   if (!isPasswordValid) {
+    throw new AppError(401, 'Invalid credentials');
+  }
+
+  // An address not confirmed answers as a wrong password: whoever registered it a moment ago chose that password,
+  // and a refusal of its own would tell them the address had no account before (an account that exists keeps its
+  // own password). The web offers «Invia di nuovo il link» under this refusal.
+  if (!user.isVerified) {
     throw new AppError(401, 'Invalid credentials');
   }
 
@@ -168,30 +393,33 @@ export const login = async (req: Request, res: Response) => {
     },
   });
 
-  // The web, once it says so with its header (A.1): a new session in a cookie scripts cannot read, and no tokens.
-  // A new row every time, so a session cannot be fixed in advance; the one the browser presented, if any, ends.
+  await openSession(req, res, updatedUser);
+};
+
+/**
+ * Opens a session for a user who just proved who they are (sign-in, a confirmed address), and answers with the user.
+ * The web, once it says so with its header (A.1): a new session in a cookie scripts cannot read, and no tokens. A new
+ * row every time, so a session cannot be fixed in advance; the one the browser presented, if any, ends. Without the
+ * header, the tokens as before, and no cookie: another site's form gets nothing it could use.
+ */
+async function openSession(req: Request, res: Response, user: User, extra: Record<string, unknown> = {}): Promise<void> {
   if (req.get(WEB_CLIENT_HEADER) === 'web') {
     const presented = readSessionCookie(req);
     if (presented) await deleteWebSessionBySecret(presented);
-    const secret = await createWebSession(updatedUser.id, req.get('user-agent'));
+    const secret = await createWebSession(user.id, req.get('user-agent'));
     setSessionCookie(res, secret);
     void sweepWebSessionsAtMostDaily();
-    res.json({ user: toMeResponse(updatedUser) });
+    res.json({ ...extra, user: toMeResponse(user) });
     return;
   }
-
-  // Without the header, the tokens as before, and no cookie: the current web keeps working until it moves (step 2),
-  // and another site's form gets nothing it could use.
-  const accessToken = generateAccessToken(updatedUser.id, updatedUser.email);
-  const refreshToken = generateRefreshToken(updatedUser.id, updatedUser.email);
-
   res.json({
-    access_token: accessToken,
-    refresh_token: refreshToken,
+    ...extra,
+    access_token: generateAccessToken(user.id, user.email, user.tokenVersion),
+    refresh_token: generateRefreshToken(user.id, user.email, user.tokenVersion),
     token_type: 'Bearer',
-    user: toMeResponse(updatedUser),
+    user: toMeResponse(user),
   });
-};
+}
 
 /** Sign-out (A.1): this browser's session ends, whatever state it is in, and its cookie is cleared. Always 204. */
 export const logout = async (req: Request, res: Response) => {
@@ -269,9 +497,14 @@ export const refresh = async (req: Request, res: Response) => {
     throw new AppError(401, 'User not found or inactive');
   }
 
+  // A password reset or change since the token was signed ends it.
+  if (!isCurrentVersion(payload, user)) {
+    throw new AppError(401, 'Invalid refresh token');
+  }
+
   // Generate new tokens
-  const accessToken = generateAccessToken(user.id, user.email);
-  const refreshToken = generateRefreshToken(user.id, user.email);
+  const accessToken = generateAccessToken(user.id, user.email, user.tokenVersion);
+  const refreshToken = generateRefreshToken(user.id, user.email, user.tokenVersion);
 
   res.json({
     access_token: accessToken,
@@ -337,9 +570,11 @@ export const changePassword = async (req: Request, res: Response) => {
   await prisma.$transaction(async (tx) => {
     await tx.user.update({
       where: { id: userId },
-      data: { password: hashedPassword },
+      // Signed tokens (Bearer) have no row to delete: the new version ends them, the one in use too.
+      data: { password: hashedPassword, tokenVersion: { increment: 1 } },
     });
     await revokeUserWebSessions(userId, req.webSessionId, tx);
+    await spendOpenTokens(userId, tx);
   });
 
   res.json({ message: 'Password changed successfully' });
@@ -549,9 +784,12 @@ async function othersIn(contents: unknown[], own: { id: string; email: string })
  * Only what the user wrote or what is about them: no other person's id, name
  * or text. Under the user's discussions, the replies of others travel as a
  * count; a row the user took from someone else says so, not from whom.
+ *
+ * What «Esporta i miei dati» gives, for the account named: the route below, and «Esporta tutto» in the desktop app
+ * (`src/work/archive/export.ts`, as `dati-personali.json`).
  */
-export const exportAccountData = async (req: Request, res: Response) => {
-  const userId = req.user!.id;
+export async function accountExportData(account: { id: string; username: string; email: string }) {
+  const userId = account.id;
   const [user, folders, bookmarks, annotations, highlights, dossiers, history, environments, quickNorms, customAliases, threads, comments, lingoCards, lingoValidazioni, lingoAccettazioni, lingoRipassi, lingoPreferenze, lingoGiornate, lingoCreditiXp, merltConsenso, merltConsensoStorico, tasks, lingoCorsi, threadVotes, commentVotes, threadReports, commentReports, forumNotifications, atti, lingoLezioni, forumProfile, forumProfileReports, forumSubjectRoles, forumValidations, forumAppeals] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, username: true, createdAt: true, updatedAt: true } }),
     prisma.folder.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
@@ -575,7 +813,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
     // A course's card carries its module and the codes of its competences (Percorsi, A1).
     prisma.lingoCard.findMany({
       where: { autoreId: userId },
-      include: { ancore: true, competenze: { select: { competenza: { select: { codice: true } } } } },
+      include: { ancore: true, sentenze: { select: { decisionKey: true, etichetta: true, createdAt: true } }, competenze: { select: { competenza: { select: { codice: true } } } } },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.lingoValidazioneCard.findMany({
@@ -590,7 +828,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
     }),
     prisma.lingoRevisioneSRS.findMany({
       where: { utenteId: userId },
-      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true },
+      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true, esatta: true },
       orderBy: [{ dataRevisione: 'asc' }, { id: 'asc' }],
     }),
     prisma.lingoPreferenzeStudio.findUnique({ where: { utenteId: userId }, select: { nuoveAlGiorno: true, ripassiAlGiorno: true, materieComunita: true } }),
@@ -684,16 +922,27 @@ export const exportAccountData = async (req: Request, res: Response) => {
       orderBy: { createdAt: 'asc' },
     }),
   ]);
+  // The community's cards (T209): the person's votes, reports and additions to their review. A report carries what
+  // the person wrote and its outcome, never the moderator's id or the copy of someone else's card.
+  const [lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte] = await Promise.all([
+    prisma.lingoVotoComunita.findMany({ where: { utenteId: userId }, select: { cardId: true, valore: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+    prisma.lingoSegnalazioneCard.findMany({
+      where: { utenteId: userId },
+      select: { cardId: true, motivo: true, dettagli: true, stato: true, createdAt: true, risoltaIl: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.lingoSchedaAggiunta.findMany({ where: { utenteId: userId }, select: { cardId: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+  ]);
   // A quick norm's or an alias's search, taken from a proposal, is the proposer's JSON too.
   const others = await othersIn([
     ...dossiers.flatMap((dossier) => [...dossier.items.map((item) => item.content), ...dossier.snapshots.map((snapshot) => snapshot.content)]),
     ...environments.map((env) => env.content),
     ...quickNorms.map((norm) => norm.searchParams),
     ...customAliases.map((alias) => alias.searchParams),
-  ], req.user!);
-  const own: OwnIdentity = { id: userId, username: req.user!.username, email: req.user!.email, others };
+  ], account);
+  const own: OwnIdentity = { id: userId, username: account.username, email: account.email, others };
 
-  res.json({
+  return {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     user,
@@ -727,6 +976,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
       forumSubjectRoles, forumValidations, forumAppeals,
       lingoCards: lingoCards.map(({ competenze, ...card }) => ({ ...card, competenze: competenze.map((c) => c.competenza.codice) })),
       lingoValidazioni,
+      lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte,
       lingoAccettazioni: lingoAccettazioni.map(({ testo, acceptedAt }) => ({ chiave: testo.chiave, versione: testo.versione, acceptedAt })),
       // The review log (the scheduling state is derived from it and not exported), the daily goals, and the
       // stored study days ('YYYY-MM-DD', Rome days: a DATE travels as UTC midnight).
@@ -748,7 +998,11 @@ export const exportAccountData = async (req: Request, res: Response) => {
         dueTime: dueTime && dueTime.toISOString().slice(11, 16),
       })),
     },
-  });
+  };
+}
+
+export const exportAccountData = async (req: Request, res: Response) => {
+  res.json(await accountExportData(req.user!));
 };
 
 /**

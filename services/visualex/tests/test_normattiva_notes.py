@@ -16,7 +16,7 @@ from visualex_api.services.normattiva_notes import extract_update_notes, update_
 from visualex_api.services.normattiva_scraper import AknArticleText, NormattivaScraper
 from visualex_api.tools.selectors import NormattivaSelectors
 from tests.test_validity_wire import (  # noqa: F401 - fixtures
-    ARTICLE_ENDPOINTS, FakeCache, TEXT, URN, ask, brocardi, controller, normattiva_serving, requested,
+    ARTICLE_ENDPOINTS, FakeCache, TEXT, URN, ask, brocardi, no_network, controller, normattiva_serving, requested,
 )
 from tests.validity_pages import page, synthetic
 
@@ -187,11 +187,20 @@ class TestOnTheWire:
 
     @pytest.mark.parametrize("endpoint", ARTICLE_ENDPOINTS)
     async def test_the_notes_ride_next_to_an_untouched_text(self, controller, brocardi, endpoint):
-        [result] = await ask(controller, endpoint, requested(), scraper=normattiva_serving(DLGS23_ART3))
+        asked = requested(tipo_atto="decreto legislativo")
+        asked.norma.numero_atto, asked.norma.data = "23", "2015-03-04"
+        [result] = await ask(controller, endpoint, asked, scraper=normattiva_serving(DLGS23_ART3))
         assert result["article_text"] == TEXT
         assert [n["numero"] for n in result["note_aggiornamento"]] == ["1", "2", "3", "10"]
         assert result["note_non_lette"] is False
         assert result["note_nel_testo"] is False
+        # C. cost. 194/2018 and 128/2024 struck words of commi 1 and 2 (F2): in part, never «void».
+        assert result["illegittimita_costituzionale"] == {"intero": False, "pronunce": [
+            {"nota": "2", "tipo": "sentenza", "numero": "194", "anno": "2018", "commi": [1], "parziale": True,
+             "diretta": True},
+            {"nota": "10", "tipo": "sentenza", "numero": "128", "anno": "2024", "commi": [2], "parziale": True,
+             "diretta": True},
+        ]}
 
     @pytest.mark.parametrize("endpoint", ARTICLE_ENDPOINTS)
     @pytest.mark.parametrize("page_", [None, "<html>not an article page</html>"])
@@ -200,6 +209,7 @@ class TestOnTheWire:
         assert result["article_text"] == TEXT
         assert result["note_aggiornamento"] is None
         assert result["note_non_lette"] is True
+        assert "illegittimita_costituzionale" not in result
 
     @pytest.mark.parametrize("endpoint", ARTICLE_ENDPOINTS)
     async def test_the_akn_export_s_text_is_not_read_again(self, controller, brocardi, endpoint):

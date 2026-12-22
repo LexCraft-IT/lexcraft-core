@@ -6,8 +6,10 @@ import { AppError } from '../middleware/errorHandler';
 import { atMostUnits } from '../utils/utf16Length';
 import { citeStoredItem } from '../norms/decisionCitation';
 import { isSwitchOn } from '../assistant/switches';
-import { EntryHasNoText, EntryUnreadable, RecitalHasNoText, SourceHasNoText, TextUnavailable, readEntryText, type EntryText } from '../assistant/entryText';
+import { EntryHasNoText, EntryUnreadable, RecitalHasNoText, SourceHasNoText, TextUnavailable, readEntryText, wireKeyOfEntry, type EntryText } from '../assistant/entryText';
+import { practicesInApp } from '../middleware/practiceGate';
 import { CONTEXT_MAX, QUOTE_MAX, QUOTE_MIN, locateQuote } from '../assistant/locateQuote';
+import { forUpdate } from '../lib/sqlDialect';
 
 /**
  * The connected application's side of an entry's text (D7b, spec 2026-10-23 §8.4–8.7) and of the glosses on its
@@ -65,7 +67,7 @@ async function textOf(item: { itemType: string; content: unknown }): Promise<Ent
     if (error instanceof RecitalHasNoText) throw new AppError(400, 'Il testo di un considerando non si legge ancora da qui: aprilo nel lettore di LexCraft.');
     if (error instanceof EntryUnreadable) throw new AppError(400, 'I dati di questa norma nella pratica sono incompleti: aggiungila di nuovo.');
     if (error instanceof SourceHasNoText) throw new AppError(400, error.message || 'La fonte non ha il testo di questa voce: controlla la norma o la sentenza nella pratica.');
-    if (error instanceof TextUnavailable) throw new AppError(503, NOT_YET);
+    if (error instanceof TextUnavailable) throw new AppError(503, error.copy ?? NOT_YET);
     throw error;
   }
 }
@@ -127,6 +129,50 @@ router.get('/dossiers/:id/items/:itemId/text', async (req, res) => {
   });
 });
 
+/** At most this many of the lawyer's marks on one entry go to the model in one answer. */
+export const MARKS_MAX = 200;
+
+/**
+ * The lawyer's own marks on an entry's norm or decision (T216, phase 3): his highlights, with their notes, and his notes
+ * on it, as the reader shows them. Only in the desktop app and only to its AI applications (`channelDelegation`): online
+ * a connected application never reads what the user marked (§8.9), and this route answers 404 there. Read-only; the
+ * key is the server's own, from the stored entry (`wireKeyOfEntry`), never one the model writes.
+ */
+router.get('/dossiers/:id/items/:itemId/segni', async (req, res) => {
+  if (practicesInApp() || !req.delegation) throw new AppError(404, 'Non disponibile');
+  const item = await entryOf(req);
+  const key = wireKeyOfEntry(item.itemType, item.content);
+  if (!key) throw new AppError(400, 'Questa voce non ha segni: non è una norma né una sentenza leggibile.');
+  const [highlights, annotations] = await Promise.all([
+    prisma.highlight.findMany({
+      // The lawyer's own marks on the norm, and an application's rows on this entry only: those belong to their entry
+      // (a gloss on the same article in another dossier, a practice's say, is never this one's).
+      where: { userId: req.user!.id, normaKey: key, OR: [{ createdByClientId: null }, { dossierItemId: item.id }] },
+      orderBy: [{ startOffset: 'asc' }, { createdAt: 'asc' }],
+      take: MARKS_MAX,
+      select: { text: true, color: true, note: true, kind: true, noteState: true, createdByClientName: true, assistantNote: true },
+    }),
+    prisma.annotation.findMany({
+      where: { userId: req.user!.id, normaKey: key },
+      orderBy: { createdAt: 'asc' },
+      take: MARKS_MAX,
+      select: { content: true, annotationType: true },
+    }),
+  ]);
+  res.json({
+    voce: { id: item.id, tipo: item.itemType, riferimento: citeStoredItem(item.itemType, item.content) },
+    evidenziazioni: highlights.map((h) => ({
+      testo: h.text,
+      // A gloss has no colour: an application proposed it, and the lawyer validates it.
+      ...(h.kind === 'gloss' ? { glossa: true, stato: h.noteState } : { colore: h.color }),
+      nota: h.kind === 'gloss' ? h.note ?? h.assistantNote : h.note,
+      di: h.createdByClientName ?? 'avvocato',
+    })),
+    note: annotations.map((a) => ({ testo: a.content, tipo: a.annotationType })),
+    ...(highlights.length === MARKS_MAX || annotations.length === MARKS_MAX ? { avviso: `Mostrati i primi ${MARKS_MAX}.` } : {}),
+  });
+});
+
 // Gone (D8): said in words to an application that still proposes coloured passages. Nothing is read or stored.
 router.post('/dossiers/:id/items/:itemId/passages', () => {
   throw new AppError(410, NO_MORE_PASSAGES);
@@ -179,7 +225,7 @@ router.post('/dossiers/:id/items/:itemId/glosses', async (req, res) => {
   const outcomes = await prisma.$transaction(async (tx) => {
     // The dossier's lock, as the trash takes it: two calls cannot pass the limit together, and no row is
     // written while the entry goes to the trash (which then finds it gone, or waits and takes it along).
-    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM dossiers WHERE id = ${item.dossierId} AND user_id = ${req.user!.id} FOR UPDATE`;
+    const locked = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM dossiers WHERE id = ${item.dossierId} AND user_id = ${req.user!.id}${forUpdate()}`;
     const now = locked.length === 0 ? null : await tx.dossierItem.findFirst({ where: { id: item.id, dossierId: item.dossierId }, select: { content: true } });
     if (!now) throw new AppError(404, 'Voce non trovata');
     // The entry changed while its text was read (another version, say): the offsets would point into the old text.

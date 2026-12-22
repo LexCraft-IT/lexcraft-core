@@ -9,9 +9,13 @@ import { getRedisClient } from '../utils/redis';
 import { verifyToken, verifyTokenType } from '../utils/jwt';
 
 // --- Tier configuration ---
+// The desktop app's local mode has one user, on their own machine, whose window and AI applications share one count:
+// a lawyer moving fast between the practices ran into the online limits. Wider there, not absent, so that a page or
+// an application that loops is still stopped. Online nothing changes.
+const LOCAL_MODE = process.env.LEXCRAFT_MODE === 'local';
 const ANONYMOUS_POINTS = 100; // requests per window
-const AUTHENTICATED_POINTS = 300;
-const WRITE_POINTS = 200;
+const AUTHENTICATED_POINTS = LOCAL_MODE ? 1500 : 300;
+export const WRITE_POINTS = LOCAL_MODE ? 1000 : 200;
 // The session check (GET /api/auth/me, G-484) has its own counter, outside the general one: the web asks
 // it at every load, and a page that makes many calls used to spend the quota it needed (#459).
 export const SESSION_CHECK_POINTS = 600;
@@ -96,7 +100,7 @@ export function sendTooManyRequests(res: Response, limiterRes: RateLimiterRes): 
 
 /**
  * Global rate limiter middleware.
- * Anonymous: 100 req/min by IP. Authenticated: 300 req/min by userId.
+ * Anonymous: 100 req/min by IP. Authenticated: 300 req/min by userId (1500 in the desktop app's local mode).
  */
 export const globalRateLimiter = async (
   req: Request,
@@ -149,8 +153,33 @@ export const sessionCheckRateLimiter = async (
 };
 
 /**
+ * Charges `extra` more write points to the caller, on top of the one `writeRateLimiter` took for the request: a
+ * write that carries many entries counts by its size (G-595). False when the caller is over the limit: the 429
+ * is answered here, as the limiter answers it. Fails open like the limiter.
+ */
+export async function chargeWrites(req: Request, res: Response, extra: number): Promise<boolean> {
+  if (extra <= 0) return true;
+  const key = identifyUser(req) || getClientIp(req);
+  try {
+    const result = await writeLimiter.consume(key, extra);
+    setRateLimitHeaders(res, result, WRITE_POINTS);
+    return true;
+  } catch (err) {
+    if (err instanceof RateLimiterRes) {
+      // The limiter counts a refused consume too: give these points back, or one refused batch would leave the
+      // caller without a single write for the rest of the minute.
+      await writeLimiter.reward(key, extra).catch(() => undefined);
+      sendTooManyRequests(res, err);
+      return false;
+    }
+    console.error('Write rate limiter internal error (fail-open):', err);
+    return true;
+  }
+}
+
+/**
  * Write endpoint rate limiter middleware.
- * Applied on top of globalRateLimiter for POST/PUT/PATCH/DELETE: `WRITE_POINTS` (200) req/min.
+ * Applied on top of globalRateLimiter for POST/PUT/PATCH/DELETE: `WRITE_POINTS` req/min (200; 1000 in local mode).
  */
 export const writeRateLimiter = async (
   req: Request,
@@ -173,3 +202,32 @@ export const writeRateLimiter = async (
     next();
   }
 };
+
+/**
+ * A count of its own for a route that costs much more than a request (a language model's answer, a file encrypted and
+ * stored), on top of the general limiter: `points` per `windowSeconds`, per user (per address without one). Mounted
+ * after `authenticate`, so the user is known. A refusal is 429 with `Retry-After`; a limiter that fails lets the
+ * request through, like the others.
+ */
+export function perUserLimit(keyPrefix: string, points: number, windowSeconds: number) {
+  const limiter = createLimiter(keyPrefix, points, windowSeconds);
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const key = identifyUser(req) || getClientIp(req);
+    try {
+      const result = await limiter.consume(key);
+      setRateLimitHeaders(res, result, points);
+    } catch (err) {
+      if (err instanceof RateLimiterRes) {
+        sendTooManyRequests(res, err);
+        return;
+      }
+      console.error(`[rateLimiter] ${keyPrefix} internal error (fail-open):`, err instanceof Error ? err.name : typeof err);
+    }
+    next();
+  };
+}
+
+/** The assistant's questions (MERL-T: four experts and a synthesis, each a paid model call): 60 an hour per user. */
+export const MERLT_QUESTIONS_PER_HOUR = 60;
+/** A case's file uploads (each encrypted and written to disk, up to the upload's size cap): 120 an hour per user. */
+export const PRATICA_UPLOADS_PER_HOUR = 120;
