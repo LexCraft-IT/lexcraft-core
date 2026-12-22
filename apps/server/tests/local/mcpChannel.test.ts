@@ -10,6 +10,7 @@ import {
   CONNECT_WINDOW_MS,
   DELETES_PER_DAY,
   CONFIRMATION_HEADER,
+  CALCULATORS_PATH,
   CONNECTION_PATH,
   HELLO_PATH,
   serverProof,
@@ -29,6 +30,7 @@ import {
   type McpClient,
   type McpConnectionRow,
   type McpEventInput,
+  type McpListenerOptions,
   type McpStore,
 } from '../../src/local/mcp';
 
@@ -118,11 +120,11 @@ afterEach(async () => {
   }
 });
 
-async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler) {
+async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler, calculators?: McpListenerOptions['calculators']) {
   const { store, events, connections } = memoryStore();
   const connection = await store.grant('claude-desktop', access, hashToken(TOKEN), new Date());
   const { api, seen } = fakeApi(answer);
-  const listener = mcpListener({ store, api, sources, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
+  const listener = mcpListener({ store, api, sources, calculators, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
   servers.push(listener);
   // Listening before the first request: supertest would otherwise make the server listen a second time on its own.
   if (!listener.listening) await new Promise<void>((resolve) => listener.once('listening', () => resolve()));
@@ -531,9 +533,40 @@ describe('the listener', () => {
     expect(hint).not.toContain(hashToken(TOKEN).slice(0, 16));
   });
 
+  it('names the calculators on to a live connection, and lets no AI application change them (G-837)', async () => {
+    const asked: boolean[] = [];
+    const penalty = { name: 'fine_pena', title: 'Fine pena', line: 'La data', group: 'Penale', on: true, writes: false, superseded: false };
+    const calculators = async (writes: boolean) => { asked.push(writes); return { tools: [penalty], folder: null }; };
+    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read', undefined, calculators);
+    expect((await request(listener).get(CALCULATORS_PATH)).status).toBe(401);
+    expect((await request(listener).get(CALCULATORS_PATH).set(auth)).body).toEqual({ tools: [penalty], folder: null });
+    // «Solo leggere»: not the ones that write a file.
+    expect(asked).toEqual([false]);
+    for (const path of ['/api/local/calculators', '/api/local/calculators/files', '/api/local/calculators/files/open']) {
+      for (const method of ['put', 'post', 'delete'] as const) expect((await request(listener)[method](path).set(auth).send({})).status, `${method} ${path}`).toBe(404);
+    }
+    expect((await request(listener).get('/api/local/calculators').set(auth)).status).toBe(404);
+    expect(seen).toEqual([]);
+    // What ran is recorded by name; a word of the caller's own is refused, never written down.
+    const ran = (body: object) => request(listener).post(CALCULATORS_PATH).set(auth).set('x-lexcraft-tool', 'lexcraft_usa_calcolatore').send(body);
+    expect((await ran({ calculator: 'fine_pena', outcome: 'ok', durationMs: 12, args: 'Rossi' })).status).toBe(204);
+    for (const body of [{ calculator: 'Rossi', outcome: 'ok' }, { calculator: 'cite_law', outcome: 'ok' }, { calculator: 'fine_pena', outcome: 'Rossi' }, {}]) expect((await ran(body)).status).toBe(400);
+    expect((await ran({ calculator: 'genera_procura_liti_docx', outcome: 'ok' })).status).toBe(204);
+    expect(events).toHaveLength(2);
+    expect(events[1]).toMatchObject({ kind: 'write', target: 'genera_procura_liti_docx' });
+    expect(events[0]).toMatchObject({ tool: 'lexcraft_usa_calcolatore', kind: 'read', outcome: 'ok', route: '/calculators', target: 'fine_pena', durationMs: 12 });
+    expect(JSON.stringify(events)).not.toContain('Rossi');
+    const full = await setUp(undefined, undefined, 'full', undefined, calculators);
+    await request(full.listener).get(CALCULATORS_PATH).set(full.auth);
+    expect(asked).toEqual([false, true]);
+    // A build without them has no such answer.
+    const none = await setUp();
+    expect((await request(none.listener).get(CALCULATORS_PATH).set(none.auth)).status).toBe(404);
+  });
+
   it('lets a read-only connection read, and nothing else', async () => {
     const { listener, auth, seen } = await setUp(undefined, undefined, 'read');
-    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false });
+    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false, calculators: false });
     expect((await request(listener).get('/api/work/practices').set(auth)).status).toBe(200);
     const write = await request(listener).post('/api/work/practices').set(auth).send({});
     expect(write.status).toBe(403);

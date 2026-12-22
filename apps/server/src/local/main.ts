@@ -131,6 +131,10 @@
  *     in a dialog. For the first four it answers `mcp-file=<id> answer=no` once he has closed it (the application must
  *     not learn from the time taken that the file was not there); `failed` (he said yes and the file could not go in) and
  *     `expired` (he said yes too late) wait for no answer;
+ *   - the calculators (spec docs/superpowers/specs/2026-12-21-app-calculators-design.md, src/local/calculators/): the build
+ *     lays mcp-legal-it's `legal-it/catalog.json` beside this server's folder, and without it there are none. On stdout,
+ *     when the lawyer asks for it in the page, `LEXCRAFT_CALCULATORS_OPEN`: the shell shows `<data folder>/calcolatori`,
+ *     and nothing else, in the file manager;
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
@@ -308,6 +312,7 @@ async function main(): Promise<void> {
   // The process's folder is the data folder, which only this user can write, whatever folder the shell started it in.
   process.chdir(dataDir);
   const file = path.join(dataDir, 'lexcraft.db');
+  const newFile = !fs.existsSync(file);
   const filesDir = path.join(dataDir, 'pratica-files');
   fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
   const workFilesDir = path.join(dataDir, 'work-files');
@@ -369,6 +374,21 @@ async function main(): Promise<void> {
       save: async (value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${WITHDRAWN_KEY}, ${value})`),
     })
     : null;
+  // The calculators of mcp-legal-it (G-837, G-838): what the shell bundled beside this server, the lawyer's choice, the
+  // folder of the files four of them write.
+  const { CALCULATORS_KEY, Calculators, readBundled } = await import('./calculators/choice');
+  const { CalculatorFiles } = await import('./calculators/files');
+  const { calculatorsForMcp } = await import('./calculators/routes');
+  const calculatorFiles = new CalculatorFiles(dataDir);
+  // A file finished while the lawyer deleted this computer's data (T201) made the folder again: none outlives the data.
+  if (newFile) calculatorFiles.clean(true);
+  calculatorFiles.start();
+  const bundledCalculators = readBundled(path.join(__dirname, '../legal-it/catalog.json'));
+  const calculators = bundledCalculators && new Calculators({
+    bundled: bundledCalculators,
+    read: async () => (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${CALCULATORS_KEY}`)[0]?.value ?? null,
+    save: async (value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${CALCULATORS_KEY}, ${value})`),
+  });
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
   const { localDocumentSweep, localDraftRecovery, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
@@ -414,6 +434,7 @@ async function main(): Promise<void> {
     files: mcpFiles,
     api: whenReady(gate.pass, app),
     sources: channelSources,
+    ...(calculators ? { calculators: (writes: boolean) => calculatorsForMcp(calculators, calculatorFiles, writes) } : {}),
     glosses: async () => {
       const { isSwitchOn } = await import('../assistant/switches');
       return (await isSwitchOn('assistant_glosses')) && (await isSwitchOn('assistant_passages'));
@@ -482,7 +503,7 @@ async function main(): Promise<void> {
     const manifest = await localFolderWipeManifest()();
     fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, community, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, community, calculators: { calculators, files: calculatorFiles }, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
     online: Boolean(onlineOrigin),
     choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
     // The lawyer's click in the page, taken as the shell's own line is.
@@ -524,6 +545,7 @@ async function main(): Promise<void> {
     folderJob?.stop();
     shellPicker.close();
     mcpFiles.close();
+    calculatorFiles.stop();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
     useLocalReads(null);
