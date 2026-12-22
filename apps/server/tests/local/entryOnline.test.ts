@@ -148,7 +148,7 @@ describe('the entry point with an online origin', () => {
     expect(neededLines(r)).toEqual([]);
 
     const status = await call(r.port, { path: '/api/local/online', headers: { cookie: r.cookie } });
-    expect(JSON.parse(status.text)).toEqual({ available: true, signedIn: false, glosse: false });
+    expect(JSON.parse(status.text)).toEqual({ available: true, signedIn: false, glosse: false, publishOffered: false, publish: false });
     r.child.stdin!.write(`access=tok_entry-1 expires=${future()} scopes=sources:read,community:read\n`);
     await waitUntil(async () => JSON.parse((await call(r.port, { path: '/api/local/online', headers: { cookie: r.cookie } })).text).glosse === true);
 
@@ -189,6 +189,33 @@ describe('certificate checks switched off', () => {
     expect(JSON.parse(answer.text)).toMatchObject({ detail: NETWORK_COPY, code: 'network_needed' });
     expect(neededLines(r)).toEqual([]);
   }, 120_000);
+});
+
+describe('publishing in the community, at the entry point (G-850)', () => {
+  const get = async (r: Running, p: string) => {
+    const answer = await call(r.port, { path: p, headers: { cookie: r.cookie } });
+    return { status: answer.status, body: JSON.parse(answer.text) as Record<string, unknown> };
+  };
+
+  it('is there only for a shell that asks for the permission; a withdrawal is kept for the next launch', async () => {
+    const origin = `https://127.0.0.1:${await deadPort()}`;
+    const old = await start({ LEXCRAFT_ONLINE_ORIGIN: origin });
+    expect((await get(old, '/api/local/online')).body).toMatchObject({ publishOffered: false, publish: false });
+    const refused = await call(old.port, { method: 'POST', path: '/api/article-discussions', headers: { cookie: old.cookie, 'x-visualex-client': 'web' }, body: { title: 'x' } });
+    expect(JSON.parse(refused.text)).toMatchObject({ code: 'online_section' });
+
+    const env = { LEXCRAFT_ONLINE_ORIGIN: origin, LEXCRAFT_COMMUNITY_WRITE: '1' };
+    const line = `access=${TOKEN} expires=${future()} scopes=sources:read,community:read,community:write\n`;
+    const first = await start(env, line);
+    expect((await get(first, '/api/local/online')).body).toMatchObject({ publishOffered: true, publish: true });
+    const withdrawn = await call(first.port, { method: 'POST', path: '/api/local/community/withdraw', headers: { cookie: first.cookie, 'x-visualex-client': 'web' } });
+    expect(JSON.parse(withdrawn.text)).toEqual({ confirmed: false });
+    first.child.stdin!.end();
+    await first.exited;
+    const second = await start(env, line, { root: first.root, keyHex: first.keyHex });
+    expect((await get(second, '/api/local/online')).body).toMatchObject({ publishOffered: true, publish: false });
+    expect((await get(second, '/api/local/community')).body).toEqual({ state: 'community_write_required', permission: false });
+  }, 40_000);
 });
 
 describe('the glosse switch, at the entry point (spec 2026-12-12 §8)', () => {

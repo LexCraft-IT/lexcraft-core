@@ -58,8 +58,14 @@ export const SOURCES_SCOPE = 'sources:read';
  * sources' resource.
  */
 export const COMMUNITY_READ_SCOPE = 'community:read';
+/**
+ * The desktop app's third scope (G-850, spec 2026-12-22-app-community-writes-design): publishing in the community from
+ * the reader. Accepted only on `DESKTOP_COMMUNITY_WRITE` (middleware/desktopToken.ts), and read live on the grant at every
+ * use, so a withdrawal holds from the next call. The app may ask for it; only the box ticked on the consent page grants it.
+ */
+export const COMMUNITY_WRITE_SCOPE = 'community:write';
 /** Every scope the desktop app may hold. */
-export const DESKTOP_SCOPES = [SOURCES_SCOPE, COMMUNITY_READ_SCOPE] as const;
+export const DESKTOP_SCOPES = [SOURCES_SCOPE, COMMUNITY_READ_SCOPE, COMMUNITY_WRITE_SCOPE] as const;
 
 /** The `software_id` the desktop app registers with (RFC 7591), one client per device: what marks a client as the app. */
 export const DESKTOP_SOFTWARE_ID = 'it.lexcraft.app';

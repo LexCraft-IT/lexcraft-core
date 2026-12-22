@@ -1208,6 +1208,8 @@ CREATE TABLE "oauth_grants" (
     "last_used_at" DATETIME,
     "revoked_at" DATETIME,
     "text_consent_version" INTEGER,
+    "community_consent_at" DATETIME,
+    "community_consent_version" INTEGER,
     CONSTRAINT "oauth_grants_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "oauth_grants_client_id_fkey" FOREIGN KEY ("client_id") REFERENCES "oauth_clients" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
