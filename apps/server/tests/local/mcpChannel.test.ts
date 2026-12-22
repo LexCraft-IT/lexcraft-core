@@ -10,6 +10,7 @@ import {
   CONNECT_WINDOW_MS,
   DELETES_PER_DAY,
   CONFIRMATION_HEADER,
+  CALCULATORS_PATH,
   CONNECTION_PATH,
   HELLO_PATH,
   serverProof,
@@ -29,6 +30,7 @@ import {
   type McpClient,
   type McpConnectionRow,
   type McpEventInput,
+  type McpListenerOptions,
   type McpStore,
 } from '../../src/local/mcp';
 
@@ -118,11 +120,11 @@ afterEach(async () => {
   }
 });
 
-async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler) {
+async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler, calculators?: McpListenerOptions['calculators']) {
   const { store, events, connections } = memoryStore();
   const connection = await store.grant('claude-desktop', access, hashToken(TOKEN), new Date());
   const { api, seen } = fakeApi(answer);
-  const listener = mcpListener({ store, api, sources, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
+  const listener = mcpListener({ store, api, sources, calculators, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
   servers.push(listener);
   // Listening before the first request: supertest would otherwise make the server listen a second time on its own.
   if (!listener.listening) await new Promise<void>((resolve) => listener.once('listening', () => resolve()));
@@ -529,6 +531,27 @@ describe('the listener', () => {
     expect((await request(listener).get(HELLO_PATH).query({ hint, nonce: 'short' })).status).toBe(400);
     // Nothing of the token in the hint.
     expect(hint).not.toContain(hashToken(TOKEN).slice(0, 16));
+  });
+
+  it('names the calculators on to a live connection, and lets no AI application change them (G-837)', async () => {
+    const asked: boolean[] = [];
+    const calculators = async (writes: boolean) => { asked.push(writes); return { tools: ['fine_pena'], folder: null }; };
+    const { listener, auth, seen } = await setUp(undefined, undefined, 'read', undefined, calculators);
+    expect((await request(listener).get(CALCULATORS_PATH)).status).toBe(401);
+    expect((await request(listener).get(CALCULATORS_PATH).set(auth)).body).toEqual({ tools: ['fine_pena'], folder: null });
+    // «Solo leggere»: not the ones that write a file.
+    expect(asked).toEqual([false]);
+    for (const path of ['/api/local/calculators', '/api/local/calculators/files', '/api/local/calculators/files/open', CALCULATORS_PATH]) {
+      for (const method of ['put', 'post', 'delete'] as const) expect((await request(listener)[method](path).set(auth).send({})).status, `${method} ${path}`).toBe(404);
+    }
+    expect((await request(listener).get('/api/local/calculators').set(auth)).status).toBe(404);
+    expect(seen).toEqual([]);
+    const full = await setUp(undefined, undefined, 'full', undefined, calculators);
+    await request(full.listener).get(CALCULATORS_PATH).set(full.auth);
+    expect(asked).toEqual([false, true]);
+    // A build without them has no such answer.
+    const none = await setUp();
+    expect((await request(none.listener).get(CALCULATORS_PATH).set(none.auth)).status).toBe(404);
   });
 
   it('lets a read-only connection read, and nothing else', async () => {

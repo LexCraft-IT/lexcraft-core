@@ -502,6 +502,8 @@ const ERROR_NAME = /^[a-z][a-z_]{0,39}$/;
 const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
 export const EVENTS_PATH = '/__lexcraft/mcp/events';
 export const CONNECTION_PATH = '/__lexcraft/mcp/connection';
+/** The calculators the lawyer keeps on, for the MCP process to run beside itself (`calculators/`, G-837). */
+export const CALCULATORS_PATH = '/__lexcraft/mcp/calculators';
 export const HELLO_PATH = '/__lexcraft/mcp/hello';
 /** `POST` asks the lawyer for a file, `GET …/<id>` reads what came of it (`mcpFiles.ts`). */
 export const FILES_PATH = '/__lexcraft/mcp/files';
@@ -523,6 +525,8 @@ export interface McpListenerOptions {
   sources?: RequestHandler;
   /** Whether the glosses are on in this file (`assistant_glosses` and `assistant_passages`): the MCP lists its tool then. */
   glosses?: () => Promise<boolean>;
+  /** The calculators on and the folder for their files (`writes`: the ones that write a file too); without it, 404. */
+  calculators?: (writes: boolean) => Promise<{ tools: string[]; folder: string | null }>;
   now?: () => number;
 }
 
@@ -532,7 +536,7 @@ const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
 const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
 
 /** The handler of the channel's listener (spec §3). */
-export function mcpListener({ store, api, accessToken, files, sources, glosses = async () => false, now = Date.now }: McpListenerOptions): express.Express {
+export function mcpListener({ store, api, accessToken, files, sources, glosses = async () => false, calculators, now = Date.now }: McpListenerOptions): express.Express {
   const listener = express();
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
@@ -598,6 +602,15 @@ export function mcpListener({ store, api, accessToken, files, sources, glosses =
   listener.get(CONNECTION_PATH, (_req, res, next) => {
     glosses().catch(() => false).then((on) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access, glosses: on })).catch(next);
   });
+
+  // To be read only: the choice itself is made in the page alone. A «Solo leggere» connection has the calculations and
+  // not the tools that write a file.
+  if (calculators) {
+    listener.get(CALCULATORS_PATH, (_req, res, next) => {
+      if (overMinute(res.locals.connectionId as string, now())) return refuse(res, 429, { detail: 'Troppe richieste: riprova tra un minuto.', error: 'mcp_rate_limited' });
+      calculators(res.locals.access === 'full').then((answer) => void res.set('Cache-Control', 'no-store').json(answer)).catch(next);
+    });
+  }
 
   // The MCP process's account of a confirmation: only the step, the tool and the connection. A yes about a method and a
   // path that need one is answered with the ticket that lets that one request through.
