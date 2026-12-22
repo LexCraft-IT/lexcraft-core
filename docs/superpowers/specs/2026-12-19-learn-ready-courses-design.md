@@ -1,6 +1,7 @@
 # Learn: ready-made courses for the bar exam (T209, second part)
 
-Date: 19 December 2026. Status: short design, **decided by the owner on 19 December (§6, G-825…G-829)**; to plan and build after the community's cards.
+Date: 19 December 2026. Status: **decided, not built** (§6: G-825…G-829 and the signature on 19 December, G-843 on 21 December
+2026). No question is open. The plan and the migration's reservation come first when it is built.
 
 ## 1. What was asked
 
@@ -8,7 +9,7 @@ Alfred, relaying Guglielmo on 19 December: after the community's cards, courses 
 civile», «penale», «amministrativo» — built from the exam traces (T210), cards and norms, which anyone can enrol in.
 On the empty page, how to ask one's own AI for a course through MCP. In production today: 0 courses, 70 traces, 86
 cards, the switch `lingo_courses` on. This note says how a ready course is built, who curates it and how it is
-updated, then stops for the answers.
+updated.
 
 ## 2. What exists, and what a ready course lacks
 
@@ -49,7 +50,8 @@ updated, then stops for the answers.
      cards are not offered inside a course for now.
 3. **The review** (G-825: «I validatori di Learn»): Learn's validators (`lingoValidatore`) review each module and
    its cards before the course opens, in a queue of their own beside «Da validare»: approve, or a remark the agent
-   answers with a correction. A module opens when every item is approved by a validator. Until the whole course is
+   answers with a correction. An item is approved with **two approvals, of two different validators** (G-843: «Due,
+   come oggi»), the same threshold as a community card's; a module opens when every item has both. Until the whole course is
    approved it is the signer's private course, as today.
 4. **Opening**: an administrator marks it ready (`lingo_corsi.pronto_il`) once the validators approved it; from then
    it is listed to everyone in «Percorsi», «a cura di <the signer's name>», with the date of its last revision.
@@ -68,7 +70,7 @@ updated, then stops for the answers.
 ## 5. How a ready course is updated
 
 - **Corrections in place**: a wrong answer, a stale norm, a better explanation are edited on the signer's account and
-  reviewed by a validator as at the opening;
+  approved again by two validators, as at the opening;
   enrolled learners see the corrected item at their next pass; a card corrected keeps its review history.
 - **New modules** are added at the end of the programme (`moduliPrevisti` grows); a learner who had passed the course
   keeps «superato» and sees the new modules as optional.
@@ -78,7 +80,7 @@ updated, then stops for the answers.
   task for the signer's account, and the affected items say «in revisione» until corrected.
 - Each revision is dated on the course's page («ultima revisione: …»).
 
-## 6. The owner's decisions (19 December 2026, from the dashboard)
+## 6. The owner's decisions (19 and 21 December 2026)
 
 | G | Question | Answer, word for word |
 | --- | --- | --- |
@@ -89,18 +91,18 @@ updated, then stops for the answers.
 | G-827 | The final exam | «Tutti e due» (a written trace under exam conditions, and the quiz on the cards) |
 | G-828 | The community's cards inside a course | «No, per ora solo le schede del percorso» |
 | G-829 | The order | «Prima civile, poi penale e amministrativo» |
+| G-843 | How many approvals make an item valid (21 December) | «Due, come oggi» |
 
-## 7. What the build needs (after the answers)
+## 7. What the build needs
 
 **Steps, in order.** (1) The plan and the migration's reservation. (2) Server, then web, in small pull requests.
 (3) The release. (4) **After the release, by Alfred with Guglielmo:** sign in as `lexcraft-admin`, create its Forum
 profile (pseudonym «LexCraft», qualification «Redazione»), give the account the flag `lingo_redazione`. (5) The
-agent builds «Esame di avvocato: civile» on that account through MCP; Learn's validators review it; an administrator
-opens it. (6) Then penale and amministrativo.
-
+agent builds «Esame di avvocato: civile» on that account through MCP; Learn's validators review it, two approvals an
+item; an administrator opens it. (6) Then penale and amministrativo.
 
 One migration (reserved through Alfred): `users.lingo_redazione`, `lingo_corsi.pronto_il`, `lingo_corsi.firmatario_id`,
-the validators' approval of a module's items, the `ritirato` mark on a module. Server: enrolment of others in a ready course, the dossier's copy, course cards in enrolled learners' review,
+the validators' approvals of a module's items (one row per validator, two needed), the `ritirato` mark on a module. Server: enrolment of others in a ready course, the dossier's copy, course cards in enrolled learners' review,
 the list of ready courses. Web: «Percorsi» lists the ready courses with «Iscriviti»; the empty page explains how to ask
 one's own AI for a course: «Collega la tua app di IA (Impostazioni → Collega un'app AI) e chiedile: “Crea un percorso
 di Learn su …”: userà gli strumenti di LexCraft per scriverlo nel tuo account». The courses' content is written by the
