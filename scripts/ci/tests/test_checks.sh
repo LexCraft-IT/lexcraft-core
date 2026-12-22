@@ -122,4 +122,16 @@ expect 1 "a core's contract with no compat/ to compare with asks for the same co
 mkrepo "$pins/mcp"; gp "$pins/mcp" tag v1.0.0
 gp "$pins/core" submodule add -q "$pins/mcp" apps/mcp; gp "$pins/core" commit -q -m "the MCP server"
 expect 0 "a component at a tag with no contract of its own passes (a release from before the split)" sh "$pins/core/scripts/ci/check_pins.sh" apps/mcp
+
+sizes="$(mktemp -d)"
+trap 'rm -rf "$repo" "$web" "$pins" "$sizes"' EXIT
+git -C "$sizes" init -q
+mkdir "$sizes/app"
+echo short > "$sizes/CLAUDE.md"
+head -c 300 /dev/zero | tr '\0' x > "$sizes/app/CLAUDE.md"
+git -C "$sizes" add -A
+warned() { (cd "$sizes" && sh "$here/check_instruction_size.sh" "$1") | grep -q '^::warning file=app/CLAUDE.md'; }
+expect 0 "an instruction file over the limit is warned about" warned 100
+expect 1 "one under the limit is not" warned 1000
+expect 0 "the warning does not fail the job" sh -c "cd '$sizes' && sh '$here/check_instruction_size.sh' 100"
 exit $fail
