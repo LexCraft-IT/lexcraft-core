@@ -45,12 +45,16 @@ programme, to wait for the user's yes, then to write the dossier, the course, th
 ## 4. Notes in the lessons
 
 - A note is tied to words of a lesson's block: `(start offset, quote)` in the block's plain text, the coordinates the
-  lesson's highlights already use. A block never changes once written, so an anchor holds. The server refuses a note whose
-  quote is not the slice at its offset. Root rule 23 is about `article_text` and is not touched.
+  lesson's highlights already use. A block never changes once written, so an anchor holds. The server
+  checks sizes and that the block is of this course, not that the quote is the slice at its offset: that would need a second
+  parser of the lesson's format, and a wrong place harms only its author. The web underlines the words only where the two
+  agree, and lists every note. Root rule 23 is about `article_text` and is not touched.
 - It belongs to the **enrolment**, not to the course: `lingo_corsi_note`. Publishing a course therefore cannot carry a note.
 - It is personal, not a glossa: no assistant tool reads it, no one else sees it. It is in the account's and the course's
   export, follows the course into the trash and back, and goes with the account.
 - **Highlights stay in the session**, as decided for A1 (§8 there). Only a note is saved, because the user writes it to keep.
+- The privacy notice's row on Learn names cards, reviews, lessons, points and progress; notes are named in the row on study
+  work. Whether the Learn row should name them too is for the owners (§7, 2).
 
 ## 5. Publishing a course (designed, not built)
 
@@ -73,7 +77,10 @@ On top of it, for the community:
    «General courses curated by the community» are the published ones validators have marked «Verificato», per module.
 6. **Withdrawal**: by the author, enrolled learners keep what they have; by a moderator for rights, access ends for everyone (A3, §7).
 
-Proposed migration, reserved in the registry: `20261222140000_lingo_courses_community`.
+The enrolment pull request also has to look at the trash: a course's restore writes back only the author's enrolment, but every
+state, outcome and note of the payload.
+
+The migration's name is taken when the work starts.
 
 ## 6. One's own files (designed, not built)
 
@@ -89,7 +96,7 @@ privacy notice. The proposal keeps the promise's core: **the file itself is stil
 - **Limits:** 10 files a course, 400,000 characters a file. A scan without text is refused with a clear message: no OCR.
 - **Never client documents:** the page says so before the choice of a file. The text is not pseudonymised.
 
-Proposed migration, reserved in the registry: `20261222150000_lingo_course_files`.
+The web has no reader of PDF or DOCX today: this part adds a dependency. The migration's name is taken when the work starts.
 
 **Proposed text for the privacy notice** (Italian, both copies together; not applied by any of these pull requests):
 
@@ -107,7 +114,8 @@ owners to confirm.
 ## 7. What the owners must decide
 
 1. **The list of subjects** (§2). It sets aside G-363 («no» to a new subject, 22 October) and cannot be undone in the database.
-2. **Notes** (§4): saved on the server, while highlights stay in the session. Is the difference right for the user?
+2. **Notes** (§4): saved on the server, while highlights stay in the session. Is the difference right for the user? Does the
+   privacy notice's row on Learn have to name them?
 3. **Who may publish.** A3 asks that the author has passed the course and that no flag is open. Luca asks that a created
    course can be published. Proposal: publish without having passed it, shown as «non verificato», and require the review screen of §5.
 4. **The licence.** G-374 chose CC BY-SA 4.0 for courses because the cards had it; since 19 December cards and Forum are CC BY 4.0.
