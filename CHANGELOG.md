@@ -12,6 +12,49 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.87.0] - 2026-12-22
+
+A decision's passage shared with the community, with a label (massima, principle of law, useful passage), a view of its
+own in the Forum, and the server's check of the quotation, at sharing and again every night. «Collega la tua IA»: the
+desktop app configures eight AI applications, and its MCP serves the sources, the study dossiers, the lawyer's marks and
+the assistant's glosses, on by default there, without an online account. ChatGPT's and VS Code's callbacks are admitted
+at registration. CIMD clients (MCP 2026-07-28) are built and stay off (`OAUTH_CIMD_ENABLED`). The reader's text is wider
+when nothing stands beside it. One migration online, `20261221120000_decision_passage_sharing`; two of the app's local
+database, `20261221143943_decision_passage_sharing` and `20261221161000_mcp_connections_clients`. New settings, both optional:
+`OAUTH_CIMD_ENABLED` and `OAUTH_CIMD_HOSTS`.
+
+Pins: lexcraft-web v1.88.0 (the note 1.87.0), lexcraft-mcp v1.76.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/decision-passages-core — a decision's passage shared with a label, the feed's passages, the server's check of the quotation (T212) (896562124)
+- feat/oauth-cimd — CIMD clients beside registered ones, only listed hosts, behind a switch that stays off (MCP 2026-07-28, T214 D4) (27cd7f441)
+- feat/decision-passages-nightly — the shared passages checked again every night (T212) (55ceb4dbe)
+- feat/local-mcp-sources-channel — the AI's channel lets the sources' reads through, to the sources' routes (T214, phase 1) (d32c4717c)
+- feat/mcp-more-clients — six more AI applications the app may connect (T214, D6) (3728788e6)
+- feat/local-mcp-study-routes — the AI applications' channel serves the study dossiers, never a practice (T216) (2bb6c2373)
+- feat/local-core-reads-switch — the core's own source reads follow the lawyer's switch (T216) (085b989b2)
+- feat/local-mcp-study-marks — the lawyer's marks and the glosses for the app's AI applications (T216, phase 3) (4b5172a85)
+
+### Fixes
+
+- fix/oauth-chatgpt-vscode-callbacks — ChatGPT's and VS Code's callbacks admitted at registration (T214, D3) (59257d8d6)
+- fix/audit-mysql2-vite — mysql2 3.27.0 and vite 8.3.8, the audit is clean again (e886262ce)
+- fix/local-assistant-defaults — the assistant's glosses on by default in the desktop app (G-839) (f44595441)
+
+### Documentation
+
+- docs/decision-passages — shared passages of court decisions, spec and plan (T212) (1543d5a33)
+- docs/local-mcp-sources — the desktop app's MCP serves the sources and study too (T214) (81bae8b61)
+- docs/sync-2026-12-21 — citex reads the public glosses too; three specs built (docs-sync) (75ba4e304)
+- docs/citex-env-example — CITEX_SURFACES and CITEX_DEDUCED in the example environment (c7b3e3372)
+
+### Maintenance
+
+- chore/drop-trial-seed — the browser trial's seed leaves the repository (T209) (7e76a46b9)
+- dependabot/semver — semver 7.8.6 in apps/server (923a5f03d)
+- chore/rerun-unacquired-jobs — the jobs GitHub gave no machine to start again, twice at most (5a1347261)
+
 ## [1.86.0] - 2026-12-21
 
 For Learn: the community's cards, which anyone publishes, everyone votes on and reports, and a validator validates; the
