@@ -130,7 +130,7 @@ tool the bundled version lacks. A kept choice that cannot be read turns nothing 
   hand.
 - **Why not one process for the app**, like the scrapers: mcp-legal-it speaks MCP, not HTTP routes. A shared process
   would need an MCP client in the core and a second channel. Per session it is a child of the MCP process, gone with
-  it. The cost, measured on 22 December 2026 on Apple Silicon: 0.7-1.8 s to start, 105-124 MB of memory, at each AI session.
+  it. The cost, measured on 22 December 2026 on Apple Silicon: 0.7-1.8 s to start, 105-124 MB of memory while it runs.
 
 ### 4.1 The files four tools write (G-838)
 
