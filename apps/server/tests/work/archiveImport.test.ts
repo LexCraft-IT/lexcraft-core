@@ -257,6 +257,28 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     expect(await prisma.workRule.count({ where: { origin: 'lexcraft' } })).toBeGreaterThan(0);
   });
 
+  it('brings in an archive made before the drafts, and one with none', async () => {
+    const noDraft = (work: Record<string, any>) => {
+      work.files = work.files.filter((file: { kind: string }) => file.kind !== 'draft');
+      work.tables.WorkDocumentDraft = { dates: [], bytes: [], rows: [] };
+    };
+    const before = await rewrite(archive, (work) => {
+      noDraft(work);
+      delete work.tables.WorkDocumentDraft;
+      work.version = 1;
+    });
+    for (const [source, name] of [[before, 'secondo'], [await rewrite(archive, noDraft), 'terzo']] as const) {
+      const api = await lawyer(name);
+      const preview = await pickWith(api, '/archive/import/preview', { password: PASSWORD }, source);
+      expect(preview.body).toMatchObject({ badFiles: 0, canApply: true });
+      expect((await api.post(`/archive/import/${preview.body.previewId}/apply`, {})).status).toBe(200);
+      expect(await prisma.workDocumentVersion.count()).toBe(2);
+      expect(await prisma.workDocumentDraft.count()).toBe(0);
+      await emptyWork();
+      newStores();
+    }
+  });
+
   it('uses the password the shell’s keychain keeps, when asked, and only then', async () => {
     const api = await lawyer('secondo');
     const saved = await pickWith(api, '/archive/import/preview', { useSaved: true }, archive, PASSWORD);

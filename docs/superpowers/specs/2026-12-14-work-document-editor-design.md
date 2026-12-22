@@ -5,6 +5,30 @@ It extends `2026-12-07-work-documents-design.md` (the «documents spec», B2) an
 (the «templates spec», B4), and changes nothing online. The shell's side is lexcraft-app's; the page's side is
 lexcraft-web's; this file is the contract the three meet on.
 
+**State, 22 December 2026.** Done: PR 3 of §13, the server's side of drafts, versions, annotated copies, the kind of act and
+its limit. **No page uses it yet**: the app has no document editor (lexcraft-web has the short bar, the sheet and the
+counter, used by the templates' editor, which passes the counter nothing). Decided and not scheduled, in this order:
+
+1. The spike (PR 2), first in a headless browser on the local server, then in the app's own window (WKWebView, WebView2). To
+   be answered: WordCraft web 0.21.0 (9 December, `wordcraft-web-0.21.0.zip`, 44 MB) opens and saves a `.docx` in
+   same-document host mode, `view.focus`, `ui.focusRibbon` and `ui.statusCount` exist there, WebGL2 works where WebGPU does
+   not, typing with accents, what stays in `localStorage`, and whether every byte comes from 127.0.0.1.
+2. The policy (below), with its attack review.
+3. The page for Word (PR 7): the engine fetched at the build with its SHA-256, the bridge, the save every 3-30 s, the hold,
+   the recovery on reopening, «Salva come versione», the counter fed by the engine and by `Editing.limit`.
+4. The same page for PDFs in their annotated copy (PdfCraft).
+5. A trial in the app's window on macOS and Windows before any release.
+
+**The risk of the policy, an estimate made by reading, not by trial: medium.** `'wasm-unsafe-eval'` alone allows compiling
+WebAssembly, not `eval` of JavaScript, so it opens little by itself. What weighs more is what it is for: a large third-party
+engine, in the same document as every practice, that parses files received from others. A flaw in it, or a poisoned release,
+would act with the page's rights: read all of Work through the local server, and write to it. `connect-src 'self'` limits
+where it could send anything, but a navigation is not covered by it. The exact version and SHA-256 cover a changed download,
+not a flaw. The alternative to weigh first is the engine in a frame of another origin of the local server, which sees only
+the one document it is given and keeps the page's policy as it is; the price is a second listener or host name, the
+`postMessage` bridge (WordCraft's `?host=parent` answers only a page of its own origin, so it needs a relay) and the window
+guard of `src/local/guards.ts` for that origin.
+
 ## The owner's answers (14 December, verbatim)
 
 - **G-794**, the editor's bar: «La nostra, corta, con «Tutti i comandi…» per il resto». The bar is drawn by the
