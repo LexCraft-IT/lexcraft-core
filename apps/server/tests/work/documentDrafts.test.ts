@@ -77,8 +77,11 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
       expect(res.status).toBe(201);
       return res.body;
     });
-  const save = (api: Lawyer, id: string, content: Buffer, session = SESSION_A, base = 1, name = `${CANARY}.docx`) =>
-    multipart(api, 'put', `/documents/${id}/draft`, { session, base: String(base) }, { content, name });
+  /** The session's count of its writes, as the page keeps it: every save, commit and discard is later than the last. */
+  let turn = 0;
+  const next = () => (turn += 1);
+  const save = (api: Lawyer, id: string, content: Buffer, session = SESSION_A, base = 1, name = `${CANARY}.docx`, extra: Record<string, string> = {}) =>
+    multipart(api, 'put', `/documents/${id}/draft`, { session, seq: String(next()), base: String(base), ...extra }, { content, name });
   const download = (api: Lawyer, url: string) =>
     request(app).get(`/api/work${url}`).set(authHeader(api.user)).buffer(true).parse((res, done) => {
       const parts: Buffer[] = [];
@@ -163,9 +166,9 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect((await save(api, doc.id, WORD, SESSION_A, 2)).status).toBe(400);
     expect((await save(api, doc.id, WORD, SESSION_A, 0)).status).toBe(400);
     expect((await save(api, doc.id, WORD, 'non-un-uuid')).status).toBe(400);
-    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, base: '1', estraneo: 'x' }, { content: WORD, name: 'a.docx' })).status).toBe(400);
-    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, base: '1' })).body.error).toBe('document_empty');
-    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, base: '1' }, { content: Buffer.alloc(0), name: 'vuoto.docx' })).status).toBe(400);
+    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, seq: '1', base: '1', estraneo: 'x' }, { content: WORD, name: 'a.docx' })).status).toBe(400);
+    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, seq: '1', base: '1' })).body.error).toBe('document_empty');
+    expect((await multipart(api, 'put', `/documents/${doc.id}/draft`, { session: SESSION_A, seq: '1', base: '1' }, { content: Buffer.alloc(0), name: 'vuoto.docx' })).status).toBe(400);
     // Declared too large: refused before it is read, and no event says so (a draft is no import).
     await api.get('/status');
     const large = await request(app).put(`/api/work/documents/${doc.id}/draft`).set(authHeader(api.user)).set('Content-Type', 'multipart/form-data; boundary=x').set('Content-Length', String(200 * 1024 * 1024)).send('');
@@ -185,8 +188,8 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect((await other.get(`/documents/${doc.id}/editing`)).status).toBe(404);
     expect((await other.get(`/documents/${doc.id}/editing/content`)).status).toBe(404);
     expect((await other.post(`/documents/${doc.id}/draft/hold`, { session: SESSION_A })).status).toBe(404);
-    expect((await other.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-close' })).status).toBe(404);
-    expect((await other.del(`/documents/${doc.id}/draft?session=${SESSION_A}`)).status).toBe(404);
+    expect((await other.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-close' })).status).toBe(404);
+    expect((await other.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}`)).status).toBe(404);
     expect((await other.post(`/documents/${doc.id}/annotated-copy`, { number: 1 })).status).toBe(404);
     expect(await prisma.workDocumentDraft.count()).toBe(1);
   });
@@ -206,8 +209,8 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     const refused = await save(api, doc.id, Buffer.from('due'), SESSION_B);
     expect([refused.status, refused.body.error]).toEqual([409, 'document_held']);
     expect((await api.post(`/documents/${doc.id}/draft/hold`, { session: SESSION_B })).body.error).toBe('document_held');
-    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_B, version: 1, source: 'editor-close' })).body.error).toBe('document_held');
-    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_B}`)).body.error).toBe('document_held');
+    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_B, seq: next(), version: 1, source: 'editor-close' })).body.error).toBe('document_held');
+    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_B}&seq=${next()}`)).body.error).toBe('document_held');
     expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('uno'));
     await prisma.workDocumentDraft.update({ where: { documentId: doc.id }, data: { heldUntil: new Date(Date.now() + 5000) } });
     const renewed = await api.post(`/documents/${doc.id}/draft/hold`, { session: SESSION_A });
@@ -215,8 +218,11 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(new Date(renewed.body.heldUntil).getTime() - Date.now()).toBeGreaterThan(110_000);
     // After it expired it is nobody's: editing opens it, and the first save by another session takes it.
     await expire(doc.id);
-    expect((await api.get(`/documents/${doc.id}/editing`)).body).toMatchObject({ from: 'draft', readOnly: false, heldBy: null });
-    expect((await save(api, doc.id, Buffer.from('tre'), SESSION_B)).status).toBe(200);
+    const opened = (await api.get(`/documents/${doc.id}/editing`)).body;
+    expect(opened).toMatchObject({ from: 'draft', readOnly: false, heldBy: null, draft: (await draftRow(doc.id))!.id });
+    // It names the draft it opened: it goes on with that text, and no version is made of it.
+    expect((await save(api, doc.id, Buffer.from('tre'), SESSION_B, 1, 'atto.docx', { draft: opened.draft })).status).toBe(200);
+    expect(await prisma.workDocumentVersion.count({ where: { documentId: doc.id } })).toBe(1);
     expect(await draftRow(doc.id)).toMatchObject({ session: SESSION_B, baseNumber: 1 });
     // The session that came back after it was taken gets `document_held`, and keeps nothing of its own on the store.
     const stored = readdirSync(dir).length;
@@ -241,7 +247,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(await prisma.workChange.count({ where: { entity: { contains: 'draft' } } })).toBe(0);
     const held = await save(api, doc.id, Buffer.from(`${CANARY} altra`), SESSION_B, 1, `${CANARY} altra.docx`);
     expect(JSON.stringify(held.body)).not.toContain(CANARY);
-    const committed = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, note: `${CANARY} nota`, source: 'editor-manual' });
+    const committed = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, note: `${CANARY} nota`, source: 'editor-manual' });
     expect(committed.status).toBe(201);
     const after = await events(api);
     // The commit is a new version, recorded as one: counts and closed names.
@@ -249,7 +255,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(JSON.stringify(after)).not.toContain(CANARY);
     expect(JSON.stringify(await prisma.workChange.findMany())).not.toContain(CANARY);
     // The refusals of a missing draft, a stale version and an unknown session.
-    const none = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 2, source: 'editor-close' });
+    const none = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 2, source: 'editor-close' });
     expect([none.status, none.body.error]).toEqual([409, 'document_draft_missing']);
     expect(JSON.stringify(none.body)).not.toContain(CANARY);
   });
@@ -262,9 +268,9 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect((await save(api, doc.id, text, SESSION_A, 1, `${CANARY} seconda.docx`)).status).toBe(200);
     const draft = (await draftRow(doc.id))!;
     // A stale document version, and a session that does not hold it: nothing is made.
-    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 9, source: 'editor-close' })).body.error).toBe('version_conflict');
+    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 9, source: 'editor-close' })).body.error).toBe('version_conflict');
     expect(await prisma.workDocumentVersion.count({ where: { documentId: doc.id } })).toBe(1);
-    const res = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, note: '  Dopo la riunione  ', source: 'editor-manual' });
+    const res = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, note: '  Dopo la riunione  ', source: 'editor-manual' });
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({ id: doc.id, currentVersion: 2, version: 2, size: text.length, name: `${CANARY} atto.docx` });
     expect(res.body.versions[0]).toMatchObject({ number: 2, fileName: `${CANARY} seconda.docx`, note: 'Dopo la riunione', source: 'editor-manual', baseNumber: 1, signature: null });
@@ -280,7 +286,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     for (const name of readdirSync(dir)) expect(readFileSync(path.join(dir, name)).includes(CANARY)).toBe(false);
     // The editor opens the version now; a commit with no draft is refused.
     expect((await api.get(`/documents/${doc.id}/editing`)).body).toMatchObject({ from: 'version', number: 2 });
-    const again = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 2, source: 'editor-close' });
+    const again = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 2, source: 'editor-close' });
     expect([again.status, again.body.error]).toEqual([409, 'document_draft_missing']);
     // Logged as a new version is: the number, never a name or a note.
     const log = await changesOf('document', practice.code);
@@ -300,7 +306,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     // Meanwhile a version is uploaded by hand.
     const hand = await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content: Buffer.from('del collega'), name: 'atto.docx' });
     expect(hand.status).toBe(201);
-    const closed = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 2, source: 'editor-close' });
+    const closed = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 2, source: 'editor-close' });
     expect(closed.status).toBe(201);
     expect(closed.body.currentVersion).toBe(3);
     expect(closed.body.versions[0]).toMatchObject({ number: 3, note: 'Da v1', source: 'editor-close', baseNumber: 1 });
@@ -310,7 +316,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     // With a note of the lawyer's, it follows.
     expect((await save(api, doc.id, Buffer.from('ancora'), SESSION_A, 3)).status).toBe(200);
     await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '3' }, { content: Buffer.from('un altro'), name: 'atto.docx' });
-    const noted = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 4, note: 'rivista', source: 'editor-manual' });
+    const noted = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 4, note: 'rivista', source: 'editor-manual' });
     expect(noted.body.versions[0].note).toBe('Da v3: rivista');
   });
 
@@ -320,24 +326,24 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     const doc = await upload(api, practice.code, Buffer.from('vecchio formato'), 'Atto di citazione.doc');
     expect((await api.get(`/documents/${doc.id}/editing`)).body.editor).toBe('wordcraft');
     expect((await save(api, doc.id, Buffer.from('nuovo formato'), SESSION_A, 1, 'Atto di citazione.docx')).status).toBe(200);
-    const done = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-close' });
+    const done = await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-close' });
     expect(done.body).toMatchObject({ name: 'Atto di citazione.docx', type: 'word', version: 2 });
     expect(done.body.versions[0].fileName).toBe('Atto di citazione.docx');
     // A document named by its lawyer is not renamed: the name is a label.
     const labelled = await upload(api, practice.code, Buffer.from('vecchio'), 'scansione.doc', { name: 'Procura speciale' });
     await save(api, labelled.id, Buffer.from('nuovo'), SESSION_A, 1, 'scansione.docx');
-    expect((await api.post(`/documents/${labelled.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-close' })).body.name).toBe('Procura speciale');
+    expect((await api.post(`/documents/${labelled.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-close' })).body.name).toBe('Procura speciale');
   });
 
   it('discards a draft: it and its file go, nothing else changes', async () => {
     const api = await lawyer();
     const { practice } = await made(api);
     const doc = await upload(api, practice.code, WORD, 'atto.docx');
-    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}`)).status).toBe(204);
+    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}`)).status).toBe(204);
     expect((await save(api, doc.id, Buffer.from('bozza'), SESSION_A)).status).toBe(200);
     const draft = (await draftRow(doc.id))!;
     expect((await api.del(`/documents/${doc.id}/draft`)).status).toBe(400);
-    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}`)).status).toBe(204);
+    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}`)).status).toBe(204);
     expect(await draftRow(doc.id)).toBeNull();
     expect(readdirSync(dir)).not.toContain(draft.id);
     const now = (await api.get(`/documents/${doc.id}`)).body;
@@ -357,7 +363,7 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(readdirSync(dir)).toContain(draft.id);
     expect((await api.get(`/documents/${doc.id}/editing`)).status).toBe(404);
     expect((await save(api, doc.id, Buffer.from('altra'))).status).toBe(404);
-    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 2, source: 'editor-close' })).status).toBe(404);
+    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 2, source: 'editor-close' })).status).toBe(404);
     const { recoverDrafts } = await import('../../src/work/documents/recoverDrafts');
     expect(await recoverDrafts(() => undefined)).toBe(0);
     expect(await draftRow(doc.id)).toMatchObject({ id: draft.id });
@@ -457,10 +463,10 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     try {
       expect((await save(api, doc.id, Buffer.from('due'), SESSION_A)).status).toBe(200);
       gone.push((await draftRow(doc.id))!.id);
-      expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-manual' })).status).toBe(201);
+      expect((await api.post(`/documents/${doc.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-manual' })).status).toBe(201);
       expect((await save(api, doc.id, Buffer.from('tre'), SESSION_A, 2)).status).toBe(200);
       gone.push((await draftRow(doc.id))!.id);
-      expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}`)).status).toBe(204);
+      expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}`)).status).toBe(204);
       expect(readdirSync(dir)).toEqual(expect.arrayContaining(gone));
     } finally {
       releaseArchiveLock();
@@ -482,6 +488,89 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     expect(await draftRow(doc.id)).toMatchObject({ id: draft.id, version: draft.version });
     expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('salvata'));
     expect((await save(api, doc.id, Buffer.from('riprovata'), SESSION_A)).status).toBe(200);
+  });
+
+  it('keeps as a version the text of another window, when a session that never saw it takes over', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    expect((await save(api, doc.id, Buffer.from('testo di A'), SESSION_A)).status).toBe(200);
+    await expire(doc.id);
+    // B opened version 1 before A saved: it names no draft, and its save puts none of A's text aside unseen.
+    const saved = await save(api, doc.id, Buffer.from('testo di B'), SESSION_B);
+    expect(saved.status).toBe(200);
+    expect(saved.body.document.versions[0]).toMatchObject({ number: 2, source: 'editor-recovered', note: 'Bozza salvata prima di una modifica successiva' });
+    expect((await download(api, `/documents/${doc.id}/content?number=2`)).body).toEqual(Buffer.from('testo di A'));
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('testo di B'));
+    // Nor is another's draft thrown away without naming it.
+    await expire(doc.id);
+    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}`)).body.error).toBe('document_held');
+    expect((await api.del(`/documents/${doc.id}/draft?session=${SESSION_A}&seq=${next()}&draft=${(await draftRow(doc.id))!.id}`)).status).toBe(204);
+  });
+
+  it('refuses a save that arrives after a later one, after the commit or after the discard: no old text comes back', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    const session = randomUUID();
+    const at = (seq: number, text: string, base = 1) => multipart(api, 'put', `/documents/${doc.id}/draft`, { session, seq: String(seq), base: String(base) }, { content: Buffer.from(text), name: 'atto.docx' });
+    expect((await at(2, 'nuovo')).status).toBe(200);
+    expect((await at(1, 'vecchio')).body.error).toBe('document_draft_superseded');
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).body).toEqual(Buffer.from('nuovo'));
+    expect((await api.post(`/documents/${doc.id}/draft/commit`, { session, seq: 4, version: 1, source: 'editor-manual' })).status).toBe(201);
+    expect((await at(3, 'vecchio')).body.error).toBe('document_draft_superseded');
+    expect(await draftRow(doc.id)).toBeNull();
+    // A discard with no draft yet, the first save still on its way.
+    expect((await api.del(`/documents/${doc.id}/draft?session=${session}&seq=6`)).status).toBe(204);
+    expect((await at(5, 'scartato', 2)).body.error).toBe('document_draft_superseded');
+    expect(await draftRow(doc.id)).toBeNull();
+    // Truly at once: whatever order they finish in, the discard wins over the save sent before it.
+    const [, discarded] = await Promise.all([at(7, 'scartato', 2), api.del(`/documents/${doc.id}/draft?session=${session}&seq=8`)]);
+    expect(discarded.status === 204 || discarded.body.error === 'document_draft_superseded').toBe(true);
+    if (discarded.status === 204) expect(await draftRow(doc.id)).toBeNull();
+  });
+
+  it('makes a version of the draft before a file of another kind goes over the document, which stays on top untouched', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    for (const [name, content] of [['depositato.pdf', PDF], ['atto.docx.p7m', Buffer.from('busta')]] as const) {
+      const doc = await upload(api, practice.code, WORD, 'atto.docx');
+      expect((await save(api, doc.id, Buffer.from('scritto e non chiuso'))).status).toBe(200);
+      const res = await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content, name });
+      expect(res.status).toBe(201);
+      expect(res.body.versions.map((version: { number: number; source: string | null }) => [version.number, version.source])).toEqual([[3, null], [2, 'editor-recovered'], [1, null]]);
+      expect((await download(api, `/documents/${doc.id}/content?number=2`)).body).toEqual(Buffer.from('scritto e non chiuso'));
+      expect((await download(api, `/documents/${doc.id}/content`)).body).toEqual(content);
+      expect(await draftRow(doc.id)).toBeNull();
+    }
+    // A stale upload changes nothing, the draft included; one of the same kind leaves the draft where it is.
+    const doc = await upload(api, practice.code, WORD, 'atto.docx');
+    await save(api, doc.id, Buffer.from('bozza'));
+    expect((await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '9' }, { content: PDF, name: 'a.pdf' })).status).toBe(409);
+    expect((await multipart(api, 'post', `/documents/${doc.id}/versions`, { version: '1' }, { content: WORD, name: 'b.docx' })).status).toBe(201);
+    expect(await draftRow(doc.id)).not.toBeNull();
+    expect((await api.get(`/documents/${doc.id}`)).body.currentVersion).toBe(2);
+  });
+
+  it('refuses a draft of another kind than its document, which would lock it out of its editor', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const word = await upload(api, practice.code, WORD, 'atto.docx');
+    expect((await save(api, word.id, PDF, SESSION_A, 1, 'atto.docx')).body.error).toBe('document_not_editable');
+    const original = await upload(api, practice.code, PDF, 'atto.pdf');
+    const copy = (await api.post(`/documents/${original.id}/annotated-copy`, { number: 1 })).body;
+    expect((await save(api, copy.id, Buffer.from('qualsiasi'), SESSION_A, 1, 'blob')).body.error).toBe('document_not_editable');
+    expect(await draftRow(copy.id)).toBeNull();
+  });
+
+  it('frees a hold written before the clock went back, and gives a converted draft its new extension', async () => {
+    const api = await lawyer();
+    const { practice } = await made(api);
+    const doc = await upload(api, practice.code, Buffer.from('vecchio formato'), 'Atto.doc');
+    expect((await save(api, doc.id, Buffer.from('convertito'), SESSION_A, 1, 'Atto.docx')).status).toBe(200);
+    expect((await download(api, `/documents/${doc.id}/editing/content`)).headers['content-disposition']).toContain('Atto.docx');
+    await prisma.workDocumentDraft.update({ where: { documentId: doc.id }, data: { heldUntil: new Date(Date.now() + 3 * 60 * 60 * 1000) } });
+    expect((await api.get(`/documents/${doc.id}/editing`)).body).toMatchObject({ readOnly: false, heldBy: null });
   });
 
   // --- Originals ------------------------------------------------------------------------------------------------------
@@ -570,19 +659,19 @@ describe.skipIf(!onLocalFile)("the editor's drafts, versions and annotated copie
     const refused = await save(api, original.id, PDF);
     expect([refused.status, refused.body.error, refused.body.copy]).toEqual([409, 'document_original', { id: copy.id, number: 1, trashed: false }]);
     expect(JSON.stringify(refused.body)).not.toContain(CANARY);
-    expect((await api.post(`/documents/${original.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-close' })).body.error).toBe('document_draft_missing');
+    expect((await api.post(`/documents/${original.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-close' })).body.error).toBe('document_draft_missing');
     // The copy's draft: PdfCraft's save goes there.
     const annotated = Buffer.from(`${PDF.toString('latin1')}% annotazione\n`, 'latin1');
     expect((await save(api, copy.id, annotated, SESSION_A, 1, 'annotato.pdf')).status).toBe(200);
     expect((await api.get(`/documents/${copy.id}/editing`)).body).toMatchObject({ from: 'draft', editor: 'pdfcraft' });
-    expect((await api.del(`/documents/${copy.id}/draft?session=${SESSION_A}`)).status).toBe(204);
+    expect((await api.del(`/documents/${copy.id}/draft?session=${SESSION_A}&seq=${next()}`)).status).toBe(204);
     const afterDiscard = (await api.get(`/documents/${copy.id}`)).body;
     expect(afterDiscard).toMatchObject({ currentVersion: 1 });
     expect((await download(api, `/documents/${copy.id}/content`)).body).toEqual(PDF);
     // Saved and closed: version 2 of the copy; the original is the same, hash for hash, and has one version.
     const originalBefore = (await prisma.workDocumentVersion.findMany({ where: { documentId: original.id } })).map((row) => [row.id, row.sha256, Buffer.from(row.wrappedKey).toString('hex')]);
     expect((await save(api, copy.id, annotated, SESSION_A, 1, 'annotato.pdf')).status).toBe(200);
-    const closed = await api.post(`/documents/${copy.id}/draft/commit`, { session: SESSION_A, version: 1, source: 'editor-close' });
+    const closed = await api.post(`/documents/${copy.id}/draft/commit`, { session: SESSION_A, seq: next(), version: 1, source: 'editor-close' });
     expect(closed.status).toBe(201);
     expect(closed.body.versions[0]).toMatchObject({ number: 2, source: 'editor-close', baseNumber: 1, size: annotated.length });
     expect((await download(api, `/documents/${original.id}/content`)).body).toEqual(PDF);

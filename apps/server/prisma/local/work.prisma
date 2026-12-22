@@ -901,7 +901,7 @@ model WorkDocument {
   deletedAt    DateTime? @map("deleted_at") /// class: personal; mirror: confirm
   // The editor's (spec 2026-12-14-work-document-editor-design §1.2). What document and version this one was made from,
   // and how (`annotations`: a PDF's annotated copy; `pdf`: a Word document exported to PDF); the kind of act, for the
-  // limit of D.M. 110/2023 (§7). `copyOfId` is not a relation: SQLite would rebuild the table to add one.
+  // limit of D.M. 110/2023 (§7). `copyOfId` is not a relation: it stays when the original is deleted for good.
   copyOfId     String?   @map("copy_of_id") /// class: non-personal; mirror: yes
   copyOfNumber Int?      @map("copy_of_number") /// class: non-personal; mirror: yes
   madeBy       String?   @map("made_by") /// class: non-personal; mirror: yes

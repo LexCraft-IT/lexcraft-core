@@ -202,7 +202,7 @@ export const ACTIVITY = {
   },
   /** A document renamed, moved, dated or linked: which fields changed, never their values. `sorted`: it left «Da smistare». */
   document_updated: {
-    version: 1,
+    version: 2,
     schema: z.object({
       result: documentResult,
       fields: z.array(z.enum(['name', 'folder', 'date', 'proceeding', 'event', 'actType'])).max(6),

@@ -4,14 +4,14 @@ import type { WorkDocument, WorkDocumentDraft, WorkDocumentVersion } from '../..
 import { AppError } from '../../middleware/errorHandler';
 import type { DocumentDetail, DraftHold, DraftSaved, Editing } from '../contract';
 import { editorOf, typeOf, type DocumentPreviewKind } from '../documents/files';
-import { afterArchive } from '../archive/lock';
+import { assertTurn, takeTurn } from '../documents/draftOrder';
 import { limitOf } from '../documents/limit';
 import { recorded, versionFacts, type DocumentFacts } from '../documents/record';
-import { MissingFile, readVersionFile, removeVersionFile, type WorkStore } from '../documents/store';
+import { MissingFile, readVersionFile, removeVersionFile } from '../documents/store';
 import * as v from '../validation';
 import { assertUpdated, assertVersion, inWork, STALE_COPY, todayRome, type WorkTx } from './common';
 import {
-  around, detail, fileFacts, iso, liveDocument, logDocument, NOT_FOUND, practiceCodeOf, requireWorkStore, seenFile, storeFile, versionUploadSchema, type Upload,
+  around, detail, dropFile, fileFacts, iso, liveDocument, logDocument, NOT_FOUND, practiceCodeOf, requireWorkStore, seenFile, storeFile, versionUploadSchema, type Upload,
 } from './documents';
 import { selfOf } from './people';
 
@@ -35,18 +35,23 @@ import { selfOf } from './people';
 export const HOLD_MS = 2 * 60 * 1000;
 /** The note of a version a launch made from a draft nobody committed. */
 export const RECOVERED_NOTE = "Salvata alla riapertura dell'app";
+/** The note of a version made of a draft another window, or a file of another kind, was about to put aside. */
+export const KEPT_NOTE = 'Bozza salvata prima di una modifica successiva';
 
+/** The session's own count of its writes on the draft (`../documents/draftOrder.ts`). */
+const seq = z.coerce.number().int().min(1, { message: 'Ordine non valido.' }).max(1_000_000_000, { message: 'Ordine non valido.' });
 const sessionId = v.uuid.transform((value) => value.toLowerCase());
 
 /** The fields of `PUT /documents/:id/draft`, as multipart text beside the part `file`. */
-export const putDraftSchema = z.object({ session: sessionId, base: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000, { message: 'Versione non valida.' }) }).strict();
+export const putDraftSchema = z.object({ session: sessionId, seq, draft: v.uuid.optional(), base: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000, { message: 'Versione non valida.' }) }).strict();
 export const holdDraftSchema = z.object({ session: sessionId }).strict();
 /** `session` is the editor's own, when it opens the document again (the page reloaded): its own hold does not lock it out. */
 export const editingQuerySchema = z.object({ session: sessionId.optional() }).strict();
-export const discardDraftQuerySchema = z.object({ session: sessionId }).strict();
+export const discardDraftQuerySchema = z.object({ session: sessionId, seq, draft: v.uuid.optional() }).strict();
 export const commitDraftSchema = z
   .object({
     session: sessionId,
+    seq,
     version: v.version,
     // The same note as a version's, refused past 300 characters; null is none.
     note: z.preprocess((value) => (value === null ? undefined : value), versionUploadSchema.shape.note),
@@ -58,6 +63,7 @@ export const annotatedCopySchema = z.object({ number: z.number().int().min(1, { 
 const NO_SUCH_VERSION = 'Il documento non ha questa versione.';
 const NOT_EDITABLE = "Questo documento non si apre nell'editor: si scarica e si apre con il suo programma.";
 const ORIGINAL = "L'originale non si modifica: le annotazioni vanno nella sua copia.";
+const OTHER_KIND = 'Il file salvato non è del tipo di questo documento.';
 const HELD = "La bozza è aperta in un'altra finestra.";
 const DRAFT_MISSING = 'Non c\'è una bozza da salvare come versione.';
 const COPY_TRASHED = 'La copia annotata di questa versione è nel cestino: ripristinarla.';
@@ -109,7 +115,9 @@ async function assertEditable(tx: WorkTx, row: WorkDocument, current: WorkDocume
 /** Whose a draft is, for a session: its own, another's still holding it, or one whose hold has expired. */
 function holdOf(draft: Pick<WorkDocumentDraft, 'session' | 'heldUntil'>, session: string | null, now: Date): 'mine' | 'other' | 'free' {
   if (session !== null && draft.session === session) return 'mine';
-  return draft.heldUntil.getTime() > now.getTime() ? 'other' : 'free';
+  // A hold further off than two minutes was written before the clock went back: it holds nothing.
+  const left = draft.heldUntil.getTime() - now.getTime();
+  return left > 0 && left <= HOLD_MS ? 'other' : 'free';
 }
 
 const heldUntil = (now: Date): Date => new Date(now.getTime() + HOLD_MS);
@@ -117,23 +125,9 @@ const heldUntil = (now: Date): Date => new Date(now.getTime() + HOLD_MS);
 const draftOf = (tx: WorkTx, documentId: string): Promise<WorkDocumentDraft | null> => tx.workDocumentDraft.findUnique({ where: { documentId } });
 
 const missingStoreFile = (error: unknown): never => {
-  if (error instanceof MissingFile) throw new AppError(503, STORE_FILE_MISSING, 'document_store_unavailable');
+  if (error instanceof MissingFile) throw new AppError(503, STORE_FILE_MISSING, 'document_file_missing');
   throw error;
 };
-
-/**
- * Removes a draft's file nobody names any more: its row moved on, or went. Not awaited by the answer when an export is
- * reading the store (`afterArchive`); one that cannot be removed is the sweep's.
- */
-const dropDraftFile = (store: WorkStore, id: string): Promise<void> =>
-  new Promise((resolve) => {
-    let ran = false;
-    afterArchive(() => {
-      ran = true;
-      void removeVersionFile(store, id).catch(() => undefined).then(() => resolve());
-    });
-    if (!ran) resolve();
-  });
 
 // --- What the editor opens (§2.3, §5, §7) ---------------------------------------------------------------------------------
 
@@ -155,6 +149,7 @@ export function editing(userId: string, id: string, session?: string): Promise<E
     return {
       document: await detail(tx, row),
       from: draft ? 'draft' : 'version',
+      draft: draft?.id ?? null,
       number: draft ? draft.baseNumber : current.number,
       readOnly: editor === null || original || held,
       heldBy: held ? 'other-session' : null,
@@ -172,19 +167,24 @@ export function editing(userId: string, id: string, session?: string): Promise<E
 export function editingContent(userId: string, id: string): Promise<{ name: string; content: Buffer }> {
   return recorded(userId, 'document_opened', { fileType: null, preview: null, bytes: 0, current: false }, async (seen) => {
     const store = requireWorkStore();
-    const found = await inWork(userId, async (tx, registerId) => {
+    const find = () => inWork(userId, async (tx, registerId) => {
       const row = await liveDocument(tx, registerId, id);
       const current = await lastVersion(tx, row.id);
       const editor = editorOfVersion(current);
       const draft = editor === null || isOriginal(row, editor) ? null : await draftOf(tx, row.id);
       const source = draft ?? current;
       Object.assign(seen, { fileType: typeOf(source.fileName), preview: draft ? null : (current.preview as DocumentPreviewKind | null), bytes: source.size, current: true });
-      return { name: row.name, id: source.id, wrappedKey: source.wrappedKey };
+      // A draft the editor converted is no longer what the document's name says (`.doc` saved as `.docx`).
+      return { name: draft ? (swapExtension(row.name, current.fileName, draft.fileName) ?? row.name) : row.name, id: source.id, wrappedKey: source.wrappedKey };
     });
+    const found = await find();
     try {
       return { name: found.name, content: await readVersionFile(store, found.id, found.wrappedKey) };
     } catch (error) {
-      return missingStoreFile(error);
+      // A save may have moved the draft to a new file between the row and the file: read once more, where it is now.
+      const now = await find();
+      if (now.id === found.id) return missingStoreFile(error);
+      return { name: now.name, content: await readVersionFile(store, now.id, now.wrappedKey).catch(missingStoreFile) };
     }
   });
 }
@@ -192,14 +192,18 @@ export function editingContent(userId: string, id: string): Promise<{ name: stri
 // --- A draft: save, hold, discard -------------------------------------------------------------------------------------
 
 /**
- * What a save checks, before and after the file is written: the document is one the editor writes (§4, §5), the version it
- * started from is one the document has, and no other session holds the draft.
+ * What a save checks, before and after the file is written: the document is one the editor writes (§4, §5), the file is one
+ * the same editor opens again (never another kind under a draft: it would lock the document out of its editor), the version
+ * it started from is one the document has, no other session holds the draft, and no later write of its own overtook it.
  */
-async function checkSave(tx: WorkTx, row: WorkDocument, session: string, base: number, now: Date): Promise<WorkDocumentDraft | null> {
-  await assertEditable(tx, row, await lastVersion(tx, row.id));
-  if (!(await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number: base }, select: { id: true } }))) throw new AppError(400, NO_SUCH_VERSION);
+async function checkSave(tx: WorkTx, row: WorkDocument, input: z.infer<typeof putDraftSchema>, facts: ReturnType<typeof fileFacts>, now: Date): Promise<WorkDocumentDraft | null> {
+  assertTurn(row.id, input.session, input.seq);
+  const current = await lastVersion(tx, row.id);
+  await assertEditable(tx, row, current);
+  if (editorOf(facts.fileName, facts.preview) !== editorOfVersion(current)) throw new AppError(409, OTHER_KIND, 'document_not_editable');
+  if (!(await tx.workDocumentVersion.findFirst({ where: { documentId: row.id, number: input.base }, select: { id: true } }))) throw new AppError(400, NO_SUCH_VERSION);
   const draft = await draftOf(tx, row.id);
-  if (draft && holdOf(draft, session, now) === 'other') throw new AppError(409, HELD, 'document_held');
+  if (draft && holdOf(draft, input.session, now) === 'other') throw new AppError(409, HELD, 'document_held');
   return draft;
 }
 
@@ -217,14 +221,27 @@ export async function putDraft(userId: string, id: string, input: z.infer<typeof
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
   const store = requireWorkStore();
   const facts = fileFacts(upload);
-  await inWork(userId, async (tx, registerId) => void (await checkSave(tx, await liveDocument(tx, registerId, id), input.session, input.base, new Date())));
+  takeTurn(id, input.session, input.seq);
+  const left = await inWork(userId, async (tx, registerId) => {
+    const draft = await checkSave(tx, await liveDocument(tx, registerId, id), input, facts, new Date());
+    return draft && draft.session !== input.session && draft.id !== input.draft ? draft.id : null;
+  });
+  // Another session's text, its hold expired, that this one never opened: a version of its own before it is replaced.
+  if (left) {
+    await commitFromDraft(userId, id, { session: null, version: null, source: 'editor-recovered', note: KEPT_NOTE, draftId: left }).catch((error: unknown) => {
+      // Its file is gone: there is no text to keep. Anything else keeps the draft, and refuses the save.
+      if (!(error instanceof AppError && error.code === 'document_file_missing')) throw error;
+    });
+  }
   const draftId = randomUUID();
   const wrappedKey = await storeFile(store, draftId, upload.buffer);
   try {
     const { saved, replaced } = await inWork(userId, async (tx, registerId, selfMemberId) => {
       const row = await liveDocument(tx, registerId, id);
       const now = new Date();
-      const draft = await checkSave(tx, row, input.session, input.base, now);
+      const draft = await checkSave(tx, row, input, facts, now);
+      // Taken by a third session in between: its text is not this one's to replace.
+      if (draft && draft.session !== input.session && draft.id !== input.draft && draft.id !== left) throw new AppError(409, HELD, 'document_held');
       const memberId = selfOf(selfMemberId);
       const data = { memberId, fileName: facts.fileName, size: facts.size, sha256: facts.sha256, wrappedKey, session: input.session, heldUntil: heldUntil(now) };
       if (draft) {
@@ -234,9 +251,9 @@ export async function putDraft(userId: string, id: string, input: z.infer<typeof
         await tx.workDocumentDraft.create({ data: { ...data, id: draftId, registerId, documentId: row.id, baseNumber: input.base } });
       }
       const written = await tx.workDocumentDraft.findUniqueOrThrow({ where: { id: draftId }, select: { size: true, updatedAt: true } });
-      return { replaced: draft?.id ?? null, saved: { draft: { size: written.size, updatedAt: iso(written.updatedAt) }, document: await detail(tx, row) } };
+      return { replaced: draft?.id ?? null, saved: { draft: { id: draftId, size: written.size, updatedAt: iso(written.updatedAt) }, document: await detail(tx, row) } };
     });
-    if (replaced) await dropDraftFile(store, replaced);
+    if (replaced) await dropFile(store, replaced);
     return saved;
   } catch (error) {
     await removeVersionFile(store, draftId).catch(() => undefined);
@@ -264,19 +281,22 @@ export function holdDraft(userId: string, id: string, input: z.infer<typeof hold
 
 /**
  * `DELETE /documents/:id/draft?session=`, «Scarta le modifiche»: the draft and its file go, nothing else changes. Without a
- * draft there is nothing to discard. Another session's draft is discarded only after its hold expired.
+ * draft there is nothing to discard. Another session's draft is discarded only after its hold expired, and only naming it
+ * (`draft`, as `GET …/editing` gave it): nobody throws away a text they did not open.
  */
-export async function discardDraft(userId: string, id: string, session: string): Promise<void> {
+export async function discardDraft(userId: string, id: string, input: z.infer<typeof discardDraftQuerySchema>): Promise<void> {
   const store = requireWorkStore();
+  takeTurn(id, input.session, input.seq);
   const gone = await inWork(userId, async (tx, registerId) => {
     const row = await liveDocument(tx, registerId, id);
     const draft = await draftOf(tx, row.id);
     if (!draft) return null;
-    if (holdOf(draft, session, new Date()) === 'other') throw new AppError(409, HELD, 'document_held');
+    const hold = holdOf(draft, input.session, new Date());
+    if (hold === 'other' || (hold === 'free' && draft.id !== input.draft)) throw new AppError(409, HELD, 'document_held');
     assertUpdated((await tx.workDocumentDraft.deleteMany({ where: { id: draft.id, version: draft.version } })).count);
     return draft.id;
   });
-  if (gone) await dropDraftFile(store, gone);
+  if (gone) await dropFile(store, gone);
 }
 
 // --- A draft becomes a version (§2.1, §2.2) ----------------------------------------------------------------------------
@@ -294,6 +314,15 @@ export interface DraftCommit {
 
 const extensionOf = (name: string): string => (name.includes('.') ? (name.toLowerCase().split('.').pop() ?? '') : '');
 
+/** The document's name with the extension the editor gave the file, its label kept (§4); null when nothing changes. */
+function swapExtension(name: string, from: string, to: string): string | null {
+  const was = extensionOf(from);
+  const now = extensionOf(to);
+  if (was === '' || now === '' || was === now || !name.toLowerCase().endsWith(`.${was}`)) return null;
+  const swapped = `${name.slice(0, name.length - was.length)}${now}`;
+  return swapped !== name && [...swapped].length <= 255 ? swapped : null;
+}
+
 /** The note of a version made from a draft: «Da v3» first when the document moved while it was edited. */
 function noteOf(moved: boolean, base: number, note: string | null): string | null {
   if (!moved) return note;
@@ -306,9 +335,10 @@ function noteOf(moved: boolean, base: number, note: string | null): string | nul
  * begins «Da v3» and nothing is overwritten. Recorded as a version added.
  */
 export function commitDraft(userId: string, id: string, input: z.infer<typeof commitDraftSchema>): Promise<DocumentDetail> {
-  return recorded(userId, 'document_version_added', { ...versionFacts(), note: Boolean(input.note) }, (seen) =>
-    commitFromDraft(userId, id, { session: input.session, version: input.version, source: input.source, note: input.note ?? null }, seen),
-  );
+  return recorded(userId, 'document_version_added', { ...versionFacts(), note: Boolean(input.note) }, async (seen) => {
+    takeTurn(id, input.session, input.seq);
+    return commitFromDraft(userId, id, { session: input.session, version: input.version, source: input.source, note: input.note ?? null }, seen);
+  });
 }
 
 /**
@@ -351,10 +381,8 @@ export async function commitFromDraft(userId: string, id: string, options: Draft
       const number = last.number + 1;
       if (seen) Object.assign(seen, { number, typeChanged: typeOf(last.fileName) !== seen.fileType });
       // `.doc`, `.odt` and `.rtf` come back as `.docx`: the document takes the new extension, its label kept (§4).
-      const was = extensionOf(last.fileName);
-      const now = extensionOf(facts.fileName);
-      const swapped = was !== '' && now !== '' && was !== now && row.name.toLowerCase().endsWith(`.${was}`) ? `${row.name.slice(0, row.name.length - was.length)}${now}` : null;
-      const renamed = swapped !== null && swapped !== row.name && [...swapped].length <= 255 ? { name: swapped } : {};
+      const swapped = swapExtension(row.name, last.fileName, facts.fileName);
+      const renamed = swapped === null ? {} : { name: swapped };
       if (seen) seen.renamed = 'name' in renamed;
       await tx.workDocumentVersion.create({
         data: {
@@ -372,7 +400,7 @@ export async function commitFromDraft(userId: string, id: string, options: Draft
     throw error;
   }
   // A draft's file that cannot be removed now is the orphans' sweep's at a later launch.
-  await dropDraftFile(store, draft.id);
+  await dropFile(store, draft.id);
   return made;
 }
 

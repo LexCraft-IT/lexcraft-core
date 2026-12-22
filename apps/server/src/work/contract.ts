@@ -832,6 +832,8 @@ export interface DocumentDetail extends Document {
 export interface Editing {
   document: DocumentDetail;
   from: 'draft' | 'version';
+  /** The draft opened, to name when this session goes on with it or discards it; null: none. */
+  draft: string | null;
   /** The version the content is: the current one, or, from a draft, the one the editing started from. */
   number: number;
   readOnly: boolean;
@@ -844,7 +846,7 @@ export interface Editing {
 }
 /** `PUT /documents/:id/draft`. */
 export interface DraftSaved {
-  draft: { size: number; updatedAt: string };
+  draft: { id: string; size: number; updatedAt: string };
   document: DocumentDetail;
 }
 /** `POST /documents/:id/draft/hold`: until when the session holds the draft; null when there is no draft to hold. */
@@ -854,6 +856,8 @@ export interface DraftHold {
 /** `POST /documents/:id/draft/commit`. */
 export interface DraftCommitInput {
   session: string;
+  /** Higher at every save, commit and discard of the session. */
+  seq: number;
   version: number;
   note?: string | null;
   source: 'editor-close' | 'editor-manual';

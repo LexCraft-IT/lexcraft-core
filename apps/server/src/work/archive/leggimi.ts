@@ -58,6 +58,7 @@ export function noticeText(input: NoticeInput): string {
   if (input.files.length === 0) lines.push('Nessun documento.');
   for (const file of input.files) {
     if (file.kind === 'draft') {
+      lines.push(file.entry);
       lines.push(`    ${oneLine(file.name)}  (bozza non ancora salvata come versione, pratica ${file.practice}, dalla versione ${file.version}, del ${DAY.format(file.at)})`);
       continue;
     }

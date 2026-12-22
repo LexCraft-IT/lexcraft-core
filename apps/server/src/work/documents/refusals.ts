@@ -17,6 +17,8 @@ export const DOCUMENT_REFUSALS = [
   'document_held',
   'document_draft_missing',
   'document_copy_trashed',
+  'document_draft_superseded',
+  'document_file_missing',
   'version_conflict',
   'not_found',
   'invalid',

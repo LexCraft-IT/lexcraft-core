@@ -122,7 +122,7 @@ describe('an editor’s text when the app is killed', () => {
       const save = async (): Promise<void> => {
         n += 1;
         const mine = n;
-        expect((await send(server, 'PUT', `/documents/${document.id}/draft`, { session, base: String(version) }, text(mine))).status).toBe(200);
+        expect((await send(server, 'PUT', `/documents/${document.id}/draft`, { session, seq: String(mine), base: String(version) }, text(mine))).status).toBe(200);
         answered = mine;
       };
       for (let i = 0; i < 3; i++) await save();
@@ -163,8 +163,8 @@ describe('an editor’s text when the app is killed', () => {
     for (const delay of [0, 4, 9, 16, 28]) {
       n += 1;
       const session = randomUUID();
-      expect((await send(server, 'PUT', `/documents/${document.id}/draft`, { session, base: String(current.currentVersion) }, text(n))).status).toBe(200);
-      const commit = json(server, 'POST', `/documents/${document.id}/draft/commit`, { session, version: current.version, source: 'editor-close' }).catch(() => undefined);
+      expect((await send(server, 'PUT', `/documents/${document.id}/draft`, { session, seq: '1', base: String(current.currentVersion) }, text(n))).status).toBe(200);
+      const commit = json(server, 'POST', `/documents/${document.id}/draft/commit`, { session, seq: 2, version: current.version, source: 'editor-close' }).catch(() => undefined);
       await new Promise((resolve) => setTimeout(resolve, delay));
       server.child.kill('SIGKILL');
       await server.exited;

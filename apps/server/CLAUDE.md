@@ -368,7 +368,9 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   committed, since the old draft's file goes right after (`documents/store.ts`; `tests/local/draftsCrash.test.ts` kills the server
   amid the saves). «Esporta tutto» carries the drafts (`D-<n>-bozza.<ext>`, format version 2; an archive of version 1 is read as one
   with none), and a draft's file replaced while an export runs goes only when it ends (`archive/lock.ts`, `afterArchive`): every
-  removal of a draft's file passes there. `GET …/editing?session=` tells the editor's own hold from another's (a page reloaded). `actType` (PATCH, closed
+  removal of a file by a draft's writes or a deletion for good passes there (`dropFile`). A session numbers its writes (`seq`,
+  `documents/draftOrder.ts`) and a late one is 409 `document_draft_superseded`; a draft another session never named, or that a file of
+  another kind is about to cover, becomes a version first (spec §2.6): no text is put aside unseen. `GET …/editing?session=` tells the editor's own hold from another's (a page reloaded). `actType` (PATCH, closed
   list) and the proceeding's value give `Editing.limit` (`documents/limit.ts`: 80,000 / 50,000 / 10,000 characters; applies below
   EUR 500,000, unknown with no proceeding, no value or an indeterminable one); nothing is ever blocked. Tests:
   `tests/work/documentDrafts.test.ts`.

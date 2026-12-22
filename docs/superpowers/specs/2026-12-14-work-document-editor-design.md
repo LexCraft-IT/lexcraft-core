@@ -118,7 +118,7 @@ exist to avoid, so the second gets it read-only (§2.4).
 
 | Field | Type | Class; mirror | Notes |
 | --- | --- | --- | --- |
-| `copyOfId` | uuid? | non-personal; yes | The document it was made from; same practice. Not a relation (SQLite would rebuild the table) |
+| `copyOfId` | uuid? | non-personal; yes | The document it was made from; same practice. Not a relation: it stays when the original is deleted for good |
 | `copyOfNumber` | int? | non-personal; yes | That document's version. With `madeBy = annotations`, `@@unique([copyOfId, copyOfNumber, madeBy])`: one annotated copy per version of an original |
 | `madeBy` | text? | non-personal; yes | `annotations` (a PDF's annotated copy, §5) or `pdf` (a Word document exported to PDF, §6); null for anything else |
 | `actType` | text? | non-personal; yes | §7: `atto-introduttivo`, `memoria`, `note-127-ter`; null: none chosen, no limit shown |
@@ -195,6 +195,18 @@ The answer says which, and the page says «Bozza non ancora salvata come version
   version when the document is restored and opened.
 - Deleting a document for good removes its draft's row with the document's, and the draft's file with the versions'
   files (documents spec G-699).
+
+### 2.6 Nothing written is put aside unseen
+
+- **The session's order.** Each save, commit and discard carries `seq`, higher than the session's last. A save that arrives
+  or finishes after a later one is refused (409 `document_draft_superseded`), so a late request never brings an old text
+  back. The page waits for its last save before a commit: a commit overtakes a save still on its way.
+- **The draft it opened.** `Editing.draft` names it. A session that takes over a draft whose hold expired names it (`draft`) and
+  goes on with it; one that does not name it never saw that text, which becomes a version first («Bozza salvata prima di
+  una modifica successiva»). Another session's draft is discarded only by naming it.
+- **A file of another kind over the document** (a PDF, a `.p7m`, uploaded as a version while a Word draft is open): the
+  draft becomes a version first, under the new file, which stays the current one, untouched.
+- **A draft is of its document's kind**: bytes another editor, or none, would open are refused (409 `document_not_editable`).
 
 ## 3. Opening the engines (the page's side, lexcraft-web)
 
@@ -318,10 +330,10 @@ guarded). On every route **`version` is the row's version** (optimistic concurre
 | Route | What |
 | --- | --- |
 | `GET /documents/:id/editing?session=` | What the editor opens (§2.3, §5): `Editing`; `session` (optional) is the editor's own, so that a page reloaded is not locked out by its own hold; the bytes with `GET /documents/:id/editing/content` (a download, as every file) |
-| `PUT /documents/:id/draft` | multipart: `file`, `session`, `base` (the number it started from). Creates or overwrites the document's draft. 200, `{ draft: { size, updatedAt }, document }` |
+| `PUT /documents/:id/draft` | multipart: `file`, `session`, `seq`, `base` (the number it started from), `draft?` (§2.6). Creates or overwrites the document's draft. 200, `{ draft: { id, size, updatedAt }, document }` |
 | `POST /documents/:id/draft/hold` | `{ session }`: renews the hold |
-| `POST /documents/:id/draft/commit` | `{ session, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |
-| `DELETE /documents/:id/draft?session=` | «Scarta le modifiche»: the draft and its file go; nothing else changes |
+| `POST /documents/:id/draft/commit` | `{ session, seq, version, note?, source: 'editor-close' \| 'editor-manual' }`: the draft becomes a version; 201, `DocumentDetail` |
+| `DELETE /documents/:id/draft?session=&seq=&draft=` | «Scarta le modifiche»: the draft and its file go; nothing else changes |
 | `POST /documents/:id/annotated-copy` | `{ number }`: §5; 201 (or 200 when it exists), the copy's `DocumentDetail` |
 | `POST /documents/:id/export-pdf` | multipart: `file` (WordCraft's PDF), `number` (the Word document's version): §6; 201, the PDF document |
 | `PATCH /documents/:id` | as in the documents spec, plus `actType` (§7) |
@@ -338,6 +350,8 @@ Errors, beside the documents spec's:
 | 409 `document_copy` | signing an annotated copy |
 | 409 `document_copy_trashed` | an annotated copy asked for a version whose copy is in the trash (§5) |
 | 409 `document_held` | a draft held by another session, or a save from a session whose hold expired and was taken |
+| 409 `document_draft_superseded` | a save, commit or discard not later than the session's last (§2.6) |
+| 503 `document_file_missing` | the draft's or the version's file is not in the store, or does not open |
 | 409 `document_draft_missing` | a commit with no draft |
 | 409 `document_draft_newer` | an export naming a version older than the draft (§6) |
 | 400 `document_not_pdf` | an export whose bytes are not a PDF |
@@ -362,6 +376,7 @@ interface DocumentDetail { copies: Array<{ id: string; number: number; madeBy: '
 interface Editing {
   document: DocumentDetail;
   from: 'draft' | 'version';
+  draft: string | null;
   number: number;
   readOnly: boolean;
   heldBy: 'other-session' | null;

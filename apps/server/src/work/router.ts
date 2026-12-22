@@ -673,7 +673,7 @@ router.post('/documents/:documentId/draft/commit', async (req, res) => {
   }
 });
 router.delete('/documents/:documentId/draft', async (req, res) => {
-  await discardDraft(who(req), req.params.documentId, discardDraftQuerySchema.parse(req.query).session);
+  await discardDraft(who(req), req.params.documentId, discardDraftQuerySchema.parse(req.query));
   res.status(204).end();
 });
 router.post('/documents/:documentId/annotated-copy', async (req, res) => {

@@ -178,7 +178,7 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     expect((await api.patch(`/documents/${document.id}`, { actType: 'memoria', version: document.version })).status).toBe(200);
     const copy = await api.post(`/documents/${document.id}/annotated-copy`, { number: 1 });
     expect(copy.status).toBe(201);
-    expect((await request(app).put(`/api/work/documents/${copy.body.id}/draft`).set(authHeader(api.user)).field('session', randomUUID()).field('base', '1').attach('file', DRAFT, 'Atto [PROVA] (annotato).pdf')).status).toBe(200);
+    expect((await request(app).put(`/api/work/documents/${copy.body.id}/draft`).set(authHeader(api.user)).field('session', randomUUID()).field('seq', '1').field('base', '1').attach('file', DRAFT, 'Atto [PROVA] (annotato).pdf')).status).toBe(200);
     archive = path.join(tempFolder('lexcraft-archive'), 'tutto.zip');
     expect((await pickWith(api, '/archive/export', { password: PASSWORD }, archive)).status).toBe(200);
     exported = { practice: practice.code, dossierId: practice.dossierId };
@@ -199,6 +199,8 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     // An orphan left by an apply cut short before its commit, under a version's id: written over, never in the way.
     const reader = await AesZipReader.open(archive, PASSWORD, { strict: true });
     const work = JSON.parse((await reader.read(reader.entry('lexcraft-work.json')!, 50_000_000)).toString('utf8'));
+    const notice = (await reader.read(reader.entry('LEGGIMI.txt')!, 1_000_000)).toString('utf8');
+    expect(notice).toMatch(/D-002-bozza\.pdf\r\n    Atto \[PROVA\] \(annotato\)\.pdf  \(bozza non ancora salvata come versione/);
     await reader.close();
     fs.mkdirSync(process.env.WORK_FILES_DIR as string, { recursive: true });
     fs.writeFileSync(path.join(process.env.WORK_FILES_DIR as string, work.files[0].id), 'orfano');

@@ -2,10 +2,11 @@ import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Prisma, WorkDocument, WorkDocumentVersion } from '../../generated/prisma-local/client';
 import { AppError } from '../../middleware/errorHandler';
+import { afterArchive } from '../archive/lock';
 import { chunks } from '../chunks';
 import type { ActType, Document, DocumentDetail, DocumentPreview, DocumentsPage, DocumentsSummary, DocumentText, DocumentType, DocumentVersion } from '../contract';
 import { daysSince, folderDepth, importFacts, recorded, versionFacts, type DocumentFacts } from '../documents/record';
-import { cleanFileName, cleanFolder, DOCUMENT_TYPES, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
+import { cleanFileName, cleanFolder, DOCUMENT_TYPES, editorOf, previewOf, typeOf, type DocumentPreviewKind } from '../documents/files';
 import { ACT_TYPES } from '../documents/limit';
 import { readDocumentText, TEXT_PART, textPart } from '../documents/text';
 import { WordPreviewError, wordPreview } from '../documents/wordPreview';
@@ -337,6 +338,20 @@ export function storeMadeDocument(userId: string, input: z.infer<typeof importDo
   return importFile(userId, input, { buffer: file, originalname: input.name ?? 'documento.docx', size: file.length }, importFacts(), from);
 }
 
+/**
+ * Removes a file no row names any more. Not awaited by the answer when an export is reading the store (`afterArchive`: it
+ * goes when the export ends); one that cannot be removed is the sweep's.
+ */
+export const dropFile = (store: WorkStore, id: string): Promise<void> =>
+  new Promise((resolve) => {
+    let ran = false;
+    afterArchive(() => {
+      ran = true;
+      void removeVersionFile(store, id).catch(() => undefined).then(() => resolve());
+    });
+    if (!ran) resolve();
+  });
+
 /** What an event says of an upload. */
 export const seenFile = (facts: ReturnType<typeof fileFacts>) => ({ fileType: typeOf(facts.fileName), preview: facts.preview, bytes: facts.size });
 
@@ -522,17 +537,48 @@ export function addDocumentVersion(userId: string, id: string, input: z.infer<ty
   return recorded(userId, 'document_version_added', { ...versionFacts(), note: Boolean(input.note) }, (seen) => addVersion(userId, id, input, upload, seen));
 }
 
+/**
+ * A file of another kind over a document being edited (a signed envelope or a PDF over a Word file): the draft becomes a
+ * version first, since no editor would open it again under the new file. Answers the document's version to go on from. A
+ * draft whose file is gone holds no text to keep, and does not stop the upload.
+ */
+async function keepDraft(userId: string, id: string, version: number, facts: ReturnType<typeof fileFacts>): Promise<number> {
+  const draftId = await inWork(userId, async (tx, registerId) => {
+    const row = await liveDocument(tx, registerId, id);
+    assertVersion(row.version, version);
+    return strandedBy(tx, row.id, facts);
+  });
+  if (draftId === null) return version;
+  // Loaded here: that module takes this one's schemas as it loads.
+  const { commitFromDraft, KEPT_NOTE } = await import('./documentDrafts');
+  try {
+    return (await commitFromDraft(userId, id, { session: null, version, source: 'editor-recovered', note: KEPT_NOTE, draftId })).version;
+  } catch (error) {
+    if (error instanceof AppError && error.code === 'document_file_missing') return version;
+    throw error;
+  }
+}
+
+/** The document's draft, when the new file is not one its editor opens. */
+async function strandedBy(tx: WorkTx, documentId: string, facts: ReturnType<typeof fileFacts>): Promise<string | null> {
+  const draft = await tx.workDocumentDraft.findUnique({ where: { documentId }, select: { id: true } });
+  if (!draft) return null;
+  const last = await tx.workDocumentVersion.findFirst({ where: { documentId }, orderBy: { number: 'desc' }, select: { fileName: true, preview: true } });
+  return last && editorOf(last.fileName, last.preview as DocumentPreviewKind | null) === editorOf(facts.fileName, facts.preview) ? null : draft.id;
+}
+
 async function addVersion(userId: string, id: string, input: z.infer<typeof versionUploadSchema>, upload: Upload | undefined, seen: DocumentFacts<'document_version_added'>): Promise<DocumentDetail> {
   if (!upload) throw new AppError(400, 'Manca il file.', 'document_empty');
   const store = requireWorkStore();
   const facts = fileFacts(upload);
   Object.assign(seen, seenFile(facts));
+  const version = await keepDraft(userId, id, input.version, facts);
   const versionId = randomUUID();
   const wrappedKey = await storeFile(store, versionId, upload.buffer);
   try {
     return await inWork(userId, async (tx, registerId, selfMemberId) => {
       const row = await liveDocument(tx, registerId, id);
-      assertVersion(row.version, input.version);
+      assertVersion(row.version, version);
       const last = await tx.workDocumentVersion.findFirst({ where: { documentId: row.id }, orderBy: { number: 'desc' }, select: { number: true, fileName: true } });
       const number = (last?.number ?? 0) + 1;
       Object.assign(seen, { number, typeChanged: last !== null && typeOf(last.fileName) !== seen.fileType });
@@ -617,7 +663,7 @@ async function deleteForGood(userId: string, id: string, version: number, seen: 
     return [...ids, ...drafts.map((draft) => draft.id)];
   });
   const store = workStore();
-  if (store) for (const versionId of versionIds) await removeVersionFile(store, versionId).catch(() => undefined);
+  if (store) for (const versionId of versionIds) await dropFile(store, versionId);
 }
 
 // --- The preview of a Word file (B2, part 3; spec §8.3) ---------------------------------------------------------------
