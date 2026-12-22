@@ -36,6 +36,7 @@ Pins: lexcraft-web v1.89.0 (the note 1.88.0), lexcraft-mcp v1.76.0 (unchanged), 
 
 - fix/unstable-server-tests — three unstable tests corrected at their cause (493029f1a)
 - fix/measure-log-test-clock — the measures' log test no longer trips on the clock (bb0daa3ff)
+- fix/import-scale-counts — the import's scale test counts the database's work, not the runner's time
 
 ### Documentation
 
