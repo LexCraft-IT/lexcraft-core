@@ -43,8 +43,7 @@ Routes
 ?view=today|upcoming|inbox|dossier|trash[&dossierId]` (`today`: planned or due today or before;
 `upcoming`: planned or due today to +6; open tasks only; at most 1000, `truncated`), `GET`/`PUT
 /:id`, `POST /`, `POST /:id/complete`, `/:id/reopen`, `POST /reorder { taskIds }` (one list at a
-time — same dossier, same parent — else 400; one `UPDATE … FROM unnest … WITH ORDINALITY`, never a
-loop of updates inside the interactive transaction's 5 s), `DELETE /:id`
+time — same dossier, same parent — else 400; one `UPDATE` with a `CASE`, which SQLite takes too, never a loop of updates inside the interactive transaction's 5 s), `DELETE /:id`
 (to the trash: `deletedAt` on the task and its subtasks, swept after 30 days; a live subtask of a
 swept parent stays, detached) and `POST
 /:id/restore` (what went at that instant; a subtask whose parent is still there comes back on

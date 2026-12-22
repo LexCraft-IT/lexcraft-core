@@ -14,7 +14,7 @@ the controller maps Prisma P2002 to 409.
 
 ## A highlight's range can change in place
 
-**A highlight's range can change in place** (G-417, the owner's decision of 3 November 2026): `PUT /highlights/:id`
+**A highlight's range can change in place** (G-417): `PUT /highlights/:id`
 takes `color` and `note` as before, and the range whole — `startOffset`, `endOffset` and `text`, all three or none,
 `endOffset > startOffset` and `endOffset - startOffset` the text's length in UTF-16 units (as the web creates one),
 else 400; not checked against the source's text, as a new highlight's is not. The row stays the same: its id, its
@@ -27,7 +27,7 @@ does. `tests/highlightsUpdate.test.ts`.
 
 ## A part of a highlight cut in the middle keeps its author
 
-**A part of a highlight cut in the middle keeps its author** (G-418, the owner's decision of 3 November 2026): the
+**A part of a highlight cut in the middle keeps its author** (G-418): the
 first part shrinks in place (`PUT`, above), the second is `POST /highlights` with `splitFrom`, the id of the highlight
 cut, and takes its `originalAuthorId` and `sourceSuggestionId` (both halves of the attribution contract). Only the
 user's own highlight with no connection, on the same `normaKey`: an unknown one or another user's is a 404 (the same
@@ -41,8 +41,8 @@ first. `tests/highlightsSplit.test.ts`.
 ## No bulk delete of notes or highlights
 
 **No bulk delete of notes or highlights**: `DELETE /annotations` and `DELETE /highlights`
-(one request that wiped all of a user's notes, for good) went with environments' «Sostituisci»,
-their only caller (spec `2026-10-13-environments-into-forum`, D10; the owner's answer 185).
+(one request that wipes all of a user's notes, for good) do not exist and are not to come back (spec
+`2026-10-13-environments-into-forum`, D10).
 Notes and highlights are deleted one at a time.
 
 ## Saved-norm change tracking

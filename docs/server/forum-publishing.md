@@ -64,7 +64,7 @@ count too — is written in one transaction (30 s): a database error rolls it al
 never does. Rows from someone else's item carry
 `originalAuthorId` (the «da @utente» chip); notes live on the article, so they outlive the study
 dossier. A download counts once per non-owner request. The suggestion «take» stores a note on a
-decision under its `::art::` key too (before 14 October 2026 it wrote an empty key), and refuses
+decision under its `::art::` key too, and refuses
 a highlight with no offset (400) instead of marking the article's first characters.
 
 ## Environments (the archive)
@@ -74,4 +74,4 @@ a highlight with no offset (400) instead of marking the article's first characte
 one opaque `content` JSON blob. Deliberately separate from `SharedEnvironment`
 (the forum entity), the tables stay distinct. Since «Ambienti» went into the Forum the web
 app only lists, exports, recovers and deletes them (the archive, spec
-`2026-10-13-environments-into-forum` D11b). The server serves only list, read, delete and recover: the create and update routes were removed in the stabilisation of 1.8.0 (`tests/environmentsWriteRoutesRemoved.test.ts`).
+`2026-10-13-environments-into-forum` D11b). The server serves only list, read, delete and recover, no create or update (`tests/environmentsWriteRoutesRemoved.test.ts`).

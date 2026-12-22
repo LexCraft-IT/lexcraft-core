@@ -3,8 +3,7 @@
 ## The schema of subjects, parties, members
 
 Subjects and the firm's members (G-663…G-668,
-`docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): the schema, the one-time steps and the routes
-(the two entries below). The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
+`docs/superpowers/specs/2026-12-03-work-soggetti-members-design.md`): the schema here and in `database.md`, the one-time steps in `work-core.md`, the routes below. The fragment also holds `WorkSubject` (the address book: every field `personal; never`, the id included, no
 code, nothing unique) with `WorkSubjectAlias`, `WorkParty` (a subject in a practice or a proceeding, with a role and a
 side), `WorkOrganisation` (one row per file), `WorkMember` (`userId` unique: the member who holds the account is the
 self member; `claimPending` marks the one a step made up; `title`, `taxCode`, `vatNumber`, `bar`, `address`, `phone` and

@@ -50,7 +50,7 @@ inflated, counted from what comes out of fflate's streaming `Unzip` fed 16 KB at
 macro or binary workbook and any part that holds `<!DOCTYPE` or `<!ENTITY` (checked as text before `saxes`, ISC, parses it;
 its `doctype` event is an error too), bounds the work as well as the bytes (elements nested at most 64 deep, at most 32 sheets and
 none sharing a part, 50,000 rows counted even when empty and 500,000 cells, a number format code read in one linear pass up
-to 255 characters, rows and cells in order and once each or the file is refused), reads values only (a formula's cached value is kept apart, never taken for an input);
+to 255 characters, rows and cells in order and once each or the file is refused), reads values only (a formula's cached value is kept apart, never taken for an input).
 
 ### Rows, plan, apply
 
@@ -80,11 +80,33 @@ workbook has no task row and the import never writes one. The preview's fingerpr
 
 ### The dry run's report, bounds, time limits
 
-The dry run also lists the dates the import moves without the file naming them (`indirectDates`: code, day before, day after), the next checks it makes (`nextChecks`, G-721: a check that repeats, closed by the file, gives the next one as in the app; the states of the checks are written after every other operation, and its code is past every one the file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply that would make another one is a 409), an update of a date, an origin, a rule, an override or a state is always listed past `MAX_REPORTED`, a plan of more than `MAX_OPS` (50,000, a bound against abuse far above a firm's register: since T199 the apply is still ONE transaction, all or nothing, whose time limit grows with the plan: `transactionMs` = 30 s and 15 ms a write, at most ten minutes, measured at about 1.5-2 ms a write; the dry run has the same function, fed with `dryRunWrites`, an upper bound (2 + 3 × the names of the party cells, split on «;», for each row) since its plan is made inside the transaction; the one SQLite connection is busy meanwhile, and its lock is a FIFO queue with no time limit, in which a request waits already in the session and the limiters:
+The dry run also lists:
+
+- the dates the import moves without the file naming them (`indirectDates`: code, day before, day after);
+- the next checks it makes (`nextChecks`, G-721): a check that repeats, closed by the file, gives the next one as in the
+  app. The states of the checks are written after every other operation, and the new check's code is past every one the
+  file names, on a skipped row too; it has a note on the row that closes it, is counted apart in the result, and an apply
+  that would make another one is a 409;
+- an update of a date, an origin, a rule, an override or a state, always, past `MAX_REPORTED` too.
+
+A plan of more than `MAX_OPS` writes (50,000, a bound against abuse far above a firm's register) is blocked. Since T199
+the apply is still ONE transaction, all or nothing, whose time limit grows with the plan: `transactionMs` = 30 s and
+15 ms a write, at most ten minutes, measured at about 1.5-2 ms a write. The dry run has the same function, fed with
+`dryRunWrites`, an upper bound (2 + 3 × the names of the party cells, split on «;», for each row) since its plan is made
+inside the transaction. A transaction that runs out of its time is a 409 with a fixed text (`isTransactionExpired`). A
+hidden sheet is a warning.
 
 ### While an import holds the database: `busyGate`, 503 `work_busy`
 
-so `busyGate` (`work/busy.ts`, mounted first on `/api` in `app.ts`, through `local/work.ts`, after the online sections and the sign-in routes it never needs to hold) answers every request that reads the database (Work, tasks, dossiers, notes, highlights, notifications…) 503 `work_busy`, all but `GET /api/health` (the sources are asked of the Python API by the page, not through this server), «Importazione in corso: riprovare tra poco.», at once while the import (the dry run or the apply) is inside its transaction, before the page's 30 s timeout, writing nothing; `TX_OPTIONS.maxWait` is 20 s for ordinary requests (the import's own transactions keep 30 s) and a start-P2028 past it is the same 503 from `inWork`, saying «Importazione in corso» only while an import runs and «L'archivio è occupato: riprovare tra poco.» for any other long transaction; the page says «Importazione in corso…») writes is blocked and a transaction that runs out of its time is a 409 with a fixed text (`isTransactionExpired`), and a hidden sheet is a warning.
+The one SQLite connection is busy during an import, and its lock is a FIFO queue with no time limit, in which a request
+waits already in the session and the limiters. So `busyGate` (`work/busy.ts`, mounted first on `/api` in `app.ts`, through
+`local/work.ts`, after the online sections and the sign-in routes it never needs to hold) answers every request that reads
+the database (Work, tasks, dossiers, notes, highlights, notifications…) 503 `work_busy`, «Importazione in corso: riprovare
+tra poco.», at once while the import (the dry run or the apply) is inside its transaction, before the page's 30 s timeout,
+writing nothing; all but `GET /api/health` (the sources are asked of the Python API by the page, not through this server).
+`TX_OPTIONS.maxWait` is 20 s for ordinary requests (the import's own transactions keep 30 s), and a start-P2028 past it is
+the same 503 from `inWork`, saying «Importazione in corso» only while an import runs and «L'archivio è occupato: riprovare
+tra poco.» for any other long transaction; the page says «Importazione in corso…».
 
 ### States, codes, dependencies, tests
 

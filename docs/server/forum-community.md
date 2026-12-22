@@ -2,8 +2,7 @@
 
 ## The data, and what expires
 
-**The Forum's Community** (spec `docs/superpowers/specs/2026-10-20-forum-community-glosse-design.md`,
-G-304, G-392): discussion on someone's glossa, built on the tables above. Pull request 1 (migrations
+**The Forum's Community** (G-304, G-392; the later spec is `docs/superpowers/specs/2026-11-14-forum-community-server-design.md`): discussion on someone's glossa, built on the tables of `reader-forum-citex.md`. Pull request 1 (migrations
 `20261031100000_community_licence_key`, `20261031100001_forum_community`) holds the data: a glossa, a
 reply or a comment **outlives its author's account** (`user_id` SET NULL; every view says «utente
 cancellato» and a null author is nobody's own, G-307); a report names its item by a **plain id, no

@@ -44,7 +44,7 @@ still those read (spec §5.7). `folderRootProblem` compares real paths, case-fol
 `readRegular`: no link, no hard link, no FIFO or device, at most a bound read from the open handle (`ETOOBIG`). With
 `codes`, a source that has no citation (its name would be the title the lawyer typed) is `fonte-<id>`.
 The job starts after the one-time steps' gate, as the alert job does. Each pass that writes, puts back or fails is a
-typed event `folder_written` of `src/work/activity.ts` (below). The pure tests are
+typed event `folder_written` of `src/work/activity.ts` (`work-core.md`). The pure tests are
 `tests/work/folderLayout.test.ts` and `tests/work/folderMerge.test.ts`; the ones that write are `tests/work/folderWrite.test.ts`.
 
 ### Same document in other words; `force`
@@ -98,7 +98,7 @@ a note in `Note/` (any name, front matter optional, an empty file waits); a new 
 
 ### Anchored notes
 
-**Anchored notes** (owner, 2 December, option b): an `Annotation` has no dossier, only an article's key, so a note is **one file
+**Anchored notes**: an `Annotation` has no dossier, only an article's key, so a note is **one file
 in the common `Note ancorate/` folder beside `Pratiche/`** (`layout.ts` `anchoredFiles`; identity `id`; named by the article's
 citation, `A-<short id>` with `codes`, pinned like the other names), and the file of **each practice that holds the article links
 to it** in its «Note ancorate» block. Its body is the note's text and is read back through `service/anchoredNotes.ts` (the

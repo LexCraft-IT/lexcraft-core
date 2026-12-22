@@ -46,7 +46,7 @@ PEC. A party's role may be `trustee` («Curatore»).
 
 ## A document's lines, advances, withholding
 
-A document's lines (T169, the same spec §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
+A document's lines (T169, `docs/superpowers/specs/2026-12-13-work-contabilita-design.md` §3, §4; `src/work/taxLines.ts`, pure, held to mcp-legal-it's
 `fattura_avvocato` and `nota_spese` to the cent). `describe` in `service/feeDocuments.ts` computes a draft's lines
 from its entries (the fee is time and fixed fees, or the lawyer's `amountCents`; expenses are lines of their own) and
 the firm's settings, its own percentages first; **issuing writes** them (`linesJson`, `totalCents`, `netCents`, the
@@ -62,7 +62,7 @@ advance something deducted from. An issue may name the `totalCents` and `netCent
 
 ## Fee documents, collections and the totals
 
-Fee documents, collections and the totals (the same spec, §4–§6; `service/feeDocuments.ts`, `collections.ts`,
+Fee documents, collections and the totals (`docs/superpowers/specs/2026-12-07-work-time-fees-design.md` §4–§6; `service/feeDocuments.ts`, `collections.ts`,
 `accounts.ts`). `/fee-documents` (50 a page, the drafts first; `state` is read, so it filters a page's own rows and
 a page may be short while more follow), `/fee-documents/:id` with `take`, `issue`, `reopen`, `restore`;
 `/collections` (100 a page, with `totalCents` of all the filter finds); `/practices/:code/accounts`,

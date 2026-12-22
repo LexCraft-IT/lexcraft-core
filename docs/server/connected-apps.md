@@ -63,19 +63,17 @@ saw and the number of planner tasks the dialog told them, both required: a dossi
 answers 409; every dossier answer carries `task_count` for that dialog, a count and never a title), `/dossiers/:id/trash-items`,
 `/lingo/cards/trash` — `/dossiers/:id/trash` is for exchanged tokens only; the
 card trash and `trash-items` are open to the web app too (a session's `trash-items` takes
-up to 5000 ids, an exchanged token's 1 to 50),
+up to 5000 ids, an exchanged token's 1 to 50).
 
 ### The web app's own deletions
 
-and so are the web app's own deletions: `DELETE /dossiers/:id` moves
-the whole dossier there (owner, 13 October 2026, question 160: before, it was gone at
-once), whatever it holds (`trashDossier` with no `seen`; its planner tasks go with it in the
+The web app's own deletions go to the trash too: `DELETE /dossiers/:id` moves
+the whole dossier there, whatever it holds (`trashDossier` with no `seen`; its planner tasks go with it in the
 payload, listed as `taskCount`, and come back on restore with their ids), answering
 `{ trashId, itemCount, taskCount }` for the page's «Annulla»; `DELETE /dossiers/:id/items/:itemId`
-moves that one entry (question 181, «ok come raccomandi»), answering
+moves that one entry, answering
 `{ trashId, moved, notFound }`, as `trash-items` does for a selection: one trash entry per action,
-restored with the entries' ids, a note's `aboutItemId` and `createdBy`. Nothing the web app reaches
-deletes an entry for good any more. A deletion by the user's session is stored with no client,
+restored with the entries' ids, a note's `aboutItemId` and `createdBy`. Nothing the web app reaches deletes an entry for good. A deletion by the user's session is stored with no client,
 no name and no grant (`BY_THE_USER`, `DeletedBy` all null) and listed with
 `byApplication: false`, while one through a connected application is
 `byApplication: true` even when its name is unknown.

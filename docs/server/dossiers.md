@@ -2,7 +2,7 @@
 
 ## The practices stay in the app: the web session
 
-**The practices stay in the app: the web session** (G-800, the owner, 14 December 2026: «Sì, anche nel server»;
+**The practices stay in the app: the web session** (G-800;
 `middleware/practiceGate.ts`; nothing filtered in `LEXCRAFT_MODE=local`). Online the user's own session sees what a
 connected application sees: the list holds study dossiers only, and every route under `/api/dossiers/:id` answers a
 practice with its own 404. `practiceGate` runs after `authenticate` with no path in `routes/dossiers.ts`, which
@@ -13,8 +13,7 @@ trash): it reads `baseUrl` + `path` without regard to case and decodes the id, a
 file (`reachableDossiers` in the query); the tasks and the acts filed under one are left out of every list and
 answered 404 (`reachableFiled`); the trash neither lists, restores nor empties a practice or the entries taken from
 one (`hiddenTrashEntries`; a dossier trashed before kinds counts as a practice). Nothing is deleted: the rows stay,
-unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks
-for all the server holds (decided 14 December 2026).
+unread, and still count in the caps (`dossierCaps`, the 500 acts). `GET /auth/export` keeps them: art. 15 GDPR asks for all the server holds.
 
 ## Provenance and the answer's shape
 
@@ -66,8 +65,7 @@ exchanged tokens with `dossier:write`): plain text, 1–4,000 characters; with
 A note moved to another dossier loses its `about_item_id`; a client treats one
 that points outside its dossier as a plain note. `PUT /api/dossiers/:id/items/:itemId`
 `{ aboutItemId: id | null }` reattaches or detaches a note (only a note; user
-session only, the route is not in the delegated table). An undone removal on the
-web no longer needs it: the trash restores an entry with its own id (question 181).
+session only, the route is not in the delegated table).
 `assertArticleOfDossier` is the one check behind both routes.
 
 ## Item routes and snapshots are scoped
@@ -92,7 +90,7 @@ index; leaving it in the target would make every later star or delete there
 
 **A case's act files** (LC50, server part; testing only, no real client files until the volume has a
 backup off the host). `routes/praticaFiles.ts`, mounted at `/api/dossiers` before the dossier routes;
-the user's session only (the three LC56 rows left the delegated table with the practices, T170). `GET /:dossierId/files` (originals with
+the user's session only. `GET /:dossierId/files` (originals with
 `versioni`, and `cestino`), `POST /:dossierId/files` and `/:dossierId/files/:fileId/versions` (multipart
 `file`; 25 MB a file, 500 MB a case, 2 GB a user, the trash counted; PDF, DOCX, DOC, ODT, RTF, TXT,
 JPG, PNG, the extension agreeing with the first bytes, 415 otherwise; 413 over a ceiling),
@@ -109,10 +107,8 @@ volume with the others; the key is never in a backup. `pratica_file_accessi`
 logs each listing, download, deposit, trash, restore and deletion (user, client, file, time; no
 foreign key to the file). No table has a foreign key to `dossiers`: a dossier in the trash keeps its
 files (unreachable, the owner check finds no dossier) and gets them back on restore;
-`purgeTrashEntry` and `sweepExpiredTrash` remove them (`removeDossierFiles`), and `deleteUserAccount`
+`purgeTrashEntry` and `sweepExpiredTrash` remove them (`deleteDossierFileRows` in the transaction, `removeDossierDir` after it), and `deleteUserAccount`
 removes the user's directory after its transaction. `readPraticaFileContent` is an internal reader no
 route calls. `tests/praticaFiles.test.ts`.
-**An exchanged MCP token** reaches none of these routes since T170 (13 December 2026): LC56 (16 November 2026) had
-opened three to it (`contesto`, a file's text, an act deposited), and they left with the practices, which are the
-desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
+**An exchanged MCP token** reaches none of these routes (T170): the practices are the desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
 and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.

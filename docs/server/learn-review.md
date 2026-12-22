@@ -16,7 +16,7 @@ that overflows: a NaN must never reach a stored row.
 
 **Card review** (`routes/lingoSrs.ts`, `/api/lingo/srs`, session only — not in the
 delegated table, so every path is a 403 for an exchanged token; Studia spec decisions
-7–9, 17, 18): `GET /sessione?materia=&istituto=` (`istituto` only with `materia`, else 400; exact match on the values `/percorso` returns, so a stop round-trips; a session narrowed this way never marks the day's queue finished; `?corso=` alone narrows to one course, below) answers `{ conteggi: { dovute, nuove }, cards }`,
+7–9, 17, 18): `GET /sessione?materia=&istituto=` (`istituto` only with `materia`, else 400; exact match on the values `/percorso` returns, so a stop round-trips; a session narrowed this way never marks the day's queue finished; `?corso=` alone narrows to one course: `learn-courses.md`) answers `{ conteggi: { dovute, nuove }, cards }`,
 the due cards first (earliest `dueAt`, at most 500 fetched, `dovute` exact), then the
 new ones (oldest first) up to the daily goal minus the cards introduced today — state
 rows with `reps = 1` reviewed today, since only a day's first grade is recorded — so
@@ -26,9 +26,11 @@ still counts the day's new cards of every subject; each card carries `nuova`, `c
 `reviewScope(userId, materieComunita, courseDay, materia?, istituto?)` is decision 8: the user's own drafts, proposals
 and validated cards (a course card only from the Rome day after its module was done by the user's enrolment, and
 not once withdrawn: `courseCardModuleDone`; none at all while `lingo_courses` is off, `courseDay` null — read it
-with `courseDayFor`), and the community's validated cards in the subjects switched on —
+with `courseDayFor`), the community's validated cards in the subjects switched on, and the public cards the user
+added from the community's page (T209; both without the ones a moderator hid) —
 never `autoreId != me`, which in SQL would drop the cards whose author is gone. `POST /revisioni { cardId,
-rating, durataMs? }`: one transaction serialised on the pair by
+rating, durataMs?, risposta? }` (`risposta` is required for a true/false or a fill-in-the-blank card and a 400 on any
+other: the server decides `esatta`, a wrong answer is graded 1 whatever was sent, a right one refuses 1): one transaction serialised on the pair by
 `pg_advisory_xact_lock` (a first review has no state row to lock), the card row held
 `FOR KEY SHARE` (a grade racing the trash waits, then answers 404; a P2003 is a 404 too), the scope checked
 again inside it (404, nothing written), a second grade the same Rome day answered
@@ -99,7 +101,7 @@ goal cannot lower «Impara 5» or the goal's 10 reviews. Callers, all of the use
 delegated table (`tests/lingoXp.security.test.ts` pins both): the grade (after `recordGradeDay`, and for a course
 card after «superato» is checked under the enrolment's lock), the proposal,
 the vote (after `countVoteDay`, before the card's state changes; `validationRule.ts` never reads XP, G-253,
-G-318), the courses' study writes and course page (`lingo/courseStudy.ts`, `lingo/coursePage.ts`, below),
+G-318), the courses' study writes and course page (`lingo/courseStudy.ts`, `lingo/coursePage.ts`: `learn-courses.md`),
 `readProgress` and the unnarrowed session read when it marks the queue finished — the two reads in a
 transaction that takes `users` `FOR KEY SHARE` first, or the credit's insert deadlocks with an account
 deletion. Lock order: cards, today's day row, the XP lock. `lingo/levels.ts` is the curve (100 + 25·(n − 1),

@@ -22,7 +22,7 @@ CodeQL's `js/missing-rate-limiting` does not recognise `rate-limiter-flexible` a
 ## Failed sign-ins and password checks
 
 `src/routes/auth.ts` — failed sign-ins and registrations: 5 per 15 minutes per
-address (shared, as before, with the wrong passwords of `PUT /auth/change-password`,
+address (shared with the wrong passwords of `PUT /auth/change-password`,
 `POST /auth/contributions/remove` and `DELETE /auth/account`); failed attempts on those three
 (a wrong password, or any other refusal) per signed-in user (`rl:password-checks-user`, the
 user's id): 10 an hour from any address, a count of its own, so it never blocks the owner's
@@ -57,6 +57,9 @@ account its owner confirms. It opens a session as a sign-in does, unless the acc
 (`pending_approval: true`, no session). `POST /auth/reset-password {token, new_password}`: no session;
 `tokenVersion` + 1, every web session ended, every OAuth grant revoked, every open link spent, as the
 administrator's reset.
+
+An account whose address nobody confirmed is deleted seven days after its sign-up, or after the last link it was sent
+(`auth/unverifiedSweep.ts`, as the privacy notice says), never one made before self-service sign-up.
 
 ### Links and mail
 
@@ -126,7 +129,7 @@ and the header; `bearerHeader` the old JWT; `cookieOnly` the cookie alone.
 session is over: no token, a token that does not verify, the wrong type, a
 missing or disabled user. When it cannot read the user (the database is
 unreachable) it answers **503**: the web client treats a 401 as "log out",
-so a 401 there logged every open tab out at each database hiccup.
+so a 401 there logs every open tab out at each database hiccup.
 `tests/authUnavailable.test.ts` holds both sides.
 
 ## The scraping gate: `GET /api/auth/verify`
@@ -134,22 +137,20 @@ so a 401 there logged every open tab out at each database hiccup.
 `src/middleware/scrapeGate.ts` — the handlers behind `GET /api/auth/verify`, the question
 the production ingress (Caddy `forward_auth`) puts to the server before it lets a scraping
 request through to the Python API. In order: a cap per address (`SCRAPE_IP_POINTS`, 1200 a
-minute: a flood with no token stops here), the desktop app's sources token (G-659, below),
+minute: a flood with no token stops here), the desktop app's sources token (G-659, `oauth.md`), the norms without a login, `authenticate`, the user's quota, then `204`.
 
 ### The norms without a login
 
-the norms without a
-login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
+The norms without a login (G-774: a request with no credential at all — no Authorization header, no session cookie, valid or not —
 to a route of `ANONYMOUS_NORM_ROUTES`, the norms alone and not an act's tree or headings nor the stream, matched on
 the path exactly as written, `anonymousPath`; per address (an IPv6 one by its /64, `addressKey`), an article opened
 (`ANONYMOUS_READING_ROUTES`: `/fetch_article_text`, `/fetch_recitals`) is one reading per request — whatever range
 of articles its body names, which the gate cannot see (`forward_auth` sends no body) — against
 `SCRAPE_ANON_SHORT_POINTS` 60 in `SCRAPE_ANON_SHORT_WINDOW_SECONDS` 600 and `SCRAPE_ANON_DAY_POINTS` 300 a day —
-«una lettura è un articolo aperto», Guglielmo 13/12 —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
+«una lettura è un articolo aperto» —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
 300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
 3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
-`SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the
-login.
+`SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the login).
 
 ### Before the public opening
 
@@ -157,12 +158,11 @@ Before the site opens to the public (attack review of core #905): the address be
 client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
 header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
 range or a list under it: `infra/`, to reserve); and `/fetch_tree` and `/fetch_rubriche` would need their address
-checked before they could join),
+checked before they could join.
 
 ### The user's quota
 
-`authenticate`, the user's quota
-(`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
+After `authenticate`, the user's quota (`SCRAPE_QUOTA_POINTS`, 300 points per `SCRAPE_QUOTA_WINDOW_SECONDS`, charged by the route
 the ingress names in `X-Forwarded-Uri`: an export 20, a stream 3, a whole act 5, the
 detailed health page 5, a decision lookup 2, a batch of norm readings
 (`/parse_query_batch`, up to 200 strings) 3, a batch of link addresses (`/fetch_norm_links`,

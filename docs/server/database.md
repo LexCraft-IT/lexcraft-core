@@ -3,9 +3,7 @@
 ## One Prisma client
 
 `src/lib/prisma.ts` — the one `PrismaClient`; every module under `src/`
-imports `prisma` from it. Each client owns a connection pool, and until
-September 2026 the server loaded eighteen, one per module — eighteen pools
-against Postgres' `max_connections`. `tests/prismaClient.test.ts` fails when
+imports `prisma` from it. Each client owns a connection pool, against Postgres' `max_connections`. `tests/prismaClient.test.ts` fails when
 a module under `src/` constructs another (the generated client in
 `src/generated/` is skipped); the test harness (`tests/setup.ts`,
 `tests/helpers.ts`, `tests/globalSetup.ts`) keeps its own clients on purpose.
@@ -103,7 +101,7 @@ following Prisma's naming, then apply it with `npx prisma migrate deploy`, run
 `npx prisma generate`, and check with `npx prisma migrate status`. Never
 `prisma migrate dev`: on a drifted database it offers to reset it, and an agent
 can accept (the shared hook refuses it). To get the exact SQL without a
-database, `npx prisma migrate diff --from-schema-datamodel <copy of the old
-schema> --to-schema-datamodel prisma/schema.prisma --script`. Do not run
+database, `npx prisma migrate diff --from-schema <copy of the old schema>
+--to-schema prisma/schema.prisma --script` (Prisma 7's flags). Do not run
 `prisma format` on `schema.prisma`: it realigns about ninety untouched lines
 (measured) and buries the diff that the other developer is asked to review.

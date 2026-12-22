@@ -43,7 +43,7 @@ verificare su Normattiva» when some could not be read; `assistant/entryText.ts`
 counted as not read), `avviso_testo_parziale` when the text is one part of an article Normattiva splits («testo
 parziale: commi 1-100 di 1364 (diviso in 14 parti)», G-387, `partialNoticeOf`; for a part stored as an entry, the part
 served: «commi 701-800 di 1364»), and the glosses this application proposed still `proposed`, as the model wrote them (`glosse: [{ testo,
-nota }]`; never the user's marks, a saved coloured proposal, a state, a comment, an edit or moved boundaries);
+nota }]`; never the user's marks, a saved coloured proposal, a state, a comment, an edit or moved boundaries).
 
 ### Proposing glosses
 
@@ -118,8 +118,9 @@ with `dossier:text` whose grant was approved with those words: approving a reque
 `TEXT_CONSENT_VERSION` (`oauth/config.ts`, now 2) on the grant (`oauth_grants.text_consent_version`), `delegatedAuth`
 reads it live into `req.delegation.readsNotes` (version ≥ 1, `NOTES_CONSENT_VERSION`) and `readsActs` (≥ 2: the
 act text route answers a lower one 403 «… va ricollegata: il permesso «Leggere i testi» ora comprende anche gli
-atti.»), and `serializeItem` answers a note's `content` null otherwise (a
-norm's or a decision's never). The migration gave version 1 to the grants that already held `dossier:text` (G-385,
+atti.»), and `serializeItem` answers a note's `content` null otherwise. A norm's
+`content` is cut to its identity (`normContentWithoutText`: no `article_text`) when the token or its grant lacks
+`dossier:text` (`req.delegation.readsTexts`); a decision's is whole, since it holds no text. The migration gave version 1 to the grants that already held `dossier:text` (G-385,
 owners, 29 October 2026: no active users yet); widening the words means raising the version, and a grant with a lower
 one reads no note until the user connects again. A grant made before `dossier:text` existed has it only
 once the user connects again.

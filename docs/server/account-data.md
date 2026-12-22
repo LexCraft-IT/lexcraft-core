@@ -47,7 +47,7 @@ tokens; the MERL-T consent and its history as `data.merltConsenso` and
 `User` cascades, except the community's study cards and the Community's glosse,
 replies and comments, which stay without an author, the reports and moderation
 acts, which stay without their person, and the validators' votes and the text versions an administrator wrote,
-which stay anonymous: see LingoLex cards). A person who ever gave MERL-T a
+which stay anonymous: see «Study cards when an account goes»). A person who ever gave MERL-T a
 consent also gets an erasure request in MERL-T, written in the deletion's
 transaction and retried until MERL-T confirms (`services/merlt/userData.ts`,
 `docs/merlt/claude-notes.md`). Reached from the Settings modal. The export's

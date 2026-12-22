@@ -21,6 +21,7 @@ Indice della documentazione di **lexcraft-core**, il nucleo di **LexCraft** (nom
 5. 🧭 **[merlt/system-map.md](./merlt/system-map.md)**: la mappa esistente vs. target, i due loop RLCF, le incongruenze aperte.
 
 Prodotto base (non-MERL-T): [architecture.md](./architecture.md) · [backend/](./backend/) · [frontend/](./frontend/).
+Il server per argomento (sessioni, OAuth, dossier, Forum, Learn, Work, test): [server/](./server/), con l'indice in `apps/server/CLAUDE.md`.
 
 ---
 

@@ -2,13 +2,12 @@
 
 ## Graceful shutdown
 
-`src/index.ts` — graceful shutdown on SIGTERM/SIGINT: clear the MERL-T
-watchdog's and the saved-norm watcher's intervals, `server.close()`, drop each
+`src/index.ts` — graceful shutdown on SIGTERM/SIGINT: stop the background
+jobs' timers (each job `index.ts` starts is stopped there: a new one too), `server.close()`, drop each
 keep-alive socket as soon as it goes idle, `prisma.$disconnect()`, exit; a
 forced exit after 10 s. The idle sweep is load-bearing: a socket that was
 mid-request otherwise holds `close()` open for the whole keep-alive timeout
-(~6 s, measured), past what a process manager waits before its SIGKILL (pm2,
-on the old server, waited 1.6 s).
+(~6 s, measured), past what a process manager may wait before its SIGKILL.
 
 ## Errors
 
@@ -18,8 +17,7 @@ Italian `detail` (a stable name the web can act on, e.g. `own_contribution`); a 
 naming the offending fields; the JSON parser's own refusals (a malformed or too large body) keep
 their 4xx with a fixed `detail`, logged by type only — their error carries the raw body; everything
 else is a 500. Controllers therefore
-call `schema.parse()` and let it throw — 41 sites across 13 controllers — and
-must not catch it to hand-roll a status. The body is
+call `schema.parse()` and let it throw, and must not catch it to hand-roll a status. The body is
 `{ detail: string, errors?: [{ field, message }] }`: `detail` stays a plain
 string because `services/api.ts` renders it straight to the user.
 The older controllers' free-text fields have a maximum length (`utils/bodyLimits.ts`: `boundedText`,
@@ -30,15 +28,13 @@ running; an exception is logged, then the graceful shutdown ends the process; ne
 
 ### Rejections
 
-**Nothing in the backend handles rejections globally**, so
-any fire-and-forget promise (`void f()`) that rejects crashes the whole
-server: catch it where it is fired.
+`utils/processGuards.ts` only logs a rejection nobody handled, by kind and frames, so a fire-and-forget promise
+(`void f()`) that rejects loses its work with no other sign: catch it where it is fired.
 
 ## Health
 
 **`GET /api/health/detailed`** — a `SELECT 1`, for the frontend's health
-banner. The Python `/health/detailed` is the one that probes the sources
-(see Key API Endpoints).
+banner. The Python `/health/detailed` is the one that probes the sources.
 
 ## Tests
 
@@ -61,8 +57,8 @@ default, as it always has in the suite. The tables come from the catalog, so a n
 emptied with no change to the setup; one statement deletes them, each table after those that
 reference it (`tests/testDatabase.ts` `deletionOrder`; the two cycles among the keys, a dossier
 and its Forum copy, a glossa and its accepted reply, are broken at a `SET NULL` key). A `TRUNCATE`
-cost about 200 ms a test, the DELETEs a few. No table has a sequence or an identity column and
-the migrations create no trigger, so there is no counter to restart. Two differences remain. A
+cost about 200 ms a test, the DELETEs a few. No table has a sequence or an identity column, so there is no counter to restart
+(the migrations' triggers keep the scores of votes: they hold none). Two differences remain. A
 `TRUNCATE` gave each test brand-new table files, so a read without `ORDER BY` usually came back
 in insertion order (a sequential scan of rows never updated); after DELETEs Postgres may put a new row in space freed earlier, so a test that
 compares a list in order must ask for one. And a schema change a test leaves behind (a `CHECK`
@@ -74,8 +70,8 @@ test processes inherit, and takes out what it loads at once, as below. The suite
 values, never a development `.env`: `dotenv` is mocked in the setup (so `src/config.ts` reads
 nothing); Prisma 7 loads no `.env` of its own (G-612), so nothing else needs wrapping; and every
 `OAUTH_*` / `MERLT_*` that `.env.test` does
-not name is dropped, a shell export too — `tests/devEnvGuard.ts`. A development MCP secret once made the whole
-OAuth suite answer `invalid_client` in the main checkout only. nock is replaced by a fetch shim (vitest
+not name is dropped, a shell export too — `tests/devEnvGuard.ts`. A development MCP secret makes the whole
+OAuth suite answer `invalid_client`. nock is replaced by a fetch shim (vitest
 alias) because nock 14 corrupted supertest's sockets, and the suite shares one
 persistent server bound to `127.0.0.1` (a wildcard bind on macOS could share its
 port with another local process).
@@ -106,7 +102,7 @@ volume and the root filesystem is read-only.
 **Node backend** — see `apps/server/.env.example`. `REDIS_ENABLED` defaults to
 `"true"` there to mirror production; set `"false"` for dev without Redis.
 `NORMA_WATCH_ENABLED` / `NORMA_WATCH_INTERVAL_MS` / `LEGAL_API_URL` drive the
-saved-norm watcher (see the Node backend section); all three have defaults.
+saved-norm watcher (`reader-data.md`); all three have defaults.
 `SCRAPE_QUOTA_POINTS` / `SCRAPE_QUOTA_WINDOW_SECONDS` / `SCRAPE_IP_POINTS` (defaults
 300, 60, 1200) size the quota behind `GET /api/auth/verify`; `SCRAPE_ANON_SHORT_POINTS` /
 `SCRAPE_ANON_SHORT_WINDOW_SECONDS` / `SCRAPE_ANON_DAY_POINTS` (articles opened: 60, 600, 300; 0 short points turns
