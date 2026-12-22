@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
+import Database from 'better-sqlite3';
 import { detachShellPicker } from '../../src/work/excel/pick';
 import { writeWorkbook, type Row } from '../../src/work/excel/xlsx';
 import { lawyer, onLocalFile, prisma } from './support';
@@ -16,7 +17,32 @@ const { transactionMs, dryRunWrites } = onLocalFile ? await import('../../src/wo
  * An import of a real register's size (spec §5.10): a few thousand rows must preview and apply in seconds, not minutes. The
  * apply runs in one transaction that every other request waits behind, so a cost that grows with the square of the rows
  * (a read of every code ever given, once per row created) must not come back: each large import is measured against a small one.
+ * The measure is the database's work, counted, not the time: the runners stall for seconds, and a limit on the time went red with
+ * nothing wrong. A statement that scans many rows and returns few (a lost index) is not seen by these counts.
  */
+
+/** The statements the driver ran and the rows it handed over: `run` and `all` are the two the adapter calls. */
+const work = { statements: 0, rows: 0 };
+if (onLocalFile) {
+  const probe = new Database(':memory:');
+  const statement = Object.getPrototypeOf(probe.prepare('SELECT 1')) as { run: (...args: unknown[]) => unknown; all: (...args: unknown[]) => unknown[] };
+  probe.close();
+  const { run, all } = statement;
+  beforeAll(() => {
+    statement.run = function counted(...args) {
+      work.statements += 1;
+      return run.apply(this, args);
+    };
+    statement.all = function counted(...args) {
+      const rows = all.apply(this, args);
+      work.statements += 1;
+      work.rows += rows.length;
+      return rows;
+    };
+  });
+  afterAll(() => Object.assign(statement, { run, all }));
+}
+
 
 afterEach(() => {
   detachShellPicker();
@@ -26,12 +52,8 @@ afterEach(() => {
 
 const EVENTS = 2000;
 const SMALL = 400;
-/**
- * How much more a write may cost in the large import than in the small one made just before it, on the same machine: about 1 when
- * the cost grows with the rows; reading every code and every log row once per write brings it to 3.4. A time in seconds would
- * measure the runner: the same import took 13 s on one macOS runner and 26 s on another.
- */
-const GROWTH = 2;
+/** How many more statements, or rows read, a write may cost in the large import than in the small one: about 1 when they grow with the rows. */
+const GROWTH = 1.5;
 
 type Api = Awaited<ReturnType<typeof lawyer>>;
 
@@ -45,36 +67,46 @@ function eventsOf(proceeding: string, first: number, count: number): Row[] {
   });
 }
 
+const since = (from: typeof work, to: typeof work) => ({ statements: to.statements - from.statements, rows: to.rows - from.rows });
+
 /** Previews and applies a file that creates `writes` rows and nothing else, and says what each step took. */
 async function importFile(api: Api, bytes: Uint8Array, writes: number) {
   const file = path.join(tempFolder(), 'registro.xlsx');
   fs.writeFileSync(file, bytes);
   const shell = fakeShell();
   const t0 = performance.now();
+  const w0 = { ...work };
   const answered = api.post('/excel/import/preview', {}).then((res) => res);
   await wait(() => shell.lines.length === 1, 'the pick line');
   shell.choose(file);
   const preview = await answered;
   const previewMs = performance.now() - t0;
+  const w1 = { ...work };
   expect(preview.status).toBe(200);
   expect(preview.body.blocking).toEqual([]);
   expect(preview.body.canApply).toBe(true);
   const t1 = performance.now();
   const applied = await api.post(`/excel/import/${preview.body.previewId}/apply`, {});
   const applyMs = performance.now() - t1;
+  const done = { preview: since(w0, w1), apply: since(w1, work) };
   expect(applied.status).toBe(200);
   detachShellPicker();
-  return { preview, applied, writes, previewMs, applyMs };
+  return { preview, applied, writes, done, previewMs, applyMs };
 }
 type Imported = Awaited<ReturnType<typeof importFile>>;
 
-/** The large import costs no more per write than the small one, `GROWTH` aside. */
+/** The large import costs the database no more per write than the small one, `GROWTH` aside. The times are printed, not judged. */
 function expectLinear(label: string, small: Imported, large: Imported): void {
-  const perWrite = (ms: number, of: Imported) => ms / of.writes;
-  const growth = { preview: perWrite(large.previewMs, large) / perWrite(small.previewMs, small), apply: perWrite(large.applyMs, large) / perWrite(small.applyMs, small) };
-  process.stdout.write(`${label}, ${large.writes} writes: preview ${Math.round(large.previewMs)} ms, apply ${Math.round(large.applyMs)} ms; a write costs ${growth.preview.toFixed(2)} and ${growth.apply.toFixed(2)} times that of an import of ${small.writes}\n`);
-  expect(growth.preview).toBeLessThan(GROWTH);
-  expect(growth.apply).toBeLessThan(GROWTH);
+  process.stdout.write(`${label}, ${large.writes} writes: preview ${Math.round(large.previewMs)} ms, apply ${Math.round(large.applyMs)} ms\n`);
+  for (const step of ['preview', 'apply'] as const) {
+    for (const what of ['statements', 'rows'] as const) {
+      const perWrite = (of: Imported) => of.done[step][what] / of.writes;
+      process.stdout.write(`  ${step}, ${what} a write: ${perWrite(small).toFixed(2)} for ${small.writes}, ${perWrite(large).toFixed(2)} for ${large.writes}\n`);
+      // Counted at all: a driver that stopped calling these two would make any growth pass.
+      expect(small.done[step][what]).toBeGreaterThan(0);
+      expect(perWrite(large) / perWrite(small), `${label}: ${what} a write, ${step}`).toBeLessThan(GROWTH);
+    }
+  }
 }
 
 /** The register of one practice with `count` events, as LexCraft's own workbook. */
