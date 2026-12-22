@@ -59,8 +59,8 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 ## Migrations and the database
 
 - Write a migration by hand in `prisma/migrations/<timestamp>_<name>/migration.sql` and apply it with
-  `npx prisma migrate deploy`. Never `prisma migrate dev` or `reset` (nor the `prisma:migrate` and `prisma:reset`
-  scripts of `package.json`): they can empty the database; the shared hook refuses them. Do not run `prisma format`.
+  `npx prisma migrate deploy`. Never `prisma migrate dev` or `reset`: they can empty the
+  database; the shared hook refuses them. Do not run `prisma format`.
 - A new enum value cannot be used in the transaction that adds it: seed or compare it in a second migration.
 - A change to `schema.prisma` runs `npm run local:schema`, then `npm run local:migration -- <name>`, in the same pull
   request. `prisma/local/schema.prisma` and `init.sql` are generated; `checks.sql` and `work.prisma` are by hand.
