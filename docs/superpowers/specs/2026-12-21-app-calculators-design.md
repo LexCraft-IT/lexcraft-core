@@ -127,7 +127,11 @@ tool the bundled version lacks. A kept choice that cannot be read turns nothing 
 - **Refused before it starts**: besides a wrong name or argument, a size past any real case (a hundred children, two hundred
   years), because mcp-legal-it builds a row for each and an AI led astray could take the computer's memory. A refusal
   mcp-legal-it says as an answer (`{"errore": …}`) is told as a refusal, never as a sum made.
-- **A table past its last day**: mcp-legal-it refuses some sums and flags the others. On 1 January 2027 some 25 calculators
+- **A result worth less than exact** always carries a sentence for the lawyer: the grade is mcp-legal-it's (the answer's own, else
+  the one the calculator declares), never what the AI put in `accetta_precisione`, which it is told to use only on the lawyer's
+  yes. A value that does not exist is refused, without offering the ones that do.
+- **A table past its last day**: mcp-legal-it refuses some sums and flags the others, for the period asked and not for today (3.0.1,
+  `periodo_non_coperto`). On 1 January 2027 some 25 calculators
   (IRPEF, late payment, usury, usufruct, INPS) rest on tables of 2026, until the app takes a release with the new ones.
 - **Without network.** The child process gets no proxy, `LEGAL_CACHE=off` and `LEGAL_TOOLS` with the names on (B1), so
   mcp-legal-it itself neither lists nor runs any other. The entry holds an allow-list of the
@@ -186,7 +190,7 @@ sum was said to come from one.
 
 ## 5. Packaging, versions and updates
 
-- **mcp-legal-it is lexcraft-app's fourth submodule** (`legal-it/`), at a stable release tag from `v3.0.0` on, never a
+- **mcp-legal-it is lexcraft-app's fourth submodule** (`legal-it/`), at a stable release tag from `v3.0.1` on (3.0.2 for the release), never a
   beta: `scripts/check-pins.mjs` refuses any other commit. The pin moves like the others, in an app release. The core's own
   pin (`vendor/mcp-legal-it`) moves with it, after a test: whoever imports it goes from `src.*` to `mcp_legal_it.*`.
 - **Its Python packages go into a folder of their own** (`resources/legal-it/site-packages`), with the same interpreter
