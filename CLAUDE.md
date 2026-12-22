@@ -131,8 +131,9 @@ never run `--dev` on the deployment host. Design:
 - No other long-lived branch: experiments sit behind flags.
 - The shared hook (`.claude/settings.json`) refuses commits on `main` and
   `develop` of this repository, pushes to them, and `prisma migrate
-  dev/reset`. GitHub's ruleset refuses the same pushes and any merge whose CI
-  is not green.
+  dev/reset`. GitHub's ruleset refuses the same pushes and any merge
+  whose required checks are not green; some jobs are not required, so wait for
+  every one (`docs/git-workflow.md`).
 
 ## Before calling work done
 

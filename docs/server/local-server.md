@@ -59,7 +59,7 @@ change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
 `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
 `tests/local/work-files.txt` on the encrypted local file
 (`LEXCRAFT_TEST_DB=local`: no Postgres; `tests/localRun.ts`), as the CI job
-«local» does on macOS and Windows. A Work test that cannot run locally in M1
+«local» does (on which systems: `scripts/ci/local_mode_systems.sh`). A Work test that cannot run locally in M1
 (a connected application, the Forum, Learn, signing in, the sources) is listed
 by name in `tests/local/skips.txt` under its reason, and a whole file in
 `work-files.txt` as «not run» with its reason; `tests/local/workFiles.test.ts`
