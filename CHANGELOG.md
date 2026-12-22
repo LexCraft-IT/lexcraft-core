@@ -12,6 +12,25 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.90.0] - 2026-12-22
+
+A source's text takes the whole width of its box, in the web app; «Contenuta», in the settings, keeps the short lines.
+The package scripts that could empty the database are gone. No migration and no new setting.
+
+Pins: lexcraft-web v1.91.0 (the note 1.90.0), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Documentation
+
+- docs/calculators-spec-3.0.1 — the calculators' spec as built, over mcp-legal-it 3.0.1 (a4e8048d3)
+
+### Maintenance
+
+- chore/drop-prisma-reset-scripts — the package scripts that could empty the database are gone (31777e999)
+
+### Other
+
+- ci/pinned-actions — actions pinned to a commit; the audits run on dependency changes and once a day (d607b3d6b)
+
 ## [1.89.0] - 2026-12-22
 
 The calculators the lawyer's AI may use, in the desktop app: mcp-legal-it 3.0.1's 171 local tools, chosen by profile, by
