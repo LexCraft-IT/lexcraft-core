@@ -43,7 +43,7 @@ interface Enrolment {
  * one person's writes on a course (one outcome per item, one hand-in, «superato» once). The XP lock comes last, in
  * `settleMissions`.
  */
-async function lockStudy(tx: Tx, userId: string, corsoId: string): Promise<Enrolment> {
+export async function lockStudy(tx: Tx, userId: string, corsoId: string): Promise<Enrolment> {
   const course = await tx.$queryRaw<{ id: string }[]>`SELECT id FROM lingo_corsi WHERE id = ${corsoId} AND autore_id = ${userId} FOR KEY SHARE`;
   if (course.length === 0) throw new AppError(404, NOT_FOUND);
   await tx.$queryRaw`SELECT 1 FROM users WHERE id = ${userId} FOR KEY SHARE`;
@@ -159,6 +159,17 @@ async function afterStudy(tx: Tx, userId: string, enrolment: Enrolment, today: s
 
 // ─── The module ─────────────────────────────────────────────────────────────────────────────────────────────
 
+export const NOTE_SELECT = { id: true, bloccoId: true, inizio: true, citazione: true, testo: true, createdAt: true, updatedAt: true } as const;
+
+/** The caller's own notes on a module's blocks (`lessonNotes.ts` writes them), in the order of the text. */
+function readNotes(iscrizioneId: string, moduloId: string) {
+  return prisma.lingoCorsoNota.findMany({
+    where: { iscrizioneId, blocco: { moduloId } },
+    orderBy: [{ blocco: { ordine: 'asc' } }, { inizio: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    select: NOTE_SELECT,
+  });
+}
+
 /**
  * `GET /:id/moduli/:moduloId`: the lesson and its items, the answered ones with their keys, explanations and the
  * caller's outcome, so a session resumes where it stopped. A module not yet opened is readable (§6, point 4). The
@@ -179,9 +190,10 @@ export async function readModule(userId: string, corsoId: string, moduloId: stri
     prisma.lingoCorsoModuloStato.findUnique({ where: { iscrizioneId_moduloId: { iscrizioneId: enrolment.id, moduloId } } }),
     prisma.lingoCorsoModulo.findMany({ where: { sostituisceId: moduloId }, select: { id: true } }),
   ]);
-  const [corso, competences] = await Promise.all([
+  const [corso, competences, note] = await Promise.all([
     prisma.lingoCorso.findUnique({ where: { id: corsoId }, select: { id: true, titolo: true } }),
     prisma.lingoCorsoCompetenza.findMany({ where: { id: { in: modulo.competenze.map((c) => c.competenzaId) } }, orderBy: { ordine: 'asc' }, select: { codice: true, testo: true } }),
+    readNotes(enrolment.id, moduloId),
   ]);
   if (!corso) throw new AppError(404, NOT_FOUND);
   const read = (i: ItemForRead) => itemWithOutcome(i, codeOf, outcomes.get(i.id));
@@ -204,6 +216,8 @@ export async function readModule(userId: string, corsoId: string, moduloId: stri
       id: b.id, ordine: b.ordine, titolo: b.titolo, testo: b.testo, parole: b.parole, citazioni: b.citazioni,
       richiamo: items.filter((i) => i.tipo === 'RICHIAMO' && i.bloccoId === b.id).map(read),
     })),
+    // The learner's own notes on the blocks' words.
+    note,
     quiz: items.filter((i) => i.tipo === 'QUIZ').map(read),
     quizStato: (({ completo: _c, ...q }) => q)(quizOf(items, outcomes)),
     domandaAperta: open ? read(open) : null,

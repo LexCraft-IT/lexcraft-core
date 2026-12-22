@@ -917,6 +917,7 @@ export async function trashLingoCorso(userId: string, corsoId: string, by: Delet
     const stati = await tx.lingoCorsoModuloStato.findMany({ where: { iscrizioneId: { in: enrolmentIds } } });
     const tentativi = await tx.lingoCorsoTentativo.findMany({ where: { iscrizioneId: { in: enrolmentIds } } });
     const esiti = await tx.lingoCorsoEsito.findMany({ where: { iscrizioneId: { in: enrolmentIds } } });
+    const note = await tx.lingoCorsoNota.findMany({ where: { iscrizioneId: { in: enrolmentIds } } });
     const { states, reviews } = await reviewRows(tx, userId, rows.cards.map((c) => c.id));
     const own = iscrizioni.find((i) => i.utenteId === userId);
     const dossier = own?.dossierId ? await tx.dossier.findFirst({ where: { id: own.dossierId, userId }, select: { id: true, name: true } }) : null;
@@ -928,7 +929,7 @@ export async function trashLingoCorso(userId: string, corsoId: string, by: Delet
         dossierId: null,
         label: corso.titolo,
         summary: { itemCount: moduli.length, cardCount: rows.cards.length },
-        payload: asJson({ corso, competenze, moduli, esami, ...rows, iscrizioni, stati, tentativi, esiti, states, reviews }),
+        payload: asJson({ corso, competenze, moduli, esami, ...rows, iscrizioni, stati, tentativi, esiti, note, states, reviews }),
         clientId: by.clientId,
         clientName: by.clientName,
         grantId: by.grantId,
@@ -958,6 +959,7 @@ export async function trashLingoCorsoModulo(userId: string, corsoId: string, mod
     }
     const modulo = await tx.lingoCorsoModulo.findUniqueOrThrow({ where: { id: moduloId } });
     const rows = await moduleRows(tx, [moduloId]);
+    const note = await tx.lingoCorsoNota.findMany({ where: { blocco: { moduloId } } });
     const correzioni = (await tx.lingoCorsoModulo.findMany({ where: { sostituisceId: moduloId }, select: { id: true } })).map((m) => m.id);
     const { states, reviews } = await reviewRows(tx, userId, rows.cards.map((c) => c.id));
     const now = new Date();
@@ -968,7 +970,7 @@ export async function trashLingoCorsoModulo(userId: string, corsoId: string, mod
         dossierId: null,
         label: `${modulo.titolo} · ${locked[0].titolo}`,
         summary: { itemCount: 1, cardCount: rows.cards.length },
-        payload: asJson({ modulo, ...rows, correzioni, states, reviews }),
+        payload: asJson({ modulo, ...rows, note, correzioni, states, reviews }),
         clientId: by.clientId,
         clientName: by.clientName,
         grantId: by.grantId,
@@ -993,6 +995,8 @@ interface StoredModuleRows {
   cards: StoredCard[];
   states: StoredReviewState[];
   reviews: StoredReview[];
+  /** The learner's notes on the blocks; absent from an entry trashed before they existed. */
+  note?: Row[];
 }
 
 /** Writes back modules' blocks, items and competences (the modules themselves exist), then their cards. */
@@ -1001,6 +1005,8 @@ async function restoreModuleRows(tx: Prisma.TransactionClient, userId: string, r
   if (rows.blocchi.length > 0) {
     await tx.lingoCorsoBlocco.createMany({ data: rows.blocchi.map((b) => ({ ...b, citazioni: dbJson(b.citazioni) }) as unknown as Prisma.LingoCorsoBloccoCreateManyInput) });
   }
+  // The enrolments are there already: a course's are written before its modules' rows.
+  if (rows.note?.length) await tx.lingoCorsoNota.createMany({ data: rows.note as unknown as Prisma.LingoCorsoNotaCreateManyInput[] });
   if (rows.domande.length > 0) {
     await tx.lingoCorsoDomanda.createMany({
       data: rows.domande.map((d) => ({ ...d, opzioni: dbJson(d.opzioni), rubrica: dbJson(d.rubrica) }) as unknown as Prisma.LingoCorsoDomandaCreateManyInput),

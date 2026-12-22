@@ -2065,9 +2065,30 @@ model LingoCorsoBlocco {
 
   modulo  LingoCorsoModulo  @relation(fields: [moduloId], references: [id], onDelete: Cascade)
   domande LingoCorsoDomanda[]
+  note    LingoCorsoNota[]
 
   @@unique([moduloId, ordine])
   @@map("lingo_corsi_blocchi")
+}
+
+/// The learner's own note on a lesson's words: hung on the enrolment, never on the course (lingo/lessonNotes.ts).
+model LingoCorsoNota {
+  id           String   @id @default(uuid())
+  iscrizioneId String   @map("iscrizione_id")
+  bloccoId     String   @map("blocco_id")
+  // Where the quoted words start in the block's plain text, as the web draws it.
+  inizio       Int
+  citazione    String
+  testo        String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  iscrizione LingoCorsoIscrizione @relation(fields: [iscrizioneId], references: [id], onDelete: Cascade)
+  blocco     LingoCorsoBlocco     @relation(fields: [bloccoId], references: [id], onDelete: Cascade)
+
+  @@index([iscrizioneId])
+  @@index([bloccoId])
+  @@map("lingo_corsi_note")
 }
 
 model LingoCorsoEsame {
@@ -2163,6 +2184,7 @@ model LingoCorsoIscrizione {
   esiti     LingoCorsoEsito[]
   tentativi LingoCorsoTentativo[]
   esami     LingoCorsoEsame[]
+  note      LingoCorsoNota[]
 
   @@unique([corsoId, utenteId])
   @@index([utenteId])

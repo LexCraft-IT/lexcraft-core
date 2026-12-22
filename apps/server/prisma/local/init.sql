@@ -1036,6 +1036,20 @@ CREATE TABLE "lingo_corsi_blocchi" (
 );
 
 -- CreateTable
+CREATE TABLE "lingo_corsi_note" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "iscrizione_id" TEXT NOT NULL,
+    "blocco_id" TEXT NOT NULL,
+    "inizio" INTEGER NOT NULL,
+    "citazione" TEXT NOT NULL,
+    "testo" TEXT NOT NULL,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    CONSTRAINT "lingo_corsi_note_iscrizione_id_fkey" FOREIGN KEY ("iscrizione_id") REFERENCES "lingo_corsi_iscrizioni" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "lingo_corsi_note_blocco_id_fkey" FOREIGN KEY ("blocco_id") REFERENCES "lingo_corsi_blocchi" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
 CREATE TABLE "lingo_corsi_esami" (
     "id" TEXT NOT NULL PRIMARY KEY,
     "corso_id" TEXT NOT NULL,
@@ -2624,6 +2638,12 @@ CREATE INDEX "lingo_corsi_moduli_competenze_competenza_id_idx" ON "lingo_corsi_m
 
 -- CreateIndex
 CREATE UNIQUE INDEX "lingo_corsi_blocchi_modulo_id_ordine_key" ON "lingo_corsi_blocchi"("modulo_id", "ordine");
+
+-- CreateIndex
+CREATE INDEX "lingo_corsi_note_iscrizione_id_idx" ON "lingo_corsi_note"("iscrizione_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_corsi_note_blocco_id_idx" ON "lingo_corsi_note"("blocco_id");
 
 -- CreateIndex
 CREATE INDEX "lingo_corsi_esami_corso_id_idx" ON "lingo_corsi_esami"("corso_id");
