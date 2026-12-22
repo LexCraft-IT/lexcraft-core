@@ -8,6 +8,12 @@ This file is the map and the rules that cross areas. Each area has its own
 `CLAUDE.md`, which Claude Code loads when it works in that folder: read it
 before changing the area.
 
+Those files hold the area's rules and an index; the detail is in topic files:
+`docs/server/`, `docs/api/`, `docs/merlt/`, and `docs/` in lexcraft-web and
+lexcraft-mcp. Read the topic's file before you change its code, and write new
+detail there, not in a `CLAUDE.md`: each is loaded whole in every session and
+stays under 20 KB (`scripts/ci/check_instruction_size.sh` warns).
+
 ## What this is
 
 LexCraft reads Italian legal texts from Normattiva and EUR-Lex, and the

@@ -21,6 +21,7 @@ Indice della documentazione di **lexcraft-core**, il nucleo di **LexCraft** (nom
 5. 🧭 **[merlt/system-map.md](./merlt/system-map.md)**: la mappa esistente vs. target, i due loop RLCF, le incongruenze aperte.
 
 Prodotto base (non-MERL-T): [architecture.md](./architecture.md) · [backend/](./backend/) · [frontend/](./frontend/).
+Il server per argomento (sessioni, OAuth, dossier, Forum, Learn, Work, test): [server/](./server/), con l'indice in `apps/server/CLAUDE.md`.
 
 ---
 
@@ -34,6 +35,7 @@ Prodotto base (non-MERL-T): [architecture.md](./architecture.md) · [backend/](.
 - ✅ [smoke-checklist.md](./merlt/smoke-checklist.md): smoke E2E di tutte le superfici.
 - ✅ [glossary.md](./merlt/glossary.md): glossario (URN, RLCF, authority, net_score, Loop α/β, nodi provvisori…).
 - ✅ [seed-libro-iv.md](./merlt/seed-libro-iv.md): seed del grafo (~27.7k nodi) e ricarica.
+- ✅ [module-map.md](./merlt/module-map.md), [module-tests.md](./merlt/module-tests.md), [module-sources.md](./merlt/module-sources.md): il dettaglio di `services/merlt/CLAUDE.md`, per argomento.
 - ✅ [upstream-sync.md](./merlt/upstream-sync.md): cosa è vendorizzato in `merlt/`, come si sincronizza e le divergenze locali.
 - 🧭 [system-map.md](./merlt/system-map.md): mappa esistente vs. target.
 - ⚠️ [execution-plan.md](./merlt/execution-plan.md): piano d'esecuzione in 11 fasi, con lo stato di ogni fase al 2026-09-25.
@@ -69,6 +71,7 @@ Design MERL-T scritti fuori da `docs/merlt/` (in `docs/superpowers/specs/`): [Q&
 ## Prodotto base (riferimento non-MERL-T)
 - [architecture.md](./architecture.md): topologia 3-service più la sezione sul sidecar MERL-T.
 - [backend/node_backend.md](./backend/node_backend.md) · [backend/python_api_reference.md](./backend/python_api_reference.md) · [backend/python_api_setup.md](./backend/python_api_setup.md)
+- [api/](./api/): l'API Python per argomento (fonti, sentenze, provvedimenti, Massimario, citex); l'indice è in `services/visualex/CLAUDE.md`.
 - [frontend/setup.md](./frontend/setup.md) · [frontend/component_library.md](./frontend/component_library.md)
 - [user_guide.md](./user_guide.md)
 

@@ -142,7 +142,7 @@ A release is cut when the owners say so. The checklist, in order:
    **The reviews' store:** if `SCHEMA_VERSION` in
    `services/visualex/visualex_api/services/massimario/store.py` changed since the last release, the
    host needs a store of the new schema before the deploy (build it there, or copy one built from the
-   archive: `services/visualex/CLAUDE.md`); until then the panel says the reviews are not available.
+   archive: `docs/api/massimario.md`); until then the panel says the reviews are not available.
    A one-volume build does not read an older schema's store, and deletes it.
 4. **Pull request `develop → main`**, titled `merge: develop — release X.Y.Z`.
    The check "Release source" accepts only `develop` and `hotfix/…` as the
