@@ -12,6 +12,38 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.89.0] - 2026-12-22
+
+The calculators the lawyer's AI may use, in the desktop app: mcp-legal-it 3.0.1's 171 local tools, chosen by profile, by
+group or one by one, all on at the start, behind three tools of the app's MCP. The sums are made on the computer; four
+tools write a file in clear, in a folder of the app's emptied after seven days. They work from app 0.5.0, the first that
+carries them, and change nothing online. App 0.4.5 is not published: what 1.88.0 brings to the app arrives with 0.5.0
+too. The Garante's measures whose date has a no-break space have their identity again, and can be saved. A deploy
+refuses a version that lacks migrations the database has already applied. No migration and no new setting.
+
+Pins: lexcraft-web v1.90.0 (the note 1.89.0), lexcraft-mcp v1.77.0, lexcraft-contracts v2.3.0 (unchanged).
+
+### Features
+
+- feat/calcolatori — the calculators the lawyer's AI may use: the choice, the allow-list, the files' folder (G-837, G-838, G-872) (976dc89e6)
+
+### Fixes
+
+- fix/deploy-no-pull-migrations — a deploy refuses a version that lacks migrations the database has, with --no-pull too (5b9b42024)
+- fix/garante-date-nbsp — a no-break space in the register line's day no longer costs a Garante measure its identity (1bd087203)
+
+### Documentation
+
+- docs/slim-server-instructions — the server's instructions in 17 KB, the detail in docs/server (09dc973ec)
+- docs/slim-api-instructions — the API's instructions in 17 KB, the detail in docs/api (3dddb5b50)
+- docs/slim-merlt-instructions — MERL-T's instructions in 15 KB, the detail in docs/merlt (69b96588f)
+
+### Maintenance
+
+- chore/instruction-size-check — CI warns when an instruction file passes 20 KB (78b0ac8ed)
+- chore/ci-local-mode-linux — Local mode on Linux in pull requests, on Windows for what differs between systems, on macOS after the merge (a577e20af)
+- chore/mcp-legal-it-3 — mcp-legal-it 3.0.1 for MERL-T's container (0d3768dfd)
+
 ## [1.88.0] - 2026-12-22
 
 The Corte costituzionale's massime under each article, from the Court's open data, online and in the desktop app: the

@@ -6,6 +6,7 @@ import app from '../app';
 import { sessionCookieName } from '../auth/webSession';
 import { SESSION_PATH, WINDOW_COOKIE, portGuard, sessionExchange, whenReady, windowGuard } from './guards';
 import { openWindowSession } from './profile';
+import { calculatorRoutes, type CalculatorRoutesOptions } from './calculators/routes';
 import { communityPermissionRoutes, type CommunityPermission } from './communityPermission';
 import { communityWrites, refusedQuietly, usableToken } from './communityWrites';
 import { glosseAllowed, localSources, type LocalForward, type SourcesForward } from './sources';
@@ -59,6 +60,8 @@ export interface LocalServerOptions {
   community?: CommunityPermission | null;
   /** The page's part in connecting an account (`account.ts`, T201); its lines go through `shellLine`. Null: absent. */
   account?: Omit<AccountOptions, 'write'> | null;
+  /** «Calcolatori per la tua IA» (G-837); its line goes through `shellLine`. Null: absent. */
+  calculators?: Omit<CalculatorRoutesOptions, 'write'> | null;
 }
 
 /**
@@ -66,7 +69,7 @@ export interface LocalServerOptions {
  * app for /api once the file is ready, the built web (spec §6). The window's cookie is a random value made here, once
  * per launch.
  */
-export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null, prepareWipe, account = null, community = null }: LocalServerOptions): Express {
+export function buildLocalServer({ port, webDir, launchSecret, profileId, version = 'local', online = null, local: onComputer = null, ready = () => Promise.resolve(), mcp = null, shellLine = null, prepareWipe, account = null, community = null, calculators = null }: LocalServerOptions): Express {
   const windowToken = crypto.randomBytes(32).toString('base64url');
   // The page for every path the web routes itself, read once: a launch without the built web fails here, and no
   // request reads the disk for it.
@@ -107,6 +110,12 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   // They read the file, so they wait for it as the app does.
   const mcpPage = whenReady(ready, mcpRoutes(mcp));
   local.use((req, res, next) => (req.path.startsWith('/api/local/mcp/') ? mcpPage(req, res, next) : next()));
+  // Which calculators the lawyer's AI may use (G-837): on the window's port only, never on the AI applications' channel.
+  // They read the file, so they wait for it as the app does.
+  if (shellLine && calculators) {
+    const page = whenReady(ready, calculatorRoutes({ ...calculators, write: shellLine }));
+    local.use((req, res, next) => (/^\/api\/local\/calculators(\/|$)/.test(req.path) ? page(req, res, next) : next()));
+  }
   // Publishing in the community (G-850), before the readings and the app's «sezione online»: here only, on the window's
   // port. The AI applications' channel and the core's internal listener never mount it.
   if (online && community) {
