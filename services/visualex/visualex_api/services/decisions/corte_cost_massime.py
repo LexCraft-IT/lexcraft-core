@@ -70,7 +70,7 @@ PAGE_SIZE = 20  # art. 3 Cost. is named by some 17,600 massime: the route answer
 # the first build waits this long for an answer; past it the route says the index is being made
 FIRST_BUILD_WAIT = 25.0
 _DOWNLOAD_TIMEOUT = aiohttp.ClientTimeout(total=180)
-INDEX_NAME = "massime-v3.sqlite3"  # raise the version when the index's shape or mapping changes
+INDEX_NAME = "massime-v4.sqlite3"  # raise the version when the index's shape or mapping changes
 SOURCE = {"nome": "Corte costituzionale — dati aperti", "licenza": "CC BY-SA 3.0",
           "url": DOWNLOAD_PAGE}
 ATTRIBUTION = "Massime: Corte costituzionale — dati aperti, CC BY-SA 3.0"
@@ -127,6 +127,17 @@ _TYPES = {
         "decreto.del.presidente.del.consiglio.dei.ministri",
 }
 _SUFFIXES = frozenset(ARTICLE_ORDINAL_SUFFIXES)
+_ORDINAL = "|".join(sorted(ARTICLE_ORDINAL_SUFFIXES, key=len, reverse=True))
+# the ordinal at the head of the suffix's field, in one word or two («vicies ter»), with what a
+# drafter adds after it («bis n. 1», «bis introdotto», «bis.17» of art. 473-bis.17 c.p.c.)
+_SUFFIX = re.compile(rf"(?:(vicies|tricies|quadragies)[ -]+)?({_ORDINAL})(?![a-z])(?:\.(\d+))?")
+# a word that is an ordinal misspelt or cut («quinques», «quaterdec.»): the article is not the base one
+_ORDINAL_LIKE = re.compile(r"(?:quater|quin|sex|sept|oct|nov|non|un?dec|duodec|terdec|dec|vic|tric)\w*(?:es|dec)\b")
+# the article of an annex, of a table or of a tariff, not of the act («all. E» of l. 2248/1865)
+_OF_ANNEX = re.compile(r"(?:dell')?(?:all\.|alleg\.|allegato\b|tab\w*\b|tar\w*\b|reg\. ?all)")
+_ANNEX_NUMBER = re.compile(r"(?:dell')?all(?:\.|egato) ?(?:n\. ?)?(\d+)$")
+# the Costituzione's transitional provisions, numbered on their own
+_TRANSITIONAL = re.compile(r"disp")
 
 
 def _annexed_codes() -> dict[str, str | None]:
@@ -175,23 +186,37 @@ def reference_identity(entry: dict) -> str | None:
     `normalize_norm_urn` writes it (`https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:
     regio.decreto:1942-03-16;262:2~art2043`); the act's identity when it names no article;
     None for an act VisuaLex does not read (a regional law, a treaty, a repealed code) or an
-    entry it cannot tell (no number or date). The suffix counts only when it is an ordinal of
-    the table (`bis`, `ter` …); anything else in that field («n. 1», «lett. a», «e segg.»)
-    is a part of the article, and the article is the identity."""
+    entry it cannot tell (no number or date, an ordinal it does not know, the article of an
+    annex or of a table). The suffix counts when it is an ordinal of the table (`bis`, `ter` …,
+    in quotes or followed by a note); anything else in that field («n. 1», «lett. a»,
+    «e segg.») is a part of the article, and the article is the identity."""
     head = _act_head(entry)
     if head is None:
         return None
     articolo = str(entry.get("articolo") or "").strip()
-    suffix = _label(entry.get("specificazione_articolo")).replace("-", "").replace(" ", "")
-    if not articolo and suffix.isdigit():
+    note = _label(entry.get("specificazione_articolo")).lstrip("-'\" ")
+    if not articolo and note.isdigit():
         # the number written in the suffix's field, the article's left empty (seen in 2020's
         # s. 156: «d.lgs. n. 28 del 2015», article "", suffix "1")
-        articolo, suffix = suffix, ""
+        articolo, note = note, ""
     if not articolo:
         return normalize_norm_urn(f"urn:nir:{head}")
     if not articolo.isdigit():
         return None
-    article = f"{int(articolo)}{suffix if suffix in _SUFFIXES else ''}"
+    ordinal = _SUFFIX.match(note)
+    if ordinal:
+        tens, unit, part = ordinal.groups()
+        suffix = f"{tens or ''}{unit}{f'.{part}' if part else ''}"
+    elif _ORDINAL_LIKE.match(note) or _TRANSITIONAL.match(note):
+        return None
+    elif _OF_ANNEX.match(note):
+        annex = _ANNEX_NUMBER.match(note)
+        if not (annex and head.endswith(f":{annex.group(1)}")):
+            return None
+        suffix = ""  # «allegato 1» of an act whose text is that annex (d.lgs. 174/2016)
+    else:
+        suffix = ""
+    article = f"{int(articolo)}{suffix}"
     return normalize_norm_urn(f"urn:nir:{head}~art{article}")
 
 
@@ -210,10 +235,10 @@ def iter_bundle(bundle: Path) -> Iterator[tuple[int, dict]]:
     or in UTF-8 should the court switch. A year whose layout is not the court's raises
     ValueError: a changed layout is never read as "no massime"."""
     with zipfile.ZipFile(bundle) as outer:
-        for name in sorted(outer.namelist()):
-            found = _YEAR_ZIP.search(name)
-            if not found:
-                continue
+        years = [(found, name) for name in sorted(outer.namelist()) if (found := _YEAR_ZIP.search(name))]
+        if not years:
+            raise ValueError(f"{bundle.name}: nessun anno con il nome atteso")
+        for found, name in years:
             year = int(found.group(1))
             target = _YEAR_JSON.format(year=year)
             with zipfile.ZipFile(io.BytesIO(outer.read(name))) as inner:
@@ -316,12 +341,15 @@ def _index_record(db: sqlite3.Connection, year: int, record: dict, counts: dict[
 
 
 _PREFIX = f"{NORMATTIVA_RESOLVER}urn:nir:"
+_VICES = re.compile(r"(~art\d+)vices(?=[a-z])")
 
 
 def _key(identity: str) -> str:
     """An identity as the index keeps it: without the resolver's prefix, which every one shares
-    (a third of the index's size)."""
-    return identity[len(_PREFIX):] if identity.startswith(_PREFIX) else identity
+    (a third of the index's size), and one spelling of the ordinals from 21 up: «viciester» as an
+    article typed «vicies ter» is written, «vicester» as the table of suffixes has it."""
+    key = identity[len(_PREFIX):] if identity.startswith(_PREFIX) else identity
+    return _VICES.sub(r"\1vicies", key)
 
 
 def query_index(index: Path, identity: str, page: int = 1, size: int = PAGE_SIZE,
@@ -394,10 +422,18 @@ class CorteCostMassime:
         path = self.cache_dir / name
         if path.exists() and self.clock() - path.stat().st_mtime < ttl:
             return path
-        result = await decisions_http_client.request(
-            "GET", f"{BASE_URL}/{name}", source="corte_cost", text_encoding="latin-1",
-            timeout=_DOWNLOAD_TIMEOUT, headers=http_headers({"Accept": "application/zip"}))
-        await asyncio.to_thread(_store_bundle, path, result.text)
+        try:
+            result = await decisions_http_client.request(
+                "GET", f"{BASE_URL}/{name}", source="corte_cost", text_encoding="latin-1",
+                timeout=_DOWNLOAD_TIMEOUT, headers=http_headers({"Accept": "application/zip"}))
+            await asyncio.to_thread(_store_bundle, path, result.text)
+        except Exception as exc:  # a cancellation is not an Exception: it propagates
+            # With no index of this version (a release raised it) an older bundle is enough to build
+            # one: it lacks the newest massime and nothing else. With one, the index serves meanwhile.
+            if self.index.exists() or not path.exists():
+                raise
+            log.warning("Corte costituzionale massime bundle not refreshed; reading the copy on disk",
+                        bundle=name, **failure(exc))
         return path
 
     async def _refresh(self) -> None:
@@ -410,7 +446,8 @@ class CorteCostMassime:
                                     for p in paths])
             if not self.index.exists() or await asyncio.to_thread(_signature, self.index) != signature:
                 counts = await asyncio.to_thread(build_index, paths, self.index, signature)
-                log.info("Corte costituzionale massime indexed", **counts)
+                log.info("Corte costituzionale massime indexed", count=counts["massime"],
+                         dropped=counts["non_mappati"])
                 await asyncio.to_thread(_drop_old_indexes, self.cache_dir)
             self._checked_at, self._failed_at = self.clock(), None
         except Exception as exc:  # a cancellation is not an Exception: it propagates
@@ -456,6 +493,10 @@ class CorteCostMassime:
             rows, counts = await asyncio.to_thread(query_index, index, identity, page,
                                                    PAGE_SIZE, ruolo)
             built_at = await asyncio.to_thread(index_built_at, index)
+        except sqlite3.OperationalError as exc:
+            # the file could not be opened or read now (no descriptor left, a lock): it stays
+            log.warning("Corte costituzionale massime index not read", **failure(exc))
+            raise MassimeUnavailable(preparing=False) from None
         except sqlite3.DatabaseError as exc:
             # a damaged index: dropped, so the next request builds it again from the bundles
             log.warning("Corte costituzionale massime index unreadable; dropped", **failure(exc))

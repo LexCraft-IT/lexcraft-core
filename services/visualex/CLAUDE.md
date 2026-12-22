@@ -794,9 +794,10 @@ POST unless noted, JSON bodies.
   `codice_urn`, the State acts by type, number and date (a code cited by its enacting decree, the
   c.p.a. as d.lgs. 104/2010, lands in its annex, and so does an act whose text is its annex,
   `act_default_annex`: the TULPS as r.d. 773/1931, the legge fallimentare as r.d. 267/1942), and an ordinal suffix from
-  `article_suffixes`; regional acts, statutes, treaties and the repealed codes name nothing.
-  Measured on 22 December 2026: 46,705 massime (1956 to 2026), 148,388 links to an article or an act,
-  37,702 entries left unmapped; the first build, downloads included, 12 s. The index's file is named by its version (`INDEX_NAME`, raised when the
+  `article_suffixes` (in quotes, in two words or with a note after it too); regional acts, statutes, treaties,
+  the repealed codes, an ordinal it cannot read and the article of an annex or a tariff name nothing.
+  Measured on 22 December 2026: 46,705 massime (1956 to 2026), 148,260 links to an article or an act,
+  37,861 entries left unmapped; the first build, downloads included, 12 s. The index's file is named by its version (`INDEX_NAME`, raised when the
   mapping or the shape changes); a build removes the files of the other versions. The massime
   are not anchors (root rule 23 does not bind them yet). Routed by the ingress's `@legal` behind the
   login at the default price (1 point), forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`)

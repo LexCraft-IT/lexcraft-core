@@ -2312,8 +2312,8 @@ class NormaController:
         try:
             answer, status = await search_corte_cost_massime_route(
                 body.get('urn'), body.get('pagina'), body.get('ruolo'))
-        except Exception:
-            log.exception("Corte costituzionale massime search failed unexpectedly")
+        except Exception as exc:
+            log.error("Corte costituzionale massime search failed unexpectedly", **failure(exc))
             return jsonify({'esito': 'errore_interno'}), 500
         return jsonify(answer), status
 

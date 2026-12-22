@@ -4,7 +4,9 @@ the route (G-281)."""
 import asyncio
 import io
 import json
+import os
 import pathlib
+import sqlite3
 import zipfile
 
 import pytest
@@ -83,6 +85,16 @@ def test_an_entry_names_the_article_the_convention_names(golden_id, written):
     (entry("regio decreto", "575", numero="1398", data="19/10/1930"), f"{R}regio.decreto:1930-10-19;1398:1~art575"),
     (entry("disposizioni sulla legge in generale", "12"), f"{R}regio.decreto:1942-03-16;262:1~art12"),
     (entry("Disposizioni preliminari al codice civile", "11"), f"{R}regio.decreto:1942-03-16;262:1~art11"),
+    # the ordinal in quotes, with a note after it, in two words, with its own number
+    (entry("codice penale", "640", "'bis'"), f"{R}regio.decreto:1930-10-19;1398:1~art640bis"),
+    (entry("codice civile", "2751", "bis n. 1"), f"{R}regio.decreto:1942-03-16;262:2~art2751bis"),
+    (entry("codice civile", "2751", "bis, numero 1"), f"{R}regio.decreto:1942-03-16;262:2~art2751bis"),
+    (entry("decreto-legge", "4", "vicies ter", numero="272", data="30/12/2005"), f"{R}decreto.legge:2005-12-30;272~art4viciester"),
+    (entry("codice di procedura civile", "473", "bis.17"), f"{R}regio.decreto:1940-10-28;1443:1~art473bis.17"),
+    (entry("Costituzione", "41", "1^ parte"), f"{R}costituzione~art41"),
+    (entry("decreto legislativo", "7", "terzo periodo", numero="28", data="16/03/2015"), f"{R}decreto.legislativo:2015-03-16;28~art7"),
+    # the annex the act's text is
+    (entry("decreto legislativo", "83", "allegato 1", numero="174", data="26/08/2016"), f"{R}decreto.legislativo:2016-08-26;174:1~art83"),
     # no article: the act
     (entry("legge", "", numero="241", data="07/08/1990"), f"{R}legge:1990-08-07;241"),
 ])
@@ -100,6 +112,14 @@ def test_an_entry_is_read_into_an_identity(written, identity):
     entry("legge", "3", numero="241", data=""),  # no date
     entry("legge", "3", numero="241", data="1990"),  # a year only
     entry("legge", "3a", numero="241", data="07/08/1990"),
+    # an ordinal misspelt or cut, the article of an annex, of a tariff, of the transitional provisions
+    entry("decreto legislativo", "15", "quinques", numero="502", data="30/12/1992"),
+    entry("codice di procedura civile", "669", "quaterdec."),
+    entry("legge", "5", "all. e", numero="2248", data="20/03/1865"),
+    entry("legge", "5", "dell'all.e", numero="2248", data="20/03/1865"),
+    entry("decreto legislativo", "4", "allegato n. 4", numero="104", data="02/07/2010"),
+    entry("decreto del presidente della repubblica", "4", "tar.all.a", numero="634", data="26/10/1972"),
+    entry("Costituzione", "7", "disp.trans"),
     entry(""),
     # R.D. 262/1942 holds two codes (the preleggi and the codice civile): which one is not said
     entry("regio decreto", "12", numero="262", data="16/03/1942"),
@@ -350,6 +370,50 @@ async def test_a_damaged_index_is_dropped_and_built_again(monkeypatch, tmp_path,
     rows, _, _ = await reader.massime_for(CP_131_BIS)
     assert len(rows) == 2 and len(calls) == 3  # rebuilt from the bundles on disk, none fetched
 
+
+async def test_an_index_that_cannot_be_read_now_is_kept(monkeypatch, tmp_path, served):
+    _serve(monkeypatch, served)
+    reader = CorteCostMassime(tmp_path / "cache")
+    await reader.massime_for(CP_131_BIS)
+
+    def no_descriptor(*_args, **_kwargs):
+        raise sqlite3.OperationalError("unable to open database file")
+    with monkeypatch.context() as patch:
+        patch.setattr(corte_cost_massime, "query_index", no_descriptor)
+        with pytest.raises(MassimeUnavailable) as raised:
+            await reader.massime_for(CP_131_BIS)
+    assert raised.value.preparing is False and reader.index.exists()
+    assert len((await reader.massime_for(CP_131_BIS))[0]) == 2
+
+
+async def test_with_no_index_and_the_source_down_an_older_bundle_builds_one(monkeypatch, tmp_path, served):
+    cache = tmp_path / "cache"
+    _serve(monkeypatch, served)
+    await CorteCostMassime(cache).massime_for(CP_131_BIS)
+    (cache / INDEX_NAME).unlink()  # a release raised the index's version
+    for _, _, name in BUNDLES:
+        os.utime(cache / name, (0, 0))
+    calls = _serve(monkeypatch, served, fail=True)
+    rows, _, _ = await CorteCostMassime(cache).massime_for(CP_131_BIS)
+    assert len(rows) == 2 and len(calls) == 3
+
+
+def test_a_bundle_whose_years_changed_name_is_refused_and_the_index_kept(tmp_path, bundles):
+    target = tmp_path / "i.sqlite3"
+    build_index([tmp_path / name for _, _, name in BUNDLES], target, "s")
+    with zipfile.ZipFile(tmp_path / "renamed.zip", "w") as renamed:
+        renamed.writestr("Massime-2026.zip", b"")
+    with pytest.raises(ValueError):
+        build_index([tmp_path / "renamed.zip"], target, "s2")
+    assert query_index(target, CP_131_BIS)[1]["totale"] == 2
+
+
+def test_the_two_spellings_of_an_ordinal_past_twenty_are_one_article(tmp_path):
+    ref = entry("decreto-legge", "4", "vicies-ter", numero="272", data="30/12/2005")
+    (tmp_path / "b.zip").write_bytes(make_bundle({"2014": [synthetic(2014, 32, 1, [ref])]}))
+    build_index([tmp_path / "b.zip"], tmp_path / "i.sqlite3", "s")
+    for spelling in ("viciester", "vicester"):
+        assert query_index(tmp_path / "i.sqlite3", f"{R}decreto.legge:2005-12-30;272~art4{spelling}")[1]["totale"] == 1
 
 # --- the route --------------------------------------------------------------------------------
 
