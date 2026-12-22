@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { LingoMateria, Prisma } from '../lib/db';
+import { SUBJECT_IDS } from '../lingo/subjects';
 import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
@@ -25,7 +26,6 @@ import { registerCommentText, registerThreadTexts } from '../citex/communityText
 
 type Tx = Prisma.TransactionClient;
 
-const MATERIE = Object.values(LingoMateria);
 const kindSchema = z.enum(['thread', 'comment'], { message: 'Il tipo deve essere «thread» o «comment»' });
 const reasonSchema = z.string({ message: 'Il motivo è obbligatorio' }).trim().min(3, 'Il motivo deve avere almeno 3 caratteri')
   .max(1000, 'Il motivo può avere al massimo 1000 caratteri');
@@ -41,17 +41,20 @@ async function requireOwner(db: Pick<Tx, 'user'>, userId: string) {
 export const listCommunities = async (_req: Request, res: Response) => {
   const [counts, members, roles, withoutSubject] = await Promise.all([
     prisma.articleThread.groupBy({ by: ['materia'], where: { ...LISTED_THREAD, materia: { not: null } }, _count: { _all: true } }),
-    Promise.all(MATERIE.map(materia => prisma.forumProfile.count({ where: { materie: { has: materia } } }))),
+    prisma.$queryRaw<{ materia: LingoMateria; members: number }[]>`
+      SELECT followed.materia::text AS materia, count(*)::int AS members
+      FROM forum_profiles, unnest(materie) AS followed(materia) GROUP BY 1`,
     prisma.forumSubjectRole.findMany({ include: { user: { select: { id: true, username: true } } }, orderBy: { createdAt: 'asc' } }),
     prisma.articleThread.count({ where: { ...LISTED_THREAD, materia: null } }),
   ]);
   const authors = await readAuthors(prisma, roles.map(role => role.userId));
   const glosseOf = new Map(counts.map(row => [row.materia, row._count._all]));
+  const membersOf = new Map(members.map(row => [row.materia, row.members]));
   res.json({
-    data: MATERIE.map((materia, index) => ({
+    data: SUBJECT_IDS.map(materia => ({
       materia,
       glosse: glosseOf.get(materia) ?? 0,
-      members: members[index],
+      members: membersOf.get(materia) ?? 0,
       moderators: roles.filter(role => role.materia === materia && role.role === 'moderator').map(role => userView(role.user, authors)),
       validators: roles.filter(role => role.materia === materia && role.role === 'validator').map(role => userView(role.user, authors)),
     })),

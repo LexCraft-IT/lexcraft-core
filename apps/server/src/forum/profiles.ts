@@ -2,6 +2,7 @@ import { LingoMateria, type Prisma } from '../lib/db';
 import { z } from 'zod';
 import { isSwitchOn } from '../assistant/switches';
 import { AppError } from '../middleware/errorHandler';
+import { SUBJECT_IDS } from '../lingo/subjects';
 import { personalScores } from './votes';
 import type { AuthorProfile, Authors } from './views';
 
@@ -39,9 +40,9 @@ const characters = (min: number, max: number) => (value: string) => {
 };
 
 const qualificationSchema = z.enum(QUALIFICATIONS, { message: 'La qualifica non è valida' });
-// Learn's five subjects (the enum the glosse's `materia` uses).
+// Learn's subjects (the enum the glosse's `materia` uses): a profile may follow them all.
 const materiaSchema = z.enum(LingoMateria, { message: 'La materia non è valida' });
-const materieSchema = z.array(materiaSchema, { message: 'Le materie non sono valide' }).max(5, 'Le materie non sono valide').default([])
+const materieSchema = z.array(materiaSchema, { message: 'Le materie non sono valide' }).max(SUBJECT_IDS.length, 'Le materie non sono valide').default([])
   .transform((list) => [...new Set(list)]);
 
 export const profileSchema = z.discriminatedUnion('identity', [

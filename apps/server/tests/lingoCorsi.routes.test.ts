@@ -143,11 +143,11 @@ describe('POST /lingo/corsi', () => {
     expect((await request(app).post(CORSI).set(token).send(courseBody(theirs.id))).status).toBe(404);
   });
 
-  it('refuses an unknown key, a NUL, a subject not among the five', async () => {
+  it('refuses an unknown key, a NUL, an unknown subject', async () => {
     const dossier = await studyDossier(alice);
     expect((await request(app).post(CORSI).set(token).send({ ...courseBody(dossier.id), file: 'x' })).status).toBe(400);
     expect((await request(app).post(CORSI).set(token).send(courseBody(dossier.id, { titolo: 'a\u0000b' }))).status).toBe(400);
-    expect((await request(app).post(CORSI).set(token).send(courseBody(dossier.id, { materia: 'PROPRIETA_INTELLETTUALE' }))).status).toBe(400);
+    expect((await request(app).post(CORSI).set(token).send(courseBody(dossier.id, { materia: 'DIRITTO_ALIENO' }))).status).toBe(400);
     expect((await request(app).post(CORSI).set(token).send(courseBody(dossier.id, { moduliPrevisti: 41 }))).status).toBe(400);
     expect((await request(app).post(CORSI).set(token).send(courseBody(dossier.id, { competenze: [] }))).status).toBe(400);
   });

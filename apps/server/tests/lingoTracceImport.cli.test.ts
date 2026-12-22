@@ -58,7 +58,7 @@ describe('runImportCli (the exit code is what a script or a person acts on)', ()
   });
 
   it('one bad row among good ones refuses the whole file: exit 1', async () => {
-    const file = await fileWith([row(), row({ chiave: '2005-civile-atto-2', materia: 'DIRITTO_TRIBUTARIO' })]);
+    const file = await fileWith([row(), row({ chiave: '2005-civile-atto-2', materia: 'DIRITTO_ALIENO' })]);
     expect(await runImportCli(['node', 'importLingoTracce', file, '--apply'])).toBe(1);
     expect(await prisma.lingoTraccia.count()).toBe(0);
   });
