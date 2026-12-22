@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import express, { Router, type Request, type RequestHandler, type Response } from 'express';
+import { isCalculator } from './calculators/catalog';
+import type { McpCalculator } from './calculators/routes';
 import { FileAskRefused, type McpFileRequests } from './mcpFiles';
 
 /**
@@ -502,7 +504,10 @@ const ERROR_NAME = /^[a-z][a-z_]{0,39}$/;
 const BROWSER_HEADERS = ['origin', 'cookie', 'referer'];
 export const EVENTS_PATH = '/__lexcraft/mcp/events';
 export const CONNECTION_PATH = '/__lexcraft/mcp/connection';
-/** The calculators the lawyer keeps on, for the MCP process to run beside itself (`calculators/`, G-837). */
+/**
+ * The calculators, for the MCP process to run beside itself (`calculators/`, G-837): `GET` says which are on now, `POST`
+ * `{ calculator, outcome, durationMs }` records that one ran.
+ */
 export const CALCULATORS_PATH = '/__lexcraft/mcp/calculators';
 export const HELLO_PATH = '/__lexcraft/mcp/hello';
 /** `POST` asks the lawyer for a file, `GET …/<id>` reads what came of it (`mcpFiles.ts`). */
@@ -526,7 +531,7 @@ export interface McpListenerOptions {
   /** Whether the glosses are on in this file (`assistant_glosses` and `assistant_passages`): the MCP lists its tool then. */
   glosses?: () => Promise<boolean>;
   /** The calculators on and the folder for their files (`writes`: the ones that write a file too); without it, 404. */
-  calculators?: (writes: boolean) => Promise<{ tools: string[]; folder: string | null }>;
+  calculators?: (writes: boolean) => Promise<{ tools: McpCalculator[]; folder: string | null }>;
   now?: () => number;
 }
 
@@ -600,7 +605,7 @@ export function mcpListener({ store, api, accessToken, files, sources, glosses =
 
   // What the connection may do: the MCP process lists its tools by it.
   listener.get(CONNECTION_PATH, (_req, res, next) => {
-    glosses().catch(() => false).then((on) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access, glosses: on })).catch(next);
+    glosses().catch(() => false).then((on) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access, glosses: on, calculators: calculators !== undefined })).catch(next);
   });
 
   // To be read only: the choice itself is made in the page alone. A «Solo leggere» connection has the calculations and
@@ -609,6 +614,22 @@ export function mcpListener({ store, api, accessToken, files, sources, glosses =
     listener.get(CALCULATORS_PATH, (_req, res, next) => {
       if (overMinute(res.locals.connectionId as string, now())) return refuse(res, 429, { detail: 'Troppe richieste: riprova tra un minuto.', error: 'mcp_rate_limited' });
       calculators(res.locals.access === 'full').then((answer) => void res.set('Cache-Control', 'no-store').json(answer)).catch(next);
+    });
+  }
+
+  // A calculator that ran, by name: never an argument nor a result.
+  if (calculators) {
+    listener.post(CALCULATORS_PATH, express.json({ limit: '1kb' }), (req, res, next) => {
+      const connectionId = res.locals.connectionId as string;
+      if (overMinute(connectionId, now())) return refuse(res, 429, { detail: 'Troppe richieste: riprova tra un minuto.', error: 'mcp_rate_limited' });
+      const { calculator, outcome, durationMs } = (req.body ?? {}) as { calculator?: unknown; outcome?: unknown; durationMs?: unknown };
+      const said = req.headers['x-lexcraft-tool'];
+      if (!isCalculator(calculator) || (outcome !== 'ok' && outcome !== 'refused' && outcome !== 'failed')) return refuse(res, 400, { detail: 'Evento non valido.' });
+      store.record({
+        at: new Date(now()), connectionId, tool: typeof said === 'string' && TOOL.test(said) ? said : null, kind: 'read', outcome,
+        method: 'POST', route: '/calculators', target: calculator,
+        durationMs: typeof durationMs === 'number' && Number.isInteger(durationMs) && durationMs >= 0 && durationMs < 3_600_000 ? durationMs : null,
+      }).then(() => void res.status(204).end()).catch(next);
     });
   }
 

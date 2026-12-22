@@ -106,10 +106,6 @@ export class Calculators {
     return [...this.onIn(await this.kept())];
   }
 
-  writesFile(name: string): boolean {
-    return this.options.bundled.tools.get(name)?.writes === true;
-  }
-
   async view() {
     const choice = await this.kept();
     const on = this.onIn(choice);

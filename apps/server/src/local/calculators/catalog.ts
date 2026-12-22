@@ -227,3 +227,6 @@ export const CALCULATOR_PROFILES: ReadonlyArray<{ id: string; title: string; gro
   profile('societa', 'Società e crisi', 'societa', 'professionisti', 'interessi', 'investimenti'),
   profile('privacy', 'Privacy', 'privacy'),
 ];
+
+const NAMES: ReadonlySet<string> = new Set(CALCULATOR_GROUPS.flatMap(({ tools }) => tools.map(({ name }) => name)));
+export const isCalculator = (name: unknown): name is string => typeof name === 'string' && NAMES.has(name);

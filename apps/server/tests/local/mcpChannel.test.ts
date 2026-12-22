@@ -535,17 +535,25 @@ describe('the listener', () => {
 
   it('names the calculators on to a live connection, and lets no AI application change them (G-837)', async () => {
     const asked: boolean[] = [];
-    const calculators = async (writes: boolean) => { asked.push(writes); return { tools: ['fine_pena'], folder: null }; };
-    const { listener, auth, seen } = await setUp(undefined, undefined, 'read', undefined, calculators);
+    const penalty = { name: 'fine_pena', title: 'Fine pena', line: 'La data', group: 'Penale', on: true, writes: false, superseded: false };
+    const calculators = async (writes: boolean) => { asked.push(writes); return { tools: [penalty], folder: null }; };
+    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read', undefined, calculators);
     expect((await request(listener).get(CALCULATORS_PATH)).status).toBe(401);
-    expect((await request(listener).get(CALCULATORS_PATH).set(auth)).body).toEqual({ tools: ['fine_pena'], folder: null });
+    expect((await request(listener).get(CALCULATORS_PATH).set(auth)).body).toEqual({ tools: [penalty], folder: null });
     // «Solo leggere»: not the ones that write a file.
     expect(asked).toEqual([false]);
-    for (const path of ['/api/local/calculators', '/api/local/calculators/files', '/api/local/calculators/files/open', CALCULATORS_PATH]) {
+    for (const path of ['/api/local/calculators', '/api/local/calculators/files', '/api/local/calculators/files/open']) {
       for (const method of ['put', 'post', 'delete'] as const) expect((await request(listener)[method](path).set(auth).send({})).status, `${method} ${path}`).toBe(404);
     }
     expect((await request(listener).get('/api/local/calculators').set(auth)).status).toBe(404);
     expect(seen).toEqual([]);
+    // What ran is recorded by name; a word of the caller's own is refused, never written down.
+    const ran = (body: object) => request(listener).post(CALCULATORS_PATH).set(auth).set('x-lexcraft-tool', 'lexcraft_usa_calcolatore').send(body);
+    expect((await ran({ calculator: 'fine_pena', outcome: 'ok', durationMs: 12, args: 'Rossi' })).status).toBe(204);
+    for (const body of [{ calculator: 'Rossi', outcome: 'ok' }, { calculator: 'cite_law', outcome: 'ok' }, { calculator: 'fine_pena', outcome: 'Rossi' }, {}]) expect((await ran(body)).status).toBe(400);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ tool: 'lexcraft_usa_calcolatore', kind: 'read', outcome: 'ok', route: '/calculators', target: 'fine_pena', durationMs: 12 });
+    expect(JSON.stringify(events)).not.toContain('Rossi');
     const full = await setUp(undefined, undefined, 'full', undefined, calculators);
     await request(full.listener).get(CALCULATORS_PATH).set(full.auth);
     expect(asked).toEqual([false, true]);
@@ -556,7 +564,7 @@ describe('the listener', () => {
 
   it('lets a read-only connection read, and nothing else', async () => {
     const { listener, auth, seen } = await setUp(undefined, undefined, 'read');
-    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false });
+    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false, calculators: false });
     expect((await request(listener).get('/api/work/practices').set(auth)).status).toBe(200);
     const write = await request(listener).post('/api/work/practices').set(auth).send({});
     expect(write.status).toBe(403);

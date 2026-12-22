@@ -59,11 +59,26 @@ export function calculatorRoutes({ calculators, files, write, now = Date.now }: 
   return router;
 }
 
-/** What the MCP process is told (`CALCULATORS_PATH`): the tools on, and the folder the four that write a file are given. */
-export async function calculatorsForMcp(calculators: Calculators | null, files: CalculatorFiles, writes: boolean): Promise<{ tools: string[]; folder: string | null }> {
+/** A calculator as the MCP process sees it: the page's words, and whether it is on now. */
+export interface McpCalculator {
+  name: string;
+  title: string;
+  line: string;
+  group: string;
+  on: boolean;
+  writes: boolean;
+  superseded: boolean;
+}
+
+/**
+ * What the MCP process is told at each call (`CALCULATORS_PATH`): every calculator of the allow-list with its switch, so
+ * that it can say one is there but off (G-872), and the folder the four that write a file are given. Without a folder of
+ * the user's alone, or for a «Solo leggere» connection, those four are not named at all.
+ */
+export async function calculatorsForMcp(calculators: Calculators | null, files: CalculatorFiles, writes: boolean): Promise<{ tools: McpCalculator[]; folder: string | null }> {
   if (!calculators) return { tools: [], folder: null };
   const folder = writes ? files.ready() : null;
-  const on = await calculators.on();
-  // Without a folder of the user's alone, or for a «Solo leggere» connection, no tool that writes a file.
-  return { tools: folder ? on : on.filter((name) => !calculators.writesFile(name)), folder };
+  const { groups } = await calculators.view();
+  const tools = groups.flatMap((group) => group.tools.map(({ name, title, line, on, writesFile, superseded }) => ({ name, title, line, group: group.title, on, writes: writesFile, superseded })));
+  return { tools: folder ? tools : tools.filter((tool) => !tool.writes), folder };
 }

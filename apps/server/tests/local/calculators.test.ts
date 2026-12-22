@@ -213,16 +213,20 @@ describe('the page\'s routes', () => {
 });
 
 describe('what the MCP process is told', () => {
-  it('names the tools on and the folder, and no tool that writes without one', async () => {
-    const { calculators } = make();
+  it('names every calculator with its switch, and none that writes a file without a folder for it', async () => {
+    const { calculators } = make(JSON.stringify({ profiles: [], groups: ['penale'], tools: toolsOf('penale') }));
     const files = new CalculatorFiles(base);
-    expect(await calculatorsForMcp(calculators, files, true)).toEqual({ tools: ALL, folder: files.dir });
+    const told = await calculatorsForMcp(calculators, files, true);
+    expect(told.folder).toBe(files.dir);
+    expect(told.tools.map((tool) => tool.name)).toEqual(ALL);
+    expect(told.tools.filter((tool) => tool.on).map((tool) => tool.name)).toEqual(toolsOf('penale'));
+    expect(told.tools.find((tool) => tool.name === 'fine_pena')).toEqual({ name: 'fine_pena', title: 'Fine pena', line: 'La data, anche con la liberazione anticipata', group: 'Penale', on: true, writes: false, superseded: false });
     const reading = await calculatorsForMcp(calculators, files, false);
     expect(reading.folder).toBeNull();
-    expect(reading.tools).toEqual(ALL.filter((name) => !WRITERS.includes(name)));
+    expect(reading.tools.map((tool) => tool.name)).toEqual(ALL.filter((name) => !WRITERS.includes(name)));
     expect(await calculatorsForMcp(null, files, true)).toEqual({ tools: [], folder: null });
     if (process.platform === 'win32') return;
     fs.chmodSync(files.dir, 0o755);
-    expect((await calculatorsForMcp(calculators, files, true)).folder).toBeNull();
+    expect((await calculatorsForMcp(calculators, files, true)).tools.some((tool) => tool.writes)).toBe(false);
   });
 });
