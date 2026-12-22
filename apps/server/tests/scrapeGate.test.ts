@@ -28,6 +28,7 @@ describe('scrapeCost', () => {
     expect(scrapeCost('/fetch_decision')).toBe(2);
     expect(scrapeCost('/fetch_measure')).toBe(2);
     expect(scrapeCost('/search_measures')).toBe(1);
+    expect(scrapeCost('/search_corte_cost_massime')).toBe(1);
     expect(scrapeCost('/parse_query_batch')).toBe(3);
     expect(scrapeCost('/fetch_norm_links')).toBe(5);
     expect(scrapeCost('/parse_query')).toBe(1);
@@ -158,7 +159,7 @@ describe('the norms without a login (G-774)', () => {
       const answer = await from(await openGate(open), '198.51.100.1', route);
       expect(answer.status, `${route} ${JSON.stringify(answer.body)}`).toBe(204);
     }
-    for (const route of ['/stream_article_text', '/fetch_tree', '/fetch_rubriche', '/fetch_decision', '/search_decisions', '/search_eu_case_law', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
+    for (const route of ['/stream_article_text', '/fetch_tree', '/fetch_rubriche', '/fetch_decision', '/search_decisions', '/search_eu_case_law', '/search_corte_cost_massime', '/export_pdf', '/extract_citations', '/fetch_norm_links', '/fetch_all_data', '/fetch_brocardi_info', '/fetch_rassegne', '/fetch_measure', '/parse_query_batch', '/health/detailed']) {
       expect((await from(server, '198.51.100.2', route)).status, route).toBe(401);
     }
   });

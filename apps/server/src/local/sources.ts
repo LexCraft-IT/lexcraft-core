@@ -34,7 +34,7 @@ export const SOURCES_STARTING_COPY = 'Le fonti sul computer si stanno avviando: 
 export const SOURCE_ROUTES = [
   '/fetch_norma_data', '/fetch_article_text', '/stream_article_text', '/fetch_brocardi_info', '/fetch_all_data',
   '/fetch_tree', '/fetch_rubriche', '/fetch_alias_catalog', '/fetch_decision', '/fetch_decision_pdf',
-  '/search_decisions', '/search_eu_case_law', '/fetch_rassegne', '/search_rassegne', '/parse_query',
+  '/search_decisions', '/search_eu_case_law', '/search_corte_cost_massime', '/fetch_rassegne', '/search_rassegne', '/parse_query',
   '/parse_query_batch', '/fetch_norm_links', '/extract_citations', '/export_pdf', '/fetch_recitals',
   // The reviews' volumes read as books: each its own entry (an entry matches whole segments, so '/fetch_rassegne' does
   // not cover them here, as the ingress's prefix does online).
@@ -166,6 +166,7 @@ export const BODY_FIELDS: Record<string, Shape> = {
     maschera: keys('tutte', 'frase', 'nessuna'),
   },
   '/search_eu_case_law': keys('celex', 'articolo'),
+  '/search_corte_cost_massime': keys('urn', 'pagina', 'ruolo'),
   '/fetch_rassegne': keys('urn', 'anno', 'archivio', 'cursor', 'limit', 'q'),
   // `urn` and `anno` are read to be refused: they go up, so the refusal still says so.
   '/search_rassegne': keys('q', 'archivio', 'anno_dal', 'anno_al', 'ordine', 'cursor', 'limit', 'urn', 'anno'),

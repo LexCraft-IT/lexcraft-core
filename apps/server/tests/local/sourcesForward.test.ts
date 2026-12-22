@@ -244,6 +244,12 @@ describe('with an online origin', () => {
     ]);
   });
 
+  it('forwards the Corte costituzionale\'s massime with the article\'s URN, page and role alone (G-847)', async () => {
+    await call(port, { method: 'POST', path: '/search_corte_cost_massime', body: { urn: 'urn:nir:stato:costituzione~art3', pagina: 2, ruolo: 'norma', pratica: 'P-001' } });
+    expect(seen[0].url).toBe('/search_corte_cost_massime');
+    expect(JSON.parse(seen[0].body)).toEqual({ urn: 'urn:nir:stato:costituzione~art3', pagina: 2, ruolo: 'norma' });
+  });
+
   it('forwards the reviews\' volumes, each route by its own name and with its own fields', async () => {
     // '/fetch_rassegne' matches whole segments here, so it does not cover them as the ingress's prefix does online.
     await call(port, { method: 'POST', path: '/fetch_rassegne_volumi', body: { pratica: 'P-001' } });
