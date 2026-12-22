@@ -2,6 +2,10 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import express, { type Request, type Response } from 'express';
 import request from 'supertest';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import { localSources } from '../../src/local/sources';
+import { SCRAPERS_SECRET_HEADER, ScrapersHolder } from '../../src/local/scrapers';
 import {
   CONNECT_WINDOW_MS,
   DELETES_PER_DAY,
@@ -14,6 +18,7 @@ import {
   isConfirmed,
   MCP_REQUEST,
   MCP_ROUTES,
+  MCP_SOURCE_ROUTES,
   McpChannel,
   REQUESTS_PER_MINUTE,
   hashToken,
@@ -113,11 +118,11 @@ afterEach(async () => {
   }
 });
 
-async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full') {
+async function setUp(answer?: (req: Request, res: Response) => void, now?: () => number, access: 'full' | 'read' = 'full', sources?: express.RequestHandler) {
   const { store, events, connections } = memoryStore();
   const connection = await store.grant('claude-desktop', access, hashToken(TOKEN), new Date());
   const { api, seen } = fakeApi(answer);
-  const listener = mcpListener({ store, api, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
+  const listener = mcpListener({ store, api, sources, accessToken: () => 'profile-jwt', now }).listen(0, '127.0.0.1');
   servers.push(listener);
   // Listening before the first request: supertest would otherwise make the server listen a second time on its own.
   if (!listener.listening) await new Promise<void>((resolve) => listener.once('listening', () => resolve()));
@@ -139,6 +144,10 @@ describe('the stdin lines of the shell', () => {
     expect(parseMcpLine(`mcp-grant=${id} client=claude-desktop access=read hash=${hash}`)).toEqual({ kind: 'grant', request: id, client: 'claude-desktop', access: 'read', hash });
     expect(parseMcpLine('mcp-revoke=00000000-0000-4000-8000-000000000001')).toEqual({ kind: 'revoke', connection: '00000000-0000-4000-8000-000000000001' });
     expect(parseMcpLine(`mcp-deny=${id}\r`)).toEqual({ kind: 'deny', request: id });
+    // Every AI application the shell configures (T214).
+    for (const client of ['cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio'] as const) {
+      expect(parseMcpLine(`mcp-grant=${id} client=${client} access=read hash=${hash}`), client).toEqual({ kind: 'grant', request: id, client, access: 'read', hash });
+    }
   });
   it('refuses anything else', () => {
     for (const line of [
@@ -298,8 +307,8 @@ describe('the allow-list', () => {
       const path = `/api/work${route.replace(/:\w+/g, 'P-001')}`;
       expect(matchRoute(method, path)?.route, `${method} ${path}`).toBe(route);
     }
-    expect(matchRoute('DELETE', '/api/work/events/E-007')).toEqual({ route: '/events/:code', target: 'E-007' });
-    expect(matchRoute('GET', '/api/work/subjects/duplicates')).toEqual({ route: '/subjects/duplicates', target: null });
+    expect(matchRoute('DELETE', '/api/work/events/E-007')).toEqual({ route: '/events/:code', target: 'E-007', read: false });
+    expect(matchRoute('GET', '/api/work/subjects/duplicates')).toEqual({ route: '/subjects/duplicates', target: null, read: true });
   });
 
   it('serves the firm\'s settings (G-719), and asks a yes for the ones that move the terms', () => {
@@ -524,7 +533,7 @@ describe('the listener', () => {
 
   it('lets a read-only connection read, and nothing else', async () => {
     const { listener, auth, seen } = await setUp(undefined, undefined, 'read');
-    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read' });
+    expect((await request(listener).get(CONNECTION_PATH).set(auth)).body).toEqual({ access: 'read', glosses: false });
     expect((await request(listener).get('/api/work/practices').set(auth)).status).toBe(200);
     const write = await request(listener).post('/api/work/practices').set(auth).send({});
     expect(write.status).toBe(403);
@@ -588,5 +597,81 @@ describe('the listener', () => {
     await store.grant('claude-code' as McpClient, 'full', hashToken(OTHER), new Date());
     expect((await request(listener).get('/api/work/status').set('authorization', `Bearer ${OTHER}`)).status).toBe(200);
     expect(connections.filter((c) => !c.revokedAt)).toHaveLength(2);
+  });
+});
+
+describe('the sources\' reads (T214)', () => {
+  it('serves each source route by POST, exactly, as a read with no target', () => {
+    for (const path of MCP_SOURCE_ROUTES) expect(matchRoute('POST', path), path).toEqual({ route: path, target: null, read: true });
+  });
+
+  it('refuses their neighbours: another method, a path under or around them, the other source routes', () => {
+    for (const [method, path] of [
+      ['GET', '/fetch_article_text'],
+      ['PUT', '/fetch_article_text'],
+      ['POST', '/fetch_article_text/'],
+      ['POST', '/fetch_article_text/x'],
+      ['POST', '//fetch_article_text'],
+      ['POST', '/FETCH_ARTICLE_TEXT'],
+      ['POST', '/api/fetch_article_text'],
+      ['POST', '/fetch_article_text%2f..'],
+      ['POST', '/export_pdf'],
+      ['POST', '/extract_citations'],
+      ['POST', '/fetch_brocardi_info'],
+      ['POST', '/parse_query_batch'],
+      ['POST', '/fetch_norm_links'],
+      ['POST', '/citations_register'],
+      ['GET', '/version'],
+    ]) expect(matchRoute(method, path), `${method} ${path}`).toBeNull();
+  });
+
+  it('sends a source read to the sources\' routes, never the app, recorded as a read, for a read-only connection too', async () => {
+    const reached: string[] = [];
+    const sources: express.RequestHandler = (req, res) => void (reached.push(`${req.method} ${req.url}`), res.json({ ok: true }));
+    const { listener, auth, seen, events } = await setUp(undefined, undefined, 'read', sources);
+    const answer = await request(listener).post('/fetch_article_text').set(auth).set('x-lexcraft-tool', 'lexcraft_leggi_norma').send({ act_type: 'codice civile', article: '2043' });
+    expect(answer.status).toBe(200);
+    expect(reached).toEqual(['POST /fetch_article_text']);
+    expect(seen).toEqual([]);
+    expect(events).toEqual([expect.objectContaining({ tool: 'lexcraft_leggi_norma', kind: 'read', outcome: 'ok', method: 'POST', route: '/fetch_article_text', target: null })]);
+    // A Work write is still refused to it.
+    expect((await request(listener).post('/api/work/practices').set(auth).send({})).status).toBe(403);
+  });
+
+  it('without the sources\' routes, a source read is a 404 and the app never sees it', async () => {
+    const { listener, auth, seen } = await setUp();
+    expect((await request(listener).post('/fetch_decision').set(auth).send({})).status).toBe(404);
+    expect(seen).toEqual([]);
+  });
+
+  it('through the real sources\' routes: on the computer, only the named fields, the scrapers\' secret, never the profile\'s token', async () => {
+    const got: Array<{ url: string; headers: http.IncomingHttpHeaders; body: string }> = [];
+    const scrapersServer = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (chunk) => (body += chunk));
+      req.on('end', () => {
+        got.push({ url: req.url ?? '', headers: req.headers, body });
+        res.writeHead(200, { 'content-type': 'application/json' }).end('[{"article_text":"Qualunque fatto…"}]');
+      });
+    });
+    servers.push(scrapersServer.listen(0, '127.0.0.1'));
+    await once(scrapersServer, 'listening');
+    const scrapers = new ScrapersHolder();
+    scrapers.apply(`scrapers port=${(scrapersServer.address() as AddressInfo).port} secret=scrapers_secret-0123456789abcdefghijkl`);
+    const sources = localSources('test', null, { scrapers, mode: () => 'local', glosse: () => null, log: () => undefined });
+    const { listener, auth } = await setUp(undefined, undefined, 'full', sources);
+    const answer = await request(listener).post('/fetch_article_text').set(auth).send({ act_type: 'codice civile', article: '2043', cliente: 'Caio Sempronio' });
+    expect(answer.status).toBe(200);
+    expect(answer.body).toEqual([{ article_text: 'Qualunque fatto…' }]);
+    expect(got).toHaveLength(1);
+    expect(got[0].url).toBe('/fetch_article_text');
+    expect(JSON.parse(got[0].body)).toEqual({ act_type: 'codice civile', article: '2043' });
+    expect(got[0].headers.authorization).toBeUndefined();
+    expect(got[0].headers[SCRAPERS_SECRET_HEADER]).toBe('scrapers_secret-0123456789abcdefghijkl');
+  });
+
+  it('gives no ticket for a source read: it needs none', async () => {
+    const { listener, auth } = await setUp();
+    expect((await request(listener).post(EVENTS_PATH).set(auth).send({ step: 'confirm_accepted', method: 'POST', path: '/fetch_decision' })).status).toBe(400);
   });
 });

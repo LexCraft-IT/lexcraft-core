@@ -361,6 +361,9 @@ CREATE TABLE "article_threads" (
     "materia" TEXT,
     "licence_text_id" TEXT,
     "score" INTEGER NOT NULL DEFAULT 0,
+    "passage_check" TEXT,
+    "passage_checked_at" DATETIME,
+    "passage_label" TEXT,
     CONSTRAINT "article_threads_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "article_threads_passage_released_by_fkey" FOREIGN KEY ("passage_released_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "article_threads_locked_by_fkey" FOREIGN KEY ("locked_by") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
@@ -722,6 +725,9 @@ CREATE TABLE "lingo_tracce" (
     "questioni_forma" JSONB NOT NULL,
     "questioni_sostanza" JSONB NOT NULL,
     "fonte_traccia" TEXT NOT NULL,
+    "testo_fonte" TEXT NOT NULL DEFAULT 'MINISTERO_GIUSTIZIA',
+    "raccolta_nome" TEXT,
+    "raccolta_url" TEXT,
     "attiva" BOOLEAN NOT NULL DEFAULT true,
     "difficolta" INTEGER NOT NULL DEFAULT 3,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now'))
@@ -742,6 +748,12 @@ CREATE TABLE "lingo_cards" (
     "is_controversa" BOOLEAN NOT NULL DEFAULT false,
     "created_by_client_id" TEXT,
     "created_by_client_name" TEXT,
+    "formato" TEXT NOT NULL DEFAULT 'DOMANDA_RISPOSTA',
+    "vero" BOOLEAN,
+    "senza_dati_personali_il" DATETIME,
+    "nascosta_il" DATETIME,
+    "nascosta_motivo" TEXT,
+    "punteggio" INTEGER NOT NULL DEFAULT 0,
     "proposta_testo_id" TEXT,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
@@ -763,6 +775,56 @@ CREATE TABLE "lingo_card_ancore" (
     "is_primary" BOOLEAN NOT NULL DEFAULT false,
     "ultima_verifica" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     CONSTRAINT "lingo_card_ancore_card_id_fkey" FOREIGN KEY ("card_id") REFERENCES "lingo_cards" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "lingo_card_sentenze" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "card_id" TEXT NOT NULL,
+    "decision_key" TEXT NOT NULL,
+    "etichetta" TEXT NOT NULL,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    CONSTRAINT "lingo_card_sentenze_card_id_fkey" FOREIGN KEY ("card_id") REFERENCES "lingo_cards" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "lingo_voti_comunita" (
+    "card_id" TEXT NOT NULL,
+    "utente_id" TEXT NOT NULL,
+    "valore" INTEGER NOT NULL,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+
+    PRIMARY KEY ("card_id", "utente_id"),
+    CONSTRAINT "lingo_voti_comunita_card_id_fkey" FOREIGN KEY ("card_id") REFERENCES "lingo_cards" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "lingo_voti_comunita_utente_id_fkey" FOREIGN KEY ("utente_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "lingo_segnalazioni_card" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "card_id" TEXT NOT NULL,
+    "utente_id" TEXT,
+    "motivo" TEXT NOT NULL,
+    "dettagli" TEXT,
+    "stato" TEXT NOT NULL DEFAULT 'pending',
+    "testo_segnalato" TEXT,
+    "risolta_da" TEXT,
+    "risolta_il" DATETIME,
+    "nota_risoluzione" TEXT,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    CONSTRAINT "lingo_segnalazioni_card_utente_id_fkey" FOREIGN KEY ("utente_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "lingo_segnalazioni_card_risolta_da_fkey" FOREIGN KEY ("risolta_da") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+);
+
+-- CreateTable
+CREATE TABLE "lingo_schede_aggiunte" (
+    "utente_id" TEXT NOT NULL,
+    "card_id" TEXT NOT NULL,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+
+    PRIMARY KEY ("utente_id", "card_id"),
+    CONSTRAINT "lingo_schede_aggiunte_utente_id_fkey" FOREIGN KEY ("utente_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "lingo_schede_aggiunte_card_id_fkey" FOREIGN KEY ("card_id") REFERENCES "lingo_cards" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
 
 -- CreateTable
@@ -828,6 +890,7 @@ CREATE TABLE "lingo_revisioni_srs" (
     "stability" REAL NOT NULL,
     "difficulty" REAL NOT NULL,
     "durata_ms" INTEGER,
+    "esatta" BOOLEAN,
     CONSTRAINT "lingo_revisioni_srs_utente_id_fkey" FOREIGN KEY ("utente_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "lingo_revisioni_srs_card_id_fkey" FOREIGN KEY ("card_id") REFERENCES "lingo_cards" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
@@ -1373,7 +1436,7 @@ CREATE TABLE "work_practices" (
     CONSTRAINT "work_practices_collaborator_member_id_fkey" FOREIGN KEY ("collaborator_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_practices_group_id_fkey" FOREIGN KEY ("group_id") REFERENCES "work_groups" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_practices_status_check" CHECK ("status" IN ('active', 'in_decision', 'waiting', 'suspended', 'closed')),
-    CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'not_needed')),
+    CONSTRAINT "work_practices_quote_status_check" CHECK ("quote_status" IS NULL OR "quote_status" IN ('to_do', 'sent', 'accepted', 'rejected', 'not_needed')),
     CONSTRAINT "work_practices_quote_amount_check" CHECK ("quote_amount_cents" IS NULL OR "quote_amount_cents" >= 0),
     CONSTRAINT "work_practices_visibility_check" CHECK ("visibility" IN ('firm', 'group', 'own')),
     CONSTRAINT "work_practices_group_visibility_check" CHECK (("visibility" = 'group') = ("group_id" IS NOT NULL)),
@@ -1443,6 +1506,7 @@ CREATE TABLE "work_events" (
     "hearing_outcome" TEXT,
     "channel" TEXT,
     "receipts_complete" BOOLEAN NOT NULL DEFAULT false,
+    "receipts_anomaly" BOOLEAN NOT NULL DEFAULT false,
     "receipts_archived" BOOLEAN NOT NULL DEFAULT false,
     "receipts_archived_on" TEXT,
     "received_at_time" TEXT,
@@ -1459,10 +1523,10 @@ CREATE TABLE "work_events" (
     CONSTRAINT "work_events_type_check" CHECK ("type" IN ('hearing', 'deadline', 'check')),
     CONSTRAINT "work_events_status_check" CHECK ("status" IN ('to_do', 'draft', 'done', 'filed', 'accepted', 'held', 'postponed', 'not_due')),
     CONSTRAINT "work_events_mode_check" CHECK ("mode" IS NULL OR "mode" IN ('in_person', 'written', 'remote')),
-    CONSTRAINT "work_events_channel_check" CHECK ("channel" IS NULL OR "channel" IN ('telematic', 'pec')),
+    CONSTRAINT "work_events_channel_check" CHECK ("channel" IS NULL OR "channel" IN ('telematic', 'pec', 'unep', 'other')),
     CONSTRAINT "work_events_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")) AND ("computed_date" IS NULL OR ("computed_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("computed_date") IS "computed_date")) AND ("manual_override" IS NULL OR ("manual_override" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("manual_override") IS "manual_override")) AND ("done_date" IS NULL OR ("done_date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("done_date") IS "done_date")) AND ("recheck_on" IS NULL OR ("recheck_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("recheck_on") IS "recheck_on")) AND ("receipts_archived_on" IS NULL OR ("receipts_archived_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("receipts_archived_on") IS "receipts_archived_on"))),
     CONSTRAINT "work_events_time_format_check" CHECK (("time" IS NULL OR "time" GLOB '[01][0-9]:[0-5][0-9]' OR "time" GLOB '2[0-3]:[0-5][0-9]') AND ("received_at_time" IS NULL OR "received_at_time" GLOB '[01][0-9]:[0-5][0-9]' OR "received_at_time" GLOB '2[0-3]:[0-5][0-9]')),
-    CONSTRAINT "work_events_date_xor_check" CHECK (("date" IS NOT NULL) <> ("origin_event_id" IS NOT NULL)),
+    CONSTRAINT "work_events_date_origin_check" CHECK (NOT ("date" IS NOT NULL AND "origin_event_id" IS NOT NULL)),
     CONSTRAINT "work_events_origin_rule_check" CHECK (("origin_event_id" IS NULL) = ("rule_code" IS NULL)),
     CONSTRAINT "work_events_not_own_origin_check" CHECK ("origin_event_id" IS NULL OR "origin_event_id" <> "id"),
     CONSTRAINT "work_events_override_check" CHECK ("manual_override" IS NULL OR "origin_event_id" IS NOT NULL),
@@ -1661,7 +1725,7 @@ CREATE TABLE "work_parties" (
     CONSTRAINT "work_parties_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_parties_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_parties_subject_id_fkey" FOREIGN KEY ("subject_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
-    CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'other')),
+    CONSTRAINT "work_parties_role_check" CHECK ("role" IN ('client', 'counterparty', 'counterparty_lawyer', 'co_counsel', 'domiciliary', 'judge', 'expert', 'third_party', 'trustee', 'other')),
     CONSTRAINT "work_parties_side_check" CHECK ("side" IN ('ours', 'theirs', 'neutral'))
 );
 
@@ -1679,6 +1743,7 @@ CREATE TABLE "work_organisations" (
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
+    "firm_template_path" TEXT,
     CONSTRAINT "work_organisations_name_check" CHECK (instr("name", char(0)) = 0 AND length(trim("name", char(9, 10, 11, 12, 13, 32, 133, 160, 8203, 8232, 8233, 12288, 65279))) > 0 AND "name" GLOB '*[^ -/:-@[-`{-~]*'),
     CONSTRAINT "work_organisations_tax_regime_check" CHECK ("tax_regime" IN ('ordinary', 'flat_rate')),
     CONSTRAINT "work_organisations_billing_mode_check" CHECK ("billing_mode" IN ('hourly', 'flat', 'per_act')),
@@ -1817,6 +1882,9 @@ CREATE TABLE "work_fee_documents" (
     "advance" BOOLEAN NOT NULL DEFAULT false,
     "settled_cents" INTEGER NOT NULL DEFAULT 0,
     "deductions_json" TEXT,
+    "proceeding_id" TEXT,
+    "due_on" TEXT,
+    "responsible_member_id" TEXT,
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
@@ -1825,11 +1893,14 @@ CREATE TABLE "work_fee_documents" (
     CONSTRAINT "work_fee_documents_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "work_fee_documents_proforma_id_fkey" FOREIGN KEY ("proforma_id") REFERENCES "work_fee_documents" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
     CONSTRAINT "work_fee_documents_recipient_subject_id_fkey" FOREIGN KEY ("recipient_subject_id") REFERENCES "work_subjects" ("id") ON DELETE NO ACTION ON UPDATE CASCADE,
+    CONSTRAINT "work_fee_documents_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_fee_documents_responsible_member_id_fkey" FOREIGN KEY ("responsible_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "work_fee_documents_kind_check" CHECK ("kind" IN ('proforma', 'invoice')),
     CONSTRAINT "work_fee_documents_percentages_check" CHECK (("general_expenses_bp" IS NULL OR "general_expenses_bp" BETWEEN 0 AND 10000) AND ("cpa_bp" IS NULL OR "cpa_bp" BETWEEN 0 AND 10000) AND ("vat_bp" IS NULL OR "vat_bp" BETWEEN 0 AND 10000) AND ("withholding_bp" IS NULL OR "withholding_bp" BETWEEN 0 AND 10000)),
     CONSTRAINT "work_fee_documents_tax_regime_check" CHECK ("tax_regime" IS NULL OR "tax_regime" IN ('ordinary', 'flat_rate')),
     CONSTRAINT "work_fee_documents_totals_check" CHECK (("total_cents" IS NULL OR "total_cents" >= 0) AND ("net_cents" IS NULL OR "net_cents" >= 0) AND "settled_cents" >= 0),
-    CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued')),
+    CONSTRAINT "work_fee_documents_status_check" CHECK ("status" IN ('draft', 'issued', 'cancelled')),
+    CONSTRAINT "work_fee_documents_due_on_check" CHECK ("due_on" IS NULL OR ("due_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("due_on") IS "due_on")),
     CONSTRAINT "work_fee_documents_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0),
     CONSTRAINT "work_fee_documents_proforma_check" CHECK ("proforma_id" IS NULL OR ("kind" = 'invoice' AND "proforma_id" <> "id"))
 );
@@ -1894,7 +1965,7 @@ CREATE TABLE "work_mcp_connections" (
     "version" INTEGER NOT NULL DEFAULT 1,
     "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
     "updated_at" DATETIME NOT NULL,
-    CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'other')),
+    CONSTRAINT "work_mcp_connections_client_check" CHECK ("client" IN ('claude-desktop', 'claude-code', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio', 'other')),
     CONSTRAINT "work_mcp_connections_token_hash_check" CHECK (length("token_hash") = 64),
     CONSTRAINT "work_mcp_connections_access_check" CHECK ("access" IN ('full', 'read'))
 );
@@ -2021,6 +2092,53 @@ CREATE TABLE "work_letterheads" (
     "updated_at" DATETIME NOT NULL,
     CONSTRAINT "work_letterheads_logo_check" CHECK (("logo" IS NULL) = ("logo_type" IS NULL) AND ("logo" IS NULL OR length("logo") <= 1048576)),
     CONSTRAINT "work_letterheads_size_check" CHECK ("size" BETWEEN 10 AND 14)
+);
+
+-- CreateTable
+CREATE TABLE "work_quotes" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "register_id" TEXT NOT NULL,
+    "practice_id" TEXT NOT NULL,
+    "proceeding_id" TEXT,
+    "number" TEXT NOT NULL,
+    "seq" INTEGER NOT NULL,
+    "date" TEXT,
+    "description" TEXT,
+    "amount_cents" INTEGER,
+    "status" TEXT NOT NULL DEFAULT 'to_do',
+    "due_on" TEXT,
+    "responsible_member_id" TEXT,
+    "notes" TEXT,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_quotes_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_quotes_practice_id_fkey" FOREIGN KEY ("practice_id") REFERENCES "work_practices" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_quotes_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_quotes_responsible_member_id_fkey" FOREIGN KEY ("responsible_member_id") REFERENCES "work_members" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "work_quotes_status_check" CHECK ("status" IN ('to_do', 'sent', 'accepted', 'rejected')),
+    CONSTRAINT "work_quotes_amount_check" CHECK ("amount_cents" IS NULL OR "amount_cents" >= 0),
+    CONSTRAINT "work_quotes_seq_check" CHECK ("seq" >= 1),
+    CONSTRAINT "work_quotes_day_format_check" CHECK (("date" IS NULL OR ("date" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("date") IS "date")) AND ("due_on" IS NULL OR ("due_on" GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]' AND date("due_on") IS "due_on")))
+);
+
+-- CreateTable
+CREATE TABLE "work_insolvencies" (
+    "id" TEXT NOT NULL PRIMARY KEY,
+    "register_id" TEXT NOT NULL,
+    "proceeding_id" TEXT NOT NULL,
+    "procedure_type" TEXT,
+    "rank" TEXT,
+    "claim_status" TEXT,
+    "notes" TEXT,
+    "version" INTEGER NOT NULL DEFAULT 1,
+    "created_at" DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%f+00:00','now')),
+    "updated_at" DATETIME NOT NULL,
+    "deleted_at" DATETIME,
+    CONSTRAINT "work_insolvencies_register_id_fkey" FOREIGN KEY ("register_id") REFERENCES "work_registers" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_insolvencies_proceeding_id_fkey" FOREIGN KEY ("proceeding_id") REFERENCES "work_proceedings" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
+    CONSTRAINT "work_insolvencies_claim_status_check" CHECK ("claim_status" IS NULL OR "claim_status" IN ('to_file', 'filed', 'late_to_file', 'late_filed', 'admitted', 'partly_admitted', 'excluded', 'closed'))
 );
 
 -- CreateIndex
@@ -2157,6 +2275,9 @@ CREATE INDEX "article_threads_is_hidden_last_activity_at_idx" ON "article_thread
 
 -- CreateIndex
 CREATE INDEX "article_threads_is_hidden_score_idx" ON "article_threads"("is_hidden", "score");
+
+-- CreateIndex
+CREATE INDEX "article_threads_target_kind_passage_checked_at_idx" ON "article_threads"("target_kind", "passage_checked_at");
 
 -- CreateIndex
 CREATE INDEX "article_comments_thread_id_created_at_idx" ON "article_comments"("thread_id", "created_at");
@@ -2372,6 +2493,9 @@ CREATE INDEX "lingo_cards_materia_istituto_stato_idx" ON "lingo_cards"("materia"
 CREATE INDEX "lingo_cards_stato_idx" ON "lingo_cards"("stato");
 
 -- CreateIndex
+CREATE INDEX "lingo_cards_stato_punteggio_idx" ON "lingo_cards"("stato", "punteggio");
+
+-- CreateIndex
 CREATE INDEX "lingo_cards_autore_id_idx" ON "lingo_cards"("autore_id");
 
 -- CreateIndex
@@ -2382,6 +2506,36 @@ CREATE INDEX "lingo_card_ancore_norma_key_article_id_akn_fingerprint_idx" ON "li
 
 -- CreateIndex
 CREATE INDEX "lingo_card_ancore_card_id_idx" ON "lingo_card_ancore"("card_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_card_sentenze_decision_key_idx" ON "lingo_card_sentenze"("decision_key");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "lingo_card_sentenze_card_id_decision_key_key" ON "lingo_card_sentenze"("card_id", "decision_key");
+
+-- CreateIndex
+CREATE INDEX "lingo_voti_comunita_utente_id_idx" ON "lingo_voti_comunita"("utente_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_segnalazioni_card_card_id_idx" ON "lingo_segnalazioni_card"("card_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_segnalazioni_card_stato_idx" ON "lingo_segnalazioni_card"("stato");
+
+-- CreateIndex
+CREATE INDEX "lingo_segnalazioni_card_utente_id_idx" ON "lingo_segnalazioni_card"("utente_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_segnalazioni_card_risolta_da_idx" ON "lingo_segnalazioni_card"("risolta_da");
+
+-- CreateIndex
+CREATE INDEX "lingo_segnalazioni_card_risolta_il_idx" ON "lingo_segnalazioni_card"("risolta_il");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "lingo_segnalazioni_card_card_id_utente_id_key" ON "lingo_segnalazioni_card"("card_id", "utente_id");
+
+-- CreateIndex
+CREATE INDEX "lingo_schede_aggiunte_card_id_idx" ON "lingo_schede_aggiunte"("card_id");
 
 -- CreateIndex
 CREATE INDEX "lingo_validazioni_card_utente_id_idx" ON "lingo_validazioni_card"("utente_id");
@@ -2744,6 +2898,12 @@ CREATE INDEX "work_fee_documents_proforma_id_idx" ON "work_fee_documents"("profo
 CREATE INDEX "work_fee_documents_recipient_subject_id_idx" ON "work_fee_documents"("recipient_subject_id");
 
 -- CreateIndex
+CREATE INDEX "work_fee_documents_proceeding_id_idx" ON "work_fee_documents"("proceeding_id");
+
+-- CreateIndex
+CREATE INDEX "work_fee_documents_responsible_member_id_idx" ON "work_fee_documents"("responsible_member_id");
+
+-- CreateIndex
 CREATE UNIQUE INDEX "work_fee_documents_practice_id_seq_key" ON "work_fee_documents"("practice_id", "seq");
 
 -- CreateIndex
@@ -2805,4 +2965,22 @@ CREATE INDEX "work_document_template_versions_member_id_idx" ON "work_document_t
 
 -- CreateIndex
 CREATE UNIQUE INDEX "work_document_template_versions_template_id_number_key" ON "work_document_template_versions"("template_id", "number");
+
+-- CreateIndex
+CREATE INDEX "work_quotes_practice_id_idx" ON "work_quotes"("practice_id");
+
+-- CreateIndex
+CREATE INDEX "work_quotes_proceeding_id_idx" ON "work_quotes"("proceeding_id");
+
+-- CreateIndex
+CREATE INDEX "work_quotes_responsible_member_id_idx" ON "work_quotes"("responsible_member_id");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "work_quotes_register_id_number_key" ON "work_quotes"("register_id", "number");
+
+-- CreateIndex
+CREATE UNIQUE INDEX "work_insolvencies_proceeding_id_key" ON "work_insolvencies"("proceeding_id");
+
+-- CreateIndex
+CREATE INDEX "work_insolvencies_register_id_idx" ON "work_insolvencies"("register_id");
 

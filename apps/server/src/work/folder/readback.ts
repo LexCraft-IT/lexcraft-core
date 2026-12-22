@@ -96,6 +96,7 @@ const SPECS: Record<Entity, Spec> = {
       tipo: text('type', true), titolo: text('title', true), data: text('date'), ora: text('time'), regola: text('rule'), data_manuale: text('manualOverride'), modalita: text('mode'),
       perentorio: text('peremptory', true), responsabile: member('responsibleMemberId'), preavviso_giorni: text('noticeDays'), da_verificare: text('toVerify', true), stato: text('status', true),
       data_adempimento: text('doneDate'), ricontrollo: text('recheckOn'), esito_udienza: text('hearingOutcome'), canale: text('channel'), ricevute_complete: text('receiptsComplete', true),
+      ricevute_anomalia: text('receiptsAnomaly'),
       ricevute_archiviate: text('receiptsArchived', true), ricevute_archiviate_il: text('receiptsArchivedOn'), ora_ricezione: text('receivedAtTime'),
       importo_atteso: money('expectedAmountCents'), importo_pagato: money('paidAmountCents'),
     },
@@ -743,7 +744,8 @@ function newEvent(ctx: Ctx, relative: string, raw: string, practice: string, fil
   const proceeding = ctx.input.model.practices.find((p) => p.code === practice)?.proceedings.find((p) => p.code === link);
   if (!link || !proceeding) return invalid('Un evento nuovo indica il suo procedimento, come «procedimento: "[[P-001-A]]"», e il procedimento è di questa pratica.');
   if (built.input.type === undefined || built.input.title === undefined) return invalid('Un evento nuovo ha almeno «tipo» e «titolo».');
-  if (built.input.date === undefined) return invalid('Un evento nuovo ha una «data»: i termini calcolati si creano dall’app.');
+  // A new event without a «data» is an undated event (T199, «Senza data»); one with a rule and no date would be a computed one, which the app makes.
+  if (built.input.date === undefined && built.input.rule !== undefined) return invalid('Un evento senza «data» non ha una «regola»: i termini calcolati si creano dall’app.');
   const body = normBody(file.body);
   if (body !== '') built.input.notes = body;
   const parsed = createEventSchema.safeParse({ ...built.input, proceeding: proceeding.code });

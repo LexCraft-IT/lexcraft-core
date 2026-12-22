@@ -3,6 +3,7 @@ import type { WorkDb } from './db';
 import type { WorkTx } from './service/common';
 import { DOCUMENT_TYPES } from './documents/files';
 import { DOCUMENT_REFUSALS } from './documents/refusals';
+import { ARCHIVE_RESULTS } from './archive/refusals';
 import { EXCEL_REFUSALS } from './excel/refusals';
 import { isTemplateField } from './templates/fields';
 
@@ -28,10 +29,10 @@ const codes = z.array(code).max(20);
 /** How an export or an import of the workbook ended: done, one of its refusals (`excel/refusals.ts`), or `failed`. */
 const excelResult = z.enum(['done', ...EXCEL_REFUSALS, 'failed']);
 const excelSheets = <T extends z.ZodType>(value: T) =>
-  z.object({ practices: value, proceedings: value, events: value, diary: value, rules: value, holidays: value, lists: value, log: value }).partial().strict();
+  z.object({ practices: value, proceedings: value, events: value, diary: value, rules: value, holidays: value, lists: value, log: value, accounting: value, insolvency: value }).partial().strict();
 const excelRows = z.object({ create: count, update: count, unchanged: count, conflict: count, invalid: count }).strict();
 /** A field of a Work model, as the code names it (`event.status`). */
-const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event)\.[A-Za-z]{1,40}$/);
+const fieldName = z.string().regex(/^(?:rule|holiday|list|practice|proceeding|event|quote|feeNote)\.[A-Za-z]{1,40}$/);
 
 /** How an action on a document ended: done, one of its refusals (`documents/refusals.ts`), or `failed`. */
 const documentResult = z.enum(['done', ...DOCUMENT_REFUSALS, 'failed']);
@@ -116,7 +117,19 @@ export const ACTIVITY = {
   /** An export to a workbook (spec §5.10), however it ended. `ms` is the work after the dialog, not the wait for a choice: 0 when no file was chosen. */
   excel_exported: {
     version: 1,
-    schema: z.object({ result: excelResult, includeLog: z.boolean(), rows: excelSheets(count), bytes: count, ms: count }).strict(),
+    schema: z
+      .object({
+        result: excelResult,
+        includeLog: z.boolean(),
+        rows: excelSheets(count),
+        bytes: count,
+        ms: count,
+        // The export into the firm's template (spec 2026-12-17 §6): which format, the rows its template was given and the events whose date the template computes otherwise.
+        format: z.enum(['lexcraft', 'firm']).optional(),
+        lengthened: count.optional(),
+        differentDates: count.optional(),
+      })
+      .strict(),
   },
   /**
    * A file chosen for an import and what it would do (spec §5.10), or why it was refused. `preview` is the random id its
@@ -257,6 +270,24 @@ export const ACTIVITY = {
     schema: z.object({ result: z.enum(['done', 'refused']), template: templateName, name: count, code: count, contact: count, address: count }).strict(),
   },
   template_removed: { version: 1, schema: z.object({ how: z.enum(['trashed', 'restored', 'deleted']) }).strict() },
+  /**
+   * «Esporta tutto» (spec 2026-12-17-desktop-export-all-design.md), however it ended: how many rows, practices and files the
+   * archive holds, its size in KB (an archive may pass 1 GB), whether the workbook fitted and whether the password went to the keychain. `ms` is the work
+   * after the dialog.
+   */
+  archive_exported: {
+    version: 1,
+    schema: z
+      .object({ result: z.enum(ARCHIVE_RESULTS), rows: count, practices: count, documents: count, attiFiles: count, kilobytes: count, workbook: z.boolean(), keychain: z.boolean(), ms: count })
+      .strict(),
+  },
+  /** «Importa tutto», its preview or its apply, however it ended: what the archive holds, in counts, and the files that did not match. */
+  archive_imported: {
+    version: 1,
+    schema: z
+      .object({ step: z.enum(['preview', 'apply']), result: z.enum(ARCHIVE_RESULTS), formatVersion: count, rows: count, practices: count, documents: count, attiFiles: count, badFiles: count, ms: count })
+      .strict(),
+  },
   letterhead_saved: {
     version: 1,
     schema: z.object({ logo: z.boolean(), above: count, below: count, font: z.enum(['Times New Roman', 'Garamond', 'Georgia', 'Arial', 'Calibri']), size: count, pageNumbers: z.boolean() }).strict(),

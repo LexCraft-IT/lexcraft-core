@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import ExcelJS from 'exceljs';
 import { zipSync } from 'fflate';
 import { sheetOf } from '../../src/work/excel/layout';
@@ -168,6 +169,23 @@ describe('what a cell may say', () => {
     ).sheets.events!;
   const cell = (column: string, type: string, inner: string, style = 0) => [column, `${type}${style ? ` s="${style}"` : ''}`.trim(), inner] as [string, string, string];
   const text = (column: string, value: string) => cell(column, 't="inlineStr"', `<is><t>${value}</t></is>`);
+
+  it('does not take for a row one that has nothing typed: formulas and their cached values in the computed columns are not content', () => {
+    const header = ['Codice', 'Procedimento', 'Tipo', 'Titolo', 'Data', 'Giorni residui', 'Colonna dello studio'];
+    const sheet = read(
+      // A prepared row: a computed column's cached value and a formula of a column the layout does not know, nothing typed.
+      xmlRow(2, [text('A', ''), cell('F', '', '<f>IF(A2&lt;&gt;"",1,"")</f><v>5</v>'), cell('G', 't="str"', '<f>A2&amp;"x"</f><v>x</v>')]) +
+        // The same with a computed column holding a plain value: still nothing typed.
+        xmlRow(3, [cell('F', '', '<v>7</v>')]) +
+        // Something typed and no code is a row, refused later as without a code; a typed value of an unknown column is typed too.
+        xmlRow(4, [text('D', 'Un titolo'), cell('F', '', '<f>1</f><v>5</v>')]) +
+        xmlRow(5, [text('G', 'scritto a mano')]) +
+        xmlRow(6, [text('A', 'E-0001'), cell('F', '', '<f>1</f><v>5</v>')]),
+      header,
+    );
+    expect(sheet.rows.map((row) => row.line)).toEqual([4, 5, 6]);
+    expect(sheet.rows.map((row) => row.code)).toEqual([null, null, 'E-0001']);
+  });
 
   it('is a day written as a date number, as ISO text or as Italian text; any other number or text is a problem', () => {
     const sheet = read(

@@ -21,10 +21,13 @@ function parse(uri: string): URL | null {
 
 const isLoopback = (url: URL): boolean => url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname);
 
+/** A control character or half a surrogate pair: the URL parser drops some of them silently, and the database stores neither. */
+const UNWRITABLE = /[\p{Cc}\p{Cs}]/u;
+
 export function matchesRedirectUri(registered: string[], requested: string): boolean {
   // What reaches this rule comes from a request, where a parameter given twice is an array: an array of one
   // registered URI would parse, and match, as that URI. Only a string is ever compared.
-  if (typeof requested !== 'string') return false;
+  if (typeof requested !== 'string' || UNWRITABLE.test(requested)) return false;
   const req = parse(requested);
   // `includes('#')`, not `req.hash`: a bare `#` at the end parses to an empty fragment.
   if (!req || requested.includes('#') || req.username || req.password) return false;
@@ -41,6 +44,7 @@ export function matchesRedirectUri(registered: string[], requested: string): boo
  * address, or an HTTPS address on the configured allow-list, exactly.
  */
 export function isRegistrableRedirectUri(uri: string, allowList: string[]): boolean {
+  if (typeof uri !== 'string' || UNWRITABLE.test(uri)) return false;
   const url = parse(uri);
   if (!url || url.hash || url.username || url.password) return false;
   if (isLoopback(url)) return true;

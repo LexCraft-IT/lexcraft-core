@@ -32,6 +32,7 @@ from __future__ import annotations
 import re
 from typing import Iterable, List, Optional, TypedDict
 
+from ..tools.article_suffixes import ARTICLE_SUFFIX_ALTERNATION, other_ordinal_spelling
 from .akn_parser import comparable_article_key
 
 _NOTE_MAX = 4000  # a note longer than this is read up to here: every pattern stays cheap
@@ -59,13 +60,14 @@ _ORDINALS = {
     "settimo": 7, "ottavo": 8, "nono": 9, "decimo": 10, "undicesimo": 11, "dodicesimo": 12,
 }
 _ORDINAL = "|".join(_ORDINALS)
-# «1-bis» is not paragraph 1: a number with a suffix is not read.
-_NUM = rf"(?:\d{{1,2}}(?![\d-]|\s*(?:bis|ter|quater)\b)|{_ORDINAL})"
+# «1-bis» is not paragraph 1: a number with a suffix is not read («2 quinquies», «2 terdecies» too: the shared table).
+_NUM = rf"(?:\d{{1,2}}(?![\d-]|\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b)|{_ORDINAL})"
 # Bounded lists: linear on any note.
 _LIST = rf"{_NUM}(?:\s*(?:,|e)\s*(?:(?:del|dei|il|i)\s+)?{_NUM}){{0,12}}"
 # «del primo e del secondo comma», «dei commi 2 e 3», «comma terzo», «secondo comma».
 _PARAGRAPHS = rf"(?:(?:(?:del|dei|il|i)\s+)?(?P<before>{_LIST})\s+comm[ai]|comm[ai]\s+(?P<after>{_LIST})\b)"
-_ART_SUFFIX = r"(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies)\b)?"
+# The shared table: numbering goes past «decies» («669-terdecies» c.p.c. read as «669» named another article).
+_ART_SUFFIX = rf"(?:\s*-?\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b)?"
 _PREP = r"(?:(?:del|dei|degli|della|dello|dell['’]|il|lo|la|i|gli|l['’])\s*)?"
 _LEAD = rf"^\s*,?\s*(?:(?:in\s+via\s+consequenziale|tra\s+l['’]altro|altres[iì]|anche)\s*,?\s*)?{_PREP}"
 _THIS_ARTICLE = re.compile(
@@ -221,6 +223,12 @@ def _strip_own_act(rest: str, code: Optional[str], act: Optional[tuple[str, str,
     return None if _ACT_NAME.search(tail) else tail
 
 
+def _same_article(named: str, article: str) -> bool:
+    """The article a note names is the one read: «391-novies» and «391-nonies» are one article, spelled two ways."""
+    a, b = comparable_article_key(named), comparable_article_key(article)
+    return a == b or other_ordinal_spelling(a) == b
+
+
 def _read_object(words: str, article: Optional[str], code: Optional[str],
                  act: Optional[tuple[str, str, str]]) -> _Read:
     indirect: _Read = {"direct": False, "paragraphs": [], "partial": True}
@@ -228,7 +236,7 @@ def _read_object(words: str, article: Optional[str], code: Optional[str],
     named = None if this else _NAMED_ARTICLE.match(words)
     if this is not None:
         start, paragraphs = this.end(), _numbers(this)
-    elif named is not None and article and comparable_article_key(named.group("num")) == comparable_article_key(article):
+    elif named is not None and article and _same_article(named.group("num"), article):
         start, paragraphs = named.end(), _numbers(named)
     else:
         # «dell'ultimo comma del presente articolo», «del comma 1-bis del presente articolo»: this

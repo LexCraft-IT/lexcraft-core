@@ -37,7 +37,7 @@ export interface Versioned {
 // --- B1: subjects and parties (spec §2) -----------------------------------------------------------------------------
 
 export type SubjectKind = 'person' | 'organisation';
-export type PartyRole = 'client' | 'counterparty' | 'counterparty_lawyer' | 'co_counsel' | 'domiciliary' | 'judge' | 'expert' | 'third_party' | 'other';
+export type PartyRole = 'client' | 'counterparty' | 'counterparty_lawyer' | 'co_counsel' | 'domiciliary' | 'judge' | 'expert' | 'third_party' | 'trustee' | 'other';
 export type PartySide = 'ours' | 'theirs' | 'neutral';
 
 /** A subject of the address book. Every field is personal: no answer that carries one is ever mirrored. */
@@ -394,7 +394,7 @@ export type BillingMode = 'hourly' | 'flat' | 'per_act';
 export type TaxRegime = 'ordinary' | 'flat_rate';
 export type EntryBilling = 'not_billable' | 'to_bill' | 'drafted' | 'billed';
 export type FeeDocumentKind = 'proforma' | 'invoice';
-export type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected' | 'invoiced';
+export type FeeDocumentState = 'draft' | 'issued' | 'part_collected' | 'collected' | 'invoiced' | 'cancelled';
 
 /** A practice, a proceeding or an event, as a row names it: the code, never a name. */
 export interface CodeRef {
@@ -406,6 +406,48 @@ export interface FeeDocumentRef {
   number: string;
   kind: FeeDocumentKind;
   state: FeeDocumentState;
+}
+
+/** A quote's state (spec 2026-12-17-work-firm-workbook-format-design §2.5). */
+export type QuoteStatus = 'to_do' | 'sent' | 'accepted' | 'rejected';
+
+/** A quote («Preventivo»): a document of the accounting, apart from the fee documents. Its practice follows its latest. */
+export interface Quote {
+  id: string;
+  version: number;
+  /** The firm's code, PP-001. */
+  number: string;
+  practice: CodeRef;
+  proceeding: CodeRef | null;
+  date: Day | null;
+  description: string | null;
+  amountCents: number | null;
+  status: QuoteStatus;
+  dueOn: Day | null;
+  responsible: MemberRef | null;
+  notes: string | null;
+  createdAt: Iso;
+  updatedAt: Iso;
+}
+
+/** `GET /quotes`: by number. */
+export interface QuotesPage {
+  quotes: Quote[];
+}
+
+/** The claim's state in an insolvency proceeding (the firm's «Stato della domanda»). */
+export type ClaimStatus = 'to_file' | 'filed' | 'late_to_file' | 'late_filed' | 'admitted' | 'partly_admitted' | 'excluded' | 'closed';
+
+/** `GET|PUT /proceedings/:code/insolvency`: an insolvency proceeding's own data (spec 2026-12-17 §2.6). */
+export interface Insolvency {
+  proceeding: CodeRef;
+  version: number;
+  procedureType: string | null;
+  rank: string | null;
+  claimStatus: ClaimStatus | null;
+  notes: string | null;
+  createdAt: Iso;
+  updatedAt: Iso;
 }
 
 /** A piece of work or a cost on a practice: «voce». */
@@ -477,7 +519,12 @@ export interface FeeDocument {
   id: string;
   version: number;
   kind: FeeDocumentKind;
-  status: 'draft' | 'issued';
+  /** `cancelled`: «Annullata», kept with its lines and totals, counted nowhere (spec 2026-12-17-work-firm-workbook-format-design §5). */
+  status: 'draft' | 'issued' | 'cancelled';
+  /** The proceeding it is for, the day it is due by («Entro il»), the member who follows it (spec 2026-12-17 §2.5). */
+  proceeding: CodeRef | null;
+  dueOn: Day | null;
+  responsible: MemberRef | null;
   /** Read, never stored: what was collected, and whether an invoice follows a proforma. */
   state: FeeDocumentState;
   /** The firm's label: the practice's code and a counter never given twice. Not a fiscal number. */

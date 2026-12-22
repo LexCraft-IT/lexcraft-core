@@ -1,5 +1,12 @@
-import { SHEETS, dayToSerial, euroToCents, findColumns, normaliseHeader, serialToDay, serialToTime, valueOfLabel, type Column, type FoundColumns, type SheetId, type SheetLayout } from './layout';
+import { SHEETS, dayToSerial, euroToCents, findColumns, normaliseHeader, serialToDay, serialToTime, valueOfLabel, type Column, type FoundColumns, type SheetId } from './layout';
+import type { FirmSheetId } from './firmLayout';
 import type { RawCell, RawRow, RawWorkbook } from './read';
+
+/** The sheets a workbook is read into: LexCraft's, and the firm's accounting and insolvency ones. */
+export type ReadId = SheetId | FirmSheetId;
+
+/** What a sheet is read by: its id, the row of its headers, its columns (`SheetLayout` and the firm's `FirmSheetLayout` are both). */
+export type ReadLayout = { id: ReadId; headerRow: number; columns: readonly Column[] };
 
 /**
  * The rows of a read workbook in the layout's terms (spec §5.2, §5.10): each sheet found by its name, its columns by their
@@ -16,7 +23,11 @@ import type { RawCell, RawRow, RawWorkbook } from './read';
  *   a number under no date format is not taken for a day. A workbook on the 1904 calendar is read as such.
  * - **Computed columns** are never input. Their cached values are kept apart in `cached`, for the cross-check.
  * - **Codes** are upper-cased and trimmed: `p-001` is `P-001`. A row without a code has `code: null`.
- * - A row whose cells are all empty is not a row.
+ * - **A row with nothing typed is not a row.** A row whose input cells are all empty is skipped, whatever its computed columns hold:
+ *   the firm's template is prepared with hundreds of empty rows, each with its formulas and their cached values, and the plan must
+ *   neither count them nor refuse them as «senza codice». A cell counts as typed when it holds a value and is not in a computed
+ *   column (the parties, which the firm's layout declares computed and which are typed, are named by `typedComputed`) and not a
+ *   formula of a column the layout does not know. A row with any typed cell and no code is still a row, and is refused.
  * - **Members are names.** A member column (`Column.member`) holds the written name; `plan.ts` matches it to a member of the
  *   firm. **Parties are the app's:** the columns the workbook had before the parties (`RETIRED_COLUMNS`: Cliente,
  *   Controparte, Avvocato controparte, PEC avvocato controparte, Giudice) are never read; a sheet that still has one says so
@@ -33,10 +44,24 @@ export type ImportRow = {
   present: Set<string>;
   problems: string[];
   cached: Record<string, RawCell>;
+  /**
+   * The firm's format (`firmPlan.ts`): the members this row names whom the plan could not match, by the field they go in (a written
+   * name, to be given an id by the lawyer's choice at the apply). Never set by the reader.
+   */
+  people?: Record<string, string>;
+  /** The firm's format: the day written in «Data» of an event that is computed (an origin and a rule), for the plan to compare with the computation. */
+  writtenDay?: string | null;
+  /**
+   * The firm's format (`plan.ts`): why the plan changed what the row says, a fixed text counted in `SheetReport.adjustedBy` and said on the row
+   * (a computed event whose origin has no day, made undated and to verify). Never set by the reader.
+   */
+  adjusted?: string;
+  /** The text a yes-or-no column held that is neither yes nor no (`Column.freeText`), by column key; the value of the column is then yes. */
+  freeText?: Record<string, string>;
 };
 
 export type SheetRows = {
-  id: SheetId;
+  id: ReadId;
   /** The sheet's name in the file. */
   name: string;
   found: FoundColumns;
@@ -53,13 +78,13 @@ export type SheetRows = {
  * The columns an earlier layout had for what are now the parties of a practice and of a proceeding (the address book's):
  * a workbook that still has them is read without them, and the import never writes a party. By sheet, by header text.
  */
-export const RETIRED_COLUMNS: Readonly<Partial<Record<SheetId, readonly string[]>>> = {
+export const RETIRED_COLUMNS: Readonly<Partial<Record<ReadId, readonly string[]>>> = {
   practices: ['Cliente', 'Controparte', 'Avvocato controparte', 'PEC avvocato controparte'],
   proceedings: ['Giudice'],
 };
 
 export type ReadSheets = {
-  sheets: Partial<Record<SheetId, SheetRows>>;
+  sheets: Partial<Record<ReadId, SheetRows>>;
   /** The names of the sheets of the file that are not part of the layout, or are written by the app alone (the log). */
   ignored: string[];
 };
@@ -75,7 +100,7 @@ export const isClearable = (column: Column): boolean => !column.required && colu
 const TRUE_TEXT = new Set(['sì', 'si', 's', 'vero', 'true', '1', 'x']);
 const FALSE_TEXT = new Set(['no', 'n', 'falso', 'false', '0']);
 
-type Converted = { empty: true } | { value: unknown } | { problem: string };
+type Converted = { empty: true } | { value: unknown; text?: string } | { problem: string };
 
 const NOT_A_DAY = 'non è una data (si scrive AAAA-MM-GG o GG/MM/AAAA).';
 
@@ -148,6 +173,8 @@ function convertCell(column: Column, cell: RawCell, date1904: boolean): Converte
       const text = typeof raw === 'string' ? raw.trim().toLocaleLowerCase('it') : '';
       if (TRUE_TEXT.has(text)) return { value: true };
       if (FALSE_TEXT.has(text)) return { value: false };
+      // A text of the firm's own where the template asks yes or no: yes, and the text is kept (`freeText`).
+      if (column.freeText && typeof raw === 'string') return { value: true, text: raw.trim() };
       return { problem: 'non è sì o no.' };
     }
     case 'datetime':
@@ -155,9 +182,28 @@ function convertCell(column: Column, cell: RawCell, date1904: boolean): Converte
   }
 }
 
-const isBlank = (row: RawRow): boolean => [...row.cells.values()].every((cell) => cell.value === null || (typeof cell.value === 'string' && cell.value.trim() === ''));
+const isEmpty = (cell: RawCell): boolean => cell.value === null || (typeof cell.value === 'string' && cell.value.trim() === '');
 
-function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow[], date1904: boolean, hidden: boolean): SheetRows {
+/**
+ * Whether a row holds nothing the lawyer typed: every cell is empty, or is a computed column's, or a formula in a column of the file the
+ * layout does not know (a view's alarm). `typedComputed` are the keys of computed columns that are typed all the same.
+ */
+function nothingTyped(row: RawRow, columns: readonly Column[], index: ReadonlyMap<string, number>, typedComputed: ReadonlySet<string>): boolean {
+  const known = new Map<number, Column>();
+  for (const column of columns) {
+    const at = index.get(column.key);
+    if (at !== undefined) known.set(at, column);
+  }
+  for (const [at, cell] of row.cells) {
+    if (isEmpty(cell)) continue;
+    const column = known.get(at);
+    if (column === undefined ? cell.formula : column.kind === 'computed' && !typedComputed.has(column.key)) continue;
+    return false;
+  }
+  return true;
+}
+
+export function interpretSheet(layout: ReadLayout, name: string, rows: readonly RawRow[], date1904: boolean, hidden: boolean, typedComputed: ReadonlySet<string> = new Set()): SheetRows {
   const header = rows.find((row) => row.line === layout.headerRow);
   const headerCells: (string | null)[] = [];
   if (header) for (const [column, cell] of header.cells) headerCells[column] = cell.value === null ? null : String(cell.value);
@@ -171,7 +217,7 @@ function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow
 
   const out: ImportRow[] = [];
   for (const raw of [...rows].filter((row) => row.line > layout.headerRow).sort((a, b) => a.line - b.line)) {
-    if (isBlank(raw)) continue;
+    if (nothingTyped(raw, layout.columns, found.index, typedComputed)) continue;
     const row: ImportRow = { line: raw.line, code: null, values: {}, present: new Set(), problems: [], cached: {} };
     for (const column of layout.columns) {
       const at = found.index.get(column.key);
@@ -188,6 +234,7 @@ function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow
       } else {
         row.values[column.key] = converted.value;
         row.present.add(column.key);
+        if (converted.text !== undefined) (row.freeText ??= {})[column.key] = converted.text;
       }
     }
     const code = row.values.code;
@@ -199,7 +246,7 @@ function interpretSheet(layout: SheetLayout, name: string, rows: readonly RawRow
 
 /** Every sheet of the workbook that is part of the layout, interpreted; the others are named in `ignored`. */
 export function interpretWorkbook(workbook: RawWorkbook): ReadSheets {
-  const sheets: Partial<Record<SheetId, SheetRows>> = {};
+  const sheets: Partial<Record<ReadId, SheetRows>> = {};
   const ignored: string[] = [];
   for (const raw of workbook.sheets) {
     const layout = SHEETS.find((candidate) => candidate.name.toLocaleLowerCase('it') === raw.name.trim().toLocaleLowerCase('it'));

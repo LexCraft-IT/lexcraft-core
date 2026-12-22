@@ -46,8 +46,8 @@ Also built here, which the proposal did not have:
 
 **Defaults, pending the designer's word** (each is one line to change):
 
-1. The starting priorities, one table (`src/work/priorities.ts`): a hearing P1, a peremptory term P1, another term P3,
-   a check P4.
+1. The starting priorities, one table (`src/work/priorities.ts`): a hearing P2 («Alta»), a peremptory term P2, another
+   term P3, a check P4. Decided on 14 December 2026 (G-805): they were P1, and «Urgente» is now the lawyer's own choice.
 2. A task with no date and no practice lives in a «Senza data» view (`GET /work/impegni?undated=true`).
 3. Only a check repeats.
 4. The events that exist become impegni once, at the first launch after the update.
@@ -83,7 +83,7 @@ One user-facing type, **impegno**; no new table.
 
 - Kind is **derived** from the linked event, never stored twice.
 - Same attributes for all: title, description, **priority**, **labels**, date, **recurrence**, practice
-  (`dossierId`), **assignee** (`Task.assigneeId`). A hearing is born at **P1**; priority stays editable on the
+  (`dossierId`), **assignee** (`Task.assigneeId`). A hearing is born at **P2** (G-805); priority stays editable on the
   task row, so it is never an event field.
 - The event keeps what is legal: type, proceeding, rule, origin, computed date, override, peremptory, states,
   notice days, receipts. None of it is copied into the task.
@@ -126,7 +126,7 @@ One user-facing type, **impegno**; no new table.
   responsibleMemberId? }`.
   A `task` is `createTask`. The others need a proceeding (or a practice with one proceeding), create the event
   through `insertEvent` (hand date or computed by a rule, exactly as `POST /work/events`) and the event task in
-  the **same transaction**, priority 1 for a hearing. The date preview is the existing `rules/:code/preview`.
+  the **same transaction**, priority 2 for a hearing. The date preview is the existing `rules/:code/preview`.
 - **`PATCH /api/work/impegni/:id`** — one edit. Task fields go to `updateTask`; event fields (`title`, `date`,
   `rule`, `origin`, `manualOverride`, `time`, `peremptory`) to `updateEvent`; both with their version, the answer is
   the impegno. The date comes only from the event side, as today.

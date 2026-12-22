@@ -11,7 +11,7 @@ fail=0
 
 # Hermetic: nothing the developer has exported may change what is rendered.
 for v in INGRESS_BIND INGRESS_PORT PUBLIC_ORIGIN APP_SUBNET EDGE_SUBNET MCP_PUBLIC_URL MCP_CLIENT_SECRET MCP_PORT SCRAPERS_ADDR SCRAPERS_MEM_LIMIT \
-         CITEX_ENABLED CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN CITEX_MEM_LIMIT CITEX_CPUS \
+         CITEX_ENABLED CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN CITEX_MEM_LIMIT CITEX_CPUS CITEX_THREADS \
          MERLT_ENABLED POSTGRES_PASSWORD PLATFORM_DB_PASSWORD MERLT_DB_PASSWORD RESEND_API_KEY MAIL_FROM REQUIRE_ADMIN_APPROVAL \
          VITE_FEATURE_MERLT VITE_FEATURE_MERLT_GRAPH VITE_FEATURE_STUDIA VISUALEX_STACK ENV_FILE; do
   unset "$v"
@@ -57,6 +57,13 @@ all="compose.yml compose.app.yml compose.scrapers.yml compose.prod.yml"
 citex="compose.yml compose.app.yml compose.scrapers.yml compose.citex.yml compose.prod.yml"
 (CITEX_IMAGE=citex:test CITEX_WEIGHTS_DIR=/srv/citex CITEX_TOKEN=test-citex-token
  export CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN; scenario prod-citex merlt $citex) || fail=1
+if (CITEX_IMAGE=citex:test CITEX_WEIGHTS_DIR=/srv/citex CITEX_TOKEN=test-citex-token CITEX_CPUS=3
+    export CITEX_IMAGE CITEX_WEIGHTS_DIR CITEX_TOKEN CITEX_CPUS; render "$tmp/cpus3.json" merlt $citex) &&
+   python3 -c 'import json,sys; c=json.load(open(sys.argv[1]))["services"]["citex"]; sys.exit(not (float(c["cpus"]) == 3 and c["environment"]["CITEX_THREADS"] == "3"))' "$tmp/cpus3.json"; then
+  echo "ok   citex's threads follow CITEX_CPUS when they are not set"
+else
+  echo "FAIL citex's threads do not follow CITEX_CPUS"; fail=1
+fi
 if (CITEX_IMAGE=citex:test CITEX_WEIGHTS_DIR=/srv/citex; export CITEX_IMAGE CITEX_WEIGHTS_DIR; render "$tmp/notoken.json" merlt $citex); then
   echo "FAIL a missing CITEX_TOKEN is accepted"; fail=1
 elif grep -q CITEX_TOKEN "$tmp/stderr"; then

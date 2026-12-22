@@ -24,7 +24,8 @@ vi.mock('../src/local/work', async (importOriginal) => {
   const local = inject('testDatabase').local;
   if (!local) return importOriginal();
   const { workRouter } = await import('../src/work/router');
-  return { localWork: () => workRouter };
+  const { busyGate } = await import('../src/work/busy');
+  return { localWork: () => workRouter, localBusyGate: () => busyGate };
 });
 
 // The suite's environment is `.env.test` alone (`tests/devEnvGuard.ts`). `src/config.ts` calls
@@ -50,6 +51,12 @@ let prisma: Client = localRun
   : new PrismaClient({ adapter: createPgAdapter(process.env.DATABASE_URL ?? '') });
 // A guarded name exported by the shell, or anywhere else outside `.env.test`.
 dropDevelopmentEnv();
+
+// The Community's texts are handed to citex through the Python API (`src/citex/community.ts`): no test reaches a real
+// one. The two files that test it turn the calls back on and answer them with a recorder.
+process.env.CITEX_COMMUNITY_CALLS = 'off';
+// The same for the check of a decision's shared passage (`src/forum/passageCheck.ts`): its tests turn it back on.
+process.env.PASSAGE_CHECKS = 'off';
 
 // The OAuth endpoints' own rate limits are per address, and the whole suite
 // comes from 127.0.0.1: lift them here (the flood test builds its own router
@@ -100,6 +107,8 @@ beforeAll(async () => {
 });
 
 beforeEach(async () => {
+  // A file of pure tests (`tests/noDatabase.ts`) has nothing to empty.
+  if ((globalThis as { __lexcraftNoDatabase?: boolean }).__lexcraftNoDatabase) return;
   if (database.local) {
     // Foreign keys off outside the transaction (a pragma has no effect inside one), every table emptied in one
     // transaction, so one sync instead of one per table.

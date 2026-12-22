@@ -8,6 +8,7 @@ import { revocationHandler } from '@modelcontextprotocol/sdk/server/auth/handler
 import { TooManyRequestsError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import type { OAuthConfig } from '../oauth/config';
 import { refuseUnregisteredRedirect } from '../oauth/authorize';
+import { cimdClients, createCimdResolver, type CimdDeps } from '../oauth/cimd/resolver';
 import { authorizationServerMetadata } from '../oauth/metadata';
 import { issOnAuthorizationResponses } from '../oauth/issRedirect';
 import { createOAuthProvider } from '../oauth/provider';
@@ -24,8 +25,9 @@ const HOUR = 60 * MINUTE;
  * its `mcpAuthRouter`, so the endpoints sit under `/oauth/` and the metadata is
  * ours (see `oauth/metadata.ts`). Each endpoint carries its own rate limit.
  */
-export function createOAuthRouter(config: OAuthConfig): Router {
+export function createOAuthRouter(config: OAuthConfig, deps: { cimd?: CimdDeps } = {}): Router {
   const provider = createOAuthProvider(config);
+  const cimd = createCimdResolver(config, deps.cimd);
   const perWindow = config.requestsPer15Minutes;
   const limit = perWindow === undefined ? {} : { rateLimit: { windowMs: 15 * MINUTE, max: perWindow } };
   const router = Router();
@@ -50,7 +52,18 @@ export function createOAuthRouter(config: OAuthConfig): Router {
       legacyHeaders: false,
       message: new TooManyRequestsError('You have exceeded the rate limit for authorization requests').toResponseObject(),
     }),
+    // The endpoint itself, and nothing under it. The SDK's handler has a router of its own (another Express), which
+    // takes `//` for `/`: a path such as `/oauth/authorize///` would reach it while this server's steps, below,
+    // judged it by a path of their own. Nothing is left to judge.
+    (req, res, next) => {
+      if (req.path === '/') return next();
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(404).json({ error: 'not_found' });
+    },
     express.urlencoded({ extended: false }),
+    // A client identified by the address of its metadata document (CIMD) is read and stored here, or the request
+    // ends here. The one place that fetches: everything after it, and every other endpoint, reads the stored client.
+    cimdClients(config, cimd),
     // This server's redirect URI rule, before the SDK's handler can redirect anywhere by its own.
     refuseUnregisteredRedirect(provider.clientsStore),
     // `iss` on every authorization response, the SDK's own error redirects included (RFC 9207).

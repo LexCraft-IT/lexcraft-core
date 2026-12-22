@@ -14,8 +14,9 @@ import { FileAskRefused, type McpFileRequests } from './mcpFiles';
  * so no web page can reach it at all. On it:
  * - a connection token (`Authorization: Bearer`), whose SHA-256 only is kept, one per connected application;
  * - no browser's header (`Origin`, `Cookie`, `Referer`, any `Sec-Fetch-*`);
- * - a fixed allow-list of Work's routes (`MCP_ROUTES`): the member's claim, the account, the trash's emptying and
- *   everything outside `/api/work` answer 404; a connection made «Solo leggere» is let through for `GET` only;
+ * - a fixed allow-list of Work's routes (`MCP_ROUTES`) and of the sources' reads (`MCP_SOURCE_ROUTES`): the member's
+ *   claim, the account, the trash's emptying and everything else answer 404; a connection made «Solo leggere» is let
+ *   through for the reads only (Work's `GET`, the sources);
  * - every `DELETE` and every write of the rules, the holidays and the lists (`CONFIRMED`) carries a ticket of the
  *   user's yes, which the MCP process records first (`EVENTS_PATH`): without one, 428;
  * - a file of the computer comes in only by `FILES_PATH`: the application names it, the lawyer says yes in the app's
@@ -31,7 +32,8 @@ import { FileAskRefused, type McpFileRequests } from './mcpFiles';
  * process, the page, a log or the file.
  */
 
-export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'other'] as const;
+/** The AI applications the shell configures (T214 adds every one it finds); `other`: the lawyer copies the entry. */
+export const MCP_CLIENTS = ['claude-desktop', 'claude-code', 'cursor', 'vscode', 'windsurf', 'codex', 'gemini', 'lm-studio', 'other'] as const;
 export type McpClient = (typeof MCP_CLIENTS)[number];
 const isClient = (value: unknown): value is McpClient => typeof value === 'string' && (MCP_CLIENTS as readonly string[]).includes(value);
 /** What a connection may do, as the lawyer chose it (G-715): everything he does, or only read. */
@@ -128,6 +130,48 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
 ];
 
 /**
+ * The sources' reads (spec 2026-12-21-local-mcp-sources-design §3, T214): `POST` on these paths of the server's root,
+ * exactly, and nothing under them. `POST` because the body carries the reference; each is a read, so a «Solo
+ * leggere» connection is let through for them. They reach `localSources` (`sources.ts`, the listener's `sources`, built
+ * by `main.ts` with the window's switch and account) as the window's requests do:
+ * the lawyer's switch decides where the text is read, and `BODY_FIELDS` what leaves the computer. A change here is a
+ * security change.
+ */
+export const MCP_SOURCE_ROUTES = [
+  '/parse_query', '/fetch_article_text', '/search_decisions', '/fetch_decision', '/search_eu_case_law',
+  '/fetch_rassegne_volumi', '/fetch_rassegne_indice', '/fetch_rassegne_capitolo', '/search_measures', '/fetch_measure',
+] as const;
+
+/**
+ * The study dossiers' routes (spec 2026-12-21-local-mcp-sources-design §2–3, phase 2, T216), under `/api`: what the
+ * dossier tools ask, and nothing else. A request on them carries the connection to `authenticate`
+ * (`middleware/channelDelegation.ts`), so the core treats it as a connected application online: study dossiers only
+ * (`practiceGate`, `listDossiers`, `refusePracticeKind`), notes proposed, deletions with its name. Left out: a dossier's
+ * update and deletion for good, its entries' edits and moves, the import, the sharing and the publishing, the
+ * snapshots, the trash's list, restore and emptying. A change here is a security change.
+ */
+export const MCP_STUDY_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
+  { method: 'GET', route: '/dossiers' },
+  { method: 'GET', route: '/dossiers/:id' },
+  { method: 'GET', route: '/dossiers/:id/items/:itemId/text' },
+  // Phase 3: the lawyer's own marks on an entry, read-only (the route answers only the desktop app's AI applications),
+  // and a gloss proposed on a passage the AI quotes, which the server places in the text (rule 23, `locateQuote`) and
+  // the lawyer validates; never a coloured mark (G-383).
+  { method: 'GET', route: '/dossiers/:id/items/:itemId/segni' },
+  { method: 'POST', route: '/dossiers/:id/items/:itemId/glosses' },
+  { method: 'POST', route: '/dossiers' },
+  { method: 'POST', route: '/dossiers/:id/norms' },
+  { method: 'POST', route: '/dossiers/:id/decisions' },
+  { method: 'POST', route: '/dossiers/:id/notes' },
+  { method: 'POST', route: '/dossiers/:id/trash-items' },
+  { method: 'POST', route: '/dossiers/:id/trash' },
+];
+/** How a study route is named in the channel's log and in `CONFIRMED_WRITES`: its whole path. */
+const STUDY_PREFIX = '/api';
+/** The study routes that send to the trash: confirmed, and counted with the day's deletions. */
+const STUDY_TRASH = new Set([`POST ${STUDY_PREFIX}/dossiers/:id/trash-items`, `POST ${STUDY_PREFIX}/dossiers/:id/trash`]);
+
+/**
  * The writes that wait for the user's yes, as a deletion does (spec §6, G-719): every `DELETE`; the rules', the
  * holidays' and the lists' writes, which move every term they compute; and the writes that trash rows or change who
  * sees what without a `DELETE` (the attack review of 8 December): a subjects' merge (the clashing parties go to the
@@ -137,6 +181,8 @@ export const MCP_ROUTES: ReadonlyArray<{ method: Method; route: string }> = [
 const CONFIRMED_WRITES = new Set([
   'PUT /holidays', 'PUT /lists/:list',
   'POST /subjects/:id/merge', 'PUT /groups', 'PUT /task-templates', 'PATCH /members/:id',
+  // A study dossier's entries, or the whole dossier, to the trash (T216), as Work's rows.
+  ...STUDY_TRASH,
 ]);
 export function isConfirmed(method: string, route: string): boolean {
   if (method === 'DELETE') return true;
@@ -151,15 +197,17 @@ export interface Matched {
   route: string;
   /** The code or id the path names, when it names one. */
   target: string | null;
+  /** A read, whatever its method: a `GET` of Work, or a source's `POST`. */
+  read: boolean;
+  /** A study dossier's route (`MCP_STUDY_ROUTES`): the request carries the connection to `authenticate`. */
+  study?: boolean;
+  /** A move to the trash without a `DELETE` (a study dossier's): logged and counted as a deletion. */
+  deletes?: boolean;
 }
 
-/** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
-export function matchRoute(method: string, rawPath: string): Matched | null {
-  const prefix = '/api/work/';
-  if (!rawPath.startsWith(prefix)) return null;
-  const segments = rawPath.slice(prefix.length).split('/');
-  if (!segments.every((segment) => SEGMENT.test(segment))) return null;
-  for (const entry of MCP_ROUTES) {
+/** The entry of `routes` whose pattern the segments fit, with the first `:param`'s segment. */
+function fit(routes: ReadonlyArray<{ method: Method; route: string }>, method: string, segments: string[]): { route: string; target: string | null } | null {
+  for (const entry of routes) {
     if (entry.method !== method) continue;
     const pattern = entry.route.slice(1).split('/');
     if (pattern.length !== segments.length) continue;
@@ -174,6 +222,25 @@ export function matchRoute(method: string, rawPath: string): Matched | null {
     if (fits) return { route: entry.route, target };
   }
   return null;
+}
+
+/** The allow-list's entry for a request, or null. `path` is the raw path, before any decoding. */
+export function matchRoute(method: string, rawPath: string): Matched | null {
+  if (method === 'POST' && (MCP_SOURCE_ROUTES as readonly string[]).includes(rawPath)) return { route: rawPath, target: null, read: true };
+  const prefix = '/api/work/';
+  if (rawPath.startsWith(`${STUDY_PREFIX}/dossiers`)) {
+    const segments = rawPath.slice(`${STUDY_PREFIX}/`.length).split('/');
+    if (!segments.every((segment) => SEGMENT.test(segment))) return null;
+    const found = fit(MCP_STUDY_ROUTES, method, segments);
+    if (!found) return null;
+    const route = `${STUDY_PREFIX}${found.route}`;
+    return { route, target: found.target, read: method === 'GET', study: true, deletes: STUDY_TRASH.has(`${method} ${route}`) };
+  }
+  if (!rawPath.startsWith(prefix)) return null;
+  const segments = rawPath.slice(prefix.length).split('/');
+  if (!segments.every((segment) => SEGMENT.test(segment))) return null;
+  const found = fit(MCP_ROUTES, method, segments);
+  return found ? { ...found, read: method === 'GET' } : null;
 }
 
 // --- The store, which the local file holds (src/work/mcp.ts) ---------------------------------------------------------
@@ -422,7 +489,11 @@ export function mcpRoutes(channel: McpChannel | null): Router {
 
 /** Set on a request the channel lets through: Work's router reads it (`src/work/author.ts`). No header can set it. */
 export const MCP_REQUEST = Symbol.for('lexcraft.mcp.request');
-export type McpMark = { connectionId: string };
+export type McpMark = {
+  connectionId: string;
+  /** On a study route only: who the connection is, for `authenticate` (`middleware/channelDelegation.ts`). */
+  study?: { connectionId: string; client: string; access: McpAccess };
+};
 
 const TOOL = /^[a-z][a-z0-9_]{0,63}$/;
 /** What an event keeps as its target: a code the app made (P-001, P-001-A, E-007) or a row's uuid, nothing else. */
@@ -445,6 +516,13 @@ export interface McpListenerOptions {
   accessToken: () => string;
   /** The files an application asks for; without it there is no such door (404). */
   files?: McpFileRequests;
+  /**
+   * The sources' routes (`localSources`, `sources.ts`), for `MCP_SOURCE_ROUTES`: they live beside the app, not in it
+   * (the window's server mounts them before `/api`). Without it those routes answer 404.
+   */
+  sources?: RequestHandler;
+  /** Whether the glosses are on in this file (`assistant_glosses` and `assistant_passages`): the MCP lists its tool then. */
+  glosses?: () => Promise<boolean>;
   now?: () => number;
 }
 
@@ -454,7 +532,7 @@ const refuse = (res: Response, status: number, body: Record<string, unknown>) =>
 const kindOf = (method: string): McpEventKind => (method === 'GET' ? 'read' : method === 'DELETE' ? 'delete' : 'write');
 
 /** The handler of the channel's listener (spec §3). */
-export function mcpListener({ store, api, accessToken, files, now = Date.now }: McpListenerOptions): express.Express {
+export function mcpListener({ store, api, accessToken, files, sources, glosses = async () => false, now = Date.now }: McpListenerOptions): express.Express {
   const listener = express();
   listener.disable('x-powered-by');
   listener.set('trust proxy', false);
@@ -517,7 +595,9 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
   });
 
   // What the connection may do: the MCP process lists its tools by it.
-  listener.get(CONNECTION_PATH, (_req, res) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access }));
+  listener.get(CONNECTION_PATH, (_req, res, next) => {
+    glosses().catch(() => false).then((on) => void res.set('Cache-Control', 'no-store').json({ access: res.locals.access, glosses: on })).catch(next);
+  });
 
   // The MCP process's account of a confirmation: only the step, the tool and the connection. A yes about a method and a
   // path that need one is answered with the ticket that lets that one request through.
@@ -595,10 +675,13 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
     const rawPath = (req.url ?? '').split('?')[0];
     const matched = matchRoute(req.method, rawPath);
     if (!matched) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
-    if (req.method !== 'GET' && res.locals.access !== 'full') {
+    // A source's read goes to the sources' routes, everything else to the app.
+    const handler = (MCP_SOURCE_ROUTES as readonly string[]).includes(matched.route) && req.method === 'POST' ? sources : api;
+    if (!handler) return refuse(res, 404, { detail: 'Non disponibile per le app AI.' });
+    if (!matched.read && res.locals.access !== 'full') {
       return refuse(res, 403, { detail: 'Questa app AI è collegata in sola lettura.', error: 'mcp_read_only' });
     }
-    const kind = kindOf(req.method);
+    const kind = matched.read ? 'read' : matched.deletes ? 'delete' : kindOf(req.method);
     const started = now();
     // The path's code or id, when it has the shape of one the app makes: a model may put a name in a path.
     const target = matched.target !== null && TARGET.test(matched.target) ? matched.target : null;
@@ -644,8 +727,10 @@ export function mcpListener({ store, api, accessToken, files, now = Date.now }: 
       // The app's own sign-in, for the local profile; nothing of the MCP's token goes further.
       req.headers.authorization = `Bearer ${accessToken()}`;
       delete req.headers[CONFIRMATION_HEADER];
-      (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = { connectionId };
-      api(req, res, next);
+      (req as unknown as Record<symbol, McpMark>)[MCP_REQUEST] = matched.study
+        ? { connectionId, study: { connectionId, client: res.locals.client as string, access: res.locals.access as McpAccess } }
+        : { connectionId };
+      handler(req, res, next);
     };
     if (kind !== 'delete') return go();
     const pending = () => deleting.get(connectionId) ?? 0;

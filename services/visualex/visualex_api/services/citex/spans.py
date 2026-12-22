@@ -1,6 +1,6 @@
 """citex's answer, turned into the spans the web draws (`conventions/contract/citations.json`).
 
-Four things are the core's and not citex's:
+Five things are the core's and not citex's:
 
 - **the offsets**: citex counts code points of the region it read; the contract counts UTF-16
   units of the whole text as served, with rule 23's projection beside them. A span whose text is
@@ -10,7 +10,10 @@ Four things are the core's and not citex's:
 - **the amending act**: in «La L. … ha disposto (con l'art. N)» citex finds the act and the article and
   does not join them. `_amending_acts` does, when the sentence has that act for its subject;
 - **the act being read** (`context_act`): citex does not know it. A bare article goes to it only
-  where nothing in the text says another act is speaking (`_speaks_for_another_act`).
+  where nothing in the text says another act is speaking (`_speaks_for_another_act`);
+- **the threshold**: a reference citex deduced (`status: deduced`, with `deduced: true`) is a link only
+  when its model agrees with the rule or the rule's ground is in the text itself (`CERTAIN_RULES`),
+  and VisuaLex identifies the act too. Otherwise it is `unresolved, not_certain`: found, no link.
 """
 from __future__ import annotations
 
@@ -24,6 +27,14 @@ from ...tools.map import codice_urn
 KINDS = frozenset({"norma", "giurisprudenza", "provvedimento", "rinvio", "generico", "non_fonte"})
 CITEX_REASONS = frozenset({"act_named_elsewhere", "generic_reference", "ambiguous_abbreviation", "unknown_act",
                            "incomplete", "not_served", "not_a_source"})
+# What the core itself may say beyond citex's reasons: `not_identified_by_visualex` (the second reading
+# found no act) and `not_certain` (a deduced reference the threshold held back).
+CORE_REASONS = frozenset({"not_identified_by_visualex", "not_certain"})
+# The rules citex deduces by (`docs/interface.md`), and the two whose ground is in the text itself: «art. 4 ivi»,
+# «the same article» name what they point at in the words around them. The others (`definition`, `same_act`,
+# `single_act`) are a link only when citex's model agrees with the rule (`deduced.model_agrees`).
+DEDUCED_RULES = frozenset({"definition", "same_article", "same_act", "single_act", "ivi"})
+CERTAIN_RULES = frozenset({"same_article", "ivi"})
 NORM_FIELDS = ("tipo_atto", "data", "numero_atto", "numero_articolo", "allegato")
 DECISION_FIELDS = ("court", "section", "number", "year", "date")
 _TREATIES = {"tue": "TUE", "tfue": "TFUE", "cdfue": "CDFUE"}
@@ -47,18 +58,33 @@ def notes_start(text: str) -> Optional[int]:
 
 # ── offsets ─────────────────────────────────────────────────────
 
-class Offsets:
-    """Code points of a text → UTF-16 units, plain and in the projection where `\\n` is invisible."""
+# ASCII whitespace only, the set a decision's blocks are stripped by (root rule 23; the web's regex and
+# `tests/test_decisions_text_frozen.py` strip the same).
+STRIP = " \t\n\r\f\v"
 
-    def __init__(self, text: str) -> None:
+
+class Offsets:
+    """Code points of a text → UTF-16 units, plain and in the projection where `\\n` is invisible.
+
+    `strip_edges` is the projection of a decision's block (`decisionProjection` in the web): the block
+    is stripped of ASCII whitespace at its edges before its `\\n` are removed, so a position inside the
+    stripped margin is the projection's start or end and every other one moves back by the margin."""
+
+    def __init__(self, text: str, strip_edges: bool = False) -> None:
         self._astral = [i for i, c in enumerate(text) if ord(c) > 0xFFFF]
         self._breaks = [i for i, c in enumerate(text) if c == "\n"]
+        self._low, self._high = 0, len(text)
+        if strip_edges:
+            self._low = len(text) - len(text.lstrip(STRIP))
+            self._high = max(self._low, len(text.rstrip(STRIP)))
 
     def utf16(self, position: int) -> int:
         return position + bisect_left(self._astral, position)
 
     def projection(self, position: int) -> int:
-        return self.utf16(position) - bisect_left(self._breaks, position)
+        position = min(max(position, self._low), self._high)
+        return (self.utf16(position) - self.utf16(self._low)
+                - (bisect_left(self._breaks, position) - bisect_left(self._breaks, self._low)))
 
 
 # ── the act being read ──────────────────────────────────────────
@@ -270,7 +296,9 @@ def _context_norm(context: dict) -> Optional[dict]:
 
 def keep_readable(region: str, spans: list) -> tuple[list[dict], int]:
     """`(spans worth keeping, how many were not)`: the primary spans of a raw answer whose text is
-    the slice, in order, none over another. What the cache holds: nothing depends on the context."""
+    the slice, in order, none over another. What the cache holds: nothing depends on the context.
+    A `deduced` status is kept for a norm or a rinvio, the only kinds citex deduces; `_identity`
+    decides what it becomes."""
     kept, dropped = [], 0
     for span in spans:
         if not isinstance(span, dict):
@@ -281,7 +309,8 @@ def keep_readable(region: str, spans: list) -> tuple[list[dict], int]:
         start, end = span.get("start"), span.get("end")
         sound = (type(start) is int and type(end) is int and 0 <= start < end <= len(region)
                  and region[start:end] == span.get("text") and span.get("kind") in KINDS
-                 and span.get("status") in ("resolved", "identified", "unresolved"))
+                 and (span.get("status") in ("resolved", "identified", "unresolved")
+                      or (span.get("status") == "deduced" and span.get("kind") in ("norma", "rinvio"))))
         if sound:
             kept.append(span)
         else:
@@ -295,6 +324,27 @@ def keep_readable(region: str, spans: list) -> tuple[list[dict], int]:
         apart.append(span)
         last = span["end"]
     return apart, dropped
+
+
+def _deduced_by_citex(span: dict, out: dict) -> dict:
+    """A reference citex deduced the act of, over the threshold or not. A link (`deduced`) only when the
+    model agrees with the rule or the rule is one whose ground is in the text (`CERTAIN_RULES`), and
+    VisuaLex identifies the act with its own tables; else `unresolved`, with the reason that says which:
+    `not_certain` or `not_identified_by_visualex`. What citex says of where the act came from (`from`) is
+    not served."""
+    info = span.get("deduced") if isinstance(span.get("deduced"), dict) else {}
+    rule, agrees = info.get("rule"), info.get("model_agrees")
+    agrees = agrees if isinstance(agrees, bool) else None
+    if rule not in DEDUCED_RULES or not (agrees is True or rule in CERTAIN_RULES):
+        out.update(status="unresolved", reason="not_certain")
+        return out
+    norm = read_norm(span.get("norm"))
+    if norm is None:
+        out.update(status="unresolved", reason="not_identified_by_visualex")
+        return out
+    out.update(norm=read_lieutenancy(norm, (span.get("citation") or span).get("text") or ""),
+               deduced={"rule": rule, "model_agrees": agrees})
+    return out
 
 
 def _identity(span: dict, reading: ReadingAct, amending: list[tuple[int, int, dict]]) -> dict:
@@ -315,6 +365,8 @@ def _identity(span: dict, reading: ReadingAct, amending: list[tuple[int, int, di
             out.update(status="unresolved", reason="not_identified_by_visualex")
             return out
         out["norm"] = read_lieutenancy(out["norm"], (span.get("citation") or span).get("text") or "")
+    elif status == "deduced":
+        return _deduced_by_citex(span, out)
     elif kind == "norma" and status == "identified" and isinstance(span.get("norm"), dict):
         out["norm"] = {name: _text_or_none(span["norm"].get(name)) for name in NORM_FIELDS}
     elif kind == "rinvio" and status == "unresolved" and span.get("reason") == "act_named_elsewhere":

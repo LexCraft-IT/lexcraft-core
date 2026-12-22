@@ -10,6 +10,7 @@ import { assertUpdated, assertVersion, changedFields, inWork, logChanges, logCha
 import { serializeCollection } from './collections';
 import { entriesOf, serializeEntries } from './entries';
 import { organisationOf } from './members';
+import { assertAssignable, loadPeople, memberRef } from './people';
 import { livePractice } from './read';
 
 /**
@@ -50,6 +51,11 @@ const fields = {
   cpaBp: v.basisPoints.nullable(),
   vatBp: v.basisPoints.nullable(),
   withholdingBp: v.basisPoints.nullable(),
+  // The firm's workbook (spec 2026-12-17-work-firm-workbook-format-design §2.5): the proceeding a document is for, the day
+  // it is due by («Entro il»), the member who follows it. Each may change after the document is issued.
+  proceeding: v.proceedingCode.nullable(),
+  dueOn: v.day.nullable(),
+  responsibleMemberId: v.uuid.nullable(),
 };
 export const createFeeDocumentSchema = z
   .object({ practice: v.practiceCode, kind, proformaId: v.uuid, take: z.boolean(), advance: z.boolean(), advanceNetCents: v.money.min(1, { message: "L'importo deve essere maggiore di zero." }), ...fields })
@@ -89,6 +95,7 @@ type Collected = { cents: number; on: string | null };
  * reaches what the client pays, its net (spec 2026-12-13 §3.6); one issued before the lines, its amount.
  */
 export function stateOf(document: Pick<WorkFeeDocument, 'status' | 'kind' | 'amountCents' | 'netCents'>, collected: number, invoiceIssued: boolean): FeeDocumentState {
+  if (document.status === 'cancelled') return 'cancelled';
   if (document.status !== 'issued') return 'draft';
   if (document.kind === 'proforma' && invoiceIssued) return 'invoiced';
   if (collected <= 0) return 'issued';
@@ -121,6 +128,22 @@ export function linesOf(input: { grossFeeCents: number; advancesCents: number; t
     stamp: input.stamp,
   });
   return { grossFeeCents: input.grossFeeCents, advancesCents, ...lines };
+}
+
+/**
+ * A document issued before the lines (`linesJson` null) held the whole request, expenses included, in `amountCents`,
+ * which is now the fee alone (K6, review of #927). Its fee is that amount less the expenses of its entries (an invoice's
+ * entries sit on its proforma): never below nought, and a reduction the lawyer wrote stays. Null for any other document.
+ */
+async function legacyFee(tx: Prisma.TransactionClient, doc: WorkFeeDocument): Promise<number | null> {
+  if (doc.status !== 'issued' || doc.linesJson !== null || doc.amountCents === null) return null;
+  const expenses = await tx.workEntry.aggregate({ where: { feeDocumentId: doc.proformaId ?? doc.id, kind: 'expense', deletedAt: null }, _sum: { amountCents: true } });
+  return Math.max(0, doc.amountCents - (expenses._sum.amountCents ?? 0));
+}
+
+/** The fee an invoice takes from its proforma: its amount, or its fee as `legacyFee` reads it. */
+async function feeCarriedFrom(tx: Prisma.TransactionClient, proforma: WorkFeeDocument): Promise<number | null> {
+  return (await legacyFee(tx, proforma)) ?? proforma.amountCents ?? null;
 }
 
 /** The lines of a document issued before them: one amount, which is its fee, its total and its net. */
@@ -199,7 +222,9 @@ async function standingOf(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise
   const invoiceOf = new Map<string, WorkFeeDocument>();
   for (const part of chunks([...all.keys()])) {
     for (const row of await tx.workFeeDocument.findMany({ where: { proformaId: { in: part }, deletedAt: null } })) {
-      invoiceOf.set(row.proformaId as string, row);
+      // A cancelled invoice (T199) stands for its proforma only while no other does: the one that is not cancelled wins.
+      const held = invoiceOf.get(row.proformaId as string);
+      if (!held || held.status === 'cancelled') invoiceOf.set(row.proformaId as string, row);
       if (!all.has(row.id)) all.set(row.id, row);
     }
   }
@@ -269,6 +294,11 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
   const rates = new Map((await tx.workMember.findMany({ select: { id: true, hourlyRateCents: true } })).map((member) => [member.id, member.hourlyRateCents]));
   // A draft's lines follow the firm's settings (spec 2026-12-13 §3.1).
   const firm = await organisationOf(tx);
+  const people = await loadPeople(tx);
+  const proceedings = new Map<string, string>();
+  for (const part of chunks([...new Set(rows.flatMap((row) => (row.proceedingId === null ? [] : [row.proceedingId])))])) {
+    for (const proceeding of await tx.workProceeding.findMany({ where: { id: { in: part } }, select: { id: true, code: true } })) proceedings.set(proceeding.id, proceeding.code);
+  }
   const recipients = new Map<string, { id: string; name: string; deletedAt: Date | null }>();
   for (const part of chunks([...new Set(rows.flatMap((row) => (row.recipientSubjectId === null ? [] : [row.recipientSubjectId])))])) {
     for (const subject of await tx.workSubject.findMany({ where: { id: { in: part } }, select: { id: true, name: true, deletedAt: true } })) recipients.set(subject.id, subject);
@@ -285,7 +315,8 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
     const workCents = covered.filter((entry) => entry.kind !== 'expense').reduce((sum, entry) => sum + value(entry), 0);
     const taxableCents = covered.filter((entry) => entry.kind === 'expense' && entry.expenseKind === 'taxable').reduce((sum, entry) => sum + value(entry), 0);
     const exemptCents = covered.filter((entry) => entry.kind === 'expense' && entry.expenseKind !== 'taxable').reduce((sum, entry) => sum + value(entry), 0);
-    const issued = row.status === 'issued';
+    // A cancelled document keeps what it was issued with: its lines and totals are read as an issued one's.
+    const issued = row.status === 'issued' || row.status === 'cancelled';
     const amount = issued ? (row.amountCents ?? 0) : (row.amountCents ?? workCents);
     const regime = (row.taxRegime ?? (issued ? null : firm.taxRegime)) as TaxRegime | null;
     const docRates = ratesOf(row, firm);
@@ -335,10 +366,13 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
         id: row.id,
         version: row.version,
         kind: row.kind as FeeDocumentKind,
-        status: issued ? 'issued' : 'draft',
+        status: row.status === 'cancelled' ? 'cancelled' : issued ? 'issued' : 'draft',
         state: where,
         number: row.number,
         practice: { code: practice?.code ?? '' },
+        proceeding: row.proceedingId === null ? null : { code: proceedings.get(row.proceedingId) ?? '' },
+        dueOn: row.dueOn,
+        responsible: memberRef(people, row.responsibleMemberId),
         proforma: row.proformaId === null ? null : refOf(all.get(row.proformaId)),
         invoice: refOf(invoiceOf.get(row.id)),
         invoiceNumber: row.invoiceNumber,
@@ -365,7 +399,7 @@ async function describe(tx: WorkTx, rows: readonly WorkFeeDocument[]): Promise<M
         issuedOn: row.issuedOn,
         collectedCents: got.cents,
         collectedOn: got.on,
-        outstandingCents: where === 'draft' || where === 'invoiced' ? 0 : Math.max(0, lines.netCents - got.cents),
+        outstandingCents: where === 'draft' || where === 'invoiced' || where === 'cancelled' ? 0 : Math.max(0, lines.netCents - got.cents),
         missing,
         notes: row.notes,
         createdAt: iso(row.createdAt),
@@ -421,8 +455,11 @@ export function listFeeDocuments(userId: string, query: z.infer<typeof feeDocume
     };
     const where: Prisma.WorkFeeDocumentWhereInput = { registerId, deletedAt: query.trashed === 'true' ? { not: null } : null, practice };
     if (query.kind) where.kind = query.kind;
+    // A cancelled document (T199) is listed only when asked for: the list is what is open and what was issued.
     if (query.state === 'draft') where.status = 'draft';
+    else if (query.state === 'cancelled') where.status = 'cancelled';
     else if (query.state) where.status = 'issued';
+    else if (query.trashed !== 'true') where.status = { in: ['draft', 'issued'] };
     if (query.cursor) {
       // The cursor is a row of this register: another account's id is no page of this list.
       const last = await tx.workFeeDocument.findFirst({ where: { id: query.cursor, registerId }, select: { id: true, status: true, createdAt: true } });
@@ -443,6 +480,14 @@ export function getFeeDocument(userId: string, id: string): Promise<FeeDocumentD
 }
 
 // --- Writes ------------------------------------------------------------------------------------------------------
+
+/** The proceeding a write names by its code: a live one of the practice; `null` is none; `undefined`, not named. */
+async function proceedingIdOf(tx: WorkTx, practiceId: string, code: string | null | undefined): Promise<string | null | undefined> {
+  if (code === undefined || code === null) return code;
+  const row = await tx.workProceeding.findFirst({ where: { code, practiceId, deletedAt: null }, select: { id: true } });
+  if (!row) throw new AppError(400, 'Il procedimento indicato non è di questa pratica.');
+  return row.id;
+}
 
 /** A recipient a write gives a document: a live subject of the address book. */
 async function assertRecipient(tx: WorkTx, id: string | null | undefined, current: string | null): Promise<void> {
@@ -511,7 +556,8 @@ async function proformaFor(tx: WorkTx, practiceId: string, id: string, exceptInv
   const proforma = await tx.workFeeDocument.findFirst({ where: { id, practiceId, kind: 'proforma', deletedAt: null } });
   if (!proforma) throw new AppError(400, 'Il proforma indicato non è di questa pratica.');
   if (proforma.status !== 'issued') throw new AppError(409, 'Il proforma è ancora una bozza: emetterlo prima di registrarne la parcella.', 'fee_document_draft');
-  const other = await tx.workFeeDocument.findFirst({ where: { proformaId: proforma.id, deletedAt: null, ...(exceptInvoiceId ? { id: { not: exceptInvoiceId } } : {}) }, select: { id: true } });
+  // A cancelled invoice no longer stands for the proforma: another may follow it.
+  const other = await tx.workFeeDocument.findFirst({ where: { proformaId: proforma.id, deletedAt: null, status: { not: 'cancelled' }, ...(exceptInvoiceId ? { id: { not: exceptInvoiceId } } : {}) }, select: { id: true } });
   if (other) throw new AppError(409, 'Questo proforma ha già la sua parcella.', 'proforma_invoiced');
   return proforma;
 }
@@ -560,13 +606,17 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
       proformaId: proforma?.id ?? null,
       recipientSubjectId: input.recipientSubjectId !== undefined ? input.recipientSubjectId : (proforma?.recipientSubjectId ?? null),
       reason: input.reason !== undefined ? input.reason : (proforma?.reason ?? null),
-      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma?.amountCents ?? null)),
+      amountCents: advanceFee ?? (input.amountCents !== undefined ? input.amountCents : (proforma ? await feeCarriedFrom(tx, proforma) : null)),
       invoiceNumber: input.invoiceNumber ?? null,
       invoicedOn: input.invoicedOn ?? null,
       notes: input.notes ?? null,
+      proceedingId: input.proceeding !== undefined ? ((await proceedingIdOf(tx, practice.id, input.proceeding)) as string | null) : (proforma?.proceedingId ?? null),
+      dueOn: input.dueOn ?? null,
+      responsibleMemberId: input.responsibleMemberId !== undefined ? input.responsibleMemberId : (proforma?.responsibleMemberId ?? null),
       ...lineSettings,
     };
     await assertRecipient(tx, data.recipientSubjectId, proforma?.recipientSubjectId ?? null);
+    await assertAssignable(tx, data.responsibleMemberId, proforma?.responsibleMemberId ?? null);
     // The number: the practice's code and its counter, which counts every document ever made for it, the trash included.
     const last = await tx.workFeeDocument.aggregate({ where: { practiceId: practice.id }, _max: { seq: true } });
     const seq = (last._max.seq ?? 0) + 1;
@@ -580,17 +630,20 @@ export function createFeeDocument(userId: string, input: z.infer<typeof createFe
 }
 
 const ISSUED = 'Il documento è emesso: riaprirlo prima di cambiarlo.';
+const CANCELLED = 'Il documento è annullato: riaprirlo prima di cambiarlo.';
 const INCOMPLETE = 'Al documento manca qualcosa per essere emesso.';
 
 /** What an issued document still takes: its notes and, for an invoice, the number and the date its program gave it. */
-const AFTER_ISSUE = ['notes', 'invoiceNumber', 'invoicedOn'] as const;
+const AFTER_ISSUE = ['notes', 'invoiceNumber', 'invoicedOn', 'proceedingId', 'dueOn', 'responsibleMemberId'] as const;
 
 export function updateFeeDocument(userId: string, id: string, input: z.infer<typeof updateFeeDocumentSchema>): Promise<FeeDocumentDetail> {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveFeeDocument(tx, registerId, id);
     assertVersion(row.version, input.version);
-    const { version: _version, entryIds, ...patch } = input;
+    const { version: _version, entryIds, proceeding, ...rest } = input;
+    const patch = { ...rest, ...(proceeding !== undefined ? { proceedingId: await proceedingIdOf(tx, row.practiceId, proceeding) } : {}) };
     const diff = changedFields(row, patch);
+    if (row.status === 'cancelled') throw new AppError(409, CANCELLED, 'fee_document_cancelled');
     const issued = row.status === 'issued';
     if (issued && (entryIds !== undefined || Object.keys(diff).some((field) => !(AFTER_ISSUE as readonly string[]).includes(field)))) throw new AppError(409, ISSUED, 'fee_document_issued');
     if (issued && row.kind === 'invoice' && (('invoiceNumber' in diff && diff.invoiceNumber === null) || ('invoicedOn' in diff && diff.invoicedOn === null))) {
@@ -599,6 +652,7 @@ export function updateFeeDocument(userId: string, id: string, input: z.infer<typ
     if (entryIds !== undefined && row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
     if (entryIds !== undefined && row.advance) throw new AppError(400, "Il documento di un acconto non ha voci: vale l'importo dell'acconto.");
     await assertRecipient(tx, patch.recipientSubjectId, row.recipientSubjectId);
+    await assertAssignable(tx, patch.responsibleMemberId, row.responsibleMemberId);
     const code = await practiceCodeOf(tx, row.practiceId);
     const moved = entryIds !== undefined && (await setEntries(tx, registerId, row, code, entryIds));
     if (Object.keys(diff).length > 0 || moved) {
@@ -616,6 +670,7 @@ export function takeEntries(userId: string, id: string, input: z.infer<typeof fe
     const row = await liveFeeDocument(tx, registerId, id);
     assertVersion(row.version, input.version);
     if (row.status === 'issued') throw new AppError(409, ISSUED, 'fee_document_issued');
+    if (row.status === 'cancelled') throw new AppError(409, CANCELLED, 'fee_document_cancelled');
     if (row.proformaId !== null) throw new AppError(400, 'Una parcella che segue un proforma copre le voci del proforma.');
     if (row.advance) throw new AppError(400, "Il documento di un acconto non ha voci: vale l'importo dell'acconto.");
     const count = await takeAll(tx, registerId, row, await practiceCodeOf(tx, row.practiceId));
@@ -635,6 +690,8 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
     const row = await liveFeeDocument(tx, registerId, id);
     assertVersion(row.version, input.version);
     if (row.status === 'issued') throw new AppError(409, ISSUED, 'fee_document_issued');
+    // A cancelled document is reopened first: issued again, it would deduct its advances a second time.
+    if (row.status === 'cancelled') throw new AppError(409, CANCELLED, 'fee_document_cancelled');
     if (row.proformaId !== null) await proformaFor(tx, row.practiceId, row.proformaId, row.id);
     const { document, entries, deductions } = (await describe(tx, [row])).get(row.id) as Described;
     if (document.missing.length > 0) return { missing: document.missing };
@@ -689,14 +746,24 @@ export function issueFeeDocument(userId: string, id: string, input: z.infer<type
 
 export const FEE_DOCUMENT_INCOMPLETE = { detail: INCOMPLETE, error: 'fee_document_incomplete' } as const;
 
-/** An issued document is a draft again, with the amount and the rates it was issued with, for the lawyer to correct. */
+/**
+ * An issued document is a draft again, with the amount and the rates it was issued with, for the lawyer to correct. So is
+ * a cancelled one: its cancellation already gave back what it deducted and its entries, so nothing is checked or undone.
+ */
 export function reopenFeeDocument(userId: string, id: string, input: z.infer<typeof feeDocumentVersionSchema>): Promise<FeeDocumentDetail> {
   return inWork(userId, async (tx, registerId) => {
     const row = await liveFeeDocument(tx, registerId, id);
     assertVersion(row.version, input.version);
+    if (row.status === 'cancelled') {
+      const fee = await legacyFee(tx, row);
+      const data = { status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null, ...(fee !== null ? { amountCents: fee } : {}) };
+      assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
+      await logChanges(tx, registerId, 'feeDocument', await practiceCodeOf(tx, row.practiceId), row, data);
+      return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
+    }
     if (row.status !== 'issued') return detail(tx, row);
     // The pair first: a proforma is not reopened from under its invoice, whatever was collected on it.
-    if (await tx.workFeeDocument.findFirst({ where: { proformaId: row.id, deletedAt: null }, select: { id: true } })) {
+    if (await tx.workFeeDocument.findFirst({ where: { proformaId: row.id, deletedAt: null, status: { not: 'cancelled' } }, select: { id: true } })) {
       throw new AppError(409, 'Questo proforma ha la sua parcella: eliminare prima la parcella.', 'proforma_invoiced');
     }
     // The final document that deducted an advance goes first, as an invoice goes before its proforma.
@@ -707,14 +774,54 @@ export function reopenFeeDocument(userId: string, id: string, input: z.infer<typ
     if ((await tx.workCollection.count({ where: { feeDocumentId: row.id, deletedAt: null } })) > 0) {
       throw new AppError(409, 'Sul documento è registrato un incasso: toglierlo prima di riaprire il documento.', 'fee_document_collected');
     }
-    // A draft again: its lines follow its entries and its percentages, which keep what it was issued with.
-    const data = { status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null };
+    // A draft again: its lines follow its entries and its percentages, which keep what it was issued with. One issued
+    // before the lines keeps its fee without its expenses (`legacyFee`), which are lines of their own now.
+    const fee = await legacyFee(tx, row);
+    const data = {
+      status: 'draft', issuedOn: null, linesJson: null, totalCents: null, netCents: null, deductionsJson: null,
+      ...(fee !== null ? { amountCents: fee } : {}),
+    };
     assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
     // What it deducted goes back to each advance, exactly (an invoice that follows a proforma deducted nothing itself).
     if (row.proformaId === null) {
       for (const d of parseDeductions(row.deductionsJson)) await tx.workFeeDocument.updateMany({ where: { id: d.key }, data: { settledCents: { decrement: d.cents }, version: { increment: 1 } } });
     }
     await logChanges(tx, registerId, 'feeDocument', await practiceCodeOf(tx, row.practiceId), row, data);
+    return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
+  });
+}
+
+/**
+ * An issued document is cancelled («Annullata», the firm's workbook, spec 2026-12-17 §5): it stays, with its number, lines
+ * and totals, and counts nowhere. As for a reopen, a proforma with its invoice, an advance already deducted or a document
+ * with a collection is refused; what it deducted goes back to each advance; its entries leave it and are to bill again.
+ */
+export function cancelFeeDocument(userId: string, id: string, input: z.infer<typeof feeDocumentVersionSchema>): Promise<FeeDocumentDetail> {
+  return inWork(userId, async (tx, registerId) => {
+    const row = await liveFeeDocument(tx, registerId, id);
+    assertVersion(row.version, input.version);
+    if (row.status === 'cancelled') return detail(tx, row);
+    if (row.status !== 'issued') throw new AppError(409, 'Si annulla un documento emesso: una bozza si elimina.', 'fee_document_draft');
+    if (await tx.workFeeDocument.findFirst({ where: { proformaId: row.id, deletedAt: null, status: { not: 'cancelled' } }, select: { id: true } })) {
+      throw new AppError(409, 'Questo proforma ha la sua parcella: eliminare prima la parcella.', 'proforma_invoiced');
+    }
+    const keyDoc = row.advance ? await tx.workFeeDocument.findUnique({ where: { id: advanceKey(row) }, select: { settledCents: true } }) : null;
+    if (keyDoc && keyDoc.settledCents > 0) {
+      throw new AppError(409, "L'acconto è già dedotto da un documento emesso: riaprire prima quel documento.", 'advance_settled');
+    }
+    if ((await tx.workCollection.count({ where: { feeDocumentId: row.id, deletedAt: null } })) > 0) {
+      throw new AppError(409, 'Sul documento è registrato un incasso: toglierlo prima di annullare il documento.', 'fee_document_collected');
+    }
+    const code = await practiceCodeOf(tx, row.practiceId);
+    const leaving = await tx.workEntry.findMany({ where: { feeDocumentId: row.id }, select: { id: true } });
+    for (const part of chunks(leaving.map((entry) => entry.id))) await tx.workEntry.updateMany({ where: { id: { in: part } }, data: { feeDocumentId: null, version: { increment: 1 } } });
+    await logChangesOf(tx, registerId, 'entry', code, leaving.map(() => [{ feeDocument: row.number }, { feeDocument: null }] as const));
+    const data = { status: 'cancelled' };
+    assertUpdated((await tx.workFeeDocument.updateMany({ where: { id: row.id, version: row.version }, data: { ...data, version: { increment: 1 } } })).count);
+    if (row.proformaId === null) {
+      for (const d of parseDeductions(row.deductionsJson)) await tx.workFeeDocument.updateMany({ where: { id: d.key }, data: { settledCents: { decrement: d.cents }, version: { increment: 1 } } });
+    }
+    await logChanges(tx, registerId, 'feeDocument', code, row, data);
     return detail(tx, await tx.workFeeDocument.findUniqueOrThrow({ where: { id: row.id } }));
   });
 }

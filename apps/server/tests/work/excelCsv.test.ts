@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import '../noDatabase';
 import { csvDocument, csvField, csvRow, neutraliseFormula, startsFormula } from '../../src/work/excel/csv';
 
 /** The CSV helper (spec §5.10): OWASP's list of the characters that start a formula, prefixed in any CSV the app writes. */

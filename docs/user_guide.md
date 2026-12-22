@@ -1,4 +1,6 @@
-# VisuaLex User Guide
+# VisuaLex User Guide (superseded)
+
+> **Superseded.** This guide describes an early interface of the product, now **LexCraft** (VisuaLex was its old name): the search form, the Brocardi panel (Brocardi is no longer a source, D-078) and the address are no longer true. What changed for the people who use LexCraft is in the web's release notes (`app/src/content/novita/` in lexcraft-web). Kept as history.
 
 Welcome to VisuaLex, your intelligent legal research assistant. This guide will help you navigate the workspace, search for regulations, and use the study tools effectively.
 

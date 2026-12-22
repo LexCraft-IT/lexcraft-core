@@ -3,7 +3,7 @@ import { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { CONDIZIONI_PROVA } from '../lingo/condizioniProva';
 import { GUIDA_CORREZIONE } from '../lingo/guidaCorrezione';
-import { origineOf } from '../lingo/tracciaOrigine';
+import { SESSIONI_SENZA_SCRITTO, origineOf } from '../lingo/tracciaOrigine';
 import { AppError } from '../middleware/errorHandler';
 import { lingoTracceQuerySchema } from '../schemas/lingo/tracciaQuery';
 
@@ -21,6 +21,10 @@ const SUMMARY_SELECT = {
   titolo: true,
   fonteTraccia: true,
   difficolta: true,
+  // Who published the text: read for `origine`, never answered as columns of their own.
+  testoFonte: true,
+  raccoltaNome: true,
+  raccoltaUrl: true,
 } satisfies Prisma.LingoTracciaSelect;
 
 const DETAIL_SELECT = { ...SUMMARY_SELECT, testoTraccia: true } satisfies Prisma.LingoTracciaSelect;
@@ -36,6 +40,9 @@ const CORRECTION_SELECT = {
   tipoProva: true,
   sottoTipoAtto: true,
   fonteTraccia: true,
+  testoFonte: true,
+  raccoltaNome: true,
+  raccoltaUrl: true,
   testoTraccia: true,
   normeRiferimento: true,
   questioniForma: true,
@@ -68,7 +75,16 @@ export const listTracce = async (req: Request, res: Response) => {
     prisma.lingoTraccia.count({ where }),
   ]);
 
-  res.json({ items: items.map((item) => ({ ...item, origine: origineOf(item.fonteTraccia) })), total, limit, offset });
+  res.json({
+    items: items.map(({ testoFonte, raccoltaNome, raccoltaUrl, ...item }) => ({
+      ...item,
+      origine: origineOf(item.fonteTraccia, { testoFonte, raccoltaNome, raccoltaUrl }),
+    })),
+    total,
+    limit,
+    offset,
+    sessioniSenzaScritto: SESSIONI_SENZA_SCRITTO,
+  });
 };
 
 export const getTraccia = async (req: Request, res: Response) => {
@@ -79,8 +95,10 @@ export const getTraccia = async (req: Request, res: Response) => {
   });
   if (!traccia) throw new AppError(404, 'Trace not found');
 
-  // The origin is derived from `fonteTraccia`, which stays in the answer; the conditions are the next test's.
-  res.json({ ...traccia, origine: origineOf(traccia.fonteTraccia), condizioni: CONDIZIONI_PROVA });
+  // The origin is derived from `fonteTraccia`, which stays in the answer, and from who published the text; the
+  // conditions are the next test's.
+  const { testoFonte, raccoltaNome, raccoltaUrl, ...rest } = traccia;
+  res.json({ ...rest, origine: origineOf(traccia.fonteTraccia, { testoFonte, raccoltaNome, raccoltaUrl }), condizioni: CONDIZIONI_PROVA });
 };
 
 /**
@@ -108,7 +126,7 @@ export const getCorrezione = async (req: Request, res: Response) => {
       sottoTipoAtto: traccia.sottoTipoAtto,
       testo: traccia.testoTraccia,
     },
-    origine: origineOf(traccia.fonteTraccia),
+    origine: origineOf(traccia.fonteTraccia, traccia),
     chiave: {
       norme: stringList(traccia.normeRiferimento),
       questioniForma: stringList(traccia.questioniForma),

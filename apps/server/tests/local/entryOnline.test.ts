@@ -101,7 +101,7 @@ afterEach(async () => {
       await r.exited;
     }
   }
-  for (const root of new Set(done.map((r) => r.root))) rmSync(root, { recursive: true, force: true });
+  for (const root of new Set(done.map((r) => r.root))) rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); // as in entry.test.ts: Windows, a working directory
 });
 
 describe('the entry point with an online origin', () => {

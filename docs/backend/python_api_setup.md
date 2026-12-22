@@ -1,10 +1,10 @@
 # Python API Setup
 
-The Python API is an async web application built with Quart that fetches and processes Italian legal texts from Normattiva, EUR-Lex, and Brocardi.
+The Python API is an async web application built with Quart that fetches and processes Italian legal texts from Normattiva and EUR-Lex, and the decisions of Italian and European courts. Brocardi is no longer a source (D-078): `/fetch_brocardi_info` answers 410.
 
 ## Requirements
 
-- **Python 3.10+**
+- **Python 3.12+**
 - **Playwright browsers** (for PDF export and EUR-Lex WAF bypass)
 
 ## Installation

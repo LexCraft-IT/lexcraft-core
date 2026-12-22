@@ -101,7 +101,9 @@ export const documentQuerySchema = z
     cursor: v.uuid.optional(),
     trashed: z.enum(['true', 'false'], { error: 'Valore non previsto.' }).default('false'),
   })
-  .refine((query) => query.folder === undefined || query.practice !== undefined, { message: 'La cartella si chiede insieme alla pratica.', path: ['folder'] });
+  // A folder is a practice's, so it is asked with its practice; the empty one, «Da smistare», is every practice's: the
+  // app's «Documenti» lists what is still to be filed across them (rifinitura 2, G-792).
+  .refine((query) => query.folder === undefined || query.folder.trim() === '' || query.practice !== undefined, { message: 'La cartella si chiede insieme alla pratica.', path: ['folder'] });
 export const contentQuerySchema = z.object({ number: z.coerce.number().int().min(1, { message: 'Versione non valida.' }).max(1_000_000).optional() });
 
 export const textQuerySchema = contentQuerySchema.extend({ part: z.coerce.number().int().min(1, { message: 'Parte non valida.' }).max(10_000).default(1) });

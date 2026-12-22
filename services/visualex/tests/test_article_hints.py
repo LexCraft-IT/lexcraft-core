@@ -64,7 +64,8 @@ def test_the_part_asked_is_the_part_answered():
 def test_suffixed_articles_are_spelled_as_the_tree_spells_them():
     rows = [{"numero": n, "allegato": None} for n in ("1", "2", "2 bis", "3")]
     assert article_hints(rows, "2-tis", None) == {"last_article": "3", "nearest_article": "2-bis"}
-    assert article_hints(rows, "3-bis", None) == {"last_article": "3", "nearest_article": "2-bis"}
+    # «3-bis» is not there: its own number, art. 3, before the slip 2-bis (T203)
+    assert article_hints(rows, "3-bis", None) == {"last_article": "3", "nearest_article": "3"}
     rows = [{"numero": n, "allegato": None} for n in ("1", "21", "21 bis")]
     assert article_hints(rows, "211-bis", None)["nearest_article"] == "21-bis"
 
@@ -125,3 +126,19 @@ def test_past_the_end_a_key_missing_is_no_slip():
     assert article_hints(rows, "2043", "1") == {"last_article": "840"}
     # a key pressed twice past the end is still offered
     assert article_hints(rows, "8400", "1") == {"last_article": "840", "nearest_article": "840"}
+
+
+def test_a_missing_article_with_an_ordinal_is_offered_its_own_number_first():
+    # T203: «2059 bis c.c.» was offered the swapped 2509-bis
+    rows = [{"numero": n, "allegato": "2"} for n in ("2058", "2059", "2060", "2509", "2509 bis", "2969")]
+    assert article_hints(rows, "2059-bis", "2")["nearest_article"] == "2059"
+    # no 615 alone: the closest ordinal of 615, the lower of two as close
+    rows = [{"numero": n, "allegato": None} for n in ("614", "615 bis", "615 ter", "615 quinquies", "616")]
+    assert article_hints(rows, "615-quater", None)["nearest_article"] == "615-ter"
+    assert article_hints(rows, "615-sexies", None)["nearest_article"] == "615-quinquies"
+    # an ordinal past decies, in both spellings of one number
+    rows = [{"numero": n, "allegato": None} for n in ("25", "25 quindecies", "25 vicessemel", "26")]
+    assert article_hints(rows, "25-sexiesdecies", None)["nearest_article"] == "25"
+    rows = rows[1:]
+    assert article_hints(rows, "25-sexiesdecies", None)["nearest_article"] == "25-quindecies"
+    assert article_hints(rows, "25-vicesbis", None)["nearest_article"] == "25-vicessemel"

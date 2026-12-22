@@ -202,3 +202,32 @@ export const writeRateLimiter = async (
     next();
   }
 };
+
+/**
+ * A count of its own for a route that costs much more than a request (a language model's answer, a file encrypted and
+ * stored), on top of the general limiter: `points` per `windowSeconds`, per user (per address without one). Mounted
+ * after `authenticate`, so the user is known. A refusal is 429 with `Retry-After`; a limiter that fails lets the
+ * request through, like the others.
+ */
+export function perUserLimit(keyPrefix: string, points: number, windowSeconds: number) {
+  const limiter = createLimiter(keyPrefix, points, windowSeconds);
+  return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
+    const key = identifyUser(req) || getClientIp(req);
+    try {
+      const result = await limiter.consume(key);
+      setRateLimitHeaders(res, result, points);
+    } catch (err) {
+      if (err instanceof RateLimiterRes) {
+        sendTooManyRequests(res, err);
+        return;
+      }
+      console.error(`[rateLimiter] ${keyPrefix} internal error (fail-open):`, err instanceof Error ? err.name : typeof err);
+    }
+    next();
+  };
+}
+
+/** The assistant's questions (MERL-T: four experts and a synthesis, each a paid model call): 60 an hour per user. */
+export const MERLT_QUESTIONS_PER_HOUR = 60;
+/** A case's file uploads (each encrypted and written to disk, up to the upload's size cap): 120 an hour per user. */
+export const PRATICA_UPLOADS_PER_HOUR = 120;

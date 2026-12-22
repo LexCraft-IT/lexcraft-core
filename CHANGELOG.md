@@ -1,6 +1,6 @@
 # Changelog
 
-What changed in VisuaLex, release by release. The format follows
+What changed in LexCraft (VisuaLex before the rename), release by release. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), grouped by area
 rather than by kind of change: a reader looks for what moved in the part they
 use. Versions and the release steps are in `docs/git-workflow.md`.
@@ -8,9 +8,280 @@ use. Versions and the release steps are in `docs/git-workflow.md`.
 Each section is written from the merge titles of its release
 (`sh scripts/release-notes.sh <previous tag> origin/develop`), when the
 release is prepared. The GitHub release
-carries, beside it, a short note in Italian for the people who use VisuaLex.
+carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
+
+## [1.87.0] - 2026-12-22
+
+A decision's passage shared with the community, with a label (massima, principle of law, useful passage), a view of its
+own in the Forum, and the server's check of the quotation, at sharing and again every night. «Collega la tua IA»: the
+desktop app configures eight AI applications, and its MCP serves the sources, the study dossiers, the lawyer's marks and
+the assistant's glosses, on by default there, without an online account. ChatGPT's and VS Code's callbacks are admitted
+at registration. CIMD clients (MCP 2026-07-28) are built and stay off (`OAUTH_CIMD_ENABLED`). The reader's text is wider
+when nothing stands beside it. One migration online, `20261221120000_decision_passage_sharing`; two of the app's local
+database, `20261221143943_decision_passage_sharing` and `20261221161000_mcp_connections_clients`. New settings, both optional:
+`OAUTH_CIMD_ENABLED` and `OAUTH_CIMD_HOSTS`.
+
+Pins: lexcraft-web v1.88.0 (the note 1.87.0), lexcraft-mcp v1.76.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/decision-passages-core — a decision's passage shared with a label, the feed's passages, the server's check of the quotation (T212) (896562124)
+- feat/oauth-cimd — CIMD clients beside registered ones, only listed hosts, behind a switch that stays off (MCP 2026-07-28, T214 D4) (27cd7f441)
+- feat/decision-passages-nightly — the shared passages checked again every night (T212) (55ceb4dbe)
+- feat/local-mcp-sources-channel — the AI's channel lets the sources' reads through, to the sources' routes (T214, phase 1) (d32c4717c)
+- feat/mcp-more-clients — six more AI applications the app may connect (T214, D6) (3728788e6)
+- feat/local-mcp-study-routes — the AI applications' channel serves the study dossiers, never a practice (T216) (2bb6c2373)
+- feat/local-core-reads-switch — the core's own source reads follow the lawyer's switch (T216) (085b989b2)
+- feat/local-mcp-study-marks — the lawyer's marks and the glosses for the app's AI applications (T216, phase 3) (4b5172a85)
+
+### Fixes
+
+- fix/oauth-chatgpt-vscode-callbacks — ChatGPT's and VS Code's callbacks admitted at registration (T214, D3) (59257d8d6)
+- fix/audit-mysql2-vite — mysql2 3.27.0 and vite 8.3.8, the audit is clean again (e886262ce)
+- fix/local-assistant-defaults — the assistant's glosses on by default in the desktop app (G-839) (f44595441)
+
+### Documentation
+
+- docs/decision-passages — shared passages of court decisions, spec and plan (T212) (1543d5a33)
+- docs/local-mcp-sources — the desktop app's MCP serves the sources and study too (T214) (81bae8b61)
+- docs/sync-2026-12-21 — citex reads the public glosses too; three specs built (docs-sync) (75ba4e304)
+- docs/citex-env-example — CITEX_SURFACES and CITEX_DEDUCED in the example environment (c7b3e3372)
+
+### Maintenance
+
+- chore/drop-trial-seed — the browser trial's seed leaves the repository (T209) (7e76a46b9)
+- dependabot/semver — semver 7.8.6 in apps/server (923a5f03d)
+- chore/rerun-unacquired-jobs — the jobs GitHub gave no machine to start again, twice at most (5a1347261)
+
+## [1.86.0] - 2026-12-21
+
+For Learn: the community's cards, which anyone publishes, everyone votes on and reports, and a validator validates; the
+Forum's moderators decide on reported cards. New formats, true/false and fill-in-the-blank, and cards about a decision
+or an institute alone. The exam traces from 2010 to 2026, those taken from third-party collections said so to the
+reader with the collection; 2020 to 2022 had no written test. The Community's licence (CC BY 4.0) accepted once,
+before a first glossa, reply, comment or card. The privacy notice names the community's cards. Two migrations, in
+order: `20261219120000_lingo_traccia_testo_fonte` and `20261219130000_lingo_community_cards`. No new setting.
+
+Pins: lexcraft-web v1.87.0 (the note 1.86.0), lexcraft-mcp v1.75.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/tracce-esame — exam traces from third-party collections, said so to the reader (T210) (9fc43abcf)
+- feat/lingo-community-cards-data — true/false and fill-in-the-blank cards, cards about a decision or an institute alone, the community's tables (T209) (1b58da1e8)
+- feat/forum-licence-acceptance — the Community's licence accepted once before a first glossa, reply or comment (T209) (680c832f1)
+- feat/lingo-community-cards-routes — the community's cards, public with votes, reports and additions to one's review (T209) (da994a624)
+- feat/lingo-community-cards-moderation — the Forum's moderators decide on reported Learn cards (T209) (1272fb0e1)
+
+### Documentation
+
+- docs/learn-community-cards — the community's cards in Learn, spec and plan (T209) (052411d25)
+- docs/informativa-learn-cards — the community's cards of Learn in the privacy notice (T209) (989eab0aa)
+
+## [1.85.0] - 2026-12-18
+
+For the desktop app: «Esporta tutto», one AES-encrypted zip of all of Work with the lawyer's password (it opens in
+LexCraft, 7-Zip, Keka or WinRAR), and «Importa tutto», which brings such an archive into an empty Work, on this computer
+or a new one; «Cancella i dati di questo computer» offers it first. The firm's own workbook is imported whole, after the
+owner's test with the real file: no row ceiling, prepared rows ignored, every event in, the rows grouped by reason and
+the choices on names suggested. Events may have no date, as in the firm's register. The local server's part in
+connecting the app to LexCraft online: the choices, the sign-out and the sources. One migration of the app's local
+database (`20261218133333_work_undated_events`), none online. No new setting.
+
+Pins: lexcraft-web v1.86.0 (the note 1.85.0), lexcraft-mcp v1.74.1, lexcraft-contracts v2.2.0 (unchanged).
+
+### Features
+
+- feat/app-collega-account — the local server's part in connecting the app to LexCraft online: choices, sign-out, sources (T201) (198569d7)
+- feat/work-undated-events — events without a date, as in the firm's own register (T199) (c21f1f94)
+- feat/export-all-aes-zip — an AES-encrypted zip writer and reader for «Esporta tutto» (T207) (c8efd1b5)
+- feat/export-all-export — «Esporta tutto», one encrypted zip of all of Work (T207) (600243da)
+- feat/export-all-import — «Importa tutto», an archive of «Esporta tutto» into an empty Work (T207) (6e892575)
+
+### Fixes
+
+- fix/work-firm-import-real-file — the firm workbook's import after the owner's real-file test: no row ceiling, prepared rows ignored, every event in, grouped reasons, suggested choices (T199) (de264a6f)
+
+### Documentation
+
+- docs/desktop-export-all-spec — «Esporta tutto» and «Importa tutto» in the desktop app, an encrypted zip with the lawyer's password (T201) (c72e56dc)
+
+## [1.84.1] - 2026-12-18
+
+A patch of the deployment: `CITEX_SURFACES` and `CITEX_DEDUCED` reach the Python API from `infra/.env`. In 1.84.0
+compose.citex.yml gave the scrapers only the switch, the address and the token, so citex read the notes only, whatever
+the surfaces named. No migration, no new setting.
+
+Pins: lexcraft-web v1.85.1 (the note 1.84.1), lexcraft-mcp v1.74.0, lexcraft-contracts v2.2.0 (unchanged).
+
+### Fixes
+
+- hotfix/citex-surfaces-to-scrapers — CITEX_SURFACES and CITEX_DEDUCED reach the Python API from infra/.env (T206) (705c1cce)
+
+## [1.84.0] - 2026-12-18
+
+citex wherever a link is missing: over whole articles and decision blocks, in overlapping windows, with the references it
+deduces (dashed in the web, with their reason) behind a threshold; and over public glosses and discussion messages, read
+when written, kept with their text and forgotten at night once no longer public. It stays off until `CITEX_SURFACES` in `infra/.env` names the surfaces
+(`note,article,decision,community`); glosses and messages written before go through `node dist/citex/registerExisting.js`
+once, in the server's container. citex gets four processors and as many threads by default (`CITEX_CPUS`,
+`CITEX_THREADS`, checked by `./start.sh`). Articles with a Latin ordinal however typed, suffixes to quinquagies, and a
+missing one offered its own number first; the Corte costituzionale's year is the year of deposit. The five codes'
+articles in force are kept a week and a day. For the desktop app: the firm's own workbook imported and exported in place,
+quotes, insolvency data and cancelled fee documents, the local /version with the app's parts, the wipe of this
+computer's data (still hidden in the app). The web: the side bar with Forum and Learn, «Letture aperte» and one search;
+«A margine» closed and the text widened. Two migrations of the app's local database
+(`20261217085449_work_firm_workbook`, `20261217123426_work_firm_template_path`), none online. New settings:
+`CITEX_SURFACES`, `CITEX_THREADS` and citex's tuning keys in `infra/.env.example`.
+
+Pins: lexcraft-web v1.85.0 (the note 1.84.0), lexcraft-mcp v1.74.0 (unchanged), lexcraft-contracts v2.2.0.
+
+### Features
+
+- feat/work-firm-model — quotes, insolvency data, cancelled fee documents and the firm workbook's channels (T199, PR A) (fc2903b9)
+- feat/work-firm-inplace — in-place writing and lengthening of a firm's workbook template (T199, PR C) (95bb1680)
+- feat/desktop-wipe-local-data — the local server tells the shell to delete this computer's data, with the list of what LexCraft wrote in the practices' folder (T201) (f95b212f)
+- feat/work-firm-import — import of a workbook in the firm's own format (T199, PR D) (0c5a3819)
+- feat/code-articles-cache — the five codes' articles in force are kept a week and a day (T195) (27db20f9)
+- feat/work-firm-export — export into the firm's own workbook template (T199, PR E) (516e4b43)
+- feat/local-version-parts — the local /version names the app's version, the day it was built and the core's (2b237be2)
+- feat/citex-article-decision — citex over whole articles and decision blocks, in windows, deduced references behind a threshold (T204) (ef2b6c96)
+- feat/citex-contract-edges — the contract's pin with the decision block edges case (T204) (2963dadb)
+- feat/citex-community — glosses and discussion messages read when written, kept with their text, gone with it (T204) (3450aa31)
+- feat/citex-community-sweep — a nightly sweep forgets the community entries of texts no longer public (T204) (7591f744)
+
+### Fixes
+
+- fix/corte-cost-index-test-flake — the Corte costituzionale index test waits for the failed refresh, not 50 ms (T202) (b7be158b)
+- fix/unconstitutional-long-suffixes — art. 669-terdecies is the article the Court struck, not a related one; long suffixes and both spellings of an ordinal (T202) (1310b78b)
+- fix/work-cancelled-invoice — a proforma names the invoice that is not cancelled (T199) (9bf8be81)
+- fix/local-sign-in-copy — the sign-in refusal in the app leads back into the local profile (T201) (194613c5)
+- fix/corte-cost-deposit-year-api — /parse_decision reads the Corte costituzionale's year of deposit; conventions 2.2.0 (T202) (6b1d5720)
+- fix/article-suffix-spellings — an article with a Latin ordinal, however it is typed (T203) (59eeecf9)
+- fix/suffix-table-and-nearest — the article suffixes to quinquagies, and a missing one offered its own number first (T203) (d7f5c453)
+- fix/test-pure-files-no-cleanup — files of pure tests skip the emptying of the test database (T199) (6cd89a4e)
+
+### Documentation
+
+- docs/scadenzario-studio-spec — spec of export and import in the firm's own workbook format, with the owner's answers (T199) (a2728615)
+- docs/citex-ovunque-spec — citex wherever a link is missing: inventory, measurements, design, the owner's answers and the plan (T204) (d47ddb7b)
+- docs/sync-2026-12-17 — LexCraft, not VisuaLex, where the documents name the product (docs-sync) (eb0afb0a)
+- docs/citex-night — citex at night on the machine that prepares the cache (T204) (ecd1c997)
+
+### Maintenance
+
+- chore/ci-python-timeout — the Python API job stops after 20 minutes (6a19f731)
+- chore/citex-threads — citex gets four processors and as many threads by default (T205) (c39d8751)
+
+## [1.83.2] - 2026-12-16
+
+A patch of the web: the privacy notice's tables at /privacy no longer break a word at any letter, and on a phone each
+card is titled by its first column. The legacy practices command ends by itself. No migration, no new setting.
+
+Pins: lexcraft-web v1.84.2 (the note 1.83.2), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Fixes
+
+- fix/legacy-practices-exit — the legacy practices command ends by itself (T197) (fac6cf1d)
+
+### Documentation
+
+- docs/sync-2026-12-16 — Brocardi out of the descriptions, the version and the deployment, the old frontend pages superseded (4e3dfa73)
+
+The web: the privacy notice's tables never break a word at any letter; phone cards titled by «Che cosa» (lexcraft-web #234).
+
+## [1.83.1] - 2026-12-16
+
+A patch for the desktop app on Windows: the scrapers ship the time zone database (`tzdata`), which Windows lacks, so
+they start there again. Online nothing changes in behaviour; the scrapers' image gains one pure-Python package. No
+migration, no new setting.
+
+Pins: lexcraft-web v1.84.1 (the note 1.83.1), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Fixes
+
+- fix/tzdata-for-windows — the time zone database, which Windows lacks (T197) (#956) (f6fb3784)
+
+The web: «A margine» scrolls with the page, with no scroll bar of its own, beside the article and the decision (lexcraft-web #230).
+
+## [1.83.0] - 2026-12-16
+
+The reader finished: the article, the decision, a measure of the Garante or Consob and the recitals open on a
+frontispiece; the commi numbered from the core where the act prints none; the first three decisions in the margin; the
+glosses opened from the app; the web says «dossier». The privacy notice at /privacy. For the desktop app, the Agenda read
+by days, hearings and peremptory terms born «Alta», «Documenti» across the practices with the unsorted ones, the
+editor's sheet with the D.M. 110/2023 counter, and /version in the online shape. The scrapers can count the norms read,
+per norm and day and nothing else, off unless `READING_COUNTS=on` in `infra/.env`. The accounts nobody confirmed go
+after seven days; the practices made on the web before 1.82.0 get a notice, then go thirty days later (a command, run by
+hand). No migration, online or local. New setting: `READING_COUNTS` (off when unset).
+
+Pins: lexcraft-web v1.84.0 (the note 1.83.0), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (unchanged).
+
+### Features
+
+- feat/norm-reading-counts — the scrapers count the norms read, per norm and day, nothing else (T162, T195) (6fcb8679)
+- feat/work-documents-across — «Da smistare» across the practices: the empty folder needs no practice (G-792) (0d5733f8)
+- feat/legacy-practices-cleanup — the practices made on the web before 1.82.0: a notice, then their deletion thirty days later (T196) (2782ae28)
+
+### Fixes
+
+- fix/reading-counts-per-reader — a reader counts once per norm and day, by in-memory digests under a daily salt (T162, T195) (e8ef78a7)
+- fix/work-hearing-priority — a hearing and a peremptory term are born «Alta», not «Urgente» (G-805) (0da459eb)
+- fix/reading-counts-skip-monitor — the plancia's check sends a secret header and is not counted (T195) (5c80cb76)
+- fix/local-version-shape — the app's /version answers in the online shape; the settings' «Informazioni» no longer shows an error (a5b8e4fc)
+- fix/sweep-unverified-accounts — the accounts nobody confirmed go after seven days, as the privacy notice says (T196) (37adb783)
+- fix/reading-counts-off-by-default — the norms read are counted only when infra/.env turns it on (T197) (6478e521)
+
+### Documentation
+
+- docs/privacy-notice — the web's privacy notice, approved by the owners on 16 December 2026 (T196) (3173463c)
+
+## [1.82.0] - 2026-12-15
+
+The second refinement of the interface, on the web: a source's text at 560 px with the commi in the margin and «A
+margine» beside it, a bar of six tools, ⌘K as a sheet over the page, results read as an index, one voice for empty,
+loading and failed states, the web's house on today's review and the discussions. The navigation: the desktop app is
+Work alone, opening on the practices, with Learn and Forum in the browser; Massimario and Prassi from ⌘K. For the
+desktop app, «Contabilità» complete (the billable event, a document's lines, the withholding, advances and balances)
+and the practices listed by deadline; the online server no longer sends practices to the browser (G-800). The core
+gives where each comma begins and, for a missing article, the last and the nearest one (contract 2.1.0); the ECtHR is
+searched in its Italian translations too. Security: per-user limits on the assistant's questions and the case-file
+uploads, export files named by the server, generic errors to the client. No online migration; two local migrations of
+the desktop app (20261213121506_work_billable_event, 20261213121916_work_document_lines). No new setting.
+
+Pins: lexcraft-web v1.83.0 (the note 1.82.0), lexcraft-mcp v1.74.0, lexcraft-contracts v2.1.0 (2e75e33a). The web and the
+MCP server hold contract 2.0.0 (dc95b7b7), which 2.1.0 only adds to.
+
+### Features
+
+- feat/rassegne-anni — the reviews searched by words between two years, in either order (#915) (9aa9dede)
+- feat/local-open-web — the app's page may ask to open a page of the web (#913) (c5144da9)
+- feat/contabilita-evento — the billable event: a fixed fee, an expense's kind, a practice's billing mode, the firm's accounting settings (T169) (92b56b8b)
+- feat/rif-core — where each comma begins (R2) and what a missing article's refusal adds (C1); contract 2.1.0 (T186) (29516edd)
+- feat/contabilita-documenti — a document's lines, the withholding on each document, advances and balances; the withholding's base fee + general + taxable expenses (T169, C7 G-798) (5cbc6fb2)
+- feat/rif-core-formato — an AKN index stored before the commi counts as absent and is fetched again (R2, T186) (f1618dc5)
+- feat/hudoc-italiano — the ECtHR's search looks in the Italian translations too and shows the original judgment (G-807, G-820, T187) (9aaab8ba)
+- feat/pratiche-server — the practices stay in the app: the online server sends none to the browser, their tasks and acts included (G-800, T187) (9bccb1c7)
+- feat/contabilita-k6 — a document issued before the fee statement counts its expenses once, reopened or followed by its invoice; the one-time step for drafts (K6, T187) (ebb15850)
+
+### Fixes
+
+- fix/work-terms-suspension-mark — the summer suspension's mark only where it moves the date (W10) (#926) (c359a6af)
+- fix/ccost-speed — a closed year of the Corte costituzionale read from a settled copy (F15, T171) (8ba510c6)
+- fix/rassegne-store-windows — the reviews' store locks on Windows too: the scrapers' process starts there (#930) (b8784740)
+- fix/datacore-ccost — the Corte costituzionale's epigrafe opens with the court's head; contract 2.0.0, web v1.82.0, mcp v1.74.0 (F4, G-799) (044bf228)
+- fix/legge-numero-avviso — a law named by its number alone says which year it was read as (C10, T184) (9163ac82)
+- fix/merlt-errors-and-export-paths — export files named by the server and served only from their folder; generic errors to the client (T191) (5ae8d479)
+- fix/server-dev-deps-advisories — unzipper, uuid and glob under exceljs (a dev dependency) moved past their advisories (Dependabot #225 #226 #228, T191) (7b30318a)
+- fix/server-costly-route-limits — a per-user limit for the assistant's questions (60/h) and the case-file uploads (120/h) (T191) (c7e8aa72)
+
+### Documentation
+
+- docs/mcp-web-app-design — two MCP servers, LexCraft (web) and LexCraft (app): the spec, and connected applications reach study dossiers only (T170) (c38b08fb)
+- docs/changelog-1.81.0-late — the 1.81.0 section names the three merges that reached it late (#929) (8ee3d9ea)
+- docs/contabilita-spec — the spec of «Contabilità»: one window, the billable event, a document's lines, advances and balances (T169) (7ce26342)
+- docs/editor-documenti — the document editor: drafts and versions, annotated PDF copies, qualified signatures, integrity tools (G-794…G-797, G-819, T189) (bf0a37c7)
 
 ## [1.81.0] - 2026-12-13
 

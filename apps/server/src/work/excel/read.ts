@@ -34,8 +34,9 @@ export const MAX_ENTRIES = 2_000;
 export const MAX_INFLATED_BYTES = 200 * 1024 * 1024;
 /**
  * What a workbook may hold: a lawyer's register is thousands of rows, not millions. A bigger one is refused, not cut. The
- * figures are what one transaction of 30 s can write (about 1.7 ms a row on a laptop, measured by the scale test): a
- * register of ten thousand events with thirty columns each is 300,000 cells, and `MAX_OPS` of `plan.ts` bounds the writes.
+ * figures are what one import may read (its transaction grows with the plan, `transactionMs` of `import.ts`, about 1.5 ms a write
+ * on a laptop, measured by the scale test): a register of ten thousand events with thirty columns each is 300,000 cells, and `MAX_OPS`
+ * of `plan.ts` bounds the writes.
  */
 export const MAX_CELLS = 500_000;
 export const MAX_ROWS = 50_000;
@@ -71,6 +72,7 @@ export const REFUSALS = {
   duplicateEntry: 'Il file nomina due volte lo stesso elemento: non viene letto.',
   disorder: 'Il file non è una cartella di lavoro valida: righe o celle fuori ordine o ripetute.',
   noSheets: 'Il file non contiene fogli leggibili.',
+  template: 'È un modello di Excel (.xltx): salvarlo come cartella di lavoro .xlsx e sceglierlo di nuovo.',
 } as const;
 
 /** The stable name of each refusal (`refusals.ts`). */
@@ -91,6 +93,7 @@ const REFUSAL_CODES: Record<keyof typeof REFUSALS, ExcelRefusal> = {
   duplicateEntry: 'excel_not_workbook',
   disorder: 'excel_disorder',
   noSheets: 'excel_no_sheets',
+  template: 'excel_not_workbook',
 };
 const CODE_OF = new Map<string, ExcelRefusal>(Object.entries(REFUSALS).map(([key, text]) => [text, REFUSAL_CODES[key as keyof typeof REFUSALS]]));
 /** The stable name that goes with one of the texts of `REFUSALS`. */
@@ -108,8 +111,11 @@ export function extensionRefusal(name: string): string | null {
 
 const PARTS_WANTED = /^(?:\[Content_Types\]\.xml|xl\/workbook\.xml|xl\/_rels\/workbook\.xml\.rels|xl\/styles\.xml|xl\/sharedStrings\.xml|xl\/worksheets\/[^/]+\.xml)$/;
 
-/** The parts of the archive the reader needs, by name, inflated under the limits; and the names of all the entries. */
-function unzipLimited(bytes: Uint8Array): { parts: Map<string, Uint8Array>; names: string[] } {
+/**
+ * The parts of the archive the reader needs, by name, inflated under the limits; and the names of all the entries. With
+ * `keepAll` every part is kept (the in-place writer copies the ones it does not edit, `inPlace.ts`): the limits are the same.
+ */
+function unzipLimited(bytes: Uint8Array, keepAll = false): { parts: Map<string, Uint8Array>; names: string[] } {
   const parts = new Map<string, Uint8Array>();
   const names: string[] = [];
   let inflated = 0;
@@ -123,7 +129,7 @@ function unzipLimited(bytes: Uint8Array): { parts: Map<string, Uint8Array>; name
     names.push(file.name);
     if (names.length > MAX_ENTRIES) throw new WorkbookRefusal(REFUSALS.entries);
     const chunks: Uint8Array[] = [];
-    const keep = PARTS_WANTED.test(file.name);
+    const keep = keepAll || PARTS_WANTED.test(file.name);
     file.ondata = (error, chunk, final) => {
       if (error) throw error;
       inflated += chunk.length;
@@ -155,7 +161,7 @@ function unzipLimited(bytes: Uint8Array): { parts: Map<string, Uint8Array>; name
 const DTD = /<!\s*(?:DOCTYPE|ENTITY)/i;
 
 /** The text of an XML part: UTF-8 only, no document type definition. */
-function xmlTextOf(part: Uint8Array): string {
+export function xmlTextOf(part: Uint8Array): string {
   // UTF-16 (a byte order mark of either kind) and every other encoding are refused, not guessed.
   if ((part[0] === 0xff && part[1] === 0xfe) || (part[0] === 0xfe && part[1] === 0xff)) throw new WorkbookRefusal(REFUSALS.encoding);
   let text: string;
@@ -171,14 +177,14 @@ function xmlTextOf(part: Uint8Array): string {
   return text;
 }
 
-type Handlers = {
+export type Handlers = {
   open?: (local: string, attribute: (name: string) => string | undefined, stack: readonly string[]) => void;
   close?: (local: string, stack: readonly string[]) => void;
   text?: (text: string, stack: readonly string[]) => void;
 };
 
 /** Parses a part with `saxes`, namespace-aware (a producer may prefix the elements), calling back with local names. */
-function parseXml(part: Uint8Array, handlers: Handlers): void {
+export function parseXml(part: Uint8Array, handlers: Handlers): void {
   const text = xmlTextOf(part);
   const parser = new SaxesParser({ xmlns: true, position: false });
   const stack: string[] = [];
@@ -259,9 +265,9 @@ export function isDateFormatCode(code: string): boolean {
   return false;
 }
 
-type SheetRef = { name: string; relId: string; hidden: boolean };
+export type SheetRef = { name: string; relId: string; hidden: boolean };
 
-function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boolean } {
+export function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boolean } {
   const sheets: SheetRef[] = [];
   let date1904 = false;
   parseXml(part, {
@@ -282,7 +288,7 @@ function parseWorkbookXml(part: Uint8Array): { sheets: SheetRef[]; date1904: boo
 }
 
 /** The target of each relationship: `Id` → part name inside the archive. */
-function parseRelationships(part: Uint8Array): Map<string, string> {
+export function parseRelationships(part: Uint8Array): Map<string, string> {
   const targets = new Map<string, string>();
   parseXml(part, {
     open: (local, attribute) => {
@@ -442,17 +448,27 @@ function finishCell(cell: { type: string; style: number; value: string; inline: 
   }
 }
 
-/** Reads the bytes of a workbook under the limits of the module's comment, or throws a `WorkbookRefusal`. */
-export function readWorkbookBytes(bytes: Uint8Array): RawWorkbook {
+/**
+ * Opens the archive of a workbook under the limits of the module's comment: the checks on the bytes, then every entry inflated
+ * (`keepAll`) or only the parts the reader needs, and a refusal for a binary or a macro workbook. Shared by the reader and by
+ * the in-place writer, so that both refuse the same files for the same reasons.
+ */
+export function openArchive(bytes: Uint8Array, keepAll = false): { parts: Map<string, Uint8Array>; names: string[] } {
   if (bytes.length === 0) throw new WorkbookRefusal(REFUSALS.empty);
   if (bytes.length > MAX_FILE_BYTES) throw new WorkbookRefusal(REFUSALS.tooBig);
   // An old binary workbook (.xls) is an OLE file, not a zip.
   if (bytes.length >= 8 && bytes[0] === 0xd0 && bytes[1] === 0xcf && bytes[2] === 0x11 && bytes[3] === 0xe0) throw new WorkbookRefusal(REFUSALS.binary);
   if (!(bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 3 && bytes[3] === 4)) throw new WorkbookRefusal(REFUSALS.notZip);
 
-  const { parts, names } = unzipLimited(bytes);
-  if (names.includes('xl/workbook.bin')) throw new WorkbookRefusal(REFUSALS.binary);
-  if (names.some((name) => /(^|\/)vbaProject\.bin$/i.test(name))) throw new WorkbookRefusal(REFUSALS.macro);
+  const opened = unzipLimited(bytes, keepAll);
+  if (opened.names.includes('xl/workbook.bin')) throw new WorkbookRefusal(REFUSALS.binary);
+  if (opened.names.some((name) => /(^|\/)vbaProject\.bin$/i.test(name))) throw new WorkbookRefusal(REFUSALS.macro);
+  return opened;
+}
+
+/** Reads the bytes of a workbook under the limits of the module's comment, or throws a `WorkbookRefusal`. */
+export function readWorkbookBytes(bytes: Uint8Array): RawWorkbook {
+  const { parts } = openArchive(bytes);
   const types = parts.get('[Content_Types].xml');
   const workbookPart = parts.get('xl/workbook.xml');
   const relsPart = parts.get('xl/_rels/workbook.xml.rels');

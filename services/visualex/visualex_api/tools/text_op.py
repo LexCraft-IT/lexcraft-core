@@ -1,7 +1,7 @@
 import re
 import datetime
 import asyncio
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_ORDINAL_VALUES, ARTICLE_SUFFIX_ALTERNATION
 from .map import NORMATTIVA, NORMATTIVA_SEARCH, BROCARDI_SEARCH
 from .logging_config import log_handlers
 from .config import MAX_ARTICLES_PER_REQUEST
@@ -356,19 +356,8 @@ def estrai_numero_da_estensione(estensione):
     """
     logging.debug(f"Extracting number from extension: {estensione}")
     
-    estensioni_numeriche = {
-        None: 0, 'bis': 2, 'tris': 3, 'ter': 3, 'quater': 4, 'quinquies': 5,
-        'quinques': 5, 'sexies': 6, 'septies': 7, 'octies': 8, 'novies': 9, 'decies': 10, 'undecies': 11, 'duodecies': 12, 'terdecies': 13, 'quaterdecies': 14,
-        'quindecies': 15, 'sexdecies': 16, 'septiesdecies': 17, 'duodevicies': 18, 'undevicies': 19,
-        'vices': 20, 'vicessemel': 21, 'vicesbis': 22, 'vicester': 23, 'vicesquater': 24,
-        'vicesquinquies': 25, 'vicessexies': 26, 'vicessepties': 27, 'duodetricies': 28, 'undetricies': 29,
-        'tricies': 30, 'triciessemel': 31, 'triciesbis': 32, 'triciester': 33, 'triciesquater': 34,
-        'triciesquinquies': 35, 'triciessexies': 36, 'triciessepties': 37, 'duodequadragies': 38, 'undequadragies': 39,
-        'quadragies': 40, 'quadragiessemel': 41, 'quadragiesbis': 42, 'quadragiester': 43, 'quadragiesquater': 44,
-        'quadragiesquinquies': 45, 'quadragiessexies': 46, 'quadragiessepties': 47, 'duodequinquagies': 48, 'undequinquagies': 49,
-    }
-    
-    number = estensioni_numeriche.get(estensione, 0)
+    # The shared table (article_suffixes), with two old spellings it does not list: «tris», «quinques».
+    number = ARTICLE_ORDINAL_VALUES.get(estensione) or {'tris': 3, 'quinques': 5}.get(estensione, 0)
     logging.debug(f"Extracted number: {number}")
     return number
 

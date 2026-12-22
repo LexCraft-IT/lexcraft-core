@@ -1,4 +1,4 @@
-# Harness E2E + Stress — VisuaLex
+# Harness E2E + Stress — LexCraft
 
 Suite di collaudo end-to-end e di carico per lo stack locale (API Python :5000,
 BFF Node :3001, sidecar MERL-T :8000). E' un pacchetto Python autonomo in `tools/e2e/`:

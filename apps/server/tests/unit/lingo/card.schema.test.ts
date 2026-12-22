@@ -74,8 +74,17 @@ describe('lingoCardCreateSchema', () => {
     expect(lingoCardCreateSchema.safeParse(card({ materia: 'DIRITTO_TRIBUTARIO' })).success).toBe(false);
   });
 
-  it('refuses a card without a norm', () => {
-    expect(lingoCardCreateSchema.safeParse(card({ ancore: [] })).success).toBe(false);
+  it('takes a card without a norm, about its institute alone (T209)', () => {
+    expect(lingoCardCreateSchema.safeParse(card({ ancore: [] })).success).toBe(true);
+  });
+
+  it('holds each format to its rules (T209)', () => {
+    expect(lingoCardCreateSchema.safeParse(card({ formato: 'VERO_FALSO', vero: true })).success).toBe(true);
+    expect(lingoCardCreateSchema.safeParse(card({ formato: 'VERO_FALSO' })).success).toBe(false);
+    expect(lingoCardCreateSchema.safeParse(card({ vero: false })).success).toBe(false);
+    const cloze = lingoCardCreateSchema.safeParse(card({ formato: 'COMPLETAMENTO', domanda: 'Il termine è di [[dieci|10]] anni.', risposta: undefined }));
+    expect(cloze.success && cloze.data.risposta).toBe('Il termine è di dieci anni.');
+    expect(lingoCardCreateSchema.safeParse(card({ formato: 'COMPLETAMENTO', domanda: 'Senza lacune.' })).success).toBe(false);
   });
 
   it('refuses a card with more than ten anchors', () => {

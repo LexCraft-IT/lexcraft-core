@@ -66,16 +66,34 @@
  *   line ignores it;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
+ * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
+ *   src/local/wipe.ts, T201): `LEXCRAFT_WIPE folders=<0|1>`, at most one per 5 s. With `folders=1` and a practice folder,
+ *   `wipe-manifest.json` in the data folder is written first: `{ version: 1, files, dirs, empty }`, paths relative to the
+ *   folder's root, `/`-separated: the files the folder writer recorded, the `_lexcraft/` folders of its copies (whole), the
+ *   folders the layout makes (only when empty). The folder's writer stops before. The shell reads it,
+ *   stops this server and deletes the data folder, the keys and, with `folders=1`, only what the manifest lists;
+ * - stdout, from the page's part in connecting an account (src/local/account.ts, T201), at most one each per 2 s:
+ *   `LEXCRAFT_SIGN_OUT` (sign out of LexCraft online only; the local profile stays), `LEXCRAFT_SOURCES_CHOOSE` (open
+ *   «Fonti e dati…»), `LEXCRAFT_SOURCES_CLEAR` (stop the scrapers and remove the local sources' data, the data folder's
+ *   `sources/`; only while the sources are read online). The page's «Usa LexCraft online» is taken as `sources-mode=online`
+ *   on stdin is, and announced back;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
- *   name> ext=xlsx`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open» dialog
- *   for an existing file (the import); either proposes `name` (a hint the «Open» dialog may ignore) and offers `.xlsx` only,
+ *   name> ext=<xlsx|zip>`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open»
+ *   dialog for an existing file (the import); either proposes `name` (a hint the «Open» dialog may ignore) and offers the
+ *   extension `ext` names only (`zip`: the archive of «Esporta tutto», src/work/archive/),
  *   and answers with ONE line on stdin, after the launch line: `pick id=<uuid> path=<base64 of the UTF-8 absolute path>` or
  *   `pick id=<uuid> cancel`. Base64 is the standard alphabet with padding; `<uuid>` is the one in the request, lowercase. Only
  *   one request is pending at a time, whichever its mode; an unanswered one ends after five minutes and a late answer is
- *   ignored; a path that is not absolute, has a `..` segment or does not end in `.xlsx` is refused (for `open`, a macro or
- *   binary workbook, `.xlsm`, `.xlsb`, `.xls`, with its reason). The name never holds a client's name, and the page never
- *   sees the path;
+ *   ignored; a path that is not absolute, has a `..` segment or does not end in the extension asked is refused (for `open`
+ *   of a workbook, a macro or binary workbook, `.xlsm`, `.xlsb`, `.xls`, with its reason). The name never holds a client's
+ *   name, and the page never sees the path. For an archive opened (`mode=open ext=zip`) the shell may add
+ *   ` saved=<base64 of the UTF-8 password>` after the path: what its keychain keeps for an archive of that file name,
+ *   used by «Importa tutto» only when the lawyer asks for the saved password, never logged;
+ * - stdout, after «Esporta tutto» wrote an archive and the lawyer asked to keep its password (src/work/archive/export.ts):
+ *   `LEXCRAFT_ARCHIVE_PASSWORD name=<base64 of the UTF-8 file name> secret=<base64 of the UTF-8 password>`. The shell keeps
+ *   it in the system's keychain as an item of its own (service «LexCraft — archivi esportati», account the file name),
+ *   which the wipe does not remove; nothing else ever holds it, and nothing logs the line;
  * - the shell then calls `POST /__lexcraft/session` with `Authorization: Bearer <launch secret>` and sets the cookies
  *   it receives in the window (src/local/guards.ts);
  * - once that exchange has been answered, Work's one-time steps start, when this build has one this file has not run
@@ -366,10 +384,25 @@ async function main(): Promise<void> {
     record: (event) => mcpStore.record(event),
     live: () => mcpStore.listLive(),
   });
+  // The sources' reads an AI application asks (T214): the window's routes, with the same switch and the same account.
+  const { localSources } = await import('./sources');
+  const channelSources = localSources('local', onlineOrigin ? { origin: onlineOrigin, access } : null, { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() });
+  // The core's own reads (T216): a dossier's norm or decision written in words, an entry's text, the Massimario. Through
+  // the same switch and account, on a listener of its own that only this process can use (`coreReads.ts`).
+  const { coreSources } = await import('./sources');
+  const { listenCoreReads } = await import('./coreReads');
+  const { useLocalReads } = await import('../norms/resolveReference');
+  const coreReads = await listenCoreReads(coreSources(onlineOrigin ? { origin: onlineOrigin, access } : null, { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }));
+  useLocalReads(coreReads);
   const mcpServer = http.createServer(mcpListener({
     store: mcpStore,
     files: mcpFiles,
     api: whenReady(gate.pass, app),
+    sources: channelSources,
+    glosses: async () => {
+      const { isSwitchOn } = await import('../assistant/switches');
+      return (await isSwitchOn('assistant_glosses')) && (await isSwitchOn('assistant_passages'));
+    },
     accessToken: () => generateAccessToken(profile.id, LOCAL_PROFILE.email, profile.tokenVersion),
   }));
   let mcpOpen = false;
@@ -407,16 +440,6 @@ async function main(): Promise<void> {
     void channel.apply(parsed);
     return true;
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel }));
-  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
-  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
-  onShellLine = (line) => {
-    if (line.trimStart().startsWith('mcp-')) return mcpLine(line);
-    return sourcesMode.apply(line) || shellPicker.handleLine(line);
-  };
-  process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
-  sourcesMode.announce();
-  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   // Work's alert job and the practice folder: the shell shows what the first writes (the contract above). After READY,
   // so neither delays the window, and after the steps (at once, when there is none to run). Not at all when a step
   // failed: Work answers 503 until the next launch, and both would read a file this build expects otherwise.
@@ -429,6 +452,40 @@ async function main(): Promise<void> {
     if (problem) process.stderr.write(`[lexcraft] ${problem}\n`);
     else folderOptions = { root, names: process.env.LEXCRAFT_FOLDER_NAMES === 'codes' ? 'codes' : 'titles' };
   }
+  // «Cancella anche le cartelle delle pratiche» (T201): the files the folder writer recorded, listed for the shell in the
+  // data folder before the line; without the box, or without a folder, no list (and none left from before).
+  const { WIPE_MANIFEST_FILE } = await import('./wipe');
+  const { localFolderWipeManifest } = await import('./work');
+  const prepareWipe = async (folders: boolean): Promise<void> => {
+    const file = path.join(dataDir, WIPE_MANIFEST_FILE);
+    if (!folders || !folderOptions) return void fs.rmSync(file, { force: true });
+    await gate.pass();
+    if (!(await gate.passed)) throw new Error('work not ready');
+    // The folder's writer stops first: a file it wrote after the list would not be in it.
+    folderJob?.stop();
+    folderJob = null;
+    const manifest = await localFolderWipeManifest()();
+    fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
+  };
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
+    online: Boolean(onlineOrigin),
+    choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
+    // The lawyer's click in the page, taken as the shell's own line is.
+    setMode: (mode) => {
+      sourcesMode.apply(`sources-mode=${mode}`);
+      return sourcesMode.settled();
+    },
+    sourcesDir: path.join(dataDir, 'sources'),
+  } }));
+  // The pick channel (the contract above): the routes ask the shell through stdout, its answers arrive on stdin.
+  const shellPicker = (await import('./work')).localShellPicker()((line) => process.stdout.write(line));
+  onShellLine = (line) => {
+    if (line.trimStart().startsWith('mcp-')) return mcpLine(line);
+    return sourcesMode.apply(line) || shellPicker.handleLine(line);
+  };
+  process.stdout.write(`LEXCRAFT_READY port=${port} ready_ms=${elapsedMs()}\n`);
+  sourcesMode.announce();
+  for (const line of earlyModes.splice(0)) sourcesMode.apply(line);
   let noticeJob: { stop: () => void } | null = null;
   let folderJob: { stop: () => void } | null = null;
   void gate.passed.then((ready) => {
@@ -454,6 +511,8 @@ async function main(): Promise<void> {
     mcpFiles.close();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
+    useLocalReads(null);
+    void coreReads.close();
     process.stderr.write(`[lexcraft] stopping (${why})\n`);
     setTimeout(() => process.exit(0), 3000).unref();
     setInterval(() => server.closeIdleConnections(), 100).unref();

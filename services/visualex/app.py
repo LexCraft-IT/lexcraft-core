@@ -25,6 +25,7 @@ from visualex_api.tools.config import (
     FETCH_QUEUE_WORKERS,
     FETCH_QUEUE_DELAY,
 )
+from visualex_api.tools import config as tools_config
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.services.http_client import http_client
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
@@ -39,6 +40,7 @@ from visualex_api.tools.article_hints import article_hints
 from visualex_api.tools.article_suffixes import other_ordinal_spelling
 from visualex_api.services import act_dates, massimario_portal
 from visualex_api.services.massimario import routes as rassegne_routes
+from visualex_api.services.readings.store import count_in_background as count_reading, from_a_reader
 from visualex_api.services.normattiva_unconstitutional import read_unconstitutionality
 from visualex_api.services.normattiva_validity import (
     read_upcoming_request,
@@ -607,6 +609,7 @@ class NormaController:
             upcoming_asked, until = _upcoming_of(data)
         except Exception as exc:
             return self._error_response(exc, 'stream_article_text')
+        reader = self._reader_address()
         log.info("Articles to read", route='stream_article_text', articles=len(normavisitate))
 
         # The stream's own time budget (config.py, STREAM_SECONDS_PER_ARTICLE): Quart's
@@ -641,6 +644,8 @@ class NormaController:
                 scraper, nv, url, article_text,
                 in_force=_served_in_force(validity, extra, upcoming_asked)))
             self.citex.mark(result)
+            if reader:
+                count_reading(result, reader)  # one reading per article sent (design 2026-12-15-norm-reading-counts)
             return result
 
         async def result_generator():
@@ -704,6 +709,13 @@ class NormaController:
         # The framework's own cut, a backstop past the budget: time to write the error line.
         response.timeout = budget + 15
         return response
+
+    def _reader_address(self):
+        """The address of a reader's request (through the ingress), for the reading counts; None for a
+        call from inside the stack (design 2026-12-15-norm-reading-counts §1). Never logged."""
+        if not from_a_reader(request.headers):
+            return None
+        return client_address(request.headers.get('X-Forwarded-For'), request.remote_addr, TRUSTED_PROXIES)
 
     async def record_start_time(self):
         g.start_time = time()
@@ -817,6 +829,11 @@ class NormaController:
         # Internal: the server's POST /api/dossiers/:id/decisions only (design 2026-10-12 §2.1).
         # Not routed by the ingress (/parse_query* does not cover it) nor proxied by Vite.
         self.app.add_url_rule('/parse_decision', view_func=self.parse_decision, methods=['POST'])
+        # Internal: the server's glosses and discussions (spec 2026-12-17-citex-everywhere §5). A text a user wrote is
+        # registered when saved and forgotten when it goes; the ingress's list does not hold these (nor Vite's proxy).
+        self.app.add_url_rule('/citations_register', view_func=self.citations_register, methods=['POST'])
+        self.app.add_url_rule('/citations_forget', view_func=self.citations_forget, methods=['POST'])
+        self.app.add_url_rule('/citations_community_keep', view_func=self.citations_community_keep, methods=['POST'])
         # No /history nor /dossiers here (item 15 of the security inventory): they were global, with no
         # login, one search history and one set of dossiers for whoever reached the port; nothing called
         # them. The history and the dossiers are the server's, per user (/api/history, /api/dossiers).
@@ -2015,6 +2032,7 @@ class NormaController:
                 return jsonify({'error': 'Request body required'}), 400
             normavisitate = await self.create_norma_visitata_from_data(data)
             upcoming_asked, until = _upcoming_of(data)
+            reader = self._reader_address()
             log.info("Articles to read", route='fetch_article_text', articles=len(normavisitate))
 
             async def fetch_text(nv):
@@ -2040,6 +2058,8 @@ class NormaController:
                         scraper, nv, url, article_text,
                         in_force=_served_in_force(validity, extra, upcoming_asked)))
                     self.citex.mark(result)
+                    if reader:
+                        count_reading(result, reader)  # design 2026-12-15-norm-reading-counts
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))
@@ -2331,6 +2351,7 @@ class NormaController:
             log.error("Decision lookup failed", corte=reference.corte, **failure(exc))
             log.debug("Decision lookup failed", numero=reference.numero, anno=reference.anno)
             return jsonify({'esito': 'errore_interno'}), 500
+        self.citex.mark_decision(payload)  # the blocks' fingerprints beside `testo`, with `CITEX_SURFACES` holding `decision`
         status = 404 if outcome.esito == 'non_trovata' else 200
         return jsonify(payload), status
 
@@ -2471,6 +2492,63 @@ class NormaController:
             risultati.append({'provvedimento': provvedimento} if provvedimento is not None
                              else read_decision_citation(citazione).to_dict())
         return jsonify({'risultati': risultati})
+
+    async def citations_register(self):
+        """A gloss or a discussion message, as the server saved it → its fingerprint, and citex's reading
+        started in the background (spec 2026-12-17-citex-everywhere §5). Internal route, never routed by
+        the ingress nor proxied by Vite. `{text}`: a string of 1 to `CITEX_MAX_TEXT_CHARS` characters (a 400
+        otherwise, never repeating it). 200 `{sha256}`, or `{sha256, status: "disabled"}` with nothing registered
+        while the switch or the surface is off. The text is never logged."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        text = body.get('text') if isinstance(body, dict) else None
+        if not isinstance(text, str) or not 1 <= len(text) <= tools_config.CITEX_MAX_TEXT_CHARS:
+            return jsonify({'error': f'text must be a string of 1 to {tools_config.CITEX_MAX_TEXT_CHARS} characters'}), 400
+        answer = await self.citex.register_community(text)
+        log.info("Community text registered", route='citations_register', status=answer.get('status', 'registered'))
+        return jsonify(answer)
+
+    async def citations_forget(self):
+        """A gloss or a message is gone (deleted, edited, removed) → its reading and its text are deleted from
+        the cache and the memory. Internal, as `/citations_register`. `{sha256}`: 64 hexadecimal characters
+        (a 400 otherwise). 200 `{forgotten}`, true when something was there. Works whatever the switch."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        sha = body.get('sha256') if isinstance(body, dict) else None
+        if not isinstance(sha, str) or re.fullmatch(r'[0-9a-fA-F]{64}', sha) is None:
+            return jsonify({'error': 'sha256 must be 64 hexadecimal characters'}), 400
+        forgotten = await self.citex.forget_community(sha)
+        log.info("Community text forgotten", route='citations_forget', status='forgotten' if forgotten else 'absent')
+        return jsonify({'forgotten': forgotten})
+
+    async def citations_community_keep(self):
+        """The nightly comparison (spec 2026-12-17-citex-everywhere §5): the server's complete list of the
+        fingerprints of the glosses and messages that still exist and are public → every entry of a user's text
+        not in it is deleted (`CitexService.keep_community`). Internal, as `/citations_register`.
+        `{sha256s: [64 hexadecimal characters], complete: true}`: `complete` must be true (a partial list would
+        delete what exists), the list may be empty, at most 200,000 (a 400 otherwise, never repeating a value).
+        200 `{kept, forgotten}`, counts only; 501 where the cache cannot be listed (Redis)."""
+        try:
+            body = await request.get_json(silent=True)
+        except (RecursionError, UnicodeDecodeError):
+            body = None
+        shas = body.get('sha256s') if isinstance(body, dict) else None
+        if (not isinstance(body, dict) or body.get('complete') is not True or not isinstance(shas, list)
+                or len(shas) > 200_000
+                or not all(isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{64}', sha) for sha in shas)):
+            return jsonify({'error': 'sha256s must be a list of at most 200000 fingerprints of 64 hexadecimal characters, '
+                                     'and complete must be true'}), 400
+        try:
+            counts = await self.citex.keep_community({sha.lower() for sha in shas})
+        except NotImplementedError:
+            return jsonify({'error': 'the cache cannot be listed'}), 501
+        log.info("Community texts compared", route='citations_community_keep', count=len(shas),
+                 removed=counts['forgotten'], kept=counts['kept'])
+        return jsonify(counts)
 
     async def resolve_act_dates(self):
         """Full dates for acts cited by year only. Internal route (MERL-T only)."""

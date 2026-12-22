@@ -8,8 +8,12 @@ import { setLinkedTaskGuard } from '../tasks/linkedTaskGuard';
 import { hasNoNul } from '../lingo/noNul';
 import { actsView, alarmsView, areaParamSchema, areaView, dayQuerySchema, impegniInRange, memberView, monthQuerySchema, monthView, practiceCard, rangeQuerySchema, scopedDayQuerySchema, undatedImpegni, weekView } from './views';
 import { workClasses } from './classes';
+import { checkPasswordSchema, exportArchive, exportArchiveSchema } from './archive/export';
+import { applyArchiveImport, applyArchiveSchema, previewArchiveImport, previewArchiveSchema } from './archive/import';
+import { passwordProblem, proposePhrase, MIN_CHARACTERS, MIN_WORDS } from './archive/passwords';
 import { exportSchema, exportWorkbook } from './excel/export';
-import { applyImport, previewBodySchema, previewImport } from './excel/import';
+import { exportFirmWorkbook, firmExportSchema } from './excel/firmExport';
+import { applyBodySchema, applyImport, previewBodySchema, previewImport } from './excel/import';
 import { listRegisters } from './registers';
 import { announceWorkWrite } from './notifier';
 import { folderJob, type FolderJob } from './folder/job';
@@ -33,7 +37,9 @@ import { createTemplate, createTemplateSchema, deleteTemplateForGood, listTempla
 import { getLetterhead, getLogo, letterheadSchema, logoQuerySchema, MAX_LOGO_BYTES, putLetterhead, putLogo, removeLogo } from './service/letterhead';
 import { TEMPLATE_FIELDS } from './templates/fields';
 import { builtinSummaries, copySchema, copyTemplate, exportTemplate, fromTemplateSchema, isBuiltin, makeDocument, previewTemplate, readTemplate, TEMPLATE_NAMES_PEOPLE, templateId, templateUseSchema } from './service/templateUse';
-import { FEE_DOCUMENT_INCOMPLETE, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
+import { getInsolvency, putInsolvency, putInsolvencySchema, trashInsolvency } from './service/insolvency';
+import { createQuote, createQuoteSchema, getQuote, listQuotes, quoteQuerySchema, restoreQuote, trashQuote, updateQuote, updateQuoteSchema } from './service/quotes';
+import { FEE_DOCUMENT_INCOMPLETE, cancelFeeDocument, createFeeDocument, createFeeDocumentSchema, feeDocumentQuerySchema, feeDocumentVersionSchema, getFeeDocument, issueFeeDocument, issueFeeDocumentSchema, listFeeDocuments, reopenFeeDocument, restoreFeeDocument, takeEntries, trashFeeDocument, updateFeeDocument, updateFeeDocumentSchema } from './service/feeDocuments';
 import { listHolidays, putHolidays, putHolidaysSchema } from './service/holidays';
 import { listNameSchema, putList, putListSchema, readList } from './service/lists';
 import { claimMember, claimSchema, createMember, createMemberSchema, getOrganisation, listGroups, listMembers, memberQuerySchema, putGroups, putGroupsSchema, trashMember, updateMember, updateMemberSchema, updateOrganisation, updateOrganisationSchema } from './service/members';
@@ -63,6 +69,9 @@ import { sourceOfRequest } from './author';
  *   (`/folder/review`, `…/conflicts/:id/resolve`, `…/invalid/:id/restore`, `…/deletions/:id/resolve`), never a path.
  * - Excel (spec §5.8, §5.10): `GET /excel`, `POST /excel/export` and `POST /excel/import/preview` then `.../:previewId/apply`,
  *   through the shell's file dialog (`excel/pick.ts`).
+ * - «Esporta tutto» (`archive/`): `GET /archive` (a phrase and the rules), `POST /archive/password` (a password checked),
+ *   `POST /archive/export` (the encrypted zip, through the shell's dialog), `POST /archive/import/preview` then
+ *   `.../:previewId/apply` («Importa tutto», into an empty Work).
  * - Not here yet: the Excel link and the mirror (later pull requests); the registers' merge and archive (with the branches).
  */
 const router = Router();
@@ -91,7 +100,7 @@ for (const name of ['code', 'list']) {
 }
 // The id of a member, a task, a subject or a party is a uuid: anything else, a NUL byte included, names nothing (spec
 // 2026-12-03 §6).
-for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId']) {
+for (const name of ['memberId', 'taskId', 'subjectId', 'partyId', 'entryId', 'feeDocumentId', 'collectionId', 'documentId', 'quoteId']) {
   router.param(name, (_req, _res, next, value: string) => next(v.uuid.safeParse(value).success ? undefined : new AppError(404, 'Non trovato.')));
 }
 
@@ -437,7 +446,8 @@ router.get('/views/hours', async (req, res) => {
 });
 
 // --- Fee documents, collections and the totals (spec 2026-12-07 §4–§6, §8) ----------------------------------------
-// Records only (G-687): no tax, no page, no fiscal number, no payment deadline; no money moves through LexCraft.
+// Records only (G-687): no fiscal number; no money moves through LexCraft. A document may say the day it is due by
+// (T199, the firm's «Entro il»), which raises nothing of its own.
 
 router.get('/fee-documents', async (req, res) => {
   res.json(await listFeeDocuments(who(req), feeDocumentQuerySchema.parse(req.query)));
@@ -463,11 +473,43 @@ router.post('/fee-documents/:feeDocumentId/issue', async (req, res) => {
 router.post('/fee-documents/:feeDocumentId/reopen', async (req, res) => {
   res.json(await reopenFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
 });
+router.post('/fee-documents/:feeDocumentId/cancel', async (req, res) => {
+  res.json(await cancelFeeDocument(who(req), req.params.feeDocumentId, feeDocumentVersionSchema.parse(req.body)));
+});
 router.delete('/fee-documents/:feeDocumentId', async (req, res) => {
   res.json(await trashFeeDocument(who(req), req.params.feeDocumentId, versionOf(req)));
 });
 router.post('/fee-documents/:feeDocumentId/restore', async (req, res) => {
   res.json(await restoreFeeDocument(who(req), req.params.feeDocumentId, versionQuerySchema.parse(req.body).version));
+});
+// --- Quotes and an insolvency proceeding's data (spec 2026-12-17-work-firm-workbook-format-design §2.5, §2.6) -----
+
+router.get('/quotes', async (req, res) => {
+  res.json(await listQuotes(who(req), quoteQuerySchema.parse(req.query)));
+});
+router.post('/quotes', async (req, res) => {
+  created(res, await createQuote(who(req), createQuoteSchema.parse(req.body)));
+});
+router.get('/quotes/:quoteId', async (req, res) => {
+  res.json(await getQuote(who(req), req.params.quoteId));
+});
+router.patch('/quotes/:quoteId', async (req, res) => {
+  res.json(await updateQuote(who(req), req.params.quoteId, updateQuoteSchema.parse(req.body)));
+});
+router.delete('/quotes/:quoteId', async (req, res) => {
+  res.json(await trashQuote(who(req), req.params.quoteId, versionOf(req)));
+});
+router.post('/quotes/:quoteId/restore', async (req, res) => {
+  res.json(await restoreQuote(who(req), req.params.quoteId, versionQuerySchema.parse(req.body).version));
+});
+router.get('/proceedings/:code/insolvency', async (req, res) => {
+  res.json({ insolvency: await getInsolvency(who(req), req.params.code) });
+});
+router.put('/proceedings/:code/insolvency', async (req, res) => {
+  res.json(await putInsolvency(who(req), req.params.code, putInsolvencySchema.parse(req.body)));
+});
+router.delete('/proceedings/:code/insolvency', async (req, res) => {
+  res.json(await trashInsolvency(who(req), req.params.code, versionOf(req)));
 });
 router.get('/collections', async (req, res) => {
   res.json(await listCollections(who(req), collectionQuerySchema.parse(req.query)));
@@ -789,6 +831,12 @@ router.post('/excel/export', async (req, res) => {
   noQuerySchema.parse(req.query);
   res.json(await exportWorkbook(who(req), exportSchema.parse(req.body ?? {})));
 });
+// The export into the firm's own template (spec 2026-12-17-work-firm-workbook-format-design §6): the template and the file to save are
+// chosen with the shell's dialog, the body holds no path (`changeTemplate` asks for another template) and the answer is the report.
+router.post('/excel/firm/export', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await exportFirmWorkbook(who(req), firmExportSchema.parse(req.body ?? {})));
+});
 
 // The import (spec §5.10): the preview asks the shell for the file and holds a plan; the apply runs it in one transaction.
 router.post('/excel/import/preview', async (req, res) => {
@@ -798,9 +846,40 @@ router.post('/excel/import/preview', async (req, res) => {
 });
 router.post('/excel/import/:previewId/apply', async (req, res) => {
   noQuerySchema.parse(req.query);
-  previewBodySchema.parse(req.body ?? {});
+  const body = applyBodySchema.parse(req.body ?? {});
   if (!/^[0-9a-f-]{36}$/.test(req.params.previewId)) throw new AppError(404, 'Anteprima non trovata o scaduta: rifarla.');
-  res.json(await applyImport(who(req), req.params.previewId));
+  res.json(await applyImport(who(req), req.params.previewId, body));
+});
+
+// --- «Esporta tutto» (spec 2026-12-17-desktop-export-all-design.md) ------------------------------------------------
+
+// A phrase to propose and the rules a password must meet; the check of a password typed (it is never stored, never logged);
+// the export, which asks the shell for the place and answers what it wrote. The body never holds a path.
+router.get('/archive', (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.set('Cache-Control', 'no-store');
+  res.json({ phrase: proposePhrase(), minCharacters: MIN_CHARACTERS, minWords: MIN_WORDS });
+});
+router.post('/archive/password', (req, res) => {
+  noQuerySchema.parse(req.query);
+  const problem = passwordProblem(checkPasswordSchema.parse(req.body ?? {}).password);
+  res.json({ ok: problem === null, problem });
+});
+router.post('/archive/export', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await exportArchive(who(req), exportArchiveSchema.parse(req.body ?? {})));
+});
+// «Importa tutto»: the preview asks the shell for the archive and the password opens it; the apply writes it, only into
+// an empty Work (`archive/import.ts`).
+router.post('/archive/import/preview', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  res.json(await previewArchiveImport(who(req), previewArchiveSchema.parse(req.body ?? {})));
+});
+router.post('/archive/import/:previewId/apply', async (req, res) => {
+  noQuerySchema.parse(req.query);
+  applyArchiveSchema.parse(req.body ?? {});
+  if (!/^[0-9a-f-]{36}$/.test(req.params.previewId)) throw new AppError(404, 'Anteprima non trovata o scaduta: rifarla.');
+  res.json(await applyArchiveImport(who(req), req.params.previewId));
 });
 
 // A dossier with a live practice is not deleted from under it (src/trash/dossierGuard.ts).

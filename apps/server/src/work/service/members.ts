@@ -170,15 +170,18 @@ export function listMembers(userId: string, query: z.infer<typeof memberQuerySch
   });
 }
 
+/** A member made inside the caller's transaction (the import makes the ones the lawyer chose): the row. */
+export async function createMemberIn(tx: WorkTx, registerId: string, input: z.infer<typeof createMemberSchema>): Promise<WorkMember> {
+  const organisation = await organisationOf(tx);
+  const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
+  const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null, ...Object.fromEntries(SIGNING.map((field) => [field, input[field] ?? null])) };
+  const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
+  await logChanges(tx, registerId, 'member', '', null, data);
+  return row;
+}
+
 export function createMember(userId: string, input: z.infer<typeof createMemberSchema>) {
-  return inWork(userId, async (tx, registerId, selfMemberId) => {
-    const organisation = await organisationOf(tx);
-    const last = await tx.workMember.findFirst({ where: { organisationId: organisation.id }, orderBy: { position: 'desc' }, select: { position: true } });
-    const data = { name: input.name, shortName: input.shortName ?? null, email: input.email ?? null, role: input.role, state: input.state ?? 'active', hourlyRateCents: input.hourlyRateCents ?? null, ...Object.fromEntries(SIGNING.map((field) => [field, input[field] ?? null])) };
-    const row = await tx.workMember.create({ data: { ...data, organisationId: organisation.id, position: (last?.position ?? -1) + 1 } });
-    await logChanges(tx, registerId, 'member', '', null, data);
-    return serializeMember(row, selfOf(selfMemberId), new Map());
-  });
+  return inWork(userId, async (tx, registerId, selfMemberId) => serializeMember(await createMemberIn(tx, registerId, input), selfOf(selfMemberId), new Map()));
 }
 
 const SELF_MEMBER = 'Chi usa LexCraft su questo computer resta titolare e attivo nello studio, e non si elimina.';
@@ -212,6 +215,8 @@ async function memberIsNamed(tx: WorkTx, id: string): Promise<boolean> {
     tx.workRule.count({ where: { validatedByMemberId: id } }),
     tx.workChange.count({ where: { authorMemberId: id } }),
     tx.workEntry.count({ where: { memberId: id } }),
+    tx.workFeeDocument.count({ where: { responsibleMemberId: id } }),
+    tx.workQuote.count({ where: { responsibleMemberId: id } }),
   ]);
   return counts.some((count) => count > 0);
 }
@@ -275,6 +280,17 @@ async function moveReferences(tx: WorkTx, mainRegisterId: string, from: string, 
     const codes = new Map((await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
     await tx.workEntry.updateMany({ where: { memberId: from }, data: { memberId: to, version: { increment: 1 } } });
     for (const entry of worked) await logChanges(tx, entry.registerId, 'entry', codes.get(entry.practiceId) ?? '', entry, { memberId: to });
+  }
+  // The fee documents and the quotes it follows (T199): each in its own register's log, under its practice's code.
+  const followed = [
+    ...(await tx.workFeeDocument.findMany({ where: { responsibleMemberId: from }, select: { id: true, registerId: true, practiceId: true, responsibleMemberId: true } })).map((row) => ({ ...row, entity: 'feeDocument' as const })),
+    ...(await tx.workQuote.findMany({ where: { responsibleMemberId: from }, select: { id: true, registerId: true, practiceId: true, responsibleMemberId: true } })).map((row) => ({ ...row, entity: 'quote' as const })),
+  ];
+  if (followed.length > 0) {
+    const codes = new Map((await tx.workPractice.findMany({ select: { id: true, code: true } })).map((practice) => [practice.id, practice.code] as const));
+    await tx.workFeeDocument.updateMany({ where: { responsibleMemberId: from }, data: { responsibleMemberId: to, version: { increment: 1 } } });
+    await tx.workQuote.updateMany({ where: { responsibleMemberId: from }, data: { responsibleMemberId: to, version: { increment: 1 } } });
+    for (const row of followed) await logChanges(tx, row.registerId, row.entity, codes.get(row.practiceId) ?? '', { responsibleMemberId: row.responsibleMemberId }, { responsibleMemberId: to });
   }
 }
 

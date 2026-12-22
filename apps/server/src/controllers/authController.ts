@@ -784,9 +784,12 @@ async function othersIn(contents: unknown[], own: { id: string; email: string })
  * Only what the user wrote or what is about them: no other person's id, name
  * or text. Under the user's discussions, the replies of others travel as a
  * count; a row the user took from someone else says so, not from whom.
+ *
+ * What «Esporta i miei dati» gives, for the account named: the route below, and «Esporta tutto» in the desktop app
+ * (`src/work/archive/export.ts`, as `dati-personali.json`).
  */
-export const exportAccountData = async (req: Request, res: Response) => {
-  const userId = req.user!.id;
+export async function accountExportData(account: { id: string; username: string; email: string }) {
+  const userId = account.id;
   const [user, folders, bookmarks, annotations, highlights, dossiers, history, environments, quickNorms, customAliases, threads, comments, lingoCards, lingoValidazioni, lingoAccettazioni, lingoRipassi, lingoPreferenze, lingoGiornate, lingoCreditiXp, merltConsenso, merltConsensoStorico, tasks, lingoCorsi, threadVotes, commentVotes, threadReports, commentReports, forumNotifications, atti, lingoLezioni, forumProfile, forumProfileReports, forumSubjectRoles, forumValidations, forumAppeals] = await Promise.all([
     prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, username: true, createdAt: true, updatedAt: true } }),
     prisma.folder.findMany({ where: { userId }, orderBy: { createdAt: 'asc' } }),
@@ -810,7 +813,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
     // A course's card carries its module and the codes of its competences (Percorsi, A1).
     prisma.lingoCard.findMany({
       where: { autoreId: userId },
-      include: { ancore: true, competenze: { select: { competenza: { select: { codice: true } } } } },
+      include: { ancore: true, sentenze: { select: { decisionKey: true, etichetta: true, createdAt: true } }, competenze: { select: { competenza: { select: { codice: true } } } } },
       orderBy: { createdAt: 'asc' },
     }),
     prisma.lingoValidazioneCard.findMany({
@@ -825,7 +828,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
     }),
     prisma.lingoRevisioneSRS.findMany({
       where: { utenteId: userId },
-      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true },
+      select: { cardId: true, dataRevisione: true, rating: true, scheduledDays: true, stability: true, difficulty: true, durataMs: true, esatta: true },
       orderBy: [{ dataRevisione: 'asc' }, { id: 'asc' }],
     }),
     prisma.lingoPreferenzeStudio.findUnique({ where: { utenteId: userId }, select: { nuoveAlGiorno: true, ripassiAlGiorno: true, materieComunita: true } }),
@@ -919,16 +922,27 @@ export const exportAccountData = async (req: Request, res: Response) => {
       orderBy: { createdAt: 'asc' },
     }),
   ]);
+  // The community's cards (T209): the person's votes, reports and additions to their review. A report carries what
+  // the person wrote and its outcome, never the moderator's id or the copy of someone else's card.
+  const [lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte] = await Promise.all([
+    prisma.lingoVotoComunita.findMany({ where: { utenteId: userId }, select: { cardId: true, valore: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+    prisma.lingoSegnalazioneCard.findMany({
+      where: { utenteId: userId },
+      select: { cardId: true, motivo: true, dettagli: true, stato: true, createdAt: true, risoltaIl: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    }),
+    prisma.lingoSchedaAggiunta.findMany({ where: { utenteId: userId }, select: { cardId: true, createdAt: true }, orderBy: [{ createdAt: 'asc' }, { cardId: 'asc' }] }),
+  ]);
   // A quick norm's or an alias's search, taken from a proposal, is the proposer's JSON too.
   const others = await othersIn([
     ...dossiers.flatMap((dossier) => [...dossier.items.map((item) => item.content), ...dossier.snapshots.map((snapshot) => snapshot.content)]),
     ...environments.map((env) => env.content),
     ...quickNorms.map((norm) => norm.searchParams),
     ...customAliases.map((alias) => alias.searchParams),
-  ], req.user!);
-  const own: OwnIdentity = { id: userId, username: req.user!.username, email: req.user!.email, others };
+  ], account);
+  const own: OwnIdentity = { id: userId, username: account.username, email: account.email, others };
 
-  res.json({
+  return {
     schemaVersion: 1,
     exportedAt: new Date().toISOString(),
     user,
@@ -962,6 +976,7 @@ export const exportAccountData = async (req: Request, res: Response) => {
       forumSubjectRoles, forumValidations, forumAppeals,
       lingoCards: lingoCards.map(({ competenze, ...card }) => ({ ...card, competenze: competenze.map((c) => c.competenza.codice) })),
       lingoValidazioni,
+      lingoVotiComunita, lingoSegnalazioniCard, lingoSchedeAggiunte,
       lingoAccettazioni: lingoAccettazioni.map(({ testo, acceptedAt }) => ({ chiave: testo.chiave, versione: testo.versione, acceptedAt })),
       // The review log (the scheduling state is derived from it and not exported), the daily goals, and the
       // stored study days ('YYYY-MM-DD', Rome days: a DATE travels as UTC midnight).
@@ -983,7 +998,11 @@ export const exportAccountData = async (req: Request, res: Response) => {
         dueTime: dueTime && dueTime.toISOString().slice(11, 16),
       })),
     },
-  });
+  };
+}
+
+export const exportAccountData = async (req: Request, res: Response) => {
+  res.json(await accountExportData(req.user!));
 };
 
 /**

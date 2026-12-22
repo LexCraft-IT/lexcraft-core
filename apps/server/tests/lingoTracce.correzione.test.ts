@@ -80,7 +80,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id/correzione', () => {
       sottoTipoAtto: 'parere_motivato',
       testo: TEXT,
     });
-    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true });
+    expect(response.body.origine).toEqual({ etichetta: 'Ministero della giustizia, sessione 2005', sessione: 2005, daAttualizzare: true, raccolta: null, avviso: null });
     expect(response.body.chiave).toEqual({
       norme: ['art. 1489 c.c.'],
       questioniForma: ['struttura del parere'],
@@ -96,7 +96,7 @@ describe('GET /api/lingo/simulazioni/tracce/:id/correzione', () => {
 
     expect(response.status).toBe(200);
     expect(response.body.chiave).toEqual({ norme: [], questioniForma: [], questioniSostanza: [] });
-    expect(response.body.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false });
+    expect(response.body.origine).toEqual({ etichetta: 'Scuola forense', sessione: null, daAttualizzare: false, raccolta: null, avviso: null });
   });
 
   it('is for a connected application: the browser session gets 403', async () => {

@@ -121,6 +121,11 @@ model User {
   lingoAccettazioni     LingoAccettazioneTesto[]
   lingoImpostazioniAggiornate LingoImpostazione[]
   lingoImpostazioniLog        LingoImpostazioneLog[]
+  // The community's cards (T209): the votes, reports and additions to one's review this user made.
+  lingoVotiComunita           LingoVotoComunita[]
+  lingoSegnalazioniCard       LingoSegnalazioneCard[] @relation("LingoSegnalazioneAutore")
+  lingoSegnalazioniRisolte    LingoSegnalazioneCard[] @relation("LingoSegnalazioneRisolta")
+  lingoSchedeAggiunte         LingoSchedaAggiunta[]
 
   // Development mode: the administrator allows it (set only on the admin route), the
   // user then turns it on or off. It only shows or hides surfaces, never a permission.
@@ -763,6 +768,13 @@ model ArticleThread {
   // The sum of its votes (+1 and -1), kept by a database trigger on the votes (migration
   // 20261116100000_forum_votes_up_down): never written by the server.
   score               Int           @default(0)
+  // A decision's passage shared with the community (spec 2026-12-21-decision-passages-design): the server's last
+  // check of the quotation against the decision's current text (present, gone, unread) with its time, and the
+  // reader's label (massima, principio, utile). Only on a decision's glossa with a passage (CHECKs in the
+  // migration). Last, in the order the desktop app's local migration adds them.
+  passageCheck        String?       @map("passage_check")
+  passageCheckedAt    DateTime?     @map("passage_checked_at")
+  passageLabel        String?       @map("passage_label")
 
   user              User?               @relation("ArticleThreadAuthor", fields: [userId], references: [id], onDelete: SetNull)
   passageReleasedBy User?         @relation("ArticleThreadPassageReleasedBy", fields: [passageReleasedById], references: [id], onDelete: SetNull)
@@ -783,6 +795,7 @@ model ArticleThread {
   @@index([isHidden, createdAt])
   @@index([isHidden, lastActivityAt])
   @@index([isHidden, score])
+  @@index([targetKind, passageCheckedAt])
   @@map("article_threads")
 }
 
@@ -1436,6 +1449,12 @@ enum LingoTipoProva {
   PARERE_MOTIVATO
 }
 
+enum LingoTestoFonte {
+  MINISTERO_GIUSTIZIA
+  TERZI
+  ORIGINALE
+}
+
 model LingoTraccia {
   id                String         @id @default(uuid())
   materia           LingoMateria
@@ -1451,6 +1470,13 @@ model LingoTraccia {
   questioniSostanza Json           @map("questioni_sostanza")
   // "sessione_<year>" | "scuola_forense" | "creata_validata"
   fonteTraccia      String         @map("fonte_traccia")
+  // Who published the text: the Ministry's collection, a third-party collection
+  // (not checked against an official text: the reader is told so) or LexCraft.
+  // The 2000-2009 rows came from the Ministry, hence the default.
+  testoFonte        LingoTestoFonte @default(MINISTERO_GIUSTIZIA) @map("testo_fonte")
+  // The collection the text was taken from: its name and its page.
+  raccoltaNome      String?        @map("raccolta_nome")
+  raccoltaUrl       String?        @map("raccolta_url")
   attiva            Boolean        @default(true)
   difficolta        Int            @default(3) // 1..5
   createdAt         DateTime       @default(now()) @map("created_at")
@@ -1474,6 +1500,13 @@ enum LingoCardStato {
 }
 
 // More kinds are expected: a new one is an additive ALTER TYPE … ADD VALUE.
+/// How a card is asked (T209); `tipo` says what it is about.
+enum LingoCardFormato {
+  DOMANDA_RISPOSTA
+  VERO_FALSO
+  COMPLETAMENTO
+}
+
 enum LingoCardTipo {
   ISTITUTO_DEFINIZIONE
   DISTINZIONE_CONCETTUALE
@@ -1499,6 +1532,17 @@ model LingoCard {
   // The connected application that created the card (Claude Code, LibreLex), as on DossierItem.
   createdByClientId   String?        @map("created_by_client_id")
   createdByClientName String?        @map("created_by_client_name")
+  // How the card is asked (T209). `vero`: the statement's truth, set exactly for VERO_FALSO (a CHECK).
+  formato              LingoCardFormato @default(DOMANDA_RISPOSTA)
+  vero                 Boolean?
+  // When the author declared the current proposal free of personal data (T209); null outside a proposal.
+  senzaDatiPersonaliIl DateTime?        @map("senza_dati_personali_il")
+  // Hidden by a moderator after a report (T209): out of the public list and of others' review. Both or neither (a CHECK).
+  nascostaIl           DateTime?        @map("nascosta_il")
+  nascostaMotivo       String?          @map("nascosta_motivo")
+  // The sum of the community's votes (+1 and -1), kept by a database trigger on `lingo_voti_comunita`, as the
+  // Forum's score: the public list orders by it, and an account's deletion takes its votes off by the same trigger.
+  punteggio            Int              @default(0)
   // The version of the notice the card was proposed under; null for a draft, cleared on withdrawal.
   propostaTestoId     String?        @map("proposta_testo_id")
   createdAt      DateTime       @default(now()) @map("created_at")
@@ -1512,6 +1556,9 @@ model LingoCard {
   ancore        LingoCardAncora[]
   propostaTesto LingoTestoVersione?    @relation(fields: [propostaTestoId], references: [id], onDelete: Restrict)
   validazioni   LingoValidazioneCard[]
+  sentenze      LingoCardSentenza[]
+  votiComunita  LingoVotoComunita[]
+  aggiunte      LingoSchedaAggiunta[]
   statiRipasso  LingoStatoRipasso[]
   revisioni     LingoRevisioneSRS[]
   // A course's card (Percorsi, A1): its module, Cascade (always its author's draft); `daPercorso` is set when it is
@@ -1523,6 +1570,7 @@ model LingoCard {
 
   @@index([materia, istituto, stato])
   @@index([stato])
+  @@index([stato, punteggio])
   @@index([autoreId])
   @@index([moduloId])
   @@map("lingo_cards")
@@ -1556,6 +1604,77 @@ enum LingoGiudizio {
   APPROVATA
   MIGLIORABILE
   ERRATA
+}
+
+/// A court decision a card is about (T209), resolved by the dossier's resolver: its key and its citation.
+model LingoCardSentenza {
+  id          String   @id @default(uuid())
+  cardId      String   @map("card_id")
+  decisionKey String   @map("decision_key")
+  etichetta   String
+  createdAt   DateTime @default(now()) @map("created_at")
+
+  card LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@unique([cardId, decisionKey])
+  @@index([decisionKey])
+  @@map("lingo_card_sentenze")
+}
+
+/// «Utile» (1) or «non utile» (-1) on a community card (T209): orders the public list, never changes the state.
+model LingoVotoComunita {
+  cardId    String   @map("card_id")
+  utenteId  String   @map("utente_id")
+  valore    Int     
+  createdAt DateTime @default(now()) @map("created_at")
+
+  card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
+
+  @@id([cardId, utenteId])
+  @@index([utenteId])
+  @@map("lingo_voti_comunita")
+}
+
+/// A report on a community card (T209), the Forum's report shape: the copy of the text is erased 90 days after closing.
+/// No foreign key on the card, as the Forum's reports: a report outlives its card, so an author cannot erase it.
+model LingoSegnalazioneCard {
+  id              String    @id @default(uuid())
+  cardId          String    @map("card_id")
+  utenteId        String?   @map("utente_id")
+  motivo          String
+  dettagli        String?
+  stato           String    @default("pending")
+  testoSegnalato  String?   @map("testo_segnalato")
+  risoltaDaId     String?   @map("risolta_da")
+  risoltaIl       DateTime? @map("risolta_il")
+  notaRisoluzione String?   @map("nota_risoluzione")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  utente    User?     @relation("LingoSegnalazioneAutore", fields: [utenteId], references: [id], onDelete: SetNull)
+  risoltaDa User?     @relation("LingoSegnalazioneRisolta", fields: [risoltaDaId], references: [id], onDelete: SetNull)
+
+  @@unique([cardId, utenteId])
+  @@index([cardId])
+  @@index([stato])
+  @@index([utenteId])
+  @@index([risoltaDaId])
+  @@index([risoltaIl])
+  @@map("lingo_segnalazioni_card")
+}
+
+/// A community card a person added to their review from the public page (T209).
+model LingoSchedaAggiunta {
+  utenteId  String   @map("utente_id")
+  cardId    String   @map("card_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
+  card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
+
+  @@id([utenteId, cardId])
+  @@index([cardId])
+  @@map("lingo_schede_aggiunte")
 }
 
 model LingoValidazioneCard {
@@ -1655,6 +1774,8 @@ model LingoRevisioneSRS {
   stability     Float
   difficulty    Float
   durataMs      Int?     @map("durata_ms")
+  // True/false and fill-in-the-blank (T209): whether the answer given was right; null for question and answer.
+  esatta        Boolean?
 
   utente User      @relation(fields: [utenteId], references: [id], onDelete: Cascade)
   card   LingoCard @relation(fields: [cardId], references: [id], onDelete: Cascade)
@@ -2305,7 +2426,7 @@ model AssistantNoteVersion {
 }
 
 // A switch an administrator turns on and off at runtime, one row per key (D7b's `assistant_passages`, off
-// by default: a missing row is off). The keys are in src/assistant/switches.ts; the author is a plain id.
+// by default: a missing row is off, but for the desktop app's local mode, `switchDefault`). The keys are in src/assistant/switches.ts; the author is a plain id.
 model AppSwitch {
   key       String   @id
   enabled   Boolean  @default(false)
@@ -2552,6 +2673,8 @@ model WorkRegister {
   branches     WorkRegister[]  @relation("WorkRegisterBranches")
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
+  insolvencies WorkInsolvency[]
   collections  WorkCollection[]
   documents    WorkDocument[]
   documentVersions WorkDocumentVersion[]
@@ -2620,6 +2743,7 @@ model WorkPractice {
   group       WorkGroup?       @relation(fields: [groupId], references: [id], onDelete: NoAction)
   entries      WorkEntry[]
   feeDocuments WorkFeeDocument[]
+  quotes       WorkQuote[]
   collections  WorkCollection[]
   documents    WorkDocument[]
   proceedings WorkProceeding[]
@@ -2672,6 +2796,9 @@ model WorkProceeding {
   parties  WorkParty[]
   entries  WorkEntry[]
   documents WorkDocument[]
+  feeDocuments WorkFeeDocument[]
+  quotes   WorkQuote[]
+  insolvency WorkInsolvency?
 
   @@unique([registerId, code])
   @@index([practiceId])
@@ -2713,6 +2840,9 @@ model WorkEvent {
   hearingOutcome      String?   @map("hearing_outcome") /// class: pseudonymisable; mirror: pseudonymise
   channel             String? /// class: non-personal; mirror: yes
   receiptsComplete    Boolean   @default(false) @map("receipts_complete") /// class: non-personal; mirror: yes
+  // The firm's «Ricevute complete: Anomalia» (spec 2026-12-17-work-firm-workbook-format-design §5): a receipt says the
+  // filing went wrong. It raises its own alarm, whatever `receiptsComplete` says.
+  receiptsAnomaly     Boolean   @default(false) @map("receipts_anomaly") /// class: non-personal; mirror: yes
   receiptsArchived    Boolean   @default(false) @map("receipts_archived") /// class: non-personal; mirror: yes
   receiptsArchivedOn  String?   @map("receipts_archived_on") /// class: personal; mirror: confirm
   // For an event that starts from a PEC notification (spec §4.5).
@@ -3012,6 +3142,10 @@ model WorkOrganisation {
   version   Int      @default(1) /// class: non-personal; mirror: yes
   createdAt DateTime @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  // The firm's own workbook template for the export in its format (spec 2026-12-17-work-firm-workbook-format-design §6.2, answer 1a):
+  // the path the lawyer chose once with the native dialog. A path is personal (a folder's name may be a client's): never mirrored,
+  // never logged, never sent to the page; it lives only in the encrypted local file.
+  firmTemplatePath String? @map("firm_template_path") /// class: personal; mirror: never
 
   members WorkMember[]
   groups  WorkGroup[]
@@ -3067,6 +3201,8 @@ model WorkMember {
   entries        WorkEntry[]
   documentVersions WorkDocumentVersion[]
   templateVersions WorkDocumentTemplateVersion[]
+  feeDocuments     WorkFeeDocument[] @relation("WorkFeeDocumentResponsible")
+  quotes           WorkQuote[]       @relation("WorkQuoteResponsible")
 
   @@index([organisationId, position])
   @@map("work_members")
@@ -3206,6 +3342,11 @@ model WorkFeeDocument {
   advance            Boolean   @default(false) /// class: non-personal; mirror: yes
   settledCents       Int       @default(0) @map("settled_cents") /// class: personal; mirror: confirm
   deductionsJson     String?   @map("deductions_json") /// class: personal; mirror: confirm
+  // The firm's workbook (spec 2026-12-17-work-firm-workbook-format-design §2.5, §5): the proceeding a fee note is for,
+  // the day it is due by («Entro il»), and the member who follows it. In the order the migration adds them.
+  proceedingId        String?  @map("proceeding_id") /// class: non-personal; mirror: yes
+  dueOn               String?  @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?  @map("responsible_member_id") /// class: personal; mirror: never
   version            Int       @default(1) /// class: non-personal; mirror: yes
   createdAt          DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
   updatedAt          DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
@@ -3219,6 +3360,8 @@ model WorkFeeDocument {
   invoices  WorkFeeDocument[] @relation("WorkFeeDocumentProforma")
   // NoAction: a subject is never deleted from under a document, live or in the trash; it is merged or trashed instead.
   recipient WorkSubject?     @relation(fields: [recipientSubjectId], references: [id], onDelete: NoAction)
+  proceeding WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember? @relation("WorkFeeDocumentResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
   entries     WorkEntry[]
   collections WorkCollection[]
 
@@ -3226,6 +3369,8 @@ model WorkFeeDocument {
   @@index([registerId, status])
   @@index([proformaId])
   @@index([recipientSubjectId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
   @@map("work_fee_documents")
 }
 
@@ -3307,7 +3452,7 @@ model WorkActivity {
 /// the law, and a connection is the lawyer's own.
 model WorkMcpConnection {
   id         String    @id @default(uuid()) /// class: personal; mirror: never
-  // claude-desktop, claude-code or other.
+  // claude-desktop, claude-code, cursor, vscode, windsurf, codex, gemini, lm-studio or other (checks.sql).
   client     String /// class: personal; mirror: never
   // full (read and write, as the lawyer) or read (G-715: his choice, per application).
   access     String    @default("full") /// class: personal; mirror: never
@@ -3484,4 +3629,62 @@ model WorkLetterhead {
   updatedAt   DateTime @updatedAt @map("updated_at") /// class: personal; mirror: confirm
 
   @@map("work_letterheads")
+}
+
+/// A quote («Preventivo», spec 2026-12-17-work-firm-workbook-format-design, the owner's answer 2): a document of the
+/// accounting, apart from the fee documents, which carry lines, entries and the accounts' totals a quote never enters.
+/// `number` is the firm's code, PP-001, one counter per register (`seq`), as the firm's workbook numbers them. The
+/// practice's quote status and amount are its latest live quote's (by date, then number), written by the service.
+model WorkQuote {
+  id                  String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId          String    @map("register_id") /// class: non-personal; mirror: yes
+  practiceId          String    @map("practice_id") /// class: non-personal; mirror: yes
+  proceedingId        String?   @map("proceeding_id") /// class: non-personal; mirror: yes
+  number              String /// class: non-personal; mirror: yes
+  seq                 Int /// class: non-personal; mirror: yes
+  date                String? /// class: personal; mirror: confirm
+  description         String? /// class: pseudonymisable; mirror: pseudonymise
+  amountCents         Int?      @map("amount_cents") /// class: personal; mirror: confirm
+  status              String    @default("to_do") /// class: non-personal; mirror: yes
+  dueOn               String?   @map("due_on") /// class: personal; mirror: confirm
+  responsibleMemberId String?   @map("responsible_member_id") /// class: personal; mirror: never
+  notes               String? /// class: pseudonymisable; mirror: pseudonymise
+  version             Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt           DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt           DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt           DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register          WorkRegister    @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  practice          WorkPractice    @relation(fields: [practiceId], references: [id], onDelete: Cascade)
+  proceeding        WorkProceeding? @relation(fields: [proceedingId], references: [id], onDelete: SetNull)
+  responsibleMember WorkMember?     @relation("WorkQuoteResponsible", fields: [responsibleMemberId], references: [id], onDelete: SetNull)
+
+  @@unique([registerId, number])
+  @@index([practiceId])
+  @@index([proceedingId])
+  @@index([responsibleMemberId])
+  @@map("work_quotes")
+}
+
+/// An insolvency proceeding's own data (spec 2026-12-17-work-firm-workbook-format-design §2.6): the four columns of the
+/// firm's «Fallimenti e passivo» that nothing else computes. One per proceeding; the debtor and the curator are parties,
+/// the credit is the proceeding's value, the dates are events. It follows its proceeding into the trash and back.
+model WorkInsolvency {
+  id            String    @id @default(uuid()) /// class: non-personal; mirror: yes
+  registerId    String    @map("register_id") /// class: non-personal; mirror: yes
+  proceedingId  String    @unique @map("proceeding_id") /// class: non-personal; mirror: yes
+  procedureType String?   @map("procedure_type") /// class: non-personal; mirror: yes
+  rank          String? /// class: pseudonymisable; mirror: pseudonymise
+  claimStatus   String?   @map("claim_status") /// class: non-personal; mirror: yes
+  notes         String? /// class: pseudonymisable; mirror: pseudonymise
+  version       Int       @default(1) /// class: non-personal; mirror: yes
+  createdAt     DateTime  @default(now()) @map("created_at") /// class: personal; mirror: confirm
+  updatedAt     DateTime  @updatedAt @map("updated_at") /// class: personal; mirror: confirm
+  deletedAt     DateTime? @map("deleted_at") /// class: personal; mirror: confirm
+
+  register   WorkRegister   @relation(fields: [registerId], references: [id], onDelete: Cascade)
+  proceeding WorkProceeding @relation(fields: [proceedingId], references: [id], onDelete: Cascade)
+
+  @@index([registerId])
+  @@map("work_insolvencies")
 }

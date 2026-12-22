@@ -1,8 +1,8 @@
-# Documentazione: VisuaLexAPI
+# Documentazione: lexcraft-core
 
-Indice della documentazione del progetto **VisuaLexAPI**: applicazione per avvocati italiani (Python Quart API · Node BFF · React SPA) con il sottosistema **MERL-T** (grafo giuridico collaborativo + RLCF) integrato come sidecar (dal 27 settembre 2026 nel ramo `develop`, insieme al resto).
+Indice della documentazione di **lexcraft-core**, il nucleo di **LexCraft** (nome precedente: VisuaLex; il clone locale si chiama ancora `VisuaLexAPI`): applicazione per avvocati italiani (Python Quart API · Node BFF · React SPA) con il sottosistema **MERL-T** (grafo giuridico collaborativo + RLCF) integrato come sidecar (dal 27 settembre 2026 nel ramo `develop`, insieme al resto).
 
-> **Nota.** Tutta questa documentazione descrive **VisuaLexAPI** (questo repo). `ALIS_CORE` è solo il riferimento **upstream** da cui provengono la visione e la libreria `merlt/`: lo leggiamo, non ci sviluppiamo.
+> **Nota.** Tutta questa documentazione descrive **lexcraft-core** (questo repo). `ALIS_CORE` è solo il riferimento **upstream** da cui provengono la visione e la libreria `merlt/`: lo leggiamo, non ci sviluppiamo.
 
 **Legenda:** ✅ autorevole/attuale · 🧭 panoramica · 📓 registro (lavoro concluso) · ⚠️ parzialmente superato · 🕰️ storico (pre-MERL-T)
 

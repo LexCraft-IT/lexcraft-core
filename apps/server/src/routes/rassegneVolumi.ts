@@ -56,7 +56,7 @@ async function relay(path: string, body: Record<string, number>, missing: string
   try {
     answer = await postLegalApi(path, body);
   } catch (error) {
-    if (error instanceof SourceUnavailable) throw new AppError(503, UNAVAILABLE, 'rassegne_non_disponibili');
+    if (error instanceof SourceUnavailable) throw new AppError(503, error.copy ?? UNAVAILABLE, 'rassegne_non_disponibili');
     throw error;
   }
   if (answer.status === 200) return answer.data;

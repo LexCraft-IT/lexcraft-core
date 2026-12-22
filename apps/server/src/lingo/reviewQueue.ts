@@ -16,8 +16,10 @@ export const REVIEWABLE_OWN_STATES: LingoCardStato[] = ['BOZZA_PERSONALE', 'PROP
 
 /**
  * The cards a user may review (spec decision 8): their own that are drafts,
- * proposed or validated, and the community's validated ones in the subjects
- * they switched on, optionally narrowed to one subject and, within it, to one institute. Never «da rivedere»
+ * proposed or validated, the community's validated ones in the subjects
+ * they switched on, and the public cards they added from the community's page (T209, spec 2026-12-19 §4.6),
+ * optionally narrowed to one subject and, within it, to one institute. A card a moderator hid leaves everyone's
+ * review but its author's. Never «da rivedere»
  * or archived. A course's card (Percorsi, spec 2026-10-23 §10.7) is in scope from the Rome day after its module
  * was done by the caller's enrolment, never before, and leaves it when that module is withdrawn: so `courseDay`,
  * today's Rome day — or null while the switch `lingo_courses` is off, when no course card is in scope at all (off
@@ -35,7 +37,8 @@ export function reviewScope(userId: string, materieComunita: LingoMateria[], cou
   const scope: Prisma.LingoCardWhereInput = {
     OR: [
       { autoreId: userId, stato: { in: REVIEWABLE_OWN_STATES }, ...own },
-      { stato: 'VALIDATA', materia: { in: materieComunita } },
+      { stato: 'VALIDATA', materia: { in: materieComunita }, nascostaIl: null },
+      { stato: { in: ['PROPOSTA_COMMUNITY', 'VALIDATA'] }, nascostaIl: null, aggiunte: { some: { utenteId: userId } } },
     ],
   };
   if (!materia) return scope;
