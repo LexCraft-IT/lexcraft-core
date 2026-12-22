@@ -178,6 +178,7 @@ salted hash, which is still personal data for whoever holds the salt.
 | `storage/enrichment/models.py`, `schema_additions.py`, `consensus_triggers.py` | the schema and the vote → consensus chain |
 | `storage/graph/entity_writer.py`, `relation_endpoints.py` | what consensus writes into FalkorDB; the `user_document` placeholder must never become a node |
 | `pipeline/provisional_writer.py`, `promotion.py`, `hygiene.py` | the graph co-evolution; match nodes by `URN OR node_id OR source_url` |
+| `pipeline/massimario/` (`citations.py`, `paragraphs.py`, `urns.py`, `rv_bands.py`, `volume.py`) | twins of the Python API's `visualex_api/services/massimario/`, with no test comparing them: a grammar fix lands in both |
 | `utils/urn_labels.py` | URN → label, the article-suffix regex (longest-first) |
 | `utils/sources.py` | the source convention as MERL-T holds it: labels of norms, acts and decisions. A copy of the API's `visualex_api/tools/sources.py`, as are the tables in `utils/map.py` and `utils/article_suffixes.py`; `tests/unit/test_sources_golden.py` pins them to `conventions/sources/golden.json`: change all the copies together (`docs/merlt/module-sources.md`) |
 | `api/experts_router.py`, `api/enrichment_router.py`, `api/graph_router.py` | the BFF-facing contract; see `docs/merlt/contract-matrix.md` |
@@ -237,6 +238,6 @@ module: patch a module with `importlib.import_module`.
 - **An article's text** is what the Python API serves: Normattiva's update notes and the notice of a partial text stand beside
   it, never inside. A text marked `text_source: "akn"` is not the article's text and is never stored. The graph keeps
   one node per article.
-- **Brocardi is not a source** (D-078): nothing fetches from it. What the graph and Qdrant still hold never reaches a user or
-  an LLM: a new path that hands out graph or vector text goes through `storage/graph/brocardi_guard.py`. Its slot in
+- **Brocardi is not a source** (D-078): nothing fetches from it. The text
+  the graph and Qdrant still hold from it never reaches a user or an LLM (ids and a massima's `estremi` may): a new path that hands out graph or vector text goes through `storage/graph/brocardi_guard.py`. Its slot in
   `TOOL_VOCAB` stays, since the vocabulary is append-only. Reasons and the accepted limit: `docs/merlt/module-sources.md`.
