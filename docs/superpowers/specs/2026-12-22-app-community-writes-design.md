@@ -79,7 +79,8 @@ The selected words are kept, and the composer opens on them when the lawyer come
 ### 3.3 In the composer (app only)
 
 Under the passage: «Pubblichi come **{nome}**. Con il passaggio partono gli estremi del testo e qualche parola prima e
-dopo, per ritrovarlo.» After publishing: «Pubblicata. Per modificarla o eliminarla: **Apri sul sito**.»
+dopo, per ritrovarlo.» Below it, always on screen while a glossa, a passage or a reply is written, whatever else is
+known: «Non scrivere nomi o fatti che facciano riconoscere un cliente.» (the owner, 22 December). After publishing: «Pubblicata. Per modificarla o eliminarla: **Apri sul sito**.»
 
 ### 3.4 In Impostazioni → Dati e privacy (app only)
 
@@ -148,7 +149,7 @@ while the window is open, never on disk.
 ## 5. What this does not protect from
 
 - **The lawyer's own words.** No check can tell that a glossa describes a client's case. The guard is the warning in the
-  consent and the composer; a name detector would give a false sense of safety and is not proposed.
+  consent and, at every writing, in the composer (§3.3); a name detector would give a false sense of safety and is not proposed.
 - **A program running as the same user** that takes the token from memory could write as the lawyer until the token
   expires (10 minutes). Before, it could only read. The scope is narrow, the daily limits hold, and the permission can be
   withdrawn from the web too, by removing the computer from «Applicazioni collegate».
