@@ -149,9 +149,9 @@ def test_guard_lists_every_vendored_tool_bound_to_brocardi():
     from merlt.storage.graph.brocardi_guard import BROCARDI_TOOLS as brocardi_tools
 
     bindings = next(
-        (p / "vendor/mcp-legal-it/src/source_bindings.py"
+        (p / "vendor/mcp-legal-it/plugin/server/mcp_legal_it/source_bindings.py"
          for p in Path(__file__).resolve().parents
-         if (p / "vendor/mcp-legal-it/src/source_bindings.py").is_file()),
+         if (p / "vendor/mcp-legal-it/plugin/server/mcp_legal_it/source_bindings.py").is_file()),
         None,
     )
     if bindings is None:

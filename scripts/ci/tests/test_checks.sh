@@ -14,6 +14,32 @@ expect 0 "develop may open a pull request into main" sh "$here/check_release_sou
 expect 0 "a hotfix branch may open one" sh "$here/check_release_source.sh" hotfix/login
 expect 1 "a feature branch may not" sh "$here/check_release_source.sh" feat/x
 
+# The systems «Local mode» runs on (G-854).
+systems() {  # systems <description> <wanted> <event> <base> <file...>
+  desc="$1"; want="$2"; event="$3"; base="$4"; shift 4
+  got="$(for f in "$@"; do printf '%s\n' "$f"; done | sh "$here/local_mode_systems.sh" "$event" "$base")" || got=error
+  if [ "$got" = "$want" ]; then echo "ok   $desc"; else echo "FAIL $desc ($got, wanted $want)"; fail=1; fi
+}
+linux='["ubuntu-latest"]'; windows='["ubuntu-latest","windows-latest"]'; every='["ubuntu-latest","windows-latest","macos-latest"]'
+systems "a push runs local mode everywhere" "$every" push ""
+systems "a pull request into main too, whatever it touches" "$every" pull_request main README.md
+systems "no list of files: everywhere" "$every" pull_request develop
+systems "an event it does not know: everywhere" "$every" workflow_dispatch "" README.md
+systems "nothing of the server: nowhere" '[]' pull_request develop services/visualex/app.py docs/server/x.md
+systems "the server's instructions and image: nowhere" '[]' pull_request develop apps/server/CLAUDE.md apps/server/Dockerfile
+systems "a route: Linux" "$linux" pull_request develop apps/server/src/routes/tasks.ts apps/server/tests/tasks.routes.test.ts
+systems "the contract, or the submodules: Linux" "$linux" pull_request develop conventions
+systems "the local SQL and the local HTTP side: Linux" "$linux" pull_request develop apps/server/prisma/local/init.sql apps/server/src/local/onlineStatus.ts apps/server/tests/local/sourcesForward.test.ts
+systems "the Work folder: Windows too" "$windows" pull_request develop README.md apps/server/src/work/folder/writer.ts
+systems "the zip's test: Windows too" "$windows" pull_request develop apps/server/tests/work/aesZip.test.ts
+systems "the start-up: Windows too" "$windows" pull_request develop apps/server/src/local/main.ts
+systems "the documents' files: Windows too" "$windows" pull_request develop apps/server/src/work/service/documents.ts
+systems "the suite's local folders: Windows too" "$windows" pull_request develop apps/server/tests/localRun.ts
+systems "a new file of local mode: Windows too" "$windows" pull_request develop apps/server/src/local/somethingNew.ts
+systems "the dependencies: Windows too" "$windows" pull_request develop apps/server/package-lock.json
+systems "a Work route: Linux" "$linux" pull_request develop apps/server/src/work/router.ts
+systems "this very choice: Windows too" "$windows" pull_request develop scripts/ci/local_mode_systems.sh
+
 # The note of the version in version.txt, in a web app folder of its own.
 version="$(tr -d '[:space:]' <"$here/../../version.txt")"
 web="$(mktemp -d)"
@@ -122,4 +148,16 @@ expect 1 "a core's contract with no compat/ to compare with asks for the same co
 mkrepo "$pins/mcp"; gp "$pins/mcp" tag v1.0.0
 gp "$pins/core" submodule add -q "$pins/mcp" apps/mcp; gp "$pins/core" commit -q -m "the MCP server"
 expect 0 "a component at a tag with no contract of its own passes (a release from before the split)" sh "$pins/core/scripts/ci/check_pins.sh" apps/mcp
+
+sizes="$(mktemp -d)"
+trap 'rm -rf "$repo" "$web" "$pins" "$sizes"' EXIT
+git -C "$sizes" init -q
+mkdir "$sizes/app"
+echo short > "$sizes/CLAUDE.md"
+head -c 300 /dev/zero | tr '\0' x > "$sizes/app/CLAUDE.md"
+git -C "$sizes" add -A
+warned() { (cd "$sizes" && sh "$here/check_instruction_size.sh" "$1") | grep -q '^::warning file=app/CLAUDE.md'; }
+expect 0 "an instruction file over the limit is warned about" warned 100
+expect 1 "one under the limit is not" warned 1000
+expect 0 "the warning does not fail the job" sh -c "cd '$sizes' && sh '$here/check_instruction_size.sh' 100"
 exit $fail
