@@ -18,7 +18,7 @@ const { transactionMs, dryRunWrites } = onLocalFile ? await import('../../src/wo
  * apply runs in one transaction that every other request waits behind, so a cost that grows with the square of the rows
  * (a read of every code ever given, once per row created) must not come back: each large import is measured against a small one.
  * The measure is the database's work, counted, not the time: the runners stall for seconds, and a limit on the time went red with
- * nothing wrong. A statement that searches many rows and returns few is not seen here; the last test holds that lookup.
+ * nothing wrong. A statement that scans many rows and returns few (a lost index) is not seen by these counts.
  */
 
 /** The statements the driver ran and the rows it handed over: `run` and `all` are the two the adapter calls. */
