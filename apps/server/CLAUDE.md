@@ -28,13 +28,13 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 | When you touch | Read `docs/server/…` first | Constraints it details |
 | --- | --- | --- |
 | `prisma/`, a table, raw SQL, `src/lib/` | `database.md` | by-hand migrations, local twin, field classes |
-| sign-in, sessions, mail, rate limits, CSRF, `scrapeGate.ts`, development mode | `auth.md` | no enumeration, public opening |
+| sign-in, sessions, mail, rate limits, CSRF, `scrapeGate.ts`, development mode, `adminController.ts` (reset, deactivation) | `auth.md` | no enumeration, public opening, what ends sessions and grants |
 | `src/oauth/`, CIMD, the desktop app's token | `oauth.md` | request forgery limits, consent wording |
 | `delegatedRoutes.ts`, what MCP reaches, `src/trash/`, the Massimario | `connected-apps.md` | default deny, no deletion for good |
 | dossiers, practices online, caps, notes, a case's act files | `dossiers.md` | practice gate, caps, encryption key |
 | norms, recitals, decisions, measures as entries; `src/norms/` | `sources-in-dossiers.md` | copies pinned to `conventions/`, client names |
 | an assistant's glosses and notes, `src/assistant/` | `assistant-glosses.md` | rule 23, consent version for notes |
-| highlights, annotations, bookmarks, quick norms, saved norms, history | `reader-data.md` | rule 23, authorship |
+| highlights, annotations, bookmarks, quick norms, saved norms, history | `reader-data.md` | rule 23, authorship, an assistant's rows left out (`createdByClientId: null`) |
 | account export, deletion, «remove my contributions» | `account-data.md` | no other person's data |
 | article discussions, shared passages, citex on them (`src/citex/`) | `reader-forum-citex.md` | forgetting a removed text |
 | the Community: votes, profiles, roles, validation, appeals | `forum-community.md` | lock order, retention, anonymity |
@@ -52,6 +52,8 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 | Work: the Excel workbook, the firm's template | `work-excel.md` | formulas, bounds, one transaction |
 | Work: «Esporta tutto», «Importa tutto» | `work-archive.md` | every table listed |
 | `src/local/` | `local-server.md` | host, origin and cookie guards |
+| `src/local/mcp*.ts`, the AI channel's files | `work-documents.md` | only by the lawyer's yes, one answer for every refusal |
+| `src/local/community*.ts` | `oauth.md` | the window's port only, never queued or sent twice |
 | `index.ts`, errors, health, `tests/`, the image, environment variables | `runtime-and-tests.md` | test database, secrets |
 
 ## Migrations and the database
@@ -82,8 +84,9 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 - Adding a route to `src/oauth/delegatedRoutes.ts` is a security decision: any connected application can then reach
   it. The table is default deny; nothing in it updates, moves or deletes for good.
 - Practices stay in the desktop app (G-800): online a dossier of kind `lavoro` is answered as missing everywhere. A
-  new query that lists or targets dossiers, tasks, acts or trash uses `reachableDossiers`, `reachableFiled` or
-  `hiddenTrashEntries` (`middleware/practiceGate.ts`).
+  new query that lists or targets dossiers, tasks, acts or trash uses `reachableDossiers` or
+  `reachableFiled` (`middleware/practiceGate.ts`); the trash has its own `hiddenTrashEntries` (`trash/trash.ts`). Two
+  exceptions: `GET /auth/export` keeps the practices (art. 15 GDPR) and the caps count them.
 - Content that comes from someone else (the Forum, a proposal, an import) is rebuilt field by field from an allow-list
   at the write; what the Forum publishes, at every read too (`utils/publishedContent.ts`, `utils/suggestionEntries.ts`).
 - `src/oauth/cimd/` fetches an address a stranger chose: each of its rules is a limit on request forgery, and loosening
@@ -146,7 +149,7 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
   answer is `{ detail, error? }`: `detail` a plain string shown to the user, `error` a stable name.
 - **Mount order in `app.ts`.** The routers mounted on `/api` with no prefix call `router.use(authenticate)`, which then
   runs for every request that enters them. A prefixed or public route goes before them (code comments call this
-  gotcha #1). `/api/auth/verify`, the OAuth endpoints, `/api/features` and `delegatedAuth` come before the general
+  gotcha #1), and a prefixed one calls `router.use(authenticate)` itself: nothing after it will. `/api/auth/verify`, the OAuth endpoints, `/api/features` and `delegatedAuth` come before the general
   limiter on purpose.
 - **`featureGate`** (`middleware/merlt/featureGate.ts`) filters by path: an unconditional 404 in front of one MERL-T
   router ends the fall-through for every router after it.
@@ -154,7 +157,9 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
   enrolment. Tasks and dossiers: the dossier first. A new writer follows the order in its topic file, or it deadlocks.
 - **Creating a dossier or an entry** calls `assertDossierRoom` first in its transaction, or the caps do not hold.
 - **Answers have one serializer each** (`serializeDossier`, `serializeItem`, `lingo/serializeCard.ts`, `serializeTask`):
-  add a field there, not in a route.
+  add a field there, not in a route. For an exchanged token `serializeItem` withholds a note's content and a norm's
+  text without the consent (`readsNotes`, `readsTexts`): a new field that carries either does the same
+  (`assistant-glosses.md`).
 - **Fire-and-forget.** `void f()` that rejects is only logged: catch it where it is fired. The sweeps a request runs
   are awaited: in the background they deadlock the suite. A timer started in `index.ts` is stopped in its `shutdown`.
 - **A day is a Rome day** (`lingo/studyDay.ts`), never the server's date. In SQL: `(col AT TIME ZONE 'UTC') AT TIME
@@ -167,7 +172,8 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
   no version. `normalizeGraphUrn` cuts only `!vig=`, `!orig=…` and `@originale`; stripping the wrapper too makes every
   node unreachable: an empty graph and no error.
 - **Gotcha #9** (`-bis` / ` bis`): the tree and the scraper spell an article's suffix differently;
-  `services/merlt/eventMapper.ts` forwards the dash form. The rule is in `services/visualex/CLAUDE.md`. Gotcha #21 in
+  `services/merlt/eventMapper.ts` forwards the joined form (`~art2bis`), the graph's key: an event with another spelling
+  never joins its node. The rule is in `services/visualex/CLAUDE.md`. Gotcha #21 in
   comments is the web's: a highlight taken from someone keeps `originalAuthorId` and `sourceSuggestionId` both.
 - **Tests** run only through `npm test`: the setup refuses a database whose name lacks «test». It never reads a
   development `.env`, and the calls to citex and the passage check are off unless a test turns them on. A run killed

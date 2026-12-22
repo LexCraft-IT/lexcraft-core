@@ -95,3 +95,6 @@ publisher's), else `null`. `tests/accountData.test.ts`, and
 world everywhere (replies, votes, reports, suggestions taken, declined and
 pending, a Forum download, Gymnasium votes and reviews, notifications) and the
 whole serialized export must hold none of their id, username, email or text.
+
+**The practices are in the export.** Online a dossier of kind `lavoro` is answered as missing (`dossiers.md`), but
+`GET /auth/export` keeps it (art. 15 GDPR): do not filter this query with `reachableDossiers`.
