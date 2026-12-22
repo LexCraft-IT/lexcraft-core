@@ -15,6 +15,7 @@ import {
 } from '../forum/views';
 import { castVote, voteSummaryOf } from '../forum/votes';
 import { readAuthors, requireWriter } from '../forum/profiles';
+import { SUBJECT_IDS } from '../lingo/subjects';
 import { LICENCE_TO_ACCEPT, LicenceToAccept, requireLicence } from '../forum/licence';
 import { registerCitations } from '../citex/community';
 import { checkThreadPassage } from '../forum/passageCheck';
@@ -62,8 +63,8 @@ const moderationSchema = z.object({
     .max(1000, 'Il motivo può avere al massimo 1000 caratteri').optional(),
 }, { message: 'La richiesta non è valida' });
 
-/** The subjects of Gymnasium, chosen by the author (§6.2). */
-export const materiaSchema = z.enum(['DIRITTO_CIVILE', 'DIRITTO_PENALE', 'DIRITTO_AMMINISTRATIVO', 'DIRITTO_PROCESSUALE_CIVILE', 'DIRITTO_PROCESSUALE_PENALE'], {
+/** The subjects of Learn (`lingo/subjects.ts`), chosen by the author (§6.2). */
+export const materiaSchema = z.enum(SUBJECT_IDS, {
   message: 'La materia non è valida',
 });
 

@@ -545,6 +545,7 @@ async function readCourse(userId: string, corsoId: string) {
       stati: { orderBy: { apertoIl: 'asc' } },
       esiti: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
       tentativi: { orderBy: { apertoIl: 'asc' } },
+      note: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
     },
   });
   if (!enrolment) return null;
@@ -642,6 +643,7 @@ export function exportCourse(read: ReadCourse) {
       stati: enrolment.stati.map(({ iscrizioneId: _e, fattoGiorno, ...s }) => ({ ...s, fattoGiorno: fattoGiorno && dateToDay(fattoGiorno) })),
       esiti: enrolment.esiti.map(({ iscrizioneId: _e, giorno, ...e }) => ({ ...e, giorno: dateToDay(giorno) })),
       tentativi: enrolment.tentativi.map(({ iscrizioneId: _e, giorno, ...t }) => ({ ...t, giorno: giorno && dateToDay(giorno) })),
+      note: enrolment.note.map(({ iscrizioneId: _e, ...n }) => n),
     },
   };
 }

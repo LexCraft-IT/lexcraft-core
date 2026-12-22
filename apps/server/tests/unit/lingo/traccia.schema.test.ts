@@ -39,7 +39,7 @@ describe('lingoTracciaImportRowSchema', () => {
   );
 
   it('rejects an unknown materia', () => {
-    expect(lingoTracciaImportRowSchema.safeParse(validRow({ materia: 'DIRITTO_TRIBUTARIO' })).success).toBe(false);
+    expect(lingoTracciaImportRowSchema.safeParse(validRow({ materia: 'DIRITTO_ALIENO' })).success).toBe(false);
   });
 
   it('rejects an unknown tipoProva', () => {

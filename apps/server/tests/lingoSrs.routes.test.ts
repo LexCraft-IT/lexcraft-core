@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
 import { exchangeCode, startAuthorization, tokenExchange } from './oauth/oauthHelpers';
 import { previewIntervals } from '../src/lingo/reviewQueue';
+import { SUBJECT_IDS } from '../src/lingo/subjects';
 import { daysBetween, romeDay, startOfRomeDay } from '../src/lingo/studyDay';
 import { review } from '../src/srs/fsrsEngine';
 
@@ -723,7 +724,7 @@ describe('the review routes', () => {
         { ripassiAlGiorno: '10' },
         { materieComunita: ['DIRITTO_ALIENO'] },
         { materieComunita: 'DIRITTO_CIVILE' },
-        { materieComunita: Array(6).fill('DIRITTO_CIVILE') },
+        { materieComunita: Array(SUBJECT_IDS.length + 1).fill('DIRITTO_CIVILE') },
         { utenteId: bob.id },
         { nuoveAlGiorno: 5, updatedAt: '2030-01-01' },
       ];

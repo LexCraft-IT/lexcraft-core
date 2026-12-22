@@ -33,6 +33,10 @@ export const LIMITS = {
   cardsPerModule: 20,
   /** A module's body, measured before the rest so a refusal is an Italian 400, not a 413. */
   moduleBodyChars: 300_000,
+  /** The learner's own notes on a lesson. */
+  noteChars: 4_000,
+  noteQuoteChars: 2_000,
+  notesPerModule: 200,
 } as const;
 
 /** A competence's code, as the server gives it at creation: C1 … C15. */
@@ -199,6 +203,18 @@ export const handInSchema = z
     aperta: z.object({ spuntate: ticks }).strict().optional(),
   })
   .strict();
+
+/** A learner's note on a lesson's words (`lingo/lessonNotes.ts`). */
+const noteText = z.string().trim().min(1, 'Scrivi la nota.').max(LIMITS.noteChars, `Una nota ha al massimo ${LIMITS.noteChars.toLocaleString('it-IT')} caratteri.`);
+export const noteCreateSchema = z
+  .object({
+    bloccoId: id,
+    inizio: z.number().int().min(0).max(LIMITS.blockChars),
+    citazione: z.string().max(LIMITS.noteQuoteChars, `Il passo ha al massimo ${LIMITS.noteQuoteChars.toLocaleString('it-IT')} caratteri.`).refine((s) => s.trim() !== '', 'Scegli le parole da annotare.'),
+    testo: noteText,
+  })
+  .strict();
+export const noteEditSchema = z.object({ testo: noteText }).strict();
 
 /** Every control character but the line feed, anywhere in a body: NUL would be a 500 in Postgres. */
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F]/;

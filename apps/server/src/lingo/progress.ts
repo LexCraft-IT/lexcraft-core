@@ -1,4 +1,4 @@
-import { LingoMateria, Prisma } from '../lib/db';
+import { type LingoMateria, Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { maturity } from './cardMaturity';
 import { readMissions, settleMissions, type MissioneLetta, type XpCredito } from './missions';
@@ -7,6 +7,7 @@ import { computeStreak, type DayState } from './streak';
 import { countedDays, dateToDay, dayToDate, markQueueFinished, romeDayStartSql } from './studyDays';
 import { readPreferences } from './studyPreferences';
 import { addDays, daysBetween, romeDay } from './studyDay';
+import { SUBJECT_IDS } from './subjects';
 import { dueWhere, introducedToday, newCardsWhere, queueFinished } from './todayQueue';
 import { levelNow, type XpLivello } from './xpLedger';
 
@@ -28,7 +29,7 @@ export const CALENDAR_WEEKS = 26;
 export const FORECAST_DAYS = 14;
 export const RECENT_DAYS = 30;
 
-const SUBJECTS = Object.values(LingoMateria);
+const SUBJECTS = SUBJECT_IDS;
 
 interface StateCounts {
   nuove: number;

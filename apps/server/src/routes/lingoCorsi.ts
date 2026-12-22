@@ -17,6 +17,7 @@ import {
   tickOpenQuestion,
   withdrawModule,
 } from '../lingo/courseStudy';
+import { addNote, deleteNote, editNote } from '../lingo/lessonNotes';
 import { hasNoNul } from '../lingo/noNul';
 import { romeDay } from '../lingo/studyDay';
 import {
@@ -31,6 +32,8 @@ import {
   handInSchema,
   moduleCreateSchema,
   moduleEndSchema,
+  noteCreateSchema,
+  noteEditSchema,
   rubricTicksSchema,
 } from '../schemas/lingo/corso';
 import { BY_THE_USER, trashLingoCorso, trashLingoCorsoModulo } from '../trash/trash';
@@ -55,7 +58,7 @@ router.use(async (_req: Request, _res: Response, next: NextFunction) => {
   next((await isSwitchOn('lingo_courses')) ? undefined : new AppError(404, 'Not found'));
 });
 // An id with a NUL byte names nothing (and would be a 500 in the database).
-for (const name of ['id', 'moduloId', 'esameId', 'domandaId']) {
+for (const name of ['id', 'moduloId', 'esameId', 'domandaId', 'notaId']) {
   router.param(name, (_req, _res, next, value: string) => next(hasNoNul(value) ? undefined : new AppError(404, 'Percorso non trovato.')));
 }
 
@@ -173,6 +176,25 @@ router.post('/:id/moduli/:moduloId/ritira', async (req, res) => {
   userSession(req);
   emptySchema.parse(req.body ?? {});
   res.json(await withdrawModule(req.user!.id, req.params.id, req.params.moduloId, today()));
+});
+
+// The learner's own notes on a lesson: the session's alone, as the rest of the study.
+router.post('/:id/moduli/:moduloId/note', async (req, res) => {
+  userSession(req);
+  noControlCharacters(req.body);
+  res.status(201).json(await addNote(req.user!.id, req.params.id, req.params.moduloId, noteCreateSchema.parse(req.body)));
+});
+
+router.patch('/:id/note/:notaId', async (req, res) => {
+  userSession(req);
+  noControlCharacters(req.body);
+  res.json(await editNote(req.user!.id, req.params.id, req.params.notaId, noteEditSchema.parse(req.body).testo));
+});
+
+router.delete('/:id/note/:notaId', async (req, res) => {
+  userSession(req);
+  await deleteNote(req.user!.id, req.params.id, req.params.notaId);
+  res.status(204).end();
 });
 
 router.post('/:id/domande/:domandaId/segnala', async (req, res) => {

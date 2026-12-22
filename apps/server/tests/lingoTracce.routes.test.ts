@@ -180,7 +180,7 @@ describe('GET /api/lingo/simulazioni/tracce', () => {
   });
 
   it.each([
-    ['an unknown subject', 'materia=DIRITTO_TRIBUTARIO'],
+    ['an unknown subject', 'materia=DIRITTO_ALIENO'],
     ['an unknown kind of test', 'tipoProva=ORALE'],
     ['a kind of act that is not a slug', 'sottoTipoAtto=Comparsa%20Risposta'],
     ['a limit of 0', 'limit=0'],

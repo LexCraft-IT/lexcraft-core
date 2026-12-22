@@ -1689,7 +1689,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   made.
   **Communities by subject** (spec §C, D-214, D-267, G-478; migration `20261116100002_forum_communities`;
   `controllers/forumCommunitiesController.ts`, `forum/roles.ts`, `forum/validation.ts`, `forum/appeals.ts`,
-  `forum/reportQueue.ts`): a community is one of Learn's five subjects, a glossa's `materia` places it;
+  `forum/reportQueue.ts`): a community is one of Learn's subjects (`lingo/subjects.ts`, the one table that names them), a glossa's `materia` places it;
   `GET /forum/communities` (listed glosse, `members` = profiles following the subject, moderators and
   validators by their profiles, `withoutSubject`). **Roles per subject** (`forum_subject_roles`): `PUT
   /admin/users/:id/forum-roles { materia, role: moderator | validator, granted, reason }`, owners only,
@@ -2020,7 +2020,8 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   `deleteUserAccount` locks the person's courses before their cards, the order the course trash takes (course,
   modules, cards), and `createCourse` takes the user's row `FOR KEY SHARE` first, so neither deadlocks with it.
   **Studying (S2)**, the user's session only (a token gets 403; none is in the delegated table, so no token ever
-  settles XP): `lingo/courseStudy.ts` — `GET /:id/moduli/:moduloId` (the lesson; an item carries its key,
+  settles XP; the learner's own notes on a block's words too, `lingo/lessonNotes.ts`, `POST …/moduli/:moduloId/note` and `PATCH`/`DELETE
+  /:id/note/:notaId`: hung on the enrolment, never in the structure an assistant reads): `lingo/courseStudy.ts` — `GET /:id/moduli/:moduloId` (the lesson; an item carries its key,
   explanations and the caller's outcome only once answered), `POST …/apri`, `POST …/risposte { domandaId, scelta }`
   (graded on the server; one outcome per item, a retry answers the stored one with `registrata: false`; the first
   answer opens the module), `GET`/`POST …/aperta` (the model answer and rubric once the quiz is whole and, under 70%,

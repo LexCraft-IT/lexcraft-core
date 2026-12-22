@@ -162,5 +162,6 @@ export const LEFT_OUT: Record<string, string> = {
   LingoCorsoModuloStato: ONLINE,
   LingoCorsoEsito: ONLINE,
   LingoCorsoTentativo: ONLINE,
+  LingoCorsoNota: ONLINE,
   LingoCardCompetenza: ONLINE,
 };
