@@ -41,6 +41,9 @@ Critical, read before editing: `app.py`, `tools/norma.py` (models), `tools/text_
   add or move `\n`, and for decisions move a boundary between blocks; it never changes another character. When a
   frozen-text test fails the reader is wrong: never re-record its golden (`tests/test_*_text_frozen.py`).
   Consolidated EU markup has no such guard, so nothing would tell you.
+- **`norma_data` is the key of stored notes.** The web keys notes and highlights on its act fields, date, `allegato`,
+  `numero_articolo` and `parte` (`buildItemKey`). Changing how one is written or completed, even to correct it, orphans
+  the notes made under the old value.
 - **The Akoma Ntoso export is never the display text**: it transliterates every accent. It gives structure,
   and a last-resort text marked `text_source: "akn"`, which is never cached, anchored to, compared or ingested.
 - **A change in the shape of what a reader returns raises the version in its cache key**, or the old entries
@@ -50,7 +53,9 @@ Critical, read before editing: `app.py`, `tools/norma.py` (models), `tools/text_
   stays a year. Which version came back is read from the page, never from the request (gotcha 31).
 - **A source that fails is not «not found».** A timeout, a refusal, a page the reader does not know or a list cut
   short is `fonte_non_raggiungibile` (503) or `non_verificabile`, never an empty list or `inesistente`, and is
-  never cached.
+  never cached. That is the form of decisions, measures and searches; the article routes answer an error with its `code`. Two
+  routes do answer empty: `/fetch_rubriche` (always 200) and `/fetch_act_fingerprints` (`available: false`: the caller
+  refetches everything, never concludes that nothing changed).
 - **Sources are asked gently.** Every request goes through `ThrottledHttpClient` or the source's own gate
   (`SiteGate` for the authorities, HUDOC's and the Massimario portal's pace). Never lower an interval, never
   retry after a 403 or a 429 outside those rules: a source can block the server.
@@ -111,10 +116,13 @@ page or of an export, a regex over a whole text) go in `asyncio.to_thread()`. Pl
 ## Adding things
 
 - **An endpoint** — a route in `NormaController.setup_routes()`, an async handler, `await request.get_json()`,
-  `jsonify()`, failures through `_error_response` (or a fixed `esito` body). Then every place that names routes:
-  the ingress's `@legal` (`infra/ingress/Caddyfile`), the price in `apps/server/src/middleware/scrapeGate.ts`
+  `jsonify()`, failures through `_error_response` (or a fixed `esito` body). Then every place that names routes: for a route the browser calls,
+  `conventions/contract/legal-paths.json` first (a pull request in lexcraft-contracts), then the ingress's `@legal`
+  (`infra/ingress/Caddyfile`), which must equal it, the price in `apps/server/src/middleware/scrapeGate.ts`
   (1 point by default), `SOURCE_ROUTES` and `BODY_FIELDS` in `apps/server/src/local/sources.ts`, and Vite's
-  proxy (`app/vite.config.ts` in lexcraft-web).
+  proxy (`app/vite.config.ts` in lexcraft-web). An internal route goes in none of these, and its name must not start with
+  a path of `@legal`: each is a prefix match, so it would be public. One the desktop's core needs goes in
+  `CORE_ONLY_ROUTES` (same file as `SOURCE_ROUTES`), a security change.
 - **An error** — a class in `tools/exceptions.py` with its `code`; the web words its notice from the code.
 - **A scraper** — a class in `services/` with async `get_document(normavisitata) -> Tuple[str, str]`, the act type
   in `NormaController.get_scraper_for_norma()`, `tools/map.py` if needed, its host in `ALLOWED_HOSTS`.
