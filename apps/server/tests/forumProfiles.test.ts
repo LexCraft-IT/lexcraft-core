@@ -77,7 +77,7 @@ describe('the Forum’s profile', () => {
         [{ ...REAL, realName: 'Ma' }, 'Il nome deve avere da 3 a 80 caratteri'],
         [{ ...REAL, realName: 'Maria B4' }, 'Il nome può contenere solo lettere, spazi, apostrofi, trattini e punti'],
         [{ ...REAL, qualification: 'giudice' }, 'La qualifica non è valida'],
-        [{ ...REAL, materie: ['DIRITTO_TRIBUTARIO'] }, 'La materia non è valida'],
+        [{ ...REAL, materie: ['DIRITTO_ALIENO'] }, 'La materia non è valida'],
         [{ ...PSEUDO, pseudonym: 'ci' }, 'Lo pseudonimo deve avere da 3 a 30 caratteri'],
         [{ ...PSEUDO, pseudonym: 'civil ista' }, 'Lo pseudonimo può contenere solo lettere, cifre, punti, trattini e trattini bassi'],
         // A letter of another alphabet that looks like a Latin one (a Cyrillic «а»): no lookalike names.

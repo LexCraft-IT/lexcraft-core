@@ -1689,7 +1689,7 @@ Express + Prisma. Auth, and the persistence for every user-owned slice.
   made.
   **Communities by subject** (spec §C, D-214, D-267, G-478; migration `20261116100002_forum_communities`;
   `controllers/forumCommunitiesController.ts`, `forum/roles.ts`, `forum/validation.ts`, `forum/appeals.ts`,
-  `forum/reportQueue.ts`): a community is one of Learn's five subjects, a glossa's `materia` places it;
+  `forum/reportQueue.ts`): a community is one of Learn's subjects (`lingo/subjects.ts`, the one table that names them), a glossa's `materia` places it;
   `GET /forum/communities` (listed glosse, `members` = profiles following the subject, moderators and
   validators by their profiles, `withoutSubject`). **Roles per subject** (`forum_subject_roles`): `PUT
   /admin/users/:id/forum-roles { materia, role: moderator | validator, granted, reason }`, owners only,

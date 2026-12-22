@@ -50,7 +50,7 @@ describe('importLingoTracce', () => {
   });
 
   it('has nothing to summarise when the file is refused', async () => {
-    const report = await importLingoTracce([row('2005-civile-atto-1', { materia: 'DIRITTO_TRIBUTARIO' })], { apply: false });
+    const report = await importLingoTracce([row('2005-civile-atto-1', { materia: 'DIRITTO_ALIENO' })], { apply: false });
     expect(report.summary).toEqual({ materia: {}, tipoProva: {}, fonte: {}, testo: {} });
   });
 
@@ -99,7 +99,7 @@ describe('importLingoTracce', () => {
 
   it('refuses the whole file when one row is invalid, naming the row', async () => {
     const report = await importLingoTracce(
-      [row('2005-civile-atto-1'), row('2005-civile-atto-2', { materia: 'DIRITTO_TRIBUTARIO' })],
+      [row('2005-civile-atto-1'), row('2005-civile-atto-2', { materia: 'DIRITTO_ALIENO' })],
       { apply: true }
     );
     expect(report.applied).toBe(false);

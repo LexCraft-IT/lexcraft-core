@@ -1434,12 +1434,37 @@ model SharedEnvironmentVersion {
 // relation to LingoTraccia when it lands.
 // ============================================
 
+// Named and sorted into areas by src/lingo/subjects.ts, which holds the same ids. A value is never removed.
 enum LingoMateria {
   DIRITTO_CIVILE
   DIRITTO_PENALE
   DIRITTO_AMMINISTRATIVO
   DIRITTO_PROCESSUALE_CIVILE
   DIRITTO_PROCESSUALE_PENALE
+  DIRITTO_FAMIGLIA_SUCCESSIONI
+  DIRITTO_COMMERCIALE
+  DIRITTO_CRISI_IMPRESA
+  DIRITTO_BANCARIO_FINANZIARIO
+  DIRITTO_LAVORO
+  DIRITTO_AGRARIO
+  DIRITTO_NAVIGAZIONE_TRASPORTI
+  DIRITTO_SPORTIVO
+  DIRITTO_COSTITUZIONALE
+  DIRITTO_TRIBUTARIO
+  DIRITTO_AMBIENTE_URBANISTICA
+  DIRITTO_IMMIGRAZIONE
+  DIRITTO_SANITARIO
+  DIRITTO_ECCLESIASTICO_CANONICO
+  ORDINAMENTO_DEONTOLOGIA_FORENSE
+  DIRITTO_UNIONE_EUROPEA
+  DIRITTO_INTERNAZIONALE
+  DIRITTO_INTERNAZIONALE_PRIVATO
+  DIRITTO_COMPARATO
+  PROPRIETA_INTELLETTUALE
+  DATI_PERSONALI_TECNOLOGIE
+  STORIA_DEL_DIRITTO
+  TEORIA_DEL_DIRITTO
+  ALTRA_MATERIA
 }
 
 enum LingoTipoProva {
@@ -1940,7 +1965,7 @@ model LingoCorso {
   id                   String       @id @default(uuid())
   autoreId             String       @map("autore_id")
   titolo               String
-  // One of the five subjects (G-363: no new one); the title says what the course is about.
+  // One of the subjects of src/lingo/subjects.ts; the title says what the course is about.
   materia              LingoMateria
   descrizione          String?
   // The programme's count of modules, shown as «8 di 10 moduli»; lowered only by the user («Il programma finisce qui»).

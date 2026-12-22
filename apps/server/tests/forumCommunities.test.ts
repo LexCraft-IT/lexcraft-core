@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { prisma } from '../src/lib/prisma';
+import { SUBJECT_IDS } from '../src/lingo/subjects';
 import { request, app, createTestUser, authHeader, type TestUser, communityLicenceForNewUsers } from './helpers';
 
 // The Forum's licence is not this file's subject: everyone it makes has accepted it (T209).
@@ -351,7 +352,7 @@ describe('the Forum’s communities', () => {
     await glossa(alice, PENALE, 'Una penale');
     await glossa(alice, null, 'Senza materia');
     const res = await request(app).get('/api/forum/communities').set(as(carla));
-    expect(res.body.data).toHaveLength(5);
+    expect(res.body.data.map((c: { materia: string }) => c.materia)).toEqual(SUBJECT_IDS);
     const civil = res.body.data.find((c: { materia: string }) => c.materia === CIVILE);
     expect(civil).toMatchObject({ glosse: 2, members: 5 });
     expect(civil.moderators.map((m: { name: string }) => m.name)).toEqual(['Marco Gialli']);

@@ -101,6 +101,25 @@ function articleOrdinalSuffixes() {
   return suffixes;
 }
 
+// The subjects of Learn, the traces, the glosse and the communities: id, name and area, in the order they are shown.
+function studySubjects() {
+  const source = read('apps', 'server', 'src', 'lingo', 'subjects.ts');
+  const areasAt = source.indexOf('export const SUBJECT_AREAS = {');
+  const listAt = source.indexOf('export const SUBJECTS = [');
+  need(areasAt !== -1 && listAt !== -1, 'SUBJECT_AREAS or SUBJECTS not found in apps/server/src/lingo/subjects.ts');
+  const areas = [...source.slice(areasAt, source.indexOf('\n}', areasAt)).matchAll(/^  (\w+): '([^']+)',$/gm)]
+    .map((m) => ({ id: m[1], label: m[2] }));
+  const lines = source.slice(listAt, source.indexOf('\n]', listAt)).split('\n').slice(1);
+  const subjects = lines.map((line) => {
+    const m = line.match(/^  \{ id: '(\w+)', label: '([^']+)', area: '(\w+)' \},$/);
+    need(m, `SUBJECTS: a line of apps/server/src/lingo/subjects.ts is not one subject: ${line}`);
+    need(areas.some((area) => area.id === m[3]), `SUBJECTS: ${m[1]} is in no known area`);
+    return { id: m[1], label: m[2], area: m[3] };
+  });
+  need(subjects.length > 5, `SUBJECTS has ${subjects.length} rows, expected more than 5`);
+  return { areas, subjects };
+}
+
 export function buildPins() {
   const pins = {
     version: 1,
@@ -113,6 +132,7 @@ export function buildPins() {
     annex_headings: mapTable('ANNEX_HEADINGS', 0),
     decision_families: decisionFamilies(),
     article_ordinal_suffixes: articleOrdinalSuffixes(),
+    study_subjects: studySubjects(),
   };
   return JSON.stringify(pins, null, 2) + '\n';
 }

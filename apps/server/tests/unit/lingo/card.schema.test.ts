@@ -71,7 +71,7 @@ describe('lingoCardCreateSchema', () => {
   });
 
   it('refuses an unknown subject', () => {
-    expect(lingoCardCreateSchema.safeParse(card({ materia: 'DIRITTO_TRIBUTARIO' })).success).toBe(false);
+    expect(lingoCardCreateSchema.safeParse(card({ materia: 'DIRITTO_ALIENO' })).success).toBe(false);
   });
 
   it('takes a card without a norm, about its institute alone (T209)', () => {

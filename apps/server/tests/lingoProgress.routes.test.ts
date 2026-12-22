@@ -1,6 +1,7 @@
 import type { LingoCardStato, LingoMateria } from '../src/lib/db';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SUBJECT_IDS } from '../src/lingo/subjects';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
 import { exchangeCode, startAuthorization, tokenExchange } from './oauth/oauthHelpers';
 import { addDays, daysBetween, romeDay, startOfRomeDay } from '../src/lingo/studyDay';
@@ -60,7 +61,7 @@ async function delegated(user: TestUser) {
   return { Authorization: `Bearer ${exchanged.body.access_token}` };
 }
 
-const SUBJECTS = ['DIRITTO_CIVILE', 'DIRITTO_PENALE', 'DIRITTO_AMMINISTRATIVO', 'DIRITTO_PROCESSUALE_CIVILE', 'DIRITTO_PROCESSUALE_PENALE'];
+const SUBJECTS = [...SUBJECT_IDS];
 
 describe('the progress read', () => {
   let alice: TestUser;
