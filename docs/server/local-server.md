@@ -54,6 +54,16 @@ query, a body or the token. The whole contract is the header of `src/local/main.
 change there runs `tests/local/guards.test.ts`, `tests/local/entry.test.ts`,
 `tests/local/entryOnline.test.ts` and `tests/local/sourcesForward.test.ts`.
 
+## The calculators for the lawyer's AI
+
+`src/local/calculators/` (spec `2026-12-21-app-calculators-design.md`, G-837, G-838, G-872): which of mcp-legal-it's local tools
+the lawyer's AI may use. `catalog.ts` is the allow-list, with the page's words, and a change there is a security change;
+`choice.ts` keeps the choice in `_lexcraft_meta` (none kept: all on; one that cannot be read: none), over the bundle's
+`legal-it/catalog.json`, without which there are no calculators and the web shows no page. The page alone changes it
+(`/api/local/calculators`, the window's port); the AI applications' channel reads it and records which ran, by name.
+`files.ts` holds the folder of the files four of them write in clear: the user's alone, emptied after seven days, all of it when
+the local file is new.
+
 ## Tests on the encrypted local file
 
 `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of
