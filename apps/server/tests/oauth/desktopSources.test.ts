@@ -277,9 +277,9 @@ describe('the glosse, read-only, with community:read (G-659, glosse (b))', () =>
 
     // On the web the admin reads the quotation; from the app, as any member, it is withheld.
     const web = await request(app).get('/api/article-discussions/feed').set(authHeader(alice));
-    expect(inFeed(web.body)).toEqual({ quote: 'principio di diritto', withheld: false });
+    expect(inFeed(web.body)).toEqual({ quote: 'principio di diritto', start: 120, withheld: false });
     const device = await glosse(app_.access, '/api/article-discussions/feed');
-    expect(inFeed(device.body)).toEqual({ quote: null, withheld: true });
+    expect(inFeed(device.body)).toEqual({ quote: null, start: 120, withheld: true });
     expect((await glosse(app_.access, `/api/article-discussions/${id}`)).body.passageWithheld).toBe(true);
     expect((await request(app).get(`/api/article-discussions/${id}`).set(authHeader(alice))).body.passageWithheld).toBe(false);
 

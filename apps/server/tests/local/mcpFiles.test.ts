@@ -340,6 +340,6 @@ describe('asking the lawyer, through the channel', () => {
 
     const reader = await setUp('read');
     expect((await reader.ask()).body.error).toBe('mcp_read_only');
-    expect((await request(reader.listener).get(CONNECTION_PATH).set(reader.auth)).body).toEqual({ access: 'read' });
+    expect((await request(reader.listener).get(CONNECTION_PATH).set(reader.auth)).body).toEqual({ access: 'read', glosses: false });
   });
 });

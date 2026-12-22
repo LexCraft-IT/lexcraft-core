@@ -35,9 +35,19 @@ export function reachableFiled(): { AND?: [{ OR: [{ dossierId: null }, { dossier
   return practicesInApp() ? { AND: [{ OR: [{ dossierId: null }, { dossier: { is: { kind: 'studio' } } }] }] } : {};
 }
 
+/**
+ * The dossiers Work holds a practice on, trashed or not, for the desktop app's AI applications (T216): never listed to
+ * them, whatever their kind says. Empty online and for anyone else.
+ */
+export async function practiceDossiersHidden(req: Request): Promise<{ id?: { notIn: string[] } }> {
+  if (practicesInApp() || !req.delegation) return {};
+  const held = await prisma.$queryRaw<Array<{ id: string }>>`SELECT DISTINCT "dossier_id" AS "id" FROM "work_practices"`;
+  return held.length ? { id: { notIn: held.map((row) => row.id) } } : {};
+}
+
 /** The kind a new dossier takes when the body names none. */
-export function defaultDossierKind(): 'lavoro' | 'studio' {
-  return practicesInApp() ? 'studio' : 'lavoro';
+export function defaultDossierKind(req?: Request): 'lavoro' | 'studio' {
+  return practicesInApp() || req?.delegation ? 'studio' : 'lavoro';
 }
 
 // A dossier's id as Express routes it: the path matched without regard to case, the segment decoded (`%70` is `p`),
@@ -54,9 +64,15 @@ function dossierIdOf(req: Request): string | undefined {
   }
 }
 
-async function isPractice(userId: string, dossierId: string): Promise<boolean> {
+async function isPractice(userId: string, dossierId: string, channel = false): Promise<boolean> {
   const row = await prisma.dossier.findFirst({ where: { id: dossierId, userId }, select: { kind: true } });
-  return row !== null && row.kind !== 'studio';
+  if (row === null) return false;
+  if (row.kind !== 'studio') return true;
+  // In the desktop app, for its AI applications (T216): a dossier Work holds a practice on, trashed or not, is a
+  // practice whatever its kind says (the window can change a kind; a practice's facts must not follow it here).
+  if (!channel) return false;
+  const held = await prisma.$queryRaw<Array<{ one: number }>>`SELECT 1 AS "one" FROM "work_practices" WHERE "dossier_id" = ${dossierId} LIMIT 1`;
+  return held.length > 0;
 }
 
 /**
@@ -67,11 +83,13 @@ async function isPractice(userId: string, dossierId: string): Promise<boolean> {
  * a practice as a target by the query that reads it (`reachableDossiers`). Online only.
  */
 export async function practiceGate(req: Request, res: Response, next: NextFunction): Promise<void> {
-  if (!practicesInApp() || !req.user) return next();
+  // In the desktop app, for its AI applications on the study routes too (`channelDelegation`, T216): a practice is
+  // Work's, reached through Work's routes, never through a dossier's.
+  if ((!practicesInApp() && !req.delegation) || !req.user) return next();
   const dossierId = dossierIdOf(req);
   if (!dossierId) return next();
   try {
-    if (await isPractice(req.user.id, dossierId)) {
+    if (await isPractice(req.user.id, dossierId, !practicesInApp() && Boolean(req.delegation))) {
       res.status(404).json({ detail: 'Dossier not found' });
       return;
     }
@@ -83,7 +101,12 @@ export async function practiceGate(req: Request, res: Response, next: NextFuncti
   next();
 }
 
-/** Online a body may not ask for a practice (G-800): `POST` and `PUT /dossiers`. */
-export function refusePracticeKind(kind: unknown): void {
-  if (practicesInApp() && kind === 'lavoro') throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
+/** The desktop app's AI applications: a practice is made with Work's tools, not as a dossier (T216). */
+export const PRACTICES_IN_WORK = 'Le pratiche dei clienti si gestiscono con gli strumenti di Work: da qui solo dossier di studio.';
+
+/** Online a body may not ask for a practice (G-800), nor an AI application of the desktop app: `POST` and `PUT /dossiers`. */
+export function refusePracticeKind(kind: unknown, req?: Request): void {
+  if (kind !== 'lavoro') return;
+  if (practicesInApp()) throw new AppError(403, PRACTICES_IN_APP, 'practice_in_app');
+  if (req?.delegation) throw new AppError(403, PRACTICES_IN_WORK, 'practice_in_app');
 }

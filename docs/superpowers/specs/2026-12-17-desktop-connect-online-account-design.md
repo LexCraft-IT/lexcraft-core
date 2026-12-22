@@ -1,9 +1,10 @@
 # Connecting the desktop app to a LexCraft online account (T201)
 
-Status: draft for the owner, 17 Dec 2026. The requests are the owner's («serve comunque un modo per connettere il
+Status: built (core #974, web #269, app #52, T201). Written as a draft for the owner, 17 Dec 2026. The requests are the owner's («serve comunque un modo per connettere il
 profilo locale a quello lexcraft web, per vedere le glosse della comunità»; «Mi piacevano i link a forum e learn») and
 Luca's report (from the local profile to one's own account without losing the local data; offload the sources to
-LexCraft's servers; recover the disk space of the local sources). The points marked **to decide** wait for an answer.
+LexCraft's servers; recover the disk space of the local sources). The points marked **to decide** were decided and built with the same pull requests (the local sources' space:
+`/api/local/sources/space` and `/api/local/sources/clear` in `apps/server/src/local/account.ts`).
 
 ## What connecting is, and what it is not
 

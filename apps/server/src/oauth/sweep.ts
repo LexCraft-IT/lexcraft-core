@@ -1,8 +1,16 @@
 import { prisma } from '../lib/prisma';
 import { DESKTOP_SOFTWARE_ID } from './config';
 
-const DAY = 24 * 60 * 60 * 1000;
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
 export const UNUSED_CLIENT_LIFETIME_MS = 7 * DAY;
+/**
+ * A client known by the address of its metadata document (CIMD, `oauth/cimd/`) that has no grant and no sign-in
+ * underway lives an hour from its document's last good reading (which is what its `created_at` holds): its row is
+ * only a copy of a document that is read again at the next sign-in, and anyone who publishes documents can have rows
+ * made, far faster than registration allows.
+ */
+export const UNUSED_CIMD_CLIENT_LIFETIME_MS = HOUR;
 /** How long the dates of a rotated refresh token, and an expired access token, are kept: a day. */
 export const SPENT_TOKEN_DATES_MS = DAY;
 /** How long a dead chain, and a revoked connection with its device's registration, are kept: thirty days. */
@@ -34,7 +42,8 @@ const CHUNK = 500;
  *   with every token of it, the spent ones included;
  * - a revoked connection goes thirty days after its revocation, with its tokens and codes, and with the device's
  *   registration when it was the desktop app's, nothing else holds it and no sign-in is underway on it (G-678);
- * - a client registered more than seven days ago that never obtained a grant (spec 4.2), or whose last grant went.
+ * - a client registered more than seven days ago that never obtained a grant (spec 4.2), or whose last grant went;
+ * - a CIMD client an hour past its document's last good reading, with no grant.
  */
 export async function sweepOAuth(now = new Date()): Promise<void> {
   const dayAgo = new Date(now.getTime() - SPENT_TOKEN_DATES_MS);
@@ -62,6 +71,14 @@ export async function sweepOAuth(now = new Date()): Promise<void> {
   await prisma.oAuthClient.deleteMany({
     where: {
       createdAt: { lt: new Date(now.getTime() - UNUSED_CLIENT_LIFETIME_MS) },
+      grants: { none: {} },
+      ...noSignInUnderway(now),
+    },
+  });
+  await prisma.oAuthClient.deleteMany({
+    where: {
+      id: { startsWith: 'https://' },
+      createdAt: { lt: new Date(now.getTime() - UNUSED_CIMD_CLIENT_LIFETIME_MS) },
       grants: { none: {} },
       ...noSignInUnderway(now),
     },

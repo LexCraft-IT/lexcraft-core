@@ -234,7 +234,12 @@ export class EntryHasNoText extends Error {}
 export class RecitalHasNoText extends Error {}
 /** A norm entry whose stored content names no act or article: its data are incomplete, not a note. */
 export class EntryUnreadable extends Error {}
-export class TextUnavailable extends Error {}
+export class TextUnavailable extends Error {
+  /** The sentence for the person, when the desktop app's switch says why (`SourceUnavailable.copy`). */
+  constructor(message: string, readonly copy?: string) {
+    super(message);
+  }
+}
 /** The source says it has no such article or decision: asking again will not help. */
 export class SourceHasNoText extends Error {}
 
@@ -256,7 +261,7 @@ export async function readEntryText(item: Entry, signal: AbortSignal = AbortSign
     if (item.itemType === 'norm') return await readNorm(item.content, signal);
     if (item.itemType === 'sentenza') return await readDecision(item.content, signal);
   } catch (error) {
-    if (error instanceof SourceUnavailable) throw new TextUnavailable(error.message);
+    if (error instanceof SourceUnavailable) throw new TextUnavailable(error.message, error.copy);
     throw error;
   }
   throw new EntryHasNoText();
@@ -294,6 +299,29 @@ async function readNorm(content: unknown, signal: AbortSignal): Promise<EntryTex
   };
 }
 
+/** The identity the Python API answers with: the key the web's anchors live under is made from it. */
+export type FoundDecision = { corte: string; numero: number; anno: number; archivio?: string; sede?: string; provvedimento?: string };
+
+/**
+ * One decision read from the Python API (`POST /fetch_decision`) with its projection: a decision the courts do not
+ * have throws `SourceHasNoText`, any other answer without a text `TextUnavailable`. Also the Forum's check of a
+ * shared passage (`forum/passageCheck.ts`).
+ */
+export async function fetchDecision(
+  reference: Record<string, unknown>, signal: AbortSignal,
+): Promise<{ testo: DecisionText; found: FoundDecision; projection: string }> {
+  const { status, data } = await postLegalApi('/fetch_decision', reference, { signal });
+  if (status === 404 && data.esito === 'non_trovata') throw new SourceHasNoText();
+  const testo = data.testo as DecisionText | undefined;
+  const found = data.identita as FoundDecision | undefined;
+  if (status !== 200 || data.esito !== 'trovata' || !testo || typeof testo !== 'object' || !found) {
+    throw new TextUnavailable(`fetch_decision ${status}`);
+  }
+  const projection = decisionProjection(testo);
+  if (!projection) throw new TextUnavailable('fetch_decision: no text');
+  return { testo, found, projection };
+}
+
 async function readDecision(content: unknown, signal: AbortSignal): Promise<EntryText> {
   let identity;
   try {
@@ -312,19 +340,29 @@ async function readDecision(content: unknown, signal: AbortSignal): Promise<Entr
     // the ECtHR: the day of the judgment is part of the identity
     ...(identity.data ? { data: identity.data } : {}),
   };
-  const { status, data } = await postLegalApi('/fetch_decision', reference, { signal });
-  if (status === 404 && data.esito === 'non_trovata') throw new SourceHasNoText();
-  const testo = data.testo as DecisionText | undefined;
-  const found = data.identita as { corte: string; numero: number; anno: number; archivio?: string; sede?: string; provvedimento?: string } | undefined;
-  if (status !== 200 || data.esito !== 'trovata' || !testo || typeof testo !== 'object' || !found) {
-    throw new TextUnavailable(`fetch_decision ${status}`);
-  }
-  const projection = decisionProjection(testo);
-  if (!projection) throw new TextUnavailable('fetch_decision: no text');
+  const { testo, found, projection } = await fetchDecision(reference, signal);
   const display = DECISION_BLOCKS.map(([key, name]) => [name, stripEdges(testo[key] ?? '')] as const)
     .filter(([, text]) => text !== '')
     .map(([name, text]) => `${name}\n${text}`)
     .join('\n\n');
   // web `DecisionReadingSurface`: the anchors live under the answer's identity, with no article.
   return { kind: 'sentenza', projection, display, wireKey: wireNormaKey(decisionKeyOf(found), ''), inForce: true };
+}
+
+/** The key under which the web stores a note or a highlight on an entry, or null when the entry takes none. */
+export function wireKeyOfEntry(itemType: string, content: unknown): string | null {
+  try {
+    if (itemType === 'norm') {
+      if (isRecitalContent(content)) return null;
+      const norma = normaOfContent(content);
+      return norma ? wireNormaKey(buildItemKey(norma), uniqueArticleIdFromNorma(norma)) : null;
+    }
+    if (itemType === 'sentenza') {
+      const { _dossierMeta: _meta, ...stored } = content && typeof content === 'object' ? (content as Record<string, unknown>) : {};
+      return wireNormaKey(decisionKeyOf(parseDecisionItemContent(stored)), '');
+    }
+  } catch {
+    // An entry that names nothing readable takes no anchors.
+  }
+  return null;
 }
