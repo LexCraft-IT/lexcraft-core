@@ -29,8 +29,14 @@ unavoidable, and it never holds a security fix.
    "Commands"). A branch rebases on `develop` when `develop` moves; it does not
    merge `develop` in.
 4. `git push -u origin feat/thing`, then a pull request into `develop`.
-5. CI must be green: GitHub refuses the merge until every CI job has
-   passed. On the paths in "Review" below, GitHub asks the other developer
+5. CI must be green, every job of it. GitHub refuses the merge only for the
+   checks its ruleset requires; «Local mode», «Server images», «Production
+   deploy scripts and stack», the audits and CodeQL are not among them, so
+   GitHub would let them through red or still running: wait for them, and do
+   not merge on a red one (G-853). On a pull request into `develop`, «Local
+   mode» runs on Linux, and on Windows when it touches what differs between
+   systems; macOS runs after the merge and on a pull request into `main`
+   (`scripts/ci/local_mode_systems.sh`, G-854). On the paths in "Review" below, GitHub asks the other developer
    for a review; it does not wait for it.
 6. Merge it yourself with a merge commit titled `merge: feat/thing — what it
    changes`. The branch is deleted automatically. The title is what the
@@ -114,7 +120,9 @@ that carries its note (G-604).
 
 A release is cut when the owners say so. The checklist, in order:
 
-1. **Suites.** `develop` is green in CI, and every suite in the root
+1. **Suites.** The last commit of `develop` has a complete, green CI run, macOS and
+   Windows included (a newer push cancels the run before it, and a pull request does
+   not run macOS), and every suite in the root
    `CLAUDE.md` ("Commands") passes on a checkout of it — MERL-T's in CI or
    against a disposable database.
 2. **Browser.** A pass on `http://localhost:5173` through the main flows:
