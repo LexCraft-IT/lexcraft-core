@@ -175,7 +175,8 @@ Italgiure serves the last five years. CeRDEF adds the older tax decisions.
 are the same decision and not the same characters. So:
 - the server records, for a decision in a dossier or with marks, the origin and the fingerprint of the text they were taken
   on; when the text served has another fingerprint, the page says so and lists the marks that do not land
-  (`UnmatchedAnchors`), none deleted, none moved;
+  (`UnmatchedAnchors`), none deleted, none moved. A dossier item keeps the two in its content; a mark made outside a
+  dossier needs them on its own row, so this step has a small migration, reserved like the others;
 - nothing is re-anchored by likeness: rule 23 allows no fuzzy match.
 
 **The archive, civil or criminal.** The key needs it, two decisions of one year can share a number, and CeRDEF's line says
@@ -210,7 +211,7 @@ A POST of the advanced form in a session, 50 rows at a time, the answer in XML i
 - The form has already changed once. The page must say «CeRDEF non risponde come previsto», never show an empty list.
 
 **In the lawyer's hands**: the tax decisions are in «Ricerca giurisprudenza» with a filter of their own, in the decisions'
-reader, in dossiers (the existing `sentenza` item, so no migration is expected). **MCP**: no new tool; the tools for decisions
+reader, in dossiers (the existing `sentenza` item: no new item type). **MCP**: no new tool; the tools for decisions
 read the new court.
 
 ## 7. Pull requests
@@ -220,7 +221,7 @@ read the new court.
 | 1 | Transposition and «Pubblicato in GU» | 1 | 1 | 1 | 1 |
 | 2 | Gazzetta: reader and summary; search; dossier item and marks | 1 | 3 (one with a migration) | 2 | 1 |
 | 3 | Bills: progress; then text, item and marks | 1 | 2 (one with a migration) | 2 | 1 |
-| 4 | CeRDEF: tax courts; then the Cassazione | 1 | 2 | 1 | 0–1 |
+| 4 | CeRDEF: tax courts; then the Cassazione | 1 | 2 (one with a migration) | 1 | 0–1 |
 
 About 20 in all. Each source is finished, web and app, before the next begins, and can be released alone. The first
 measurement of each row of §10 comes before its code.
