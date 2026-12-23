@@ -33,11 +33,11 @@ _NOT_THE_ARTICLE = re.compile(r"preamble|formula|conclusion|signature|note-akn|a
 _PRE_COMMA = "article-pre-comma-text-akn"
 _HEADING = "article-heading-akn"
 #: The date and place that close an act, printed in no block of their own.
-_CLOSING = re.compile(r"\s*(?:Dato|Data)\s+a\s|\s*Roma,")
+_CLOSING = re.compile(r"\s*(?:(?:Dato|Data)\s+a\s[^\d]{1,60}|Roma,\s*(?:addì\s*)?)\d{1,2}\s*[°º]?\s+[a-z]+\s+\d{4}", re.I)
 #: A comma's printed number, which opens a line: «1. », «(( 1-bis. », «[1.», «1.((COMMA ABROGATO …))». Inside a
 #: line it is a citation («articoli 270-bis.1 e 416-bis.» and the link «1» after it), and so is a number that closes a
-#: bracket at its start («…, n. 64, art.», then «25)»: art. 100 d.P.R. 380/2001).
-_COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies))?\.(?!\))", re.I | re.M)
+#: bracket at its start («…, n. 64, art.», then «25)»: art. 100 d.P.R. 380/2001); «((1.))» is an amended number.
+_COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies))?\.(?!\)(?!\)))", re.I | re.M)
 _BLOCKS = frozenset({"div", "span", "h1", "h2", "h3", "p", "pre", "table"})
 
 
