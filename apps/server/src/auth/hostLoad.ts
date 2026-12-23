@@ -33,12 +33,17 @@ export class LoadGate {
 
   /** One measurement against the limit in force. */
   record(percent: number | null, limit: number | null, now: number): void {
-    // Measurements apart by more than the stale time say nothing of what happened between them.
-    if (this.last && now - this.last.at > LOAD_STALE_MS) this.since = null;
-    if (limit !== this.limit) {
-      // Another limit is another question: what was over the old one may be under this one.
-      this.limit = limit;
+    // Measurements apart by more than the stale time say nothing of what happened between them: the gate starts again,
+    // open, as it has been answering since the last one went stale.
+    if (this.last && now - this.last.at > LOAD_STALE_MS) {
       this.closed = false;
+      this.since = null;
+    }
+    if (limit !== this.limit) {
+      // Another limit is another question, and what was over the old one may be under this one: open, unless the new
+      // one is stricter still.
+      this.closed = this.closed && this.covers(limit);
+      this.limit = limit;
       this.since = null;
     }
     if (percent === null) return;
@@ -56,6 +61,11 @@ export class LoadGate {
     }
   }
 
+  /** Whether what is over the limit measured against is over this one too. */
+  private covers(limit: number | null): boolean {
+    return limit !== null && this.limit !== null && limit <= this.limit;
+  }
+
   /** The last measurement, while it still says something about now. */
   reading(now: number): number | null {
     return this.last && now - this.last.at <= LOAD_STALE_MS ? this.last.percent : null;
@@ -63,7 +73,7 @@ export class LoadGate {
 
   /** Whether the load closes sign-up, under the limit in force: never without a fresh measurement. */
   isClosed(limit: number | null, now: number): boolean {
-    return this.closed && limit !== null && limit === this.limit && this.reading(now) !== null;
+    return this.closed && this.covers(limit) && this.reading(now) !== null;
   }
 }
 

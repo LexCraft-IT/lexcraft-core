@@ -15,7 +15,7 @@ vi.mock('../src/utils/ntfy', () => ({
 
 import { app, authHeader, createTestUser, prisma, request } from './helpers';
 import { hostLoad, LOAD_CLOSES_AFTER_MS } from '../src/auth/hostLoad';
-import { forgetSignupStatus } from '../src/auth/signupSeats';
+import { countSeats, forgetSignupStatus } from '../src/auth/signupSeats';
 import { checkSignup } from '../src/auth/signupMonitor';
 
 /** The limited seats (G-874, spec 2026-12-23-signup-seats-design). */
@@ -109,6 +109,36 @@ describe('the seats', () => {
     expect(await status()).toEqual({ open: false });
   });
 
+  it.each(['confirmed', 'new'])('the seat of an address that is %s comes back at the same moment, link asked again or not', async (kind) => {
+    if (kind === 'confirmed') await createTestUser('target');
+    const before = (await countSeats()).taken;
+    await request(app).post('/api/auth/register').set(from()).send({ email: 'target@test.local', username: 'probe', password: PASSWORD });
+    await request(app).post('/api/auth/resend-verification').set(from()).send({ email: 'target@test.local' });
+    const day = 24 * 3600_000;
+    expect((await countSeats(prisma, new Date(Date.now() + 7 * day - 60_000))).taken).toBe(before + 1);
+    expect((await countSeats(prisma, new Date(Date.now() + 7 * day + 60_000))).taken).toBe(before);
+  });
+
+  it.each(['confirmed', 'unconfirmed', 'new'])('one name asked twice at once is told the same with an address that is %s', async (kind) => {
+    if (kind === 'confirmed') await createTestUser('target');
+    if (kind === 'unconfirmed') await signUp('target');
+    for (let round = 0; round < 5; round++) {
+      const twice = () => request(app).post('/api/auth/register').set(from())
+        .send({ email: kind === 'new' ? `fresh-${round}@test.local` : 'target@test.local', username: `twin-${round}`, password: PASSWORD });
+      const answers = await Promise.all([twice(), twice()]);
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 400]);
+    }
+  });
+
+  it('refused under the lock do not count as failed sign-ins of the address', async () => {
+    const user = await createTestUser('colleague');
+    await setLimits(2);
+    const ip = from();
+    const answers = await Promise.all(Array.from({ length: 9 }, (_, i) => signUp(`office-${i}`, ip)));
+    expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
+    expect((await request(app).post('/api/auth/login').set(ip).send({ email: user.email, password: 'test-password' })).status).toBe(200);
+  });
+
   it('free a held username’s seat after seven days', async () => {
     await prisma.usernameHold.create({ data: { username: 'old-hold', createdAt: new Date(Date.now() - 8 * 24 * 3600_000) } });
     await setLimits(1);
@@ -148,9 +178,15 @@ describe('the load', () => {
   });
 
   it('without a measurement leaves the seats alone to decide', async () => {
-    await setLimits(5, 80);
+    await setLimits(2, 80);
+    // Closed by the load, then no measurement for longer than one says anything.
+    const start = Date.now() - 10 * 60_000;
+    for (let at = start; at <= start + LOAD_CLOSES_AFTER_MS; at += 30_000) hostLoad.record(120, 80, at);
+    expect(hostLoad.isClosed(80, start + LOAD_CLOSES_AFTER_MS)).toBe(true);
     await checkSignup(new Date(), null);
-    expect((await signUp('unmeasured')).status).toBe(200);
+    expect((await signUp('unmeasured-1')).status).toBe(200);
+    expect((await signUp('unmeasured-2')).status).toBe(200);
+    expect((await signUp('unmeasured-3')).status).toBe(403);
   });
 });
 
@@ -198,6 +234,17 @@ describe('the alerts', () => {
     expect(alerts.sent).toHaveLength(2);
     expect(alerts.sent[1][0]).toContain('posti finiti');
     expect(alerts.sent.flat().join(' ')).not.toContain('@');
+  });
+
+  it('do not say sign-up reopened while the seats are finished', async () => {
+    await createTestUser('both');
+    await setLimits(1, 80);
+    let at = Date.now();
+    for (const end = at + LOAD_CLOSES_AFTER_MS; at <= end; at += 30_000) await checkSignup(new Date(at), 120);
+    for (const end = at + 11 * 60_000; at <= end; at += 30_000) await checkSignup(new Date(at), 20);
+    const titles = alerts.sent.map(([title]) => title);
+    expect(titles).toContain('LexCraft: carico rientrato');
+    expect(titles).not.toContain('LexCraft: iscrizioni riaperte');
   });
 
   it('tell when the load closes sign-up and when it reopens', async () => {

@@ -24,17 +24,19 @@ export async function readLimits(db: Db = prisma): Promise<SignupLimits> {
 }
 
 /**
- * The seats taken: every account, and every username held in the last seven days by a sign-up whose email already had
- * an account. Without the holds, a sign-up on the last seat would tell whether the address was new (sign-up closes) or
- * not (it stays open).
+ * The seats taken: the confirmed accounts, the unconfirmed ones for seven days from their sign-up, and for as long every
+ * username held by a sign-up whose email already had an account. The holds and the one term are what keep the seats from
+ * telling who has an account: a sign-up takes a seat, and gives it back at the same moment, whether its address was new
+ * or not. So the term is the sign-up's, never the last link's (which keeps the account itself longer, `unverifiedSweep`):
+ * asking for another link would otherwise prolong a new account's seat and not a hold's.
  */
 export async function countSeats(db: Db = prisma, now: Date = new Date()) {
+  const recent = { gte: new Date(now.getTime() - UNVERIFIED_ACCOUNT_DAYS * DAY_MS) };
   const accounts = await db.user.count();
-  const unconfirmed = await db.user.count({ where: { isVerified: false } });
-  const held = await db.usernameHold.count({
-    where: { createdAt: { gte: new Date(now.getTime() - UNVERIFIED_ACCOUNT_DAYS * DAY_MS) } },
-  });
-  return { accounts, unconfirmed, held, taken: accounts + held };
+  const confirmed = await db.user.count({ where: { isVerified: true } });
+  const unconfirmed = await db.user.count({ where: { isVerified: false, createdAt: recent } });
+  const held = await db.usernameHold.count({ where: { createdAt: recent } });
+  return { accounts, unconfirmed, held, taken: confirmed + unconfirmed + held };
 }
 
 export type ClosedBy = 'seats' | 'load';

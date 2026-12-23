@@ -42,8 +42,12 @@ describe('the load closes sign-up only when it lasts', () => {
     expect(gate.isClosed(null, now)).toBe(false);
     expect(gate.isClosed(80, now + LOAD_STALE_MS + 1)).toBe(false);
     expect(gate.reading(now + LOAD_STALE_MS + 1)).toBeNull();
-    gate.record(95, 90, now + STEP);
-    expect(gate.isClosed(90, now + STEP)).toBe(false);
+    // A stricter limit keeps it closed at once; a wider one opens it.
+    expect(gate.isClosed(70, now)).toBe(true);
+    gate.record(95, 70, now + STEP);
+    expect(gate.isClosed(70, now + STEP)).toBe(true);
+    gate.record(95, 90, now + 2 * STEP);
+    expect(gate.isClosed(90, now + 2 * STEP)).toBe(false);
   });
 
   it('does not count as time over the limit the time nobody measured', () => {
@@ -51,6 +55,17 @@ describe('the load closes sign-up only when it lasts', () => {
     gate.record(95, 80, 0);
     gate.record(95, 80, LOAD_CLOSES_AFTER_MS * 2);
     expect(gate.isClosed(80, LOAD_CLOSES_AFTER_MS * 2)).toBe(false);
+  });
+});
+
+describe('after a gap in the measurements', () => {
+  it('the gate that was closed starts again, open', () => {
+    const gate = new LoadGate();
+    const now = hold(gate, 95, 80, 0, LOAD_CLOSES_AFTER_MS);
+    expect(gate.isClosed(80, now)).toBe(true);
+    const later = now + LOAD_STALE_MS + STEP;
+    gate.record(10, 80, later);
+    expect(gate.isClosed(80, later)).toBe(false);
   });
 });
 

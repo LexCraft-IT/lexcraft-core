@@ -198,10 +198,10 @@ async function userByEmail(email: string) {
 }
 
 /** A username is taken by an account, or held by a sign-up whose email already had one (`UsernameHold`). */
-async function usernameTaken(username: string): Promise<boolean> {
+async function usernameTaken(username: string, db: Pick<Prisma.TransactionClient, 'user' | 'usernameHold'> = prisma): Promise<boolean> {
   const [user, hold] = await Promise.all([
-    prisma.user.findUnique({ where: { username }, select: { id: true } }),
-    prisma.usernameHold.findUnique({ where: { username }, select: { username: true } }),
+    db.user.findUnique({ where: { username }, select: { id: true } }),
+    db.usernameHold.findUnique({ where: { username }, select: { username: true } }),
   ]);
   return Boolean(user || hold);
 }
@@ -242,16 +242,31 @@ export const register = async (req: Request, res: Response) => {
   const hashedPassword = await hashPassword(password);
   if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
 
+  // The name is looked for again under the lock: of two sign-ups at once with one name the second is told, whether the
+  // first made an account or only held the name.
+  const write = async <T>(change: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> => {
+    try {
+      return await withSeat(async (tx) => {
+        if (await usernameTaken(username, tx)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
+        return change(tx);
+      });
+    } catch (error) {
+      // The last seat went between the door and the lock: not a failed attempt of this address (`routes/auth.ts`).
+      if (error instanceof AppError && error.code === 'signup_closed') res.locals.notAFailedAttempt = true;
+      throw error;
+    }
+  };
+
   const existing = await userByEmail(email);
   if (existing) {
     if (existing.isVerified) {
-      await withSeat((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
+      await write((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
       mailTokenLater(existing, 'password_reset', alreadyRegisteredMail);
     } else {
       // The account takes this sign-up's password and username: whoever confirms it is the one who knows the password,
       // and keeps the name they chose, not one someone else registered the address with. The old name stays held.
       try {
-        await withSeat(async (tx) => {
+        await write(async (tx) => {
           await tx.usernameHold.createMany({ data: [{ username: existing.username }], skipDuplicates: true });
           await tx.usernameHold.deleteMany({ where: { username } });
           await tx.user.update({ where: { id: existing.id }, data: { password: hashedPassword, username } });
@@ -269,7 +284,7 @@ export const register = async (req: Request, res: Response) => {
 
   let created: { id: string; email: string };
   try {
-    created = await withSeat((tx) => tx.user.create({
+    created = await write((tx) => tx.user.create({
       data: { email, username, password: hashedPassword, isActive: !requireAdminApproval(), isVerified: false },
       select: { id: true, email: true },
     }));
@@ -278,7 +293,7 @@ export const register = async (req: Request, res: Response) => {
     // mailed by the other one).
     if (isUniqueClash(error)) {
       if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
-      await withSeat((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
+      await write((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
       res.status(200).json(MAIL_SENT_ANSWER);
       return;
     }

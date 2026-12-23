@@ -129,7 +129,7 @@ function countFailedAttempts(options: { perAccount: boolean; perUser?: boolean; 
       console.error('[auth] attempts limiter error (fail-open):', err instanceof Error ? err.message : err);
     }
     res.on('finish', () => {
-      if (res.statusCode >= 400) return;
+      if (res.statusCode >= 400 && !res.locals.notAFailedAttempt) return;
       for (const [limiter, key] of counted) {
         limiter.reward(key, 1).catch((err: unknown) => {
           console.error('[auth] attempts limiter reward failed:', err instanceof Error ? err.message : err);

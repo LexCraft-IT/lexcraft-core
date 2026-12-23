@@ -1,7 +1,7 @@
 import { prisma } from '../lib/prisma';
 import { sendAlert } from '../utils/ntfy';
 import { hostLoad, readHostLoad } from './hostLoad';
-import { SIGNUP_SETTINGS_ID, countSeats, readLimits } from './signupSeats';
+import { SIGNUP_SETTINGS_ID, countSeats } from './signupSeats';
 
 /** From this share of the seats on, the people who look after the machines are told. */
 export const NEAR_FULL = 0.8;
@@ -23,6 +23,7 @@ let failing = false;
 async function alert(title: string, message: string): Promise<boolean> {
   try {
     await sendAlert(title, message);
+    console.log(`[signup] ${title}. ${message}`);
     failing = false;
     return true;
   } catch (error) {
@@ -38,26 +39,29 @@ async function alert(title: string, message: string): Promise<boolean> {
  * repeat an alert; it is written only once the alert has gone, so one that failed is tried again.
  */
 export async function checkSignup(now: Date = new Date(), load: number | null = readHostLoad()): Promise<void> {
-  const { seats, loadLimit } = await readLimits();
+  const row = await prisma.signupSettings.findUnique({ where: { id: SIGNUP_SETTINGS_ID } });
+  const seats = row?.seats ?? null;
+  const loadLimit = row?.loadLimit ?? null;
   hostLoad.record(load, loadLimit, now.getTime());
+  if (!row) return; // never set: nothing closes, nothing to tell
+
+  const { taken, unconfirmed } = await countSeats(prisma, now);
+  const level = levelOf(taken, seats);
 
   const loadClosed = hostLoad.isClosed(loadLimit, now.getTime());
   if (loadClosed !== toldLoadClosed) {
-    const words = loadClosed
-      ? ['LexCraft: iscrizioni chiuse per carico', `Carico al ${load ?? '?'}%, soglia ${loadLimit}%. Riaprono da sole quando scende.`]
-      : ['LexCraft: iscrizioni riaperte', 'Il carico non le tiene più chiuse.'];
-    console.log(`[signup] load gate ${loadClosed ? 'closed' : 'open'}`);
+    let words = ['LexCraft: iscrizioni riaperte', 'Il carico non le tiene più chiuse.'];
+    if (loadClosed) {
+      words = ['LexCraft: iscrizioni chiuse per carico', `Carico al ${load ?? '?'}%, soglia ${loadLimit}%. Riaprono da sole quando scende.`];
+    } else if (level === 'full') {
+      words = ['LexCraft: carico rientrato', 'Le iscrizioni restano chiuse: i posti sono finiti.'];
+    }
     if (await alert(words[0], words[1])) toldLoadClosed = loadClosed;
   }
 
-  const row = await prisma.signupSettings.findUnique({ where: { id: SIGNUP_SETTINGS_ID }, select: { alerted: true } });
-  if (!row) return; // never set: nothing to tell
-  const { taken, unconfirmed } = await countSeats(prisma, now);
-  const level = levelOf(taken, seats);
   if (level === row.alerted) return;
   if (RANK[level] > RANK[row.alerted as SeatsLevel]) {
     const title = level === 'full' ? 'LexCraft: posti finiti, iscrizioni chiuse' : 'LexCraft: posti quasi finiti';
-    console.log(`[signup] seats ${level}: ${taken} of ${seats}`);
     if (!(await alert(title, `Occupati ${taken} posti su ${seats}, di cui ${unconfirmed} da confermare.`))) return;
   }
   await prisma.signupSettings.update({ where: { id: SIGNUP_SETTINGS_ID }, data: { alerted: level } });
