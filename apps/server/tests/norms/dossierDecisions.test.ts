@@ -33,6 +33,7 @@ const READINGS: Record<string, unknown> = {
     { riferimento: { corte: 'consiglio_di_stato', sezione: 'plenaria', numero, anno } }])),
   'Cons. Stato, n. 5/2018': { riferimento: { corte: 'consiglio_di_stato', numero: 5, anno: 2018 } },
   'Cons. Stato, Ad. plen., n. 2270/2019': { riferimento: { corte: 'consiglio_di_stato', sezione: 'plenaria', numero: 2270, anno: 2019 } },
+  'Cons. Stato, sez. VI, decr., n. 12/2020': { riferimento: { corte: 'consiglio_di_stato', sezione: 'VI', tipo: 'decreto', numero: 2012, anno: 2020 } },
   'Cass. SU 4444/2024': { riferimento: { corte: 'cassazione', sezione: 'U', numero: 4444, anno: 2024 } },
   'TAR Lazio, n. 1234/2020': { riferimento: { corte: 'tar', regione: 'Lazio', numero: 1234, anno: 2020, tipo: 'ordinanza' } },
   'Cons. Stato, ord. n. 3000/2019': { riferimento: { corte: 'consiglio_di_stato', numero: 3000, anno: 2019, tipo: 'ordinanza' } },
@@ -130,6 +131,11 @@ function stubPythonApi(fetchDelayMs = 0) {
     if (corte === 'consiglio_di_stato' && numero === 2270 && sezione === 'plenaria') {
       return [200, { esito: 'ambigua', candidati: [
         { identita: { corte, provvedimento: 'sent', numero, anno }, attributi: { tipo: 'sentenza', sezione: 'VI' } }] }];
+    }
+    if (numero === 2012) {
+      return [200, { esito: 'ambigua', candidati: [
+        { identita: { corte, provvedimento: 'ddec', numero, anno }, attributi: { tipo: 'decreto', sezione: 'IV' } },
+        { identita: { corte, provvedimento: 'dpre', numero, anno }, attributi: { sezione: 'VI' } }] }];
     }
     if (numero === 4444) {
       const [status, answer] = found({ identita: { corte, archivio: 'penale', numero, anno }, attributi: { sezione: '4', tipo: 'sentenza' } });
@@ -308,6 +314,14 @@ describe('POST /api/dossiers/:id/decisions', () => {
     expect(noPlenary.detail).toBe('Con questo numero e anno la fonte dà Cons. Stato, sez. VI, sent., n. 2270/2019, che non corrisponde a tutta la citazione: se è questa, scrivila così.');
     expect(notUnited.candidates).toEqual(['Cass. pen., sez. IV, sent., n. 4444/2024']);
     expect(await prisma.dossierItem.count()).toBe(0);
+  });
+
+  it('never gives as a citation to write a measure whose kind it cannot name', async () => {
+    const { body } = await addDecisions(alice, dossierId, ['Cons. Stato, sez. VI, decr., n. 12/2020']);
+    expect(body.results[0].outcome).toBe('ambiguous');
+    expect(body.results[0].candidates).toEqual(['Cons. Stato, sez. IV, decr., n. 2012/2020']);
+    expect(body.results[0].detail).toContain('Cons. Stato, sez. VI, n. 2012/2020 (altro tipo di provvedimento)');
+    expect(body.results[0].detail).toContain('si apre e si salva da LexCraft');
   });
 
   it('asks for the kind or the seat when an administrative reference names several decisions', async () => {

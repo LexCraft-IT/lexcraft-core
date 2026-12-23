@@ -293,3 +293,19 @@ async def test_the_section_s_own_measure_is_offered_beside_another_section_s():
 def test_a_section_s_suffix_after_any_dash(dash):
     reading = read_decision_citation(f"TAR Lazio, Roma, sez. III{dash}quater, n. 79/2020").to_dict()
     assert reading["riferimento"]["sezione"] == "III-quater"
+
+
+async def test_a_kind_named_leaves_out_the_section_s_other_kinds():
+    """Sez. VI, decr., n. 12/2020: the Sesta's sentenza with that number is not offered for a decree."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 4"), r("DPRE"), r("SENT")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VI", tipo="decreto"))
+    assert [c.identita.provvedimento for c in outcome.candidati] == ["ddec", "dpre"]
+    alone = FakeAdmin({"Consiglio di Stato": [r("DPRE")]})
+    outcome = await resolver(alone).resolve(ref(corte="consiglio_di_stato", sezione="VI", tipo="decreto"))
+    assert outcome.esito == "ambigua"  # never «does not exist»
+
+
+async def test_a_plenary_judgment_named_as_one_is_not_its_decree():
+    admin = FakeAdmin({"Consiglio di Stato": [r("DCOL", sezione="SEZIONE P"), plenary()]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="plenaria", tipo="sentenza"))
+    assert outcome.decisione.identita.provvedimento == "aple"

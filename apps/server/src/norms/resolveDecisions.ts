@@ -205,16 +205,19 @@ function notFound(data: Json): DecisionResolution {
   return { outcome: 'unavailable', detail: UNAVAILABLE };
 }
 
+/** False for a measure whose kind has no name in a citation: the citation, written again, would name another one. */
+const isTellable = (d: DecisionItemContent): boolean => (
+  !isAdminCourt(d.corte) || d.sezione === 'plenaria' || kindFamily(d.provvedimento) !== null);
+
 /** The source has that number, but not for the section or the kind the words name: offered, never taken for it. */
 function notTheOneCited(decision: DecisionItemContent): DecisionResolution {
   const cited = citeDecision(decision);
-  // A kind with no name of its own is not in the citation, so writing it again would ask again.
-  const tellable = !isAdminCourt(decision.corte) || decision.sezione === 'plenaria' || kindFamily(decision.provvedimento) !== null;
+  const tellable = isTellable(decision);
   return {
     outcome: 'ambiguous',
     detail: `Con questo numero e anno la fonte dà ${cited}, che non corrisponde a tutta la citazione: `
       + (tellable ? 'se è questa, scrivila così.' : 'se è questa, aprila in LexCraft e salvala da lì.'),
-    candidates: [cited],
+    ...(tellable ? { candidates: [cited] } : {}),
   };
 }
 
@@ -247,11 +250,16 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
     const candidates = data.candidati
       .map((c) => (isObject(c) ? itemFrom(c.identita, c.attributi) : null))
       .filter((c): c is DecisionItemContent => c !== null);
-    const cited = candidates.map((c) => citeDecision(c));
     if (candidates.length === 1) return notTheOneCited(candidates[0]);
+    const cited = candidates.filter(isTellable).map((c) => citeDecision(c));
+    const untold = candidates.filter((c) => !isTellable(c)).map((c) => citeDecision(c));
     return {
       outcome: 'ambiguous',
-      detail: `Più decisioni con questo numero e anno: ${cited.join('; ')}. ${tellApart(reference, candidates)}`,
+      detail: [
+        `Più decisioni con questo numero e anno: ${[...cited, ...untold.map((c) => `${c} (altro tipo di provvedimento)`)].join('; ')}.`,
+        tellApart(reference, candidates),
+        ...(untold.length ? ['Quella di altro tipo si apre e si salva da LexCraft: la citazione da sola non la distingue.'] : []),
+      ].join(' '),
       ...(cited.length ? { candidates: cited } : {}),
     };
   }

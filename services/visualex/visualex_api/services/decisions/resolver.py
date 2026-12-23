@@ -362,7 +362,9 @@ class Resolver:
                 # The Adunanza plenaria numbers its own: a section's decision with the same number is another
                 # one, offered but never opened in its place (Ad. plen. 5/2018 opened the Sesta's 5/2018).
                 # It has decrees too, with numbers of their own: no kind named is its judgment, when it has one.
-                kinds = FAMIGLIE.get(ref.tipo or "", ()) or (ga.PLENARY_KIND,)
+                kinds = FAMIGLIE.get(ref.tipo or "sentenza", ())
+                if ref.tipo in (None, "sentenza"):
+                    kinds = (*kinds, ga.PLENARY_KIND)
                 hits = [(d, r) for d, r in plenary if d.identita.provvedimento in kinds] or plenary
                 if not hits and measures:
                     return Outcome("ambigua", candidati=list({d.identita.key(): d for d, _ in measures}.values()))
@@ -370,9 +372,13 @@ class Resolver:
                 of_section = [(d, r) for d, r in hits if d.sezione == section]
                 if of_section:
                     hits = of_section  # the section named tells two measures of one kind apart
-                elif hits and any(d.sezione == section for d, _ in measures):
-                    # that section has the number, with a kind the words do not name: both are offered
-                    hits += [(d, r) for d, r in measures if d.sezione == section]
+                else:
+                    # That section has the number with a kind the words do not name, or (a kind named) with one
+                    # no family holds yet (DPRE, a president's decree): offered beside the others, never picked.
+                    own = [(d, r) for d, r in measures if d.sezione == section
+                           and (ref.tipo is None or ga.family_of(d.identita.provvedimento) is None)]
+                    if own:
+                        return Outcome("ambigua", candidati=list({d.identita.key(): d for d, _ in hits + own}.values()))
             elif ref.tipo in (None, "sentenza"):
                 # the words name neither: both have that number, so the reader chooses
                 hits += [(d, r) for d, r in plenary if d.identita.provvedimento == ga.PLENARY_KIND and (d, r) not in hits]
