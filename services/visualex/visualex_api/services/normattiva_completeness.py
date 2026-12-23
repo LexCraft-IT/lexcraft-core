@@ -24,22 +24,24 @@ from typing import List, Literal, Optional, Tuple
 #: What an article's text can lack: some of its words, or its rubrica alone.
 Missing = Literal["testo", "rubrica"]
 
-_BODY = re.compile(r"""<div\b[^>]*\bclass\s*=\s*["'][^"']*\bbodyTesto\b""", re.I)
-#: The page's own «articolo precedente / successivo» bar, which follows the body: where broken
-#: markup never closes the body (c.p. artt. 519-555), the walk stops here.
-_AFTER_BODY = re.compile(r"""<div\b[^>]*\bclass\s*=\s*["'][^"']*\bjustify-content-between\b""", re.I)
+_BODY = re.compile(r"""<div\b[^<>]*\bclass\s*=\s*["'][^"'<>]*\bbodyTesto\b""", re.I)
+#: The page's own «articolo precedente / successivo» bar, which follows the body. Where the page has it,
+#: the article ends there and not at the body's last `</div>`: broken markup closes the body too late
+#: (c.p. artt. 519-555) or could close it too early.
+_AFTER_BODY = re.compile(r"""<div\b[^<>]*\bclass\s*=\s*["'][^"'<>]*\bjustify-content-between\b""", re.I)
 _NOT_THE_ARTICLE = re.compile(r"preamble|formula|conclusion|signature|note-akn|aggiornamento")
 _PRE_COMMA = "article-pre-comma-text-akn"
+_HEADING = "article-heading-akn"
 #: The date and place that close an act, printed in no block of their own.
 _CLOSING = re.compile(r"\s*(?:Dato|Data)\s+a\s|\s*Roma,")
-#: A comma's printed number, which opens a line: «1. », «(( 1-bis. », «1.((COMMA ABROGATO …))». Inside a
-#: line it is a citation («articoli 270-bis.1 e 416-bis.» and the link «1» after it).
-_COMMA_NUMBER = re.compile(r"^[ (]*\d{1,4}(?: ?- ?[a-z]+)?\.", re.I | re.M)
+#: A comma's printed number, which opens a line: «1. », «(( 1-bis. », «[1.», «1) », «1.((COMMA ABROGATO …))». Inside a
+#: line it is a citation («articoli 270-bis.1 e 416-bis.» and the link «1» after it), and so is «231.)» at its start.
+_COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies))?[.)](?!\))", re.I | re.M)
 _BLOCKS = frozenset({"div", "span", "h1", "h2", "h3", "p", "pre", "table"})
 
 
 #: The tags `untangle_links` weighs: the links, and the blocks a link must not cut across.
-_LINK_OR_BLOCK = re.compile(r"<(/?)(a|div|span|h[1-6]|p)\b[^>]*>", re.I)
+_LINK_OR_BLOCK = re.compile(r"<(/?)(a|div|span|h[1-6]|p)\b[^<>]*>", re.I)
 
 
 def _letters(text: str) -> str:
@@ -49,8 +51,10 @@ def _letters(text: str) -> str:
 class _BodyText(HTMLParser):
     """The runs of text of `div.bodyTesto`, each with the classes of the blocks around it."""
 
-    def __init__(self) -> None:
+    def __init__(self, to_the_end: bool = False) -> None:
+        """`to_the_end`: what is fed ends where the article does, so an early `</div>` closes nothing."""
         super().__init__(convert_charrefs=True)
+        self._to_the_end = to_the_end
         self.runs: List[Tuple[str, str]] = []
         self._open: List[Tuple[str, str]] = []
         self._closed = False
@@ -60,7 +64,7 @@ class _BodyText(HTMLParser):
             return
         if tag in _BLOCKS:
             self._open.append((tag, dict(attrs).get("class") or ""))
-        elif tag == "br" and self._open:
+        elif tag == "br":
             self.runs.append((self._classes(), "\n"))
 
     def handle_endtag(self, tag):
@@ -72,10 +76,10 @@ class _BodyText(HTMLParser):
                 break
             if self._open[at][0] == "div":
                 break  # an inline block never closes the division it is in
-        self._closed = not self._open
+        self._closed = not self._open and not self._to_the_end
 
     def handle_data(self, data):
-        if not self._closed and self._open:
+        if not self._closed:
             self.runs.append((self._classes(), " ".join(f"|{data}|".split())[1:-1]))
 
     def _classes(self) -> str:
@@ -87,12 +91,21 @@ def _article_runs(page: str) -> List[Tuple[str, str]]:
     if body is None:
         return []
     after = _AFTER_BODY.search(page, body.end())
-    reader = _BodyText()
+    reader = _BodyText(to_the_end=after is not None)
     reader.feed(page[body.start():after.start() if after else len(page)])
     reader.close()
-    return [(classes, text) for classes, text in reader.runs
-            if not _NOT_THE_ARTICLE.search(classes)
-            and not (classes.strip() == "bodyTesto" and _CLOSING.match(text))]
+    runs = []
+    closing = False
+    for classes, text in reader.runs:
+        if _NOT_THE_ARTICLE.search(classes):
+            continue
+        if classes.strip() in ("", "bodyTesto"):
+            # The act's date and what is signed under it, when no block of their own holds them.
+            closing = closing or _CLOSING.match(text) is not None
+            if closing:
+                continue
+        runs.append((classes, text))
+    return runs
 
 
 def opens_a_comma(text: str) -> bool:
@@ -110,8 +123,11 @@ def missing_text(page: str, served: str) -> Optional[Missing]:
     # and a short run of it, found further on by chance, would move the search past the commi.
     runs = _article_runs(page)
     before = [run for classes, run in runs if _PRE_COMMA in classes]
-    if any(_letters(run) not in text for run in before):
-        if opens_a_comma("".join(before)):
+    # A number alone there is a note's mark («((275))», art. 242 c.p.p.), not words.
+    if any(_letters(run) not in text for run in before if not _letters(run).isdigit()):
+        # With a rubrica of its own in the heading, what stands before the commi is the article's text.
+        headed = any(_letters(run) for classes, run in runs if _HEADING in classes)
+        if headed or opens_a_comma("".join(before)):
             return "testo"
         rubrica_only = True
     at = 0
@@ -149,6 +165,8 @@ def untangle_links(page: str) -> str:
             start, end, before = links.pop()
             if depth != before:
                 drop += [(start, end), (tag.start(), tag.end())]
-    for start, end in sorted(drop, reverse=True):
-        page = page[:start] + page[end:]
-    return page
+    kept, at = [], 0
+    for start, end in sorted(drop):
+        kept.append(page[at:start])
+        at = end
+    return "".join(kept) + page[at:]

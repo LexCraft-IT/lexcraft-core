@@ -2,7 +2,7 @@ import asyncio
 import re
 from datetime import timedelta
 import warnings
-from typing import Tuple, Optional, Union, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple, Union
 
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
 from aiocache import cached, Cache
@@ -482,6 +482,18 @@ class NormattivaScraper(BaseScraper):
         log.warning("Article text is incomplete")
         return first
 
+    def _blocks_before_the_commi(self, corpo: Tag) -> List[Tag]:
+        """The blocks that stand before the first comma and hold none, in order. One of any other shape
+        is left out: put first it would double or displace commi. The text then stays incomplete, and
+        its answer says so."""
+        blocks = []
+        for block in corpo.find_all('div', class_=[self.selectors.AKN_BEFORE_COMMI, self.selectors.AKN_COMMA_DIV]):
+            if self.selectors.AKN_COMMA_DIV in block.get('class', []):
+                break
+            if block.find(class_=self.selectors.AKN_COMMA_DIV) is None:
+                blocks.append(block)
+        return blocks
+
     @staticmethod
     def _rubrica_line(block_text: str) -> str:
         """A rubrica on one line, as the heading writes it. An amendment's «((» that opens on the commi
@@ -577,7 +589,7 @@ class NormattivaScraper(BaseScraper):
             # (art. 533 c.p.p.) or, with no heading of its own, the rubrica (art. 280 c.p.p.). Asked for
             # only when the text lacks words without it (`estrai_testo`).
             if before_commi:
-                for block in corpo.find_all('div', class_=self.selectors.AKN_BEFORE_COMMI):
+                for block in self._blocks_before_the_commi(corpo):
                     block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
                     if article_title or opens_a_comma(block_text):
                         final_text += block_text.strip() + '\n\n'

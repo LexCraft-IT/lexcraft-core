@@ -88,6 +88,24 @@ def test_a_text_that_stays_incomplete_is_the_first_one(scraper, monkeypatch):
     assert scraper.estrai_testo(page(ART_420)) == first == "Art. 420\n(Costituzione delle parti)"
 
 
+BEFORE = '<div class="article-pre-comma-text-akn">1. Uno.</div>'
+
+
+@pytest.mark.parametrize("inner,text", [
+    # one lost block can be read, the other cannot: nothing moves
+    (BEFORE + '<div class="art-comma-div-akn">2. Due.</div><div class="a-block-of-tomorrow">3. Tre.</div>', "Art. 7\n\n2. Due."),
+    # commi inside the block: read before the others they would come twice
+    ('<div class="article-pre-comma-text-akn">1. Uno.<div class="art-comma-div-akn">2. Due.</div></div>', "Art. 7\n\n2. Due."),
+    # the block between two commi: read first it would stand out of its place
+    ('<div class="art-comma-div-akn">2. Due.</div>' + BEFORE + '<div class="art-comma-div-akn">3. Tre.</div>',
+     "Art. 7\n\n2. Due.\n\n3. Tre."),
+])
+def test_a_shape_the_second_reading_cannot_place_is_left_and_said(scraper, inner, text):
+    html = f'<html><body><div class="bodyTesto"><h2 class="article-num-akn">Art. 7</h2>{inner}</div></body></html>'
+    assert scraper.estrai_testo(html) == text
+    assert missing_text(html, text) == "testo"
+
+
 def test_a_failing_second_reading_leaves_the_first(scraper, monkeypatch):
     def boom(html):
         raise RuntimeError("boom")
