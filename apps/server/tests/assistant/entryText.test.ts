@@ -98,6 +98,10 @@ describe('a part of a split article (G-387 (a))', () => {
     // The article page that lists the parts has left the API's cache: the part is still said.
     expect(partialNoticeOf({ testo_parziale: true, parti: null, norma_data: { parte: '701-800' } }))
       .toBe('testo parziale: commi 701-800 dell’articolo, diviso in parti');
+    // Words of the article are missing: never worded as a split (art. 420 c.p.p.).
+    expect(partialNoticeOf({ testo_parziale: true, testo_mancante: 'testo', parti: [], norma_data: {} }))
+      .toBe('testo incompleto: manca una parte dell’articolo, leggerlo su Normattiva');
+    expect(partialNoticeOf({ testo_parziale: false, testo_mancante: 'rubrica', parti: [], norma_data: {} })).toBeUndefined();
     expect(partialNoticeOf({ testo_parziale: false, parti: [], norma_data: {} })).toBeUndefined();
   });
 });
