@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { LingoMateria, Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { logModeration } from '../forum/moderationLog';
+import { profileSchema } from '../forum/profiles';
 import { moderatesSubject, readRoles } from '../forum/roles';
 import { issueMessage } from '../utils/validationMessage';
 import { createLingoCard } from './cards';
@@ -43,6 +44,11 @@ export interface ImportCardsOptions {
   author: string;
   /** Who hides the replaced cards; needed only when the file replaces some. */
   moderator?: string;
+  /**
+   * The name the cards are signed with, as the author's Forum profile: a pseudonym, created with the cards when the
+   * author has no profile. The one way to a reserved name such as «LexCraft», which the Forum's own form refuses.
+   */
+  signAs?: string;
   /** The declaration every proposal makes: no personal data of clients or third parties in these cards. */
   noPersonalData: boolean;
   apply: boolean;
@@ -82,6 +88,9 @@ function inputOf(row: Row) {
   return cardInputSchema.parse({ ...fields, ancore: ancore.map((riferimento) => ({ riferimento })), sentenze: sentenze.map((riferimento) => ({ riferimento })) });
 }
 
+/** A pseudonym's profile; «altro» is what the Forum calls no qualification of the list, and the cards do not show it. */
+const profileOf = (pseudonym: string) => ({ identity: 'pseudonym' as const, pseudonym, qualification: 'altro' as const, materie: [] });
+
 type Tx = Prisma.TransactionClient;
 type OldCard = { materia: LingoMateria; istituto: string; stato: string; nascosta_il: Date | null };
 
@@ -99,10 +108,22 @@ async function peopleProblems(tx: Tx, rows: Row[], options: ImportCardsOptions) 
   const problems: string[] = [];
   const person = (username: string) => tx.user.findUnique({ where: { username }, select: { id: true, isActive: true } });
   const author = await person(options.author);
+  let needsProfile = false;
   const text = await currentText(tx, 'PROPOSTA_SCHEDA');
   if (!author?.isActive) problems.push(`l’account «${options.author}» non esiste o non è attivo`);
   else if (!(await hasAccepted(tx, author.id, text.id))) {
     problems.push(`«${options.author}» non ha accettato la versione ${text.versione} del testo per chi pubblica: va accettata dall’interfaccia`);
+  }
+  if (author && options.signAs !== undefined) {
+    const name = options.signAs;
+    const profile = await tx.forumProfile.findUnique({ where: { userId: author.id }, select: { pseudonym: true, nameWithdrawnAt: true } });
+    const [other] = await tx.$queryRaw<{ taken: boolean }[]>`
+      SELECT EXISTS (SELECT 1 FROM forum_profiles WHERE lower(pseudonym) = lower(${name}) AND user_id <> ${author.id})
+          OR EXISTS (SELECT 1 FROM users WHERE lower(username) = lower(${name})) AS taken`;
+    if (!profileSchema.safeParse(profileOf(name)).success) problems.push(`«${name}» non può essere uno pseudonimo`);
+    else if (other.taken) problems.push(`«${name}» è già il nome di un altro account o profilo`);
+    else if (profile && (profile.pseudonym !== name || profile.nameWithdrawnAt)) problems.push(`«${options.author}» ha già un profilo del Forum con un altro nome`);
+    needsProfile = !profile;
   }
   if (!options.noPersonalData) problems.push('manca la dichiarazione che le schede non contengono dati personali (--no-personal-data)');
   let moderatorId: string | null = null;
@@ -117,7 +138,7 @@ async function peopleProblems(tx: Tx, rows: Row[], options: ImportCardsOptions) 
       moderatorId = moderator.id;
     }
   }
-  return { problems, authorId: author?.id ?? null, textId: text.id, moderatorId };
+  return { problems, authorId: author?.id ?? null, textId: text.id, moderatorId, needsProfile };
 }
 
 /**
@@ -270,6 +291,7 @@ export async function importLingoCards(input: unknown, options: ImportCardsOptio
       // Read again where it is written: the sources took minutes, and the notice or a role may have changed.
       const people = await peopleProblems(tx, rows, options);
       if (people.problems.length > 0) throw new Error(people.problems.join('; '));
+      if (people.needsProfile) await tx.forumProfile.create({ data: { userId: people.authorId!, ...profileOf(options.signAs!) } });
       const now = new Date();
       for (const { row, input: card } of ready) {
         const { id } = await createLingoCard(people.authorId!, card, tx, null, null, { id: cardIdFromKey(row.id), generataConIa: true });

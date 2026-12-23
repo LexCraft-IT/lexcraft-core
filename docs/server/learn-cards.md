@@ -132,9 +132,10 @@ it would lead the vote.
 ### Publishing the newsroom's cards
 
 `lingo/importCards.ts`, run by `node dist/utils/importLingoCards.js <file.json> --author <username>
-[--moderator <username>] [--no-personal-data] [--apply]` (`npx tsx src/utils/importLingoCards.ts` in a checkout). Without
+[--sign-as <name>] [--moderator <username>] [--no-personal-data] [--apply]` (`npx tsx src/utils/importLingoCards.ts` in a checkout). Without
 `--apply` it checks everything and writes nothing. The checks are a proposal's own, the acceptance of the current notice
-included, which the author gives in the interface; the daily limit alone does not apply and no XP is credited. Every
+included, which the author gives in the interface; the daily limit alone does not apply and no XP is credited. `--sign-as` gives
+the author, when they have none, the Forum profile the cards are signed with, reserved names («LexCraft») included. Every
 decision's label must be of the court, formation, number and year cited, or the file is refused. A source that does not
 answer is asked again every thirty seconds, for
 twelve minutes: a pass over 150 cards makes about 500 of the 1,000 calls the reader takes in ten minutes from one address,

@@ -83,7 +83,7 @@ export const getOwnProfile = async (req: Request, res: Response) => {
 export const putOwnProfile = async (req: Request, res: Response) => {
   const data = parseItalian(profileSchema, req.body);
   const userId = req.user!.id;
-  if (data.identity === 'pseudonym' && isReservedPseudonym(data.pseudonym, req.user!.isAdmin)) throw new AppError(400, MESSAGES.reserved);
+  if (data.identity === 'pseudonym' && isReservedPseudonym(data.pseudonym)) throw new AppError(400, MESSAGES.reserved);
   const answer = await withDailyLimit('edit', userId, () => prisma.$transaction(async (tx) => {
     // The account row, then the profile row: an owner's decision on the profile (which locks it) never
     // lands between this read and the change.

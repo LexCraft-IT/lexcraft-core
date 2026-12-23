@@ -111,13 +111,13 @@ describe('the AI label and the validation’s numbers', () => {
     expect((await request(app).put('/api/admin/shared-environments/nessuno/ai-generated').set(authHeader(judge)).send({ aiGenerated: true })).status).toBe(404);
   });
 
-  it('the newsroom takes the name «LexCraft», and its AI dossiers are signed with it; nobody else’s profile is shown', async () => {
+  it('the newsroom’s AI dossiers are signed with its profile’s name, as its cards are; nobody else’s profile is shown', async () => {
     const profile = (who: TestUser, pseudonym: string) =>
       request(app).put('/api/forum/profile').set(authHeader(who)).send({ identity: 'pseudonym', pseudonym, qualification: 'altro', materie: [] });
     expect((await profile(alice, 'LexCraft')).status).toBe(400);
     await prisma.user.update({ where: { id: judge.id }, data: { isAdmin: true, lingoValidatore: false } });
-    expect((await profile(judge, 'moderatore')).status).toBe(400);
-    expect((await profile(judge, 'LexCraft')).status).toBe(200);
+    expect((await profile(judge, 'LexCraft')).status).toBe(400);
+    await prisma.forumProfile.create({ data: { userId: judge.id, identity: 'pseudonym', pseudonym: 'LexCraft', qualification: 'altro', materie: [] } });
     expect((await profile(alice, 'aquila')).status).toBe(200);
 
     const item = (userId: string, title: string, aiGenerated: boolean) =>
