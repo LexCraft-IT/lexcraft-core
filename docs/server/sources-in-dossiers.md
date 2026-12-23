@@ -118,7 +118,8 @@ and nothing is stored for it. `postLegalApi` takes the budget's signal in place 
 30-second timeout. Outcomes: `added`, `already_present` (by the decision's key, against the
 dossier's `sentenza` items and earlier references: `POST /items` itself checks none),
 `not_recognised`, `court_not_supported` (with the `court` the words name), `ambiguous` (the
-candidates' citations in `detail`, and what to add: the archive, a TAR's seat or the kind; the same citations
+candidates' citations in `detail`, and what to add: the archive, a TAR's seat, the section or the kind; also
+one decision alone, when it is of another section than the one named, `sezione_diversa`; the same citations
 as a list in `candidates`, which the MCP's one-call dossier names, D8 S1), `does_not_exist` (`non_trovata` with motivo `inesistente`;
 a penal suggestion in `detail`), `unavailable` (the source down, a timeout, and `fuori_archivio`
 or `anno_parziale`, which the source cannot verify). Each stored decision is what the item
