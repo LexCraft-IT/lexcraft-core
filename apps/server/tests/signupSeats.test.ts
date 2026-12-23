@@ -14,6 +14,7 @@ vi.mock('../src/utils/ntfy', () => ({
 }));
 
 import { app, authHeader, createTestUser, prisma, request } from './helpers';
+import { issueToken } from '../src/auth/authTokens';
 import { hostLoad, LOAD_CLOSES_AFTER_MS } from '../src/auth/hostLoad';
 import { countSeats, forgetSignupStatus } from '../src/auth/signupSeats';
 import { checkSignup } from '../src/auth/signupMonitor';
@@ -28,6 +29,11 @@ const setLimits = (seats: number | null, loadLimit: number | null = null) =>
   prisma.signupSettings.upsert({
     where: { id: 'signup' }, create: { id: 'signup', seats, loadLimit }, update: { seats, loadLimit },
   });
+const HOUR = 3600_000;
+/** Confirmed accounts, `n` of them: seats taken without a sign-up. */
+const fill = (n: number) => prisma.user.createMany({
+  data: Array.from({ length: n }, (_, i) => ({ email: `full-${i}@test.local`, username: `full-${i}`, password: 'x', isVerified: true })),
+});
 const status = async () => {
   forgetSignupStatus();
   return (await request(app).get('/api/auth/signup-status').set(from())).body;
@@ -61,24 +67,82 @@ describe('the seats', () => {
   });
 
   it('close sign-up once taken, unconfirmed accounts included, and open again when raised', async () => {
-    await setLimits(2);
+    await fill(8);
+    await setLimits(10);
     expect((await signUp('seat-1')).status).toBe(200);
     expect((await signUp('seat-2')).status).toBe(200);
     const refused = await signUp('seat-3');
     expect(refused.status).toBe(403);
     expect(refused.body.error).toBe('signup_closed');
-    expect(await prisma.user.count()).toBe(2);
+    expect(await prisma.user.count()).toBe(10);
     expect(await status()).toEqual({ open: false });
-    await setLimits(3);
+    await setLimits(15);
     expect((await signUp('seat-3')).status).toBe(200);
   });
 
   it('are never passed by sign-ups at once', async () => {
-    await setLimits(3);
+    await fill(17);
+    await setLimits(20);
     const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => signUp(`race-${i}`)));
     expect(answers.filter((a) => a.status === 200)).toHaveLength(3);
     expect(answers.filter((a) => a.status === 403 && a.body.error === 'signup_closed')).toHaveLength(9);
-    expect(await prisma.user.count()).toBe(3);
+    expect(await prisma.user.count()).toBe(20);
+  });
+
+  it('go to sign-ups nobody confirmed for a fifth at most, at once too; a confirmation makes room', async () => {
+    await setLimits(20);
+    const answers = await Promise.all(Array.from({ length: 12 }, (_, i) => signUp(`fake-${i}`)));
+    expect(answers.filter((a) => a.status === 200)).toHaveLength(4);
+    expect(answers.filter((a) => a.body.error === 'signup_closed')).toHaveLength(8);
+    expect(await status()).toEqual({ open: false });
+    const { id } = await prisma.user.findFirstOrThrow();
+    await prisma.user.update({ where: { id }, data: { isVerified: true } });
+    expect((await signUp('real')).status).toBe(200);
+    expect((await signUp('one-more')).status).toBe(403);
+    await prisma.user.updateMany({ where: { isVerified: false }, data: { createdAt: new Date(Date.now() - 24 * HOUR - 1000) } });
+    expect((await signUp('next-day')).status).toBe(200);
+  });
+
+  describe('confirming late', () => {
+    async function lateSignUp(hoursAgo: number) {
+      await signUp('late');
+      const user = await prisma.user.update({ where: { email: 'late@test.local' }, data: { createdAt: new Date(Date.now() - hoursAgo * HOUR) } });
+      await prisma.authToken.deleteMany({ where: { userId: user.id } });
+      const token = await issueToken(user.id, 'email_verification');
+      return (ip = from()) => request(app).post('/api/auth/verify-email').set(ip).send({ token, password: PASSWORD });
+    }
+
+    it('needs a free seat after 24 hours, says so, and leaves the link usable', async () => {
+      const confirm = await lateSignUp(25);
+      await fill(5);
+      await setLimits(5);
+      const ip = from();
+      for (let i = 0; i < 12; i++) {
+        const refused = await confirm(ip);
+        expect(refused.status).toBe(403);
+        expect(refused.body.error).toBe('seats_full');
+      }
+      expect((await prisma.user.findUniqueOrThrow({ where: { email: 'late@test.local' } })).isVerified).toBe(false);
+      await setLimits(6);
+      expect((await confirm(ip)).status).toBe(200);
+      expect((await countSeats()).taken).toBe(6);
+    });
+
+    it('has its seat within 24 hours, even with none left', async () => {
+      const confirm = await lateSignUp(23);
+      await fill(5);
+      await setLimits(5);
+      expect((await confirm()).status).toBe(200);
+    });
+
+    it('starts again from a new sign-up of the same address', async () => {
+      await lateSignUp(25);
+      await setLimits(5);
+      expect((await countSeats()).taken).toBe(0);
+      await prisma.authToken.deleteMany();
+      expect((await request(app).post('/api/auth/register').set(from()).send({ email: 'late@test.local', username: 'late-2', password: PASSWORD })).status).toBe(200);
+      expect((await countSeats()).taken).toBe(1);
+    });
   });
 
   it('answer the same to an address with an account and to one without', async () => {
@@ -100,8 +164,8 @@ describe('the seats', () => {
   it.each(['confirmed', 'unconfirmed', 'new'])('the last seat goes the same way with an address that is %s', async (kind) => {
     if (kind === 'confirmed') await createTestUser('target');
     if (kind === 'unconfirmed') await signUp('target');
-    const accounts = await prisma.user.count();
-    await setLimits(accounts + 1);
+    await fill(10);
+    await setLimits((await countSeats()).taken + 1);
     const answer = await request(app).post('/api/auth/register').set(from())
       .send({ email: 'target@test.local', username: 'last-seat', password: PASSWORD });
     expect(answer.status).toBe(200);
@@ -114,9 +178,18 @@ describe('the seats', () => {
     const before = (await countSeats()).taken;
     await request(app).post('/api/auth/register').set(from()).send({ email: 'target@test.local', username: 'probe', password: PASSWORD });
     await request(app).post('/api/auth/resend-verification').set(from()).send({ email: 'target@test.local' });
-    const day = 24 * 3600_000;
-    expect((await countSeats(prisma, new Date(Date.now() + 7 * day - 60_000))).taken).toBe(before + 1);
-    expect((await countSeats(prisma, new Date(Date.now() + 7 * day + 60_000))).taken).toBe(before);
+    expect((await countSeats(prisma, new Date(Date.now() + 24 * HOUR - 60_000))).taken).toBe(before + 1);
+    expect((await countSeats(prisma, new Date(Date.now() + 24 * HOUR + 60_000))).taken).toBe(before);
+  });
+
+  it('a second sign-up of an unconfirmed address takes one more seat, and the first’s ends when it would have', async () => {
+    await signUp('target');
+    await prisma.user.updateMany({ data: { createdAt: new Date(Date.now() - 12 * HOUR) } });
+    await request(app).post('/api/auth/register').set(from()).send({ email: 'target@test.local', username: 'probe', password: PASSWORD });
+    const takenIn = async (ms: number) => (await countSeats(prisma, new Date(Date.now() + ms))).taken;
+    expect(await takenIn(0)).toBe(2);
+    expect(await takenIn(12 * HOUR + 60_000)).toBe(1);
+    expect(await takenIn(24 * HOUR + 60_000)).toBe(0);
   });
 
   it.each(['confirmed', 'unconfirmed', 'new'])('one name asked twice at once is told the same with an address that is %s', async (kind) => {
@@ -132,15 +205,16 @@ describe('the seats', () => {
 
   it('refused under the lock do not count as failed sign-ins of the address', async () => {
     const user = await createTestUser('colleague');
-    await setLimits(2);
+    await fill(8);
+    await setLimits(10);
     const ip = from();
     const answers = await Promise.all(Array.from({ length: 9 }, (_, i) => signUp(`office-${i}`, ip)));
     expect(answers.filter((a) => a.status === 200)).toHaveLength(1);
     expect((await request(app).post('/api/auth/login').set(ip).send({ email: user.email, password: 'test-password' })).status).toBe(200);
   });
 
-  it('free a held username’s seat after seven days', async () => {
-    await prisma.usernameHold.create({ data: { username: 'old-hold', createdAt: new Date(Date.now() - 8 * 24 * 3600_000) } });
+  it('free a held username’s seat after 24 hours', async () => {
+    await prisma.usernameHold.create({ data: { username: 'old-hold', createdAt: new Date(Date.now() - 25 * HOUR) } });
     await setLimits(1);
     expect((await signUp('after-hold')).status).toBe(200);
   });
@@ -157,7 +231,6 @@ describe('the seats', () => {
     for (const route of ['resend-verification', 'forgot-password']) {
       expect((await request(app).post(`/api/auth/${route}`).set(ip).send({ email: user.email })).status).toBe(200);
     }
-    const { issueToken } = await import('../src/auth/authTokens');
     const waiting = await prisma.user.findUniqueOrThrow({ where: { email: 'to-confirm@test.local' } });
     await prisma.authToken.deleteMany({ where: { userId: waiting.id } });
     const token = await issueToken(waiting.id, 'email_verification');
@@ -178,7 +251,8 @@ describe('the load', () => {
   });
 
   it('without a measurement leaves the seats alone to decide', async () => {
-    await setLimits(2, 80);
+    await fill(8);
+    await setLimits(10, 80);
     // Closed by the load, then no measurement for longer than one says anything.
     const start = Date.now() - 10 * 60_000;
     for (let at = start; at <= start + LOAD_CLOSES_AFTER_MS; at += 30_000) hostLoad.record(120, 80, at);
@@ -234,6 +308,18 @@ describe('the alerts', () => {
     expect(alerts.sent).toHaveLength(2);
     expect(alerts.sent[1][0]).toContain('posti finiti');
     expect(alerts.sent.flat().join(' ')).not.toContain('@');
+  });
+
+  it('tell once when the sign-ups to confirm hold all they may', async () => {
+    await setLimits(10);
+    await signUp('p-1');
+    await signUp('p-2');
+    await checkSignup(new Date(), 10);
+    await checkSignup(new Date(), 10);
+    expect(alerts.sent.map(([title]) => title)).toEqual(['LexCraft: iscrizioni ferme, troppe da confermare']);
+    await prisma.user.updateMany({ data: { isVerified: true } });
+    await checkSignup(new Date(), 10);
+    expect(alerts.sent).toHaveLength(1);
   });
 
   it('do not say sign-up reopened while the seats are finished', async () => {

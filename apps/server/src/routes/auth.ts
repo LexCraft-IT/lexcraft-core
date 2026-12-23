@@ -49,6 +49,21 @@ const REFRESH_WINDOW_SECONDS = 60;
 export const MAIL_REQUESTS_PER_ADDRESS = 10;
 const MAIL_WINDOW_SECONDS = 60 * 60;
 
+/**
+ * Sign-ups accepted in a day from one address (G-874): an office fits, a class signing up together from a university's one
+ * address does not (`SIGNUPS_PER_ADDRESS_PER_DAY` raises it for the occasion). An IPv6 subscriber holds a whole /64, so
+ * beside each address the /64 has its own, wider count. Only accepted ones count, whatever the email.
+ */
+const SIGNUP_DAY_SECONDS = 24 * 60 * 60;
+const signupsPerAddress = (() => {
+  const value = Number.parseInt(process.env.SIGNUPS_PER_ADDRESS_PER_DAY ?? '', 10);
+  return Number.isFinite(value) && value > 0 ? value : 20;
+})();
+export const SIGNUPS_PER_ADDRESS = signupsPerAddress;
+export const SIGNUPS_PER_NETWORK = signupsPerAddress * 2;
+const signupsByAddress = createLimiter('rl:signups-ip-day', SIGNUPS_PER_ADDRESS, SIGNUP_DAY_SECONDS);
+const signupsByNetwork = createLimiter('rl:signups-net-day', SIGNUPS_PER_NETWORK, SIGNUP_DAY_SECONDS);
+
 const attemptsByAddress = createLimiter('rl:auth-attempts-ip', FAILED_ATTEMPTS_PER_ADDRESS, ADDRESS_WINDOW_SECONDS);
 const signInsByAccount = createLimiter('rl:auth-attempts-account', FAILED_SIGN_INS_PER_ACCOUNT, ACCOUNT_WINDOW_SECONDS);
 const passwordChecksByUser = createLimiter('rl:password-checks-user', FAILED_PASSWORD_CHECKS_PER_USER, USER_WINDOW_SECONDS);
@@ -166,6 +181,39 @@ const limitMailRequests: RequestHandler = async (req: Request, res: Response, ne
   next();
 };
 
+/** The day's count of sign-ups (above): taken as the request arrives, given back unless the sign-up was accepted. */
+const limitDailySignups: RequestHandler = async (req: Request, res: Response, next: NextFunction) => {
+  const address = getClientIp(req).replace(/^::ffff:/i, '');
+  const counts: Array<[RateLimiterAbstract, string]> = [[signupsByAddress, address]];
+  if (address.includes(':')) counts.push([signupsByNetwork, mailAddressKey(address)]);
+  const taken: Array<[RateLimiterAbstract, string]> = [];
+  const giveBack = () => {
+    for (const [limiter, key] of taken) {
+      limiter.reward(key, 1).catch((err: unknown) => {
+        console.error('[auth] sign-ups limiter reward failed:', err instanceof Error ? err.name : 'unknown');
+      });
+    }
+  };
+  try {
+    for (const [limiter, key] of counts) {
+      await limiter.consume(key);
+      taken.push([limiter, key]);
+    }
+  } catch (err) {
+    if (err instanceof RateLimiterRes) {
+      giveBack();
+      res.set('Retry-After', String(Math.max(1, Math.ceil(err.msBeforeNext / 1000))));
+      res.status(429).json({ detail: 'Da questa rete sono arrivate molte iscrizioni nelle ultime 24 ore. Riprova domani.', error: 'signup_daily_limit' });
+      return;
+    }
+    console.error('[auth] sign-ups limiter error (fail-open):', err instanceof Error ? err.name : 'unknown');
+  }
+  res.on('finish', () => {
+    if (res.statusCode >= 400) giveBack();
+  });
+  next();
+};
+
 /**
  * The self-service routes take a JSON body only (415 otherwise). Another site's plain HTML form can post
  * `application/x-www-form-urlencoded` without a preflight, carrying no cookie and no header the CSRF guard would look
@@ -182,7 +230,7 @@ const jsonOnly: RequestHandler = (req: Request, res: Response, next: NextFunctio
 
 // Public routes (with stricter rate limiting)
 router.get('/auth/signup-status', authController.signupStatus);
-router.post('/auth/register', jsonOnly, authController.refuseWhenClosed, limitMailRequests, countFailedAttempts({ perAccount: false }), authController.register);
+router.post('/auth/register', jsonOnly, authController.refuseWhenClosed, limitMailRequests, limitDailySignups, countFailedAttempts({ perAccount: false }), authController.register);
 router.post('/auth/resend-verification', jsonOnly, limitMailRequests, authController.resendVerification);
 router.post('/auth/forgot-password', jsonOnly, limitMailRequests, authController.forgotPassword);
 // The two links: their failures have their own count (above), given back on success like the sign-in's.

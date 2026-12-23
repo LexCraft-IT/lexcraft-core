@@ -24,7 +24,7 @@ import { TOKEN_PATTERN, consumeToken, issueToken, peekToken, spendOpenTokens, ty
 import { MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
 import { alreadyRegisteredMail, resetMail, verificationMail } from '../auth/mailTemplates';
 import { revokeUserGrants } from '../oauth/tokens';
-import { isSignupOpenCached, signupClosed, signupClosedBy, withSeat } from '../auth/signupSeats';
+import { isSignupOpenCached, signupClosed, signupClosedBy, withSeat, withSeatToConfirm } from '../auth/signupSeats';
 import { exportUserCourses } from '../lingo/courses';
 import { deleteUserAccount } from '../lingo/deleteUserAccount';
 import { removeAllOwnContributions } from '../account/removeAllContributions';
@@ -267,9 +267,17 @@ export const register = async (req: Request, res: Response) => {
       // and keeps the name they chose, not one someone else registered the address with. The old name stays held.
       try {
         await write(async (tx) => {
-          await tx.usernameHold.createMany({ data: [{ username: existing.username }], skipDuplicates: true });
+          // As it is now, under the lock: confirmed in the meantime, it is no longer this sign-up's to change.
+          const current = await tx.user.findUnique({ where: { id: existing.id } });
+          if (!current || current.isVerified) {
+            await tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
+            return;
+          }
+          // A sign-up of its own, from now: the account's seat runs again for 24 hours, and the name it leaves keeps the
+          // seat of the sign-up before, to that one's end. So this one takes exactly one seat, as with a new address.
+          await tx.usernameHold.createMany({ data: [{ username: current.username, createdAt: current.createdAt }], skipDuplicates: true });
           await tx.usernameHold.deleteMany({ where: { username } });
-          await tx.user.update({ where: { id: existing.id }, data: { password: hashedPassword, username } });
+          await tx.user.update({ where: { id: current.id }, data: { password: hashedPassword, username, createdAt: new Date() } });
         });
       } catch (error) {
         // Another sign-up took the username in between.
@@ -343,10 +351,18 @@ export const verifyEmail = async (req: Request, res: Response) => {
   if (!(await verifyPassword(password, user.password))) {
     throw new AppError(400, 'La password non è quella scelta nella registrazione.', 'wrong_password');
   }
-  if (!(await consumeToken(token, 'email_verification'))) throw INVALID_LINK();
-  // Only if the password is still the one checked: a sign-up of the same address in between set another.
-  const { count } = await prisma.user.updateMany({ where: { id: user.id, password: user.password }, data: { isVerified: true } });
-  if (count !== 1) throw INVALID_LINK();
+  try {
+    await withSeatToConfirm(user.createdAt, async (tx) => {
+      if (!(await consumeToken(token, 'email_verification', new Date(), tx))) throw INVALID_LINK();
+      // Only if the password is still the one checked: a sign-up of the same address in between set another.
+      const { count } = await tx.user.updateMany({ where: { id: user.id, password: user.password }, data: { isVerified: true } });
+      if (count !== 1) throw INVALID_LINK();
+    });
+  } catch (error) {
+    // No seat is no fault of the link, which stays usable, nor a failed attempt of the address.
+    if (error instanceof AppError && error.code === 'seats_full') res.locals.notAFailedAttempt = true;
+    throw error;
+  }
   const updated = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
   if (!updated.isActive) {
     res.json({ verified: true, pending_approval: true });

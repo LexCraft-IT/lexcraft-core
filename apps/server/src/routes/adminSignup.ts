@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
 import { requireAdmin } from '../middleware/admin';
 import { hostLoad } from '../auth/hostLoad';
-import { SIGNUP_SETTINGS_ID, countSeats, forgetSignupStatus, readLimits, signupClosedBy } from '../auth/signupSeats';
+import { SIGNUP_SETTINGS_ID, countSeats, forgetSignupStatus, pendingLimit, readLimits, signupClosedBy } from '../auth/signupSeats';
 import { alertsConfigured } from '../utils/ntfy';
 
 /**
@@ -20,7 +20,8 @@ async function answer() {
   return {
     accounts: seats.accounts,
     unconfirmed: seats.unconfirmed,
-    held: seats.held,
+    pending: seats.pending,
+    pendingLimit: limits.seats === null ? null : pendingLimit(limits.seats),
     taken: seats.taken,
     seats: limits.seats,
     loadLimit: limits.loadLimit,

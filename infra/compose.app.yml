@@ -79,6 +79,9 @@ services:
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       MAIL_FROM: "${MAIL_FROM:-LexCraft <noreply@lexcraft.it>}"
       REQUIRE_ADMIN_APPROVAL: "${REQUIRE_ADMIN_APPROVAL:-false}"
+      # Sign-ups accepted in 24 hours from one address (an IPv6 /64 gets twice as many). Raise it for a class signing up
+      # together behind one address.
+      SIGNUPS_PER_ADDRESS_PER_DAY: "${SIGNUPS_PER_ADDRESS_PER_DAY:-20}"
       # Alerts to the people who look after the machine (the seats for sign-up, utils/ntfy.ts): the ntfy topic's whole
       # address and its token. Empty: no alert is sent, only a line in the log.
       ALERTS_NTFY_URL: "${ALERTS_NTFY_URL:-}"
