@@ -20,6 +20,7 @@ ART_452 = "art452quaterdecies_cp_link_across_insertion_trimmed.html"
 ART_280 = "art280_cpp_rubrica_before_commi_trimmed.html"
 
 FROZEN = {
+    ART_280: "8a5695b50de6519a97886d3058490ed70686c089f2fd65711ea26652b659878e",
     ART_129_BIS: "867b109bf5488fc21fe02678022ec36f41f5956476d704602d0015aeeb359c8a",
     ART_420: "e451eaa67c8a01c7202a6a51216f25d107ac3ca2c25cf05f5cc9025c08011d2c",
     ART_452: "86633b5b12ae100f4b6a7d629230438bb9667217c7eb22e4a851e496c5346110",
@@ -63,10 +64,21 @@ def test_the_links_come_with_the_text(scraper):
     assert result["testo"] == scraper.estrai_testo(page(ART_533)) and isinstance(result["link"], dict)
 
 
-def test_a_missing_rubrica_alone_changes_nothing(scraper):
-    """The owner has not decided on the rubrica: the text stays what every anchor counts on."""
+def test_a_missing_rubrica_takes_the_heading_s_place(scraper):
+    """Owner, 23 December 2026: the rubriche the text lacked are added too."""
     text = scraper.estrai_testo(page(ART_280))
-    assert text.startswith("Art. 280\n\n1. ") and missing_text(page(ART_280), text) == "rubrica"
+    assert text.startswith("Art. 280\n(Condizioni di applicabilità delle misure coercitive).\n\n1. Salvo quanto disposto")
+    first = scraper._extract(page(ART_280))
+    assert text.split("\n\n", 1)[1] == first.split("\n\n", 1)[1]  # the commi, to the character
+
+
+@pytest.mark.parametrize("block,line", [
+    ("\n( ((Effetti del silenzio)) tra amministrazioni pubbliche). \n \n", "( ((Effetti del silenzio)) tra amministrazioni pubbliche)."),
+    ("(( (Conversione del ricorso in appello). )) \n\n ((", "(( (Conversione del ricorso in appello). ))\n\n(("),
+    ("(( (Sentenze irrevocabili). \n", "(( (Sentenze irrevocabili)."),
+])
+def test_a_rubrica_is_one_line_and_leaves_the_commi_their_brackets(scraper, block, line):
+    assert scraper._rubrica_line(block) == line
 
 
 def test_a_text_that_stays_incomplete_is_the_first_one(scraper, monkeypatch):

@@ -19,7 +19,7 @@ from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
 from .http_client import http_client
-from .normattiva_completeness import missing_text, untangle_links
+from .normattiva_completeness import missing_text, opens_a_comma, untangle_links
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
@@ -471,7 +471,7 @@ class NormattivaScraper(BaseScraper):
         gets what the first reading gave, to the character (root CLAUDE.md, rule 23)."""
         first = self._extract(atto, get_link_dict)
         try:
-            if missing_text(atto, self._text_of(first)) != "testo":
+            if missing_text(atto, self._text_of(first)) is None:
                 return first
             again = self._extract(untangle_links(atto), get_link_dict, before_commi=True)
             if missing_text(atto, self._text_of(again)) is None:
@@ -481,6 +481,14 @@ class NormattivaScraper(BaseScraper):
             log.warning("Incomplete article text could not be read again", **failure(exc))
         log.warning("Article text is incomplete")
         return first
+
+    @staticmethod
+    def _rubrica_line(block_text: str) -> str:
+        """A rubrica on one line, as the heading writes it. An amendment's «((» that opens on the commi
+        after it (art. 580 c.p.p.) stays theirs, in its own paragraph."""
+        line = " ".join(block_text.split())
+        opens_on_commi = re.fullmatch(r"(.*\S) \(\(", line)
+        return f"{opens_on_commi.group(1)}\n\n((" if opens_on_commi else line
 
     @staticmethod
     def _text_of(extracted: Union[str, Dict[str, Any]]) -> str:
@@ -566,11 +574,15 @@ class NormattivaScraper(BaseScraper):
             final_text = f"{article_number}\n{article_title}\n\n"
 
             # The block before the commi, where Normattiva puts a first comma an amendment rewrote
-            # (art. 533 c.p.p.). Asked for only when the text lacks words without it (`estrai_testo`).
+            # (art. 533 c.p.p.) or, with no heading of its own, the rubrica (art. 280 c.p.p.). Asked for
+            # only when the text lacks words without it (`estrai_testo`).
             if before_commi:
                 for block in corpo.find_all('div', class_=self.selectors.AKN_BEFORE_COMMI):
                     block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
-                    final_text += block_text.strip() + '\n\n'
+                    if article_title or opens_a_comma(block_text):
+                        final_text += block_text.strip() + '\n\n'
+                    else:
+                        final_text = f"{article_number}\n{self._rubrica_line(block_text)}\n\n"
 
             # Estrazione dei commi
             commi = corpo.find_all('div', class_=self.selectors.AKN_COMMA_DIV)

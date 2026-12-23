@@ -95,6 +95,11 @@ def _article_runs(page: str) -> List[Tuple[str, str]]:
             and not (classes.strip() == "bodyTesto" and _CLOSING.match(text))]
 
 
+def opens_a_comma(text: str) -> bool:
+    """Whether a line of the block before the commi opens with a comma's printed number: a comma, not the rubrica."""
+    return _COMMA_NUMBER.search(text) is not None
+
+
 def missing_text(page: str, served: str) -> Optional[Missing]:
     """What `served`, the text extracted from `page`, lacks of the article the page prints:
     "testo" (a comma, or any of its words), "rubrica" (the rubrica only), or None when it is
@@ -106,7 +111,7 @@ def missing_text(page: str, served: str) -> Optional[Missing]:
     runs = _article_runs(page)
     before = [run for classes, run in runs if _PRE_COMMA in classes]
     if any(_letters(run) not in text for run in before):
-        if _COMMA_NUMBER.search("".join(before)):
+        if opens_a_comma("".join(before)):
             return "testo"
         rubrica_only = True
     at = 0
