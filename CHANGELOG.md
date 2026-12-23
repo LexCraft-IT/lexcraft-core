@@ -12,7 +12,21 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
-## [1.90.0] - 2026-12-22
+## [1.90.1] - 2026-12-23
+
+The services' status in the user's menu names the source that is missing and what still works, and one stumble of CELLAR
+is no longer shown as a source down. The local server's flow no longer mistakes a word of a notification for a client's
+name. App 0.5.0 is not published: what 1.88.0 and 1.89.0 bring to the app arrives with 0.5.1. No migration and no new
+setting.
+
+Pins: lexcraft-web v1.91.1 (the note 1.90.1), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Fixes
+
+- fix/eurlex-probe-retry — one stumble of CELLAR is no longer shown as a source down (aa337fc85)
+- fix/local-flow-prossimi — the local server's flow no longer takes «prossimi giorni» for the surname Rossi (f542b2d49)
+
+## [1.90.0] - 2026-12-23
 
 A source's text takes the whole width of its box, in the web app; «Contenuta», in the settings, keeps the short lines.
 The package scripts that could empty the database are gone. No migration and no new setting.
