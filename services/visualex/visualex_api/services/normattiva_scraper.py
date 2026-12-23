@@ -495,6 +495,14 @@ class NormattivaScraper(BaseScraper):
         return blocks
 
     @staticmethod
+    def _heading_of(heading: Optional[Tag], again: bool) -> str:
+        """The rubrica in the heading. The first reading glues its lines («…, art. 3)Controllo e vigilanza»), and
+        the texts it gives are frozen so; a text read again was never whole, and gets its spaces."""
+        if heading is None:
+            return ""
+        return " ".join(heading.get_text().split()) if again else heading.get_text(strip=True)
+
+    @staticmethod
     def _printed_lines(block: Tag) -> str:
         """The block's text with a line where the page prints one (`<br>`), not where its source breaks,
         as `missing_text` reads it: the two must agree on what opens a line."""
@@ -532,7 +540,7 @@ class NormattivaScraper(BaseScraper):
                 return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.AKN_JUST_TEXT):
                 # SCENARIO 2: Formattazione Semplice con `akn-just-text`
-                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.ATTACHMENT_TEXT):
                 # SCENARIO 3: Allegato o Testo senza Formattazione AKN
                 return self._estrai_testo_allegato(corpo, link=get_link_dict)
@@ -588,7 +596,7 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else "Articolo non trovato"
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             # Composizione del testo iniziale
             final_text = f"{article_number}\n{article_title}\n\n"
@@ -626,7 +634,9 @@ class NormattivaScraper(BaseScraper):
             log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_dettagliato: {e}") from e
 
-    def _estrai_testo_akn_semplice(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_semplice(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -634,7 +644,7 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else ""
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             final_text = f"{article_number}\n{article_title}\n\n"
 

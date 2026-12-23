@@ -88,6 +88,16 @@ def test_a_text_that_stays_incomplete_is_the_first_one(scraper, monkeypatch):
     assert scraper.estrai_testo(page(ART_420)) == first == "Art. 420\n(Costituzione delle parti)"
 
 
+def test_a_heading_of_two_lines_keeps_its_space(scraper):
+    """Every article of d.P.R. 309/1990 names its source act in the heading, with a link that crosses it:
+    art. 73 was its heading alone."""
+    html = ('<html><body><div class="bodyTesto"><a href="/x"><h2 class="article-num-akn">Art. 5</h2>\n<div class="article-heading-akn">'
+            ' (Legge 22 dicembre 1975, n. 685</a>, art. 3) <br>\n Controllo e vigilanza</div>\n<div class="art-commi-div-akn">'
+            '<div class="art-comma-div-akn">1. Testo.</div></div></div></body></html>')
+    assert scraper._extract(html).endswith("Controllo e vigilanza")
+    assert scraper.estrai_testo(html) == "Art. 5\n(Legge 22 dicembre 1975, n. 685, art. 3) Controllo e vigilanza\n\n1. Testo."
+
+
 def test_a_break_of_the_source_is_no_printed_line(scraper):
     html = ('<html><body><div class="bodyTesto"><h2 class="article-num-akn">Art. 7</h2><div class="article-pre-comma-text-akn">'
             '(Modifiche alla legge n.\n231. Altre norme)</div><div class="art-comma-div-akn">1. Uno.</div></div></body></html>')
