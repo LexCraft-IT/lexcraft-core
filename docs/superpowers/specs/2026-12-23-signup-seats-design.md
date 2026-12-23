@@ -64,7 +64,36 @@ processing of personal data and needs the privacy notice and both owners (§7).
 
 ## 6. The load test
 
-`tools/e2e/capacity/`. Results and assumptions: §6.1, written after the run.
+`tools/e2e/capacity/run.py`: a stack to throw away, the sources faked with their measured times behind the real queues,
+a stand-in for citex as slow as on the host. An active person does something every 15 seconds: half the time reads an
+article (four in ten of them not in the cache), else searches, keeps a dossier, writes a note, opens the Forum or Learn.
+
+### 6.1 Results (23 December 2026, one run of 60 seconds a step, on an Apple M4 busy with other work)
+
+| Active at once | Server | Python API | Postgres | Article in the cache, p50 / p95 | Article to fetch, p50 / p95 | Asked of Normattiva a minute |
+| --- | --- | --- | --- | --- | --- | --- |
+| 50 | 9% | 8% | 7% | 0.02 / 0.09 s | 0.6 / 1.0 s | 46 |
+| 200 | 16% | 21% | 13% | 0.01 / 0.06 s | 10.8 / 16.2 s | 115 |
+| 600 | 28% | 38% | 26% | 0.04 / 1.2 s | 19.5 / 44.6 s | 116 |
+
+Processor time in percent of one M4 core. No request failed.
+
+1. **citex goes first**, and harmlessly: at 50 it is already busy all the time (about 25 texts a minute) and falls
+   behind. The page keeps its own links meanwhile.
+2. **Then the queue toward the source**: Normattiva is asked at most twice a second, whatever the machine. **More
+   machines do not move this limit**; what moves it is the cache (the nightly preparation).
+3. **The processor comes far later**: with the host's core taken as four times slower, the Python API's one process would
+   fill at about 400 active people, the server's at about 500.
+
+**The number: about 60 active at once.** The queue fills at about 130 when an article costs one request, as here; the
+structure of the article can cost a second one, which halves it. **Seats, a prudent estimate: 300**, if one in five is
+active at the busiest moment (a launch day); at one in ten it would be 600. **Load limit: 85%.** citex alone keeps the
+host near 50% when busy, and sign-up reopens at 65%.
+
+Assumed, not measured: the host's speed (from a benchmark on another Intel machine and the two clocks), the share of
+people active at once, how often people read an article nobody has read that day. Not in the test: the search of
+decisions (its sources have slow queues of their own), the PDF export, MERL-T, the ingress and the home line toward the
+public server. The latencies are the busy M4's.
 
 ## 7. Known limits
 
