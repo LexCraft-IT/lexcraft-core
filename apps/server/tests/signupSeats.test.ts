@@ -125,15 +125,15 @@ describe('the seats', () => {
 
   it('answer the same to every address once finished, and send no confirmation', async () => {
     const { sendMail } = await import('../src/auth/mailer');
-    await createTestUser('known');
-    await signUp('waiting');
-    await vi.waitFor(() => expect(vi.mocked(sendMail).mock.calls.some(([mail]) => mail.to === 'waiting@test.local')).toBe(true));
+    await createTestUser('full-known');
+    await signUp('full-waiting');
+    await vi.waitFor(() => expect(vi.mocked(sendMail).mock.calls.some(([mail]) => mail.to === 'full-waiting@test.local')).toBe(true));
     await prisma.authToken.deleteMany();
     await setLimits(1);
     vi.mocked(sendMail).mockClear();
     for (const route of ['register', 'resend-verification']) {
       const answers = [];
-      for (const email of ['known', 'waiting', 'nobody']) {
+      for (const email of ['full-known', 'full-waiting', 'full-nobody']) {
         answers.push(await request(app).post(`/api/auth/${route}`).set(from())
           .send({ email: `${email}@test.local`, ...(route === 'register' ? { username: `y-${email}`, password: PASSWORD } : {}) }));
       }
@@ -141,7 +141,7 @@ describe('the seats', () => {
       expect(answers[0].status).toBe(403);
     }
     await new Promise((resolve) => setTimeout(resolve, 100));
-    expect(sendMail).not.toHaveBeenCalled();
+    expect(vi.mocked(sendMail).mock.calls.map(([mail]) => [mail.to, mail.subject])).toEqual([]);
   });
 
   it.each(['confirmed', 'unconfirmed', 'new'])('one name asked twice at once is told the same with an address that is %s', async (kind) => {
