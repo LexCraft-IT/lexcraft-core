@@ -34,9 +34,10 @@ _PRE_COMMA = "article-pre-comma-text-akn"
 _HEADING = "article-heading-akn"
 #: The date and place that close an act, printed in no block of their own.
 _CLOSING = re.compile(r"\s*(?:Dato|Data)\s+a\s|\s*Roma,")
-#: A comma's printed number, which opens a line: «1. », «(( 1-bis. », «[1.», «1) », «1.((COMMA ABROGATO …))». Inside a
-#: line it is a citation («articoli 270-bis.1 e 416-bis.» and the link «1» after it), and so is «231.)» at its start.
-_COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies))?[.)](?!\))", re.I | re.M)
+#: A comma's printed number, which opens a line: «1. », «(( 1-bis. », «[1.», «1.((COMMA ABROGATO …))». Inside a
+#: line it is a citation («articoli 270-bis.1 e 416-bis.» and the link «1» after it), and so is a number that closes a
+#: bracket at its start («…, n. 64, art.», then «25)»: art. 100 d.P.R. 380/2001).
+_COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies))?\.(?!\))", re.I | re.M)
 _BLOCKS = frozenset({"div", "span", "h1", "h2", "h3", "p", "pre", "table"})
 
 

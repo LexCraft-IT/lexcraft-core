@@ -108,7 +108,7 @@ class TestNoFalseAlarm:
         html = body('<div class="art-comma-div-akn">1. Uno.</div><div class="art-comma-div-akn">2. Due.</div>')
         assert missing_text(html, "Art. 7\n\n2. Due.\n\n1. Uno.") == "testo"
 
-    @pytest.mark.parametrize("first", ["1. Primo.", "[1. Primo.]", "1) Primo.", "1 bis. Primo.", "(( 1-bis. Primo. ))"])
+    @pytest.mark.parametrize("first", ["1. Primo.", "[1. Primo.]", "1 bis. Primo.", "(( 1-bis. Primo. ))"])
     def test_a_first_comma_however_numbered(self, first):
         html = body(f'<div class="article-pre-comma-text-akn"><br>{first}</div><div class="art-comma-div-akn">2. Due.</div>')
         assert missing_text(html, "Art. 7\n\n2. Due.") == "testo"
@@ -120,6 +120,7 @@ class TestNoFalseAlarm:
 
     @pytest.mark.parametrize("before,lost", [
         ("(Modifiche al decreto legislativo n.<br>231.)", "rubrica"),  # a number that closes a citation
+        ("(Competenza della Regione (legge 3 febbraio 1974, n. 64, art.<br>25)", "rubrica"),
         ("<br> ((275)) ", None),                                       # a note's mark, art. 242 c.p.p.
     ])
     def test_a_number_that_is_no_comma(self, before, lost):
