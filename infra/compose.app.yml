@@ -79,6 +79,10 @@ services:
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       MAIL_FROM: "${MAIL_FROM:-LexCraft <noreply@lexcraft.it>}"
       REQUIRE_ADMIN_APPROVAL: "${REQUIRE_ADMIN_APPROVAL:-false}"
+      # Alerts to the people who look after the machine (the seats for sign-up, utils/ntfy.ts): the ntfy topic's whole
+      # address and its token. Empty: no alert is sent, only a line in the log.
+      ALERTS_NTFY_URL: "${ALERTS_NTFY_URL:-}"
+      ALERTS_NTFY_TOKEN: "${ALERTS_NTFY_TOKEN:-}"
       LEGAL_API_URL: "http://${SCRAPERS_ADDR:-scrapers:5000}"
       MERLT_ENABLED: "${MERLT_ENABLED:-true}"
       MERLT_API_URL: "http://merlt-api:8000"

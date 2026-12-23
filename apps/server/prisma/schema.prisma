@@ -192,6 +192,22 @@ model UsernameHold {
   @@map("username_holds")
 }
 
+/// How many may sign up (spec 2026-12-23-signup-seats-design), one row (`id` = "signup"). An empty limit closes
+/// nothing, and no row is two empty limits.
+model SignupSettings {
+  id        String   @id
+  /// The seats: accounts and recent username holds together. Null: no limit.
+  seats     Int?
+  /// The machine's one-minute load, in percent of its processors, past which sign-up closes. Null: never.
+  loadLimit Int?     @map("load_limit")
+  /// The last alert sent about the seats: "none", "near" (80%) or "full".
+  alerted   String   @default("none")
+  updatedAt DateTime @default(now()) @map("updated_at")
+  updatedBy String?  @map("updated_by")
+
+  @@map("signup_settings")
+}
+
 /// A signed-in browser (A.1, spec 2026-11-16-web-session-cookies-design). The browser holds a random secret in an
 /// HttpOnly cookie; only its SHA-256 is kept here. Valid while now < expires_at and now < last_used_at + the idle
 /// limit, for an active user. Deleting the row ends the session at its next request. No IP address, and no raw

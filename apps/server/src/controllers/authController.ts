@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Request, Response } from 'express';
+import { NextFunction, Request, Response } from 'express';
 import { Prisma, type User } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import type { RateLimiterAbstract } from 'rate-limiter-flexible';
@@ -24,6 +24,7 @@ import { TOKEN_PATTERN, consumeToken, issueToken, peekToken, spendOpenTokens, ty
 import { MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
 import { alreadyRegisteredMail, resetMail, verificationMail } from '../auth/mailTemplates';
 import { revokeUserGrants } from '../oauth/tokens';
+import { isSignupOpenCached, signupClosed, signupClosedBy, withSeat } from '../auth/signupSeats';
 import { exportUserCourses } from '../lingo/courses';
 import { deleteUserAccount } from '../lingo/deleteUserAccount';
 import { removeAllOwnContributions } from '../account/removeAllContributions';
@@ -205,6 +206,22 @@ async function usernameTaken(username: string): Promise<boolean> {
   return Boolean(user || hold);
 }
 
+/** Whether one can sign up now: public, and no more than yes or no (never the cause, never a number). */
+export const signupStatus = async (_req: Request, res: Response) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ open: await isSignupOpenCached() });
+};
+
+/**
+ * The refusal at the door, before the limits: the failed attempts of an address are shared with sign-in, and refused
+ * sign-ups must not stop the people behind that address from signing in. It also spares the password's hash while the
+ * machine is loaded. `withSeat` decides again under the lock.
+ */
+export const refuseWhenClosed = async (_req: Request, _res: Response, next: NextFunction) => {
+  if ((await signupClosedBy()).length > 0) throw signupClosed();
+  next();
+};
+
 /**
  * Register. Whatever happens to the email, the caller sees what a new account would give:
  * - a username already in use (by an account, or held) is said plainly (it is public in the Forum, and hiding it would
@@ -215,6 +232,8 @@ async function usernameTaken(username: string): Promise<boolean> {
  * - an unconfirmed account registered again takes the new password: confirming asks for the password, so whoever
  *   registered the address first and kept a password of their own cannot enter the account its owner confirms.
  * One password hash on every path, the mail after the answer.
+ * Every write goes through `withSeat` (G-874), an address that has an account too: refusing only a new one would tell
+ * the two apart, and so would a seat only a new one takes (the held username takes it, `auth/signupSeats.ts`).
  */
 export const register = async (req: Request, res: Response) => {
   const { email, username, password } = parseBody(registerSchema, req.body);
@@ -226,17 +245,17 @@ export const register = async (req: Request, res: Response) => {
   const existing = await userByEmail(email);
   if (existing) {
     if (existing.isVerified) {
-      await prisma.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
+      await withSeat((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
       mailTokenLater(existing, 'password_reset', alreadyRegisteredMail);
     } else {
       // The account takes this sign-up's password and username: whoever confirms it is the one who knows the password,
       // and keeps the name they chose, not one someone else registered the address with. The old name stays held.
       try {
-        await prisma.$transaction([
-          prisma.usernameHold.createMany({ data: [{ username: existing.username }], skipDuplicates: true }),
-          prisma.usernameHold.deleteMany({ where: { username } }),
-          prisma.user.update({ where: { id: existing.id }, data: { password: hashedPassword, username } }),
-        ]);
+        await withSeat(async (tx) => {
+          await tx.usernameHold.createMany({ data: [{ username: existing.username }], skipDuplicates: true });
+          await tx.usernameHold.deleteMany({ where: { username } });
+          await tx.user.update({ where: { id: existing.id }, data: { password: hashedPassword, username } });
+        });
       } catch (error) {
         // Another sign-up took the username in between.
         if (isUniqueClash(error)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
@@ -250,16 +269,16 @@ export const register = async (req: Request, res: Response) => {
 
   let created: { id: string; email: string };
   try {
-    created = await prisma.user.create({
+    created = await withSeat((tx) => tx.user.create({
       data: { email, username, password: hashedPassword, isActive: !requireAdminApproval(), isVerified: false },
       select: { id: true, email: true },
-    });
+    }));
   } catch (error) {
     // Two registrations at once met a unique index: a username is said, an email never (the address's owner was
     // mailed by the other one).
     if (isUniqueClash(error)) {
       if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
-      await prisma.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
+      await withSeat((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
       res.status(200).json(MAIL_SENT_ANSWER);
       return;
     }

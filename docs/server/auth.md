@@ -47,6 +47,18 @@ side effects tell nothing either: a sign-in to an address not confirmed answers 
 password, and a sign-up whose email has an account holds the username it asked for (`username_holds`) as a new
 account would; a username in use (an account or a hold) is a 400 `username_taken`, checked before the email.
 
+### The seats (G-874)
+
+Sign-up is limited by seats and by the machine's load; spec `2026-12-23-signup-seats-design`. `src/auth/signupSeats.ts`:
+`withSeat` runs every write of `register` under one advisory lock, after the count, **also for an address that has an
+account**: the username it holds takes a seat for seven days, as a new unconfirmed account would. Take either away and
+the last seat tells who has an account. `refuseWhenClosed` answers the same 403 `signup_closed` at the door, before
+`countFailedAttempts`, whose count sign-in shares. `GET /auth/signup-status` says `{ open }` and nothing else, never the
+cause. `hostLoad.ts` is the load with its delays (closes after five minutes over the limit, reopens after ten at 20
+points under it; no fresh measurement, no effect); `signupMonitor.ts` measures every 30 s and sends the alerts
+(`utils/ntfy.ts`, `ALERTS_NTFY_URL`, `ALERTS_NTFY_TOKEN`). Limits in `signup_settings`, set at
+`PUT /api/admin/signup`; empty, the default, closes nothing. `POST /admin/users` is not held to them.
+
 ### Addresses, confirmation, reset
 
 Addresses are lower-cased at sign-up and found without regard to case (`userByEmail`: exact, then `lower(email) =`

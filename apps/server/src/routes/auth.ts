@@ -181,7 +181,8 @@ const jsonOnly: RequestHandler = (req: Request, res: Response, next: NextFunctio
 };
 
 // Public routes (with stricter rate limiting)
-router.post('/auth/register', jsonOnly, limitMailRequests, countFailedAttempts({ perAccount: false }), authController.register);
+router.get('/auth/signup-status', authController.signupStatus);
+router.post('/auth/register', jsonOnly, authController.refuseWhenClosed, limitMailRequests, countFailedAttempts({ perAccount: false }), authController.register);
 router.post('/auth/resend-verification', jsonOnly, limitMailRequests, authController.resendVerification);
 router.post('/auth/forgot-password', jsonOnly, limitMailRequests, authController.forgotPassword);
 // The two links: their failures have their own count (above), given back on success like the sign-in's.

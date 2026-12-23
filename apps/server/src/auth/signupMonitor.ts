@@ -1,0 +1,82 @@
+import { prisma } from '../lib/prisma';
+import { sendAlert } from '../utils/ntfy';
+import { hostLoad, readHostLoad } from './hostLoad';
+import { SIGNUP_SETTINGS_ID, countSeats, readLimits } from './signupSeats';
+
+/** From this share of the seats on, the people who look after the machines are told. */
+export const NEAR_FULL = 0.8;
+const CHECK_MS = 30_000;
+
+type SeatsLevel = 'none' | 'near' | 'full';
+
+const levelOf = (taken: number, seats: number | null): SeatsLevel => {
+  if (seats === null) return 'none';
+  if (taken >= seats) return 'full';
+  return taken >= seats * NEAR_FULL ? 'near' : 'none';
+};
+const RANK: Record<SeatsLevel, number> = { none: 0, near: 1, full: 2 };
+
+/** The load's last state told; a restart starts open, as the gate does. */
+let toldLoadClosed = false;
+let failing = false;
+
+async function alert(title: string, message: string): Promise<boolean> {
+  try {
+    await sendAlert(title, message);
+    failing = false;
+    return true;
+  } catch (error) {
+    // Tried again at the next check: said once, not every thirty seconds.
+    if (!failing) console.error(`[signup] alert not sent: ${error instanceof Error ? error.message : 'unknown'}`);
+    failing = true;
+    return false;
+  }
+}
+
+/**
+ * One check: measures the load, then sends what changed. The seats' level is kept in the row, so a restart does not
+ * repeat an alert; it is written only once the alert has gone, so one that failed is tried again.
+ */
+export async function checkSignup(now: Date = new Date(), load: number | null = readHostLoad()): Promise<void> {
+  const { seats, loadLimit } = await readLimits();
+  hostLoad.record(load, loadLimit, now.getTime());
+
+  const loadClosed = hostLoad.isClosed(loadLimit, now.getTime());
+  if (loadClosed !== toldLoadClosed) {
+    const words = loadClosed
+      ? ['LexCraft: iscrizioni chiuse per carico', `Carico al ${load ?? '?'}%, soglia ${loadLimit}%. Riaprono da sole quando scende.`]
+      : ['LexCraft: iscrizioni riaperte', 'Il carico non le tiene più chiuse.'];
+    console.log(`[signup] load gate ${loadClosed ? 'closed' : 'open'}`);
+    if (await alert(words[0], words[1])) toldLoadClosed = loadClosed;
+  }
+
+  const row = await prisma.signupSettings.findUnique({ where: { id: SIGNUP_SETTINGS_ID }, select: { alerted: true } });
+  if (!row) return; // never set: nothing to tell
+  const { taken, unconfirmed } = await countSeats(prisma, now);
+  const level = levelOf(taken, seats);
+  if (level === row.alerted) return;
+  if (RANK[level] > RANK[row.alerted as SeatsLevel]) {
+    const title = level === 'full' ? 'LexCraft: posti finiti, iscrizioni chiuse' : 'LexCraft: posti quasi finiti';
+    console.log(`[signup] seats ${level}: ${taken} of ${seats}`);
+    if (!(await alert(title, `Occupati ${taken} posti su ${seats}, di cui ${unconfirmed} da confermare.`))) return;
+  }
+  await prisma.signupSettings.update({ where: { id: SIGNUP_SETTINGS_ID }, data: { alerted: level } });
+}
+
+/** The timer `index.ts` starts; the function returned stops it. One check at a time. */
+export function startSignupMonitor(check: () => Promise<void> = checkSignup): () => void {
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    check()
+      .catch((error: unknown) => {
+        console.error(`[signup] check failed: ${error instanceof Error ? error.name : 'unknown'}`);
+      })
+      .finally(() => { running = false; });
+  };
+  run();
+  const timer = setInterval(run, CHECK_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
