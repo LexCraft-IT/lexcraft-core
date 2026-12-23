@@ -317,7 +317,11 @@ class Resolver:
         key = f"ga:v2:{decision.identita.key()}"
         cached = await self.found.get(key) or await self.pending.get(key)
         if cached is not None:
-            return Decision.from_dict(cached)
+            known = Decision.from_dict(cached)
+            # A plenary decision kept before its kind named its section would be cited without «ad. plen.» for 30 days.
+            if known.sezione is None and known.identita.provvedimento == ga.PLENARY_KIND:
+                known.sezione = "plenaria"
+            return known
         testo, published = await self.admin.text(result)
         whole = ga.to_decision(result, decision.identita.corte, decision.identita.sede, testo, published)
         await (self.found if whole.testo else self.pending).set(key, whole.to_dict())

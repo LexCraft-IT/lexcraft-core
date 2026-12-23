@@ -195,6 +195,17 @@ async def test_the_plenary_named_is_the_one_opened():
         assert outcome.decisione.sezione == "plenaria" and outcome.avvisi == []
 
 
+async def test_a_plenary_cached_without_its_section_still_says_it():
+    """Read before the kind named the section: kept 30 days, it was cited «Cons. Stato, 9 dicembre 2021, n. 22»."""
+    admin, cache = FakeAdmin({"Consiglio di Stato": [plenary()]}), MemoryCache()
+    wanted = ref(corte="consiglio_di_stato", sezione="plenaria")
+    kept = (await resolver(admin, MemoryCache()).resolve(wanted)).decisione.to_dict()
+    kept["attributi"].pop("sezione")
+    cache.data[("decisions_found", "ga:v2:consiglio_di_stato:aple:42:2020")] = kept
+    assert (await resolver(admin, cache).resolve(wanted)).decisione.sezione == "plenaria"
+    assert admin.texts == 1  # the one of the first reading: the second came from the cache
+
+
 async def test_the_plenary_is_found_whatever_the_family_the_words_name():
     """The kind says «plenary», not sentenza or ordinanza: the words' «sent.» never hides it."""
     admin = FakeAdmin({"Consiglio di Stato": [r("SENT"), plenary()]})
