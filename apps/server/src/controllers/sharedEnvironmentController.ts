@@ -1,3 +1,4 @@
+import { profileFace, type AuthorProfile } from '../forum/views';
 import { Request, Response } from 'express';
 import { Prisma, EnvironmentCategory, ReportReason } from '../lib/db';
 import { prisma } from '../lib/prisma';
@@ -137,6 +138,21 @@ const updateWithVersionSchema = z.object({
   versionMode: z.enum(['replace', 'coexist']).default('replace'),
 });
 
+/** Who published an item, with what `publisherView` reads of them. */
+const PUBLISHER = {
+  select: { id: true, username: true, isAdmin: true, forumProfile: { select: { id: true, identity: true, realName: true, pseudonym: true, qualification: true, nameWithdrawnAt: true } } },
+} as const;
+
+/**
+ * The publisher's name. A dossier shows the account's username, and the profile's form tells its author so: nobody's
+ * profile is tied to it here. The newsroom's own (written with AI, published by an administrator) is signed as its
+ * cards are, with the Forum profile's name.
+ */
+function publisherView(env: { aiGenerated?: boolean; user: { id: string; username: string; isAdmin: boolean; forumProfile: AuthorProfile | null } }) {
+  const { id, username, isAdmin, forumProfile } = env.user;
+  return { id, username: env.aiGenerated && isAdmin && forumProfile ? profileFace(forumProfile).name : username };
+}
+
 // Helper: format shared environment for response
 function formatSharedEnvironment(env: any, userId: string) {
   const likeCount = env._count?.likes ?? env.likes?.length ?? 0;
@@ -165,10 +181,7 @@ function formatSharedEnvironment(env: any, userId: string) {
     replacedById: env.replacedById,
     // Suggestions count (only for owner)
     pendingSuggestionsCount: env.userId === userId ? pendingSuggestionsCount : undefined,
-    user: {
-      id: env.user.id,
-      username: env.user.username,
-    },
+    user: publisherView(env),
     userLiked,
     isOwner,
     // The owner's alone: the dossier it came from, and whether the admin withdrew it.
@@ -210,7 +223,7 @@ function formatSuggestion(suggestion: any, currentUserId: string) {
     // (the web already reads the field as optional).
     sharedEnvironment: suggestion.sharedEnvironment
       && !(suggestion.sharedEnvironment.isActive === false && suggestion.sharedEnvironment.user?.id !== currentUserId)
-      ? { id: suggestion.sharedEnvironment.id, title: suggestion.sharedEnvironment.title, user: suggestion.sharedEnvironment.user }
+      ? { id: suggestion.sharedEnvironment.id, title: suggestion.sharedEnvironment.title, user: publisherView(suggestion.sharedEnvironment) }
       : undefined,
     suggester: {
       id: suggestion.suggester.id,
@@ -306,7 +319,7 @@ export const listSharedEnvironments = async (req: Request, res: Response) => {
     prisma.sharedEnvironment.findMany({
       where,
       include: {
-        user: { select: { id: true, username: true } },
+        user: PUBLISHER,
         likes: { where: { userId: req.user!.id }, select: { userId: true } },
         _count: { select: { likes: true } },
       },
@@ -335,7 +348,7 @@ export const getMySharedEnvironments = async (req: Request, res: Response) => {
   const environments = await prisma.sharedEnvironment.findMany({
     where: { userId: req.user!.id },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
       likes: { where: { userId: req.user!.id }, select: { userId: true } },
       _count: { select: { likes: true } },
     },
@@ -355,7 +368,7 @@ export const getSharedEnvironmentDetail = async (req: Request, res: Response) =>
   const env = await prisma.sharedEnvironment.findUnique({
     where: { id },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
       likes: { where: { userId: req.user!.id }, select: { userId: true } },
       _count: { select: { likes: true } },
     },
@@ -431,7 +444,7 @@ export const publishEnvironment = async (req: Request, res: Response) => {
         userId: req.user!.id,
       },
       include: {
-        user: { select: { id: true, username: true } },
+        user: PUBLISHER,
         _count: { select: { likes: true } },
       },
     });
@@ -471,7 +484,7 @@ export const updateSharedEnvironment = async (req: Request, res: Response) => {
       ...(data.tags !== undefined && { tags: data.tags }),
     },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
       likes: { where: { userId: req.user!.id }, select: { userId: true } },
       _count: { select: { likes: true } },
     },
@@ -924,7 +937,7 @@ export const withdrawEnvironment = async (req: Request, res: Response) => {
     where: { id },
     data: { isActive: false },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
       likes: { where: { userId: req.user!.id }, select: { userId: true } },
       _count: { select: { likes: true } },
     },
@@ -955,7 +968,7 @@ export const republishEnvironment = async (req: Request, res: Response) => {
     where: { id },
     data: { isActive: true },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
       likes: { where: { userId: req.user!.id }, select: { userId: true } },
       _count: { select: { likes: true } },
     },
@@ -976,7 +989,7 @@ export const updateEnvironmentWithVersion = async (req: Request, res: Response) 
   const existing = await prisma.sharedEnvironment.findFirst({
     where: { id, userId: req.user!.id },
     include: {
-      user: { select: { id: true, username: true } },
+      user: PUBLISHER,
     },
   });
 
@@ -1051,7 +1064,7 @@ export const updateEnvironmentWithVersion = async (req: Request, res: Response) 
           // This allows tracking the lineage
         },
         include: {
-          user: { select: { id: true, username: true } },
+          user: PUBLISHER,
           likes: { where: { userId: req.user!.id }, select: { userId: true } },
           _count: { select: { likes: true } },
         },
@@ -1100,7 +1113,7 @@ export const updateEnvironmentWithVersion = async (req: Request, res: Response) 
       where: { id },
       data: updateData,
       include: {
-        user: { select: { id: true, username: true } },
+        user: PUBLISHER,
         likes: { where: { userId: req.user!.id }, select: { userId: true } },
         _count: { select: { likes: true } },
       },
@@ -1167,7 +1180,7 @@ export const createSuggestion = async (req: Request, res: Response) => {
       items: true,
       suggester: { select: { id: true, username: true } },
       sharedEnvironment: {
-        select: { id: true, title: true, isActive: true, user: { select: { id: true, username: true } } },
+        select: { id: true, title: true, isActive: true, aiGenerated: true, user: PUBLISHER },
       },
     },
   });
@@ -1187,7 +1200,7 @@ export const getReceivedSuggestions = async (req: Request, res: Response) => {
       items: true,
       suggester: { select: { id: true, username: true } },
       sharedEnvironment: {
-        select: { id: true, title: true, isActive: true, user: { select: { id: true, username: true } } },
+        select: { id: true, title: true, isActive: true, aiGenerated: true, user: PUBLISHER },
       },
     },
     orderBy: { createdAt: 'desc' },
@@ -1210,7 +1223,7 @@ export const getSentSuggestions = async (req: Request, res: Response) => {
       items: true,
       suggester: { select: { id: true, username: true } },
       sharedEnvironment: {
-        select: { id: true, title: true, isActive: true, user: { select: { id: true, username: true } } },
+        select: { id: true, title: true, isActive: true, aiGenerated: true, user: PUBLISHER },
       },
     },
     orderBy: { createdAt: 'desc' },
@@ -1514,7 +1527,7 @@ export const addSuggestionItems = async (req: Request, res: Response) => {
       items: true,
       suggester: { select: { id: true, username: true } },
       sharedEnvironment: {
-        select: { id: true, title: true, isActive: true, user: { select: { id: true, username: true } } },
+        select: { id: true, title: true, isActive: true, aiGenerated: true, user: PUBLISHER },
       },
     },
   });
@@ -1593,7 +1606,7 @@ export const restoreVersion = async (req: Request, res: Response) => {
         currentVersion: env.currentVersion + 1,
       },
       include: {
-        user: { select: { id: true, username: true } },
+        user: PUBLISHER,
         likes: { where: { userId: req.user!.id }, select: { userId: true } },
         _count: { select: { likes: true } },
       },

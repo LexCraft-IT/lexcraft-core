@@ -48,7 +48,8 @@ al massimo 5 dossier al giorno: riprova domani.»).
 
 `aiGenerated` (`ai_generated`) is set by an administrator alone (`PUT /admin/shared-environments/:id/ai-generated`), answered
 on every read, and kept by a new version, a `coexist` copy included. What a reader takes into their own dossiers does not
-carry it, and an item deleted and published again starts without it.
+carry it, and an item deleted and published again starts without it. An item so marked and published by an administrator
+shows the name of its Forum profile, as the newsroom's cards do (`publisherView`); every other one the username.
 
 ## Study dossiers from content
 

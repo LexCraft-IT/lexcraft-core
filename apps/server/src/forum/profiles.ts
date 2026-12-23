@@ -65,8 +65,10 @@ export const profileSchema = z.discriminatedUnion('identity', [
 
 export type ProfileInput = z.infer<typeof profileSchema>;
 
-export function isReservedPseudonym(pseudonym: string) {
-  return RESERVED.has(pseudonym.toLowerCase());
+/** «LexCraft» is an administrator's to take, for the newsroom's account; every other reserved name is nobody's. */
+export function isReservedPseudonym(pseudonym: string, isAdmin: boolean) {
+  const name = pseudonym.toLowerCase();
+  return RESERVED.has(name) && !(isAdmin && name === 'lexcraft');
 }
 
 const AUTHOR_PROFILE = {

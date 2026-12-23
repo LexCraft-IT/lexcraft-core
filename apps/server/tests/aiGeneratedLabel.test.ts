@@ -110,4 +110,28 @@ describe('the AI label and the validation’s numbers', () => {
     expect(next.body.id).not.toBe(id);
     expect((await request(app).put('/api/admin/shared-environments/nessuno/ai-generated').set(authHeader(judge)).send({ aiGenerated: true })).status).toBe(404);
   });
+
+  it('the newsroom takes the name «LexCraft», and its AI dossiers are signed with it; nobody else’s profile is shown', async () => {
+    const profile = (who: TestUser, pseudonym: string) =>
+      request(app).put('/api/forum/profile').set(authHeader(who)).send({ identity: 'pseudonym', pseudonym, qualification: 'altro', materie: [] });
+    expect((await profile(alice, 'LexCraft')).status).toBe(400);
+    await prisma.user.update({ where: { id: judge.id }, data: { isAdmin: true, lingoValidatore: false } });
+    expect((await profile(judge, 'moderatore')).status).toBe(400);
+    expect((await profile(judge, 'LexCraft')).status).toBe(200);
+    expect((await profile(alice, 'aquila')).status).toBe(200);
+
+    const item = (userId: string, title: string, aiGenerated: boolean) =>
+      prisma.sharedEnvironment.create({ data: { userId, title, aiGenerated, category: 'civil', tags: [], content: { dossiers: [], quickNorms: [], annotations: [], highlights: [] } } });
+    const desk = await item(judge.id, 'Della redazione', true);
+    await item(judge.id, 'Dell’amministratore', false);
+    await item(alice.id, 'Di Alice', true);
+    const list = await get(bob, '/api/shared-environments');
+    expect(Object.fromEntries(list.body.data.map((d: { title: string; user: object }) => [d.title, d.user]))).toEqual({
+      'Della redazione': { id: judge.id, username: 'LexCraft' },
+      'Dell’amministratore': { id: judge.id, username: 'ai-judge' },
+      'Di Alice': { id: alice.id, username: 'ai-alice' },
+    });
+    expect((await get(bob, `/api/shared-environments/${desk.id}`)).body.user).toEqual({ id: judge.id, username: 'LexCraft' });
+    expect(JSON.stringify(list.body)).not.toMatch(/aquila|isAdmin|forumProfile/);
+  });
 });
