@@ -107,12 +107,10 @@ public server. The latencies are the busy M4's.
 
 ## 7. Known limits
 
-- **False sign-ups can still stop sign-up, never take the seats.** They no longer use up the seats: they hold a fifth at
-  most, for a day. But at that fifth everyone waits: with 300 seats that is 60 pending, so three or four addresses that
-  start again every day are enough. The alert says so at once. What would stop it is a cost for each sign-up (a proof of
-  work computed by the browser, with no third party): proposed, not built. Whoever controls many mailboxes can confirm
-  what they register, 20 a day from an address: only the panel's list of users shows it.
-- **IPv6 past a /64.** Someone who holds a larger block has many /64. To settle before the site answers on IPv6.
+- **False sign-ups can still slow sign-up down, no longer use up the seats**: they hold a fifth at most, for a day, and
+  the alert says when they do. A cost for each sign-up (a proof of work computed by the browser, with no third party) is
+  proposed, not built.
+- **IPv6**: the wider count is to be looked at again before the site answers on IPv6.
 - The load is the whole machine's, so another service on it can close sign-up.
 - The load's memory is the process's: a restart opens sign-up until five more minutes are over the limit.
 - **A waiting list** («avvisami quando riaprite») is only a proposal: an address, one purpose, one message, deletion
