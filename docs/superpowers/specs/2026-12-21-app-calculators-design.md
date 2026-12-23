@@ -1,7 +1,7 @@
 # The lawyer's calculators, from mcp-legal-it, on the app's MCP (T214)
 
-Status: **decided, being built** (G-837 and G-838, 21 December 2026, §8), over **mcp-legal-it 3.0.0**, stable since 22
-December 2026, which answered the questions for its maintainer (§8). The AI reaches the calculators through three tools, not one by one
+Status: **built**, for the desktop app 0.5.0 (G-837 and G-838, 21 December 2026, §8), over **mcp-legal-it 3.0.1**. Its
+3.0.0, stable since 22 December 2026, answered the questions for its maintainer (§8). The AI reaches the calculators through three tools, not one by one
 (G-872, 22 December 2026, §4.2). Guglielmo, 21 December 2026, relayed by Alfred (T158), on the question «mcp-legal-it
 inside the app?»: «1. b, ma nel senso che aggiungerei i calcolatori e li renderei attivabili e gestibili dall'app.
 2. nessun rilancio». Alfred's brief: a page of the app where the lawyer sees the calculators by group, with one line
@@ -128,11 +128,11 @@ tool the bundled version lacks. A kept choice that cannot be read turns nothing 
   years), because mcp-legal-it builds a row for each and an AI led astray could take the computer's memory. A refusal
   mcp-legal-it says as an answer (`{"errore": …}`) is told as a refusal, never as a sum made.
 - **A result worth less than exact** always carries a sentence for the lawyer: the grade is mcp-legal-it's (the answer's own, else
-  the one the calculator declares), never what the AI put in `accetta_precisione`, which it is told to use only on the lawyer's
+  the answer's words, or what the calculator declares of itself, told in its words where it is exact for a part alone), never what the AI put in `accetta_precisione`, which it is told to use only on the lawyer's
   yes. A value that does not exist is refused, without offering the ones that do.
 - **A table past its last day**: mcp-legal-it refuses some sums and flags the others, for the period asked and not for today (3.0.1,
-  `periodo_non_coperto`). On 1 January 2027 some 25 calculators
-  (IRPEF, late payment, usury, usufruct, INPS) rest on tables of 2026, until the app takes a release with the new ones.
+  `periodo_non_coperto`). On 1 January 2027 some calculators
+  (IRPEF, usury, usufruct, INPS) rest on tables of 2026, until the app takes a release with the new ones.
 - **Without network.** The child process gets no proxy, `LEGAL_CACHE=off` and `LEGAL_TOOLS` with the names on (B1), so
   mcp-legal-it itself neither lists nor runs any other. The entry holds an allow-list of the
   tools on, never a pattern, so a network tool can never be called through it even if the lawyer's list were edited by
@@ -190,7 +190,7 @@ sum was said to come from one.
 
 ## 5. Packaging, versions and updates
 
-- **mcp-legal-it is lexcraft-app's fourth submodule** (`legal-it/`), at a stable release tag from `v3.0.1` on (3.0.2 for the release), never a
+- **mcp-legal-it is lexcraft-app's fourth submodule** (`legal-it/`), at a stable release tag from `v3.0.1` on, never a
   beta: `scripts/check-pins.mjs` refuses any other commit. The pin moves like the others, in an app release. The core's own
   pin (`vendor/mcp-legal-it`) moves with it, after a test: whoever imports it goes from `src.*` to `mcp_legal_it.*`.
 - **Its Python packages go into a folder of their own** (`resources/legal-it/site-packages`), with the same interpreter
