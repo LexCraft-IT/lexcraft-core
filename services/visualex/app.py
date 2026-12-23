@@ -52,6 +52,7 @@ from visualex_api.services.normattiva_validity import (
     upcoming_change,
     versions_between,
 )
+from visualex_api.services.normattiva_completeness import missing_text
 from visualex_api.services.normattiva_notes import extract_update_notes, update_notes_fields
 from visualex_api.services.normattiva_parts import (
     PART_KEY_MARK, article_page_key, extract_parts, normalize_comma, normalize_range, parts_fields,
@@ -467,6 +468,16 @@ def _read_page_extras(raw, article, tree_raw=None):
         log.warning("Article parts could not be read", **failure(exc))
         parts = None
     return notes, parts
+
+
+def _read_missing_text(raw, article_text):
+    """What the served text lacks of the article its page prints (`normattiva_completeness`), or
+    None when it is whole or the page could not be read this way."""
+    try:
+        return missing_text(raw, article_text) if isinstance(article_text, str) else None
+    except Exception as exc:  # noqa: BLE001 - best effort by contract
+        log.warning("Text completeness could not be checked", **failure(exc))
+        return None
 
 
 # The codes whose article pages were measured to carry the act's index identically, annex
@@ -1593,16 +1604,16 @@ class NormaController:
             return {}
         if text_source_of(article_text) == 'akn':
             return {**update_notes_fields(None, akn_text=True), **parts_fields(None)}
-        notes = parts = None
+        notes = parts = missing = None
         try:
             cache = getattr(scraper, 'cache', None)
             if cache is not None and url and PART_KEY_MARK not in url:
                 # Read once per stored page (`page_memo`), not at every read of the article.
                 extras = await PAGE_MEMO.derive(
                     cache, url, "extras", (nv.numero_articolo,),
-                    lambda raw: _read_page_extras(raw, nv.numero_articolo))
+                    lambda raw: (*_read_page_extras(raw, nv.numero_articolo), _read_missing_text(raw, article_text)))
                 if extras is not None:
-                    notes, parts = extras
+                    notes, parts, missing = extras
                 if parts is None:
                     # A fragment carries no index: its parts were read from its act's (G-652).
                     meta = await cache.get(fragment_meta_key(url))
@@ -1614,10 +1625,16 @@ class NormaController:
                 tree_raw = await cache.get(article_page_key(url)) if raw and PART_KEY_MARK in url else None
                 if isinstance(raw, str) and raw:
                     notes, parts = await asyncio.to_thread(_read_page_extras, raw, nv.numero_articolo, tree_raw)
+                    missing = await asyncio.to_thread(_read_missing_text, raw, article_text)
         except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
             log.warning("Page extras could not be read", **failure(exc))
             log.debug("Page extras could not be read", url=str(url)[:100])
         fields = {**update_notes_fields(notes), **parts_fields(parts)}
+        if missing:
+            # Words of the article the page prints and the text lacks: never served in silence.
+            fields['testo_mancante'] = missing
+            if missing == 'testo':
+                fields['testo_parziale'] = True
         # What the Corte costituzionale declared, read from those notes: the page says «in vigore»
         # for an article the Court struck down (art. 559 c.p.), and a reader must be told (F2).
         try:

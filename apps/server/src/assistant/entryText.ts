@@ -199,8 +199,12 @@ const isArticlePart = (value: unknown): value is ArticlePart => {
  * the notice agreed for mcp-legal-it 3.0.x; undefined otherwise. The part served is the one `norma_data.parte` names
  * («commi 701-800 di 1364»), else the first, the one the article's URN serves.
  */
-export function partialNoticeOf(answer: { parti?: unknown; testo_parziale?: unknown; norma_data?: unknown }): string | undefined {
+export function partialNoticeOf(
+  answer: { parti?: unknown; testo_parziale?: unknown; testo_mancante?: unknown; norma_data?: unknown },
+): string | undefined {
   if (answer.testo_parziale !== true) return undefined;
+  // Words of the article the page prints and the reader lost: not a split, and said first.
+  if (answer.testo_mancante === 'testo') return 'testo incompleto: manca una parte dell’articolo, leggerlo su Normattiva';
   const parte = partOf((answer.norma_data as { parte?: unknown } | undefined)?.parte);
   const parts = Array.isArray(answer.parti) ? answer.parti.filter(isArticlePart) : [];
   if (parts.length === 0) {
@@ -272,7 +276,7 @@ async function readNorm(content: unknown, signal: AbortSignal): Promise<EntryTex
   if (!norma) throw new EntryUnreadable();
   const { status, data } = await postLegalApi('/fetch_article_text', articleFetchBody(norma), { signal });
   const first = (Array.isArray(data) ? data[0] : data) as
-    | { article_text?: unknown; text_source?: unknown; error?: unknown; validity?: unknown; note_aggiornamento?: unknown; note_non_lette?: unknown; note_nel_testo?: unknown; parti?: unknown; testo_parziale?: unknown; norma_data?: unknown }
+    | { article_text?: unknown; text_source?: unknown; error?: unknown; validity?: unknown; note_aggiornamento?: unknown; note_non_lette?: unknown; note_nel_testo?: unknown; parti?: unknown; testo_parziale?: unknown; testo_mancante?: unknown; norma_data?: unknown }
     | undefined;
   // The request refused as invalid, or a document the source says is not there: asking again will not help.
   if (status === 400 || (first && typeof first.error === 'string' && PERMANENT.test(first.error))) throw new SourceHasNoText();
