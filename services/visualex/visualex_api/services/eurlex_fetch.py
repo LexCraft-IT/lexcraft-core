@@ -231,7 +231,7 @@ async def fetch_act_page(url: str, timeout_ms: int = 30000) -> str:
 async def probe_eurlex() -> str:
     """EUR-Lex's site, one request without a browser: "ok", "challenge" or "error"."""
     try:
-        result = await http_client.request("GET", f"https://{_EURLEX_HOST}", source="health_check",
+        result = await http_client.request("GET", f"https://{_EURLEX_HOST}", source="health_check_eurlex",
                                            max_retries=0)
     except Exception:  # noqa: BLE001 — a probe reports, it does not raise
         return "error"
@@ -255,7 +255,7 @@ async def _ask_cellar() -> str:
     """One request: the GDPR's CELEX resolves to its Italian document ("ok") or not."""
     try:
         result = await http_client.request(
-            "GET", CELLAR_CELEX + _PROBE_CELEX, source="health_check", max_retries=0,
+            "GET", CELLAR_CELEX + _PROBE_CELEX, source="health_check_cellar", max_retries=0,
             allow_redirects=False,
             headers=http_headers({"Accept": "application/xhtml+xml,text/html", "Accept-Language": "it"}))
     except Exception:  # noqa: BLE001

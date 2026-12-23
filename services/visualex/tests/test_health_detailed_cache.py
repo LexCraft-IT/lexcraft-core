@@ -16,6 +16,8 @@ from unittest.mock import AsyncMock, patch
 
 import app as app_module
 from app import NormaController
+from visualex_api.services.http_client import HttpResult
+from visualex_api.tools.exceptions import NetworkError
 
 
 @pytest.fixture
@@ -160,6 +162,33 @@ async def test_concurrent_cold_calls_run_a_single_probe(client, monkeypatch):
     # The lock serialises the cold callers onto a single probe (3 calls: one
     # per source), not 3 probes (9 calls) for 3 concurrent requests.
     assert probe.call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_a_pause_cellar_asked_for_does_not_hold_normattiva_s_probe(client, monkeypatch):
+    """The client keeps a Retry-After per `source`. With one shared by the three probes, a
+    «Retry-After: 90» from CELLAR refused Normattiva's next probe without asking it."""
+    monkeypatch.setenv('HEALTH_DETAILED_TTL', '0')
+    http = app_module.eurlex_fetch.http_client
+    monkeypatch.setattr(http, '_not_before', {})
+    monkeypatch.setattr(app_module.eurlex_fetch, 'PROBE_RETRY_AFTER', 0)
+    asked = []
+
+    async def send(method, url, *, source, **kwargs):
+        await http._respect_source_pause(source)
+        asked.append(source)
+        if 'publications.europa.eu' in url:
+            http._pause_source(source, 90)
+            raise NetworkError('busy', status_code=503, retry_after=90)
+        return HttpResult('<html>ok</html>', 200, {})
+
+    with patch.object(http, 'request', send):
+        for _ in range(2):
+            services = (await (await client.get('/health/detailed')).get_json())['services']
+            assert services['normattiva']['status'] == 'ok'
+            assert (services['eurlex']['eurlex'], services['eurlex']['cellar']) == ('ok', 'error')
+    # CELLAR's pause is respected: it was asked once in all, the retry and the second probe were not sent
+    assert asked.count('health_check_cellar') == 1 and len(asked) == 5
 
 
 # The Union's acts are read from CELLAR first and from EUR-Lex's site second: the source is

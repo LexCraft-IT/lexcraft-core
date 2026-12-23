@@ -150,7 +150,8 @@ the percentiles, reads per second and source requests per 100 reads. Baseline, t
 
 - `GET /health/detailed` — probes Normattiva, EUR-Lex's site and CELLAR **for
   real**, on the shared client, one request each and no browser (CELLAR is asked once more, a
-  second later, before it is an `error`: EUR-Lex's site always answers `challenge`, so CELLAR alone decides). `services.eurlex` is
+  second later, before it is an `error`: EUR-Lex's site always answers `challenge`, so CELLAR alone decides).
+  Each probe has a `source` of its own, so a Retry-After from one never holds another. `services.eurlex` is
   `error` only when both EU hosts are down (the acts are read from either), and carries each
   one's own state: `eurlex` (`ok`, `challenge`, `error`) and `cellar` (`ok`, `error`: the
   GDPR's CELEX answers its 303). One result is cached

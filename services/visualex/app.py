@@ -2777,10 +2777,12 @@ class NormaController:
                 'services': {}
             }
 
-            # Test Normattiva (fetch homepage with timeout)
+            # Test Normattiva (fetch homepage with timeout). Each probe has a `source` of its own:
+            # the client keeps a Retry-After per source, and one that CELLAR asked for would
+            # hold, or refuse, Normattiva's probe too.
             try:
                 start = time_module.time()
-                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check")
+                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check_normattiva")
                 latency = time_module.time() - start
                 results['services']['normattiva'] = {
                     'status': 'ok',

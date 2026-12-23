@@ -336,9 +336,11 @@ async def test_the_cellar_probe_reads_only_the_303(answer, state):
 @pytest.mark.parametrize("stumble", [NetworkError("reset"), HttpResult("", 503, {})])
 async def test_one_stumble_of_cellar_is_not_a_source_down(stumble):
     request = AsyncMock(side_effect=[stumble, _see_other(DOC)])
-    with patch.object(eurlex_fetch.http_client, "request", request):
+    wait = AsyncMock()
+    with patch.object(eurlex_fetch.http_client, "request", request), patch.object(eurlex_fetch.asyncio, "sleep", wait):
         assert await eurlex_fetch.probe_cellar() == "ok"
     assert request.await_count == 2
+    wait.assert_awaited_once_with(eurlex_fetch.PROBE_RETRY_AFTER)
 
 
 @pytest.mark.parametrize("page", [
