@@ -38,6 +38,10 @@ _COMMA_NUMBER = re.compile(r"^[ (]*\d{1,4}(?: ?- ?[a-z]+)?\.", re.I | re.M)
 _BLOCKS = frozenset({"div", "span", "h1", "h2", "h3", "p", "pre", "table"})
 
 
+#: The tags `untangle_links` weighs: the links, and the blocks a link must not cut across.
+_LINK_OR_BLOCK = re.compile(r"<(/?)(a|div|span|h[1-6]|p)\b[^>]*>", re.I)
+
+
 def _letters(text: str) -> str:
     return "".join(ch for ch in text if ch.isalnum()).lower()
 
@@ -115,3 +119,31 @@ def missing_text(page: str, served: str) -> Optional[Missing]:
             return "testo"
         at = found + len(letters)
     return "rubrica" if rubrica_only else None
+
+
+def untangle_links(page: str) -> str:
+    """The page without the links that open outside a block and close inside it, or the reverse.
+
+    `<a><h2>Art. 420</h2><div>(Costituzione</a> delle parti)</div>`: at that `</a>`, `html.parser`
+    closes the `<div>` too, the `</div>` that follows then closes the body, and the commi are left
+    out of it. Only the two tags of such a link go; the words, and every other tag, stay.
+    """
+    body = _BODY.search(page)
+    if body is None:
+        return page
+    drop: List[Tuple[int, int]] = []
+    links: List[Tuple[int, int, int]] = []  # start, end, how many blocks were open
+    depth = 0
+    for tag in _LINK_OR_BLOCK.finditer(page, body.start()):
+        closing, name = tag.group(1), tag.group(2).lower()
+        if name != "a":
+            depth += -1 if closing else 1
+        elif not closing:
+            links.append((tag.start(), tag.end(), depth))
+        elif links:
+            start, end, before = links.pop()
+            if depth != before:
+                drop += [(start, end), (tag.start(), tag.end())]
+    for start, end in sorted(drop, reverse=True):
+        page = page[:start] + page[end:]
+    return page

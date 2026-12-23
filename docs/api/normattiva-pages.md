@@ -22,6 +22,18 @@
   the article in a row none is asked for 10 minutes; a dated request never takes this path. A
   following article of a code: 4.2 → 0.6 s
 
+## An article read again when its text lacks words
+
+`NormattivaScraper.estrai_testo` checks the text it extracted against the page (`normattiva_completeness.missing_text`,
+`docs/api/article-answers.md`, «Parts and partial text»). When a comma, or words of one, are missing it reads the page
+once more: without the links that cross a block (`untangle_links`: Normattiva opens an `<a>` before a `<div>` and closes
+it inside, and `html.parser` closes the whole body there; art. 420 c.p.p., art. 452-quaterdecies c.p.) and with the block
+before the commi (`article-pre-comma-text-akn`, where a rewritten first comma sits; art. 533 c.p.p.). The second text is
+served only when it lacks nothing; otherwise the first stands and the answer says it is incomplete. So a text that was
+whole never changes (rule 23): of the 6,353 articles of the five codes and the Constitution, 16 changed and 6,337 are the
+same to the character. A rubrica missing alone (74 articles of the c.p.p.) is said, not added. The stored page is raw,
+so a cached page needs no cleaning: its text is read anew.
+
 ## The Akoma Ntoso export
 
 - `akn_parser.py` / `akn_fetch.py` — Normattiva's Akoma Ntoso export.

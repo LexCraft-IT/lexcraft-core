@@ -19,6 +19,7 @@ from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
 from .http_client import http_client
+from .normattiva_completeness import missing_text, untangle_links
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
@@ -465,6 +466,29 @@ class NormattivaScraper(BaseScraper):
     def estrai_testo(
         self, atto: str, comma: Optional[str] = None, get_link_dict: bool = False
     ) -> Union[str, Dict[str, Any]]:
+        """The article's text. A text that lacks words the page prints as the article is read again
+        with the page's crossed links undone and the block before the commi; every other article
+        gets what the first reading gave, to the character (root CLAUDE.md, rule 23)."""
+        first = self._extract(atto, get_link_dict)
+        try:
+            if missing_text(atto, self._text_of(first)) != "testo":
+                return first
+            again = self._extract(untangle_links(atto), get_link_dict, before_commi=True)
+            if missing_text(atto, self._text_of(again)) is None:
+                log.info("Article text read again, whole")
+                return again
+        except Exception as exc:  # noqa: BLE001 - the first text stands, and its answer says it is incomplete
+            log.warning("Incomplete article text could not be read again", **failure(exc))
+        log.warning("Article text is incomplete")
+        return first
+
+    @staticmethod
+    def _text_of(extracted: Union[str, Dict[str, Any]]) -> str:
+        return extracted["testo"] if isinstance(extracted, dict) else extracted
+
+    def _extract(
+        self, atto: str, get_link_dict: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             soup: BeautifulSoup = self.parse_document(atto)
             corpo: Optional[Tag] = soup.find('div', class_=self.selectors.BODY_TESTO)
@@ -477,7 +501,7 @@ class NormattivaScraper(BaseScraper):
 
             if corpo.find(class_=self.selectors.AKN_COMMA_DIV):
                 # SCENARIO 1: Formattazione AKN Dettagliata
-                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.AKN_JUST_TEXT):
                 # SCENARIO 2: Formattazione Semplice con `akn-just-text`
                 return self._estrai_testo_akn_semplice(corpo, link=get_link_dict)
@@ -526,7 +550,9 @@ class NormattivaScraper(BaseScraper):
                     text_parts.append(inner_text)
         return ''.join(text_parts), link_dict
 
-    def _estrai_testo_akn_dettagliato(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_dettagliato(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -538,6 +564,13 @@ class NormattivaScraper(BaseScraper):
 
             # Composizione del testo iniziale
             final_text = f"{article_number}\n{article_title}\n\n"
+
+            # The block before the commi, where Normattiva puts a first comma an amendment rewrote
+            # (art. 533 c.p.p.). Asked for only when the text lacks words without it (`estrai_testo`).
+            if before_commi:
+                for block in corpo.find_all('div', class_=self.selectors.AKN_BEFORE_COMMI):
+                    block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
+                    final_text += block_text.strip() + '\n\n'
 
             # Estrazione dei commi
             commi = corpo.find_all('div', class_=self.selectors.AKN_COMMA_DIV)
