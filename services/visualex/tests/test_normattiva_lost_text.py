@@ -98,6 +98,13 @@ def test_a_heading_of_two_lines_keeps_its_space(scraper):
     assert scraper.estrai_testo(html) == "Art. 5\n(Legge 22 dicembre 1975, n. 685, art. 3) Controllo e vigilanza\n\n1. Testo."
 
 
+def test_two_commi_of_one_block_stand_apart(scraper):
+    html = ('<html><body><div class="bodyTesto"><h2 class="article-num-akn">Art. 7</h2><div class="article-heading-akn">(Oggetto)</div>'
+            '<div class="article-pre-comma-text-akn">((1. Uno, legge n. 3. )) <br>\n((1-bis. Due.))</div>'
+            '<div class="art-comma-div-akn">2. Tre.</div></div></body></html>')
+    assert scraper.estrai_testo(html) == "Art. 7\n(Oggetto)\n\n((1. Uno, legge n. 3. ))\n\n((1-bis. Due.))\n\n2. Tre."
+
+
 def test_a_break_of_the_source_is_no_printed_line(scraper):
     html = ('<html><body><div class="bodyTesto"><h2 class="article-num-akn">Art. 7</h2><div class="article-pre-comma-text-akn">'
             '(Modifiche alla legge n.\n231. Altre norme)</div><div class="art-comma-div-akn">1. Uno.</div></div></body></html>')

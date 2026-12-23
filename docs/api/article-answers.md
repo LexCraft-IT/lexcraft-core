@@ -93,7 +93,7 @@ it was). Absent when the text is whole or the page cannot be read. `normattiva_c
 raw `div.bodyTesto` a second time, with no knowledge of its layout, and looks for each run of text in the served
 one; the act's preamble, its closing, the editorial notes and the update notes are not the article. The answer is about the page: a text kept in
 memory from an older page differs from it and lacks nothing. Measured on
-23 December 2026 on the 6,353 articles of the five codes and the Constitution: 16 «testo», 74 «rubrica», all in the
+23 December 2026 on the 6,353 articles of the five codes and the Constitution: 16 «testo», 83 «rubrica», all in the
 c.p.p. but one, and no comma of the AKN exports missing from a text it calls whole. A client says so and links the source.
 
 ## Validity

@@ -119,23 +119,24 @@ def missing_text(page: str, served: str) -> Optional[Missing]:
     "testo" (a comma, or any of its words), "rubrica" (the rubrica only), or None when it is
     whole. A page with no body answers None: nothing can be said of it."""
     text = _letters(served)
-    rubrica_only = False
-    # The block before the commi is looked for on its own: the extractor may leave all of it out,
-    # and a short run of it, found further on by chance, would move the search past the commi.
     runs = _article_runs(page)
-    before = [run for classes, run in runs if _PRE_COMMA in classes]
-    # A number alone there is a note's mark («((275))», art. 242 c.p.p.), not words.
-    if any(_letters(run) not in text for run in before if not _letters(run).isdigit()):
-        # With a rubrica of its own in the heading, what stands before the commi is the article's text.
-        headed = any(_letters(run) for classes, run in runs if _HEADING in classes)
-        if headed or opens_a_comma("".join(before)):
-            return "testo"
-        rubrica_only = True
+    before = "".join(run for classes, run in runs if _PRE_COMMA in classes)
+    # With a rubrica of its own in the heading, what stands before the commi is the article's text.
+    headed = any(_letters(run) for classes, run in runs if _HEADING in classes)
+    rubrica_only = False
     at = 0
     for classes, run in runs:
-        if _PRE_COMMA in classes:
-            continue
         letters = _letters(run)
+        if _PRE_COMMA in classes:
+            # Looked for in its own place alone: the first comma often repeats the rubrica's words
+            # («(Contributo unificato)», art. 9 d.P.R. 115/2002), and would be taken for it.
+            if text.startswith(letters, at):
+                at += len(letters)
+            elif not letters.isdigit():  # a number alone is a note's mark («((275))», art. 242 c.p.p.), not words
+                if headed or opens_a_comma(before):
+                    return "testo"
+                rubrica_only = True
+            continue
         found = text.find(letters, at)
         if found < 0:
             return "testo"

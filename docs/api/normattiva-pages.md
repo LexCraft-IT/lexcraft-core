@@ -31,8 +31,8 @@ it inside, and `html.parser` closes the whole body there; art. 420 c.p.p., art. 
 before the commi (`article-pre-comma-text-akn`, where a rewritten first comma sits, art. 533 c.p.p., or the rubrica of an article with no heading, art. 280 c.p.p.: it
 takes the heading's place, on one line). The second text is
 served only when it lacks nothing; otherwise the first stands and the answer says it is incomplete. So a text that was
-whole never changes (rule 23): of the 6,353 articles of the five codes and the Constitution, 90 changed (16 lacked words, 74 of the
-c.p.p. their rubrica; the owner's yes, 23 December 2026) and 6,263 are the same to the character. The stored page is raw,
+whole never changes (rule 23): of the 6,353 articles of the five codes and the Constitution, 99 changed (16 lacked words, 83 of the
+c.p.p. their rubrica) and 6,254 are the same to the character. The stored page is raw,
 so a cached page needs no cleaning: its text is read anew.
 
 ## The Akoma Ntoso export

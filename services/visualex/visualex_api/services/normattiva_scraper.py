@@ -31,6 +31,10 @@ log = structlog.get_logger()
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 
 
+#: The line break before a comma's printed number («\n((2. »), in the block before the commi.
+_BEFORE_A_COMMA = re.compile(r"[ \t]*\n\s*(?=[ (]*\d{1,4}(?:-[a-z]+)?\. )", re.I)
+
+
 def _akn_vigenza(version_date) -> "str | None":
     """The request's day as the AKN export's `dataVigenza` (YYYYMMDD), or None for
     the text in force today (also when the day cannot be read)."""
@@ -608,7 +612,8 @@ class NormattivaScraper(BaseScraper):
                 for block in self._blocks_before_the_commi(corpo):
                     block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
                     if article_title or opens_a_comma(self._printed_lines(block)):
-                        final_text += block_text.strip() + '\n\n'
+                        # Two commi in one block stand apart as everywhere else (art. 307 c.p.p.).
+                        final_text += _BEFORE_A_COMMA.sub('\n\n', block_text.strip()) + '\n\n'
                     else:
                         final_text = f"{article_number}\n{self._rubrica_line(block_text)}\n\n"
 
