@@ -317,7 +317,10 @@ class Resolver:
         key = f"ga:v2:{decision.identita.key()}"
         cached = await self.found.get(key) or await self.pending.get(key)
         if cached is not None:
-            return Decision.from_dict(cached)
+            kept = Decision.from_dict(cached)
+            # kept before a plenary decision was given its section (December 2026)
+            kept.sezione = kept.sezione or decision.sezione
+            return kept
         testo, published = await self.admin.text(result)
         whole = ga.to_decision(result, decision.identita.corte, decision.identita.sede, testo, published)
         await (self.found if whole.testo else self.pending).set(key, whole.to_dict())
@@ -358,12 +361,27 @@ class Resolver:
             if section == "plenaria":
                 # The Adunanza plenaria numbers its own: a section's decision with the same number is another
                 # one, offered but never opened in its place (Ad. plen. 5/2018 opened the Sesta's 5/2018).
-                hits = plenary
+                # It has decrees too, with numbers of their own: no kind named is its judgment, when it has one.
+                kinds = FAMIGLIE.get(ref.tipo or "sentenza", ())
+                if ref.tipo in (None, "sentenza"):
+                    kinds = (*kinds, ga.PLENARY_KIND)
+                hits = [(d, r) for d, r in plenary if d.identita.provvedimento in kinds] or plenary
                 if not hits and measures:
                     return Outcome("ambigua", candidati=list({d.identita.key(): d for d, _ in measures}.values()))
-            elif section is None and ref.tipo in (None, "sentenza"):
+            elif section is not None:
+                of_section = [(d, r) for d, r in hits if d.sezione == section]
+                if of_section:
+                    hits = of_section  # the section named tells two measures of one kind apart
+                else:
+                    # That section has the number with a kind the words do not name, or (a kind named) with one
+                    # no family holds yet (DPRE, a president's decree): offered beside the others, never picked.
+                    own = [(d, r) for d, r in measures if d.sezione == section
+                           and (ref.tipo is None or ga.family_of(d.identita.provvedimento) is None)]
+                    if own:
+                        return Outcome("ambigua", candidati=list({d.identita.key(): d for d, _ in hits + own}.values()))
+            elif ref.tipo in (None, "sentenza"):
                 # the words name neither: both have that number, so the reader chooses
-                hits += [pair for pair in plenary if pair not in hits]
+                hits += [(d, r) for d, r in plenary if d.identita.provvedimento == ga.PLENARY_KIND and (d, r) not in hits]
         # one measure listed twice (the portal repeats a row) is one measure
         hits = list({d.identita.key(): (d, r) for d, r in hits}.values())
         if not hits:

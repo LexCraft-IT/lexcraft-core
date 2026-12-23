@@ -167,12 +167,15 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
   return parsed.success ? withDecisionLabel(parsed.data) : null;
 }
 
-/** What the reader should add to the words to name one of the candidates; `corte` is the court the
- *  reference named, so a list the reader could not read still gets that court's advice. */
-function tellApart(corte: unknown, candidates: DecisionItemContent[]): string {
+/** What the reader should add to the words to name one of the candidates; the court is the
+ *  one the reference named, so a list the reader could not read still gets that court's advice. */
+function tellApart(reference: Json, candidates: DecisionItemContent[]): string {
+  const { corte } = reference;
   if (isEduCourt(corte)) return 'Indica la data della sentenza.';
   if (!isAdminCourt(corte)) return 'Indica l\'archivio (civ. o pen.).';
   if (new Set(candidates.map((c) => c.sede)).size > 1) return 'Indica la sede del TAR.';
+  // The Adunanza plenaria numbers its own decisions: the section is what tells it from another one.
+  if (!reference.sezione && candidates.some((c) => c.sezione === 'plenaria')) return 'Indica la sezione (ad. plen. o sez.).';
   const families = new Set(candidates.map((c) => kindFamily(c.provvedimento)));
   // two kinds of one family (an ordinanza cautelare and a collegiale): the words cannot tell them apart
   if (candidates.length > 1 && families.size === 1 && !families.has(null)) {
@@ -202,6 +205,22 @@ function notFound(data: Json): DecisionResolution {
   return { outcome: 'unavailable', detail: UNAVAILABLE };
 }
 
+/** False for a measure whose kind has no name in a citation: the citation, written again, would name another one. */
+const isTellable = (d: DecisionItemContent): boolean => (
+  !isAdminCourt(d.corte) || d.sezione === 'plenaria' || kindFamily(d.provvedimento) !== null);
+
+/** The source has that number, but not for the section or the kind the words name: offered, never taken for it. */
+function notTheOneCited(decision: DecisionItemContent): DecisionResolution {
+  const cited = citeDecision(decision);
+  const tellable = isTellable(decision);
+  return {
+    outcome: 'ambiguous',
+    detail: `Con questo numero e anno la fonte dà ${cited}, che non corrisponde a tutta la citazione: `
+      + (tellable ? 'se è questa, scrivila così.' : 'se è questa, aprila in LexCraft e salvala da lì.'),
+    ...(tellable ? { candidates: [cited] } : {}),
+  };
+}
+
 async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionResolution> {
   let answer: { status: number; data: Json };
   try {
@@ -214,6 +233,11 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
   if (status === 200 && data.esito === 'trovata') {
     const decision = itemFrom(data.identita, data.attributi);
     if (!decision) return { outcome: 'unavailable', detail: UNAVAILABLE };
+    // Another section than the one the words name («sez. un.» on a number the Cassazione gives to the Sesta) can be
+    // another decision: the reader sees a notice, a saved item would carry none, so it is asked, never saved.
+    if (Array.isArray(data.avvisi) && data.avvisi.some((a) => isObject(a) && a.tipo === 'sezione_diversa')) {
+      return notTheOneCited(decision);
+    }
     // D3: a TAR named by its region alone is read at a seat the resolver chose; say which. The
     // seat is named from the identity, never from the notice's own words.
     const deduced = Array.isArray(data.avvisi) && data.avvisi.some((a) => isObject(a) && a.tipo === 'sede_dedotta');
@@ -226,10 +250,16 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
     const candidates = data.candidati
       .map((c) => (isObject(c) ? itemFrom(c.identita, c.attributi) : null))
       .filter((c): c is DecisionItemContent => c !== null);
-    const cited = candidates.map((c) => citeDecision(c));
+    if (candidates.length === 1) return notTheOneCited(candidates[0]);
+    const cited = candidates.filter(isTellable).map((c) => citeDecision(c));
+    const untold = candidates.filter((c) => !isTellable(c)).map((c) => citeDecision(c));
     return {
       outcome: 'ambiguous',
-      detail: `Più decisioni con questo numero e anno: ${cited.join('; ')}. ${tellApart(reference.corte, candidates)}`,
+      detail: [
+        `Più decisioni con questo numero e anno: ${[...cited, ...untold.map((c) => `${c} (altro tipo di provvedimento)`)].join('; ')}.`,
+        tellApart(reference, candidates),
+        ...(untold.length ? ['Quella di altro tipo si apre e si salva da LexCraft: la citazione da sola non la distingue.'] : []),
+      ].join(' '),
       ...(cited.length ? { candidates: cited } : {}),
     };
   }
