@@ -64,6 +64,13 @@ the lawyer's AI may use. `catalog.ts` is the allow-list, with the page's words, 
 `files.ts` holds the folder of the files four of them write in clear: the user's alone, emptied after seven days, all of it when
 the local file is new.
 
+## «Cerca aggiornamenti»
+
+`src/local/updates.ts`: in a build of the app that updates itself (`LEXCRAFT_APP_UPDATES=1` from the shell, `app.updates`
+in `/version`), `POST /api/local/updates/check` writes `LEXCRAFT_UPDATES_CHECK` on stdout, at most one per 2 s, with nothing
+of the request in it. The shell looks, answers in its own dialog and installs only on «Riavvia ora» there. The route is on
+the window's port only, never on the AI applications' channel.
+
 ## Tests on the encrypted local file
 
 `npm run test:local` runs `tests/local/`, `tests/work/` and the Work test files of

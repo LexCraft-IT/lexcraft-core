@@ -352,6 +352,18 @@ class Resolver:
         wanted = ((ref.provvedimento,) if ref.provvedimento
                   else FAMIGLIE.get(ref.tipo or "sentenza", ()))
         hits = [(d, r) for d, r in measures if d.identita.provvedimento in wanted]
+        section = ga.named_section(ref.sezione.raw)
+        plenary = [(d, r) for d, r in measures if d.sezione == "plenaria"]
+        if ref.provvedimento is None:
+            if section == "plenaria":
+                # The Adunanza plenaria numbers its own: a section's decision with the same number is another
+                # one, offered but never opened in its place (Ad. plen. 5/2018 opened the Sesta's 5/2018).
+                hits = plenary
+                if not hits and measures:
+                    return Outcome("ambigua", candidati=list({d.identita.key(): d for d, _ in measures}.values()))
+            elif section is None and ref.tipo in (None, "sentenza"):
+                # the words name neither: both have that number, so the reader chooses
+                hits += [pair for pair in plenary if pair not in hits]
         # one measure listed twice (the portal repeats a row) is one measure
         hits = list({d.identita.key(): (d, r) for d, r in hits}.values())
         if not hits:
@@ -371,6 +383,8 @@ class Resolver:
         if ref.corte == "tar" and not ref.sede and decision.identita.sede:
             # D3: a TAR named by its region alone
             avvisi.append({"tipo": "sede_dedotta", "sede": BY_SLUG[decision.identita.sede].sede})
+        if section and decision.sezione and decision.sezione != section:
+            avvisi.append({"tipo": "sezione_diversa", "citata": section, "effettiva": decision.sezione})
         return Outcome("trovata", decisione=decision, avvisi=avvisi + _text_notices(decision))
 
     async def _edu_judgments(self, numero: int, anno: int) -> list[hudoc.Judgment]:

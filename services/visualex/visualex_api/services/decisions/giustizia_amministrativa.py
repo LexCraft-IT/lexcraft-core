@@ -386,6 +386,18 @@ def kind_of(result: Result) -> str | None:
     return m.group(1).lower() if m else None
 
 
+def named_section(raw: str | None) -> str | None:
+    """The section a reference names, as `section_of` writes one («vi» → «VI», «Ad. plen.» → «plenaria»); None when it
+    names none the reader can read."""
+    text = re.sub(r"[\s.]", "", raw or "").upper()
+    if "PLEN" in text:
+        return "plenaria"
+    m = re.fullmatch(r"([IVX]{1,4})(?:-?(BIS|TER|QUATER))?", text)
+    if not m or m.group(1) not in _ROMAN[1:]:
+        return None
+    return m.group(1) + (f"-{m.group(2).lower()}" if m.group(2) else "")
+
+
 def is_parere(kind: str) -> bool:
     """The Consiglio di Stato's advisory measures (PINTE, PARE, …): left out (D5)."""
     return kind.startswith("p")
@@ -409,6 +421,11 @@ def section_of(raw: str | None) -> str | None:
     return _ROMAN[int(m.group(1))] + (f"-{_SUFFIX[suffix]}" if suffix else "")
 
 
+#: The ECLI's suffix of the Adunanza plenaria («ECLI:IT:CDS:2018:5APLE»). The plenary numbers its decisions apart, from
+#: 1 each year, so a section's sentenza and a plenary one share a number.
+PLENARY_KIND = "aple"
+
+
 def published_on(document: bytes | str) -> str | None:
     """The day of publication the document's metadata gives («08/04/2019» → «2019-04-08»)."""
     data = document.encode("utf-8") if isinstance(document, str) else document
@@ -430,7 +447,8 @@ def to_decision(result: Result, corte: str, sede: str | None, testo: dict[str, s
         return None
     return Decision(
         identita=Identity(corte, result.numero, result.anno, sede=sede if corte == "tar" else None, provvedimento=kind),
-        sezione=section_of(result.sezione),
+        # the portal leaves a plenary decision's section blank: its kind names it
+        sezione=section_of(result.sezione) or ("plenaria" if kind == PLENARY_KIND else None),
         tipo=family_of(kind),
         data_deposito=published,
         ecli=result.ecli,
