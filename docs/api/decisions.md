@@ -39,7 +39,10 @@
   judgments of one case are `ambigua`; `consiglio_di_stato | cgars | tar` with `provvedimento?` (the
   kind, the ECLI's suffix: `sent`, `ocau`…), `tipo?` (`sentenza | ordinanza | decreto`), and for a TAR
   `sede` (a slug of `tar_seats.py`) or `regione`: no kind named is a sentenza, and a year holding
-  none is `ambigua` with what it holds; a region is searched at each of its seats, the seat found
+  none is `ambigua` with what it holds; `sezione: "plenaria"` is the Adunanza plenaria's decision (kind `aple`,
+  numbered apart from the sections'), and when there is none with that number the others are offered as `ambigua`, never
+  opened; a number both have, with no section named, is `ambigua`; another section than the one named is told by the
+  notice `sezione_diversa`; a region is searched at each of its seats, the seat found
   told by the notice `sede_dedotta`; pareri left out) → `esito` trovata (identity, attributes, whole text,
   source) and ambigua 200, non_trovata 404 (with the reason and the archive's start),
   fonte_non_raggiungibile 503, richiesta_non_valida 400, errore_interno 500 (a bug: a fixed

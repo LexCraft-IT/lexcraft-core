@@ -177,3 +177,64 @@ def test_a_field_of_the_wrong_type_is_an_invalid_reference_never_a_crash(body):
     from visualex_api.services.decisions.model import InvalidReference
     with pytest.raises(InvalidReference):
         parse_reference({"corte": "tar", "numero": 1, "anno": 2020, **body}, TODAY)
+
+
+# --- the Adunanza plenaria numbers its own decisions (Ad. plen. 5/2018 opened the Sesta's 5/2018) ---
+
+def plenary(numero=42) -> Result:
+    """As the portal lists one: no section, the kind in the ECLI."""
+    return r("APLE", numero=numero, sezione="")
+
+
+async def test_the_plenary_named_is_the_one_opened():
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT"), plenary()]})
+    for words in ("plenaria", "Ad. plen.", "Adunanza plenaria"):
+        outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione=words))
+        assert outcome.esito == "trovata"
+        assert outcome.decisione.identita.key() == "consiglio_di_stato:aple:42:2020"
+        assert outcome.decisione.sezione == "plenaria" and outcome.avvisi == []
+
+
+async def test_the_plenary_is_found_whatever_the_family_the_words_name():
+    """The kind says «plenary», not sentenza or ordinanza: the words' «sent.» never hides it."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT"), plenary()]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="plenaria", tipo="sentenza"))
+    assert outcome.decisione.identita.provvedimento == "aple"
+
+
+async def test_a_plenary_that_is_not_there_is_never_another_decision():
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="plenaria"))
+    assert outcome.esito == "ambigua" and [c.identita.provvedimento for c in outcome.candidati] == ["sent"]
+    assert admin.texts == 0
+    outcome = await resolver(FakeAdmin()).resolve(ref(corte="consiglio_di_stato", sezione="plenaria"))
+    assert outcome.esito == "non_trovata"
+
+
+@pytest.mark.parametrize("named", [{}, {"tipo": "sentenza"}])
+async def test_a_number_both_have_is_asked_when_no_section_is_named(named):
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT"), plenary()]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", **named))
+    assert outcome.esito == "ambigua"
+    assert [(c.identita.provvedimento, c.sezione) for c in outcome.candidati] == [("sent", "VI"), ("aple", "plenaria")]
+
+
+async def test_a_section_or_a_kind_named_opens_that_one():
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT"), plenary()]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VI"))
+    assert outcome.decisione.identita.provvedimento == "sent" and outcome.avvisi == []
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", provvedimento="sent"))
+    assert outcome.decisione.identita.provvedimento == "sent"
+
+
+async def test_another_section_than_the_one_named_is_said():
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="V"))
+    assert outcome.avvisi == [{"tipo": "sezione_diversa", "citata": "V", "effettiva": "VI"}]
+
+
+@pytest.mark.parametrize("raw,section", [
+    ("plenaria", "plenaria"), ("Ad. plen.", "plenaria"), ("VI", "VI"), ("vi", "VI"), ("II-quater", "II-quater"),
+    ("<b>x</b>", None), ("", None), (None, None), ("XL", None)])
+def test_the_section_a_reference_names(raw, section):
+    assert ga.named_section(raw) == section
