@@ -470,11 +470,19 @@ def _read_page_extras(raw, article, tree_raw=None):
     return notes, parts
 
 
-def _read_missing_text(raw, article_text):
-    """What the served text lacks of the article its page prints (`normattiva_completeness`), or
-    None when it is whole or the page could not be read this way."""
+def _read_missing_text(raw, article_text, extract):
+    """What the text of this page lacks of the article it prints (`normattiva_completeness`), or
+    None when it is whole or the page could not be read this way.
+
+    The served text can be older than the page (the text is kept in memory for a day, the page can be
+    written again meanwhile): what differs between two versions is not missing. So a text that seems to
+    lack words is asked of the page itself (`extract`), and the answer is about the page alone, as
+    `PAGE_MEMO` keeps it.
+    """
     try:
-        return missing_text(raw, article_text) if isinstance(article_text, str) else None
+        if not isinstance(article_text, str) or missing_text(raw, article_text) is None:
+            return None
+        return missing_text(raw, extract(raw))
     except Exception as exc:  # noqa: BLE001 - best effort by contract
         log.warning("Text completeness could not be checked", **failure(exc))
         return None
@@ -1611,7 +1619,8 @@ class NormaController:
                 # Read once per stored page (`page_memo`), not at every read of the article.
                 extras = await PAGE_MEMO.derive(
                     cache, url, "extras", (nv.numero_articolo,),
-                    lambda raw: (*_read_page_extras(raw, nv.numero_articolo), _read_missing_text(raw, article_text)))
+                    lambda raw: (*_read_page_extras(raw, nv.numero_articolo),
+                                 _read_missing_text(raw, article_text, scraper.estrai_testo)))
                 if extras is not None:
                     notes, parts, missing = extras
                 if parts is None:
@@ -1625,7 +1634,7 @@ class NormaController:
                 tree_raw = await cache.get(article_page_key(url)) if raw and PART_KEY_MARK in url else None
                 if isinstance(raw, str) and raw:
                     notes, parts = await asyncio.to_thread(_read_page_extras, raw, nv.numero_articolo, tree_raw)
-                    missing = await asyncio.to_thread(_read_missing_text, raw, article_text)
+                    missing = await asyncio.to_thread(_read_missing_text, raw, article_text, scraper.estrai_testo)
         except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
             log.warning("Page extras could not be read", **failure(exc))
             log.debug("Page extras could not be read", url=str(url)[:100])

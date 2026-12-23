@@ -126,6 +126,14 @@ async def test_the_client_carries_the_parts():
     assert partial_text_notice(article) == "testo parziale: commi 1-100 di 264 (diviso in 3 parti)"
 
 
+async def test_words_that_are_missing_are_not_called_a_split():
+    """Art. 420 c.p.p. came as its rubrica alone: `testo_parziale` with no parts."""
+    article = await _client_answering({
+        "article_text": TEXT, "url": "u", "norma_data": {}, "parti": [], "testo_parziale": True, "testo_mancante": "testo",
+    }).get_article(NV)
+    assert partial_text_notice(article) == "testo incompleto: manca una parte dell'articolo, leggerlo su Normattiva"
+
+
 def test_no_notice_for_a_whole_article():
     assert partial_text_notice(_result(parti=[], testo_parziale=False)) == ""
     assert partial_text_notice(_result()) == ""
