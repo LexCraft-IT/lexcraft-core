@@ -79,6 +79,11 @@
  *   «Fonti e dati…»), `LEXCRAFT_SOURCES_CLEAR` (stop the scrapers and remove the local sources' data, the data folder's
  *   `sources/`; only while the sources are read online). The page's «Usa LexCraft online» is taken as `sources-mode=online`
  *   on stdin is, and announced back;
+ * - `LEXCRAFT_APP_UPDATES=1` in the environment: this build of the app updates itself, so `/version` says
+ *   `app.updates: true` and the page offers «Cerca aggiornamenti». On stdout, when the lawyer clicks it (`POST
+ *   /api/local/updates/check`, src/local/updates.ts): `LEXCRAFT_UPDATES_CHECK`, at most one per 2 s, with no version and
+ *   no address. The shell looks, answers in its own dialog and installs only on «Riavvia ora» there; one that does not
+ *   know the line ignores it;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=<xlsx|zip>`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open»
