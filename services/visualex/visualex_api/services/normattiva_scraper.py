@@ -495,6 +495,14 @@ class NormattivaScraper(BaseScraper):
         return blocks
 
     @staticmethod
+    def _printed_lines(block: Tag) -> str:
+        """The block's text with a line where the page prints one (`<br>`), not where its source breaks,
+        as `missing_text` reads it: the two must agree on what opens a line."""
+        return "".join("\n" if isinstance(node, Tag) else re.sub(r"\s+", " ", node)
+                       for node in block.descendants
+                       if isinstance(node, NavigableString) or node.name == "br")
+
+    @staticmethod
     def _rubrica_line(block_text: str) -> str:
         """A rubrica on one line, as the heading writes it. An amendment's «((» that opens on the commi
         after it (art. 580 c.p.p.) stays theirs, in its own paragraph."""
@@ -591,7 +599,7 @@ class NormattivaScraper(BaseScraper):
             if before_commi:
                 for block in self._blocks_before_the_commi(corpo):
                     block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
-                    if article_title or opens_a_comma(block_text):
+                    if article_title or opens_a_comma(self._printed_lines(block)):
                         final_text += block_text.strip() + '\n\n'
                     else:
                         final_text = f"{article_number}\n{self._rubrica_line(block_text)}\n\n"

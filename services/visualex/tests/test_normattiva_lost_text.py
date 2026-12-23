@@ -88,6 +88,12 @@ def test_a_text_that_stays_incomplete_is_the_first_one(scraper, monkeypatch):
     assert scraper.estrai_testo(page(ART_420)) == first == "Art. 420\n(Costituzione delle parti)"
 
 
+def test_a_break_of_the_source_is_no_printed_line(scraper):
+    html = ('<html><body><div class="bodyTesto"><h2 class="article-num-akn">Art. 7</h2><div class="article-pre-comma-text-akn">'
+            '(Modifiche alla legge n.\n231. Altre norme)</div><div class="art-comma-div-akn">1. Uno.</div></div></body></html>')
+    assert scraper.estrai_testo(html) == "Art. 7\n(Modifiche alla legge n. 231. Altre norme)\n\n1. Uno."
+
+
 BEFORE = '<div class="article-pre-comma-text-akn">1. Uno.</div>'
 
 
