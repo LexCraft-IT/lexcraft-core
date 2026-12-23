@@ -332,10 +332,13 @@ eurlex_scraper = EurlexScraper()
 # /health/detailed probes three live sources on the shared throttled client; the
 # frontend banner polls it, so N open tabs multiply that
 # load. One cached result is shared by every caller for HEALTH_DETAILED_TTL
-# seconds, with a lock so concurrent cold callers trigger a single probe
-# instead of one each. Module-level (like the scrapers above): there is one
+# seconds (a failing one for HEALTH_ERROR_TTL at most), with a lock so concurrent
+# cold callers trigger a single probe instead of one each. Module-level (like the scrapers above): there is one
 # NormaController instance in the running process.
-_health_detailed_cache: dict = {'response': None, 'status_code': None, 'expires_at': 0.0}
+_health_detailed_cache: dict = {'response': None, 'status_code': None, 'expires_at': 0.0, 'ttl': 0.0}
+# Seconds a result with a source down is kept: shorter than a good one, so a source that is back
+# is not shown as down for two minutes, and long enough that callers do not hammer it.
+HEALTH_ERROR_TTL = 30.0
 _health_detailed_lock = asyncio.Lock()
 
 
@@ -2742,7 +2745,9 @@ class NormaController:
         Cached for HEALTH_DETAILED_TTL seconds (read at call time, like
         AKN_ENABLED) so the frontend's polling banner does not multiply the
         three live probes by every open tab. A failing probe is cached too,
-        so a flapping source does not get hammered by repeated callers.
+        so a flapping source does not get hammered by repeated callers, but for
+        HEALTH_ERROR_TTL seconds at most. `cache_ttl_seconds` is the time this
+        result is kept.
         """
         from datetime import datetime, timezone
         import time as time_module
@@ -2753,7 +2758,7 @@ class NormaController:
         if _health_detailed_cache['response'] is not None and now < _health_detailed_cache['expires_at']:
             cached = dict(_health_detailed_cache['response'])
             cached['cached'] = True
-            cached['cache_ttl_seconds'] = ttl
+            cached['cache_ttl_seconds'] = _health_detailed_cache['ttl']
             return jsonify(cached), _health_detailed_cache['status_code']
 
         async with _health_detailed_lock:
@@ -2763,7 +2768,7 @@ class NormaController:
             if _health_detailed_cache['response'] is not None and now < _health_detailed_cache['expires_at']:
                 cached = dict(_health_detailed_cache['response'])
                 cached['cached'] = True
-                cached['cache_ttl_seconds'] = ttl
+                cached['cache_ttl_seconds'] = _health_detailed_cache['ttl']
                 return jsonify(cached), _health_detailed_cache['status_code']
 
             results = {
@@ -2772,10 +2777,12 @@ class NormaController:
                 'services': {}
             }
 
-            # Test Normattiva (fetch homepage with timeout)
+            # Test Normattiva (fetch homepage with timeout). Each probe has a `source` of its own:
+            # the client keeps a Retry-After per source, and one that CELLAR asked for would
+            # hold, or refuse, Normattiva's probe too.
             try:
                 start = time_module.time()
-                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check")
+                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check_normattiva")
                 latency = time_module.time() - start
                 results['services']['normattiva'] = {
                     'status': 'ok',
@@ -2808,7 +2815,10 @@ class NormaController:
                 results['status'] = 'degraded'
 
             status_code = 200 if results['status'] == 'ok' else 503
+            if status_code != 200:
+                ttl = min(ttl, HEALTH_ERROR_TTL)
 
+            _health_detailed_cache['ttl'] = ttl
             _health_detailed_cache['response'] = results
             _health_detailed_cache['status_code'] = status_code
             # From the end of the probe: measured from its start, a slow probe
