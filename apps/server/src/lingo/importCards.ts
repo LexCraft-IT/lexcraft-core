@@ -3,7 +3,6 @@ import { z } from 'zod';
 import { LingoMateria, Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { logModeration } from '../forum/moderationLog';
-import { profileSchema } from '../forum/profiles';
 import { moderatesSubject, readRoles } from '../forum/roles';
 import { issueMessage } from '../utils/validationMessage';
 import { createLingoCard } from './cards';
@@ -46,7 +45,7 @@ export interface ImportCardsOptions {
   moderator?: string;
   /**
    * The name the cards are signed with, as the author's Forum profile: a pseudonym, created with the cards when the
-   * author has no profile. The one way to a reserved name such as «LexCraft», which the Forum's own form refuses.
+   * author has no profile. «LexCraft — Redazione» (the owner's choice): the Forum's own form refuses its spaces and dash.
    */
   signAs?: string;
   /** The declaration every proposal makes: no personal data of clients or third parties in these cards. */
@@ -88,6 +87,9 @@ function inputOf(row: Row) {
   return cardInputSchema.parse({ ...fields, ancore: ancore.map((riferimento) => ({ riferimento })), sentenze: sentenze.map((riferimento) => ({ riferimento })) });
 }
 
+/** The database's lengths; Latin letters as the Forum's names, and what holds the words of a newsroom's name together. */
+const SIGNATURE = /^(?=.{3,30}$)[\p{Script=Latin}0-9]+(?:(?: | — |[._-])[\p{Script=Latin}0-9]+)*$/u;
+
 /** A pseudonym's profile; «altro» is what the Forum calls no qualification of the list, and the cards do not show it. */
 const profileOf = (pseudonym: string) => ({ identity: 'pseudonym' as const, pseudonym, qualification: 'altro' as const, materie: [] });
 
@@ -120,7 +122,7 @@ async function peopleProblems(tx: Tx, rows: Row[], options: ImportCardsOptions) 
     const [other] = await tx.$queryRaw<{ taken: boolean }[]>`
       SELECT EXISTS (SELECT 1 FROM forum_profiles WHERE lower(pseudonym) = lower(${name}) AND user_id <> ${author.id})
           OR EXISTS (SELECT 1 FROM users WHERE lower(username) = lower(${name})) AS taken`;
-    if (!profileSchema.safeParse(profileOf(name)).success) problems.push(`«${name}» non può essere uno pseudonimo`);
+    if (!SIGNATURE.test(name)) problems.push(`«${name}» non può essere uno pseudonimo`);
     else if (other.taken) problems.push(`«${name}» è già il nome di un altro account o profilo`);
     else if (profile && (profile.pseudonym !== name || profile.nameWithdrawnAt)) problems.push(`«${options.author}» ha già un profilo del Forum con un altro nome`);
     needsProfile = !profile;

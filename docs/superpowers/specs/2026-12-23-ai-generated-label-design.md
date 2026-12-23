@@ -34,7 +34,7 @@ it. A dossier taken into one's own does not: it is then the reader's working cop
 - The checks of a normal proposal: the card's schema, every norm and decision resolved at its source (`planCards`), the
   current notice accepted by the author from the interface, the declaration on personal data (`--no-personal-data`). Only
   the daily limit does not apply. No XP is credited.
-- `--sign-as LexCraft` makes the author's Forum profile with the cards: the Forum's form refuses a reserved name, and is
+- `--sign-as 'LexCraft — Redazione'` (the owner's choice, 19 December) makes the author's Forum profile with the cards: the Forum's form refuses such a name, and is
   behind a switch that is off. The newsroom's AI dossiers show the same name (an administrator's, so marked); every other
   dossier keeps the username, since showing profiles there would tie people's names to what they published without it.
 - All or nothing: every card is checked before one is written, in one transaction.

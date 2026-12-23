@@ -217,14 +217,14 @@ describe('publishing the newsroom’s cards', () => {
 
   it('signs the cards with a profile made with them, and never over another name', async () => {
     await accept();
-    expect((await run([FIRST], { signAs: 'x' })).problems.join()).toContain('non può essere uno pseudonimo');
+    for (const signAs of ['x', ' LexCraft', 'Lex<b>Craft', 'L'.repeat(31)]) expect((await run([FIRST], { signAs })).problems.join()).toContain('non può essere uno pseudonimo');
     expect((await run([FIRST], { signAs: 'Moderatrice' })).problems.join()).toContain('è già il nome');
-    expect((await run([FIRST], { signAs: 'LexCraft', apply: false })).problems).toEqual([]);
+    expect((await run([FIRST], { signAs: 'LexCraft — Redazione', apply: false })).problems).toEqual([]);
     expect(await prisma.forumProfile.count()).toBe(0);
-    expect(await run([FIRST], { signAs: 'LexCraft' })).toMatchObject({ applied: true });
+    expect(await run([FIRST], { signAs: 'LexCraft — Redazione' })).toMatchObject({ applied: true });
     const [card] = (await request(app).get('/api/lingo/comunita').set(authHeader(mod))).body.cards;
-    expect(card.autore).toMatchObject({ name: 'LexCraft', identity: 'pseudonym' });
-    expect(await run([SECOND], { signAs: 'LexCraft' })).toMatchObject({ applied: true });
+    expect(card.autore).toMatchObject({ name: 'LexCraft — Redazione', identity: 'pseudonym' });
+    expect(await run([SECOND], { signAs: 'LexCraft — Redazione' })).toMatchObject({ applied: true });
     expect((await run([{ ...SECOND, id: 'CIV1-03' }], { signAs: 'Altro.nome' })).problems.join()).toContain('con un altro nome');
     expect(await prisma.forumProfile.count()).toBe(1);
   });
