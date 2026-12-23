@@ -173,6 +173,8 @@ function tellApart(corte: unknown, candidates: DecisionItemContent[]): string {
   if (isEduCourt(corte)) return 'Indica la data della sentenza.';
   if (!isAdminCourt(corte)) return 'Indica l\'archivio (civ. o pen.).';
   if (new Set(candidates.map((c) => c.sede)).size > 1) return 'Indica la sede del TAR.';
+  // The Adunanza plenaria numbers its own decisions: the section is what tells it from another one.
+  if (candidates.some((c) => c.sezione === 'plenaria')) return 'Indica la sezione (ad. plen. o sez.).';
   const families = new Set(candidates.map((c) => kindFamily(c.provvedimento)));
   // two kinds of one family (an ordinanza cautelare and a collegiale): the words cannot tell them apart
   if (candidates.length > 1 && families.size === 1 && !families.has(null)) {
@@ -202,6 +204,13 @@ function notFound(data: Json): DecisionResolution {
   return { outcome: 'unavailable', detail: UNAVAILABLE };
 }
 
+/** The source has that number, but not for the section or the kind the words name: offered, never taken for it. */
+const notTheOneCited = (cited: string[]): DecisionResolution => ({
+  outcome: 'ambiguous',
+  detail: `Con questo numero e anno la fonte dà solo ${cited[0]}: se è questa, scrivila così.`,
+  candidates: cited,
+});
+
 async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionResolution> {
   let answer: { status: number; data: Json };
   try {
@@ -214,6 +223,11 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
   if (status === 200 && data.esito === 'trovata') {
     const decision = itemFrom(data.identita, data.attributi);
     if (!decision) return { outcome: 'unavailable', detail: UNAVAILABLE };
+    // Another section than the one the words name («sez. un.» on a number the Cassazione gives to the Sesta) can be
+    // another decision: the reader sees a notice, a saved item would carry none, so it is asked, never saved.
+    if (Array.isArray(data.avvisi) && data.avvisi.some((a) => isObject(a) && a.tipo === 'sezione_diversa')) {
+      return notTheOneCited([citeDecision(decision)]);
+    }
     // D3: a TAR named by its region alone is read at a seat the resolver chose; say which. The
     // seat is named from the identity, never from the notice's own words.
     const deduced = Array.isArray(data.avvisi) && data.avvisi.some((a) => isObject(a) && a.tipo === 'sede_dedotta');
@@ -227,6 +241,7 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
       .map((c) => (isObject(c) ? itemFrom(c.identita, c.attributi) : null))
       .filter((c): c is DecisionItemContent => c !== null);
     const cited = candidates.map((c) => citeDecision(c));
+    if (cited.length === 1) return notTheOneCited(cited);
     return {
       outcome: 'ambiguous',
       detail: `Più decisioni con questo numero e anno: ${cited.join('; ')}. ${tellApart(reference.corte, candidates)}`,

@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 from visualex_api.services.decisions import giustizia_amministrativa as ga
+from visualex_api.services.decisions.citation import read_decision_citation
 from visualex_api.services.decisions.giustizia_amministrativa import Result
 from visualex_api.services.decisions.model import parse_reference
 from visualex_api.services.decisions.resolver import Resolver, SourceUnavailable
@@ -193,6 +194,27 @@ async def test_the_plenary_named_is_the_one_opened():
         assert outcome.esito == "trovata"
         assert outcome.decisione.identita.key() == "consiglio_di_stato:aple:42:2020"
         assert outcome.decisione.sezione == "plenaria" and outcome.avvisi == []
+
+
+@pytest.mark.parametrize("numero,anno,others", [
+    (5, 2018, ("SENT",)), (9, 2017, ("SENT",)), (19, 2020, ("OCAU", "DCAU")), (10, 2020, ("OCAU",))])
+async def test_from_the_words_to_the_plenary(numero, anno, others):
+    """As a dossier or a card saves it: the words, `/parse_decision`'s reference, the decision."""
+    reading = read_decision_citation(f"Cons. Stato, Ad. plen., n. {numero}/{anno}").to_dict()["riferimento"]
+    listed = [r(kind, numero=numero, anno=anno) for kind in others] + [r("APLE", numero=numero, anno=anno, sezione="")]
+    outcome = await resolver(FakeAdmin({"Consiglio di Stato": listed})).resolve(parse_reference(reading, TODAY))
+    assert outcome.esito == "trovata"
+    assert (outcome.decisione.identita.key(), outcome.decisione.sezione) == (f"consiglio_di_stato:aple:{numero}:{anno}", "plenaria")
+
+
+async def test_a_plenary_kept_before_it_had_its_section_gets_it():
+    cache, admin = MemoryCache(), FakeAdmin({"Consiglio di Stato": [plenary()]})
+    for _ in range(2):
+        outcome = await resolver(admin, cache).resolve(ref(corte="consiglio_di_stato", provvedimento="aple"))
+        assert outcome.decisione.sezione == "plenaria"
+        kept = cache.data[("decisions_found", "ga:v2:consiglio_di_stato:aple:42:2020")]
+        kept["attributi"].pop("sezione", None)
+    assert admin.texts == 1
 
 
 async def test_the_plenary_is_found_whatever_the_family_the_words_name():
