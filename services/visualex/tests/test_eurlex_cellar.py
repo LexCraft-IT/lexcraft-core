@@ -296,6 +296,11 @@ async def test_a_failed_fetch_keeps_nothing():
 
 # --- The health probes --------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _no_wait_before_the_second_probe(monkeypatch):
+    monkeypatch.setattr(eurlex_fetch, "PROBE_RETRY_AFTER", 0)
+
+
 @pytest.mark.parametrize("answer,state", [
     (HttpResult("", 202, {"x-amzn-waf-action": "challenge"}), "challenge"),
     (HttpResult("<html>EUR-Lex</html>", 200, {}), "ok"),
@@ -325,6 +330,15 @@ async def test_the_cellar_probe_reads_only_the_303(answer, state):
     with patch.object(eurlex_fetch.http_client, "request", request):
         assert await eurlex_fetch.probe_cellar() == state
     assert request.await_args.kwargs["allow_redirects"] is False
+    assert request.await_count == (1 if state == "ok" else 2)
+
+
+@pytest.mark.parametrize("stumble", [NetworkError("reset"), HttpResult("", 503, {})])
+async def test_one_stumble_of_cellar_is_not_a_source_down(stumble):
+    request = AsyncMock(side_effect=[stumble, _see_other(DOC)])
+    with patch.object(eurlex_fetch.http_client, "request", request):
+        assert await eurlex_fetch.probe_cellar() == "ok"
+    assert request.await_count == 2
 
 
 @pytest.mark.parametrize("page", [

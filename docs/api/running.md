@@ -27,7 +27,7 @@ only, which a read-only container needs),
 call time), `AKN_CACHE_MAX_ACTS` (`40` — parsed article indexes held in memory;
 a few tens of KB for an ordinary act, a few hundred KB for a codice because of
 the per-article fingerprints), `HEALTH_DETAILED_TTL` (`120` — seconds the
-`/health/detailed` probe is cached, read at call time), `RASSEGNE_STORE` (unset:
+`/health/detailed` probe is cached, read at call time; a failed one 30 at most), `RASSEGNE_STORE` (unset:
 `data/rassegne-v<schema>.sqlite3`; a file path for another store), `READING_COUNTS`
 (unset: off; `on` counts the norms read, «The norms read, counted»), `READING_COUNTS_STORE` (unset:
 `data/letture.sqlite3`), `VISUALEX_DATA_DIR` (the desktop app's data folder), and the `CITEX_*` switches

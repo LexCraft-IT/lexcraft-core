@@ -149,11 +149,13 @@ the percentiles, reads per second and source requests per 100 reads. Baseline, t
 ## `/health/detailed`
 
 - `GET /health/detailed` — probes Normattiva, EUR-Lex's site and CELLAR **for
-  real**, on the shared client, one request each and no browser. `services.eurlex` is
+  real**, on the shared client, one request each and no browser (CELLAR is asked once more, a
+  second later, before it is an `error`: EUR-Lex's site always answers `challenge`, so CELLAR alone decides). `services.eurlex` is
   `error` only when both EU hosts are down (the acts are read from either), and carries each
   one's own state: `eurlex` (`ok`, `challenge`, `error`) and `cellar` (`ok`, `error`: the
   GDPR's CELEX answers its 303). One result is cached
-  for `HEALTH_DETAILED_TTL` seconds (120) behind an `asyncio.Lock`, so N
+  for `HEALTH_DETAILED_TTL` seconds (120; one with a source down for `HEALTH_ERROR_TTL`, 30, at most;
+  `cache_ttl_seconds` says which) behind an `asyncio.Lock`, so N
   concurrent cold callers run one probe; the body carries `cached` and the
   status stays 503 while a source fails. Never wire it to a tight loop
 

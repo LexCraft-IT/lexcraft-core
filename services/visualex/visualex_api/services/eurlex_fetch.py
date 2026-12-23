@@ -38,6 +38,8 @@ _EURLEX_HOST = "eur-lex.europa.eu"
 
 # The act the health probe asks CELLAR for (the GDPR): its 303 is enough, the page is not read.
 _PROBE_CELEX = "32016R0679"
+#: seconds before the probe asks CELLAR a second time: one stumble is not a source that is down
+PROBE_RETRY_AFTER = 1.0
 
 # The Official Journal page the scraper builds (`EurlexScraper.get_uri`): /eli/reg/2016/679/oj/ita.
 _ELI_OJ_ITA = re.compile(r"/eli/(reg|dir)/(\d{4})/(\d{1,4})/oj/ita/?", re.ASCII)
@@ -239,7 +241,18 @@ async def probe_eurlex() -> str:
 
 
 async def probe_cellar() -> str:
-    """CELLAR, one request: the GDPR's CELEX resolves to its Italian document ("ok") or not."""
+    """CELLAR: "ok" or "error". An error is asked once more a moment later: EUR-Lex's site answers
+    every probe with its challenge, so CELLAR alone decides whether the Union's acts are up, and a
+    single stumble was shown to everyone as a source down."""
+    state = await _ask_cellar()
+    if state != "ok":
+        await asyncio.sleep(PROBE_RETRY_AFTER)
+        state = await _ask_cellar()
+    return state
+
+
+async def _ask_cellar() -> str:
+    """One request: the GDPR's CELEX resolves to its Italian document ("ok") or not."""
     try:
         result = await http_client.request(
             "GET", CELLAR_CELEX + _PROBE_CELEX, source="health_check", max_retries=0,

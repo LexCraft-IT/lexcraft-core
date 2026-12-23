@@ -8,6 +8,7 @@ acts (EUR-Lex's site and CELLAR, `eurlex_fetch`) monkeypatched so no network
 call ever happens.
 """
 import asyncio
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -113,6 +114,28 @@ async def test_a_failing_probe_is_cached_too(client, monkeypatch):
 
     # A flapping source must not get hammered by every caller either.
     assert probe.call_count == 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails,ttl,kept", [
+    (True, '120', 30), (False, '120', 120),
+    (True, '10', 10),  # never longer than a good result
+])
+async def test_a_failing_probe_is_kept_for_less_than_a_good_one(client, monkeypatch, fails, ttl, kept):
+    monkeypatch.setenv('HEALTH_DETAILED_TTL', ttl)
+    probe = AsyncMock(side_effect=RuntimeError('source is down') if fails else None, return_value='<html>ok</html>')
+    with _patch_probes(probe):
+        before = time.time()
+        first = await (await client.get('/health/detailed')).get_json()
+        after = time.time()
+        assert before + kept <= app_module._health_detailed_cache['expires_at'] <= after + kept
+        second = await (await client.get('/health/detailed')).get_json()
+        assert first['cache_ttl_seconds'] == second['cache_ttl_seconds'] == kept and second['cached'] is True
+
+        # the source is back: the next probe after the short time says so
+        app_module._health_detailed_cache['expires_at'] = time.time() - 1
+        probe.side_effect = None
+        assert (await client.get('/health/detailed')).status_code == 200
 
 
 @pytest.mark.asyncio
