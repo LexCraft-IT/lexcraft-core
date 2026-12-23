@@ -150,6 +150,8 @@ function formatSharedEnvironment(env: any, userId: string) {
     description: env.description,
     // Never the stored JSON as it is: only what the allow-list lets through (D6).
     content: publishedContent(env.content, 'read'),
+    // Written with AI: set by an administrator (`adminSetAiGenerated`).
+    aiGenerated: env.aiGenerated ?? false,
     category: env.category,
     tags: env.tags,
     includeNotes: env.includeNotes,
@@ -764,6 +766,7 @@ export const adminListEnvironments = async (req: Request, res: Response) => {
       description: env.description,
       category: env.category,
       tags: env.tags,
+      aiGenerated: env.aiGenerated,
       currentVersion: env.currentVersion,
       isActive: env.isActive,
       viewCount: env.viewCount,
@@ -782,6 +785,16 @@ export const adminListEnvironments = async (req: Request, res: Response) => {
       pages: Math.ceil(total / limit),
     },
   });
+};
+
+/**
+ * Admin says whether an item was written with AI («Generato con l'IA», spec 2026-12-23). Its author cannot.
+ */
+export const adminSetAiGenerated = async (req: Request, res: Response) => {
+  const { aiGenerated } = z.object({ aiGenerated: z.boolean() }).strict().parse(req.body);
+  const { count } = await prisma.sharedEnvironment.updateMany({ where: { id: req.params.id }, data: { aiGenerated } });
+  if (count === 0) throw new AppError(404, NOT_FOUND);
+  res.json({ id: req.params.id, aiGenerated });
 };
 
 /**
@@ -1029,6 +1042,8 @@ export const updateEnvironmentWithVersion = async (req: Request, res: Response) 
           tags: data.tags ?? (existing.tags as string[]),
           includeNotes: existing.includeNotes,
           includeHighlights: existing.includeHighlights,
+          // The new version comes from the same words: the label stays.
+          aiGenerated: existing.aiGenerated,
           userId: req.user!.id,
           currentVersion: existing.currentVersion + 1,
           isActive: true,
