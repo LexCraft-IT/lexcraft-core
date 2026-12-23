@@ -12,7 +12,9 @@ import structlog
 from ..tools.norma import NormaVisitata
 from ..tools.sys_op import BaseScraper
 from ..tools.cache_manager import get_cache_manager
-from ..tools.exceptions import DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError
+from ..tools.exceptions import (
+    DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError, WrongArticleError,
+)
 from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
 from ..tools.selectors import NormattivaSelectors
@@ -21,6 +23,7 @@ from .akn_fetch import fetch_act_article
 from .http_client import http_client
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
+from .normattiva_identity import another_article
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
 
 # Configure structured logger
@@ -176,7 +179,7 @@ class NormattivaScraper(BaseScraper):
         cache_key = urn
         keep_long = False
         code_ttl = None
-        html_content: str = await self.cache.get(cache_key)
+        html_content: Optional[str] = await self._stored_page(cache_key, normavisitata.numero_articolo)
         if html_content:
             log.info("Cache hit", source="normattiva_persistent")
         elif _reads_text_in_force(normavisitata):
@@ -184,13 +187,15 @@ class NormattivaScraper(BaseScraper):
             # fragment (G-652, `normattiva_fragments`).
             html_content = await self._from_fragment(normavisitata, urn)
             if html_content is None:
-                html_content = await self.read_act_page(urn)
+                html_content = await self._the_article(
+                    await self.read_act_page(urn), normavisitata, urn)
                 await self.cache.set(cache_key, html_content)
                 # A code's article page is kept its week and a day only once the extractor found
                 # the article's text in it (below), as a dated page is.
                 code_ttl = code_article_ttl(urn)
         else:
-            html_content = await self.request_document(urn, source="normattiva")
+            html_content = await self._the_article(
+                await self.request_document(urn, source="normattiva"), normavisitata, urn)
             # A dated article's page is kept 30 days only once the extractor found its text in
             # it (below); until then, and for anything else, it is stored as it always was.
             keep_long = bool(normavisitata.numero_articolo) and dated_page_ttl(urn) is not None
@@ -244,6 +249,59 @@ class NormattivaScraper(BaseScraper):
             log.info("Returning full document text")
             return html_content, urn
 
+    async def _stored_page(self, key: str, article: Optional[str]) -> Optional[str]:
+        """The page kept under `key`, or None. A page of another article, kept before the check
+        below existed, is thrown away here and read again: a cache mends itself as it is read."""
+        page = await self.cache.get(key)
+        found = another_article(page, article) if page else None
+        if found is None:
+            return page
+        log.warning("Stored page is another article, read again")
+        log.debug("Stored page is another article, read again", key=key[:100], found=found)
+        await self.cache.delete(key)
+        return None
+
+    async def _the_article(self, page: str, nv: NormaVisitata, urn: str) -> str:
+        """`page`, once it is the article asked for (`normattiva_identity`). Another article's is
+        read again once, in a new session, because a session can go wrong. When the address
+        itself is not resolved («~art154.5» opens art. 154), the text in force is read from the
+        fragment the page's own index links. After that it is an error with the link, never a text."""
+        if another_article(page, nv.numero_articolo) is None:
+            return page
+        log.warning("Normattiva answered another article, asked again in a new session")
+        act = act_of(urn)
+        if act:
+            self.sessions.drop(act)
+        session = self.sessions.new()
+        kept = False
+        try:
+            page = await self.request_document(urn, source="normattiva", session=session)
+            if another_article(page, nv.numero_articolo) is None:
+                return page
+            if act and _reads_text_in_force(nv) and fragment_link(page, nv.numero_articolo):
+                index_key = f"{urn}{INDEX_MARK}"
+                await self.cache.set(index_key, page)
+                kept = self.sessions.keep(act, session, index_key)
+                piece = await self._from_fragment(nv, urn, though_paused=True)
+                if piece is not None:
+                    return piece
+        finally:
+            if not kept:
+                await session.close()
+        self._refuse_another_article(page, nv, urn)
+        return page
+
+    @staticmethod
+    def _refuse_another_article(page: str, nv: NormaVisitata, urn: str) -> None:
+        found = another_article(page, nv.numero_articolo)
+        if found is None:
+            return
+        log.error("Normattiva answered another article")
+        log.debug("Normattiva answered another article", urn=urn[:100], found=found)
+        raise WrongArticleError(
+            f"Normattiva ha restituito l'art. {found} al posto dell'art. {nv.numero_articolo} di {nv.norma}: "
+            f"il testo non viene mostrato. Riprova tra poco, oppure leggilo su Normattiva: {urn}", urn=urn)
+
     async def read_act_page(self, urn: str, max_retries: Optional[int] = None) -> str:
         """An article's whole page, read in its act's own session, which is kept when the page
         carries the act's index: the act is open, and its following articles can be read from
@@ -271,12 +329,13 @@ class NormattivaScraper(BaseScraper):
             if not kept:
                 await session.close()
 
-    async def _from_fragment(self, nv: NormaVisitata, urn: str) -> Optional[str]:
+    async def _from_fragment(self, nv: NormaVisitata, urn: str, though_paused: bool = False) -> Optional[str]:
         """The article's fragment, stored under `urn` with its extras (`fragment_meta_key`), when
         its act is open and the fragment is unmistakably the article; else None, and the whole
-        page is read as before. A refused or unreadable answer costs that one attempt."""
+        page is read as before. A refused or unreadable answer costs that one attempt.
+        `though_paused`: asked even in the breaker's pause, when nothing else gives the article."""
         act = act_of(urn)
-        entry = self.sessions.get(act) if act and not self.sessions.paused() else None
+        entry = self.sessions.get(act) if act and (though_paused or not self.sessions.paused()) else None
         if entry is None:
             return None
         index_page = await self.cache.get(entry.index_key)
@@ -310,7 +369,7 @@ class NormattivaScraper(BaseScraper):
     def _is_the_article(self, piece: str, article: str) -> bool:
         """The fragment holds the article asked for: its validity reads (which checks the
         article's label) and the extractor finds a text."""
-        if not piece or extract_validity(piece, article=article) is None:
+        if not piece or another_article(piece, article) or extract_validity(piece, article=article) is None:
             return False
         try:
             text = self.estrai_testo(piece)
@@ -328,7 +387,7 @@ class NormattivaScraper(BaseScraper):
         for art. 1 l. 296/2006, never one part of it.
         """
         key = part_cache_key(nv.urn, nv.parte)
-        page = await self.cache.get(key)
+        page = await self._stored_page(key, nv.numero_articolo)
         if page:
             log.info("Cache hit", source="normattiva_persistent")
             return await self._part_text(page, nv), key
@@ -375,7 +434,7 @@ class NormattivaScraper(BaseScraper):
             return None
         entry = self.sessions.get(act)
         # The article's own page is what the answer reads its list of parts from.
-        if entry is None or not await self.cache.get(nv.urn):
+        if entry is None or not await self._stored_page(nv.urn, nv.numero_articolo):
             return None
         index_page = await self.cache.get(entry.index_key)
         try:
@@ -403,8 +462,10 @@ class NormattivaScraper(BaseScraper):
         kept = False
         try:
             article_page = (await http_client.request("GET", nv.urn, source="normattiva", session=session)).text
+            # The session is new: another article's page is refused, not asked again.
+            self._refuse_another_article(article_page, nv, nv.urn)
             index_key = nv.urn
-            if article_page and await self.cache.get(nv.urn):
+            if article_page and await self._stored_page(nv.urn, nv.numero_articolo):
                 # The stored page stays. An open act's addresses come from the page that opened
                 # it, never an older one: kept beside, under a key of its own.
                 index_key = f"{nv.urn}{INDEX_MARK}"
@@ -446,6 +507,7 @@ class NormattivaScraper(BaseScraper):
     async def _part_text(self, page: str, nv: NormaVisitata) -> str:
         """The extractor's text of a part's page, checked to open the part asked for: its first
         comma («701.») stands at the start of a line. Anything else is an error."""
+        self._refuse_another_article(page, nv, nv.urn)
         text = await self.estrai_da_html(page) if page else None
         first = nv.parte.split("-", 1)[0]
         if not isinstance(text, str) or not re.search(rf"(?m)^[\W_]{{0,6}}{re.escape(first)}(?![0-9])", text):

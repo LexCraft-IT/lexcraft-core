@@ -73,7 +73,8 @@ _VERSION = re.compile(r"art\.versione=(\d+)")
 _NOT_YET = "non ancora esistente"
 # "Art. 2043.", "Art. 6-bis", "Art. 183 bis", "Codice Penale-art. 524".
 _LABEL = re.compile(
-    rf"\bart(?:icolo|\.)?\s*(\d+(?:\s*[-\s]\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b(?:\.\d+)?)?(?:/\d+)?)",
+    rf"\bart(?:icolo|\.)?\s*(\d+(?:\.\d+)?"
+    rf"(?:\s*[-\s]\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b(?:\.\d+)?(?:-(?:{ARTICLE_SUFFIX_ALTERNATION})\b)?)?(?:/\d+)?)",
     re.I,
 )
 # Everything up to and including the label: "Codice Penale-art. 524" is label.

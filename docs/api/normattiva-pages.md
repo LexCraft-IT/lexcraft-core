@@ -22,6 +22,24 @@
   the article in a row none is asked for 10 minutes; a dated request never takes this path. A
   following article of a code: 4.2 → 0.6 s
 
+## The page is the article asked for, or nothing is served
+
+- `normattiva_identity.py` — Normattiva answers HTTP 200 with another article for an address it does
+  not resolve: «~art154.5» (TUF) opens art. 154, or the article the session read last, and the whole
+  pages asked afterwards in that session come back as art. 1. Until 24 December 2026 that text was
+  answered and kept as the article asked for (163 articles of the TUB and 101 of the TUF in one slow
+  reading, after five dotted articles in a row had paused the fragments). `another_article` compares
+  the number the page declares in its template comment (`<p> descrizione: 187 bis</p>`) with the one
+  asked, never the article's words, which may open by citing another article. Every path asks it:
+  whole page, fragment, part, a date, the original, and the page `_tree_from_article_page` keeps
+- **A stored page is checked when it is read** (`NormattivaScraper._stored_page`): another article's is
+  deleted and read again, so every cache mends itself as it is used, the desktop app's included
+- A wrong page is asked once more in a new session; then, for the text in force, the fragment is read
+  from the index that page carries (the dotted articles have no other way); then
+  `WrongArticleError` (503, `wrong_article`), whose message carries the link. A past text of a dotted
+  article whose address is not resolved is that error: the index links the current version only
+- A page that declares no number (an act with no articles) is not judged
+
 ## The Akoma Ntoso export
 
 - `akn_parser.py` / `akn_fetch.py` — Normattiva's Akoma Ntoso export.

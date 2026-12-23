@@ -158,7 +158,8 @@ range, or a whole act, whose index `get_tree` could not read answers
 `article_input_error`), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
 The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
-`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
+`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, `wrong_article` (503: Normattiva answered another
+article's page, which is never served, `normattiva-pages.md`), and `article_not_in_act`
 (`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
 and an exception of no `VisuaLexError` class is `internal_error`. The web words its notice from the code (what
 happened, why, what to do), never from the status alone; the message stays as it was, which the server's

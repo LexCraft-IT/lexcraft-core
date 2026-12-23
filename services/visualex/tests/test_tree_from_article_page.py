@@ -22,6 +22,9 @@ from visualex_api.tools.norma import Norma
 pytestmark = pytest.mark.asyncio
 
 LANDING = (Path(__file__).parent / "fixtures" / "akn" / "landing_legge_241_1990.html").read_text(encoding="utf-8")
+# The fixture is art. 1's page; art. 3's says so in the same place.
+LANDING_3 = LANDING.replace("descrizione: 1<", "descrizione: 3<")
+assert LANDING_3 != LANDING
 ACT = "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241"
 
 
@@ -73,7 +76,7 @@ async def test_the_tree_is_stored_as_the_act_pages_tree_would_be(caches):
 
 async def test_a_cold_act_costs_the_article_page_alone(caches):
     _, pages = caches
-    source = Source()
+    source = Source(LANDING_3)
     with patch.object(app_module.http_client, "request", source.request), \
             patch.object(treextractor.http_client, "request", source.request):
         await controller()._tree_from_article_page(l241(), "3", None, {})
@@ -81,8 +84,18 @@ async def test_a_cold_act_costs_the_article_page_alone(caches):
         tree = await treextractor.get_tree(l241().url, link=False, details=False, return_metadata=True)
     urn = ACT + "~art3"
     assert source.asked == [(urn, 0)]                # one attempt, as the tree's own download
-    assert await pages.get(urn) == LANDING            # where get_document reads it next
+    assert await pages.get(urn) == LANDING_3            # where get_document reads it next
     assert tree[1] > 0 and any(isinstance(e, dict) and e.get("numero") == "3" for e in tree[0])
+
+
+async def test_art_1_answered_for_an_article_the_act_holds_is_never_kept_under_it(caches):
+    _, pages = caches
+    source = Source(LANDING)                         # art. 1's page for art. 3, which the act holds
+    with patch.object(app_module.http_client, "request", source.request), \
+            patch.object(treextractor.http_client, "request", source.request):
+        await controller()._tree_from_article_page(l241(), "3", None, {})
+        assert await treextractor.tree_is_cached(l241().url)   # its index is the act's all the same
+    assert await pages.get(ACT + "~art3") is None
 
 
 @pytest.mark.parametrize("data", [
