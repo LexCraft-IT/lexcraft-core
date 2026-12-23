@@ -133,6 +133,12 @@ export const errorHandler = (
   if (err instanceof Prisma.PrismaClientKnownRequestError) {
     if (err.code === 'P2025') return res.status(404).json({ detail: 'Not found' });
     if (err.code === 'P2002') return res.status(409).json({ detail: 'Already exists' });
+    // A transaction that could not start in time, or waited on a lock past its five seconds, was rolled back: the same
+    // request can pass a moment later, so the person is told to try again. Logged, since a burst means a slow database.
+    if (err.code === 'P2028') {
+      console.error(`Transaction expired: ${describeUnexpectedError(err, req)}`);
+      return res.status(503).json({ detail: 'Il servizio è occupato e l’operazione non è riuscita: riprova tra poco.', error: 'busy' });
+    }
   }
 
   console.error(`Unexpected error: ${describeUnexpectedError(err, req)}`);
