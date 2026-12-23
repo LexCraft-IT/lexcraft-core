@@ -108,7 +108,7 @@ class TestNoFalseAlarm:
         html = body('<div class="art-comma-div-akn">1. Uno.</div><div class="art-comma-div-akn">2. Due.</div>')
         assert missing_text(html, "Art. 7\n\n2. Due.\n\n1. Uno.") == "testo"
 
-    @pytest.mark.parametrize("first", ["1. Primo.", "[1. Primo.]", "1 bis. Primo.", "(( 1-bis. Primo. ))"])
+    @pytest.mark.parametrize("first", ["1. Primo.", "[1. Primo.]", "1 bis. Primo.", "((1.)) Primo.", "(( 1-bis. Primo. ))"])
     def test_a_first_comma_however_numbered(self, first):
         html = body(f'<div class="article-pre-comma-text-akn"><br>{first}</div><div class="art-comma-div-akn">2. Due.</div>')
         assert missing_text(html, "Art. 7\n\n2. Due.") == "testo"
@@ -130,6 +130,10 @@ class TestNoFalseAlarm:
     def test_what_is_signed_under_the_date_is_not_the_article(self):
         html = body('<div class="art-comma-div-akn">1. Uno.</div>Dato a Roma, addì 7 maggio 2026<br>MATTARELLA')
         assert missing_text(html, "Art. 7\n\n1. Uno.") is None
+
+    def test_an_address_in_rome_closes_nothing(self):
+        html = body('<div class="art-comma-div-akn">1. Le sedi sono:</div><p>Roma, via Po;</p><p>Milano, via Verdi.</p>')
+        assert missing_text(html, "Art. 7\n\n1. Le sedi sono:") == "testo"
 
     def test_a_hostile_page_costs_nothing(self):
         import time
