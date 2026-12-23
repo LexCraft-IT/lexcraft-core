@@ -7,6 +7,7 @@ import { Router, type Request, type Response } from 'express';
 import { ACCESS_WAIT_MS, type AccessHolder } from './access';
 import { ONLINE_COPY } from './online';
 import { SCRAPERS_SECRET_HEADER, type ScrapersHolder, type SourcesMode, type Switch } from './scrapers';
+import { appUpdates } from './updates';
 
 /**
  * The sources' routes the web calls with a relative address (the Python API's, which the online ingress serves). They
@@ -659,12 +660,13 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
  * What «Impostazioni → Informazioni» shows in the app (Guglielmo, 17 Dec 2026: «sarebbe ottimo vedere la versione
  * dell'app e i changelog»). The shell sets, at launch, LEXCRAFT_APP_VERSION (its own version, `0.4.2`) and
  * LEXCRAFT_APP_BUILT (the day it was built, `2026-12-17`); the core's version is the bundle's. Anything that is not a
- * version or a day is left out, never echoed.
+ * version or a day is left out, never echoed. `updates`: this build updates itself, so the page offers «Cerca
+ * aggiornamenti» (`updates.ts`).
  */
 export function localAbout(env: NodeJS.ProcessEnv = process.env, core: string | null = CORE_VERSION) {
   const app = env.LEXCRAFT_APP_VERSION && DOTTED.test(env.LEXCRAFT_APP_VERSION) ? env.LEXCRAFT_APP_VERSION : null;
   const built = env.LEXCRAFT_APP_BUILT && DAY.test(env.LEXCRAFT_APP_BUILT) ? env.LEXCRAFT_APP_BUILT : null;
-  return { app, built, core: core && DOTTED.test(core) ? core : null };
+  return { app, built, core: core && DOTTED.test(core) ? core : null, updates: appUpdates(env) };
 }
 
 /** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
