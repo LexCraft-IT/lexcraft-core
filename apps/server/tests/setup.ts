@@ -57,6 +57,8 @@ dropDevelopmentEnv();
 process.env.CITEX_COMMUNITY_CALLS = 'off';
 // The same for the check of a decision's shared passage (`src/forum/passageCheck.ts`): its tests turn it back on.
 process.env.PASSAGE_CHECKS = 'off';
+// The suite signs up far more people than a day's mails allow; mailQuota.test.ts sets a limit of its own.
+process.env.MAILS_PER_DAY = '0';
 
 // The OAuth endpoints' own rate limits are per address, and the whole suite
 // comes from 127.0.0.1: lift them here (the flood test builds its own router

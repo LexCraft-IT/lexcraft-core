@@ -1,7 +1,8 @@
 import { prisma } from '../lib/prisma';
 import { sendAlert } from '../utils/ntfy';
 import { hostLoad, readHostLoad } from './hostLoad';
-import { SIGNUP_SETTINGS_ID, countSeats, pendingLimit } from './signupSeats';
+import { MAILS_ALERT_SHARE, MAILS_ALERT_WITHOUT_LIMIT, mailRefused, mailRoom, mailsPerDay, mailsToday, utcDay } from './mailQuota';
+import { SIGNUP_SETTINGS_ID, countSeats } from './signupSeats';
 
 /** From this share of the seats on, the people who look after the machines are told. */
 export const NEAR_FULL = 0.8;
@@ -18,8 +19,6 @@ const RANK: Record<SeatsLevel, number> = { none: 0, near: 1, full: 2 };
 
 /** The load's last state told; a restart starts open, as the gate does. */
 let toldLoadClosed = false;
-/** The same for the pending share. Told once each time it fills: a flood of false sign-ups looks like this. */
-let toldPendingFull = false;
 let failing = false;
 
 async function alert(title: string, message: string): Promise<boolean> {
@@ -36,18 +35,37 @@ async function alert(title: string, message: string): Promise<boolean> {
   }
 }
 
+/** The mails' last alerts, each once a UTC day; in memory, so a restart may repeat one. */
+const toldMails = { near: '', spent: '' };
+
+/** The day's mails: past their share, then when no confirmation can go any more. */
+async function checkMails(now: Date): Promise<void> {
+  const day = utcDay(now);
+  const sent = await mailsToday(now);
+  const limit = mailsPerDay();
+  const spent = mailRefused(now) || !(await mailRoom('signup', now));
+  if (spent && toldMails.spent !== day) {
+    const why = mailRefused(now) ? 'Il servizio di posta ha rifiutato altre email: quota finita.' : 'È finita la parte di email riservata alle iscrizioni.';
+    if (await alert('LexCraft: email finite, iscrizioni ferme', `${why} Oggi ne sono partite ${sent ?? '?'}${limit ? ` su ${limit}` : ''}.`)) toldMails.spent = day;
+  }
+  if (!spent && sent !== null && sent >= (limit === null ? MAILS_ALERT_WITHOUT_LIMIT : limit * MAILS_ALERT_SHARE) && toldMails.near !== day) {
+    if (await alert('LexCraft: molte email oggi', `Ne sono partite ${sent}${limit ? ` su ${limit}` : ''}. La giornata del servizio riparte a mezzanotte UTC.`)) toldMails.near = day;
+  }
+}
+
 /**
  * One check: measures the load, then sends what changed. The seats' level is kept in the row, so a restart does not
  * repeat an alert; it is written only once the alert has gone, so one that failed is tried again.
  */
 export async function checkSignup(now: Date = new Date(), load: number | null = readHostLoad()): Promise<void> {
+  await checkMails(now);
   const row = await prisma.signupSettings.findUnique({ where: { id: SIGNUP_SETTINGS_ID } });
   const seats = row?.seats ?? null;
   const loadLimit = row?.loadLimit ?? null;
   hostLoad.record(load, loadLimit, now.getTime());
   if (!row) return; // never set: nothing closes, nothing to tell
 
-  const { taken, pending } = await countSeats(prisma, now);
+  const { taken, unconfirmed } = await countSeats();
   const level = levelOf(taken, seats);
 
   const loadClosed = hostLoad.isClosed(loadLimit, now.getTime());
@@ -61,17 +79,10 @@ export async function checkSignup(now: Date = new Date(), load: number | null = 
     if (await alert(words[0], words[1])) toldLoadClosed = loadClosed;
   }
 
-  const pendingFull = seats !== null && taken < seats && pending >= pendingLimit(seats);
-  if (pendingFull !== toldPendingFull) {
-    const sent = !pendingFull || await alert('LexCraft: iscrizioni ferme, troppe da confermare',
-      `${pending} iscrizioni aspettano la conferma: è il massimo su ${seats} posti. Possono essere finte. Riaprono con una conferma o entro 24 ore.`);
-    if (sent) toldPendingFull = pendingFull;
-  }
-
   if (level === row.alerted) return;
   if (RANK[level] > RANK[row.alerted as SeatsLevel]) {
     const title = level === 'full' ? 'LexCraft: posti finiti, iscrizioni chiuse' : 'LexCraft: posti quasi finiti';
-    if (!(await alert(title, `Occupati ${taken} posti su ${seats}, di cui ${pending} da confermare.`))) return;
+    if (!(await alert(title, `Occupati ${taken} posti su ${seats}. Altre ${unconfirmed} iscrizioni aspettano la conferma.`))) return;
   }
   await prisma.signupSettings.update({ where: { id: SIGNUP_SETTINGS_ID }, data: { alerted: level } });
 }

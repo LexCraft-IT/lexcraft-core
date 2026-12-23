@@ -4,7 +4,8 @@ import { prisma } from '../lib/prisma';
 import { authenticate } from '../middleware/auth';
 import { requireAdmin } from '../middleware/admin';
 import { hostLoad } from '../auth/hostLoad';
-import { SIGNUP_SETTINGS_ID, countSeats, forgetSignupStatus, pendingLimit, readLimits, signupClosedBy } from '../auth/signupSeats';
+import { mailRoom, mailsPerDay, mailsToday } from '../auth/mailQuota';
+import { SIGNUP_SETTINGS_ID, countSeats, forgetSignupStatus, readLimits, signupState } from '../auth/signupSeats';
 import { alertsConfigured } from '../utils/ntfy';
 
 /**
@@ -16,18 +17,20 @@ router.use(authenticate, requireAdmin);
 
 async function answer() {
   const now = new Date();
-  const [limits, seats, closedBy] = await Promise.all([readLimits(), countSeats(prisma, now), signupClosedBy(prisma, now)]);
+  const [limits, seats, { closedBy }, mails, mailLeft] = await Promise.all([
+    readLimits(), countSeats(), signupState(prisma, now), mailsToday(now), mailRoom('signup', now),
+  ]);
   return {
     accounts: seats.accounts,
     unconfirmed: seats.unconfirmed,
-    pending: seats.pending,
-    pendingLimit: limits.seats === null ? null : pendingLimit(limits.seats),
     taken: seats.taken,
     seats: limits.seats,
     loadLimit: limits.loadLimit,
     load: hostLoad.reading(now.getTime()),
-    open: closedBy.length === 0,
-    closedBy,
+    mails,
+    mailsPerDay: mailsPerDay(),
+    open: closedBy.length === 0 && mailLeft,
+    closedBy: mailLeft ? closedBy : [...closedBy, 'mail'],
     alerts: alertsConfigured(),
   };
 }

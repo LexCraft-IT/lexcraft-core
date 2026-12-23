@@ -12,48 +12,56 @@ and an empty limit closes nothing.
 
 `POST /api/auth/register` answers **403 `signup_closed`** when any of these holds:
 
-- **seats**: the seats taken have reached the seats an administrator set;
-- **pending**: the sign-ups nobody confirmed hold a fifth of the seats, the most they may (§2);
+- **seats**: the confirmed accounts have reached the seats an administrator set;
 - **load**: the machine has been over the load limit for five minutes. It opens again by itself after ten minutes below
   the limit less 20 points. With no measurement (none yet, one older than two minutes, a system that has none) only the
   seats count.
 
-One answer, one code, for every cause and for every address. The public status (`GET /api/auth/signup-status` →
-`{ open }`) says no more: neither the cause nor a number.
+One answer, one code, for both causes and for every address. The public status (`GET /api/auth/signup-status` →
+`{ open, few }`) says no more: neither the cause nor a number; `few` when a tenth of the seats, or five, are left.
 
-Everything else is untouched: sign-in, confirming an address, a new confirmation link, the password's recovery, the
-desktop app's connection, MCP. An administrator still creates accounts from the panel, over the limit too.
+Everything else is untouched: sign-in, the password's recovery, the desktop app's connection, MCP. An administrator still creates accounts from the panel, over the limit too.
 
-## 2. What takes a seat
+## 2. The seat comes with the confirmation
 
-Every confirmed account; **for 24 hours from the sign-up, every unconfirmed one**, as long as its first link works; and,
-for the same 24 hours, **every username held by a sign-up whose email already had an account** (`username_holds`). The
-last is what keeps the seats from telling who has an account: with one seat left, someone could register another
-person's address and look whether sign-up had closed. Closed would mean a new account, open an existing one, and the
-same seat would answer again and again. So every accepted sign-up takes exactly one seat for exactly 24 hours, whatever
-its address: one that meets an unconfirmed account restarts that account's 24 hours, and the name it leaves keeps the
-earlier sign-up's seat to its own end. Asking for another link never prolongs a seat.
+Only a confirmed account takes a seat. A sign-up takes none, so false ones hold nothing, and the number of seats left
+moves only when someone who owns a mailbox confirms it: it tells nobody whether an address has an account.
 
-**The pending ones, accounts and names together, hold at most a fifth of the seats** (`PENDING_SHARE`). Past it sign-up
-waits for a confirmation or for a term to end.
+The confirmation counts and writes in one transaction, under one advisory lock (`withSeat`): the seats are never passed.
+Without a seat it answers 403 `seats_full`, says so, and leaves the link usable. The price: with few seats left someone
+may sign up, get the mail and find none. So when few are left the form says it first: «Il posto si prenota quando
+confermi l'indirizzo». The load does not stop a confirmation.
 
-The account itself lives as before (`auth/unverifiedSweep.ts`: seven days from the last link). Confirmed after its 24
-hours, it needs a free seat: without one the answer is a 403 `seats_full` that says so, and the link stays usable. The
-load and the pending share do not count there.
+With no seat left nothing is mailed: the sign-up is refused, and so is asking for another link, for every address.
+
+The refusal comes at the door, before the limits on failed attempts: those are shared with sign-in, and five refused
+sign-ups from an office must not stop its colleagues from signing in.
 
 **In a day**, one address may have 20 sign-ups accepted (`SIGNUPS_PER_ADDRESS_PER_DAY`), and an IPv6 /64, which one
 subscriber holds whole, 40; past it a 429 `signup_daily_limit`. An office fits. A class signing up together from a
 university's one address does not: raise the variable for that day, or create the accounts from the panel. The ten an
 hour that every route that sends a mail already had stay.
 
-## 3. No race
+## 3. The mails are a limit too
 
-The count and the write it allows run in one transaction, under one advisory lock (`signup-seats`), which a confirmation takes too: two sign-ups at once
-take their turn, and the second counts the first. The branch for an address that has an account goes through the same
-lock and the same count.
+Every sign-up sends a mail, through Resend. Its public documentation («Account quotas and limits», «Rate limit», read on
+23 December 2026): the free plan sends 100 mails a day and 3,000 a month, every mail of the account together, received
+ones included, the day turning at midnight UTC; a paid plan has no daily limit. Past it the API answers 429
+`daily_quota_exceeded` or `monthly_quota_exceeded` and the mail is lost. It also takes ten requests a second.
 
-The refusal comes twice. First at the door, before the limits on failed attempts: those are shared with sign-in, and
-five refused sign-ups from an office must not stop its colleagues from signing in. Then under the lock, which decides.
+Before, a mail refused was a line in the log, and the person waited for it. Now (`auth/mailQuota.ts`, `MAILS_PER_DAY`,
+100 by default, 0 for a plan without a daily limit):
+
+- sign-ups have 70% of the day, other links 10%, forgotten passwords 20%, so false sign-ups cannot stop the last;
+- a sign-up takes its mail before it is written. With none left, or once the provider has refused, it is refused with a
+  503 `mail_quota` that says to come back tomorrow, and nothing is written. One is taken for every address, with an
+  account or not, so the count tells nothing;
+- another link or a reset past its share is dropped and logged, with the answer of every day: a different one would tell
+  who has an account;
+- over ten a second a mail is asked again, up to four times.
+
+The first sign-up to meet a refusal nobody foresaw (mails sent by something else on the same account) is accepted and
+gets no mail; signing up again the next day sends it.
 
 ## 4. Settings, panel, alerts
 
@@ -61,9 +69,9 @@ five refused sign-ups from an office must not stop its colleagues from signing i
 `alerted`, the last seats alert sent. `GET` and `PUT /api/admin/signup`, administrators only, never delegated.
 
 The panel («Amministrazione», «Iscrizioni») shows the seats taken, how many still wait for a confirmation, the seats, the
-load, how many seats wait for a confirmation out of how many may, whether sign-up is open and why not.
+load, the mails of the day, whether sign-up is open and why not.
 
-A check every 30 seconds measures the load and sends an ntfy message at 80% of the seats, when they are finished, when the pending ones reach their share, and
+A check every 30 seconds measures the load and sends an ntfy message at 80% of the seats, when they are finished, when seven in ten of the day's mails have gone, when they are finished, and
 when the load closes or reopens sign-up. The address and token are `ALERTS_NTFY_URL` and `ALERTS_NTFY_TOKEN`
 (`infra/.env`); without them the alert is only a line in the log. A message holds counts, never a person.
 
@@ -107,9 +115,8 @@ public server. The latencies are the busy M4's.
 
 ## 7. Known limits
 
-- **False sign-ups can still slow sign-up down, no longer use up the seats**: they hold a fifth at most, for a day, and
-  the alert says when they do. A cost for each sign-up (a proof of work computed by the browser, with no third party) is
-  proposed, not built.
+- **False sign-ups hold no seat, but each costs a mail.** On a plan with a daily limit they can end the day's sign-ups;
+  without one they cannot. The alert says it.
 - **IPv6**: the wider count is to be looked at again before the site answers on IPv6.
 - The load is the whole machine's, so another service on it can close sign-up.
 - The load's memory is the process's: a restart opens sign-up until five more minutes are over the limit.

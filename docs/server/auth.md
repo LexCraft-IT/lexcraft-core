@@ -49,18 +49,22 @@ account would; a username in use (an account or a hold) is a 400 `username_taken
 
 ### The seats (G-874)
 
-Sign-up is limited by seats and by the machine's load; spec `2026-12-23-signup-seats-design`. `src/auth/signupSeats.ts`:
-`withSeat` runs every write of `register` under one advisory lock, after the count, **also for an address that has an
-account**: the username it holds takes a seat for 24 hours from the sign-up, exactly as a new unconfirmed account
-does, however many links are asked for. Change one term alone and the seats tell who has an account. The pending ones
-hold at most a fifth of the seats. A confirmation goes through `withSeatToConfirm`: past the 24 hours it needs a free
-seat, else 403 `seats_full`, the link left usable. `limitDailySignups` (`routes/auth.ts`): 20 accepted sign-ups a day from
-an address (`SIGNUPS_PER_ADDRESS_PER_DAY`), twice as many from an IPv6 /64, 429 `signup_daily_limit`. `refuseWhenClosed` answers the same 403 `signup_closed` at the door, before
-`countFailedAttempts`, whose count sign-in shares. `GET /auth/signup-status` says `{ open }` and nothing else, never the
-cause. `hostLoad.ts` is the load with its delays (closes after five minutes over the limit, reopens after ten at 20
-points under it; no fresh measurement, no effect); `signupMonitor.ts` measures every 30 s and sends the alerts
-(`utils/ntfy.ts`, `ALERTS_NTFY_URL`, `ALERTS_NTFY_TOKEN`). Limits in `signup_settings`, set at
-`PUT /api/admin/signup`; empty, the default, closes nothing. `POST /admin/users` is not held to them.
+Sign-up is limited by seats, by the machine's load and by the day's mails; spec `2026-12-23-signup-seats-design`.
+**Only a confirmed account takes a seat** (`src/auth/signupSeats.ts`): `withSeat` runs the confirmation under one advisory
+lock, 403 `seats_full` without a seat, the link left usable. Never let an unconfirmed account count: false sign-ups would
+hold seats, and the seats would tell who has an account. `refuseWhenClosed` answers 403 `signup_closed` at the door,
+before `countFailedAttempts`, whose count sign-in shares; `GET /auth/signup-status` says `{ open, few }`, never the cause.
+With no seat left another link is refused too, for every address. `limitDailySignups` (`routes/auth.ts`): 20 accepted
+sign-ups a day from an address (`SIGNUPS_PER_ADDRESS_PER_DAY`), 40 from an IPv6 /64, 429 `signup_daily_limit`.
+`hostLoad.ts` is the load with its delays (closes after five minutes over the limit, reopens after ten at 20 points under
+it; no fresh measurement, no effect). Limits in `signup_settings`, set at `PUT /api/admin/signup`; empty, the default,
+closes nothing. `POST /admin/users` is not held to them.
+
+`mailQuota.ts` (`MAILS_PER_DAY`, 100 by default as Resend's free plan, 0 for none) splits the day: sign-ups 70%, links
+10%, resets 20%. `register` takes its mail before it writes, for every address alike, and answers 503 `mail_quota` when
+none is left; the other two are dropped and logged, never answered differently. A quota refusal by Resend stops every
+mail until midnight UTC. `signupMonitor.ts` measures the load every 30 s and sends the alerts on seats, load and mails
+(`utils/ntfy.ts`, `ALERTS_NTFY_URL`, `ALERTS_NTFY_TOKEN`).
 
 ### Addresses, confirmation, reset
 

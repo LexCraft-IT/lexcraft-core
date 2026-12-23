@@ -9,9 +9,8 @@ import { hostLoad } from './hostLoad';
  * the machine. No row, or an empty limit, closes nothing.
  */
 export const SIGNUP_SETTINGS_ID = 'signup';
-const DAY_MS = 24 * 60 * 60 * 1000;
 
-type Db = Pick<Prisma.TransactionClient, 'user' | 'usernameHold' | 'signupSettings'>;
+type Db = Pick<Prisma.TransactionClient, 'user' | 'signupSettings'>;
 
 export interface SignupLimits { seats: number | null; loadLimit: number | null }
 
@@ -22,72 +21,69 @@ export async function readLimits(db: Db = prisma): Promise<SignupLimits> {
   return { seats: row?.seats ?? null, loadLimit: row?.loadLimit ?? null };
 }
 
-/** How long a sign-up keeps its seat without a confirmation: as long as its first link works (`TOKEN_TTL_MS`). */
-export const PENDING_SEAT_MS = DAY_MS;
-/** The share of the seats that sign-ups nobody confirmed may hold together. */
-export const PENDING_SHARE = 0.2;
-export const pendingLimit = (seats: number): number => Math.max(1, Math.floor(seats * PENDING_SHARE));
-
 /**
- * The seats taken: the confirmed accounts, and for 24 hours from their sign-up the pending ones: an unconfirmed account,
- * or the username held by a sign-up whose email already had an account. The holds and the one term are what keep the
- * seats from telling who has an account: a sign-up takes a seat, and gives it back at the same moment, whether its
- * address was new or not. So the term is the sign-up's, never the last link's, which keeps the account itself longer
- * (`unverifiedSweep`).
+ * The seats taken: the confirmed accounts, and nothing else. A sign-up takes its seat when its address is confirmed, so
+ * a false one holds nothing, and the seats change only by the hand of who owns a mailbox: they tell nobody whether an
+ * address has an account.
  */
-export async function countSeats(db: Db = prisma, now: Date = new Date()) {
-  const recent = { gt: new Date(now.getTime() - PENDING_SEAT_MS) };
-  const confirmed = await db.user.count({ where: { isVerified: true } });
+export async function countSeats(db: Db = prisma) {
+  const taken = await db.user.count({ where: { isVerified: true } });
   const unconfirmed = await db.user.count({ where: { isVerified: false } });
-  const pending = await db.user.count({ where: { isVerified: false, createdAt: recent } })
-    + await db.usernameHold.count({ where: { createdAt: recent } });
-  return { accounts: confirmed + unconfirmed, unconfirmed, pending, taken: confirmed + pending };
+  return { accounts: taken + unconfirmed, unconfirmed, taken };
 }
 
-export type ClosedBy = 'seats' | 'pending' | 'load';
+/** With this many left, or fewer, who signs up is told that the seat comes with the confirmation. */
+export const fewSeats = (seats: number): number => Math.max(5, Math.ceil(seats * 0.1));
 
-export async function signupClosedBy(db: Db = prisma, now: Date = new Date()): Promise<ClosedBy[]> {
+export type ClosedBy = 'seats' | 'load';
+
+export async function signupState(db: Db = prisma, now: Date = new Date()): Promise<{ closedBy: ClosedBy[]; few: boolean }> {
   const { seats, loadLimit } = await readLimits(db);
   const closedBy: ClosedBy[] = [];
+  let few = false;
   if (seats !== null) {
-    const { taken, pending } = await countSeats(db, now);
-    if (taken >= seats) closedBy.push('seats');
-    else if (pending >= pendingLimit(seats)) closedBy.push('pending');
+    const left = seats - (await db.user.count({ where: { isVerified: true } }));
+    if (left <= 0) closedBy.push('seats');
+    few = left > 0 && left <= fewSeats(seats);
   }
   if (hostLoad.isClosed(loadLimit, now.getTime())) closedBy.push('load');
-  return closedBy;
+  return { closedBy, few };
 }
 
 /** The one refusal, whatever the cause and whatever the address. */
 export const signupClosed = (): AppError =>
   new AppError(403, 'I posti di questa fase sono finiti. Se hai già un account, accedi.', 'signup_closed');
 
+const seatsFull = (message: string): AppError => new AppError(403, message, 'seats_full');
+
+/** The confirmation link asked again with no seat left: none goes, for any address. The load does not count here. */
+export async function refuseLinkWithoutSeats(): Promise<void> {
+  if ((await signupState()).closedBy.includes('seats')) {
+    throw seatsFull('I posti sono finiti: finché non se ne libera uno non inviamo link di conferma.');
+  }
+}
+
 /**
- * Runs what a sign-up writes only while there is a seat, one sign-up at a time: the lock is held to the end of the
- * transaction, so the next one counts what this one wrote.
+ * What a sign-up writes, one sign-up at a time: under the lock the name it asks for is looked for again, so of two at
+ * once with one name the second is told, whether the first made an account or only held the name.
  */
-export async function withSeat<T>(write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export async function oneSignupAtATime<T>(write: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
-    await advisoryXactLock(tx, 'signup-seats');
-    if ((await signupClosedBy(tx)).length > 0) throw signupClosed();
+    await advisoryXactLock(tx, 'signup-names');
     return write(tx);
   });
 }
 
 /**
- * Runs what confirms an account, under the same lock. Within 24 hours of the sign-up its seat is its own; later it needs
- * a free one. Neither the load nor the pending share counts here: this person signed up already.
+ * Runs what confirms an account while there is a seat, one confirmation at a time: the lock is held to the end of the
+ * transaction, so the next one counts this one. The load does not count: this person signed up already.
  */
-export async function withSeatToConfirm<T>(
-  signedUpAt: Date, confirm: (tx: Prisma.TransactionClient) => Promise<T>, now: Date = new Date(),
-): Promise<T> {
+export async function withSeat<T>(confirm: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await advisoryXactLock(tx, 'signup-seats');
-    if (signedUpAt.getTime() <= now.getTime() - PENDING_SEAT_MS) {
-      const { seats } = await readLimits(tx);
-      if (seats !== null && (await countSeats(tx, now)).taken >= seats) {
-        throw new AppError(403, 'I posti sono finiti e il tuo account non è stato confermato: dopo la registrazione il posto si tiene per 24 ore. Quando si libera un posto, registrati di nuovo con lo stesso indirizzo.', 'seats_full');
-      }
+    const { seats } = await readLimits(tx);
+    if (seats !== null && (await tx.user.count({ where: { isVerified: true } })) >= seats) {
+      throw seatsFull('I posti sono finiti prima della tua conferma, quindi l’account non è ancora attivo. Quando si libera un posto usa di nuovo questo link, o chiedine uno nuovo: la password resta la stessa.');
     }
     return confirm(tx);
   });
@@ -95,11 +91,12 @@ export async function withSeatToConfirm<T>(
 
 /** How long the public status answers from memory: it is asked with no login. */
 export const STATUS_CACHE_MS = 5_000;
-let status: { open: boolean; at: number } | null = null;
-export async function isSignupOpenCached(now: number = Date.now()): Promise<boolean> {
-  if (status && now - status.at < STATUS_CACHE_MS) return status.open;
-  const open = (await signupClosedBy()).length === 0;
-  status = { open, at: now };
-  return open;
+let status: { open: boolean; few: boolean; at: number } | null = null;
+export async function signupStatusCached(now: number = Date.now()): Promise<{ open: boolean; few: boolean }> {
+  if (!status || now - status.at >= STATUS_CACHE_MS) {
+    const { closedBy, few } = await signupState();
+    status = { open: closedBy.length === 0, few: few && closedBy.length === 0, at: now };
+  }
+  return { open: status.open, few: status.few };
 }
 export const forgetSignupStatus = (): void => { status = null; };

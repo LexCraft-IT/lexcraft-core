@@ -45,7 +45,19 @@ export class MailUnavailable extends Error {
   }
 }
 
-export async function sendMail(mail: Mail): Promise<void> {
+/** Resend's refusals that end only with its day or month: not worth asking again (`mailQuota.ts`). */
+const QUOTA_ERRORS = new Set(['daily_quota_exceeded', 'monthly_quota_exceeded']);
+export class MailQuotaExceeded extends Error {
+  constructor(name: string) {
+    super(`Resend answered ${name}`);
+    this.name = 'MailQuotaExceeded';
+  }
+}
+/** Over the requests a second Resend takes (ten), a mail is asked again a few times instead of being lost. */
+const RATE_RETRIES = 4;
+const MAX_RATE_WAIT_MS = 5_000;
+
+export async function sendMail(mail: Mail, attempt = 0): Promise<void> {
   const key = apiKey();
   if (!key) {
     if (isProduction()) throw new MailUnavailable();
@@ -64,6 +76,17 @@ export async function sendMail(mail: Mail): Promise<void> {
     }),
     signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
   });
+  if (response.status === 429) {
+    // The error's name alone is read, against known ones: never logged as it came.
+    const name: unknown = await response.json().then((body) => (body as { name?: unknown } | null)?.name, () => null);
+    if (typeof name === 'string' && QUOTA_ERRORS.has(name)) throw new MailQuotaExceeded(name);
+    if (attempt < RATE_RETRIES) {
+      const asked = Number(response.headers.get('retry-after')) * 1000;
+      const wait = Math.min(asked > 0 ? asked : 1000, MAX_RATE_WAIT_MS) + Math.random() * 500;
+      await new Promise((resolve) => setTimeout(resolve, wait));
+      return sendMail(mail, attempt + 1);
+    }
+  }
   if (!response.ok) {
     // The status only: Resend's body may repeat the address.
     throw new Error(`Resend answered ${response.status}`);

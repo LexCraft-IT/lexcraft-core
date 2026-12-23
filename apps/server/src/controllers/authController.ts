@@ -2,8 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { NextFunction, Request, Response } from 'express';
 import { Prisma, type User } from '../lib/db';
 import { prisma } from '../lib/prisma';
-import type { RateLimiterAbstract } from 'rate-limiter-flexible';
-import { createLimiter } from '../middleware/rateLimiter';
 import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { MAX_PASSWORD_LENGTH, hashPassword, passwordSchema, verifyPassword } from '../utils/password';
@@ -21,10 +19,11 @@ import {
   sweepWebSessionsAtMostDaily,
 } from '../auth/webSession';
 import { TOKEN_PATTERN, consumeToken, issueToken, peekToken, spendOpenTokens, type TokenPurpose } from '../auth/authTokens';
-import { MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
+import { MailQuotaExceeded, MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
+import { countMail, mailRefused, mailRoom, noteQuotaRefusal, takeSignupMail, type MailKind } from '../auth/mailQuota';
 import { alreadyRegisteredMail, resetMail, verificationMail } from '../auth/mailTemplates';
 import { revokeUserGrants } from '../oauth/tokens';
-import { isSignupOpenCached, signupClosed, signupClosedBy, withSeat, withSeatToConfirm } from '../auth/signupSeats';
+import { oneSignupAtATime, refuseLinkWithoutSeats, signupClosed, signupState, signupStatusCached, withSeat } from '../auth/signupSeats';
 import { exportUserCourses } from '../lingo/courses';
 import { deleteUserAccount } from '../lingo/deleteUserAccount';
 import { removeAllOwnContributions } from '../account/removeAllContributions';
@@ -124,61 +123,42 @@ const USERNAME_TAKEN = 'Questo nome utente è già in uso. Scegline un altro; se
 const mailUnavailable = (): AppError =>
   new AppError(503, 'L’invio delle email è momentaneamente non disponibile: riprova più tardi.', 'mail_unavailable');
 
-/**
- * The mails actually sent in an hour, from all callers together, one budget per kind (`AUTH_MAILS_PER_HOUR`, 300
- * each): a flood of fake sign-ups must neither spend the provider's quota and the domain's reputation nor stop the
- * reset mails of real accounts. Past it a mail is dropped and logged; the answer has already gone, the same as ever.
- */
-const mailsPerHour = (): number => {
-  const value = Number.parseInt(process.env.AUTH_MAILS_PER_HOUR ?? '', 10);
-  return Number.isFinite(value) && value > 0 ? value : 300;
-};
-let mailBudget: RateLimiterAbstract | null = null;
-const budget = (): RateLimiterAbstract => (mailBudget ??= createLimiter('rl:auth-mails-sent', mailsPerHour(), 60 * 60));
+const mailQuotaSpent = (): AppError =>
+  new AppError(503, 'Per oggi abbiamo raggiunto il limite di email che possiamo inviare, e senza l’email di conferma l’iscrizione non si completa. Riprova domani.', 'mail_quota');
 
-/**
- * Read before a token is issued: past the budget nothing is issued, so the link already in the user's inbox stays
- * valid and the per-account brake is not spent. Counted only when a mail goes.
- */
-async function mailBudgetLeft(purpose: TokenPurpose): Promise<boolean> {
-  try {
-    const used = await budget().get(purpose);
-    return !used || used.consumedPoints < mailsPerHour();
-  } catch {
-    return true; // the limiter itself failed: send, as every limiter here fails open
-  }
-}
-async function spendMailBudget(purpose: TokenPurpose): Promise<void> {
-  await budget().consume(purpose).catch(() => undefined);
-}
+const MAIL_PURPOSE: Record<MailKind, TokenPurpose> = { signup: 'email_verification', link: 'email_verification', reset: 'password_reset' };
 
 /**
  * Issues a token and mails it, after the answer has gone: neither the token's writes nor Resend's time may tell an
- * address with an account from one without. Nothing is sent when a brake holds (`issueToken` answers null). A failure
- * is logged by kind, never with the address, and never reaches the caller.
+ * address with an account from one without. Nothing is sent when a brake holds (`issueToken` answers null) or its
+ * kind's share of the mails is spent (`mailQuota.ts`; read before a token is issued, so the link already in the inbox
+ * stays valid). A failure is logged by kind, never with the address, and never reaches the caller.
  */
 function mailTokenLater(
   user: { id: string; email: string },
-  purpose: TokenPurpose,
+  kind: MailKind,
   compose: (to: string, token: string) => Mail,
+  purpose: TokenPurpose = MAIL_PURPOSE[kind],
 ): void {
   setImmediate(() => {
     void (async () => {
-      if (!(await mailBudgetLeft(purpose))) {
-        // Recognisable on purpose: a flood is under way, and real users get no mail of this kind until the hour turns.
-        console.error(`[mail] MAIL_BUDGET_SPENT ${purpose}: not sent, the hourly budget is spent`);
+      // A sign-up's mail was taken with the sign-up.
+      if (kind !== 'signup' && !(await mailRoom(kind))) {
+        // Recognisable on purpose: real users get no mail of this kind until the hour or the day turns.
+        console.error(`[mail] MAIL_BUDGET_SPENT ${kind}: not sent`);
         return;
       }
       const token = await issueToken(user.id, purpose);
       if (!token) return;
-      await spendMailBudget(purpose);
+      await countMail(kind);
       await sendMail(compose(user.email, token));
     })().catch((error: unknown) => {
+      if (error instanceof MailQuotaExceeded) noteQuotaRefusal();
       // Resend's refusal says its status only; any other error is named by kind (a database error may quote data).
-      const kind = error instanceof MailUnavailable
+      const reason = error instanceof MailUnavailable
         ? 'no transport'
-        : error instanceof Error ? (/^Resend answered \d+$/.test(error.message) ? error.message : error.name) : 'unknown';
-      console.error(`[mail] not delivered: ${kind}`);
+        : error instanceof Error ? (/^Resend answered [a-z_\d]+$/.test(error.message) ? error.message : error.name) : 'unknown';
+      console.error(`[mail] not delivered: ${reason}`);
     });
   });
 }
@@ -206,19 +186,20 @@ async function usernameTaken(username: string, db: Pick<Prisma.TransactionClient
   return Boolean(user || hold);
 }
 
-/** Whether one can sign up now: public, and no more than yes or no (never the cause, never a number). */
+/** Whether one can sign up now, and whether few seats are left: public, never the cause, never a number. */
 export const signupStatus = async (_req: Request, res: Response) => {
   res.set('Cache-Control', 'no-store');
-  res.json({ open: await isSignupOpenCached() });
+  res.json(await signupStatusCached());
 };
 
 /**
  * The refusal at the door, before the limits: the failed attempts of an address are shared with sign-in, and refused
- * sign-ups must not stop the people behind that address from signing in. It also spares the password's hash while the
- * machine is loaded. `withSeat` decides again under the lock.
+ * sign-ups must not stop the people behind that address from signing in. It also spares the password's hash. With no
+ * seat, or no mail left for a confirmation, nothing is written and nothing is sent.
  */
 export const refuseWhenClosed = async (_req: Request, _res: Response, next: NextFunction) => {
-  if ((await signupClosedBy()).length > 0) throw signupClosed();
+  if ((await signupState()).closedBy.length > 0) throw signupClosed();
+  if (mailAvailable() && !(await mailRoom('signup'))) throw mailQuotaSpent();
   next();
 };
 
@@ -232,8 +213,8 @@ export const refuseWhenClosed = async (_req: Request, _res: Response, next: Next
  * - an unconfirmed account registered again takes the new password: confirming asks for the password, so whoever
  *   registered the address first and kept a password of their own cannot enter the account its owner confirms.
  * One password hash on every path, the mail after the answer.
- * Every write goes through `withSeat` (G-874), an address that has an account too: refusing only a new one would tell
- * the two apart, and so would a seat only a new one takes (the held username takes it, `auth/signupSeats.ts`).
+ * Every write goes through `write` (G-874): one at a time, and only with one of the day's mails in hand, taken for an
+ * address that has an account as for a new one. No seat is taken here: the confirmation takes it.
  */
 export const register = async (req: Request, res: Response) => {
   const { email, username, password } = parseBody(registerSchema, req.body);
@@ -242,26 +223,36 @@ export const register = async (req: Request, res: Response) => {
   const hashedPassword = await hashPassword(password);
   if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
 
-  // The name is looked for again under the lock: of two sign-ups at once with one name the second is told, whether the
-  // first made an account or only held the name.
-  const write = async <T>(change: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> => {
-    try {
-      return await withSeat(async (tx) => {
-        if (await usernameTaken(username, tx)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
-        return change(tx);
-      });
-    } catch (error) {
-      // The last seat went between the door and the lock: not a failed attempt of this address (`routes/auth.ts`).
-      if (error instanceof AppError && error.code === 'signup_closed') res.locals.notAFailedAttempt = true;
-      throw error;
-    }
-  };
+  const giveMailBack = await takeSignupMail();
+  if (!giveMailBack) {
+    res.locals.notAFailedAttempt = true;
+    throw mailQuotaSpent();
+  }
+  const write = async <T>(change: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> => oneSignupAtATime(async (tx) => {
+    if (await usernameTaken(username, tx)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
+    return change(tx);
+  });
+  try {
+    await signUp({ email, username, hashedPassword, write });
+  } catch (error) {
+    giveMailBack();
+    throw error;
+  }
+  res.status(200).json(MAIL_SENT_ANSWER);
+};
 
+/** What `register` writes and mails, for a request that passed its checks. Returning is the one answer. */
+async function signUp({ email, username, hashedPassword, write }: {
+  email: string;
+  username: string;
+  hashedPassword: string;
+  write: <T>(change: (tx: Prisma.TransactionClient) => Promise<T>) => Promise<T>;
+}): Promise<void> {
   const existing = await userByEmail(email);
   if (existing) {
     if (existing.isVerified) {
       await write((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
-      mailTokenLater(existing, 'password_reset', alreadyRegisteredMail);
+      mailTokenLater(existing, 'signup', alreadyRegisteredMail, 'password_reset');
     } else {
       // The account takes this sign-up's password and username: whoever confirms it is the one who knows the password,
       // and keeps the name they chose, not one someone else registered the address with. The old name stays held.
@@ -273,20 +264,17 @@ export const register = async (req: Request, res: Response) => {
             await tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true });
             return;
           }
-          // A sign-up of its own, from now: the account's seat runs again for 24 hours, and the name it leaves keeps the
-          // seat of the sign-up before, to that one's end. So this one takes exactly one seat, as with a new address.
-          await tx.usernameHold.createMany({ data: [{ username: current.username, createdAt: current.createdAt }], skipDuplicates: true });
+          await tx.usernameHold.createMany({ data: [{ username: current.username }], skipDuplicates: true });
           await tx.usernameHold.deleteMany({ where: { username } });
-          await tx.user.update({ where: { id: current.id }, data: { password: hashedPassword, username, createdAt: new Date() } });
+          await tx.user.update({ where: { id: current.id }, data: { password: hashedPassword, username } });
         });
       } catch (error) {
         // Another sign-up took the username in between.
         if (isUniqueClash(error)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
         throw error;
       }
-      mailTokenLater(existing, 'email_verification', verificationMail);
+      mailTokenLater(existing, 'signup', verificationMail);
     }
-    res.status(200).json(MAIL_SENT_ANSWER);
     return;
   }
 
@@ -302,32 +290,31 @@ export const register = async (req: Request, res: Response) => {
     if (isUniqueClash(error)) {
       if (await usernameTaken(username)) throw new AppError(400, USERNAME_TAKEN, 'username_taken');
       await write((tx) => tx.usernameHold.createMany({ data: [{ username }], skipDuplicates: true }));
-      res.status(200).json(MAIL_SENT_ANSWER);
       return;
     }
     throw error;
   }
-  mailTokenLater(created, 'email_verification', verificationMail);
-  res.status(200).json(MAIL_SENT_ANSWER);
-};
+  mailTokenLater(created, 'signup', verificationMail);
+}
 
 /** Another confirmation link, for an account whose address is not confirmed yet. The same answer for any address. */
 export const resendVerification = async (req: Request, res: Response) => {
   const { email } = parseBody(emailOnlySchema, req.body);
-  if (!mailAvailable()) throw mailUnavailable();
+  if (!mailAvailable() || mailRefused()) throw mailUnavailable();
+  await refuseLinkWithoutSeats();
   const user = await userByEmail(email);
-  if (user && !user.isVerified) mailTokenLater(user, 'email_verification', verificationMail);
+  if (user && !user.isVerified) mailTokenLater(user, 'link', verificationMail);
   res.status(200).json(MAIL_SENT_ANSWER);
 };
 
 /** A link to choose a new password, for an account with that address. The same answer for any address. */
 export const forgotPassword = async (req: Request, res: Response) => {
   const { email } = parseBody(emailOnlySchema, req.body);
-  if (!mailAvailable()) throw mailUnavailable();
+  if (!mailAvailable() || mailRefused()) throw mailUnavailable();
   const user = await userByEmail(email);
   // Only a confirmed account: an unconfirmed one registers again with a new password (which its link then asks for),
   // and fake sign-ups cannot spend the reset mails' budget.
-  if (user?.isVerified) mailTokenLater(user, 'password_reset', resetMail);
+  if (user?.isVerified) mailTokenLater(user, 'reset', resetMail);
   res.status(200).json(MAIL_SENT_ANSWER);
 };
 
@@ -352,7 +339,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
     throw new AppError(400, 'La password non è quella scelta nella registrazione.', 'wrong_password');
   }
   try {
-    await withSeatToConfirm(user.createdAt, async (tx) => {
+    await withSeat(async (tx) => {
       if (!(await consumeToken(token, 'email_verification', new Date(), tx))) throw INVALID_LINK();
       // Only if the password is still the one checked: a sign-up of the same address in between set another.
       const { count } = await tx.user.updateMany({ where: { id: user.id, password: user.password }, data: { isVerified: true } });
