@@ -183,8 +183,8 @@ def test_a_field_of_the_wrong_type_is_an_invalid_reference_never_a_crash(body):
 # --- the Adunanza plenaria numbers its own decisions (Ad. plen. 5/2018 opened the Sesta's 5/2018) ---
 
 def plenary(numero=42) -> Result:
-    """As the portal lists one: no section, the kind in the ECLI."""
-    return r("APLE", numero=numero, sezione="")
+    """As the portal lists one: «SEZIONE P», the kind in the ECLI."""
+    return r("APLE", numero=numero, sezione="SEZIONE P")
 
 
 async def test_the_plenary_named_is_the_one_opened():
@@ -201,7 +201,7 @@ async def test_the_plenary_named_is_the_one_opened():
 async def test_from_the_words_to_the_plenary(numero, anno, others):
     """As a dossier or a card saves it: the words, `/parse_decision`'s reference, the decision."""
     reading = read_decision_citation(f"Cons. Stato, Ad. plen., n. {numero}/{anno}").to_dict()["riferimento"]
-    listed = [r(kind, numero=numero, anno=anno) for kind in others] + [r("APLE", numero=numero, anno=anno, sezione="")]
+    listed = [r(kind, numero=numero, anno=anno) for kind in others] + [r("APLE", numero=numero, anno=anno, sezione="SEZIONE P")]
     outcome = await resolver(FakeAdmin({"Consiglio di Stato": listed})).resolve(parse_reference(reading, TODAY))
     assert outcome.esito == "trovata"
     assert (outcome.decisione.identita.key(), outcome.decisione.sezione) == (f"consiglio_di_stato:aple:{numero}:{anno}", "plenaria")
@@ -260,3 +260,36 @@ async def test_another_section_than_the_one_named_is_said():
     ("<b>x</b>", None), ("", None), (None, None), ("XL", None)])
 def test_the_section_a_reference_names(raw, section):
     assert ga.named_section(raw) == section
+
+
+async def test_a_plenary_decree_is_the_plenary_s():
+    """Ad. plen. 1/2023 is a decree (DCOL, «SEZIONE P»): written again as «n. 1/2023» it opened the Quarta's."""
+    decree = r("DCOL", sezione="SEZIONE P")
+    admin = FakeAdmin({"Consiglio di Stato": [r("SENT", sezione="SEZIONE 4"), decree]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="plenaria"))
+    assert (outcome.esito, outcome.decisione.identita.provvedimento, outcome.decisione.sezione) == ("trovata", "dcol", "plenaria")
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato"))  # no section, no kind: a sentenza
+    assert outcome.decisione.identita.provvedimento == "sent"
+    both = FakeAdmin({"Consiglio di Stato": [decree, plenary()]})
+    outcome = await resolver(both).resolve(ref(corte="consiglio_di_stato", sezione="plenaria"))
+    assert outcome.decisione.identita.provvedimento == "aple"
+
+
+async def test_the_section_named_tells_two_of_a_kind_apart():
+    """Cons. Stato, sez. VI, ord., n. 19/2020: a collegiale of the Sesta and a cautelare of the Quinta."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("OCOL"), r("OCAU", sezione="SEZIONE 5")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VI", tipo="ordinanza"))
+    assert outcome.decisione.identita.provvedimento == "ocol" and outcome.avvisi == []
+
+
+async def test_the_section_s_own_measure_is_offered_beside_another_section_s():
+    """Sez. VII, decr. n. 1/2023: its kind (DPRE) has no family yet, and the Quinta's decree is not it."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 5"), r("DPRE", sezione="SEZIONE 7")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VII", tipo="decreto"))
+    assert outcome.esito == "ambigua" and [c.sezione for c in outcome.candidati] == ["V", "VII"]
+
+
+@pytest.mark.parametrize("dash", ["-", " – ", "—", " "])
+def test_a_section_s_suffix_after_any_dash(dash):
+    reading = read_decision_citation(f"TAR Lazio, Roma, sez. III{dash}quater, n. 79/2020").to_dict()
+    assert reading["riferimento"]["sezione"] == "III-quater"

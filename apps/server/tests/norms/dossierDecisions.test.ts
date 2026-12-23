@@ -305,7 +305,7 @@ describe('POST /api/dossiers/:id/decisions', () => {
     const [both, noPlenary, notUnited] = response.body.results;
     expect(both.detail).toContain('Indica la sezione (ad. plen. o sez.).');
     expect(both.candidates).toHaveLength(2);
-    expect(noPlenary.detail).toBe('Con questo numero e anno la fonte dà solo Cons. Stato, sez. VI, sent., n. 2270/2019: se è questa, scrivila così.');
+    expect(noPlenary.detail).toBe('Con questo numero e anno la fonte dà Cons. Stato, sez. VI, sent., n. 2270/2019, che non corrisponde a tutta la citazione: se è questa, scrivila così.');
     expect(notUnited.candidates).toEqual(['Cass. pen., sez. IV, sent., n. 4444/2024']);
     expect(await prisma.dossierItem.count()).toBe(0);
   });

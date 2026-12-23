@@ -167,14 +167,15 @@ function itemFrom(identityRaw: unknown, attributesRaw: unknown): DecisionItemCon
   return parsed.success ? withDecisionLabel(parsed.data) : null;
 }
 
-/** What the reader should add to the words to name one of the candidates; `corte` is the court the
- *  reference named, so a list the reader could not read still gets that court's advice. */
-function tellApart(corte: unknown, candidates: DecisionItemContent[]): string {
+/** What the reader should add to the words to name one of the candidates; the court is the
+ *  one the reference named, so a list the reader could not read still gets that court's advice. */
+function tellApart(reference: Json, candidates: DecisionItemContent[]): string {
+  const { corte } = reference;
   if (isEduCourt(corte)) return 'Indica la data della sentenza.';
   if (!isAdminCourt(corte)) return 'Indica l\'archivio (civ. o pen.).';
   if (new Set(candidates.map((c) => c.sede)).size > 1) return 'Indica la sede del TAR.';
   // The Adunanza plenaria numbers its own decisions: the section is what tells it from another one.
-  if (candidates.some((c) => c.sezione === 'plenaria')) return 'Indica la sezione (ad. plen. o sez.).';
+  if (!reference.sezione && candidates.some((c) => c.sezione === 'plenaria')) return 'Indica la sezione (ad. plen. o sez.).';
   const families = new Set(candidates.map((c) => kindFamily(c.provvedimento)));
   // two kinds of one family (an ordinanza cautelare and a collegiale): the words cannot tell them apart
   if (candidates.length > 1 && families.size === 1 && !families.has(null)) {
@@ -205,11 +206,17 @@ function notFound(data: Json): DecisionResolution {
 }
 
 /** The source has that number, but not for the section or the kind the words name: offered, never taken for it. */
-const notTheOneCited = (cited: string[]): DecisionResolution => ({
-  outcome: 'ambiguous',
-  detail: `Con questo numero e anno la fonte dà solo ${cited[0]}: se è questa, scrivila così.`,
-  candidates: cited,
-});
+function notTheOneCited(decision: DecisionItemContent): DecisionResolution {
+  const cited = citeDecision(decision);
+  // A kind with no name of its own is not in the citation, so writing it again would ask again.
+  const tellable = !isAdminCourt(decision.corte) || decision.sezione === 'plenaria' || kindFamily(decision.provvedimento) !== null;
+  return {
+    outcome: 'ambiguous',
+    detail: `Con questo numero e anno la fonte dà ${cited}, che non corrisponde a tutta la citazione: `
+      + (tellable ? 'se è questa, scrivila così.' : 'se è questa, aprila in LexCraft e salvala da lì.'),
+    candidates: [cited],
+  };
+}
 
 async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionResolution> {
   let answer: { status: number; data: Json };
@@ -226,7 +233,7 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
     // Another section than the one the words name («sez. un.» on a number the Cassazione gives to the Sesta) can be
     // another decision: the reader sees a notice, a saved item would carry none, so it is asked, never saved.
     if (Array.isArray(data.avvisi) && data.avvisi.some((a) => isObject(a) && a.tipo === 'sezione_diversa')) {
-      return notTheOneCited([citeDecision(decision)]);
+      return notTheOneCited(decision);
     }
     // D3: a TAR named by its region alone is read at a seat the resolver chose; say which. The
     // seat is named from the identity, never from the notice's own words.
@@ -241,10 +248,10 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
       .map((c) => (isObject(c) ? itemFrom(c.identita, c.attributi) : null))
       .filter((c): c is DecisionItemContent => c !== null);
     const cited = candidates.map((c) => citeDecision(c));
-    if (cited.length === 1) return notTheOneCited(cited);
+    if (candidates.length === 1) return notTheOneCited(candidates[0]);
     return {
       outcome: 'ambiguous',
-      detail: `Più decisioni con questo numero e anno: ${cited.join('; ')}. ${tellApart(reference.corte, candidates)}`,
+      detail: `Più decisioni con questo numero e anno: ${cited.join('; ')}. ${tellApart(reference, candidates)}`,
       ...(cited.length ? { candidates: cited } : {}),
     };
   }
