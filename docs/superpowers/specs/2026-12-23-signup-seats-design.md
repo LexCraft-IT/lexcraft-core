@@ -54,10 +54,11 @@ Before, a mail refused was a line in the log, and the person waited for it. Now 
 
 - sign-ups have 70% of the day, other links 10%, forgotten passwords 20%, so false sign-ups cannot stop the last;
 - a sign-up takes its mail before it is written. With none left, or once the provider has refused, it is refused with a
-  503 `mail_quota` that says to come back tomorrow, and nothing is written. One is taken for every address, with an
+  503 `mail_quota` that says to come back later, tomorrow at most, and nothing is written. One is taken for every address, with an
   account or not, so the count tells nothing;
 - another link or a reset past its share is dropped and logged, with the answer of every day: a different one would tell
-  who has an account;
+  who has an account. For the same reason only a sign-up refused by the provider stops the mails, for an hour;
+- one account may ask for five resets a day, on a plan with a daily limit;
 - over ten a second a mail is asked again, up to four times.
 
 The first sign-up to meet a refusal nobody foresaw (mails sent by something else on the same account) is accepted and
@@ -71,7 +72,7 @@ gets no mail; signing up again the next day sends it.
 The panel («Amministrazione», «Iscrizioni») shows the seats taken, how many still wait for a confirmation, the seats, the
 load, the mails of the day, whether sign-up is open and why not.
 
-A check every 30 seconds measures the load and sends an ntfy message at 80% of the seats, when they are finished, when seven in ten of the day's mails have gone, when they are finished, and
+A check every 30 seconds measures the load and sends an ntfy message at 80% of the seats, when they are finished, when half of the day's mails have gone, when the sign-ups' or the passwords' are finished, and
 when the load closes or reopens sign-up. The address and token are `ALERTS_NTFY_URL` and `ALERTS_NTFY_TOKEN`
 (`infra/.env`); without them the alert is only a line in the log. A message holds counts, never a person.
 
@@ -117,6 +118,8 @@ public server. The latencies are the busy M4's.
 
 - **False sign-ups hold no seat, but each costs a mail.** On a plan with a daily limit they can end the day's sign-ups;
   without one they cannot. The alert says it.
+- **Who owns many mailboxes can confirm what they register**, within the day's limits. The panel's list of users shows it;
+  a deactivated account keeps its seat, a deleted one gives it back.
 - **IPv6**: the wider count is to be looked at again before the site answers on IPv6.
 - The load is the whole machine's, so another service on it can close sign-up.
 - The load's memory is the process's: a restart opens sign-up until five more minutes are over the limit.

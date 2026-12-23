@@ -16,7 +16,7 @@ const alerts = vi.hoisted(() => ({ sent: [] as string[] }));
 vi.mock('../src/utils/ntfy', () => ({ alertsConfigured: () => true, sendAlert: vi.fn(async (title: string) => { alerts.sent.push(title); }) }));
 
 import { app, createTestUser, prisma, request } from './helpers';
-import { forgetQuotaRefusal, mailRefused, mailsToday } from '../src/auth/mailQuota';
+import { forgetQuotaRefusal, mailRefused, mailsToday, takeAccountReset } from '../src/auth/mailQuota';
 import { checkSignup } from '../src/auth/signupMonitor';
 
 /** The day's mails (G-874): the plan has a ceiling, and a sign-up without its mail is refused in words. */
@@ -46,7 +46,7 @@ describe('the mails of a day', () => {
     const refused = await signUp('day-7');
     expect(refused.status).toBe(503);
     expect(refused.body.error).toBe('mail_quota');
-    expect(refused.body.detail).toContain('Riprova domani');
+    expect(refused.body.detail).toContain('al massimo domani');
     expect(await prisma.user.count({ where: { username: 'day-7' } })).toBe(0);
     expect((await signUp('day-8', known.email)).body).toEqual(refused.body);
     await vi.waitFor(() => expect(mail.sent).toHaveLength(7));
@@ -84,7 +84,7 @@ describe('the mails of a day', () => {
     expect(await mailsToday()).toBe(2);
   });
 
-  it('refused by the provider close sign-up until midnight UTC, for every address alike, and say so to who minds', async () => {
+  it('refused by the provider close sign-up for an hour at most, for every address alike, and say so to who minds', async () => {
     const known = await createTestUser('known');
     mail.refuse = 'daily_quota_exceeded';
     expect((await signUp('first')).status).toBe(200); // the one that finds out
@@ -95,19 +95,44 @@ describe('the mails of a day', () => {
     await checkSignup(new Date(), 10);
     await checkSignup(new Date(), 10);
     expect(alerts.sent).toEqual(['LexCraft: email finite, iscrizioni ferme']);
-    vi.setSystemTime(Date.UTC(2027, 0, 2 + day, 0, 1));
-    day++;
+    vi.setSystemTime(Date.now() + 61 * 60_000);
     expect(mailRefused()).toBe(false);
   });
 
-  it('are told once a day past seven in ten', async () => {
-    for (let i = 0; i < 6; i++) await signUp(`many-${i}`);
+  it('refused for a reset change no answer: it would tell that the account is there', async () => {
     const known = await createTestUser('known');
-    await vi.waitFor(() => expect(mail.sent).toHaveLength(6));
+    mail.refuse = 'monthly_quota_exceeded';
+    const first = await ask('forgot-password', known.email);
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    expect(mailRefused()).toBe(false);
+    expect((await ask('forgot-password', 'nobody@test.local')).body).toEqual(first.body);
+  });
+
+  it('for passwords, once finished, are told', async () => {
+    for (let i = 0; i < 2; i++) {
+      await ask('forgot-password', (await createTestUser(`gone-${i}`)).email);
+      await vi.waitFor(() => expect(mail.sent).toHaveLength(i + 1));
+    }
+    await checkSignup(new Date(), 10);
+    await checkSignup(new Date(), 10);
+    expect(alerts.sent).toEqual(['LexCraft: email per le password finite']);
+  });
+
+  it('for one account’s passwords are five a day', async () => {
+    const answers = [];
+    for (let i = 0; i < 7; i++) answers.push(await takeAccountReset('someone'));
+    expect(answers).toEqual([true, true, true, true, true, false, false]);
+    expect(await takeAccountReset('someone-else')).toBe(true);
+  });
+
+  it('are told once a day past half', async () => {
+    for (let i = 0; i < 4; i++) await signUp(`many-${i}`);
+    const known = await createTestUser('known');
+    await vi.waitFor(() => expect(mail.sent).toHaveLength(4));
     await checkSignup(new Date(), 10);
     expect(alerts.sent).toEqual([]);
     await ask('forgot-password', known.email);
-    await vi.waitFor(() => expect(mail.sent).toHaveLength(7));
+    await vi.waitFor(() => expect(mail.sent).toHaveLength(5));
     await checkSignup(new Date(), 10);
     await checkSignup(new Date(), 10);
     expect(alerts.sent).toEqual(['LexCraft: molte email oggi']);

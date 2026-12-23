@@ -110,6 +110,16 @@ describe('the seats', () => {
     expect((await late(ip)).status).toBe(200);
   });
 
+  it('do not stop an account an administrator confirmed meanwhile', async () => {
+    await signUp('helped');
+    const confirm = await linkOf('helped');
+    await fill(2);
+    await setLimits(2);
+    expect((await confirm()).status).toBe(403);
+    await prisma.user.update({ where: { email: 'helped@test.local' }, data: { isVerified: true } });
+    expect((await confirm()).status).toBe(200);
+  });
+
   it('do not change with a sign-up, whatever its address: nothing to read there', async () => {
     await createTestUser('known');
     await signUp('waiting');

@@ -20,7 +20,7 @@ import {
 } from '../auth/webSession';
 import { TOKEN_PATTERN, consumeToken, issueToken, peekToken, spendOpenTokens, type TokenPurpose } from '../auth/authTokens';
 import { MailQuotaExceeded, MailUnavailable, mailAvailable, sendMail, type Mail } from '../auth/mailer';
-import { countMail, mailRefused, mailRoom, noteQuotaRefusal, takeSignupMail, type MailKind } from '../auth/mailQuota';
+import { countMail, mailRefused, mailRoom, noteQuotaRefusal, takeAccountReset, takeSignupMail, type MailKind } from '../auth/mailQuota';
 import { alreadyRegisteredMail, resetMail, verificationMail } from '../auth/mailTemplates';
 import { revokeUserGrants } from '../oauth/tokens';
 import { oneSignupAtATime, refuseLinkWithoutSeats, signupClosed, signupState, signupStatusCached, withSeat } from '../auth/signupSeats';
@@ -124,7 +124,7 @@ const mailUnavailable = (): AppError =>
   new AppError(503, 'L’invio delle email è momentaneamente non disponibile: riprova più tardi.', 'mail_unavailable');
 
 const mailQuotaSpent = (): AppError =>
-  new AppError(503, 'Per oggi abbiamo raggiunto il limite di email che possiamo inviare, e senza l’email di conferma l’iscrizione non si completa. Riprova domani.', 'mail_quota');
+  new AppError(503, 'Abbiamo raggiunto il limite di email che possiamo inviare, e senza l’email di conferma l’iscrizione non si completa. Riprova più tardi, al massimo domani.', 'mail_quota');
 
 const MAIL_PURPOSE: Record<MailKind, TokenPurpose> = { signup: 'email_verification', link: 'email_verification', reset: 'password_reset' };
 
@@ -148,12 +148,15 @@ function mailTokenLater(
         console.error(`[mail] MAIL_BUDGET_SPENT ${kind}: not sent`);
         return;
       }
+      if (kind === 'reset' && !(await takeAccountReset(user.id))) return;
       const token = await issueToken(user.id, purpose);
       if (!token) return;
       await countMail(kind);
       await sendMail(compose(user.email, token));
     })().catch((error: unknown) => {
-      if (error instanceof MailQuotaExceeded) noteQuotaRefusal();
+      // Only a sign-up's, which goes for every address: a reset goes only to an account, and closing the mails after one
+      // would tell that it was there.
+      if (error instanceof MailQuotaExceeded && kind === 'signup') noteQuotaRefusal();
       // Resend's refusal says its status only; any other error is named by kind (a database error may quote data).
       const reason = error instanceof MailUnavailable
         ? 'no transport'
@@ -339,7 +342,7 @@ export const verifyEmail = async (req: Request, res: Response) => {
     throw new AppError(400, 'La password non è quella scelta nella registrazione.', 'wrong_password');
   }
   try {
-    await withSeat(async (tx) => {
+    await withSeat(user.id, async (tx) => {
       if (!(await consumeToken(token, 'email_verification', new Date(), tx))) throw INVALID_LINK();
       // Only if the password is still the one checked: a sign-up of the same address in between set another.
       const { count } = await tx.user.updateMany({ where: { id: user.id, password: user.password }, data: { isVerified: true } });

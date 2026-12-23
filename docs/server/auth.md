@@ -62,8 +62,9 @@ closes nothing. `POST /admin/users` is not held to them.
 
 `mailQuota.ts` (`MAILS_PER_DAY`, 100 by default as Resend's free plan, 0 for none) splits the day: sign-ups 70%, links
 10%, resets 20%. `register` takes its mail before it writes, for every address alike, and answers 503 `mail_quota` when
-none is left; the other two are dropped and logged, never answered differently. A quota refusal by Resend stops every
-mail until midnight UTC. `signupMonitor.ts` measures the load every 30 s and sends the alerts on seats, load and mails
+none is left; the other two are dropped and logged, never answered differently. A quota refusal of a sign-up's mail by Resend
+stops every mail for an hour (never one of a reset's: it would tell that the account is there). Five resets a day per
+account, on a plan with a daily limit. `signupMonitor.ts` measures the load every 30 s and sends the alerts on seats, load and mails
 (`utils/ntfy.ts`, `ALERTS_NTFY_URL`, `ALERTS_NTFY_TOKEN`).
 
 ### Addresses, confirmation, reset

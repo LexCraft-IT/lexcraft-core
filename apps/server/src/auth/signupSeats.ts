@@ -78,12 +78,14 @@ export async function oneSignupAtATime<T>(write: (tx: Prisma.TransactionClient) 
  * Runs what confirms an account while there is a seat, one confirmation at a time: the lock is held to the end of the
  * transaction, so the next one counts this one. The load does not count: this person signed up already.
  */
-export async function withSeat<T>(confirm: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+export async function withSeat<T>(userId: string, confirm: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
   return prisma.$transaction(async (tx) => {
     await advisoryXactLock(tx, 'signup-seats');
     const { seats } = await readLimits(tx);
-    if (seats !== null && (await tx.user.count({ where: { isVerified: true } })) >= seats) {
-      throw seatsFull('I posti sono finiti prima della tua conferma, quindi l’account non è ancora attivo. Quando si libera un posto usa di nuovo questo link, o chiedine uno nuovo: la password resta la stessa.');
+    // An administrator may have confirmed the account meanwhile: it has its seat.
+    const mine = await tx.user.count({ where: { id: userId, isVerified: true } });
+    if (seats !== null && mine === 0 && (await tx.user.count({ where: { isVerified: true } })) >= seats) {
+      throw seatsFull('I posti sono finiti prima della tua conferma, quindi l’account non è ancora attivo. Se se ne libera uno puoi usare ancora questo link, entro 24 ore da quando l’hai ricevuto; dopo, registrati di nuovo quando le iscrizioni riaprono.');
     }
     return confirm(tx);
   });

@@ -17,7 +17,7 @@ import { createLimiter } from '../middleware/rateLimiter';
 export type MailKind = 'signup' | 'link' | 'reset';
 const SHARE: Record<MailKind, number> = { signup: 0.7, link: 0.1, reset: 0.2 };
 /** From this share of the day's mails on, an alert goes (`signupMonitor.ts`); with no daily limit, from this many. */
-export const MAILS_ALERT_SHARE = 0.7;
+export const MAILS_ALERT_SHARE = 0.5;
 export const MAILS_ALERT_WITHOUT_LIMIT = 500;
 
 const number = (name: string, fallback: number, min: number): number => {
@@ -46,9 +46,12 @@ const used = async (limiter: RateLimiterAbstract, key: string): Promise<number> 
 /** Until when the provider has said it sends no more; in this process's memory. */
 let refusedUntil = 0;
 export const mailRefused = (now: Date = new Date()): boolean => now.getTime() < refusedUntil;
-/** The provider refused for its quota: nothing is asked of it again until its day turns. */
+/**
+ * The provider refused for its quota: nothing is asked of it for an hour, or until its day turns if that comes first. An
+ * hour, not the whole day: a refusal answered just past midnight would otherwise stop the new day's mails too.
+ */
 export function noteQuotaRefusal(now: Date = new Date()): void {
-  refusedUntil = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+  refusedUntil = Math.min(now.getTime() + HOUR * 1000, Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
 }
 export const forgetQuotaRefusal = (): void => { refusedUntil = 0; };
 
@@ -86,6 +89,21 @@ export async function takeSignupMail(now: Date = new Date()): Promise<(() => voi
     return giveBack;
   } catch {
     return () => undefined;
+  }
+}
+
+/**
+ * How many resets one account may be sent in a day, where the plan has a daily limit: otherwise one account, asking for
+ * its own, would use up everyone's.
+ */
+export const RESETS_PER_ACCOUNT = 5;
+/** Takes one of the account's resets of the day; false when it has had them all. */
+export async function takeAccountReset(userId: string, now: Date = new Date()): Promise<boolean> {
+  if (mailsPerDay() === null) return true;
+  try {
+    return (await byDay().consume(`reset:${utcDay(now)}:${userId}`)).consumedPoints <= RESETS_PER_ACCOUNT;
+  } catch {
+    return true;
   }
 }
 

@@ -36,7 +36,7 @@ async function alert(title: string, message: string): Promise<boolean> {
 }
 
 /** The mails' last alerts, each once a UTC day; in memory, so a restart may repeat one. */
-const toldMails = { near: '', spent: '' };
+const toldMails = { near: '', spent: '', reset: '' };
 
 /** The day's mails: past their share, then when no confirmation can go any more. */
 async function checkMails(now: Date): Promise<void> {
@@ -47,6 +47,9 @@ async function checkMails(now: Date): Promise<void> {
   if (spent && toldMails.spent !== day) {
     const why = mailRefused(now) ? 'Il servizio di posta ha rifiutato altre email: quota finita.' : 'È finita la parte di email riservata alle iscrizioni.';
     if (await alert('LexCraft: email finite, iscrizioni ferme', `${why} Oggi ne sono partite ${sent ?? '?'}${limit ? ` su ${limit}` : ''}.`)) toldMails.spent = day;
+  }
+  if (!(await mailRoom('reset', now)) && !mailRefused(now) && toldMails.reset !== day) {
+    if (await alert('LexCraft: email per le password finite', 'Chi chiede una nuova password oggi non riceve il link. Guarda chi le ha chieste, o alza il piano di posta.')) toldMails.reset = day;
   }
   if (!spent && sent !== null && sent >= (limit === null ? MAILS_ALERT_WITHOUT_LIMIT : limit * MAILS_ALERT_SHARE) && toldMails.near !== day) {
     if (await alert('LexCraft: molte email oggi', `Ne sono partite ${sent}${limit ? ` su ${limit}` : ''}. La giornata del servizio riparte a mezzanotte UTC.`)) toldMails.near = day;
