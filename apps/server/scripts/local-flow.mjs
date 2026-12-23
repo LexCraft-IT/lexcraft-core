@@ -221,7 +221,7 @@ async function flow() {
     const notice = await waitFor(() => notices().find((line) => /\bscadenz[ae] oggi\b/.test(line.text)), 10_000);
     check('a deadline due today makes the sidecar write a LEXCRAFT_NOTIFY line', Boolean(notice) && notice.count >= 1, `got: ${JSON.stringify(notices())}`);
     // Whole words with their capitals, and surnames that no Italian word holds: «nei prossimi giorni», said when a date
-    // above is less than a week away, holds «rossi».
+    // above is within a week, holds «rossi».
     check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/\b(?:Kowalczyk|Wojtkiewicz|Memoria|Pratica|Prima udienza|Costituzione)\b/.test(line.text)), JSON.stringify(notices()));
   }
 
