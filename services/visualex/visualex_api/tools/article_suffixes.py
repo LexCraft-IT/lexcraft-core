@@ -140,13 +140,16 @@ _ORDINAL = ARTICLE_ORDINAL_SOURCE + r"\b"
 # re.IGNORECASE and no group of its own. The runs of spaces are possessive (no backtracking on a long one).
 ARTICLE_NUMBER_SOURCE = (
     # art. 314/2-314/28 c.c., the only articles numbered with a slash
-    r"(?:314/(?:[2-9]|1\d|2[0-8])(?![\d/])|[1-9]\.\d{3}(?![\d.])|\d+" + _DOTTED + r"?)"
+    r"(?:314/(?:[2-9]|1\d|2[0-8])(?![\d/])|[1-9]\.\d{3}(?!\d|\.\d)|\d+" + _DOTTED + r"?)"
     r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r"(?:" + _DOTTED + r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r")?)?)?"
 )
 _ONE_NUMBER = re.compile(ARTICLE_NUMBER_SOURCE, re.IGNORECASE)
 # One digit, not the whole number: searched from every digit of a long run, `\d+` took quadratic time.
 _NUMBER_AND_SUFFIX = re.compile(r"(\d)\s*+(?:" + _DASH + r"\s*+)?(" + ARTICLE_ORDINAL_SOURCE + r")\b", re.IGNORECASE)
 _RANGE = re.compile(r"(" + ARTICLE_NUMBER_SOURCE + r")\s*+" + _DASH + r"\s*+(" + ARTICLE_NUMBER_SOURCE + r")", re.IGNORECASE)
+# What goes on being the number after the pattern has read all it knows: «648-ter.100», «126-undequinvicies», «615.ter».
+# The article read so far is not the one written, so nothing is opened. No space here: in a text the next word is another.
+NUMBER_GOES_ON = re.compile(r"[.\u2011-]?[a-z]{0,24}(?:[a-z]ies|semel|quinques)\b|\.\d|\.(?:bis|ter|quater)\b", re.IGNORECASE)
 _THOUSANDS = re.compile(r"(\d)\.(\d{3})(?!\d)")
 # «648-ter 1 c.p.», «648 ter1 cp»: the dot left out, before a code's name only («art. 2 bis 5 …» is no number).
 _DOT_LEFT_OUT = re.compile(
@@ -195,11 +198,12 @@ def ordinal_value(words: str):
 
 # The acts that number no article with a dot: there «art. 6.1 GDPR» and «art. 111.2 Cost.» name the paragraph.
 _DOT_IS_A_PARAGRAPH = {"tue", "tfue", "cdfue", "costituzione", "regolamento ue", "direttiva ue", "regolamento", "direttiva"}
-_NUMBER_AND_PARAGRAPH = re.compile(r"(\d+)\.(\d{1,2})")
+_NUMBER_AND_PARAGRAPH = re.compile(r"(\d+)\.(\d{1,2}(?:-[a-z]+)*)")
 
 
 def split_dotted_paragraph(article, act_type):
-    """(article, paragraph): («6», «1») for «6.1» of an act whose dot is the paragraph's, («6,9», None) for the list
+    """(article, paragraph): («6», «1») for «6.1» of an act whose dot is the paragraph's,
+    or («8», «3-bis») for «8.3-bis», never art. 8-bis, («6,9», None) for the list
     «6.1,9» (a list has no one paragraph), else (article, None)."""
     if not article or "." not in article or str(act_type or "").casefold() not in _DOT_IS_A_PARAGRAPH:
         return article, None

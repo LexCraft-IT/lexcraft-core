@@ -54,7 +54,7 @@ def test_the_ordinals_of_two_words_are_read_whole(typed, article):
     assert [c.article for c in extract_citations(f"l'art. {typed} c.p. dispone")] == [article]
 
 
-@pytest.mark.parametrize("typed", ["648-ter.100", "126-undequinvicies", "601.1.2", "5.12.2020"])
+@pytest.mark.parametrize("typed", ["648-ter.100", "126-undequinvicies", "601.1.2", "5.12.2020", "615.ter"])
 def test_a_number_read_only_in_part_opens_no_article(typed):
     """Better nothing than the article its first figures name."""
     for query in (f"art. {typed} c.p.", f"art. {typed} d.lgs. 231/2001"):
@@ -87,9 +87,9 @@ def test_the_links_in_a_text_name_it(article):
 
 
 def test_a_text_s_other_dots_stay_out_of_the_number():
-    text = "art. 5 del d.l. 5.12.2020; articoli 6.1 e 9 del regolamento (UE) 2016/679; l'art. 3. 1. Il comma; art. 7.12.2020"
+    text = "art. 5 del d.l. 5.12.2020; articoli 6.1 e 9 del regolamento (UE) 2016/679; l'art. 3. 1. Il comma; art. 7.12.2020"  # a date, no article
     articles = [c.article for c in extract_citations(text, "codice civile")]
-    assert "6" in articles and "9" in articles and "3" in articles and "7" in articles
+    assert "6" in articles and "9" in articles and "3" in articles and "7" not in articles
     assert not any("." in (a or "") for a in articles)
 
 
@@ -137,6 +137,19 @@ def test_a_clause_after_a_hyphen_is_no_part_of_the_number():
 def test_the_paragraphs_of_a_list_are_dropped():
     assert read_norm_query("artt. 6.1 e 9 GDPR")[0]["article"] == "6,9"
     assert read_norm_query("articoli 5.1, 5.2 e 9 Costituzione")[0]["article"] == "5,9"
+
+
+def test_a_paragraph_with_an_ordinal_is_not_another_article():
+    params = read_norm_query("art. 8.3 bis direttiva 2011/16/UE")[0]
+    assert (params["article"], params["comma"]) == ("8", "3-bis")
+    assert read_norm_query("art. 6.1-bis TFUE")[0]["article"] == "6"
+    assert extract_citations("l'art. 8.3 bis della direttiva 2011/16/UE")[0].article == "8"
+
+
+def test_thousands_before_a_full_stop_and_numbers_cut_short_in_a_text():
+    assert [c.article for c in extract_citations("ai sensi dell'art. 2.043. Il giudice", "codice civile")] == ["2043"]
+    for typed in ("648-ter.100", "126-undequinvicies", "615.ter"):
+        assert not extract_citations(f"l'art. {typed} c.p. dispone", "codice penale"), typed
 
 
 def test_a_range_in_a_text_is_linked_whole():

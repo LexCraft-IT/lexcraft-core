@@ -13,7 +13,7 @@ from typing import Optional
 from .act_resolver import act_typed_with, ambiguous_act, resolve_atto
 from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import (
-    ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, with_its_dot,
+    ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, NUMBER_GOES_ON, canonical_article_spelling, with_its_dot,
 )
 from .map import ANNEX_SIGLE, NORMATTIVA_SEARCH, NORMATTIVA_URN_CODICI, code_row_of_annex
 from .regional_law import cites_local_law
@@ -45,7 +45,7 @@ _ART_NUM_RE = re.compile(
 # What goes on being the number typed after the pattern has read all it knows: «648-ter.100», «126-vicieslex»,
 # an ordinal of no table. The article read so far is not the one typed, so the search reads nothing.
 # «art. 3-comma 2», «art. 1-ultimo comma» go on with a clause, not with the number.
-_NUMBER_GOES_ON = re.compile(r"[.‑-]?\s?[a-z]{0,24}(?:[a-z]ies|semel|quinques)\b|[.‑-]\d", re.IGNORECASE)
+_NUMBER_GOES_ON = re.compile(r"\s?" + NUMBER_GOES_ON.pattern + r"|-\d", re.IGNORECASE)
 
 # "comma 1", "secondo comma", "par. 1", "n. 3", "lett. b)": qualifies the article, is
 # not the act number, and hides the act name from the resolver if left in place. The

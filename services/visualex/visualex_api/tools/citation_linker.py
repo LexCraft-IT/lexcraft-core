@@ -16,7 +16,9 @@ from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_NUMBER_SOURCE, canonical_article_spelling, split_dotted_paragraph
+from .article_suffixes import (
+    ARTICLE_NUMBER_SOURCE, NUMBER_GOES_ON, canonical_article_spelling, split_dotted_paragraph,
+)
 from .map import NORMATTIVA_SEARCH
 from .nl_parser import build_eu_act_pattern, eu_act_from_groups
 from .regional_law import local_law_spans
@@ -71,6 +73,7 @@ def _article(raw: str) -> str:
 # Italgiure's texts often leave no space after the dot («all'art.615 ter cod.
 # pen.»); without one, «art» must still be a word of its own.
 _ARTICLE_PREFIX_SOURCE = r"((?<![A-Za-zÀ-ÿ])(?:artt?\.\s*+|(?:artt?|articol[oi])\s++))"
+_ARTICLE_START_RE = re.compile(_ARTICLE_PREFIX_SOURCE + _ARTICLE_NUMBER_RE.pattern, re.IGNORECASE)
 # "articoli 8 e 9", "artt. 1, 2 e 3": every number of the list is an article
 # of the act it is attached to.
 _ARTICLE_LIST_SOURCE = (
@@ -277,6 +280,13 @@ def extract_citations(
             i = bisect_right(used_starts, start)
             used_starts.insert(i, start)
             used_ends.insert(i, end)
+
+    # A number the pattern reads only in part («art. 648-ter.100») is no link: never the article its first figures name.
+    for m in _ARTICLE_START_RE.finditer(text):
+        if NUMBER_GOES_ON.match(text, m.end()) and not _overlaps(m.start(), m.end()):
+            i = bisect_right(used_starts, m.start())
+            used_starts.insert(i, m.start())
+            used_ends.insert(i, m.end())
 
     def _register_eu(m: re.Match, list_group: int, act_start: int, act_end: int,
                      resolved: tuple[str, str, str]) -> None:
