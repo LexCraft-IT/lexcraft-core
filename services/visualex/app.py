@@ -91,7 +91,7 @@ from visualex_api.tools.text_op import article_input_error, parse_article_input,
 from visualex_api.tools.map import CODE_ROWS_OF_SEVERAL_CODES, act_default_annex, codice_urn, extract_codice_details, has_fixed_urn_without_date
 from visualex_api.tools.sources import cite_act, cite_article, cite_recital, recital_numbers
 from visualex_api.tools.act_identity import identifies_act
-from visualex_api.tools.norm_query import act_names, ambiguous_choices, read_norm_query
+from visualex_api.tools.norm_query import act_names, ambiguous_choices, choices_of, name_beside_act, read_norm_query
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
 from visualex_api.tools.citation_linker import extract_citations as extract_citations_from_text
 from visualex_api.tools.changelog import build_changelog, changelog_boundary, SCAN_LIMIT
@@ -1797,6 +1797,10 @@ class NormaController:
             if parsed_params.get("recital"):
                 return jsonify(_recital_reading(parsed_params, source))
             notice = parsed_params.pop("notice", None)
+            beside = name_beside_act(query)
+            if beside is not None and await self._lacks_article(beside[0]) and not await self._lacks_article(beside[1]):
+                return jsonify({"parsed": None, "recognized": False, "identifies_act": False,
+                                "ambiguous": choices_of(*beside)})
 
             # 3. Best-effort URN: build a NormaVisitata with the same pipeline
             # `fetch_norma_data` uses, then pick its .urn. If the URN cannot be
@@ -1845,6 +1849,21 @@ class NormaController:
         except Exception as e:
             log.error("Error in parse_query", **failure(e))
             return jsonify({"error": str(e)}), 500
+
+    async def _lacks_article(self, params):
+        """Whether the act's index, already kept, has no such article. Nobody is asked: a query is read while it is
+        typed, and an index that is not kept answers False."""
+        try:
+            norma = Norma(tipo_atto=params["act_type"], data=params.get("date"), numero_atto=params.get("act_number"))
+            if not norma.url or not await tree_is_cached(norma.url):
+                return False
+            # As the fetch chooses it: the c.c. is annex 2 of its decree.
+            in_code = re.search(r";\d+:(\d+)$", codice_urn(params["act_type"]) or "")
+            annex = params.get("annex") or (in_code.group(1) if in_code else act_default_annex(norma.url))
+            return await self._article_exists_in_tree(norma, params["article"], annex, akn_fallback=False) is False
+        except Exception as e:  # noqa: BLE001 - only a hint: the reading goes on
+            log.warning("parse_query index not read", **failure(e))
+            return False
 
     async def parse_query_batch(self):
         """Read up to 200 norms, each as `/parse_query` reads one, and stop at the reading.
