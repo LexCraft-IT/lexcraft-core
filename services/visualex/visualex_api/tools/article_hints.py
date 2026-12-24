@@ -64,8 +64,14 @@ def _spelled(numero) -> str:
 
 def _same_number(wanted: str, rows: list) -> Optional[str]:
     """For «2059-bis», the article 2059 when the part has it, else the article of number 2059 whose
-    ordinal is the closest to bis (the lower first); None for an article with no ordinal, or when no
-    article of the part has its number."""
+    ordinal is the closest to bis (the lower first); for a dotted one, first the article before the
+    dot. None for an article with neither, or when no article of the part has its number."""
+    # «648-ter.9», «2.1»: the article the dot was put on, when the act has it.
+    before_the_dot = re.fullmatch(r'(.+)\.\d+', wanted)
+    if before_the_dot:
+        for entry in rows:
+            if comparable_article_key(str(entry['numero'])) == before_the_dot.group(1):
+                return _spelled(entry['numero'])
     number, dash, rest = wanted.partition('-')
     asked = ARTICLE_ORDINAL_VALUES.get(rest.split('.')[0]) if dash else None
     if asked is None:

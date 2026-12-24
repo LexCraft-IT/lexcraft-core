@@ -14,6 +14,19 @@
   takes the act's spelling when the other one was asked (`_source_spelling`) and the URN
   is the act's; `normalize_article_key` keeps the spelling it is given, since its keys
   are what `/fetch_rubriche` and the fingerprints answer
+- `ARTICLE_NUMBER_SOURCE` (same file) — one article's number as a citation writes it, **the one pattern** every reader of
+  articles embeds: the search (`alias_resolver`, `nl_parser`, `norm_query`), the links in a text (`citation_linker`),
+  `regional_law`, the Corte costituzionale's notes. It reads the dotted numbers whole: 648-ter.1 and 601.1 c.p., 473-bis.12
+  c.p.c., 25-octies.1 d.lgs. 231/2001, 154.5, 190.1-bis and 60-bis.4-bis TUF; until 24 December 2026 each reader stopped at the dot
+  and opened another article (autoriciclaggio, 648-ter.1, as 648-ter). Also the ordinals of two words (135-septies-decies
+  cod. consumo) or in one the table lacks (126-viciesbis TUB, 70-unvicies d.P.R. 633/1972), and arts. 314/2-314/28 c.c.
+  Two figures at most after a dot: three are thousands («art. 2.043»), a second dot is a date's
+- `canonical_article_spelling` writes it as a request does. In the acts that number no article with a dot (the EU's, the
+  Costituzione) the dot is the paragraph: «art. 6.1 GDPR» is art. 6, comma 1 (`split_dotted_paragraph`)
+- What the search reads only in part («648-ter.100», an ordinal of no table) opens nothing: never the article its first
+  figures name (`nl_parser._NUMBER_GOES_ON`)
+- A range takes them too: «473-bis.12-473-bis.15», «25-bis-25-ter» (`text_op._range_ends`, by the order of the act's index)
+- MERL-T has its own copy (`merlt/utils/article_suffixes.py`), the web too (`utils/articleSuffixes.ts`)
 
 ## The act tables
 

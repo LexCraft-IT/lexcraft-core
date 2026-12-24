@@ -38,14 +38,14 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set(
 const ISO_DAY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
 // The ordinals the courts print ("bis" … "vicies semel", "nonies" included) and "sex" of the
 // compound "sex-decies": an article's suffix is one of them, never a word a proposer chose.
-const ORDINAL = `(?:${ARTICLE_SUFFIX_ALTERNATION}|sex)`;
+const ORDINAL = `(?:${ARTICLE_SUFFIX_ALTERNATION}|sex|unvicies|duovicies)`;
 // An annex: a number, a Roman numeral or a single letter, in up to three parts ("I.1", "A", "2-A").
 const ANNEX_PART = '(?:\\d{1,3}|[IVXLC]{1,6}|[A-Z])';
 const PATTERNS = {
   numero_atto: /^\d{1,6}(?:[a-z]|bis|ter)?$/i,
   data: /^\d{4}(?:-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))?$/,
-  // "2", "2-bis", "2043 bis", "270-bis.1", "135-sex-decies", "2409octiesdecies", "8a", "314/2"
-  numero_articolo: new RegExp(`^\\d{1,5}(?:[- ]?${ORDINAL}){0,2}(?:[- ]?[a-z])?(?:[./]\\d{1,3})?$`, 'i'),
+  // "2", "2-bis", "2043 bis", "270-bis.1", "135-sex-decies", "2409octiesdecies", "8a", "314/2", "190.1-bis", "60-bis.4-bis"
+  numero_articolo: new RegExp(`^\\d{1,5}(?:(?:[- ]?${ORDINAL}){0,2}(?:[- ]?[a-z])?(?:[./]\\d{1,3})?|(?:[- ]?${ORDINAL})?\\.\\d{1,3}[- ]?${ORDINAL})$`, 'i'),
   allegato: new RegExp(`^${ANNEX_PART}(?:[.-]${ANNEX_PART}){0,2}$`, 'i'),
   // "701-800": a part's comma range, as the Python API writes it (norms/parts.ts).
   parte: PART_RANGE,

@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_NUMBER_SOURCE
 
 #: What the API answers for a regional law: one sentence, no promise of coverage.
 REGIONAL_LAW_REFUSAL = (
@@ -151,8 +151,8 @@ def local_act_type_refusal(act_type: str | None) -> str | None:
     return None
 
 
-#: One article number as a citation writes it: «4», «4-bis», «4 bis».
-_ARTICLE_NUMBER = rf"\d+(?:\s*-?\s*(?:{ARTICLE_SUFFIX_ALTERNATION})\b)?"
+#: One article number as a citation writes it: «4», «4-bis», «4 bis», «4.1».
+_ARTICLE_NUMBER = ARTICLE_NUMBER_SOURCE
 #: «art. 3 della », «artt. 3 e 4 della », «Art. 4 bis della », «art. 5, comma 2, dell'» just before
 #: a regional or a provincial law: the articles are that law's, not the act named before it.
 _ARTICLE_BEFORE = re.compile(

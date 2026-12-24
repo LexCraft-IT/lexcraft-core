@@ -26,7 +26,7 @@ from typing import Any, Dict, Optional, Tuple
 # Recognised ordinal extensions for article suffixes (-bis, -ter, ...), from the one
 # table (a copy of the API's, pinned by tests/unit/test_sources_golden.py). Kept explicit
 # so a stray token after the digits (e.g. "-com3") is not mistaken for a suffix.
-from merlt.utils.article_suffixes import ARTICLE_ORDINAL_SUFFIXES as _ARTICLE_SUFFIXES  # noqa: E402
+from merlt.utils.article_suffixes import ARTICLE_ORDINAL_SOURCE as _ORDINAL  # noqa: E402
 
 # ~art<digits><optional-suffix>, anchored so trailing "-com3" / "!vig=" don't
 # bleed into the capture. Suffix is matched only against the known list,
@@ -36,10 +36,10 @@ from merlt.utils.article_suffixes import ARTICLE_ORDINAL_SUFFIXES as _ARTICLE_SU
 # every stub label, estremi and backfill. The boundary sits on the optional
 # group only: a bare (?![a-z]) after it would let \d+ backtrack on
 # "2409xyz" and yield "240".
+# The dotted numbers are whole articles («~art648ter.1», «~art601.1», «~art60bis.4bis»): read up to the
+# dot, art. 648-ter.1 c.p. was labelled 648-ter, another crime.
 _ART_URN_RE = re.compile(
-    r"~art(\d+)(?:("
-    + "|".join(sorted(_ARTICLE_SUFFIXES, key=len, reverse=True))
-    + r")(?![a-z]))?(?![0-9])",
+    r"~art(\d+(?:\.\d+)?)(?:(" + _ORDINAL + r")(?:(\.\d+)(" + _ORDINAL + r")?)?)?(?![0-9])",
     re.IGNORECASE,
 )
 
@@ -73,10 +73,9 @@ def article_number_from_urn(urn: Optional[str]) -> Optional[str]:
     match = _ART_URN_RE.search(urn)
     if not match:
         return None
-    base = match.group(1)
-    suffix = match.group(2)
+    base, suffix, dotted, last = match.groups()
     if suffix:
-        return f"{base}-{suffix.lower()}"
+        return f"{base}-{suffix.lower()}{dotted or ''}{f'-{last.lower()}' if last else ''}"
     return base
 
 
