@@ -976,6 +976,8 @@ class NormaController:
         """
         act_type = data.get('act_type')
         act_number = data.get('act_number')
+        if isinstance(act_number, str):
+            act_number = act_number.strip()
         norma_date = data.get('date')
 
         # No address for a regional or a provincial act (G-577): Normattiva would answer it with

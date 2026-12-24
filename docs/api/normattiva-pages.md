@@ -191,6 +191,8 @@ so a cached page needs no cleaning: its text is read anew.
 - `/fetch_tree`, `/fetch_rubriche` and `/fetch_act_fingerprints` take the address the service gave with the act, and only its
   shapes (`sources.is_act_address`: a URN on Normattiva's resolver; an ELI or a CELEX on EUR-Lex). Any other, even of an allowed
   host, is asked of nobody: a 400 from the first, the answer of an act with no export from the others
+- The browser opens the page of an act and no other (`eurlex_fetch.fetch_with_playwright`), and an EU act's number and year are
+  digits (`EurlexScraper.get_uri`): they come from the caller, and `/fetch_article_text` is read without signing in
 
 ## `/fetch_tree`
 

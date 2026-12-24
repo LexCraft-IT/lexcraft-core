@@ -74,3 +74,53 @@ async def test_any_other_address_is_asked_of_nobody(address, monkeypatch):
     for path in ("/fetch_rubriche", "/fetch_act_fingerprints"):
         assert (await client.post(path, json={"urn": address})).status_code < 500
     assert asked == []
+
+
+@pytest.mark.parametrize("asked", [
+    {"act_number": "../../../search.html?text=x#", "date": "2016"}, {"act_number": "679", "date": "../../search.html"},
+    {"act_number": "679/oj/../../../x", "date": "2016"}, {"act_number": "679?x=1", "date": "2016"}])
+async def test_an_eu_act_s_number_is_never_a_path(asked, monkeypatch):
+    """/fetch_article_text is read without signing in: the number went into the address the browser opened."""
+    from app import NormaController
+    from visualex_api.services import eurlex_fetch
+
+    opened = []
+
+    async def visit(url, *_args):
+        opened.append(url)
+        raise OSError("no network in the test suite")
+
+    async def request(*args, **kwargs):
+        opened.append(args)
+        raise OSError("no network in the test suite")
+
+    monkeypatch.setattr(eurlex_fetch, "_visit_with_browser", visit)
+    monkeypatch.setattr(eurlex_fetch.http_client, "request", request)
+    client = NormaController().app.test_client()
+    for path in ("/fetch_article_text", "/stream_article_text", "/fetch_norma_data"):
+        answer = await client.post(path, json={"act_type": "regolamento ue", "article": "1", **asked})
+        assert answer.status_code >= 400, path  # an unreadable date is a 500, as before
+    assert opened == []
+
+
+async def test_the_browser_opens_the_page_of_an_act_only(monkeypatch):
+    from visualex_api.services import eurlex_fetch
+    from visualex_api.tools.exceptions import NetworkError
+
+    async def visit(url, *_args):
+        return url
+
+    monkeypatch.setattr(eurlex_fetch, "_visit_with_browser", visit)
+    act = "https://eur-lex.europa.eu/eli/reg/2016/679/oj/ita"
+    assert await eurlex_fetch.fetch_with_playwright(act) == act
+    for url in ("https://eur-lex.europa.eu/search.html?text=x", "https://eur-lex.europa.eu/eli/reg/2016/../../../search.html?text=x#/oj/ita"):
+        with pytest.raises(NetworkError):
+            await eurlex_fetch.fetch_with_playwright(url)
+
+
+async def test_a_number_typed_with_a_space_is_trimmed():
+    from app import NormaController
+
+    client = NormaController().app.test_client()
+    answer = await client.post("/fetch_norma_data", json={"act_type": "legge", "date": "1990-08-07", "act_number": " 241 ", "article": "1"})
+    assert is_act_address((await answer.get_json())["norma_data"][0]["url"]) and " " not in (await answer.get_json())["norma_data"][0]["url"]
