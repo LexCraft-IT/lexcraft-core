@@ -21,8 +21,8 @@
   European Court of Human Rights from HUDOC, the Court's own database with no official API: one search by
   application number, exact rows of the two official kinds of document only, `HEJUD` and `HFJUD`, never a
   translation; then the text of the version first published, the other one only when that text says the
-  judgment was done in the other language; one request at a time, one attempt, and after a 403 or a 429
-  none for thirty minutes, `SourceRefused`; the identity is the first application's number and year with
+  judgment was done in the other language; one request at a time, one attempt, and a refusal
+  pauses it for thirty minutes, `services/source_pause.py`; the identity is the first application's number and year with
   the day of the judgment, `Identity.data`; design 2026-12-12-ecthr-reader), `resolver.py` (one outcome, lookups
   cached per archive), `http.py` (the readers' own `ThrottledHttpClient` and honest
   User-Agent); behind `POST /search_decisions` and `POST /fetch_decision_pdf`: `search.py`

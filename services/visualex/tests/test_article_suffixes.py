@@ -107,6 +107,9 @@ def test_every_ordinal_of_the_table_has_its_value_and_back():
             "quinquagies")} == {"bis": 2, "nonies": 9, "quindecies": 15, "undevicies": 19, "vicies": 20,
             "vicessemel": 21, "vicesbis": 22, "duodetricies": 28, "tricies": 30, "undequadragies": 39,
             "quadragiessepties": 47, "quinquagies": 50}
+    assert [ARTICLE_ORDINAL_VALUES[k] for k in ("unvicies", "viciessemel", "duovicies", "viciesbis", "viciester",
+            "viciesquater", "viciesquinquies", "viciessexies", "viciessepties", "viciesocties", "viciesnovies")] == [
+            21, 21, 22, 22, 23, 24, 25, 26, 27, 28, 29]
     for suffix, value in ARTICLE_ORDINAL_VALUES.items():
         assert estrai_numero_da_estensione(suffix) == value
     assert (estrai_numero_da_estensione("tris"), estrai_numero_da_estensione("quinques")) == (3, 5)

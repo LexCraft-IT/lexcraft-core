@@ -33,6 +33,7 @@ from bs4.element import PreformattedString
 
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from . import giustizia_amministrativa as ga
 from .corte_cost_search import Mask
 from .http import decisions_http_client, http_headers
@@ -168,7 +169,7 @@ async def search_admin(mask: Mask, pagina: int) -> tuple[dict, int]:
         page = await asyncio.wait_for(_fetch(mask, pagina), _BUDGET)
     except (*_SOURCE_ERRORS, ga.SourceChanged) as exc:
         log.warning("Administrative courts search failed", **failure(exc))
-        return {"esito": "fonte_non_raggiungibile", "fonte": "giustizia_amministrativa"}, 503
+        return unreachable("giustizia_amministrativa", exc), 503
     answer = {"esito": "risultati", "pagina": pagina, "modo": "testo", "archivio": None, "archivio_dal": None,
               **page}
     try:

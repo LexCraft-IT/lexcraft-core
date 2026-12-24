@@ -38,6 +38,8 @@ HTTP_BACKOFF_FACTOR = float(os.getenv("HTTP_BACKOFF_FACTOR", 2.0))
 HTTP_INITIAL_BACKOFF = float(os.getenv("HTTP_INITIAL_BACKOFF", 0.5))
 HTTP_JITTER = float(os.getenv("HTTP_JITTER", 0.3))
 HTTP_TIMEOUT = int(os.getenv("HTTP_TIMEOUT", 30))
+# Seconds a source that refused us (403, 429) is left alone (services/source_pause.py).
+SOURCE_REFUSAL_PAUSE = float(os.getenv("SOURCE_REFUSAL_PAUSE", 600))
 # The time budget of the article stream (`/stream_article_text`). Quart sends a response body
 # under RESPONSE_TIMEOUT (60 s) and, past it, closes the body with a 200 and no error: a stream
 # of 20-40 articles or more was cut silently. The route sets its own budget instead: the
