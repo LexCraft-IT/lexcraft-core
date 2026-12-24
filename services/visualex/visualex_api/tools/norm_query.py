@@ -113,7 +113,7 @@ def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optio
 # act's (the reg. UE n. 7 of 2016), or the name was not found behind it. And «art. 18, comma 4, st. lav.»: a name
 # only the presets know, which they read alone.
 _ONE_ARTICLE = r"^((?:ex )?(?:art\.?|articolo) ?" + ARTICLE_NUMBER_SOURCE + r")"
-_ACT_NAME = r"((?:del(?:la|lo|l['’])? ?)?[^\W\d][^\d,]*?(?:(?<=[a-z])\d)?)"
+_ACT_NAME = r"((?:del(?:la|lo|l['’])? ?)?[^\W\d][^\d,]*?(?:(?<=[a-z])\d| \d{1,3})?)"
 _NAME_THEN_CLAUSE = re.compile(
     _ONE_ARTICLE + r",? " + _ACT_NAME + r"(?=,? (?:n|comm|co|c\.|par|lett|§|prim|second|terz|quart|quint))"
     r"(" + ARTICLE_CLAUSE_SOURCE + r")$", re.IGNORECASE)
@@ -128,7 +128,7 @@ def _may_be_the_act_s(clause: str, name: str, act: dict) -> bool:
     decree-law known by its name («cura Italia n. 27» is its conversion), of a name of several acts, of three
     digits («codice privacy n. 101»), beside the Costituzione («art. 3 Cost. n. 1», refused by rule)."""
     point = re.match(r"(?i)nn?\. ?(\d+)", clause)
-    if not point or point.group(1) == act.get("act_number"):
+    if not point or point.group(1) == act.get("act_number") or name.endswith(f" {act.get('act_number')}"):
         return False
     kind = str(act["act_type"]).casefold()
     return (len(point.group(1)) > 2 or kind == "costituzione" or bool(_NAMES_SEVERAL_ACTS.search(name))
@@ -146,6 +146,8 @@ def _read_with_clause(query: str, day: Optional[date], name_first: bool) -> Opti
     if not clause:
         return None
     act, source = _read_words(name, day)
+    if not act:
+        act, source = _read_words(re.sub(r"(?i)^del(?:la |lo |l['’] ?| )", "", name), day)
     if not act or act.get("article") or not identifies_act(act) or (name_first and _may_be_the_act_s(clause, name, act)):
         return None
     number, comma, part = read_article_clause(f"{article}, {clause}")
@@ -154,7 +156,24 @@ def _read_with_clause(query: str, day: Optional[date], name_first: bool) -> Opti
     return {**act, "article": number, **({"parte": part} if part else {"comma": comma} if comma else {})}, source
 
 
+# «codice appalti 2016»: the year tells which of three codes. Read apart from the name it left the one of 2023.
+_CONTRACTS_CODE = re.compile(
+    r"\b(?:codice|cod\.) (?:(?:degli|dei) )?(?:appalti|contratti(?: pubblici)?)(?: del)? (2006|2016|2023)\b(?! ?/)", re.IGNORECASE)
+_CONTRACTS_CODES = {"2006": "d.lgs. 12 aprile 2006, n. 163", "2016": "d.lgs. 18 aprile 2016, n. 50", "2023": "codice dei contratti pubblici"}
+# «l. 104» as «legge 104»: only the laws the presets know by their number alone, and with no year in the words.
+_SHORT_LAW = re.compile(r"\bl\. ?(\d{2,3})\b(?! ?/| del\b|,? ?n\.? ?\d{3})", re.IGNORECASE)
+
+
+def _names_in_full(query: str) -> str:
+    words = _CONTRACTS_CODE.sub(lambda m: _CONTRACTS_CODES[m[1]], " ".join(query.split())) if len(query) <= _BARE_MAX else query
+    if _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", words)):
+        return words
+    known = get_all_presets()
+    return _SHORT_LAW.sub(lambda m: f"legge {m[1]}" if f"legge {m[1]}" in known else m[0], words)
+
+
 def _read_named(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
+    query = _names_in_full(query)
     read = _read_with_clause(query, day, name_first=True)
     if read is None:
         params, source = _read_words(query, day)
