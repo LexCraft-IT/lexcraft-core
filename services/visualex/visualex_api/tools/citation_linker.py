@@ -16,7 +16,7 @@ from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_NUMBER_SOURCE, canonical_article_spelling, split_dotted_paragraph
 from .map import NORMATTIVA_SEARCH
 from .nl_parser import build_eu_act_pattern, eu_act_from_groups
 from .regional_law import local_law_spans
@@ -56,20 +56,15 @@ _NUMBERED_ACT_TYPES = NUMBERED_ACT_TYPES
 # ordinary word. Court texts write the suffix three ways, «615-bis», «615 bis»
 # and «615bis»: reading only the hyphen turned the other two into art. 615, an
 # article that exists, so the wrong link looked right (2026-10-07).
-_SUFFIX_SOURCE = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
-_ARTICLE_NUMBER_RE = re.compile(
-    r"\d+(?:\s*+(?:[-\u2010\u2011\u2013\u2014]\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
-    re.IGNORECASE,
-)
-_SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$", re.IGNORECASE)
+# The dotted numbers too («648-ter.1»): the shared pattern, with a range of plain numbers.
+_ARTICLE_NUMBER_RE = re.compile(r"(?:\d++\s*+-\s*+\d++|" + ARTICLE_NUMBER_SOURCE + r")", re.IGNORECASE)
 
 
 def _article(raw: str) -> str:
     """An article as the convention writes it: «615 bis», «615bis», «615 - BIS» →
     «615-bis». A range («1-10») and a plain number come back without spaces."""
     # A dash that is not the hyphen («615‑ter», «615 – ter», pasted from a word processor) is one.
-    flat = re.sub(r"[\u2010\u2011\u2013\u2014]", "-", re.sub(r"\s+", "", raw))
-    return _SPELLED_SUFFIX_RE.sub(lambda m: f"{m.group(1)}-{m.group(2).lower()}", flat)
+    return canonical_article_spelling(raw)
 
 
 # The word that opens a reference: «art.», «artt.», «articolo», «articoli».
@@ -430,5 +425,7 @@ def extract_citations(
                 current_context = (c.act_type, c.act_number, c.date)
         elif current_context:
             c.act_type, c.act_number, c.date = current_context
+        # «art. 6.1 del regolamento (UE) 2016/679»: article 6, its first paragraph.
+        c.article, _ = split_dotted_paragraph(c.article, c.act_type)
 
     return citations

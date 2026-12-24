@@ -16,6 +16,7 @@ from typing import List, Dict, Any, Tuple, Optional
 from dataclasses import dataclass
 
 from merlt.utils.urngenerator import generate_urn
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE
 
 log = structlog.get_logger()
 
@@ -34,11 +35,11 @@ class QueryAnalysis:
 # Pattern per estrarre riferimenti normativi
 ARTICLE_PATTERNS = [
     # Art. 1453 c.c. / art. 1453 cod. civ.
-    r"[Aa]rt(?:icolo|\.)\s*(\d+(?:\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?)\s*(?:c\.c\.|cod\.?\s*civ\.?|codice\s*civile)",
+    r"[Aa]rt(?:icolo|\.)\s*(" + ARTICLE_NUMBER_SOURCE + r")\s*(?:c\.c\.|cod\.?\s*civ\.?|codice\s*civile)",
     # Art. 1453 / artt. 1453-1460
-    r"[Aa]rt(?:icolo|\.)\s*(\d+(?:\s*(?:bis|ter|quater|quinquies))?)",
+    r"[Aa]rt(?:icolo|\.)\s*(" + ARTICLE_NUMBER_SOURCE + r")",
     # articoli 1453 e 1454
-    r"articol[io]\s+(\d+)",
+    r"articol[io]\s+(" + ARTICLE_NUMBER_SOURCE + r")",
 ]
 
 # Pattern per concetti giuridici comuni

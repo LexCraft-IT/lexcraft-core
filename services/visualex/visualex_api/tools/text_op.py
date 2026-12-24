@@ -1,7 +1,7 @@
 import re
 import datetime
 import asyncio
-from .article_suffixes import ARTICLE_ORDINAL_VALUES, ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_ORDINAL_SOURCE, ARTICLE_ORDINAL_VALUES
 from .map import NORMATTIVA, NORMATTIVA_SEARCH, BROCARDI_SEARCH
 from .logging_config import log_handlers
 from .config import MAX_ARTICLES_PER_REQUEST
@@ -33,14 +33,21 @@ logging.basicConfig(level=logging.INFO,
 # The ordinal tokens are "any alphabetic word" on purpose (see
 # tests/test_article_suffixes.py): the validator never enumerated the table
 # and the compound spellings ("sex decies", "vicies semel") are not in it.
-_SINGLE_ARTICLE_RE = re.compile(r'^\d+(?:-[a-z]+)*(?:\.\d+)?$')
+#   - a dot before the ordinal, or an ordinal after the dotted one: "190.1-bis",
+#     "60-bis.4-bis" (d.lgs. 58/1998).
+_SINGLE_ARTICLE_RE = re.compile(r'^\d+(?:\.\d+)?(?:-[a-z]+)*(?:\.\d+(?:-[a-z]+)*)?$')
+# Two articles and a hyphen, one of them at least with an ordinal or a dot: "473-bis.12-473-bis.15",
+# "25-bis-25-ter", "2-10-bis". Which hyphen divides them is told by the numbers, that go up:
+# "171-octies-1" is one article (see `_canonicalise_article_token`).
+_ARTICLE_RANGE_RE = re.compile(
+    r'^(\d+(?:\.\d+)?(?:-[a-z]+)*(?:\.\d+(?:-[a-z]+)*)?)-(\d+(?:\.\d+)?(?:-[a-z]+)*(?:\.\d+(?:-[a-z]+)*)?)$', re.IGNORECASE)
 _SLASH_ARTICLE_RE = re.compile(r'^\d+/\d+$')
 # A suffix of the ordinal table written against its number, as Normattiva's
 # URNs spell it ("~art615bis"): MERL-T's lazy ingestion sent "615bis" on
 # 2026-10-07 and got a 400. Only the table's words are split off, so "5a" or
 # "5bisogna" stay refused.
 _JOINED_SUFFIX_RE = re.compile(
-    r'(?<=\d)(?=(?:' + ARTICLE_SUFFIX_ALTERNATION + r')(?![a-z]))', re.IGNORECASE)
+    r'(?<=\d)(?=' + ARTICLE_ORDINAL_SOURCE + r'(?![a-z]))', re.IGNORECASE)
 
 
 def _canonicalise_article_token(part):
@@ -54,10 +61,34 @@ def _canonicalise_article_token(part):
     "615bis" -> "615-bis" and "270bis.1" -> "270-bis.1": a suffix of the
     ordinal table joined to its number is split off, as a space would be.
     """
+    part = re.sub(r'(?<=[0-9a-z]) *- *(?=[0-9a-z])', '-', part, flags=re.IGNORECASE)
     part = _JOINED_SUFFIX_RE.sub('-', part)
     part = re.sub(r'(?<=[0-9a-z])\s+(?=[a-z])', '-', part, flags=re.IGNORECASE)
+    if _range_ends(part):
+        return part
     part = re.sub(r'(?<=[a-z])[\s-]+(?=\d+$)', '.', part, flags=re.IGNORECASE)
     return part
+
+
+def _range_ends(part):
+    """The two ends of "473-bis.12-473-bis.15", canonical, or None. "3-5" is told elsewhere."""
+    found = _ARTICLE_RANGE_RE.match(part)
+    if not found or re.fullmatch(r'\d+-\d+', part):
+        return None
+    start, end = (end.lower() for end in found.groups())
+    low, high = _article_order(start), _article_order(end)
+    # The same number twice needs an ordinal or a dot at the end too: "1-bis-1" is no range.
+    return (start, end) if low < high and (low[0] < high[0] or not end.isdigit()) else None
+
+
+def _article_order(article):
+    """Where an article stands among those of its act: number, dotted number, ordinal, dotted, ordinal."""
+    found = re.match(r'^(\d+)(?:\.(\d+))?((?:-[a-z]+)*)(?:\.(\d+))?((?:-[a-z]+)*)$', article)
+    if not found:
+        return (-1,)
+    number, dotted, ordinal, sub, last = found.groups()
+    value = lambda words: estrai_numero_da_estensione(words.replace('-', '')) if words else 0  # noqa: E731
+    return int(number), value(ordinal) if not dotted else 0, int(dotted or 0), value(ordinal) if dotted else 0, int(sub or 0), value(last)
 
 
 def article_input_error(error):
@@ -161,8 +192,9 @@ async def parse_article_input(article_string, normurn):
 
         # Regex per verificare se la parte è un range (numero-numero)
         range_match = re.match(r'^(\d+)-(\d+)$', part)
-        if range_match:
-            start, end = map(int, range_match.groups())  # Converti start e end in interi
+        ends = None if range_match else _range_ends(part)
+        if range_match or ends:
+            start, end = map(int, range_match.groups()) if range_match else ends
             logging.debug(f"Found range: start={start}, end={end}")
 
             # Chiamata a get_tree solo in caso di range
@@ -197,7 +229,12 @@ async def parse_article_input(article_string, normurn):
                     article_number_match = re.match(r'^(\d+)', article_str)
                     if article_number_match:
                         article_num = int(article_number_match.group(1))
-                        if start <= article_num <= end:
+                        if ends:
+                            place = _article_order(_canonicalise_article_token(article_str).lower())
+                            inside = _article_order(start) <= place <= _article_order(end)
+                        else:
+                            inside = start <= article_num <= end
+                        if inside:
                             logging.debug(f"Adding article from range: {article_str}")
                             articles.append(_canonicalise_article_token(article_str).lower())
                 if len(articles) == found_before:

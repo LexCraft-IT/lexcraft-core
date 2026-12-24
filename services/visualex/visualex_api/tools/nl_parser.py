@@ -12,7 +12,9 @@ from typing import Optional
 
 from .act_resolver import act_typed_with, ambiguous_act, resolve_atto
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
+from .article_suffixes import (
+    ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, with_its_dot,
+)
 from .map import ANNEX_SIGLE, NORMATTIVA_SEARCH, NORMATTIVA_URN_CODICI, code_row_of_annex
 from .regional_law import cites_local_law
 from .sources import SIGLA_BY_ANNEX
@@ -31,14 +33,8 @@ _ART_RE = re.compile(
     re.IGNORECASE,
 )
 
-# One article: digits, an optional bis/ter/.../terdecies suffix, or a range
-# ("1-10"). The suffix table is the shared one; the \b closing it keeps "bis"
-# from matching the head of an ordinary word ("art. 5 bisogna").
-_ART_SUFFIX = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
-_ART_ITEM = (
-    r"\d+(?:\s*[-‑]?\s*" + _ART_SUFFIX + r")?"
-    r"(?:\s*[-‑]\s*\d+)?"
-)
+# One article (the shared pattern: «2-bis», «648-ter.1») or a range («1-10», «473-bis.12-473-bis.15»).
+_ART_ITEM = ARTICLE_NUMBER_SOURCE + r"(?:\s*+[-‑]\s*+" + ARTICLE_NUMBER_SOURCE + r")?"
 # A list of them, separated by "," or "e": "artt. 1, 2 e 3". The API takes
 # lists as "1,2,3" and ranges as "1-10"; "5 e 6" it rejects as invalid.
 _ART_SEPARATOR_RE = re.compile(r"\s*(?:,|\be\b)\s*", re.IGNORECASE)
@@ -46,6 +42,10 @@ _ART_NUM_RE = re.compile(
     r"(" + _ART_ITEM + r")(?:" + _ART_SEPARATOR_RE.pattern + r"(" + _ART_ITEM + r"))*",
     re.IGNORECASE,
 )
+# What goes on being the number typed after the pattern has read all it knows: «648-ter.100», «126-vicieslex»,
+# an ordinal of no table. The article read so far is not the one typed, so the search reads nothing.
+_NUMBER_GOES_ON = re.compile(r"[.‑-]?\s?[a-z]*(?:cies|ties|xies|gies|semel)\b|[.‑-](?:\d|[a-z]{2,}\d*\b(?!\.))", re.IGNORECASE)
+
 # "comma 1", "secondo comma", "par. 1", "n. 3", "lett. b)": qualifies the article, is
 # not the act number, and hides the act name from the resolver if left in place. The
 # linker's clause too (article_clause.py): «art. 4, n. 7, GDPR» read «n. 7» as the
@@ -56,7 +56,7 @@ _COMMA_CLAUSE_RE = re.compile(ARTICLE_CLAUSE_SOURCE, re.IGNORECASE)
 # article that holds it (G-387 (a)). «comma 773», «co. 4-bis»; never a list («commi 1
 # e 2») nor an ordinal («secondo comma»).
 _SINGLE_COMMA_RE = re.compile(
-    r"\s*+(?:,\s*+)?(?:comma|co\.?|c\.)\s*+(\d{1,5})(?:\s*+-?\s*+(" + ARTICLE_SUFFIX_ALTERNATION + r")\b)?"
+    r"\s*+(?:,\s*+)?(?:comma|co\.?|c\.)\s*+(\d{1,5})(?:\s*+-?\s*+(" + ARTICLE_SUFFIX_ALTERNATION + r")\b(\.\d{1,2})?)?"
     r"(?!\s*+(?:,|\be\b)\s*+\d)",
     re.IGNORECASE,
 )
@@ -234,7 +234,7 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
     text, articles, comma, part = _extract_articles(text)
     if articles:
         result.article = articles
-        if re.fullmatch(r"[^,]+", articles) and not re.search(r"\d\s*-\s*\d", articles):
+        if re.fullmatch(r"[^,]+", articles) and not re.search(r"-\d", articles):
             result.comma, result.part = comma, part
 
     # 1b. EU acts read their pair in their own order. Resolve them before the
@@ -373,7 +373,7 @@ def _normalize(text: str) -> str:
     text = re.sub(r"\s+", " ", text)
     # Normalize dashes (en-dash, em-dash → hyphen)
     text = text.replace("–", "-").replace("—", "-").replace("\u2011", "-")
-    return text
+    return with_its_dot(text)
 
 
 def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
@@ -385,16 +385,14 @@ def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Opt
 
     after_prefix = text[match.end():]
     num_match = _ART_NUM_RE.match(after_prefix)
-    if not num_match:
+    if not num_match or _NUMBER_GOES_ON.match(after_prefix, num_match.end()):
         return text, None, None, None
 
     # Hand the API its own shapes: "2 bis" → "2-bis", "1 - 10" → "1-10",
     # "5 e 6" → "5,6".
     items = []
     for item in _ART_SEPARATOR_RE.split(num_match.group(0).strip()):
-        item = canonical_article_spelling(item)
-        item = re.sub(r"(\d+)\s*[-‑]\s*(\d+)", r"\1-\2", item)
-        items.append(item)
+        items.append(canonical_article_spelling(item))
     full_match_str = ",".join(items)
 
     # Remove the article portion from text, and the comma or part clause behind it
@@ -410,7 +408,8 @@ def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Opt
             consumed_end = clause.end()
             single = _SINGLE_COMMA_RE.match(clause.group(0))
             if single:
-                comma = single.group(1) + (f"-{single.group(2).lower()}" if single.group(2) else "")
+                comma = single.group(1) + (
+                    f"-{single.group(2).lower()}{single.group(3) or ''}" if single.group(2) else "")
     remaining = text[:match.start()] + " " + text[consumed_end:]
     remaining = re.sub(r"\s+", " ", remaining).strip()
 

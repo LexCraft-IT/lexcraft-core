@@ -122,23 +122,65 @@ def other_ordinal_spelling(key: str):
     return f"{number}-{other}{dot}{tail}"
 
 
+# The dotted number of an article inserted between two others: art. 601.1 and 648-ter.1 c.p., 473-bis.12
+# c.p.c., 154.1, 190.1-bis and 60-bis.4-bis TUF. Until 24 December 2026 every reader but the text's stopped
+# at the dot, so «art. 648-ter.1 c.p.» opened art. 648-ter, another crime. Two digits at most, stuck to the
+# number: three are thousands («art. 2.043»), and a second dot or a slash is a date's («5.12.2020»).
+_DOTTED = r"(?:\.\d{1,2}(?![\d/]|\.\d))"
+_DASH = r"[-\u2010\u2011\u2013\u2014]"
+# The ordinals Normattiva writes in two words («135 septies decies» cod. consumo, «135 sex decies») or in one the
+# table lacks («126 viciesbis» TUB, «70 unvicies» d.P.R. 633/1972): read up to their first word they named
+# another article too.
+_COMPOUND = (r"(?:bis|sex|septies|octies|novies)[\s-]decies|unvicies|duovicies"
+             r"|(?:vicies|tricies|quadragies)[\s-]?(?:semel|bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies)")
+ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + ARTICLE_SUFFIX_ALTERNATION + r")"
+_ORDINAL = ARTICLE_ORDINAL_SOURCE + r"\b"
 
-# «615 ter», «615ter», «615-TER», «615 - ter», «615‑ter» (a non-breaking hyphen): one article.
-_NUMBER_AND_SUFFIX = re.compile(
-    r"^(\d+)\s*[-\u2010\u2011\u2013\u2014]?\s*(" + ARTICLE_SUFFIX_ALTERNATION + r")\b(\.\d+)?$",
-    re.IGNORECASE,
+# One article's number as a citation writes it, THE one pattern: every reader of articles embeds it, with
+# re.IGNORECASE and no group of its own. The runs of spaces are possessive (no backtracking on a long one).
+ARTICLE_NUMBER_SOURCE = (
+    # art. 314/2-314/28 c.c., the only articles numbered with a slash
+    r"(?:314/(?:[2-9]|1\d|2[0-8])(?![\d/])|[1-9]\.\d{3}(?![\d.])|\d+" + _DOTTED + r"?)"
+    r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r"(?:" + _DOTTED + r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r")?)?)?"
 )
+_ONE_NUMBER = re.compile(ARTICLE_NUMBER_SOURCE, re.IGNORECASE)
+_NUMBER_AND_SUFFIX = re.compile(r"(\d+)\s*" + _DASH + r"?\s*(" + ARTICLE_ORDINAL_SOURCE + r")\b", re.IGNORECASE)
+_RANGE = re.compile(r"(" + ARTICLE_NUMBER_SOURCE + r")\s*+" + _DASH + r"\s*+(" + ARTICLE_NUMBER_SOURCE + r")", re.IGNORECASE)
+_THOUSANDS = re.compile(r"(\d)\.(\d{3})(?!\d)")
+# «648-ter 1 c.p.», «648 ter1 cp»: the dot left out, before a code's name only («art. 2 bis 5 …» is no number).
+_DOT_LEFT_OUT = re.compile(
+    r"(\d\s?-?\s?(?:" + ARTICLE_SUFFIX_ALTERNATION + r"))\s?(\d{1,2})(?=\s(?:c\.?\s?[cpnd]|cod)(?:[\s.a-z]|$))", re.IGNORECASE)
+
+
+def with_its_dot(text: str) -> str:
+    """The words of a search with the dot a code's article lost put back («648-ter 1 c.p.» → «648-ter.1 c.p.»)."""
+    return _DOT_LEFT_OUT.sub(r"\1.\2", text)
 
 
 def canonical_article_spelling(raw: str) -> str:
     """An article number as a request writes it: the ordinal joined by a hyphen, in lower case.
 
-    «615 ter», «615ter», «615 - TER», «615‑ter» → «615-ter»; «25 quindecies.1» → «25-quindecies.1».
+    «615 ter», «615ter», «615 - TER», «615‑ter» → «615-ter»; «25 quindecies.1» → «25-quindecies.1»;
+    «2.043» → «2043»; «473 bis.12 - 473 bis.15» → «473-bis.12-473-bis.15».
     The ordinal keeps its spelling («21-nonies» stays nonies: `other_ordinal_spelling` compares the
-    two). Anything else («2043», «1-10», a list) comes back trimmed and otherwise as given.
+    two). Anything else (a list) comes back trimmed and otherwise as given.
     """
     text = raw.strip()
-    found = _NUMBER_AND_SUFFIX.match(text)
-    if not found:
-        return text
-    return f"{found.group(1)}-{found.group(2).lower()}{found.group(3) or ''}"
+    if _ONE_NUMBER.fullmatch(text):
+        text = _THOUSANDS.sub(r"\1\2", re.sub(_DASH, "-", text))
+        return re.sub(r"\s+", "-", _NUMBER_AND_SUFFIX.sub(r"\1-\2", text).lower())
+    both = _RANGE.fullmatch(text)
+    return "-".join(map(canonical_article_spelling, both.groups())) if both else text
+
+
+# The acts that number no article with a dot: there «art. 6.1 GDPR» and «art. 111.2 Cost.» name the paragraph.
+_DOT_IS_A_PARAGRAPH = {"tue", "tfue", "cdfue", "costituzione", "regolamento ue", "direttiva ue", "regolamento", "direttiva"}
+_NUMBER_AND_PARAGRAPH = re.compile(r"(\d+)\.(\d{1,2})")
+
+
+def split_dotted_paragraph(article, act_type):
+    """(article, paragraph): («6», «1») for «6.1» of an act whose dot is the paragraph's, else (article, None)."""
+    found = _NUMBER_AND_PARAGRAPH.fullmatch(article or "")
+    if found and str(act_type or "").casefold() in _DOT_IS_A_PARAGRAPH:
+        return found.group(1), found.group(2)
+    return article, None

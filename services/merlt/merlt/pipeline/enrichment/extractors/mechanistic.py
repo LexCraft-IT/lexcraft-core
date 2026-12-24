@@ -36,6 +36,7 @@ from merlt.pipeline.enrichment.models import (
     RelationType,
 )
 from merlt.pipeline.enrichment.quality import is_valid_entity_name
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE
 
 log = structlog.get_logger()
 
@@ -43,11 +44,11 @@ log = structlog.get_logger()
 # Regex per riferimenti ad altri articoli nel testo
 ARTICLE_REF_PATTERNS = [
     # "Art. 1337 c.c.", "art. 2043 cod. civ."
-    r'[Aa]rt\.?\s*(\d+(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies))?)\s*(?:c\.c\.|cod\.?\s*civ\.)',
+    r'[Aa]rt\.?\s*(' + ARTICLE_NUMBER_SOURCE + r')\s*(?:c\.c\.|cod\.?\s*civ\.)',
     # "Art. 52 c.p.", "art. 575 cod. pen."
-    r'[Aa]rt\.?\s*(\d+(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies))?)\s*(?:c\.p\.|cod\.?\s*pen\.)',
+    r'[Aa]rt\.?\s*(' + ARTICLE_NUMBER_SOURCE + r')\s*(?:c\.p\.|cod\.?\s*pen\.)',
     # "Art. 1 Cost.", "art. 3 Costituzione"
-    r'[Aa]rt\.?\s*(\d+(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies))?)\s*(?:Cost\.|Costituzione)',
+    r'[Aa]rt\.?\s*(' + ARTICLE_NUMBER_SOURCE + r')\s*(?:Cost\.|Costituzione)',
     # "artt. 1337 e 1338 c.c." - plurale
     r'[Aa]rtt\.?\s*(\d+)\s*e\s*(\d+)\s*(?:c\.c\.|c\.p\.|Cost\.)',
 ]

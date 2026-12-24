@@ -37,6 +37,7 @@ import structlog
 from dataclasses import dataclass, field
 from typing import List, Optional
 import tiktoken
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE
 
 log = structlog.get_logger()
 
@@ -154,13 +155,13 @@ class CommaParser:
     # Handles: "Articolo 1453", "Art. 1453", "1453.", "Articolo 1453 bis", "Art. 2054-bis"
     ARTICLE_NUM_PATTERN = re.compile(
         r'^(?:Articolo|Art\.?)\s*'  # Prefix
-        r'(\d+(?:\s*[-]?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?)',  # Number + suffix
+        r'(' + ARTICLE_NUMBER_SOURCE + r')',  # Number + suffix
         re.IGNORECASE | re.MULTILINE
     )
 
     # Alternative pattern for just number at start
     ARTICLE_NUM_FALLBACK = re.compile(
-        r'^(\d+(?:\s*[-]?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?)\s*[.\s]',
+        r'^(' + ARTICLE_NUMBER_SOURCE + r')\s*[.\s]',
         re.IGNORECASE | re.MULTILINE
     )
 

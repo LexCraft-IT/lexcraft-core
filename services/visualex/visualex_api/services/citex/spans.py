@@ -38,7 +38,7 @@ CERTAIN_RULES = frozenset({"same_article", "ivi"})
 NORM_FIELDS = ("tipo_atto", "data", "numero_atto", "numero_articolo", "allegato")
 DECISION_FIELDS = ("court", "section", "number", "year", "date")
 _TREATIES = {"tue": "TUE", "tfue": "TFUE", "cdfue": "CDFUE"}
-_ARTICLE = re.compile(r"\d{1,5}(?:-[a-z]{2,20})?(?:\.\d{1,3})?")
+_ARTICLE = re.compile(r"\d{1,5}(?:\.\d{1,3})?(?:-[a-z]{2,20})?(?:\.\d{1,3}(?:-[a-z]{2,20})?)?")
 
 # ── the notes' region ───────────────────────────────────────────
 
