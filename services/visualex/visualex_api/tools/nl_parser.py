@@ -447,6 +447,12 @@ def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Opt
     return remaining, full_match_str, comma, part
 
 
+def read_article_clause(words: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """(article, comma, part) of «art. 18, comma 4, lett. a)», with no act in the words."""
+    _, article, comma, part = _extract_articles(_normalize(words))
+    return article, comma, part
+
+
 def _is_eu_year_like(half: str, ceiling: int) -> bool:
     return len(half) == 4 and half.isdigit() and _EU_YEAR_FLOOR <= int(half) <= ceiling
 
