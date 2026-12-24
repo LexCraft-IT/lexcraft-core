@@ -69,7 +69,7 @@ Design MERL-T scritti fuori da `docs/merlt/` (in `docs/superpowers/specs/`): [Q&
 ---
 
 ## Prodotto base (riferimento non-MERL-T)
-- [architecture.md](./architecture.md): topologia 3-service più la sezione sul sidecar MERL-T.
+- [architecture.md](./architecture.md): le parti, le fonti, il percorso di una richiesta, più la sezione sul sidecar MERL-T.
 - [backend/node_backend.md](./backend/node_backend.md) · [backend/python_api_reference.md](./backend/python_api_reference.md) · [backend/python_api_setup.md](./backend/python_api_setup.md)
 - [api/](./api/): l'API Python per argomento (fonti, sentenze, provvedimenti, Massimario, citex); l'indice è in `services/visualex/CLAUDE.md`.
 - [frontend/setup.md](./frontend/setup.md) · [frontend/component_library.md](./frontend/component_library.md)

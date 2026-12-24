@@ -1,6 +1,6 @@
 # Writing to the community from the desktop app's reader (T220)
 
-Date: 22 December 2026. Status: **approved, in construction**. The owner, 22 December: on the consent's
+Date: 22 December 2026. Status: **approved; the server (core #1035) and the web (#306) are merged, off until the app asks; the app's side is a draft (app #68)**. The owner, 22 December: on the consent's
 text (§3.1–3.4), «Sì, così» (G-851); on the privacy notice (§3.5), «Sì, con l'ok di Luca» (G-852).
 **The function is not released before Luca's yes**: the notice travels in a pull request of its own, merged only then.
 

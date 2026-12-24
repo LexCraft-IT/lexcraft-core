@@ -1,6 +1,6 @@
 # Python API Reference
 
-Complete reference for all Python API endpoints. All endpoints accept JSON request bodies and return JSON responses unless otherwise specified.
+Reference for the Python API's main endpoints; the others are listed in [More endpoints](#more-endpoints), with the file that describes each. Unless otherwise specified, endpoints accept JSON request bodies and return JSON responses.
 
 **Base URLs:**
 - Main server: `http://localhost:5000`
@@ -615,6 +615,27 @@ count Python code points**: JavaScript counts UTF-16 units, so the client conver
 characters outside the BMP. With `modo: "indice"`, `totale` is the index's count; the false
 matches of that index (parallel `rnc-*` fields) were measured at 2.0 %, and the reader drops
 those it can recognise on the page.
+
+---
+
+## More endpoints
+
+| Endpoint | What it gives | Read |
+|---|---|---|
+| POST `/fetch_recitals` | An EU act's recitals | [eu-acts](../api/eu-acts.md) |
+| POST `/fetch_rubriche` | The headings of an act's articles | [normattiva-pages](../api/normattiva-pages.md) |
+| POST `/parse_query`, `/parse_query_batch` | A typed query read as norms or decisions | [names-and-citations](../api/names-and-citations.md) |
+| GET `/fetch_alias_catalog` | The names an act is known by | [names-and-citations](../api/names-and-citations.md) |
+| POST `/fetch_norm_links` | The sources' addresses of a filing's norms | [dates-and-addresses](../api/dates-and-addresses.md) |
+| POST `/extract_citations` | The citations found in a text | [names-and-citations](../api/names-and-citations.md) |
+| POST `/extract_citations_spans` | citex's spans of a text already served | [citex](../api/citex.md) |
+| POST `/search_eu_case_law`, `/search_corte_cost_massime` | Decisions of the Union's courts; the Corte costituzionale's massime | [decision-search](../api/decision-search.md) |
+| POST `/fetch_measure`, `/search_measures` | Measures of the Garante privacy and of CONSOB | [measures](../api/measures.md) |
+| POST `/fetch_rassegne`, `/search_rassegne`, `/fetch_rassegne_volumi`, `/fetch_rassegne_indice`, `/fetch_rassegne_capitolo` | The Massimario's reviews and volumes | [massimario](../api/massimario.md) |
+
+Internal, called by the server or by MERL-T and never routed by the ingress: `/fetch_act_fingerprints`, `/resolve_act_dates`,
+`/parse_decision`, `/fetch_massimario`, `/massimario/volume/<volume_id>/records`, `/citations_register`,
+`/citations_forget`, `/citations_community_keep`.
 
 ---
 

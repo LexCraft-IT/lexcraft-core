@@ -1,6 +1,6 @@
 # «Cancella i dati di questo computer» in the desktop app (T201)
 
-Status: approved by the owner on 17 Dec 2026 («sì, fai così»), as proposed below.
+Status: built (core #969, web #273, app #51). Approved by the owner on 17 Dec 2026 («sì, fai così»), as proposed below.
 
 ## Why
 

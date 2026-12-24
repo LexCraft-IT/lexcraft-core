@@ -1,6 +1,6 @@
 # The authorities' measures and soft law: the Garante privacy and CONSOB — Design
 
-**Status:** design before any code. It follows `2026-10-12-garante-and-ecthr-proposal.md` (§3 and the
+**Status:** built (`/fetch_measure`, `/search_measures`: `docs/api/measures.md`). Written before any code. It follows `2026-10-12-garante-and-ecthr-proposal.md` (§3 and the
 owner's answers in §5) for the Garante and extends it to CONSOB. Two of those answers are overtaken
 by the owner's words of 12 December 2026: «reuse the reader in `vendor/mcp-legal-it`» becomes a port,
 and the European Court of Human Rights, then to be designed together with the Garante, has a round

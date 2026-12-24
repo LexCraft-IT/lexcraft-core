@@ -156,11 +156,11 @@ On LexCraft's side, the BFF keeps:
   that leads back to one, no text. One file a day, deleted after
   `MERLT_DEAD_LETTER_RETENTION_DAYS` (7); 50 MB at most.
 
-**The trust boundary is the BFF.** MERL-T makes its API key optional on every
-route except those behind `require_role("admin")`. Its admin configuration and
-graph-hygiene routes are therefore open to anyone who can reach port 8000. The
-BFF authenticates the user, checks consent and admin rights, and injects the
-user id; MERL-T trusts it. Keep every MERL-T port bound to `127.0.0.1`, as
+**The trust boundary is the BFF.** Every MERL-T route except `/health` and `/`
+asks for the API key (`verify_api_key` in `services/merlt/merlt/api/auth.py`), and
+the BFF holds the only one. That one key opens every route, the admin ones too, and
+MERL-T cannot tell one user from another: the BFF authenticates the user, checks
+consent and admin rights, and injects the user id; MERL-T trusts it. Keep every MERL-T port bound to `127.0.0.1`, as
 the compose file does, and never publish `:8000`. Callbacks from MERL-T to the
 BFF must carry `X-Internal-Secret`.
 

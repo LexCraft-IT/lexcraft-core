@@ -1,6 +1,6 @@
 # Shared passages of court decisions (T212)
 
-Date: 21 December 2026. Status: decided by the owner (D1–D7 and the Forum section), to build.
+Date: 21 December 2026. Status: decided by the owner (D1–D7 and the Forum section), built (core #1013, #1016; web #286, #288, #291).
 
 ## 1. What the owner asked and decided
 
