@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { ADMIN_SECTION, FAMILY, SEATS, adminCourtName, adminSectionLabel } from '../../src/norms/adminCourts';
+import { ADMIN_SECTION, FAMILY, SEATS, adminCourtName, adminSectionLabel, kindAbbreviation } from '../../src/norms/adminCourts';
 
 // The server's copy of the TAR seats against the convention's table
 // (conventions/sources/tar-seats.json): a seat added or renamed there fails here.
@@ -35,6 +35,9 @@ describe('the kinds\' families', () => {
     const families = readerFamilies(repoRoot());
     expect(Object.keys(families).length).toBeGreaterThan(5);
     expect(FAMILY).toEqual(families);
+  });
+  it('call a president\'s and a collegiate decree a decree, and give an unknown kind no name', () => {
+    expect(['dpre', 'dcol', 'dxxx'].map(kindAbbreviation)).toEqual(['decr.', 'decr.', null]);
   });
 });
 

@@ -87,12 +87,13 @@ class TestSplitOrdinal:
         (["135 sex decies", "135-sex-decies", "135-sexdecies", "135sexdecies"], "135-sexdecies"),
         (["135 septies decies", "135-septiesdecies"], "135-septiesdecies"),
         (["2 quater decies.1", "2-quaterdecies.1"], "2-quaterdecies.1"),
+        (["135 vicies semel", "135-viciessemel"], "135-viciessemel"),
     ])
     def test_both_spellings_compare_alike(self, spellings, key):
         assert {comparable_article_key(s) for s in spellings} == {key}
 
     @pytest.mark.parametrize("raw,key", [
-        ("135 vicies semel", "135-vicies-semel"),   # not a word of the table joined
+        ("135 vicies decies", "135-vicies-decies"),   # not a word of the table joined
         ("2 bis", "2-bis"), ("171 octies 1", "171-octies.1"), ("2043", "2043")])
     def test_other_shapes_are_normalize_article_key(self, raw, key):
         assert comparable_article_key(raw) == key == normalize_article_key(raw)
@@ -100,6 +101,7 @@ class TestSplitOrdinal:
     def test_the_answered_key_keeps_the_split(self):
         # /fetch_rubriche and the fingerprints answer normalize_article_key's keys.
         assert normalize_article_key("135 sex decies") == "135-sex-decies"
+        assert normalize_article_key("135 vicies semel") == "135-vicies-semel"
 
     TREE = ([{"numero": "135 quindecies", "allegato": None},
              {"numero": "135 sex decies", "allegato": None},

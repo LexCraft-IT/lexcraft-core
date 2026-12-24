@@ -162,7 +162,7 @@ const SPLIT_ORDINAL = /^(\d+)-([a-z]+)-([a-z]+)\b(.*)$/;
 // "2645-bis", "2645 bis", "2645bis" → "2645-bis": the fingerprints, the tree and the norm write it differently.
 // An ordinal split in two words is one when the table holds it joined: Normattiva's tree (and the
 // codice del consumo's AKN export) writes "135 sex decies", its URN "135sexdecies", and a reference
-// either, so both read "135-sexdecies"; "135 vicies semel" stays two words.
+// either, so both read "135-sexdecies". For comparing only: it is never stored.
 export const articleKey = (article: string): string => {
   const key = article.toLowerCase().trim().replace(/[\s-]+/g, '-').replace(/^(\d+)([a-z])/, '$1-$2');
   const split = SPLIT_ORDINAL.exec(key);

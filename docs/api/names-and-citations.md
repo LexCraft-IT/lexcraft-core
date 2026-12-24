@@ -19,7 +19,7 @@
   `regional_law`, the Corte costituzionale's notes. It reads the dotted numbers whole: 648-ter.1 and 601.1 c.p., 473-bis.12
   c.p.c., 25-octies.1 d.lgs. 231/2001, 154.5, 190.1-bis and 60-bis.4-bis TUF; until 24 December 2026 each reader stopped at the dot
   and opened another article (autoriciclaggio, 648-ter.1, as 648-ter). Also the ordinals of two words (135-septies-decies
-  cod. consumo) or in one the table lacks (126-viciesbis TUB, 70-unvicies d.P.R. 633/1972), and arts. 314/2-314/28 c.c.
+  cod. consumo), and arts. 314/2-314/28 c.c.
   Two figures at most after a dot: three are thousands («art. 2.043»), a second dot is a date's
 - `canonical_article_spelling` writes it as a request does. In the acts that number no article with a dot (the EU's, the
   Costituzione) the dot is the paragraph: «art. 6.1 GDPR» is art. 6, comma 1 (`split_dotted_paragraph`)
