@@ -89,7 +89,7 @@ from visualex_api.services.normattiva_fragments import fragment_meta_key
 from visualex_api.tools.treextractor import get_tree, seed_tree_from_page, tree_is_cached
 from visualex_api.tools.text_op import article_input_error, parse_article_input, normalize_act_type
 from visualex_api.tools.map import CODE_ROWS_OF_SEVERAL_CODES, act_default_annex, codice_urn, extract_codice_details, has_fixed_urn_without_date
-from visualex_api.tools.sources import cite_act, cite_article, cite_recital, recital_numbers
+from visualex_api.tools.sources import cite_act, cite_article, cite_recital, is_act_address, recital_numbers
 from visualex_api.tools.act_identity import identifies_act
 from visualex_api.tools.norm_query import act_names, ambiguous_choices, read_norm_query
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
@@ -2142,6 +2142,8 @@ class NormaController:
             if not urn:
                 log.error("Missing 'urn' in request data")
                 return jsonify({'error': "Missing 'urn' in request data"}), 400
+            if not is_act_address(urn):
+                raise ValidationError("L'indirizzo non è quello di un atto di Normattiva o di EUR-Lex")
 
             link = data.get('link', False)
             details = data.get('details', False)
@@ -2178,7 +2180,7 @@ class NormaController:
             log.info("Tree fetched successfully", count=count, has_metadata=bool(metadata))
             return jsonify(response)
         except Exception as e:
-            if refusal_in(e):
+            if refusal_in(e) or isinstance(e, ValidationError):
                 return self._error_response(e, 'fetch_tree')
             log.error("Error in fetch_tree", **failure(e))
             return jsonify({'error': str(e)}), 500
