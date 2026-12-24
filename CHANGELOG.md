@@ -12,6 +12,133 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.91.0] - 2026-12-24
+
+Articles of Normattiva that lost words, or their rubrica, are read whole, and a text that still lacks words says so with
+the source's link. A page of another article, which Normattiva can answer with, is never served nor kept. An article
+numbered with a dot (648-ter.1 c.p., 473-bis.12 c.p.c.) is read whole wherever a number is read. A decision of the
+Adunanza plenaria is no longer confused with a section's of the same number, and one the source gives to another section
+is asked about before it is saved. The local server takes the page's request to look for the app's updates (app 0.5.2).
+No migration and no new setting.
+
+Pins: lexcraft-web v1.92.0 (the note 1.91.0), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Features
+
+- feat/check-updates — the page asks the app to look for updates (3571a8d44)
+- feat/say-missing-article-text — an article's text that lacks words its page prints says so (1f14f77c0)
+
+### Fixes
+
+- fix/plenary-decision-number — an Adunanza plenaria's number never opens a section's decision (166558488)
+- fix/section-named-when-saving — a decision of another section than the one named is asked, never saved in silence (cf6d66323)
+- fix/wrong-article-served — a page of another article is never served nor kept (97f579300)
+- fix/dotted-article-numbers — an article numbered with a dot is read whole, wherever a number is read (0ab95a92d)
+- fix/missing-article-text-content — the 703 articles whose page was read in part are read whole (fb97c2425)
+
+### Documentation
+
+- docs/readme-vetrina — the README opens with who it is for and how to start (0ebdb2132)
+
+## [1.90.1] - 2026-12-23
+
+The services' status in the user's menu names the source that is missing and what still works, and one stumble of CELLAR
+is no longer shown as a source down. The local server's flow no longer mistakes a word of a notification for a client's
+name. App 0.5.0 is not published: what 1.88.0 and 1.89.0 bring to the app arrives with 0.5.1. No migration and no new
+setting.
+
+Pins: lexcraft-web v1.91.1 (the note 1.90.1), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Fixes
+
+- fix/eurlex-probe-retry — one stumble of CELLAR is no longer shown as a source down (aa337fc85)
+- fix/local-flow-prossimi — the local server's flow no longer takes «prossimi giorni» for the surname Rossi (f542b2d49)
+
+## [1.90.0] - 2026-12-23
+
+A source's text takes the whole width of its box, in the web app; «Contenuta», in the settings, keeps the short lines.
+The package scripts that could empty the database are gone. No migration and no new setting.
+
+Pins: lexcraft-web v1.91.0 (the note 1.90.0), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Documentation
+
+- docs/calculators-spec-3.0.1 — the calculators' spec as built, over mcp-legal-it 3.0.1 (a4e8048d3)
+
+### Maintenance
+
+- chore/drop-prisma-reset-scripts — the package scripts that could empty the database are gone (31777e999)
+
+### Other
+
+- ci/pinned-actions — actions pinned to a commit; the audits run on dependency changes and once a day (d607b3d6b)
+
+## [1.89.0] - 2026-12-22
+
+The calculators the lawyer's AI may use, in the desktop app: mcp-legal-it 3.0.1's 171 local tools, chosen by profile, by
+group or one by one, all on at the start, behind three tools of the app's MCP. The sums are made on the computer; four
+tools write a file in clear, in a folder of the app's emptied after seven days. They work from app 0.5.0, the first that
+carries them, and change nothing online. App 0.4.5 is not published: what 1.88.0 brings to the app arrives with 0.5.0
+too. The Garante's measures whose date has a no-break space have their identity again, and can be saved. A deploy
+refuses a version that lacks migrations the database has already applied. No migration and no new setting.
+
+Pins: lexcraft-web v1.90.0 (the note 1.89.0), lexcraft-mcp v1.77.0, lexcraft-contracts v2.3.0 (unchanged).
+
+### Features
+
+- feat/calcolatori — the calculators the lawyer's AI may use: the choice, the allow-list, the files' folder (G-837, G-838, G-872) (976dc89e6)
+
+### Fixes
+
+- fix/deploy-no-pull-migrations — a deploy refuses a version that lacks migrations the database has, with --no-pull too (5b9b42024)
+- fix/garante-date-nbsp — a no-break space in the register line's day no longer costs a Garante measure its identity (1bd087203)
+
+### Documentation
+
+- docs/slim-server-instructions — the server's instructions in 17 KB, the detail in docs/server (09dc973ec)
+- docs/slim-api-instructions — the API's instructions in 17 KB, the detail in docs/api (3dddb5b50)
+- docs/slim-merlt-instructions — MERL-T's instructions in 15 KB, the detail in docs/merlt (69b96588f)
+
+### Maintenance
+
+- chore/instruction-size-check — CI warns when an instruction file passes 20 KB (78b0ac8ed)
+- chore/ci-local-mode-linux — Local mode on Linux in pull requests, on Windows for what differs between systems, on macOS after the merge (a577e20af)
+- chore/mcp-legal-it-3 — mcp-legal-it 3.0.1 for MERL-T's container (0d3768dfd)
+
+## [1.88.0] - 2026-12-22
+
+The Corte costituzionale's massime under each article, from the Court's open data, online and in the desktop app: the
+newest decision first, each with the role the article has in it; on the Costituzione those where it is the parameter,
+the others on request. The index is built from three bundles on the first request (about 24 MB to download, about 110 MB
+on disk). Server side only, and used by no page or app released today: the document editor's drafts, versions and
+annotated copies in the app's local server, and publishing in the community from the app's reader, off until the app
+asks for it. «Esporta tutto» writes format 2, which the app refuses up to 0.4.4; older archives are still read. One
+migration online, `20261222110000_oauth_community_consent`; two of the app's local database,
+`20261222094150_oauth_community_consent` and `20261222100000_work_document_editor`, which rebuilds the documents' tables
+after an encrypted backup. No new setting online.
+
+Pins: lexcraft-web v1.89.0 (the note 1.88.0), lexcraft-mcp v1.76.0 (unchanged), lexcraft-contracts v2.3.0.
+
+### Features
+
+- feat/massime-corte-costituzionale-api — the Corte costituzionale's massime under each article, online and in the app (G-281, G-847) (e597fac23)
+- feat/editor-drafts — the document editor's drafts, versions and annotated copies, server only: no page uses them yet (T189) (5d76a621a)
+- feat/app-community-writes — publishing in the community from the app's reader, server side, off until the app asks (T220) (4658deb94)
+
+### Fixes
+
+- fix/unstable-server-tests — three unstable tests corrected at their cause (493029f1a)
+- fix/measure-log-test-clock — the measures' log test no longer trips on the clock (bb0daa3ff)
+- fix/import-scale-counts — the import's scale test counts the database's work, not the runner's time
+
+### Documentation
+
+- docs/learn-ready-courses — ready courses decided, two approvals an item (G-825…G-829, G-843) (241e9ceab)
+- docs/new-sources — transposition, the Gazzetta, the bills and CeRDEF, decided (G-831…G-836) (8ea2521a5)
+- docs/app-calculators — the app's calculators decided, all on, by profile, file tools in (G-837, G-838) (4e5a445da)
+- docs/app-community-writes — publishing in the community from the app's reader, spec approved (T220) (ff08ee53b)
+- docs/app-client-warning — the spec says the client warning is at every writing in the app (T220) (835c4c946)
+
 ## [1.87.0] - 2026-12-22
 
 A decision's passage shared with the community, with a label (massima, principle of law, useful passage), a view of its

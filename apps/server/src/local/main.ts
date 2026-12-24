@@ -64,6 +64,8 @@
  *   no space or backslash, at most 512 characters (`webPagePath`), so it stands in the line as it is; the
  *   shell checks it again, joins it to its own online origin and opens the browser. A shell that does not know the
  *   line ignores it;
+ * - `LEXCRAFT_COMMUNITY_WRITE=1` in the environment: the shell's sign-in asks for `community:write` (G-850), so the app
+ *   offers publishing in the community; without it no such route exists here;
  * - the access line may end with ` scopes=<a>,<b>` (the token's scopes, at most 8; without it, `sources:read` only),
  *   which `GET /api/local/online` reads to say whether the glosse can be read;
  * - stdout, when the lawyer confirms «Cancella i dati di questo computer» in the page (`POST /api/local/wipe`,
@@ -77,6 +79,11 @@
  *   «Fonti e dati…»), `LEXCRAFT_SOURCES_CLEAR` (stop the scrapers and remove the local sources' data, the data folder's
  *   `sources/`; only while the sources are read online). The page's «Usa LexCraft online» is taken as `sources-mode=online`
  *   on stdin is, and announced back;
+ * - `LEXCRAFT_APP_UPDATES=1` in the environment: this build of the app updates itself, so `/version` says
+ *   `app.updates: true` and the page offers «Cerca aggiornamenti». On stdout, when the lawyer clicks it (`POST
+ *   /api/local/updates/check`, src/local/updates.ts): `LEXCRAFT_UPDATES_CHECK`, at most one per 2 s, with no version and
+ *   no address. The shell looks, answers in its own dialog and installs only on «Riavvia ora» there; one that does not
+ *   know the line ignores it;
  * - stdout, when a route needs a file the lawyer must choose or save (spec §5.8; today the Excel export and import,
  *   `src/work/excel/pick.ts`), one line: `LEXCRAFT_PICK id=<uuid> mode=<save|open> name=<base64 of the UTF-8 suggested file
  *   name> ext=<xlsx|zip>`. With `mode=save` the shell opens its native «Save as» dialog; with `mode=open` its native «Open»
@@ -129,6 +136,10 @@
  *     in a dialog. For the first four it answers `mcp-file=<id> answer=no` once he has closed it (the application must
  *     not learn from the time taken that the file was not there); `failed` (he said yes and the file could not go in) and
  *     `expired` (he said yes too late) wait for no answer;
+ *   - the calculators (spec docs/superpowers/specs/2026-12-21-app-calculators-design.md, src/local/calculators/): the build
+ *     lays mcp-legal-it's `legal-it/catalog.json` beside this server's folder, and without it there are none. On stdout,
+ *     when the lawyer asks for it in the page, `LEXCRAFT_CALCULATORS_OPEN`: the shell shows `<data folder>/calcolatori`,
+ *     and nothing else, in the file manager;
  *   - the socket or pipe is open while a connection is live, from the end of Work's one-time steps, and never served
  *     on the window's port;
  * - when stdin closes, however the shell ended, the server closes the database and exits. Every line after the launch
@@ -306,6 +317,7 @@ async function main(): Promise<void> {
   // The process's folder is the data folder, which only this user can write, whatever folder the shell started it in.
   process.chdir(dataDir);
   const file = path.join(dataDir, 'lexcraft.db');
+  const newFile = !fs.existsSync(file);
   const filesDir = path.join(dataDir, 'pratica-files');
   fs.mkdirSync(filesDir, { recursive: true, mode: 0o700 });
   const workFilesDir = path.join(dataDir, 'work-files');
@@ -354,9 +366,37 @@ async function main(): Promise<void> {
     write: (line) => process.stdout.write(line),
   });
   await sourcesMode.load();
+  // Publishing in the community (G-850): the yes is the account's, on the web's page; the no is kept here too.
+  const { CommunityPermission, WITHDRAWN_KEY } = await import('./communityPermission');
+  const { withdrawOnline } = await import('./communityWrites');
+  // Only for a shell that asks for the permission when it signs in, and says so (`LEXCRAFT_COMMUNITY_WRITE=1`): with an
+  // older one the page would send the lawyer to a consent page without the box.
+  const community = onlineOrigin && process.env.LEXCRAFT_COMMUNITY_WRITE === '1'
+    ? new CommunityPermission({
+      access,
+      withdrawOnline: (token) => withdrawOnline(onlineOrigin, token),
+      kept: (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${WITHDRAWN_KEY}`)[0]?.value ?? null,
+      save: async (value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${WITHDRAWN_KEY}, ${value})`),
+    })
+    : null;
+  // The calculators of mcp-legal-it (G-837, G-838): what the shell bundled beside this server, the lawyer's choice, the
+  // folder of the files four of them write.
+  const { CALCULATORS_KEY, Calculators, readBundled } = await import('./calculators/choice');
+  const { CalculatorFiles } = await import('./calculators/files');
+  const { calculatorsForMcp } = await import('./calculators/routes');
+  const calculatorFiles = new CalculatorFiles(dataDir);
+  // A file finished while the lawyer deleted this computer's data (T201) made the folder again: none outlives the data.
+  if (newFile) calculatorFiles.clean(true);
+  calculatorFiles.start();
+  const bundledCalculators = readBundled(path.join(__dirname, '../legal-it/catalog.json'));
+  const calculators = bundledCalculators && new Calculators({
+    bundled: bundledCalculators,
+    read: async () => (await prisma.$queryRaw<Array<{ value: string }>>`SELECT "value" FROM "_lexcraft_meta" WHERE "key" = ${CALCULATORS_KEY}`)[0]?.value ?? null,
+    save: async (value) => void (await prisma.$executeRaw`INSERT OR REPLACE INTO "_lexcraft_meta" ("key", "value") VALUES (${CALCULATORS_KEY}, ${value})`),
+  });
   const { ensureLocalProfile } = await import('./profile');
   const profile = await ensureLocalProfile();
-  const { localDocumentSweep, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
+  const { localDocumentSweep, localDraftRecovery, localFolderJob, localNoticeJob, localUpgradeGate } = await import('./work');
   // Work's one-time steps: the answer to the shell's exchange starts them (the contract above), never this start-up.
   const gate = localUpgradeGate()(profile.id);
   let stopping = false;
@@ -399,6 +439,7 @@ async function main(): Promise<void> {
     files: mcpFiles,
     api: whenReady(gate.pass, app),
     sources: channelSources,
+    ...(calculators ? { calculators: (writes: boolean) => calculatorsForMcp(calculators, calculatorFiles, writes) } : {}),
     glosses: async () => {
       const { isSwitchOn } = await import('../assistant/switches');
       return (await isSwitchOn('assistant_glosses')) && (await isSwitchOn('assistant_passages'));
@@ -467,7 +508,7 @@ async function main(): Promise<void> {
     const manifest = await localFolderWipeManifest()();
     fs.writeFileSync(file, JSON.stringify(manifest), { mode: 0o600 });
   };
-  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
+  server.on('request', buildLocalServer({ port, webDir, launchSecret: launch.launchSecret, profileId: profile.id, online: onlineOrigin ? { origin: onlineOrigin, access } : null, local: { scrapers, mode: () => sourcesMode.mode(), glosse: () => sourcesMode.glosse() }, ready: gate.pass, mcp: channel, community, calculators: { calculators, files: calculatorFiles }, shellLine: (line) => process.stdout.write(line), prepareWipe, account: {
     online: Boolean(onlineOrigin),
     choices: () => ({ sources: sourcesMode.mode(), glosse: sourcesMode.glosse() }),
     // The lawyer's click in the page, taken as the shell's own line is.
@@ -494,8 +535,12 @@ async function main(): Promise<void> {
     noticeJob = localNoticeJob()({ userId: profile.id, write: (line) => process.stdout.write(line) });
     if (folderOptions) folderJob = localFolderJob()({ userId: profile.id, ...folderOptions });
     if (channel) void mcpStore.countLive().then(syncMcp, () => undefined);
-    // The documents' orphans, once, after the steps: a failure is reported by kind and never stops the app.
-    void localDocumentSweep()().catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
+    // The editor's drafts become versions first (no session survives a launch; editor spec §2.1), then the documents' orphans
+    // are swept, once: a failure of either is reported by kind and never stops the app nor the other.
+    void localDraftRecovery()()
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents draft recovery failed: ${error instanceof Error ? error.name : typeof error}\n`))
+      .then(() => localDocumentSweep()())
+      .catch((error: unknown) => process.stderr.write(`[lexcraft] work documents sweep failed: ${error instanceof Error ? error.name : typeof error}\n`));
   });
 
   stop = (why: string) => {
@@ -505,6 +550,7 @@ async function main(): Promise<void> {
     folderJob?.stop();
     shellPicker.close();
     mcpFiles.close();
+    calculatorFiles.stop();
     if (mcpOpen) mcpServer.close();
     mcpServer.closeAllConnections();
     useLocalReads(null);

@@ -13,12 +13,8 @@ from typing import Optional
 import yaml
 
 from .act_resolver import resolve_atto
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
+from .article_suffixes import ARTICLE_NUMBER_SOURCE, canonical_article_spelling, with_its_dot
 from .regional_law import cites_local_law
-
-# One ordinal suffix, from the shared table: numbering goes far past "decies",
-# and the \b keeps "bis" from matching the head of an ordinary word.
-_ART_SUFFIX = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
 
 
 def _load_presets_from_yaml() -> dict[str, dict]:
@@ -39,9 +35,9 @@ _PRESET_ALIASES: dict[str, dict] = _load_presets_from_yaml()
 def split_article(text: str) -> tuple[Optional[str], str]:
     """(article, the act's name) of «art. 4 bis codice privacy» → ("4-bis", "codice privacy");
     (None, the text lower-cased and trimmed) when no article leads it."""
-    normalized = text.strip().lower()
+    normalized = with_its_dot(text.strip().lower())
     art_match = re.match(
-        r"(artt?\.\s*|(?:artt?|articol[oi])\s+)(\d+(?:\s*[-\u2010\u2011\u2013\u2014]?\s*" + _ART_SUFFIX + r")?)"
+        r"(artt?\.\s*|(?:artt?|articol[oi])\s+)(" + ARTICLE_NUMBER_SOURCE + r")"
         r"\s+(.+)",
         normalized,
         re.IGNORECASE,

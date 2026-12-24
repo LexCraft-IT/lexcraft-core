@@ -118,6 +118,8 @@ describe('the data classes of Work (spec §11.1)', () => {
       'WorkMcpConnection', 'WorkMcpEvent',
       // A practice's documents (spec 2026-12-07-work-documents-design §2).
       'WorkDocument', 'WorkDocumentVersion',
+      // The document editor's draft (spec 2026-12-14-work-document-editor-design §1.1).
+      'WorkDocumentDraft',
       // The firm's document templates and its letterhead (spec 2026-12-10-work-document-templates-design §9).
       'WorkDocumentTemplate', 'WorkDocumentTemplateVersion', 'WorkLetterhead',
       // The firm's workbook format: quotes and insolvency data (spec 2026-12-17-work-firm-workbook-format-design §5).
@@ -213,7 +215,7 @@ describe('subjects, members and every reference to them stay at home', () => {
   it('holds every reference to a subject, a member or the organisation to personal, never, wherever it is', () => {
     const references = all.filter((f) => /(?:^s|S)ubjectId$|(?:^m|M)emberId$|^organisationId$|^mergedIntoId$/.test(f.name));
     expect(references.map((f) => `${f.model}.${f.name}`).sort()).toEqual([
-      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId', 'WorkFeeDocument.responsibleMemberId',
+      'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentDraft.memberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId', 'WorkFeeDocument.recipientSubjectId', 'WorkFeeDocument.responsibleMemberId',
       'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkQuote.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);
@@ -242,7 +244,7 @@ describe('subjects, members and every reference to them stay at home', () => {
     }
     // Every reference of the list above is found this way too, and the task's, which is a directive.
     expect(found.sort()).toEqual([
-      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
+      'Task.workAssigneeMemberId', 'WorkChange.authorMemberId', 'WorkDiaryEntry.authorMemberId', 'WorkDocumentDraft.memberId', 'WorkDocumentTemplateVersion.memberId', 'WorkDocumentVersion.memberId', 'WorkEntry.memberId', 'WorkEvent.responsibleMemberId',
       'WorkFeeDocument.recipientSubjectId', 'WorkFeeDocument.responsibleMemberId', 'WorkGroup.organisationId', 'WorkGroupMember.memberId', 'WorkMember.organisationId', 'WorkParty.subjectId', 'WorkPractice.collaboratorMemberId',
       'WorkPractice.responsibleMemberId', 'WorkQuote.responsibleMemberId', 'WorkRule.validatedByMemberId', 'WorkSubject.mergedIntoId', 'WorkSubjectAlias.subjectId',
     ]);

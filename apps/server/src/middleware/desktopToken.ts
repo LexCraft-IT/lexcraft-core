@@ -3,7 +3,7 @@ import { RateLimiterRes } from 'rate-limiter-flexible';
 import { config } from '../config';
 import { prisma } from '../lib/prisma';
 import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
-import { COMMUNITY_READ_SCOPE, oauthConfig } from '../oauth/config';
+import { COMMUNITY_READ_SCOPE, COMMUNITY_WRITE_SCOPE, SOURCES_SCOPE, oauthConfig } from '../oauth/config';
 import { canonicalResource } from '../oauth/authorize';
 import { findActiveAccessToken } from '../oauth/tokens';
 
@@ -12,12 +12,17 @@ export const LAST_USED_EVERY_MS = 5 * 60 * 1000;
 
 const EXPIRED = { detail: 'Accesso a LexCraft online scaduto: accedi di nuovo dall’app.', code: 'invalid_token' };
 
+/** The answer to a write without the permission to publish, or with one withdrawn: the app then asks the lawyer for it. */
+const WRITE_REQUIRED = { detail: 'Per pubblicare da questo computer serve il tuo permesso.', code: 'community_write_required' };
+
 /**
  * The desktop app's token (G-659), read for one scope: a live token of the sources' resource that holds `scope`, its
  * grant live and its user active, sets the user and `req.authClient = 'desktop'`. Anything else that looks like such
  * a token (not a JWT) is refused here with 401, so it never reaches `authenticate`. Mounted only where the token may
  * act: GET /api/auth/verify for `sources:read` (middleware/scrapeGate.ts) and the community's readings for
- * `community:read` (`desktopCommunityRead`). Data minimisation (Guglielmo, G-659): of a desktop connection the server
+ * `community:read` (`desktopCommunityRead`), its five writes for `community:write` (`desktopCommunityWrite`, which is read
+ * live on the grant too, and refused with 403 `community_write_required`: the session is good, the permission is
+ * missing). Data minimisation (Guglielmo, G-659): of a desktop connection the server
  * keeps that it is connected and when it was last used, never what it read or searched.
  */
 export function desktopToken(scope: string, sourcesResource: string = oauthConfig.sourcesResource): RequestHandler {
@@ -30,8 +35,13 @@ export function desktopToken(scope: string, sourcesResource: string = oauthConfi
     if (token.split('.').length === 3) return next();
     try {
       const found = await findActiveAccessToken(token);
-      if (!found || found.token.resource !== resource || !found.token.scopes.includes(scope)) {
+      const publishing = scope === COMMUNITY_WRITE_SCOPE;
+      if (!found || found.token.resource !== resource || !(publishing || found.token.scopes.includes(scope))) {
         res.status(401).json(EXPIRED);
+        return;
+      }
+      if (publishing && !(found.token.scopes.includes(scope) && found.grant.scopes.includes(scope))) {
+        res.status(403).json(WRITE_REQUIRED);
         return;
       }
       const user = await prisma.user.findUnique({ where: { id: found.grant.userId } });
@@ -75,8 +85,54 @@ export const DESKTOP_COMMUNITY_READ = [
  * the general limiter, so a flood of made-up tokens must stop here (OWASP API4).
  */
 export function desktopCommunityRead(sourcesResource: string = oauthConfig.sourcesResource, ipPoints = config.scrape.ipPoints): RequestHandler {
-  const read = desktopToken(COMMUNITY_READ_SCOPE, sourcesResource);
-  const perAddress = createLimiter('rl:desktop-community-ip', ipPoints, config.scrape.windowSeconds);
+  return cappedPerAddress('rl:desktop-community-ip', ipPoints, desktopToken(COMMUNITY_READ_SCOPE, sourcesResource));
+}
+
+/**
+ * The five writes the desktop app's token may make with `community:write` (G-850, spec
+ * 2026-12-22-app-community-writes-design §4): a glossa or a shared passage, a reply, a vote on either, the report of a
+ * glossa. POST only. Editing, deleting, accepting, validating and moderating stay the web's. A change here is a
+ * security change.
+ */
+export const DESKTOP_COMMUNITY_WRITE = [
+  '/api/article-discussions',
+  '/api/article-discussions/:threadId/comments',
+  '/api/article-discussions/:threadId/vote',
+  '/api/article-discussions/:threadId/report',
+  '/api/article-discussion-comments/:commentId/vote',
+];
+
+/** `desktopToken` for `community:write`, on `DESKTOP_COMMUNITY_WRITE` (mounted with `app.post`), capped as the readings. */
+export function desktopCommunityWrite(sourcesResource: string = oauthConfig.sourcesResource, ipPoints = config.scrape.ipPoints): RequestHandler {
+  return cappedPerAddress('rl:desktop-community-write-ip', ipPoints, desktopToken(COMMUNITY_WRITE_SCOPE, sourcesResource));
+}
+
+/** Where the desktop app gives back its permission to publish, with its own token. */
+export const DESKTOP_WITHDRAW_PATH = '/api/oauth/desktop/withdraw-community';
+
+/**
+ * «Togli il permesso» in the app: `community:write` leaves the connection of the token presented, and nothing else does.
+ * 204, again and again. Only the desktop app's own token, whatever it may do: it can only take away.
+ */
+export function desktopWithdrawCommunity(sourcesResource: string = oauthConfig.sourcesResource, ipPoints = config.scrape.ipPoints): RequestHandler[] {
+  const withdraw: RequestHandler = async (req, res) => {
+    const found = req.authClient === 'desktop' ? await findActiveAccessToken(req.headers.authorization?.slice('Bearer '.length) ?? '') : null;
+    if (!found) {
+      res.status(401).json(EXPIRED);
+      return;
+    }
+    await prisma.oAuthGrant.update({
+      where: { id: found.grant.id },
+      data: { scopes: found.grant.scopes.filter((scope) => scope !== COMMUNITY_WRITE_SCOPE) },
+    });
+    res.status(204).end();
+  };
+  return [cappedPerAddress('rl:desktop-withdraw-ip', ipPoints, desktopToken(SOURCES_SCOPE, sourcesResource)), withdraw];
+}
+
+/** `read`, behind a cap per address on the opaque Bearers it would have to look up. */
+function cappedPerAddress(name: string, ipPoints: number, read: RequestHandler): RequestHandler {
+  const perAddress = createLimiter(name, ipPoints, config.scrape.windowSeconds);
   return async (req, res, next) => {
     const header = req.headers.authorization;
     // Only an opaque Bearer is ours to read (a JWT, a cookie or nothing goes on as before, to the general limiter).

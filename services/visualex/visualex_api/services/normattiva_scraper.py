@@ -2,7 +2,8 @@ import asyncio
 import re
 from datetime import timedelta
 import warnings
-from typing import Tuple, Optional, Union, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple, Union
+from weakref import WeakValueDictionary
 
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
 from aiocache import cached, Cache
@@ -12,15 +13,19 @@ import structlog
 from ..tools.norma import NormaVisitata
 from ..tools.sys_op import BaseScraper
 from ..tools.cache_manager import get_cache_manager
-from ..tools.exceptions import DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError
+from ..tools.exceptions import (
+    DocumentNotFoundError, IndexUnavailableError, ParsingError, ResourceNotFoundError, WrongArticleError,
+)
 from ..tools.failure_log import failure
 from ..tools.text_op import parse_date
 from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
 from .http_client import http_client
+from .normattiva_completeness import missing_text, opens_a_comma, untangle_links
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
+from .normattiva_identity import another_article
 from .normattiva_validity import extract_validity, read_act_updated, today_in_rome
 
 # Configure structured logger
@@ -28,6 +33,10 @@ log = structlog.get_logger()
 
 # A part's page opens with an XML declaration; html.parser reads it as before.
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+
+
+#: The line break before a comma's printed number («\n((2. »), in the block before the commi.
+_BEFORE_A_COMMA = re.compile(r"[ \t]*\n\s*(?=[ (]*\d{1,4}(?:-[a-z]+)?\. )", re.I)
 
 
 def _akn_vigenza(version_date) -> "str | None":
@@ -159,6 +168,8 @@ class NormattivaScraper(BaseScraper):
         # The acts open on Normattiva, for the fragments of their following articles (G-652).
         self.sessions = ActSessions()
         self._act_pages = SingleFlight()
+        # The open session an article's whole page was last read in (`_the_article`).
+        self._read_in: "WeakValueDictionary[str, Any]" = WeakValueDictionary()
 
     # Readers asking for the same text at once share one read (one request, one parse): the
     # memory cache answers the hits, the single flight joins the misses that arrive together.
@@ -176,7 +187,7 @@ class NormattivaScraper(BaseScraper):
         cache_key = urn
         keep_long = False
         code_ttl = None
-        html_content: str = await self.cache.get(cache_key)
+        html_content: Optional[str] = await self._stored_page(cache_key, normavisitata.numero_articolo)
         if html_content:
             log.info("Cache hit", source="normattiva_persistent")
         elif _reads_text_in_force(normavisitata):
@@ -184,13 +195,15 @@ class NormattivaScraper(BaseScraper):
             # fragment (G-652, `normattiva_fragments`).
             html_content = await self._from_fragment(normavisitata, urn)
             if html_content is None:
-                html_content = await self.read_act_page(urn)
+                html_content = await self._the_article(
+                    await self.read_act_page(urn), normavisitata, urn)
                 await self.cache.set(cache_key, html_content)
                 # A code's article page is kept its week and a day only once the extractor found
                 # the article's text in it (below), as a dated page is.
                 code_ttl = code_article_ttl(urn)
         else:
-            html_content = await self.request_document(urn, source="normattiva")
+            html_content = await self._the_article(
+                await self.request_document(urn, source="normattiva"), normavisitata, urn)
             # A dated article's page is kept 30 days only once the extractor found its text in
             # it (below); until then, and for anything else, it is stored as it always was.
             keep_long = bool(normavisitata.numero_articolo) and dated_page_ttl(urn) is not None
@@ -244,6 +257,66 @@ class NormattivaScraper(BaseScraper):
             log.info("Returning full document text")
             return html_content, urn
 
+    async def _stored_page(self, key: str, article: Optional[str]) -> Optional[str]:
+        """The page kept under `key`, or None. A page of another article, kept before the check
+        below existed, is thrown away here and read again: a cache mends itself as it is read."""
+        page = await self.cache.get(key)
+        found = another_article(page, article, key) if page else None
+        if found is None:
+            return page
+        log.warning("Stored page is another article, read again")
+        log.debug("Stored page is another article, read again", key=key[:100], found=found)
+        await self.cache.delete(key)
+        return None
+
+    async def _the_article(self, page: str, nv: NormaVisitata, urn: str) -> str:
+        """`page`, once it is the article asked for (`normattiva_identity`). Another article's is
+        read again once, in a new session, because a session can go wrong. When the address
+        itself is not resolved («~art154.5» opens art. 154), the text in force is read from the
+        fragment the page's own index links. After that it is an error with the link, never a text."""
+        if another_article(page, nv.numero_articolo, urn) is None:
+            return page
+        log.warning("Normattiva answered another article, asked again in a new session")
+        act = act_of(urn)
+        # Only the session that page was read in is left, and not closed under its other readers:
+        # one may have opened the act anew meanwhile, others are still reading in this one.
+        spoilt = self._read_in.pop(urn, None)
+        if act and spoilt is not None:
+            self.sessions.retire(act, spoilt)
+        elif not _reads_text_in_force(nv):
+            await http_client.forget_cookies(self.base_url)   # a past text is read in the shared session
+        session = self.sessions.new()
+        kept = False
+        try:
+            page = await self.request_document(urn, source="normattiva", session=session)
+            if another_article(page, nv.numero_articolo, urn) is None:
+                return page
+            if act and _reads_text_in_force(nv) and fragment_link(page, nv.numero_articolo):
+                # Read in this session, with this index, though the breaker pauses the others:
+                # nothing else gives the article.
+                index_key = f"{urn}{INDEX_MARK}"
+                await self.cache.set(index_key, page)
+                piece = await self._read_fragment(nv, urn, session, index_key, page)
+                if piece is not None:
+                    kept = self.sessions.keep(act, session, index_key)
+                    return piece
+        finally:
+            if not kept:
+                await session.close()
+        self._refuse_another_article(page, nv, urn)
+        return page
+
+    @staticmethod
+    def _refuse_another_article(page: str, nv: NormaVisitata, urn: str) -> None:
+        found = another_article(page, nv.numero_articolo, urn)
+        if found is None:
+            return
+        log.error("Normattiva answered another article")
+        log.debug("Normattiva answered another article", urn=urn[:100], found=found)
+        raise WrongArticleError(
+            f"Normattiva ha restituito l'art. {found} al posto dell'art. {nv.numero_articolo} di {nv.norma}: "
+            f"il testo non viene mostrato. Riprova tra poco, oppure leggilo su Normattiva: {urn}", urn=urn)
+
     async def read_act_page(self, urn: str, max_retries: Optional[int] = None) -> str:
         """An article's whole page, read in its act's own session, which is kept when the page
         carries the act's index: the act is open, and its following articles can be read from
@@ -258,6 +331,7 @@ class NormattivaScraper(BaseScraper):
         if open_act is not None:
             # The act is open: its session is shared with the fragments other readers may be
             # reading in it now, so it is used, never replaced.
+            self._read_in[urn] = open_act.session
             return await self.request_document(urn, source="normattiva", session=open_act.session,
                                                max_retries=max_retries)
         session = self.sessions.new()
@@ -266,6 +340,8 @@ class NormattivaScraper(BaseScraper):
             page = await self.request_document(urn, source="normattiva", session=session, max_retries=max_retries)
             if act and isinstance(page, str) and "showArticle(" in page:
                 kept = self.sessions.keep(act, session, urn)
+                if kept:
+                    self._read_in[urn] = session
             return page
         finally:
             if not kept:
@@ -280,25 +356,32 @@ class NormattivaScraper(BaseScraper):
         if entry is None:
             return None
         index_page = await self.cache.get(entry.index_key)
+        return await self._read_fragment(nv, urn, entry.session, entry.index_key, index_page)
+
+    async def _read_fragment(self, nv: NormaVisitata, urn: str, session, index_key: str,
+                             index_page: Optional[str]) -> Optional[str]:
+        """The article's fragment at the address `index_page` gives, read in `session` (its act's)
+        and stored; None on any doubt."""
+        act = act_of(urn)
         path = fragment_link(index_page, nv.numero_articolo) if index_page else None
         if path is None:
             return None
         try:
             piece = (await http_client.request("GET", self.base_url.rstrip("/") + path, source="normattiva",
-                                               session=entry.session, max_retries=0)).text
+                                               session=session, max_retries=0)).text
         except Exception as exc:  # noqa: BLE001 - the whole page, as before
             log.info("Fragment not read, the whole page instead", error_type=type(exc).__name__)
-            self.sessions.drop(act, entry.session)
+            self.sessions.drop(act, session)
             self.sessions.failed()
             return None
-        checked = await asyncio.to_thread(self._is_the_article, piece, nv.numero_articolo)
+        checked = await asyncio.to_thread(self._is_the_article, piece, nv.numero_articolo, urn)
         if not checked:
             log.info("Fragment is not the article asked for, the whole page instead")
             self.sessions.failed()
             return None
         self.sessions.succeeded()
         meta = {
-            "index": entry.index_key,
+            "index": index_key,
             "act_updated": read_act_updated(index_page),
             "parts": await asyncio.to_thread(extract_parts, index_page, article=nv.numero_articolo),
         }
@@ -307,10 +390,10 @@ class NormattivaScraper(BaseScraper):
         log.info("Article read from the fragment", bytes=len(piece))
         return piece
 
-    def _is_the_article(self, piece: str, article: str) -> bool:
+    def _is_the_article(self, piece: str, article: str, urn: Optional[str] = None) -> bool:
         """The fragment holds the article asked for: its validity reads (which checks the
         article's label) and the extractor finds a text."""
-        if not piece or extract_validity(piece, article=article) is None:
+        if not piece or another_article(piece, article, urn) or extract_validity(piece, article=article) is None:
             return False
         try:
             text = self.estrai_testo(piece)
@@ -328,7 +411,7 @@ class NormattivaScraper(BaseScraper):
         for art. 1 l. 296/2006, never one part of it.
         """
         key = part_cache_key(nv.urn, nv.parte)
-        page = await self.cache.get(key)
+        page = await self._stored_page(key, nv.numero_articolo)
         if page:
             log.info("Cache hit", source="normattiva_persistent")
             return await self._part_text(page, nv), key
@@ -375,7 +458,7 @@ class NormattivaScraper(BaseScraper):
             return None
         entry = self.sessions.get(act)
         # The article's own page is what the answer reads its list of parts from.
-        if entry is None or not await self.cache.get(nv.urn):
+        if entry is None or not await self._stored_page(nv.urn, nv.numero_articolo):
             return None
         index_page = await self.cache.get(entry.index_key)
         try:
@@ -403,8 +486,10 @@ class NormattivaScraper(BaseScraper):
         kept = False
         try:
             article_page = (await http_client.request("GET", nv.urn, source="normattiva", session=session)).text
+            # The session is new: another article's page is refused, not asked again.
+            self._refuse_another_article(article_page, nv, nv.urn)
             index_key = nv.urn
-            if article_page and await self.cache.get(nv.urn):
+            if article_page and await self._stored_page(nv.urn, nv.numero_articolo):
                 # The stored page stays. An open act's addresses come from the page that opened
                 # it, never an older one: kept beside, under a key of its own.
                 index_key = f"{nv.urn}{INDEX_MARK}"
@@ -446,6 +531,7 @@ class NormattivaScraper(BaseScraper):
     async def _part_text(self, page: str, nv: NormaVisitata) -> str:
         """The extractor's text of a part's page, checked to open the part asked for: its first
         comma («701.») stands at the start of a line. Anything else is an error."""
+        self._refuse_another_article(page, nv, nv.urn)
         text = await self.estrai_da_html(page) if page else None
         first = nv.parte.split("-", 1)[0]
         if not isinstance(text, str) or not re.search(rf"(?m)^[\W_]{{0,6}}{re.escape(first)}(?![0-9])", text):
@@ -465,6 +551,65 @@ class NormattivaScraper(BaseScraper):
     def estrai_testo(
         self, atto: str, comma: Optional[str] = None, get_link_dict: bool = False
     ) -> Union[str, Dict[str, Any]]:
+        """The article's text. A text that lacks words the page prints as the article is read again
+        with the page's crossed links undone and the block before the commi; every other article
+        gets what the first reading gave, to the character (root CLAUDE.md, rule 23)."""
+        first = self._extract(atto, get_link_dict)
+        try:
+            if missing_text(atto, self._text_of(first)) is None:
+                return first
+            again = self._extract(untangle_links(atto), get_link_dict, before_commi=True)
+            if missing_text(atto, self._text_of(again)) is None:
+                log.info("Article text read again, whole")
+                return again
+        except Exception as exc:  # noqa: BLE001 - the first text stands, and its answer says it is incomplete
+            log.warning("Incomplete article text could not be read again", **failure(exc))
+        log.warning("Article text is incomplete")
+        return first
+
+    def _blocks_before_the_commi(self, corpo: Tag) -> List[Tag]:
+        """The blocks that stand before the first comma and hold none, in order. One of any other shape
+        is left out: put first it would double or displace commi. The text then stays incomplete, and
+        its answer says so."""
+        blocks = []
+        for block in corpo.find_all('div', class_=[self.selectors.AKN_BEFORE_COMMI, self.selectors.AKN_COMMA_DIV]):
+            if self.selectors.AKN_COMMA_DIV in block.get('class', []):
+                break
+            if block.find(class_=self.selectors.AKN_COMMA_DIV) is None:
+                blocks.append(block)
+        return blocks
+
+    @staticmethod
+    def _heading_of(heading: Optional[Tag], again: bool) -> str:
+        """The rubrica in the heading. The first reading glues its lines («…, art. 3)Controllo e vigilanza»), and
+        the texts it gives are frozen so; a text read again was never whole, and gets its spaces."""
+        if heading is None:
+            return ""
+        return " ".join(heading.get_text().split()) if again else heading.get_text(strip=True)
+
+    @staticmethod
+    def _printed_lines(block: Tag) -> str:
+        """The block's text with a line where the page prints one (`<br>`), not where its source breaks,
+        as `missing_text` reads it: the two must agree on what opens a line."""
+        return "".join("\n" if isinstance(node, Tag) else re.sub(r"\s+", " ", node)
+                       for node in block.descendants
+                       if isinstance(node, NavigableString) or node.name == "br")
+
+    @staticmethod
+    def _rubrica_line(block_text: str) -> str:
+        """A rubrica on one line, as the heading writes it. An amendment's «((» that opens on the commi
+        after it (art. 580 c.p.p.) stays theirs, in its own paragraph."""
+        line = " ".join(block_text.split())
+        opens_on_commi = re.fullmatch(r"(.*\S) \(\(", line)
+        return f"{opens_on_commi.group(1)}\n\n((" if opens_on_commi else line
+
+    @staticmethod
+    def _text_of(extracted: Union[str, Dict[str, Any]]) -> str:
+        return extracted["testo"] if isinstance(extracted, dict) else extracted
+
+    def _extract(
+        self, atto: str, get_link_dict: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             soup: BeautifulSoup = self.parse_document(atto)
             corpo: Optional[Tag] = soup.find('div', class_=self.selectors.BODY_TESTO)
@@ -477,10 +622,10 @@ class NormattivaScraper(BaseScraper):
 
             if corpo.find(class_=self.selectors.AKN_COMMA_DIV):
                 # SCENARIO 1: Formattazione AKN Dettagliata
-                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.AKN_JUST_TEXT):
                 # SCENARIO 2: Formattazione Semplice con `akn-just-text`
-                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.ATTACHMENT_TEXT):
                 # SCENARIO 3: Allegato o Testo senza Formattazione AKN
                 return self._estrai_testo_allegato(corpo, link=get_link_dict)
@@ -526,7 +671,9 @@ class NormattivaScraper(BaseScraper):
                     text_parts.append(inner_text)
         return ''.join(text_parts), link_dict
 
-    def _estrai_testo_akn_dettagliato(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_dettagliato(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -534,10 +681,22 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else "Articolo non trovato"
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             # Composizione del testo iniziale
             final_text = f"{article_number}\n{article_title}\n\n"
+
+            # The block before the commi, where Normattiva puts a first comma an amendment rewrote
+            # (art. 533 c.p.p.) or, with no heading of its own, the rubrica (art. 280 c.p.p.). Asked for
+            # only when the text lacks words without it (`estrai_testo`).
+            if before_commi:
+                for block in self._blocks_before_the_commi(corpo):
+                    block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
+                    if article_title or opens_a_comma(self._printed_lines(block)):
+                        # Two commi in one block stand apart as everywhere else (art. 307 c.p.p.).
+                        final_text += _BEFORE_A_COMMA.sub('\n\n', block_text.strip()) + '\n\n'
+                    else:
+                        final_text = f"{article_number}\n{self._rubrica_line(block_text)}\n\n"
 
             # Estrazione dei commi
             commi = corpo.find_all('div', class_=self.selectors.AKN_COMMA_DIV)
@@ -561,7 +720,9 @@ class NormattivaScraper(BaseScraper):
             log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_dettagliato: {e}") from e
 
-    def _estrai_testo_akn_semplice(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_semplice(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -569,7 +730,7 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else ""
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             final_text = f"{article_number}\n{article_title}\n\n"
 

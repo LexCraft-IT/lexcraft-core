@@ -47,24 +47,24 @@ describe('GET /api/local/online (§7.3)', () => {
   it('says unavailable without an online origin', async () => {
     const port = await start(null);
     const answer = await call(port, { path: '/api/local/online' });
-    expect(JSON.parse(answer.text)).toEqual({ available: false, signedIn: false, glosse: false });
+    expect(JSON.parse(answer.text)).toEqual({ available: false, signedIn: false, glosse: false, publishOffered: false, publish: false });
     expect(answer.headers['cache-control']).toBe('no-store');
   });
 
   it('says signed in, and whether the token may read the glosse, never the token or its scopes', async () => {
     const access = holder();
     const port = await start(access);
-    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false });
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false, publishOffered: false, publish: false });
     access.set(TOKEN, now / 1000 + 600);
-    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: true, glosse: false });
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: true, glosse: false, publishOffered: false, publish: false });
     access.set(TOKEN, now / 1000 + 600, ['sources:read', 'community:read']);
     const answer = await call(port, { path: '/api/local/online' });
-    expect(JSON.parse(answer.text)).toEqual({ available: true, signedIn: true, glosse: true });
+    expect(JSON.parse(answer.text)).toEqual({ available: true, signedIn: true, glosse: true, publishOffered: false, publish: false });
     expect(answer.text).not.toContain(TOKEN);
     expect(answer.text).not.toContain('community:read');
     // An expired token reads nothing.
     access.set(TOKEN, now / 1000 + 10, ['sources:read', 'community:read']);
-    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false });
+    expect(JSON.parse((await call(port, { path: '/api/local/online' })).text)).toEqual({ available: true, signedIn: false, glosse: false, publishOffered: false, publish: false });
   });
 });
 

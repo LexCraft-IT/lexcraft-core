@@ -12,7 +12,9 @@ from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES, identifies_act
 from .act_resolver import ambiguous_act, known_act_names, resolve_atto
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling
+from .article_suffixes import (
+    ARTICLE_NUMBER_SOURCE, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
+)
 from .alias_resolver import get_all_presets, resolve_alias, split_article
 from .nl_parser import parse_nl_query
 from .recital_clause import split_recital_clause
@@ -54,8 +56,7 @@ def _number_only_notice(query: str, params: dict) -> Optional[str]:
 # «615ter cp», «cp 615 ter». The words are first squeezed to single spaces and capped, and no two `\s*` touch:
 # a long run of spaces costs no backtracking.
 _BARE_MAX = 200
-_BARE_NUMBER = (r"(\d{1,5}(?: ?(?:[-\u2010\u2011\u2013\u2014] ?)?(?:" + ARTICLE_SUFFIX_ALTERNATION
-                + r")\b)?)")
+_BARE_NUMBER = r"((?!\d{6})" + ARTICLE_NUMBER_SOURCE + r")"
 _BARE_ARTICLE_FIRST = re.compile(r"^" + _BARE_NUMBER + r"(?![\d/.]) (\D.*)$", re.IGNORECASE)
 _BARE_ARTICLE_LAST = re.compile(r"^(\D*) " + _BARE_NUMBER + r"$", re.IGNORECASE)
 
@@ -66,7 +67,7 @@ def _read_bare_article(query: str, day: Optional[date]) -> Optional[tuple[dict, 
     year or an act number (the owners' walkthrough, 12 December 2026: «se io inverto cc e 2043 non lo
     piglia»; the web's search reads it so too). None when the rest names a numbered act, or holds a
     digit of its own («cp 575 e 576», «cost. 1 comma 2»: which number is the article is not guessed)."""
-    words = " ".join(query.split())
+    words = with_its_dot(" ".join(query.split()))
     if len(words) > _BARE_MAX:
         return None
     found = _BARE_ARTICLE_FIRST.match(words)
@@ -94,7 +95,14 @@ def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optio
                               or str(params.get("act_type") or "").casefold() in NUMBERED_ACT_TYPES):
         bare = _read_bare_article(query, day)
         if bare is not None:
-            return bare
+            params, source = bare
+    # «art. 6.1 GDPR»: article 6, its first paragraph.
+    typed = (params or {}).get("article")
+    article, paragraph = split_dotted_paragraph(typed, (params or {}).get("act_type"))
+    if article != typed:
+        params = {**params, "article": article}
+        if paragraph:
+            params.setdefault("comma", paragraph)
     return params, source
 
 
@@ -165,8 +173,7 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
         return None
     with_comma = _ARTICLE_AND_COMMA.match(query.strip())
     if with_comma:
-        number, suffix, name = with_comma.groups()
-        article = f"{number}-{suffix.lower()}" if suffix else number
+        article, name = canonical_article_spelling(with_comma.group(1)), with_comma.group(2)
     else:
         article, name = split_article(query)
     names = ambiguous_act(name)
@@ -193,7 +200,7 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
 # «art. 29, comma 1, TUA», «art. 29 bis comma 1 TUA»: an article with its comma ahead of the name,
 # which `split_article` leaves whole. The comma is dropped: the choice names the act and the article.
 _ARTICLE_AND_COMMA = re.compile(
-    rf"^(?:artt?\.?|articol[oi])\s*(\d+)(?:\s*-?\s*({ARTICLE_SUFFIX_ALTERNATION})\b)?\s*,?\s*"
+    rf"^(?:artt?\.?|articol[oi])\s*({ARTICLE_NUMBER_SOURCE})\s*,?\s*"
     r"(?:comma|co\.)\s*\d+[a-z]*\s*,?\s*(\S.*)$",
     re.IGNORECASE)
 

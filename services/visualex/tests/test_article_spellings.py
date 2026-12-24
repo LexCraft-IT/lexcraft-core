@@ -44,7 +44,7 @@ def test_every_suffix_of_the_table_in_every_spelling(suffix, spelling):
         assert params and params.get("article") == f"25-{suffix}", query
 
 
-@pytest.mark.parametrize("typed", ["2043", "1-10", "2,3", "5 bisogna", "25 vicies semel"])
+@pytest.mark.parametrize("typed", ["2043", "1-10", "2,3", "5 bisogna"])
 def test_what_is_not_one_article_with_its_ordinal_is_left_as_typed(typed):
     assert canonical_article_spelling(f"  {typed} ") == typed
 

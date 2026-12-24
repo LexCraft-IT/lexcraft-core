@@ -46,7 +46,7 @@ missing="$(g diff --name-only --diff-filter=D HEAD "origin/$branch" -- $MIGRATIO
 if [ -n "$missing" ]; then
   err "origin/$branch lacks database migrations that the checked-out version ($before) has:"
   printf '%s\n' "$missing" | sed 's/^/         /' >&2
-  err "its code would run on a schema already migrated past it. Deploy develop, or restore the backup taken before that version (scripts/restore.sh) and then check out and deploy with --no-pull"
+  err "its code would run on a schema already migrated past it. Deploy develop, or go back to the backup taken before that version, as docs/git-workflow.md says under «Going back»"
   exit 1
 fi
 if ! g merge-base --is-ancestor HEAD "origin/$branch"; then

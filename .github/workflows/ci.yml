@@ -26,11 +26,11 @@ jobs:
       matrix:
         python-version: ['3.12', '3.14']
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # conventions/, apps/web and apps/mcp are submodules (G-598, G-603).
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: ${{ matrix.python-version }}
       # requirements-dev.txt pulls requirements.txt.
@@ -66,7 +66,7 @@ jobs:
       run:
         working-directory: apps/server
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # conventions/, apps/web and apps/mcp are submodules (G-598, G-603).
           submodules: recursive
@@ -87,7 +87,7 @@ jobs:
             sleep 1
           done
           exit 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
           cache: npm
@@ -118,15 +118,15 @@ jobs:
             node -e "const fs = require('fs'); require('./dist/app'); for (const m of ['better-sqlite3', 'prisma']) if (fs.existsSync('node_modules/' + m)) { console.error(m + ' is in the runtime image'); process.exit(1); } console.log('ok');"
 
   local-changes:
-    # macOS and Windows runners are the scarce ones: a pull request that touches none of what local mode is made of
-    # does not wait for them. Every push to develop and main still runs it. When in doubt it runs.
+    # Local mode runs on Linux; on Windows for what differs between systems; on macOS, whose machines are the scarce
+    # ones, after the merge and on a pull request into main (G-854). The rules: scripts/ci/local_mode_systems.sh.
     name: Does it touch local mode
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
-      run: ${{ steps.diff.outputs.run }}
+      systems: ${{ steps.diff.outputs.systems }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -134,25 +134,27 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
+          BASE: ${{ github.base_ref }}
+        # A pull request is checked out as its merge commit: the first parent is the base. Without a list of files
+        # the script answers every system.
         run: |
-          run=true
-          # A pull request is checked out as its merge commit: the first parent is the base.
-          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD) && [ -n "$files" ]; then
-            printf '%s\n' "$files" | grep -qE '^(apps/server/|conventions$|\.gitmodules$|\.github/workflows/ci\.yml$)' || run=false
-          fi
-          echo "run=$run" >> "$GITHUB_OUTPUT"
+          files=""
+          if [ "$EVENT" = pull_request ]; then files=$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD) || files=""; fi
+          systems=$(printf '%s' "$files" | sh scripts/ci/local_mode_systems.sh "$EVENT" "$BASE")
+          echo "Local mode runs on: $systems"
+          echo "systems=$systems" >> "$GITHUB_OUTPUT"
 
   local:
     # The desktop app's local mode (G-612; spec §8 and §10.7): tests/local/ and the Work test files of
-    # apps/server/tests/local/work-files.txt on an encrypted SQLite file, with no Postgres, on both platforms of the
-    # first version. Not a required check: the owners decide that once it has run green for a while.
+    # apps/server/tests/local/work-files.txt on an encrypted SQLite file, with no Postgres. The app ships for macOS and
+    # Windows; Linux is the quick check of a pull request. Not a required check (G-853): it is merged green by rule.
     name: Local mode (${{ matrix.os }})
     needs: local-changes
-    if: ${{ !cancelled() && needs.local-changes.outputs.run != 'false' }}
+    if: ${{ needs.local-changes.outputs.systems != '[]' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: ${{ fromJSON(needs.local-changes.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -223,7 +225,7 @@ jobs:
       run:
         working-directory: services/merlt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # test_brocardi_off.py reads the vendored mcp-legal-it's source bindings; the golden test, conventions/.
           submodules: recursive
@@ -242,7 +244,7 @@ jobs:
             sleep 1
           done
           exit 1
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           # The image is python:3.11-slim (services/merlt/Dockerfile).
           python-version: '3.11'
@@ -274,11 +276,11 @@ jobs:
     name: Data backup and restore
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # conventions/, apps/web and apps/mcp are submodules (G-598, G-603).
           submodules: recursive
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: '3.12'
       - run: pip install pytest
@@ -291,16 +293,17 @@ jobs:
     name: Repository tooling
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # conventions/, apps/web and apps/mcp are submodules (G-598, G-603).
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
       # A directory argument fails on Node 26: the glob names the test files.
       - run: node --test '.claude/hooks/*.test.mjs'
       - run: sh scripts/ci/tests/test_checks.sh
+      - run: sh scripts/ci/check_instruction_size.sh
       - run: sh scripts/ci/tests/test_rerun_unacquired.sh
       # The version in version.txt has its Italian note in the web the core pins (G-604).
       - run: sh scripts/ci/check_release_note.sh apps/web/app
@@ -314,11 +317,11 @@ jobs:
     name: Production deploy scripts and stack
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           # conventions/, apps/web and apps/mcp are submodules (G-598, G-603).
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
       # start.sh and scripts/prod against a stub docker; /bin/sh is dash here, as on the host.
@@ -338,7 +341,7 @@ jobs:
     name: Contract
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           submodules: recursive
       - run: sh scripts/ci/check_pins.sh
@@ -348,7 +351,7 @@ jobs:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       # Through env, never inline: a branch name is attacker-controlled text.
       - run: sh scripts/ci/check_release_source.sh "$HEAD_REF"
         env:
@@ -359,7 +362,7 @@ jobs:
     if: (github.event_name == 'push' && github.ref == 'refs/heads/develop') || (github.event_name == 'pull_request' && github.base_ref == 'develop')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
       - run: sh scripts/ci/check_main_in_develop.sh origin/main HEAD

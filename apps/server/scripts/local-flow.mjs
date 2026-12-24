@@ -132,7 +132,7 @@ async function flow() {
 
   // 8-11. Work, as the web writes it (its header on every write).
   const web = { cookie: window1.cookie, 'x-visualex-client': 'web', origin: `http://127.0.0.1:${port}`, 'sec-fetch-site': 'same-origin' };
-  const dossier = await call(port, { method: 'POST', path: '/api/dossiers', headers: web, body: { name: 'Pratica Rossi' } });
+  const dossier = await call(port, { method: 'POST', path: '/api/dossiers', headers: web, body: { name: 'Pratica Kowalczyk' } });
   check('a practice is created', dossier.status === 201, `status ${dossier.status}`);
   const dossierId = dossier.json?.id;
   const entry = await call(port, { method: 'POST', path: `/api/dossiers/${dossierId}/items`, headers: web, body: { itemType: 'note', title: 'Appunto', content: 'Termine per la memoria: 20 giorni.' } });
@@ -180,12 +180,12 @@ async function flow() {
   );
   const workPractice = await call(port, { method: 'POST', path: '/api/work/practices', headers: web, body: {} });
   // The practice's client is a subject of the address book, and a party of the practice (spec 2026-12-03 §2).
-  const subject = await call(port, { method: 'POST', path: '/api/work/subjects', headers: web, body: { kind: 'person', name: 'Mario Rossi' } });
+  const subject = await call(port, { method: 'POST', path: '/api/work/subjects', headers: web, body: { kind: 'person', name: 'Mario Kowalczyk' } });
   const party = await call(port, { method: 'POST', path: `/api/work/practices/${workPractice.json?.code}/parties`, headers: web, body: { subjectId: subject.json?.id, role: 'client' } });
   const withClient = await call(port, { path: `/api/work/practices/${workPractice.json?.code}`, headers: { cookie: window1.cookie } });
   check(
     'a subject is written in the address book and is the practice\'s client',
-    subject.status === 201 && party.status === 201 && party.json?.side === 'ours' && withClient.json?.parties?.client === 'Mario Rossi',
+    subject.status === 201 && party.status === 201 && party.json?.side === 'ours' && withClient.json?.parties?.client === 'Mario Kowalczyk',
     `subject ${subject.status}, party ${party.status}, practice ${withClient.status} ${JSON.stringify(withClient.json?.parties)}`,
   );
   const workProceeding = await call(port, { method: 'POST', path: '/api/work/proceedings', headers: web, body: { practice: workPractice.json?.code, summerSuspension: 'yes' } });
@@ -210,7 +210,7 @@ async function flow() {
   // The alert job's line for the shell (spec §6.3, the contract in src/local/main.ts): a deadline due today, written by the
   // web, is told at once, in counts, with no name of the client or of the event.
   const rome = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Rome' }).format(new Date());
-  await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Memoria riservata Bianchi', date: rome } });
+  await call(port, { method: 'POST', path: '/api/work/events', headers: web, body: { proceeding: workProceeding.json?.code, type: 'deadline', title: 'Memoria riservata Wojtkiewicz', date: rome } });
   const notices = () => [...first.stdout().matchAll(/^LEXCRAFT_NOTIFY count=(\d+) text=([A-Za-z0-9+/]+={0,2})$/gm)].map((m) => ({ count: Number(m[1]), text: Buffer.from(m[2], 'base64').toString('utf8') }));
   const romeHour = Number(new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Rome', hour: '2-digit', hourCycle: 'h23' }).format(new Date()));
   if (romeHour < 7) {
@@ -220,7 +220,9 @@ async function flow() {
   } else {
     const notice = await waitFor(() => notices().find((line) => /\bscadenz[ae] oggi\b/.test(line.text)), 10_000);
     check('a deadline due today makes the sidecar write a LEXCRAFT_NOTIFY line', Boolean(notice) && notice.count >= 1, `got: ${JSON.stringify(notices())}`);
-    check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/Rossi|Bianchi|Memoria|Pratica|Prima udienza|Costituzione/i.test(line.text)), JSON.stringify(notices()));
+    // Whole words with their capitals, and surnames that no Italian word holds: «nei prossimi giorni», said when a date
+    // above is within a week, holds «rossi».
+    check('no notification text names a client or an event', notices().length > 0 && notices().every((line) => !/\b(?:Kowalczyk|Wojtkiewicz|Memoria|Pratica|Prima udienza|Costituzione)\b/.test(line.text)), JSON.stringify(notices()));
   }
 
   // The export through the shell's pick channel (spec §5.8, §5.10; the contract in src/local/main.ts): the sidecar writes a
@@ -251,7 +253,7 @@ async function flow() {
   const importing = call(port, { method: 'POST', path: '/api/work/excel/import/preview', headers: web, body: {} });
   const opened = await waitFor(() => picks()[2], 10_000);
   const openLine = opened ? first.stdout().split('\n').find((line) => line.startsWith(`LEXCRAFT_PICK id=${opened[1]} `)) : '';
-  check('the import asks the shell for an existing file with mode=open', Boolean(opened) && / mode=open /.test(openLine ?? '') && !/Rossi|Bianchi/.test(openLine ?? ''), `got: ${openLine}`);
+  check('the import asks the shell for an existing file with mode=open', Boolean(opened) && / mode=open /.test(openLine ?? '') && !/Kowalczyk|Wojtkiewicz/.test(openLine ?? ''), `got: ${openLine}`);
   if (opened) first.child.stdin.write(`pick id=${opened[1]} path=${Buffer.from(exportFile, 'utf8').toString('base64')}\n`);
   const previewed = await importing;
   check(

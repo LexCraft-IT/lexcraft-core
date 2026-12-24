@@ -7,6 +7,7 @@ import { Router, type Request, type Response } from 'express';
 import { ACCESS_WAIT_MS, type AccessHolder } from './access';
 import { ONLINE_COPY } from './online';
 import { SCRAPERS_SECRET_HEADER, type ScrapersHolder, type SourcesMode, type Switch } from './scrapers';
+import { appUpdates } from './updates';
 
 /**
  * The sources' routes the web calls with a relative address (the Python API's, which the online ingress serves). They
@@ -69,7 +70,8 @@ const ALIAS_CATALOG_MAX_BYTES = 5 * 1024 * 1024;
 /**
  * The community, read-only: an article's discussions, its passages' and one discussion (G-659, glosse (b)), and the
  * Forum's Community feed (G-677), GET only, forwarded with the account's token when it holds `community:read`. Never a
- * write: those fall through to the app, which answers 503 «sezione online».
+ * write: the reader's five have a door of their own (`communityWrites.ts`, G-850), and any other falls through to the
+ * app, which answers 503 «sezione online».
  */
 export const COMMUNITY_READ_ROUTE = '/api/article-discussions';
 const COMMUNITY_READ_PATHS = [COMMUNITY_READ_ROUTE, `${COMMUNITY_READ_ROUTE}/:threadId`];
@@ -121,6 +123,15 @@ export interface LocalForward {
   headersTimeoutMs?: number;
   log?: (line: string) => void;
   now?: () => number;
+}
+
+/**
+ * Whether the glosse may be read online: the lawyer's switch, or, before he answered, wherever the sources are not read
+ * on the computer. Publishing asks the same (`communityWrites.ts`).
+ */
+export function glosseAllowed(local: Pick<LocalForward, 'glosse' | 'mode'> | null | undefined): boolean {
+  const switched = local?.glosse() ?? null;
+  return switched === 'on' || (switched === null && local?.mode() !== 'local');
 }
 
 /**
@@ -649,12 +660,13 @@ const DAY = /^\d{4}-\d{2}-\d{2}$/;
  * What «Impostazioni → Informazioni» shows in the app (Guglielmo, 17 Dec 2026: «sarebbe ottimo vedere la versione
  * dell'app e i changelog»). The shell sets, at launch, LEXCRAFT_APP_VERSION (its own version, `0.4.2`) and
  * LEXCRAFT_APP_BUILT (the day it was built, `2026-12-17`); the core's version is the bundle's. Anything that is not a
- * version or a day is left out, never echoed.
+ * version or a day is left out, never echoed. `updates`: this build updates itself, so the page offers «Cerca
+ * aggiornamenti» (`updates.ts`).
  */
 export function localAbout(env: NodeJS.ProcessEnv = process.env, core: string | null = CORE_VERSION) {
   const app = env.LEXCRAFT_APP_VERSION && DOTTED.test(env.LEXCRAFT_APP_VERSION) ? env.LEXCRAFT_APP_VERSION : null;
   const built = env.LEXCRAFT_APP_BUILT && DAY.test(env.LEXCRAFT_APP_BUILT) ? env.LEXCRAFT_APP_BUILT : null;
-  return { app, built, core: core && DOTTED.test(core) ? core : null };
+  return { app, built, core: core && DOTTED.test(core) ? core : null, updates: appUpdates(env) };
 }
 
 /** The app's `/version`: its own version, no git (a release is not a checkout), in the online answer's shape. */
@@ -698,9 +710,7 @@ export function localSources(version: string, forward?: SourcesForward | null, l
   if (online) {
     const glosse = online(GLOSSE_KIND);
     router.get(COMMUNITY_READ_PATHS, (req: Request, res: Response) => {
-      const switched = local?.glosse() ?? null;
-      const allowed = switched === 'on' || (switched === null && local?.mode() !== 'local');
-      if (!allowed) return void onlineSection(res);
+      if (!glosseAllowed(local)) return void onlineSection(res);
       return void glosse(req, res);
     });
   }

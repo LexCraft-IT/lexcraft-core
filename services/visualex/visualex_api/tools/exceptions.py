@@ -150,6 +150,20 @@ class DocumentNotFoundError(ScraperError):
         self.urn = urn
 
 
+class WrongArticleError(ScraperError):
+    """
+    The source answered another article's page, twice, for the article asked for. The text is
+    never served nor kept; the message says it in Italian, with the link to the source.
+
+    Should return 503 to client: the article may be there, and the request may work later.
+    """
+    code = 'wrong_article'
+
+    def __init__(self, message: str, urn: str = None):
+        super().__init__(message)
+        self.urn = urn
+
+
 class ParsingError(ScraperError):
     """
     Error parsing document structure (malformed HTML, unexpected format).

@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -21,6 +21,9 @@ const PASSWORD = 'prova-abaco-lievito-mondo-sedia';
 const CLIENT = 'CANARIO-CLIENTE-Rossi [PROVA]';
 const PDF = Buffer.from('%PDF-1.4\n1 0 obj << /Title ([PROVA] documento) >> endobj\n%%EOF\n');
 const PDF2 = Buffer.from('%PDF-1.4\n1 0 obj << /Title ([PROVA] atto) >> endobj\n%%EOF\n');
+
+/** What the editor last saved of the annotated copy, not yet a version. */
+const DRAFT = Buffer.concat([PDF, Buffer.from('% annotazione [PROVA]\n')]);
 
 const emptyTables = () => Object.fromEntries(EXPORTED_MODELS.map((model) => [model, { dates: [], bytes: [], rows: [] }]));
 const minimal = (extra: Record<string, unknown> = {}) => ({ format: 'lexcraft-work', version: CURRENT, exportedAt: '2026-12-18T10:00:00.000Z', appVersion: null, migration: null, files: [], tables: emptyTables(), ...extra });
@@ -51,6 +54,29 @@ describe('the format of lexcraft-work.json', () => {
     // Without an adapter, an older version is not read; an adapter that forgets the version is a bug, said loudly.
     expect(() => upgrade(old, null, { 2: adapters[2] }, 3)).toThrow(WorkFormatError);
     expect(() => upgrade(old, null, { 1: (archive: Record<string, unknown>) => archive, 2: adapters[2] }, 3)).toThrow(/did not write version 2/);
+  });
+
+  it('reads an archive of version 1, made before the document editor: no draft, and everything else as it was', () => {
+    const { WorkDocumentDraft: _none, ...before } = emptyTables() as Record<string, { dates: string[]; bytes: string[]; rows: unknown[] }>;
+    before.WorkDocumentVersion.rows = [{ id: 'v1' }];
+    const file = { kind: 'document', id: 'v1', entry: 'documenti/P-001/D-001-v1.pdf', sha256: '0'.repeat(64), size: 1 };
+    const read = adaptWork(minimal({ version: 1, tables: before, files: [file] }), null);
+    expect(read.version).toBe(CURRENT);
+    expect(read.tables.WorkDocumentDraft.rows).toEqual([]);
+    expect(read.tables.WorkDocumentVersion.rows).toEqual([{ id: 'v1' }]);
+    expect(read.files).toEqual([file]);
+    // The current version without the table, or a version 1 with none at all, is not an archive.
+    expect(() => adaptWork(minimal({ tables: before, files: [file] }), null)).toThrow(WorkFormatError);
+    expect(() => adaptWork(minimal({ version: 1, tables: undefined }), null)).toThrow(WorkFormatError);
+  });
+
+  it('wants a draft’s file as it wants a version’s, each in its own table', () => {
+    const tables = emptyTables() as Record<string, { dates: string[]; bytes: string[]; rows: unknown[] }>;
+    tables.WorkDocumentDraft.rows = [{ id: 'd1' }];
+    expect(() => adaptWork(minimal({ tables }), null)).toThrow(WorkFormatError);
+    const file = { kind: 'draft', id: 'd1', entry: 'documenti/P-001/D-001-bozza.docx', sha256: '0'.repeat(64), size: 1 };
+    expect(adaptWork(minimal({ tables, files: [file] }), null).files).toHaveLength(1);
+    expect(() => adaptWork(minimal({ tables, files: [{ ...file, kind: 'document' }] }), null)).toThrow(WorkFormatError);
   });
 
   it('refuses an index of files that does not match the rows', () => {
@@ -148,6 +174,11 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     await api.get('/status');
     expect((await request(app).post('/api/work/documents').set(authHeader(api.user)).field('practice', practice.code).attach('file', PDF, 'Atto [PROVA].pdf')).status).toBe(201);
     expect((await request(app).post(`/api/dossiers/${practice.dossierId}/files`).set(authHeader(api.user)).attach('file', PDF2, 'Comparsa [PROVA].pdf')).status).toBe(201);
+    const [document] = (await api.get(`/documents?practice=${practice.code}`)).body.documents as Array<{ id: string; version: number }>;
+    expect((await api.patch(`/documents/${document.id}`, { actType: 'memoria', version: document.version })).status).toBe(200);
+    const copy = await api.post(`/documents/${document.id}/annotated-copy`, { number: 1 });
+    expect(copy.status).toBe(201);
+    expect((await request(app).put(`/api/work/documents/${copy.body.id}/draft`).set(authHeader(api.user)).field('session', randomUUID()).field('seq', '1').field('base', '1').attach('file', DRAFT, 'Atto [PROVA] (annotato).pdf')).status).toBe(200);
     archive = path.join(tempFolder('lexcraft-archive'), 'tutto.zip');
     expect((await pickWith(api, '/archive/export', { password: PASSWORD }, archive)).status).toBe(200);
     exported = { practice: practice.code, dossierId: practice.dossierId };
@@ -160,7 +191,7 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     const api = await lawyer('secondo');
     const preview = await pickWith(api, '/archive/import/preview', { password: PASSWORD }, archive);
     expect(preview.status).toBe(200);
-    expect(preview.body).toMatchObject({ formatVersion: 1, badFiles: 0, canApply: true, counts: { practices: 1, subjects: 1, documents: 1, attiFiles: 1 } });
+    expect(preview.body).toMatchObject({ formatVersion: CURRENT, badFiles: 0, canApply: true, counts: { practices: 1, subjects: 1, documents: 2, attiFiles: 1 } });
     expect(JSON.stringify(preview.body)).not.toContain('CANARIO');
     // The preview wrote nothing.
     expect(await prisma.workPractice.count()).toBe(0);
@@ -168,6 +199,8 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     // An orphan left by an apply cut short before its commit, under a version's id: written over, never in the way.
     const reader = await AesZipReader.open(archive, PASSWORD, { strict: true });
     const work = JSON.parse((await reader.read(reader.entry('lexcraft-work.json')!, 50_000_000)).toString('utf8'));
+    const notice = (await reader.read(reader.entry('LEGGIMI.txt')!, 1_000_000)).toString('utf8');
+    expect(notice).toMatch(/D-002-bozza\.pdf\r\n    Atto \[PROVA\] \(annotato\)\.pdf  \(bozza non ancora salvata come versione/);
     await reader.close();
     fs.mkdirSync(process.env.WORK_FILES_DIR as string, { recursive: true });
     fs.writeFileSync(path.join(process.env.WORK_FILES_DIR as string, work.files[0].id), 'orfano');
@@ -188,7 +221,9 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     expect((await api.post(`/archive/import/${preview.body.previewId}/apply`, {})).body.error).toBe('archive_preview_gone');
 
     // The documents open with this computer's keys.
-    const [document] = (await api.get(`/documents?practice=${exported.practice}`)).body.documents as Array<{ id: string }>;
+    const documents = (await api.get(`/documents?practice=${exported.practice}`)).body.documents as Array<{ id: string; madeBy: string | null; actType: string | null }>;
+    const document = documents.find((one) => one.madeBy === null)!;
+    expect(document.actType).toBe('memoria');
     const content = await request(app).get(`/api/work/documents/${document.id}/content`).set(authHeader(api.user)).buffer(true).parse((res, done) => {
       const parts: Buffer[] = [];
       res.on('data', (chunk: Buffer) => parts.push(chunk));
@@ -203,12 +238,47 @@ describe.skipIf(!onLocalFile)('«Importa tutto», on another computer', () => {
     });
     expect(Buffer.from(download.body as Buffer).equals(PDF2)).toBe(true);
 
+    // The annotated copy still names its original, and its draft goes on where it stopped; the next launch makes it a version.
+    const copy = documents.find((one) => one.madeBy === 'annotations')!;
+    expect(copy).toMatchObject({ copyOf: { id: document.id, number: 1, state: 'live' } });
+    expect((await api.get(`/documents/${copy.id}/editing`)).body).toMatchObject({ from: 'draft', number: 1, editor: 'pdfcraft' });
+    const { recoverDrafts } = await import('../../src/work/documents/recoverDrafts');
+    expect(await recoverDrafts(() => undefined)).toBe(1);
+    const recovered = await request(app).get(`/api/work/documents/${copy.id}/content`).set(authHeader(api.user)).buffer(true).parse((res, done) => {
+      const parts: Buffer[] = [];
+      res.on('data', (chunk: Buffer) => parts.push(chunk));
+      res.on('end', () => done(null, Buffer.concat(parts)));
+    });
+    expect(Buffer.from(recovered.body as Buffer).equals(DRAFT)).toBe(true);
+
     // A code is never given twice: the next practice follows the archive's.
     const next = await api.post('/practices', {});
     expect(next.status).toBe(201);
     expect(next.body.code).not.toBe(exported.practice);
     // The catalogue's rules are there.
     expect(await prisma.workRule.count({ where: { origin: 'lexcraft' } })).toBeGreaterThan(0);
+  });
+
+  it('brings in an archive made before the drafts, and one with none', async () => {
+    const noDraft = (work: Record<string, any>) => {
+      work.files = work.files.filter((file: { kind: string }) => file.kind !== 'draft');
+      work.tables.WorkDocumentDraft = { dates: [], bytes: [], rows: [] };
+    };
+    const before = await rewrite(archive, (work) => {
+      noDraft(work);
+      delete work.tables.WorkDocumentDraft;
+      work.version = 1;
+    });
+    for (const [source, name] of [[before, 'secondo'], [await rewrite(archive, noDraft), 'terzo']] as const) {
+      const api = await lawyer(name);
+      const preview = await pickWith(api, '/archive/import/preview', { password: PASSWORD }, source);
+      expect(preview.body).toMatchObject({ badFiles: 0, canApply: true });
+      expect((await api.post(`/archive/import/${preview.body.previewId}/apply`, {})).status).toBe(200);
+      expect(await prisma.workDocumentVersion.count()).toBe(2);
+      expect(await prisma.workDocumentDraft.count()).toBe(0);
+      await emptyWork();
+      newStores();
+    }
   });
 
   it('uses the password the shell’s keychain keeps, when asked, and only then', async () => {

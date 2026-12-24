@@ -89,7 +89,7 @@ checks none of them.
 |---|---|---|
 | MERL-T (`merlt-api`, `merlt-worker`) | FastAPI + RQ containers on the same host (`infra/compose.yml`, profile `merlt`). Every port is bound to `127.0.0.1` | Everything listed per consent level below, stored in its own Postgres, FalkorDB, Qdrant and the `merlt_uploads` volume |
 | OpenRouter (`openrouter.ai`) | The LLM API the experts, the synthesizer and the note extractor call, with `OPENROUTER_API_KEY`. Every call asks for providers that neither train on the text nor keep it (`provider.data_collection: "deny"`, `provider.zdr: true`, G-456); a model with no such provider is refused | Q&A questions with the retrieved legal context, and the text of uploaded notes during extraction |
-| `mcp-legal-it` | An MCP server of Italian legal tools, vendored as the git submodule `vendor/mcp-legal-it` and run as a container | Tool arguments the LLM derives from the question (search terms, references). The public sources it queries in turn are defined by the submodule, not by this repository |
+| `mcp-legal-it` | An MCP server of Italian legal tools, vendored as the git submodule `vendor/mcp-legal-it` and run as a container | Tool arguments the LLM derives from the question (search terms, references). The public sources it queries in turn are defined by the submodule, not by this repository; since its 3.0 Brocardi is off there by default |
 
 What leaves depends on the consent level. The BFF stores it
 (`MerltUserPreference`: `none`, `basic`, `full`) and enforces it on every
@@ -176,4 +176,7 @@ verification is never switched off. The rotation procedure is in that file.
 
 ## Reporting
 
-Open a private issue or contact the maintainer directly.
+Do not open a public issue. Use GitHub's private channel:
+[report a vulnerability](https://github.com/LexCraft-IT/lexcraft-core/security/advisories/new). Only the
+maintainers read it. What to write is in the organization's
+[security policy](https://github.com/LexCraft-IT/.github/blob/main/SECURITY.md).

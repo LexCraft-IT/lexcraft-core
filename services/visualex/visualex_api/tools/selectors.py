@@ -25,6 +25,7 @@ class NormattivaSelectors:
     AKN_ARTICLE_NUMBER = "article-num-akn"
     AKN_ARTICLE_TITLE = "article-heading-akn"
     AKN_COMMA_DIV = "art-comma-div-akn"
+    AKN_BEFORE_COMMI = "article-pre-comma-text-akn"
 
     # AKN Simple format
     AKN_JUST_TEXT = "art-just-text-akn"

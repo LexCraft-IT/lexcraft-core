@@ -1286,6 +1286,8 @@ model SharedEnvironment {
   replacedById   String? @map("replaced_by_id")
   // Set when the admin withdraws it: its author cannot republish it.
   withdrawnByAdminAt DateTime? @map("withdrawn_by_admin_at")
+  // Written with AI: set by an administrator only.
+  aiGenerated Boolean @default(false) @map("ai_generated")
 
   // The dossier it was published from (one Forum item per dossier). Owner-only:
   // never part of the content nor of any answer to someone else.
@@ -1530,6 +1532,8 @@ model LingoCard {
   // The connected application that created the card (Claude Code, LibreLex), as on DossierItem.
   createdByClientId   String?        @map("created_by_client_id")
   createdByClientName String?        @map("created_by_client_name")
+  // Written with AI: decided by the server, never by the author, and never cleared by an edit or a validation.
+  generataConIa        Boolean          @default(false) @map("generata_con_ia")
   // How the card is asked (T209). `vero`: the statement's truth, set exactly for VERO_FALSO (a CHECK).
   formato              LingoCardFormato @default(DOMANDA_RISPOSTA)
   vero                 Boolean?
@@ -2318,6 +2322,10 @@ model OAuthGrant {
   // without the texts. A lower version never receives a note's text until reconnected (G-381 (b); the grants that held
   // `dossier:text` when the column came were given 1, G-385).
   textConsentVersion Int? @map("text_consent_version")
+  // The words of `community:write` last accepted (`COMMUNITY_CONSENT_VERSION`) and when: a record. Whether the
+  // permission holds is `scopes`' to say; a withdrawal leaves these two as they are.
+  communityConsentAt      DateTime? @map("community_consent_at") @db.Timestamptz(6)
+  communityConsentVersion Int?      @map("community_consent_version")
 
   user   User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
   client OAuthClient              @relation(fields: [clientId], references: [id], onDelete: Cascade)

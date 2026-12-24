@@ -15,8 +15,8 @@
 # Hardening (spec section 8, H2): the application modules and MERL-T run with every
 # capability dropped and no way to gain privileges (measured: MERL-T is healthy that
 # way). The stores keep the defaults: their entrypoints chown and then drop privileges
-# themselves. `mcp-legal-it` still runs as root inside its container (its Dockerfile
-# is in the submodule), capabilities dropped; a normal user is for that repository.
+# themselves. `mcp-legal-it` runs as a user of its own since its 3.0 (its Dockerfile is in
+# the submodule).
 # `data` is not `internal`: the stores publish on the loopback for the backup tool, and
 # Docker does not publish ports of a container that is on internal networks only.
 #

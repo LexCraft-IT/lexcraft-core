@@ -1,4 +1,5 @@
 import { Router, type Request } from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { z } from 'zod';
 import { authenticate } from '../middleware/auth';
 import { AppError } from '../middleware/errorHandler';
@@ -19,8 +20,9 @@ router.use(authenticate);
 
 const userId = (req: Request): string => req.user!.id;
 // `deviceName`: the name the lawyer gives the desktop app's device on the consent page (G-679, D5); ignored for any
-// other client, whose name is its own.
-const decisionSchema = z.object({ approve: z.boolean(), allowDelete: z.boolean().optional(), deviceName: z.string().max(200).optional() }).strict();
+// other client, whose name is its own. `communityConsentVersion`: the box «Voglio pubblicare nella comunità…» ticked, with
+// the version of the words the page showed (G-851); absent when it is not.
+const decisionSchema = z.object({ approve: z.boolean(), allowDelete: z.boolean().optional(), deviceName: z.string().max(200).optional(), communityConsentVersion: z.number().int().optional() }).strict();
 const permissionSchema = z.object({ canDelete: z.boolean() }).strict();
 
 router.get('/requests/:id', async (req, res) => {
@@ -28,10 +30,12 @@ router.get('/requests/:id', async (req, res) => {
   res.json(await readAuthorizationRequest(req.params.id, userId(req)));
 });
 
-router.post('/requests/:id/decision', async (req, res) => {
-  const { approve, allowDelete, deviceName } = decisionSchema.parse(req.body);
+// A person decides a handful of connections; the server-wide limiters (app.ts) count them too. This one is the route's own.
+const decisionLimit = rateLimit({ windowMs: 15 * 60 * 1000, max: 100, standardHeaders: true, legacyHeaders: false, message: { detail: 'Troppe richieste. Riprova tra poco.' } });
+router.post('/requests/:id/decision', decisionLimit, async (req, res) => {
+  const { approve, allowDelete, deviceName, communityConsentVersion } = decisionSchema.parse(req.body);
   res.setHeader('Cache-Control', 'no-store');
-  res.json(await decideAuthorizationRequest(oauthConfig, req.params.id, userId(req), approve, allowDelete ?? false, deviceName));
+  res.json(await decideAuthorizationRequest(oauthConfig, req.params.id, userId(req), approve, allowDelete ?? false, deviceName, communityConsentVersion));
 });
 
 router.get('/grants', async (req, res) => {

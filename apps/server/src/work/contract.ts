@@ -14,6 +14,7 @@ import type { LinkedTask } from './service/linkedTasks';
 import type { feesView, practiceAccounts, toBillView } from './service/accounts';
 import type { createCollection, listCollections, restoreCollection, updateCollection } from './service/collections';
 import type { createEntry, hoursView, listEntries, restoreEntry, updateEntry } from './service/entries';
+import type { commitDraft, editing, holdDraft, putDraft } from './service/documentDrafts';
 import type { addDocumentVersion, documentPreview, documentsSummary, documentText, getDocument, importDocument, listDocuments, restoreDocument, updateDocument } from './service/documents';
 import type { createTemplate, getTemplate, updateTemplate } from './service/documentTemplates';
 import type { getLetterhead } from './service/letterhead';
@@ -783,7 +784,17 @@ export interface DocumentVersion {
   createdAt: string;
   /** The template it was made from (its uuid, or the key of one of the app's); null: a file brought in, or a template gone for good. */
   template: { id: string; name: string; number: number } | null;
+  /** How the version came to be (editor spec §2, §5): null is a file brought in or uploaded. */
+  source: VersionSource | null;
+  /** The version it was edited or copied from. */
+  baseNumber: number | null;
+  /** The signature its bytes carry, read when the version is written; null: none found, or not read yet (PR 5). */
+  signature: 'pades' | 'cades' | 'xades' | null;
 }
+/** How a version came to be (editor spec §9). */
+export type VersionSource = 'editor-close' | 'editor-manual' | 'editor-recovered' | 'copy' | 'signature';
+/** The kind of act of D.M. 110/2023 a document is (editor spec §7); null: none chosen. */
+export type ActType = 'atto-introduttivo' | 'memoria' | 'note-127-ter';
 
 export interface Document {
   id: string;
@@ -805,10 +816,51 @@ export interface Document {
   preview: DocumentPreviewKind | null;
   createdAt: string;
   updatedAt: string;
+  /** The document and version this one was made from; `deleted`: it is gone for good (its id stays, naming nothing). */
+  copyOf: { id: string; number: number; state: 'live' | 'trashed' | 'deleted' } | null;
+  /** `annotations`: a PDF's annotated copy; `pdf`: a Word document exported to PDF; null for anything else. */
+  madeBy: 'annotations' | 'pdf' | null;
+  actType: ActType | null;
 }
 /** `GET /documents/:id` and the answer of every write on a document. The newest version first. */
 export interface DocumentDetail extends Document {
   versions: DocumentVersion[];
+  /** The documents made from this one (editor spec §5, §6): live and trashed, never those deleted for good. `number`: the version they were made from. */
+  copies: Array<{ id: string; number: number; madeBy: 'annotations' | 'pdf'; trashed: boolean }>;
+}
+/** `GET /documents/:id/editing`: what the editor opens (editor spec §2.3, §5, §9). */
+export interface Editing {
+  document: DocumentDetail;
+  from: 'draft' | 'version';
+  /** The document's draft, to name when this session goes on with it or discards it; null: none. With `from: 'version'`, one no editor opens. */
+  draft: string | null;
+  /** The version the content is: the current one, or, from a draft, the one the editing started from. */
+  number: number;
+  readOnly: boolean;
+  heldBy: 'other-session' | null;
+  editor: 'wordcraft' | 'pdfcraft' | null;
+  /** For an original PDF: its annotated copy of the current version, if made. */
+  copy: { id: string; number: number; trashed: boolean } | null;
+  /** The limit of D.M. 110/2023 for the kind of act chosen; null when none is. */
+  limit: { actType: ActType; characters: 80000 | 50000 | 10000; applies: 'yes' | 'no' | 'unknown' } | null;
+}
+/** `PUT /documents/:id/draft`. */
+export interface DraftSaved {
+  draft: { id: string; size: number; updatedAt: string };
+  document: DocumentDetail;
+}
+/** `POST /documents/:id/draft/hold`: until when the session holds the draft; null when there is no draft to hold. */
+export interface DraftHold {
+  heldUntil: string | null;
+}
+/** `POST /documents/:id/draft/commit`. */
+export interface DraftCommitInput {
+  session: string;
+  /** Higher at every save, commit and discard of the session. */
+  seq: number;
+  version: number;
+  note?: string | null;
+  source: 'editor-close' | 'editor-manual';
 }
 /** The fields of `POST /documents` (multipart text, beside the part `file`). */
 export interface DocumentInput {
@@ -823,7 +875,7 @@ export interface DocumentInput {
   date?: Day;
 }
 /** `PATCH /documents/:id`. */
-export type DocumentPatch = Partial<Omit<DocumentInput, 'practice'>> & { version: number };
+export type DocumentPatch = Partial<Omit<DocumentInput, 'practice'>> & { version: number; /** The kind of act, for the limit of D.M. 110/2023 (editor spec §7); null: none. */ actType?: ActType | null };
 /** The fields of `POST /documents/:id/versions` (multipart text, beside the part `file`). */
 export interface DocumentVersionInput {
   version: number;
@@ -1051,6 +1103,10 @@ export type ContractHolds = [
   Holds<Answer<typeof updateDocument>, DocumentDetail>,
   Holds<Answer<typeof restoreDocument>, DocumentDetail>,
   Holds<Answer<typeof addDocumentVersion>, DocumentDetail>,
+  Holds<Answer<typeof editing>, Editing>,
+  Holds<Answer<typeof putDraft>, DraftSaved>,
+  Holds<Answer<typeof holdDraft>, DraftHold>,
+  Holds<Answer<typeof commitDraft>, DocumentDetail>,
   Holds<Answer<typeof documentsSummary>, DocumentsSummary>,
   Holds<Answer<typeof documentPreview>, DocumentPreview>,
   Holds<Answer<typeof documentText>, DocumentText>,
@@ -1087,4 +1143,4 @@ export type ContractHolds = [
   Holds<Answer<typeof listTaskAssignees>, TaskAssignees>,
 ];
 /** Used, so that an unused type is not what hides a failed check: every entry is `true`, or the file does not compile. */
-export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+export const CONTRACT_HOLDS: ContractHolds = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];

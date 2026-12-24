@@ -763,3 +763,42 @@ describe('the migration that keeps the notes and highlights of a deleted bookmar
     after.close();
   });
 });
+
+describe('the migration of the document editor, on a file with documents in it', () => {
+  const EDITOR = SHIPPED.find((name) => name.endsWith('_work_document_editor')) ?? 'no work_document_editor migration';
+
+  it('keeps every document and version as it was, their links and their cascades, and guards the new columns', () => {
+    const sqlDir = m1SqlDir();
+    const local = localPaths(sqlDir);
+    cleanups.push(() => local.remove());
+    migrateLocal(local);
+    shipInto(sqlDir, SHIPPED.slice(0, SHIPPED.indexOf(EDITOR)));
+    migrateLocal(local);
+    const key = Buffer.from([0, 1, 2, 255]);
+    const before = open(local);
+    insert(before, 'users', { id: 'u-1', email: 'a@example.invalid', username: 'a', password: 'x', updated_at: NOW });
+    insert(before, 'dossiers', { id: 'd-1', name: 'Pratica', user_id: 'u-1', updated_at: NOW });
+    insert(before, 'work_registers', { id: 'r-1', user_id: 'u-1', name: 'Registro principale', kind: 'main', updated_at: NOW });
+    insert(before, 'work_practices', { id: 'p-1', register_id: 'r-1', dossier_id: 'd-1', code: 'P-001', updated_at: NOW });
+    insert(before, 'work_documents', { id: 'doc-1', register_id: 'r-1', practice_id: 'p-1', name: '[PROVA] atto.docx', folder: 'Atti', date: '2026-12-14', version: 3, created_at: NOW, updated_at: NOW });
+    insert(before, 'work_documents', { id: 'doc-2', register_id: 'r-1', practice_id: 'p-1', name: '[PROVA] nel cestino.pdf', date: '2026-12-14', deleted_at: NOW, updated_at: NOW });
+    insert(before, 'work_document_versions', { id: 'v-1', register_id: 'r-1', document_id: 'doc-1', number: 1, file_name: 'atto.docx', size: 10, sha256: 'a'.repeat(64), wrapped_key: key, note: 'prima', preview: 'docx', template_key: 'diffida', template_number: 1, updated_at: NOW });
+    insert(before, 'work_document_versions', { id: 'v-2', register_id: 'r-1', document_id: 'doc-1', number: 2, file_name: 'atto.docx', size: 11, sha256: 'b'.repeat(64), wrapped_key: key, updated_at: NOW });
+    const all = (db: Database.Database, table: string) => db.prepare(`SELECT * FROM "${table}" ORDER BY id`).all() as Record<string, unknown>[];
+    const was = { documents: all(before, 'work_documents'), versions: all(before, 'work_document_versions') };
+    before.close();
+
+    shipInto(sqlDir, [EDITOR]);
+    expect(migrateLocal(local).applied).toEqual([EDITOR]);
+    const db = open(local);
+    expect(all(db, 'work_documents')).toEqual(was.documents.map((row) => ({ ...row, copy_of_id: null, copy_of_number: null, made_by: null, act_type: null })));
+    expect(all(db, 'work_document_versions')).toEqual(was.versions.map((row) => ({ ...row, source: null, base_number: null, signature: null })));
+    expect(db.pragma('foreign_key_check')).toEqual([]);
+    expect(() => db.prepare(`UPDATE work_documents SET act_type = 'sentenza'`).run()).toThrow(/work_documents_act_type_check/);
+    expect(() => db.prepare(`UPDATE work_document_versions SET source = 'altro'`).run()).toThrow(/work_document_versions_source_check/);
+    expect(() => insert(db, 'work_document_versions', { id: 'v-3', register_id: 'r-1', document_id: 'doc-1', number: 2, file_name: 'x', size: 1, sha256: 'c', wrapped_key: key, updated_at: NOW })).toThrow(/UNIQUE/);
+    db.prepare(`DELETE FROM work_documents WHERE id = 'doc-1'`).run();
+    expect(all(db, 'work_document_versions')).toEqual([]);
+    db.close();
+  });
+});

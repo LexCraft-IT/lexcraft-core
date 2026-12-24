@@ -25,14 +25,10 @@ import yaml
 
 from merlt.clients import get_visualex_client
 from merlt.storage.graph.schema import Fonte, Provenance, text_fingerprint
-from merlt.utils.article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE, ARTICLE_ORDINAL_SOURCE
 from merlt.utils.sources import authority, short_from_urn
 
 log = structlog.get_logger()
-
-# The one ordinal table, longest first (a copy of the API's): this private list used to
-# stop at "decies", so "### Art. 25-terdecies" was read as no article at all.
-_SUFFIX_ALT = ARTICLE_SUFFIX_ALTERNATION
 
 # Separator between "Art. N" and the rubrica: em dash (U+2014), en dash
 # (U+2013), or a plain hyphen. The rubrica itself may or may not be
@@ -46,7 +42,7 @@ _DASH_CHARS = "—–-"
 # `#### CAPO ...` heading never matches this (see `_GENERIC_HEADING_RE`
 # below for how those are skipped instead of folded into article text).
 _ARTICLE_HEADING_RE = re.compile(
-    r"^###\s+Art\.?\s*(?P<num>\d+(?:[\s_-]?(?:" + _SUFFIX_ALT + r"))?)\.?"
+    r"^###\s+Art\.?\s*(?P<num>" + ARTICLE_NUMBER_SOURCE + r")\.?"
     r"(?:\s*[" + _DASH_CHARS + r"]\s*(?P<rubrica>.+?)\s*)?$",
     re.IGNORECASE,
 )
@@ -65,7 +61,7 @@ _GENERIC_HEADING_RE = re.compile(r"^#{1,6}\s+\S")
 
 # `[art. 10](urn:nir:...;123#art_10)` or `[art. 10](https://www.normattiva.it/...#art_10)`
 _LINK_RE = re.compile(
-    r"\[[^\]]*\]\((?P<base>[^)#]+)#art_(?P<num>\d+(?:[\s_-](?:" + _SUFFIX_ALT + r"))?)\)",
+    r"\[[^\]]*\]\((?P<base>[^)#]+)#art_(?P<num>" + ARTICLE_NUMBER_SOURCE + r")\)",
     re.IGNORECASE,
 )
 
@@ -81,11 +77,11 @@ def _normalize_article_number(raw: str) -> str:
     uses a different, concatenated form (see `_urn_article_suffix`).
     """
     raw = raw.strip()
-    m = re.match(r"^(\d+)\s*[\s_-]?\s*(" + _SUFFIX_ALT + r")?$", raw, re.IGNORECASE)
-    if not m:
+    if not re.fullmatch(ARTICLE_NUMBER_SOURCE, raw, re.IGNORECASE):
         return raw.replace(" ", "").replace("_", "-")
-    digits, suffix = m.group(1), m.group(2)
-    return f"{digits}-{suffix.lower()}" if suffix else digits
+    # «648 ter.1», «60_bis.4-bis»: each ordinal joined to its number by one hyphen
+    raw = re.sub(r"(\d)[\s_-]*(" + ARTICLE_ORDINAL_SOURCE + r")", r"\1-\2", raw, flags=re.IGNORECASE)
+    return re.sub(r"\s+", "-", raw).lower()
 
 
 def _urn_article_suffix(numero: str) -> str:

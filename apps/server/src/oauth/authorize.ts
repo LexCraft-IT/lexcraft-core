@@ -35,7 +35,8 @@ export function requestedScopes(scopes: string[] | undefined): string[] {
 }
 
 /**
- * The scopes of a desktop request (G-659): the sources' scope, always, and the community's glosse read-only if asked;
+ * The scopes of a desktop request (G-659): the sources' scope, always, the community's glosse read-only if asked, and
+ * publishing in the community (G-850) if asked, which the consent page then offers as a box and never grants by itself;
  * anything else is refused, so the desktop app can never be granted a permission over the user's data.
  */
 export function requestedSourcesScopes(scopes: string[] | undefined): string[] {

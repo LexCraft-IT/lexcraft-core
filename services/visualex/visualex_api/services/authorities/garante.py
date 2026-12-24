@@ -16,8 +16,10 @@ as markdown or cut to a length.
   provvedimenti n. 112 del 30 marzo 2023». Its identity is that number and that date (the owner,
   13 October 2026). The date is read from the page, so that the same measure has the same
   identity however it was reached: the register line's, or the title's when the line's is not a
-  day (the source has typing mistakes there: «30 diembre 2011»). With neither, the document is
-  read and has no identity.
+  day (the source has typing mistakes there: «30 diembre 2011»). With neither, the line is read
+  once more with its no-break spaces as plain ones: last, so that a measure the title already
+  dated keeps the key it was saved under. Failing that too, the document is read and has no
+  identity.
 - **The text** (root rule 23) is the measure from its register line on. The lines above it are
   the portal's: links to press releases and to other documents, which grow over time, the web
   document number, the title. They are served apart as `intestazione` and take no mark. A
@@ -267,18 +269,18 @@ def _line_day(tail: str) -> str | None:
     return _day(found) if found else None
 
 
-def _register(parts: list[str]) -> tuple[int, str, str | None] | None:
+def _register(parts: list[str]) -> tuple[int, str, str] | None:
     """Where the measure begins: the index of its register line's block, the number it says and
-    the day it says (None when that is not a day)."""
+    the words after «del», where its day is."""
     for index, block in enumerate(parts):
         whole = _REGISTER.fullmatch(block)
         if whole:
-            return index, whole.group(1), _line_day(whole.group(2))
+            return index, whole.group(1), whole.group(2)
         # «Registro dei provvedimenti» and «n. 112 del …» as two paragraphs
         if _REGISTER_ALONE.fullmatch(block) and index + 1 < len(parts):
             following = _NUMBER_LINE.fullmatch(parts[index + 1])
             if following:
-                return index, following.group(1), _line_day(following.group(2))
+                return index, following.group(1), following.group(2)
     return None
 
 
@@ -306,11 +308,13 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
         if title_day is not None and "1997-01-01" <= title_day <= today.isoformat():
             measure.identita = Identity(GARANTE, None, title_day, docweb=docweb)
         return measure
-    index, raw_number, line_day = register
+    index, raw_number, tail = register
     measure.intestazione = join(parts[:index]) or None
     measure.testo = join(parts[index:])
     numero = str(int(raw_number))
-    day = line_day or title_day
+    # `_DATE` knows ASCII spaces only. The tolerant reading comes last: before the title's day it
+    # would change the key of measures already saved. It touches a copy, never the text (rule 23).
+    day = _line_day(tail) or title_day or _line_day(_clean(tail))
     if day is not None and NUMERO_REGISTRO.fullmatch(numero) and "1997-01-01" <= day <= today.isoformat():
         measure.identita = Identity(GARANTE, numero, day)
         measure.data = day

@@ -52,6 +52,7 @@ router.get('/admin/shared-environment-reports', requireAdmin, controller.getRepo
 router.put('/admin/shared-environment-reports/:id', requireAdmin, controller.updateReportStatus);
 router.get('/admin/shared-environments', requireAdmin, controller.adminListEnvironments);
 router.post('/admin/shared-environments/:id/withdraw', requireAdmin, controller.adminWithdrawEnvironment);
+router.put('/admin/shared-environments/:id/ai-generated', requireAdmin, controller.adminSetAiGenerated);
 router.post('/admin/shared-environments/:id/republish', requireAdmin, controller.adminRepublishEnvironment);
 router.delete('/admin/shared-environments/:id', requireAdmin, controller.adminDeleteEnvironment);
 router.get('/admin/forum-blocks', requireAdmin, controller.adminListForumBlocks);

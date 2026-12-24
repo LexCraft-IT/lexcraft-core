@@ -28,6 +28,7 @@ from visualex_api.tools.config import (
 from visualex_api.tools import config as tools_config
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.services.http_client import http_client
+from visualex_api.services.normattiva_identity import another_article
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
@@ -52,6 +53,7 @@ from visualex_api.services.normattiva_validity import (
     upcoming_change,
     versions_between,
 )
+from visualex_api.services.normattiva_completeness import missing_text
 from visualex_api.services.normattiva_notes import extract_update_notes, update_notes_fields
 from visualex_api.services.normattiva_parts import (
     PART_KEY_MARK, article_page_key, extract_parts, normalize_comma, normalize_range, parts_fields,
@@ -95,6 +97,7 @@ from visualex_api.tools.changelog import build_changelog, changelog_boundary, SC
 from visualex_api.tools.failure_log import failure
 from visualex_api.tools.exceptions import (
     IndexUnavailableError,
+    WrongArticleError,
     ValidationError,
     ResourceNotFoundError,
     ArticleNotInActError,
@@ -332,10 +335,13 @@ eurlex_scraper = EurlexScraper()
 # /health/detailed probes three live sources on the shared throttled client; the
 # frontend banner polls it, so N open tabs multiply that
 # load. One cached result is shared by every caller for HEALTH_DETAILED_TTL
-# seconds, with a lock so concurrent cold callers trigger a single probe
-# instead of one each. Module-level (like the scrapers above): there is one
+# seconds (a failing one for HEALTH_ERROR_TTL at most), with a lock so concurrent
+# cold callers trigger a single probe instead of one each. Module-level (like the scrapers above): there is one
 # NormaController instance in the running process.
-_health_detailed_cache: dict = {'response': None, 'status_code': None, 'expires_at': 0.0}
+_health_detailed_cache: dict = {'response': None, 'status_code': None, 'expires_at': 0.0, 'ttl': 0.0}
+# Seconds a result with a source down is kept: shorter than a good one, so a source that is back
+# is not shown as down for two minutes, and long enough that callers do not hammer it.
+HEALTH_ERROR_TTL = 30.0
 _health_detailed_lock = asyncio.Lock()
 
 
@@ -464,6 +470,24 @@ def _read_page_extras(raw, article, tree_raw=None):
         log.warning("Article parts could not be read", **failure(exc))
         parts = None
     return notes, parts
+
+
+def _read_missing_text(raw, article_text, extract):
+    """What the text of this page lacks of the article it prints (`normattiva_completeness`), or
+    None when it is whole or the page could not be read this way.
+
+    The served text can be older than the page (the text is kept in memory for a day, the page can be
+    written again meanwhile): what differs between two versions is not missing. So a text that seems to
+    lack words is asked of the page itself (`extract`), and the answer is about the page alone, as
+    `PAGE_MEMO` keeps it.
+    """
+    try:
+        if not isinstance(article_text, str) or missing_text(raw, article_text) is None:
+            return None
+        return missing_text(raw, extract(raw))
+    except Exception as exc:  # noqa: BLE001 - best effort by contract
+        log.warning("Text completeness could not be checked", **failure(exc))
+        return None
 
 
 # The codes whose article pages were measured to carry the act's index identically, annex
@@ -1205,8 +1229,9 @@ class NormaController:
             # Kept for the read only when the act holds that article where it was asked: for an
             # article it does not hold, Normattiva answers another page (art. 1), which must never
             # be stored under this article's address.
+            # It can answer art. 1 for an article the act does hold, too (`normattiva_identity`).
             wanted = comparable_article_key(article)
-            if entries and any(
+            if entries and another_article(page, article, urn) is None and any(
                     isinstance(entry, dict) and str(entry.get('allegato') or '') == str(annex or '')
                     and comparable_article_key(entry.get('numero', '')) == wanted
                     for entry in entries):
@@ -1561,6 +1586,9 @@ class NormaController:
             page = await scraper.request_document(url, source="normattiva")
             if not page:
                 return False
+            # Another article's page is never kept (`normattiva_identity`): the right one, or none.
+            if nv is not None and isinstance(scraper, NormattivaScraper):
+                page = await scraper._the_article(page, nv, url)
             await cache.set(url, page)
             return True
         except Exception as exc:  # noqa: BLE001 - the text already read still stands
@@ -1590,16 +1618,17 @@ class NormaController:
             return {}
         if text_source_of(article_text) == 'akn':
             return {**update_notes_fields(None, akn_text=True), **parts_fields(None)}
-        notes = parts = None
+        notes = parts = missing = None
         try:
             cache = getattr(scraper, 'cache', None)
             if cache is not None and url and PART_KEY_MARK not in url:
                 # Read once per stored page (`page_memo`), not at every read of the article.
                 extras = await PAGE_MEMO.derive(
                     cache, url, "extras", (nv.numero_articolo,),
-                    lambda raw: _read_page_extras(raw, nv.numero_articolo))
+                    lambda raw: (*_read_page_extras(raw, nv.numero_articolo),
+                                 _read_missing_text(raw, article_text, scraper.estrai_testo)))
                 if extras is not None:
-                    notes, parts = extras
+                    notes, parts, missing = extras
                 if parts is None:
                     # A fragment carries no index: its parts were read from its act's (G-652).
                     meta = await cache.get(fragment_meta_key(url))
@@ -1611,10 +1640,16 @@ class NormaController:
                 tree_raw = await cache.get(article_page_key(url)) if raw and PART_KEY_MARK in url else None
                 if isinstance(raw, str) and raw:
                     notes, parts = await asyncio.to_thread(_read_page_extras, raw, nv.numero_articolo, tree_raw)
+                    missing = await asyncio.to_thread(_read_missing_text, raw, article_text, scraper.estrai_testo)
         except Exception as exc:  # noqa: BLE001 - best effort: the text already read stands
             log.warning("Page extras could not be read", **failure(exc))
             log.debug("Page extras could not be read", url=str(url)[:100])
         fields = {**update_notes_fields(notes), **parts_fields(parts)}
+        if missing:
+            # Words of the article the page prints and the text lacks: never served in silence.
+            fields['testo_mancante'] = missing
+            if missing == 'testo':
+                fields['testo_parziale'] = True
         # What the Corte costituzionale declared, read from those notes: the page says «in vigore»
         # for an article the Court struck down (art. 559 c.p.), and a reader must be told (F2).
         try:
@@ -1671,8 +1706,9 @@ class NormaController:
             status = 400
         elif isinstance(exc, RateLimitExceededError):
             status = 429
-        elif isinstance(exc, IndexUnavailableError):
-            # The act's index could not be read: the request may work later.
+        elif isinstance(exc, (IndexUnavailableError, WrongArticleError)):
+            # The act's index could not be read, or the source answered another article: the
+            # request may work later.
             status = 503
         else:
             status = 500
@@ -2742,7 +2778,9 @@ class NormaController:
         Cached for HEALTH_DETAILED_TTL seconds (read at call time, like
         AKN_ENABLED) so the frontend's polling banner does not multiply the
         three live probes by every open tab. A failing probe is cached too,
-        so a flapping source does not get hammered by repeated callers.
+        so a flapping source does not get hammered by repeated callers, but for
+        HEALTH_ERROR_TTL seconds at most. `cache_ttl_seconds` is the time this
+        result is kept.
         """
         from datetime import datetime, timezone
         import time as time_module
@@ -2753,7 +2791,7 @@ class NormaController:
         if _health_detailed_cache['response'] is not None and now < _health_detailed_cache['expires_at']:
             cached = dict(_health_detailed_cache['response'])
             cached['cached'] = True
-            cached['cache_ttl_seconds'] = ttl
+            cached['cache_ttl_seconds'] = _health_detailed_cache['ttl']
             return jsonify(cached), _health_detailed_cache['status_code']
 
         async with _health_detailed_lock:
@@ -2763,7 +2801,7 @@ class NormaController:
             if _health_detailed_cache['response'] is not None and now < _health_detailed_cache['expires_at']:
                 cached = dict(_health_detailed_cache['response'])
                 cached['cached'] = True
-                cached['cache_ttl_seconds'] = ttl
+                cached['cache_ttl_seconds'] = _health_detailed_cache['ttl']
                 return jsonify(cached), _health_detailed_cache['status_code']
 
             results = {
@@ -2772,10 +2810,12 @@ class NormaController:
                 'services': {}
             }
 
-            # Test Normattiva (fetch homepage with timeout)
+            # Test Normattiva (fetch homepage with timeout). Each probe has a `source` of its own:
+            # the client keeps a Retry-After per source, and one that CELLAR asked for would
+            # hold, or refuse, Normattiva's probe too.
             try:
                 start = time_module.time()
-                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check")
+                await normattiva_scraper.request_document("https://www.normattiva.it", source="health_check_normattiva")
                 latency = time_module.time() - start
                 results['services']['normattiva'] = {
                     'status': 'ok',
@@ -2808,7 +2848,10 @@ class NormaController:
                 results['status'] = 'degraded'
 
             status_code = 200 if results['status'] == 'ok' else 503
+            if status_code != 200:
+                ttl = min(ttl, HEALTH_ERROR_TTL)
 
+            _health_detailed_cache['ttl'] = ttl
             _health_detailed_cache['response'] = results
             _health_detailed_cache['status_code'] = status_code
             # From the end of the probe: measured from its start, a slow probe

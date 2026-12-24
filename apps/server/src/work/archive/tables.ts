@@ -55,6 +55,7 @@ export const EXPORTED = {
   WorkQuote: {},
   WorkDocument: {},
   WorkDocumentVersion: { omit: ['wrappedKey'] },
+  WorkDocumentDraft: { omit: ['wrappedKey'] },
   WorkDocumentTemplate: {},
   WorkDocumentTemplateVersion: {},
   WorkLetterhead: {},

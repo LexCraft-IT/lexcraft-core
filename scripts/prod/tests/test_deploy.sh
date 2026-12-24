@@ -47,6 +47,11 @@ case "$1 $2" in
   "compose version") echo "${STUB_COMPOSE_VERSION:-2.39.4}"; exit 0 ;;
   "volume ls")       [ -e "$STUB_VOLUME" ] && cat "$STUB_VOLUME"; exit "${STUB_VOLUME_LS_EXIT:-0}" ;; # the file holds the names
 esac
+# the database's record of its migrations: names in the file STUB_MIGRATIONS; no file, no table yet
+case "$*" in
+  *" psql "*to_regclass*) [ "${STUB_PSQL_EXIT:-0}" = 0 ] || exit "$STUB_PSQL_EXIT"; if [ -e "${STUB_MIGRATIONS:-}" ]; then echo t; else echo f; fi; exit 0 ;;
+  *" psql "*_prisma_migrations*) cat "$STUB_MIGRATIONS"; exit "${STUB_PSQL_LIST_EXIT:-0}" ;;
+esac
 case "$*" in *--no-recreate*) exit "${STUB_STORES_EXIT:-0}" ;; esac # the start of the stores before a backup
 exit "${STUB_DOCKER_EXIT:-0}"
 EOF
@@ -307,6 +312,42 @@ expect_status nonzero "a failing backup stops the deploy"
 expect_no_log "$d" "--build" "before anything is built"
 expect_out "backup" "and says so"
 expect_out "nothing was built or migrated" "and says what was not done, and not that nothing was changed"
+
+# The way back (--no-pull on an older tag): refused when the database is already past that version.
+d="$(mkrepo wayback)"
+run "$d" scripts/prod/init-env.sh >/dev/null 2>&1
+echo visualex_postgres_data >"$d/volume-exists"
+mkdir -p "$d/apps/server/prisma/migrations/20260101000000_first"
+echo "-- first" >"$d/apps/server/prisma/migrations/20260101000000_first/migration.sql"
+git -C "$d" add -A && git -C "$d" -c user.name=t -c user.email=t@example.invalid commit -q -m "a migration"
+echo 20260101000000_first >"$d/applied.log"
+: >"$d/docker.log"
+EXTRA_ENV="STUB_MIGRATIONS=$d/applied.log"; outcome "$d" scripts/prod/deploy.sh; EXTRA_ENV=""
+expect_status 0 "a version that has every migration the database applied is deployed"
+expect_log "$d" "BACKUP" "after its backup"
+echo 20990101000000_newer >>"$d/applied.log"
+for flags in "" "--no-backup"; do
+  : >"$d/docker.log"
+  # shellcheck disable=SC2086
+  EXTRA_ENV="STUB_MIGRATIONS=$d/applied.log"; outcome "$d" scripts/prod/deploy.sh $flags; EXTRA_ENV=""
+  expect_status nonzero "a version that lacks an applied migration is refused${flags:+ with $flags}"
+  expect_out "20990101000000_newer" "naming the migration"
+  expect_no_out "20260101000000_first" "and not the one it has"
+  expect_out "«Going back»" "and where the way back that is left is written"
+  expect_no_log "$d" "--build" "before anything is built"
+  expect_no_log "$d" "BACKUP" "and before a backup"
+done
+for failure in STUB_PSQL_EXIT=1 STUB_PSQL_LIST_EXIT=1; do
+  : >"$d/docker.log"
+  EXTRA_ENV="STUB_MIGRATIONS=$d/applied.log $failure"; outcome "$d" scripts/prod/deploy.sh; EXTRA_ENV=""
+  expect_status nonzero "when the database's migrations cannot be read, the deploy stops ($failure)"
+  expect_out "cannot read which migrations" "and says so"
+  expect_no_log "$d" "--build" "before anything is built"
+done
+: >"$d/docker.log"
+EXTRA_ENV="STUB_STORES_EXIT=1"; outcome "$d" scripts/prod/deploy.sh --no-backup; EXTRA_ENV=""
+expect_status nonzero "with --no-backup too, a database that does not come up stops the deploy"
+expect_no_log "$d" "--build" "before anything is built"
 
 # The backup is decided on Docker's own answer: an error is never read as "no stack".
 d="$(mkrepo volfail)"
@@ -687,7 +728,7 @@ run "$d" scripts/prod/update.sh develop >/dev/null 2>&1
 outcome "$d" scripts/prod/update.sh main
 expect_status nonzero "a branch that lacks a migration the checked-out version has is refused"
 expect_out "20990101000000_newer" "naming the migration"
-expect_out "restore the backup" "and the way back"
+expect_out "«Going back»" "and the way back"
 [ "$(branch_of "$d")" = develop ] && ok "before the checkout moves" || bad "before the checkout moves ($(branch_of "$d"))"
 
 d="$(mkorigin pulldirty)"

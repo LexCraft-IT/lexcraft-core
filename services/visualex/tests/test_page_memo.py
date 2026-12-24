@@ -181,11 +181,13 @@ async def test_the_validity_is_read_once_per_page_and_day(cache):
 async def test_the_page_extras_are_those_of_the_page_read_once(cache, monkeypatch):
     raw = page("art1284_cc_in_force_update_notes_trimmed.html")
     await cache.set(URL, raw)
-    scraper = NormattivaScraper.__new__(NormattivaScraper)
+    scraper = NormattivaScraper()
     scraper.cache = cache
     nv = SimpleNamespace(numero_articolo="1284", parte=None)
     notes, parts = app_module._read_page_extras(raw, "1284")
     expected = {**app_module.update_notes_fields(notes), **app_module.parts_fields(parts)}
+
+    text = scraper.estrai_testo(raw)  # the page's own text: another would be said incomplete
 
     runs = []
     original = app_module._read_page_extras
@@ -196,7 +198,7 @@ async def test_the_page_extras_are_those_of_the_page_read_once(cache, monkeypatc
 
     monkeypatch.setattr(app_module, "_read_page_extras", counting)
     for _ in range(4):
-        assert await NormaController._page_extras_for(scraper, nv, URL, "testo") == expected
+        assert await NormaController._page_extras_for(scraper, nv, URL, text) == expected
     assert runs == [1]
 
 

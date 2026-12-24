@@ -29,8 +29,14 @@ unavoidable, and it never holds a security fix.
    "Commands"). A branch rebases on `develop` when `develop` moves; it does not
    merge `develop` in.
 4. `git push -u origin feat/thing`, then a pull request into `develop`.
-5. CI must be green: GitHub refuses the merge until every CI job has
-   passed. On the paths in "Review" below, GitHub asks the other developer
+5. CI must be green, every job of it. GitHub refuses the merge only for the
+   checks its ruleset requires; «Local mode», «Server images», «Production
+   deploy scripts and stack», the audits and CodeQL are not among them, so
+   GitHub would let them through red or still running: wait for them, and do
+   not merge on a red one (G-853). On a pull request into `develop`, «Local
+   mode» runs on Linux, and on Windows when it touches what differs between
+   systems; macOS runs after the merge and on a pull request into `main`
+   (`scripts/ci/local_mode_systems.sh`, G-854). On the paths in "Review" below, GitHub asks the other developer
    for a review; it does not wait for it.
 6. Merge it yourself with a merge commit titled `merge: feat/thing — what it
    changes`. The branch is deleted automatically. The title is what the
@@ -114,7 +120,9 @@ that carries its note (G-604).
 
 A release is cut when the owners say so. The checklist, in order:
 
-1. **Suites.** `develop` is green in CI, and every suite in the root
+1. **Suites.** The last commit of `develop` has a complete, green CI run, macOS and
+   Windows included (a newer push cancels the run before it, and a pull request does
+   not run macOS), and every suite in the root
    `CLAUDE.md` ("Commands") passes on a checkout of it — MERL-T's in CI or
    against a disposable database.
 2. **Browser.** A pass on `http://localhost:5173` through the main flows:
@@ -142,7 +150,7 @@ A release is cut when the owners say so. The checklist, in order:
    **The reviews' store:** if `SCHEMA_VERSION` in
    `services/visualex/visualex_api/services/massimario/store.py` changed since the last release, the
    host needs a store of the new schema before the deploy (build it there, or copy one built from the
-   archive: `services/visualex/CLAUDE.md`); until then the panel says the reviews are not available.
+   archive: `docs/api/massimario.md`); until then the panel says the reviews are not available.
    A one-volume build does not read an older schema's store, and deletes it.
 4. **Pull request `develop → main`**, titled `merge: develop — release X.Y.Z`.
    The check "Release source" accepts only `develop` and `hotfix/…` as the
@@ -164,6 +172,36 @@ release when the next one is cut. The preview branch is then deleted. A
 preview carries no migration that `develop` lacks: the deploy refuses to move
 the host to a version without a migration it already applied, so such a
 preview could not go back to the release.
+
+### Going back
+
+To the previous release: `git checkout vX.Y.Z`, `git submodule update --init
+--recursive`, `./start.sh --prod --no-pull`. The deploy asks the database which
+of the server's migrations it has applied and stops, before building, when that
+version lacks one. The check is in the version being deployed, so a tag up to
+v1.88.0 does not make it: compare the migrations by hand before checking it out
+(`git diff --stat vX.Y.Z HEAD -- apps/server/prisma/migrations`). MERL-T's
+tables are not in the check: their changes are recorded in no table.
+
+When it stops, what is left is the backup taken before the migration, and what
+was written since is not in it. `scripts/restore.sh --force` alone is not enough:
+it replaces what the backup holds and leaves, or trips on, the tables that came
+later. The databases are set aside first, not deleted (names for the default
+stack, `visualex`):
+
+```bash
+./start.sh --prod --stop
+docker start visualex-postgres visualex-falkordb visualex-qdrant   # wait until `docker ps` says healthy
+docker exec visualex-postgres psql -U postgres -v ON_ERROR_STOP=1 \
+  -c 'ALTER DATABASE visualex_platform RENAME TO visualex_platform_newer' \
+  -c 'CREATE DATABASE visualex_platform OWNER visualex' \
+  -c 'ALTER DATABASE merlt RENAME TO merlt_newer' \
+  -c 'CREATE DATABASE merlt OWNER merlt'
+scripts/restore.sh <backup folder> --force                          # the graph and the vectors are replaced
+./start.sh --prod --no-pull                                         # with the older tag checked out
+```
+
+Never tried on the real stack (G-857); the Postgres steps were, on a throwaway one.
 
 ## Hotfix
 

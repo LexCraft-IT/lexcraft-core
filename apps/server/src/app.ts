@@ -50,7 +50,9 @@ import { createOAuthRouter } from './routes/oauth';
 import oauthAccountRoutes from './routes/oauthAccount';
 import { oauthConfig } from './oauth/config';
 import { delegatedAuth } from './middleware/delegated';
-import { DESKTOP_COMMUNITY_READ, desktopCommunityRead } from './middleware/desktopToken';
+import {
+  DESKTOP_COMMUNITY_READ, DESKTOP_COMMUNITY_WRITE, DESKTOP_WITHDRAW_PATH, desktopCommunityRead, desktopCommunityWrite, desktopWithdrawCommunity,
+} from './middleware/desktopToken';
 import { TRUST_PROXY } from './lib/trustProxy';
 import { forgetDeadSession, webSession } from './middleware/webSession';
 import { csrfGuard } from './middleware/csrfGuard';
@@ -120,8 +122,11 @@ app.get('/api/features', features);
 app.use('/api', delegatedAuth);
 
 // The desktop app's token on the community's readings (G-659 glosse (b), G-677 feed), before the general limiter so
-// that it counts per user. GET only: a write with it stays what a made-up token is.
+// that it counts per user. GET only; the writes have a list and a permission of their own (G-850), and any other write
+// with it stays what a made-up token is.
 app.get(DESKTOP_COMMUNITY_READ, desktopCommunityRead());
+app.post(DESKTOP_COMMUNITY_WRITE, desktopCommunityWrite());
+app.post(DESKTOP_WITHDRAW_PATH, ...desktopWithdrawCommunity());
 
 // Requests another site starts (CSRF): a write that carries the session cookie, or says it comes from the web,
 // must carry the web's header and a matching origin. After `delegatedAuth`, whose tokens it exempts.

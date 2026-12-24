@@ -12,8 +12,9 @@ export type { ArchiveFile, ArchiveTable, JsonRow } from './rows';
 /**
  * What «Esporta tutto» reads (spec 2026-12-17-desktop-export-all-design.md; plan 2026-12-18 «One read transaction for the
  * rows, the files after it»): every row it writes, in one transaction, so the archive is one moment, and the list of the
- * files to read after it, by their ids. A document's version and an atto's file are written once and never change, so
- * reading them after the transaction reads that moment too. Pure of files: `files.ts` reads them.
+ * files to read after it, by their ids. A document's version and an atto's file are written once and never change, and the
+ * file of an editor's draft replaced meanwhile stays until the export ends (`lock.ts`, `afterArchive`), so reading them
+ * after the transaction reads that moment too. Pure of files: `files.ts` reads them.
  */
 
 export type Collected = {
