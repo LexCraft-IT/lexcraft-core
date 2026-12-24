@@ -12,6 +12,30 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.0] - 2026-12-24
+
+Cards and published dossiers written with AI say so, and a card shows its validators' votes in numbers. The privacy
+notice, version of 24 December 2026, says what leaves the computer when the app reads or publishes in the community.
+Many decisions can be saved in one call, an expired transaction answers 503, and a caught error is logged by its kind
+alone. One migration, 20261223210000_ai_generated_label: two columns with a constant default. No new setting.
+
+Pins: lexcraft-web v1.93.0 (the note 1.92.0), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Features
+
+- feat/ai-generated-label — cards and dossiers say when they are AI generated, with the validation's numbers and the import command (b9855cb14)
+
+### Fixes
+
+- fix/expired-transaction-503 — an expired transaction answers 503 with a clear message (bc9543bbd)
+- fix/decisions-asked-ten-at-a-time — cards saved together with more than ten decisions are no longer refused (25f14d5b0)
+- fix/log-error-kind — a caught error is logged by its kind and code, never whole (ded6abc17)
+
+### Documentation
+
+- docs/sync-2026-12-24 — the architecture, the server's guide and the specs' state as the code is (193f9a10e)
+- docs/privacy-app-community — the privacy notice says what leaves the computer when the app reads or publishes in the community (665802d47)
+
 ## [1.91.0] - 2026-12-24
 
 Articles of Normattiva that lost words, or their rubrica, are read whole, and a text that still lacks words says so with
