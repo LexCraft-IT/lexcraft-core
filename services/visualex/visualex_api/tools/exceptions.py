@@ -14,7 +14,10 @@ Example:
         )
 """
 
+import math
+from datetime import datetime, timezone
 from typing import Optional
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 class VisuaLexError(Exception):
@@ -127,6 +130,26 @@ class NetworkError(ScraperError):
         # The wait the source asked for (429/503) when the client gave up instead of waiting:
         # a caller that asks again itself waits at least this long.
         self.retry_after = retry_after
+
+
+class SourceRefusedError(NetworkError):
+    """The source refused us (403, 429), now or a little while ago: it is not asked again before
+    `retry_at` (services/source_pause.py). The message is for the reader, in Rome's time."""
+    code = 'source_refused'
+
+    def __init__(self, *, status_code: int, retry_after: float, now: float):
+        # to the next whole minute: «dopo le 12:40» is never early
+        self.until = datetime.fromtimestamp(math.ceil((now + retry_after) / 60) * 60, timezone.utc)
+        try:
+            when = f"dopo le {self.until.astimezone(ZoneInfo('Europe/Rome')).strftime('%H:%M')}"
+        except ZoneInfoNotFoundError:  # a computer without the time zones' table
+            when = f"tra {math.ceil(retry_after / 60)} minuti"
+        super().__init__(f"La fonte in questo momento rifiuta le richieste: riprova {when}.",
+                         status_code=status_code, retry_after=retry_after)
+
+    @property
+    def retry_at(self) -> str:
+        return self.until.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
 class DocumentNotFoundError(ScraperError):

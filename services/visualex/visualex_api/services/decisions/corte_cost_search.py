@@ -31,6 +31,7 @@ from pathlib import Path
 import structlog
 
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from .corte_cost import BUNDLES, CorteCostReader, clean, court_head, to_decision
 from .italgiure import fragment_ranges
 
@@ -293,6 +294,6 @@ async def search_corte_cost(mask: Mask, dal: int | None, al: int | None, pagina:
         return {"esito": "fonte_non_raggiungibile", "fonte": "corte_costituzionale"}, 503
     except Exception as exc:  # noqa: BLE001 - the source or the index failed: never an empty list
         log.warning("Corte costituzionale search failed", **failure(exc))
-        return {"esito": "fonte_non_raggiungibile", "fonte": "corte_costituzionale"}, 503
+        return unreachable("corte_costituzionale", exc), 503
     return {"esito": "risultati", "pagina": pagina, "modo": "testo", "archivio": None,
             "archivio_dal": f"{FIRST_YEAR}-01-01", **page}, 200

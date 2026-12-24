@@ -25,6 +25,7 @@ import structlog
 from ..tools.exceptions import (
     DocumentNotFoundError,
     NetworkError,
+    SourceRefusedError,
     RateLimitExceededError,
     ResourceNotFoundError,
     ValidationError,
@@ -94,7 +95,7 @@ async def fetch_element(kind: str, element_id: str) -> dict[str, Any]:
             log.warning("massimario.network_error", attempt=attempt + 1, status=exc.status_code,
                         **failure(exc))
             log.debug("massimario.network_error", url=url)
-            if attempt == INVALID_RETRIES:
+            if attempt == INVALID_RETRIES or isinstance(exc, SourceRefusedError):
                 raise
             # never sooner than the portal asked (the client gives up without waiting it out)
             await asyncio.sleep(max(INVALID_PAUSE * (attempt + 1), exc.retry_after or 0))

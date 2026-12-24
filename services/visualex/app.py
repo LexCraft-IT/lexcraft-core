@@ -82,6 +82,7 @@ from visualex_api.services.decisions.resolver import (
     sweep_decision_caches,
 )
 from visualex_api.tools.urngenerator import URN_TOO_LONG, complete_request_date, export_url, read_request_date, export_version_date, pdf_cache_path
+from visualex_api.services.source_pause import refusal_in, unreachable
 from visualex_api.tools.cache_manager import prune_normattiva_cache
 from visualex_api.tools.page_memo import PAGE_MEMO
 from visualex_api.services.normattiva_fragments import fragment_meta_key
@@ -539,6 +540,15 @@ async def _comma_starts_for(nv, article_text):
     return None
 
 
+def _article_error(exc) -> dict:
+    """What an article that could not be read says. When its source refused us, the words say when to
+    ask again, `code` is `source_refused` and `retry_at` the same instant in UTC."""
+    refusal = None if isinstance(exc, (ResourceNotFoundError, ValidationError)) else refusal_in(exc)
+    if refusal is None:
+        return {'error': str(exc)}
+    return {'error': str(refusal), 'code': refusal.code, 'retry_at': refusal.retry_at}
+
+
 class NormaController:
     def __init__(self, *, cors_origins: list[str] | None = None):
         """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
@@ -696,7 +706,7 @@ class NormaController:
                         else:
                             budget_spent = True
                     except Exception as exc:
-                        result = {'error': str(exc), 'norma_data': nv.to_dict()}
+                        result = {**_article_error(exc), 'norma_data': nv.to_dict()}
                 if budget_spent:
                     # Past the budget: said in a line of its own, with what was not sent, so
                     # the client can show it and ask for the rest; never a silent cut.
@@ -1712,6 +1722,9 @@ class NormaController:
             status = 503
         else:
             status = 500
+        refusal = refusal_in(exc) if status >= 500 else None
+        if refusal:
+            status = 503
         # The class and the place, never the words: a refusal names the norm it refuses
         # («Articolo … non presente in …»), a source's error the address it could not reach.
         log.error("Request failed", endpoint=endpoint, status=status, **failure(exc))
@@ -1724,6 +1737,8 @@ class NormaController:
         # a key that would hide the two above.
         if isinstance(exc, ArticleNotInActError):
             body = {**{k: v for k, v in exc.details.items() if k not in body}, **body}
+        if refusal:
+            body = _article_error(refusal)
         return jsonify(body), status
 
     async def fetch_norma_data(self):
@@ -2099,7 +2114,7 @@ class NormaController:
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))
-                    return {'error': str(exc), 'norma_data': nv.to_dict()}
+                    return {**_article_error(exc), 'norma_data': nv.to_dict()}
 
             results = await asyncio.gather(*(fetch_text(nv) for nv in normavisitate), return_exceptions=True)
             processed_results = []
@@ -2403,7 +2418,7 @@ class NormaController:
             payload = outcome.to_dict()
         except SourceUnavailable as exc:
             log.warning("Decision source unreachable", fonte=exc.fonte, **failure(exc))
-            return jsonify({'esito': 'fonte_non_raggiungibile', 'fonte': exc.fonte}), 503
+            return jsonify(unreachable(exc.fonte, exc)), 503
         except Exception as exc:
             # a bug, never the caller's or the source's fault: a fixed body, the class and the
             # place in the log, the decision at debug
@@ -2739,7 +2754,7 @@ class NormaController:
                     return result
                 except Exception as exc:
                     log.error("Error fetching all data", **failure(exc))
-                    return {'error': str(exc), 'norma_data': nv.to_dict()}
+                    return {**_article_error(exc), 'norma_data': nv.to_dict()}
 
             processed_results = []
             queue_entries = []

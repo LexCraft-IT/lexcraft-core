@@ -113,6 +113,9 @@ class CacheManager:
             "eurlex_dates": _create_cache("eurlex_dates", ttl=7 * 24 * 3600),
             # A found act date never changes: keep it a year (act_dates.py).
             "act_dates": _create_cache("act_dates", ttl=365 * 24 * 3600),
+            # The sites that refused us and until when (services/source_pause.py): each entry has a
+            # lifetime of its own.
+            "source_pauses": _create_cache("source_pauses", ttl=2 * 3600),
             # What citex read in a text, keyed by engine and text (services/citex): it never goes stale.
             "citex": _create_cache("citex", ttl=365 * 24 * 3600),
         }

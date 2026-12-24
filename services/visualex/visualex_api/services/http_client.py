@@ -17,8 +17,9 @@ from ..tools.config import (
     HTTP_TIMEOUT,
 )
 from ..tools.egress import is_allowed
-from ..tools.exceptions import DocumentNotFoundError, NetworkError
+from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 from ..tools.single_flight import SingleFlight
+from .source_pause import MAX_STATED, REFUSALS, fingerprint, source_pauses, stated_wait
 
 log = structlog.get_logger()
 
@@ -66,7 +67,8 @@ class HttpResult:
 
 
 class ThrottledHttpClient:
-    RATE_LIMIT_STATUSES = {429, 503}
+    # A 403 and a 429 are no longer here: a refusal is not sent again (services/source_pause.py).
+    BUSY_STATUSES = {503}
     # The longest pause a request waits out; past it the request is refused at once.
     MAX_PAUSE_WAIT = 30.0
 
@@ -81,11 +83,6 @@ class ThrottledHttpClient:
         self._session_lock = asyncio.Lock()
         self._request_locks: Dict[str, asyncio.Lock] = {}
         self._last_request_at: Dict[str, float] = {}
-        # source → the monotonic time before which no request goes to it: the last
-        # Retry-After a rate-limit answer stated, honoured by the next request even when the
-        # call that received it had no attempt left to spend it on. Our own backoff stays
-        # with the call: a page that always fails must not slow every other page down.
-        self._not_before: Dict[str, float] = {}
         self._flights = SingleFlight()
 
     async def _get_session(self) -> aiohttp.ClientSession:
@@ -116,6 +113,7 @@ class ThrottledHttpClient:
         text_encoding: Optional[str] = None,
         max_retries: Optional[int] = None,
         session: Optional[aiohttp.ClientSession] = None,
+        refusal_pause: Optional[float] = None,
         **kwargs,
     ) -> HttpResult:
         """One request to a source (`_send`). Identical GETs sent while one is in flight share it
@@ -124,11 +122,12 @@ class ThrottledHttpClient:
         the caller's session (cookies of its own) or with a body always goes alone."""
         if method.upper() != "GET" or session is not None or "data" in kwargs or "json" in kwargs:
             return await self._send(method, url, source=source, text_encoding=text_encoding,
-                                    max_retries=max_retries, session=session, **kwargs)
+                                    max_retries=max_retries, session=session,
+                                    refusal_pause=refusal_pause, **kwargs)
         key = (method.upper(), url, source, text_encoding, max_retries, repr(sorted(kwargs.items())))
         result = await self._flights.run(
             key, lambda: self._send(method, url, source=source, text_encoding=text_encoding,
-                                    max_retries=max_retries, **kwargs))
+                                    max_retries=max_retries, refusal_pause=refusal_pause, **kwargs))
         # The body is a string, shared; the headers are a dict each caller may change.
         return HttpResult(text=result.text, status=result.status, headers=dict(result.headers))
 
@@ -141,6 +140,7 @@ class ThrottledHttpClient:
         text_encoding: Optional[str] = None,
         max_retries: Optional[int] = None,
         session: Optional[aiohttp.ClientSession] = None,
+        refusal_pause: Optional[float] = None,
         **kwargs,
     ) -> HttpResult:
         """`text_encoding` overrides the codec that turns the body into `HttpResult.text`.
@@ -150,7 +150,9 @@ class ThrottledHttpClient:
         `max_retries` bounds the retries after the first attempt; None is the configured
         HTTP_MAX_RETRIES. `session` is the caller's own session, for a page that opens only
         with the cookies of the page read before it (a part of a Normattiva article); the
-        rate limit, the host check and the retry budget are the same."""
+        rate limit, the host check and the retry budget are the same. `refusal_pause` is how long
+        a refusal pauses this source when it states no wait; None is SOURCE_REFUSAL_PAUSE.
+        Raises `SourceRefusedError` for a refusal (403, 429), and without sending while its pause lasts."""
         retries = HTTP_MAX_RETRIES if max_retries is None else max_retries
         if not is_allowed(url):
             log.error("Blocked request to undeclared host", host=_host_of(url), source=source)
@@ -163,12 +165,13 @@ class ThrottledHttpClient:
         last_status: Optional[int] = None
         retry_after: Optional[float] = None
         # Wait out a pause before taking a slot, so a paused source does not hold one.
-        await self._respect_source_pause(source)
+        asked = fingerprint(method, url, kwargs)
+        await self._respect_source_pause(url, asked)
         host = _host_of(url) or ""
         async with self._semaphore_for(host):
             while attempt <= retries:
-                await self._respect_source_pause(source)
                 await self._respect_min_interval(host)
+                await self._respect_source_pause(url, asked)
                 client = session or await self._get_session()
                 try:
                     async with client.request(method, url, **kwargs) as response:
@@ -177,6 +180,11 @@ class ThrottledHttpClient:
                         status = response.status
                         self._log_response(source, url, status, headers)
 
+                        if status in REFUSALS:
+                            raise await source_pauses.refused(url, asked, status, headers, refusal_pause)
+                        if status < 500:  # a site in trouble says nothing of whether it accepts us
+                            await source_pauses.answered(url)
+
                         # Handle 404 explicitly - don't retry
                         if status == 404:
                             raise DocumentNotFoundError(
@@ -184,11 +192,11 @@ class ThrottledHttpClient:
                                 urn=url
                             )
 
-                        if status in self.RATE_LIMIT_STATUSES:
+                        if status in self.BUSY_STATUSES:
                             last_status = status
                             wait_time = self._retry_delay(attempt, headers)
                             log.warning(
-                                "Rate limit signal detected",
+                                "Source busy",
                                 extra={
                                     "source": source,
                                     "host": _host_of(url),
@@ -198,9 +206,11 @@ class ThrottledHttpClient:
                             )
                             attempt += 1
                             retry_after = wait_time
-                            if self._stated_retry_after(headers) is not None:
-                                self._pause_source(source, wait_time)
-                            await self._wait_before(attempt, retries, wait_time)
+                            if stated_wait(headers) is not None:
+                                await source_pauses.pause(url, status, min(wait_time, MAX_STATED))
+                            # a wait too long to sit through is refused at the top of the loop
+                            if stated_wait(headers) is None or wait_time <= self.MAX_PAUSE_WAIT:
+                                await self._wait_before(attempt, retries, wait_time)
                             continue
 
                         response.raise_for_status()
@@ -236,30 +246,18 @@ class ThrottledHttpClient:
     async def _wait_before(attempt: int, retries: int, wait_time: float) -> None:
         """The wait before attempt number `attempt` (0 is the first). None when the budget is
         spent: the caller gives up at once instead of after a Retry-After it will not use.
-        A rate-limit wait is not lost: `_pause_source` holds the source's next request."""
+        A wait the source stated is not lost: `source_pauses` holds its next request."""
         if attempt <= retries:
             await asyncio.sleep(wait_time)
 
-    def _pause_source(self, source: str, wait_time: float) -> None:
-        until = time.monotonic() + wait_time
-        if until > self._not_before.get(source, 0.0):
-            self._not_before[source] = until
-
-    async def _respect_source_pause(self, source: str) -> None:
-        """Wait out the source's pause; refuse at once (429) when it is longer than
-        MAX_PAUSE_WAIT, instead of holding the caller's request for minutes."""
-        remaining = self._not_before.get(source, 0.0) - time.monotonic()
+    async def _respect_source_pause(self, url: str, asked: str) -> None:
+        """Wait out the source's pause; refuse at once when it is longer than MAX_PAUSE_WAIT,
+        instead of holding the caller's request for minutes."""
+        remaining, status = await source_pauses.remaining(url, asked)
         if remaining > self.MAX_PAUSE_WAIT:
-            raise NetworkError(
-                f"La fonte ha chiesto di attendere {round(remaining)} s",
-                status_code=429,
-                retry_after=remaining,
-            )
+            raise SourceRefusedError(status_code=status, retry_after=remaining, now=time.time())
         if remaining > 0:
-            log.info(
-                "Waiting out a rate-limit pause",
-                extra={"source": source, "seconds": round(remaining, 2)},
-            )
+            log.info("Waiting out a source's pause", host=_host_of(url), duration=round(remaining, 2))
             await asyncio.sleep(remaining)
 
     def _semaphore_for(self, host: str) -> asyncio.Semaphore:
@@ -279,19 +277,8 @@ class ThrottledHttpClient:
                 await asyncio.sleep(HTTP_MIN_INTERVAL - elapsed)
             self._last_request_at[host] = time.monotonic()
 
-    @staticmethod
-    def _stated_retry_after(headers: Optional[Dict[str, str]]) -> Optional[float]:
-        """The Retry-After the answer states in seconds; None when absent or not a number."""
-        retry_header = (headers or {}).get("Retry-After")
-        if not retry_header:
-            return None
-        try:
-            return float(retry_header)
-        except ValueError:
-            return None
-
     def _retry_delay(self, attempt: int, headers: Optional[Dict[str, str]] = None) -> float:
-        retry_after = self._stated_retry_after(headers) or 0.0
+        retry_after = stated_wait(headers) or 0.0
         base = HTTP_INITIAL_BACKOFF * (HTTP_BACKOFF_FACTOR ** attempt)
         jitter = random.uniform(0, HTTP_JITTER)
         return max(retry_after, base + jitter)

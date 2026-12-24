@@ -1,0 +1,228 @@
+"""A site that refuses us is left alone (`services/source_pause.py`): what pauses, for how long, for whom."""
+import json
+
+import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from quart import Quart
+
+from visualex_api.services import http_client as hc
+from visualex_api.services import source_pause as sp
+from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
+
+
+class Clock:
+    def __init__(self):
+        self.now = 1_766_574_000.0  # 24 December 2025, 12:00 in Rome
+
+    def __call__(self):
+        return self.now
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    clock = Clock()
+    monkeypatch.setattr(sp.source_pauses, "_clock", clock)
+    for name in ("HTTP_MIN_INTERVAL", "HTTP_INITIAL_BACKOFF", "HTTP_JITTER"):
+        monkeypatch.setattr(hc, name, 0.0)
+    monkeypatch.setattr(hc, "is_allowed", lambda url: True)
+    return clock
+
+
+@pytest.fixture
+async def site(clock):
+    """A site whose pages answer `site.pages[path]`: a status, or (status, headers); 200 for the others."""
+    class Site:
+        pages, hits = {}, []
+
+        async def ask(self, path="/", method="GET", client=None, **kwargs):
+            return await (client or self.client).request(method, str(self.server.make_url(path)), **kwargs)
+
+    site = Site()
+    site.pages, site.hits = {}, []
+
+    async def answer(request):
+        site.hits.append(request.path_qs)
+        page = site.pages.get(request.path, 200)
+        status, headers = page if isinstance(page, tuple) else (page, {})
+        return web.Response(status=status, headers=headers, text="testo")
+
+    app = web.Application()
+    app.router.add_route("*", "/{path:.*}", answer)
+    site.server, site.client = TestServer(app), hc.ThrottledHttpClient()
+    await site.server.start_server()
+    yield site
+    await site.client.close()
+    await site.server.close()
+
+
+async def refused(call) -> SourceRefusedError:
+    with pytest.raises(SourceRefusedError) as raised:
+        await call
+    return raised.value
+
+
+@pytest.mark.parametrize("status", [403, 429])
+async def test_a_refusal_is_never_sent_again_by_itself(site, status):
+    site.pages["/"] = status
+    exc = await refused(site.ask())  # the default budget: four retries
+    assert site.hits == ["/"] and exc.status_code == status and exc.retry_after == sp.REFUSAL_PAUSE == 600
+
+
+async def test_a_429_pauses_the_whole_site_and_ends_after_ten_minutes(site, clock):
+    site.pages["/a"] = 429
+    await refused(site.ask("/a"))
+    assert (await refused(site.ask("/b"))).status_code == 429
+    clock.now += 599 - hc.ThrottledHttpClient.MAX_PAUSE_WAIT
+    await refused(site.ask("/b"))
+    assert site.hits == ["/a"]
+    clock.now += 60
+    assert (await site.ask("/b")).status == 200
+
+
+async def test_one_forbidden_page_does_not_turn_the_site_off(site):
+    site.pages["/vietata"] = 403
+    await refused(site.ask("/vietata"))
+    assert (await site.ask("/altra")).status == 200
+    await refused(site.ask("/vietata"))  # still paused by itself: not sent
+    assert site.hits == ["/vietata", "/altra"]
+
+
+async def test_two_requests_refused_in_a_row_pause_the_site(site):
+    site.pages.update({"/a": 403, "/b": 403})
+    await refused(site.ask("/a"))
+    await refused(site.ask("/b"))
+    await refused(site.ask("/c"))
+    assert site.hits == ["/a", "/b"]
+
+
+async def test_an_answer_in_between_says_the_refusals_were_the_pages_own(site):
+    site.pages.update({"/a": 403, "/b": 403, "/manca": 404})
+    await refused(site.ask("/a"))
+    with pytest.raises(DocumentNotFoundError):
+        await site.ask("/manca")  # «not found» is an answer too
+    await refused(site.ask("/b"))
+    assert (await site.ask("/c")).status == 200
+
+
+async def test_a_search_page_is_one_request_for_every_question(site):
+    """The same address asked two different things: the first refusal does not stop the second."""
+    site.pages["/cerca"] = 403
+    await refused(site.ask("/cerca", "POST", data={"q": "uno"}))
+    await refused(site.ask("/cerca", "POST", data={"q": "uno"}))
+    assert len(site.hits) == 1
+    await refused(site.ask("/cerca", "POST", data={"q": "due"}))
+    assert len(site.hits) == 2
+    await refused(site.ask("/cerca", "POST", data={"q": "tre"}))
+    assert len(site.hits) == 2
+
+
+async def test_a_site_in_trouble_says_nothing_of_the_refusals(site):
+    site.pages.update({"/a": 403, "/rotta": 500, "/b": 403})
+    await refused(site.ask("/a"))
+    with pytest.raises(NetworkError):
+        await site.ask("/rotta", max_retries=0)
+    await refused(site.ask("/b"))
+    await refused(site.ask("/c"))
+    assert "/c" not in site.hits
+
+
+async def test_the_pause_is_shared_by_the_clients_and_by_the_processes(site, clock, monkeypatch):
+    site.pages["/"] = 429
+    await refused(site.ask())
+    other = hc.ThrottledHttpClient()
+    try:
+        await refused(site.ask("/b", client=other))
+        # another process: nothing in memory, the same cache
+        monkeypatch.setattr(sp, "source_pauses", None)
+        monkeypatch.setattr(hc, "source_pauses", sp.SourcePauses(clock, hc.source_pauses._store_override))
+        await refused(site.ask("/b", client=other))
+    finally:
+        await other.close()
+    assert site.hits == ["/"]
+
+
+async def test_a_process_already_running_learns_of_the_pause(clock, memory_store):
+    store = memory_store
+    one, two = sp.SourcePauses(clock, store), sp.SourcePauses(clock, store)
+    url = "https://www.example.org/x"
+    assert await two.remaining(url, "r") == (0.0, 0)
+    await one.refused(url, "r", 429)
+    clock.now += sp.SHARED_EVERY
+    assert await two.remaining(url, "r") == (598.0, 429)
+
+
+@pytest.mark.parametrize("broken", ["get", "set"])
+async def test_without_the_shared_cache_each_process_keeps_its_own(clock, broken, memory_store, monkeypatch):
+    async def fails(*args, **kwargs):
+        raise OSError("no cache")
+
+    monkeypatch.setattr(memory_store, broken, fails, raising=False)
+    pauses = sp.SourcePauses(clock, memory_store)
+    await pauses.refused("https://example.org/", "r", 429)
+    assert (await pauses.remaining("https://example.org/altro", "s"))[0] == 600
+
+
+@pytest.mark.parametrize("kept", ["testo", 3, [], {"until": 9e12}, {"at": 9e12, "until": "x", "status": 1, "refused": {}, "streak": []}])
+async def test_an_unreadable_record_pauses_nothing(clock, memory_store, kept):
+    store = memory_store
+    store.kept["example.org:"] = kept
+    assert await sp.SourcePauses(clock, store).remaining("https://example.org/", "r") == (0.0, 0)
+
+
+async def test_what_is_kept_never_names_what_was_asked(site):
+    site.pages["/"] = 403
+    await refused(site.ask("/", params={"q": "parole-cercate"}))
+    assert "parole-cercate" not in json.dumps(sp.source_pauses._store_override.kept)
+
+
+@pytest.mark.parametrize("header,wait", [
+    ("90", 90), ("7200", 3600), ("Wed, 24 Dec 2025 11:05:00 GMT", 300), ("presto", 600), ("nan", 600), ("-5", 600), ("inf", 600)])
+async def test_the_wait_the_site_states_counts_an_hour_at_most(site, header, wait):
+    site.pages["/"] = (429, {"Retry-After": header})
+    assert (await refused(site.ask())).retry_after == pytest.approx(wait)
+
+
+def test_the_header_s_name_has_no_case():
+    assert sp.stated_wait({"retry-after": "90"}) == sp.stated_wait({"Retry-After": "90"}) == 90
+
+
+async def test_a_reader_can_ask_for_a_longer_pause(site):
+    site.pages["/"] = 403
+    assert (await refused(site.ask(refusal_pause=1800))).retry_after == 1800
+
+
+async def test_a_busy_site_that_asks_for_minutes_is_not_waited_for(site):
+    site.pages["/"] = (503, {"Retry-After": "300"})
+    exc = await refused(site.ask())
+    assert site.hits == ["/"] and exc.status_code == 503
+
+
+def test_the_words_say_when_in_rome_and_never_early():
+    exc = SourceRefusedError(status_code=403, retry_after=600, now=1_766_574_001.0)
+    assert str(exc) == "La fonte in questo momento rifiuta le richieste: riprova dopo le 12:11."
+    assert exc.retry_at == "2025-12-24T11:11:00Z"
+
+
+def test_the_refusal_is_found_under_what_wrapped_it():
+    refusal = SourceRefusedError(status_code=403, retry_after=600, now=0)
+    try:
+        try:
+            raise refusal
+        except NetworkError as exc:
+            raise NetworkError(f"Failed: {exc}")
+    except NetworkError as wrapped:
+        assert sp.refusal_in(wrapped) is refusal
+        assert sp.unreachable("cassazione", wrapped) == {
+            "esito": "fonte_non_raggiungibile", "fonte": "cassazione", "riprova_alle": refusal.retry_at}
+    assert sp.unreachable("cassazione", ValueError()) == {"esito": "fonte_non_raggiungibile", "fonte": "cassazione"}
+
+
+async def test_an_article_s_answer_says_when_to_ask_again():
+    from app import NormaController
+
+    refusal = SourceRefusedError(status_code=403, retry_after=600, now=0)
+    async with Quart(__name__).app_context():
+        response, status = NormaController._error_response(refusal, "prova")
+        body = await response.get_json()
+    assert status == 503 and body == {"error": str(refusal), "code": "source_refused", "retry_at": refusal.retry_at}

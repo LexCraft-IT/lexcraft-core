@@ -16,7 +16,6 @@ from visualex_api.services.decisions import hudoc
 from visualex_api.services.decisions.hudoc import (
     HudocReader,
     Judgment,
-    SourceRefused,
     Version,
     blocks_from_paragraphs,
     case_name,
@@ -31,7 +30,7 @@ from visualex_api.services.decisions.hudoc import (
 from visualex_api.services.decisions.model import Decision, Identity, InvalidReference, Reference, parse_reference
 from visualex_api.services.decisions.resolver import Resolver, SourceUnavailable
 from visualex_api.services.http_client import HttpResult
-from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError
+from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 
 FIX = Path(__file__).parent / "fixtures" / "decisions"
 FR = (FIX / "hudoc_synthetic_fr.html").read_text(encoding="utf-8")
@@ -590,21 +589,11 @@ async def test_a_search_answer_that_is_not_200_is_an_error(monkeypatch):
         await HudocReader().find(12345, 2020)
 
 
-@pytest.mark.parametrize("status", [403, 429])
-async def test_a_refusal_stops_every_request_for_half_an_hour(monkeypatch, status):
-    client = _use(monkeypatch, FakeClient(error=NetworkError("refused", status_code=status)))
-    reader = HudocReader()
-    with pytest.raises(SourceRefused):
-        await reader.find(12345, 2020)
-    with pytest.raises(SourceRefused):
-        await reader.read(_judgment(_FR_V))
-    with pytest.raises(SourceRefused):
-        await reader.find(1, 2020)
-    assert len(client.calls) == 1  # nothing left after the refusal
-    # the pause ends
-    client.error = None
-    reader._refused_until = 0.0
-    assert await reader.find(12345, 2020) == []
+async def test_a_refusal_pauses_hudoc_for_half_an_hour(monkeypatch):
+    client = _use(monkeypatch, FakeClient(error=SourceRefusedError(status_code=403, retry_after=1800, now=0)))
+    with pytest.raises(SourceRefusedError):
+        await HudocReader().find(12345, 2020)
+    assert len(client.calls) == 1 and client.calls[0][2]["refusal_pause"] == 1800
 
 
 async def test_another_failure_does_not_pause_the_reader(monkeypatch):
@@ -769,7 +758,7 @@ async def test_a_judgment_without_text_is_kept_a_day_with_its_notice():
     assert ("decisions_found", "hudoc:v1:corte_edu:12345:2020:2099-02-03") not in cache.data
 
 
-@pytest.mark.parametrize("error", [NetworkError("down"), SourceRefused("refused", status_code=403),
+@pytest.mark.parametrize("error", [NetworkError("down"), SourceRefusedError(status_code=403, retry_after=1800, now=0),
                                    ValueError("HUDOC: risposta non leggibile"), asyncio.TimeoutError(),
                                    DocumentNotFoundError("404")])
 async def test_a_source_that_fails_is_unreachable_never_not_found(error):

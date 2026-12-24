@@ -12,10 +12,18 @@ opens only with the cookies of the page before it, with the same rate limit, hos
 and retries; `request(..., max_retries=n)` lowers the retry budget for a caller that paces
 itself, `None` keeps `HTTP_MAX_RETRIES`; once the budget is spent it gives up at once,
 without the backoff or the `Retry-After` no attempt would follow — but a rate-limit
-answer (429/503) that states a `Retry-After` pauses its `source` for that wait, so the
+answer (503) that states a `Retry-After` pauses its site for that wait, so the
 next request to the same source, from any caller, waits it out first, or is refused at
-once (429) when more than `MAX_PAUSE_WAIT` (30 s) is left; our own backoff never pauses
-the source; the pause lives in the client instance. Identical GETs sent while one is in
+once when more than `MAX_PAUSE_WAIT` (30 s) is left; our own backoff never pauses
+the source. **A refusal (403, 429) is never sent again by the call that got it**
+(`services/source_pause.py`): a 429 pauses the whole site, for the `Retry-After` it states (an hour
+at most) or `SOURCE_REFUSAL_PAUSE` (600 s; HUDOC half an hour); a 403 pauses that request alone,
+and the site when it refuses two different requests and answers none in between, so one forbidden
+page does not turn a source off. A site is its host and port, whatever its readers call it. The
+pauses are in the shared cache (`source_pauses`), so every process on it stops together, and hold a
+digest of the request, never its address. The caller gets a `SourceRefusedError`; the answer is a
+503 that says when to ask again: `code: source_refused` and `retry_at` for a law, `riprova_alle` in a
+decision's or a measure's `fonte_non_raggiungibile`, both an instant in UTC. Identical GETs sent while one is in
 flight share it (`tools/single_flight.py`): one request reaches the source, every caller
 gets its answer or its error, and nothing outlives the run; a request on the caller's own
 session or with a body always goes alone. `NormattivaScraper.get_document` and `get_tree`

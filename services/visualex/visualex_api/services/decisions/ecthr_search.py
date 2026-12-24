@@ -33,6 +33,7 @@ import structlog
 
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from .corte_cost_search import Mask
 from .hudoc import (_DAY, _ITEMID, _KINDS, _TITLE, _applications, _capitalised, application_label, first_application,
                     italian_name)
@@ -197,7 +198,7 @@ async def search_ecthr(mask: Mask, dal: int | None, al: int | None, pagina: int)
     except _SOURCE_ERRORS as exc:
         # the class and the place only: the error may carry the query, which holds the words
         log.warning("ECtHR search failed", **failure(exc))
-        return {"esito": "fonte_non_raggiungibile", "fonte": "corte_edu"}, 503
+        return unreachable("corte_edu", exc), 503
     answer = {"esito": "risultati", "pagina": pagina, "modo": "testo", "archivio": None,
               "archivio_dal": "1959-01-01", "lingue": ["en", "fr"], "lingue_cercate": ["en", "fr", "it"],
               "avviso": ITALIAN_NOTICE, **page}
