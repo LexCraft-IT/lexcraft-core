@@ -176,4 +176,7 @@ verification is never switched off. The rotation procedure is in that file.
 
 ## Reporting
 
-Open a private issue or contact the maintainer directly.
+Do not open a public issue. Use GitHub's private channel:
+[report a vulnerability](https://github.com/LexCraft-IT/lexcraft-core/security/advisories/new). Only the
+maintainers read it. What to write is in the organization's
+[security policy](https://github.com/LexCraft-IT/.github/blob/main/SECURITY.md).
