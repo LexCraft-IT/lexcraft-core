@@ -33,8 +33,30 @@ def test_the_contracts_code_of_a_year(year, act, number):
 
 
 @pytest.mark.parametrize("query,act,number,date", [
-    ("art. 80 codice dei contratti pubblici 50/2016", None, "50", "2016"), ("art. 33 l. 104/1992, comma 3", "legge", "104", "1992"),
+    ("art. 33 l. 104/1992, comma 3", "legge", "104", "1992"),
     ("art. 1 l. 104 del 2013", "legge", "104", "2013"), ("art. 1 l. 68", "legge", None, None), ("art. 1 l. 104, 13 luglio 2015, n. 107", "legge", "107", "2015-07-13")])
 def test_an_act_written_in_full_is_left_as_it_is(query, act, number, date):
     found = read_norm_query(query)[0]
     assert (act or found["act_type"], found.get("act_number"), found.get("date")) == (found["act_type"], number, date)
+
+
+@pytest.mark.parametrize("query,act,number,date", [
+    ("art. 80 d.lgs. 50/2016 codice dei contratti pubblici", "decreto legislativo", "50", "2016-04-18"),
+    ("art. 80 d.lgs. 18 aprile 2016, n. 50 (codice dei contratti pubblici)", "decreto legislativo", "50", "2016-04-18"),
+    ("art. 80 codice dei contratti pubblici (d.lgs. 50/2016)", "decreto legislativo", "50", "2016-04-18"),
+    ("art. 80 codice dei contratti pubblici 50/2016", "decreto legislativo", "50", "2016-04-18"),
+    ("art. 80, comma 5, d.lgs. n. 50/2016, codice appalti", "decreto legislativo", "50", "2016-04-18"),
+    ("art. 38 d.lgs. 163/2006 codice dei contratti pubblici", "decreto legislativo", "163", "2006-04-12"),
+    ("art. 5 d.lgs. 209/2024 correttivo codice dei contratti pubblici", "decreto legislativo", "209", "2024"),
+    ("art. 5 d.lgs. 136/2024 (correttivo codice della crisi)", "decreto legislativo", "136", "2024"),
+    ("art. 2 d.l. 118/2021 codice della crisi", "decreto legge", "118", "2021"),
+    ("art. 94 d.lgs. 36/2023 codice dei contratti pubblici", "codice dei contratti pubblici", "36", "2023"),
+    ("art. 2 d.lgs. 14/2019 codice della crisi", "codice della crisi d'impresa e dell'insolvenza", "14", "2019")])
+def test_the_act_written_beside_a_code_s_name_is_the_act(query, act, number, date):
+    found = read_norm_query(query)[0]
+    assert (found["act_type"], found["act_number"], found["date"][:len(date)]) == (act, number, date)
+
+
+def test_a_code_amended_later_stays_the_code():
+    found = read_norm_query("art. 25-bis codice della crisi, come modificato dal d.lgs. 136/2024")[0]
+    assert found["act_type"] == "codice della crisi d'impresa e dell'insolvenza"

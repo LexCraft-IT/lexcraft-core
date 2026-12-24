@@ -17,6 +17,7 @@ from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
 )
 from .alias_resolver import get_all_presets, resolve_alias, split_article
+from .map import NORMATTIVA_URN_CODICI
 from .nl_parser import parse_nl_query, read_article_clause
 from .recital_clause import split_recital_clause
 from .regional_law import local_law
@@ -90,8 +91,43 @@ def _read_bare_article(query: str, day: Optional[date]) -> Optional[tuple[dict, 
     return {**params, "article": canonical_article_spelling(number)}, source
 
 
+# The three codes of public contracts had one name: a code's address does not use the number typed beside it, so
+# «art. 80 d.lgs. 50/2016 codice dei contratti pubblici» opened the text of 2023 under the number of 2016.
+_CONTRACTS = "codice dei contratti pubblici"
+_OLD_CONTRACTS_CODES = {("50", "2016"): "2016-04-18", ("163", "2006"): "2006-04-12"}
+# A decree that amends a code is cited with the code's name after its own: «d.lgs. 136/2024 (correttivo codice della crisi)».
+_AMENDED_BY_NAME = {_CONTRACTS, "codice della crisi d'impresa e dell'insolvenza"}
+_AMENDING = re.compile(
+    r"(?<![\w.])(d\.? ?lgs\.?|decreto legislativo|d\.? ?l\.?|decreto[ -]legge|l\.|legge) ?(?:correttivo )?"
+    r"(?:n\.? ?)?(?:(\d{1,4}) ?/ ?(?:\d{4}|\d{2})\b|\d{1,2} [a-z]+ \d{4},? n\.? ?(\d{1,4})\b|(\d{1,4}) del )[^a-z]*(?:[a-z]+ ){0,4}\(?(?:cod|c\.c\.i|cci)",
+    re.IGNORECASE)
+
+
+def _the_act_beside_the_code(query: str, params: dict) -> dict:
+    """The act its own number and year name, where a code's name beside it would open the code."""
+    code = str(params.get("act_type") or "").casefold()
+    number, year = str(params.get("act_number") or ""), str(params.get("date") or "")[:4]
+    if code not in _AMENDED_BY_NAME or not number or not year:
+        return params
+    if code == _CONTRACTS and (number, year) in _OLD_CONTRACTS_CODES:
+        return {**params, "act_type": "decreto legislativo", "date": _OLD_CONTRACTS_CODES[number, year]}
+    found = _AMENDING.search(" ".join(query.split())[:_BARE_MAX])
+    if not found or number not in found.groups()[1:] or _is_the_code_s(code, number, year):
+        return params
+    kind = re.sub(r"[^a-z]", "", found.group(1).lower())
+    return {**params, "act_type": {"dlgs": "decreto legislativo", "decretolegislativo": "decreto legislativo", "dl": "decreto legge",
+                                   "decretolegge": "decreto legge"}.get(kind, "legge")}
+
+
+def _is_the_code_s(code: str, number: str, year: str) -> bool:
+    """Whether the number and the year are the code's own («d.lgs. 36/2023 codice dei contratti pubblici»)."""
+    return any(name.casefold() == code and re.search(rf":{year}-\d\d-\d\d;{number}(?::|$)", urn) for name, urn in NORMATTIVA_URN_CODICI.items())
+
+
 def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params, source = _read_named(query, day)
+    if params:
+        params = _the_act_beside_the_code(query, params)
     # Only where the first reading named no article and no annex, and no numbered act: «codice appalti 2006»
     # is the d.lgs. 163/2006, «cpa allegato 1» the c.p.a.'s annex, never an article.
     if params is None or not (params.get("article") or params.get("annex")
