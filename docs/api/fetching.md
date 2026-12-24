@@ -25,7 +25,10 @@ source off for everyone. A text still in the cache goes on being served during a
 pauses are in the shared cache (`source_pauses`), so every process on it stops together, and hold a
 digest of the request, never its address. The caller gets a `SourceRefusedError`; the answer is a
 503 that says when to ask again: `code: source_refused` and `retry_at` for a law, `riprova_alle` in a
-decision's or a measure's `fonte_non_raggiungibile`, both an instant in UTC. Identical GETs sent while one is in
+decision's or a measure's `fonte_non_raggiungibile`, both an instant in UTC. **`SOURCES_OFF`** (the environment; today `giustizia_amministrativa` alone,
+`SUSPENDABLE_SOURCES`: another source needs its pages to say it first, and an unknown name stops the start) is the owners' switch: no request to that source leaves, what is in the cache is still
+served, and the answer carries `sospesa: true`. It never goes back on by itself.
+Identical GETs sent while one is in
 flight share it (`tools/single_flight.py`): one request reaches the source, every caller
 gets its answer or its error, and nothing outlives the run; a request on the caller's own
 session or with a body always goes alone. `NormattivaScraper.get_document` and `get_tree`

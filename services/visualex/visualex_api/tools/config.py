@@ -86,3 +86,20 @@ CITEX_MAX_TEXT_CHARS = int(os.getenv("CITEX_MAX_TEXT_CHARS") or 200000)
 # Also read the rinvii citex can deduce from the text's own words (owner's answer 2(a), 17 December 2026:
 # on, with a threshold in the core, `spans.CERTAIN_RULES`). Read at call time.
 CITEX_DEDUCED = os.getenv("CITEX_DEDUCED", "true").strip().lower() in {"true", "1", "yes"}
+
+# The owners' switch: the sources nobody asks automatically, comma-separated. What is in the cache is still
+# served, everything else answers that the reading is suspended; it never goes back on by itself. Only the
+# sources of `SUSPENDABLE_SOURCES` have it, those whose readers and pages say so. Another name stops the service
+# at its start: a name misspelt would leave a source asked while everyone believes it is not.
+SUSPENDABLE_SOURCES = ("giustizia_amministrativa",)
+
+
+def suspended_sources(value: str | None) -> frozenset[str]:
+    names = frozenset(name.strip() for name in (value or "").split(",") if name.strip())
+    unknown = sorted(names - set(SUSPENDABLE_SOURCES))
+    if unknown:
+        raise ValueError(f"SOURCES_OFF: {', '.join(unknown)} cannot be suspended; known: {', '.join(SUSPENDABLE_SOURCES)}")
+    return names
+
+
+SOURCES_OFF = suspended_sources(os.getenv("SOURCES_OFF"))

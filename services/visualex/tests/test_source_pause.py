@@ -341,3 +341,34 @@ async def test_an_article_s_answer_says_when_to_ask_again():
         response, status = NormaController._error_response(refusal, "prova")
         body = await response.get_json()
     assert status == 503 and body == {"error": str(refusal), "code": "source_refused", "retry_at": refusal.retry_at}
+
+
+async def test_a_suspended_source_is_never_asked(site, monkeypatch):
+    from visualex_api.tools import config
+    from visualex_api.tools.exceptions import SourceSuspendedError
+
+    monkeypatch.setattr(config, "SOURCES_OFF", frozenset({"giustizia_amministrativa"}))
+    with pytest.raises(SourceSuspendedError) as raised:
+        await site.ask(source="giustizia_amministrativa")
+    assert site.hits == []
+    assert sp.unreachable("giustizia_amministrativa", raised.value) == {
+        "esito": "fonte_non_raggiungibile", "fonte": "giustizia_amministrativa", "sospesa": True}
+    assert (await site.ask(source="cassazione")).status == 200
+
+
+def test_a_name_that_suspends_nothing_stops_the_start():
+    from visualex_api.tools.config import suspended_sources
+
+    assert suspended_sources(None) == suspended_sources(" , ") == frozenset()
+    assert suspended_sources(" giustizia_amministrativa ") == {"giustizia_amministrativa"}
+    for wrong in ("giustizia_ammin", "cassazione", "giustizia_amministrativa,normattiva"):
+        with pytest.raises(ValueError):
+            suspended_sources(wrong)
+
+
+def test_every_request_to_the_portal_carries_the_name_the_switch_reads():
+    from pathlib import Path
+
+    for name in ("ga_search.py", "giustizia_amministrativa.py"):
+        text = (Path(sp.__file__).parent / "decisions" / name).read_text()
+        assert text.count("decisions_http_client.request(") == text.count('source="giustizia_amministrativa"') > 0

@@ -17,6 +17,12 @@ describe('a source in pause after a refusal', () => {
     expect((error as SourceUnavailable).copy).toBe(`La fonte in questo momento rifiuta le richieste: riprova dopo le ${at}.`);
   });
 
+  it('sends the person to the official site when its reading is suspended', async () => {
+    answer(503, { esito: 'fonte_non_raggiungibile', fonte: 'giustizia_amministrativa', sospesa: true });
+    const error = await postLegalApi('/x', {}).then(() => null, (e: unknown) => e);
+    expect((error as SourceUnavailable).copy).toBe('La lettura automatica di questa fonte è sospesa: cerca il testo sul sito ufficiale.');
+  });
+
   it.each([
     [503, { esito: 'fonte_non_raggiungibile', fonte: 'cassazione' }],
     [503, { esito: 'fonte_non_raggiungibile', riprova_alle: 'presto <b>' }],

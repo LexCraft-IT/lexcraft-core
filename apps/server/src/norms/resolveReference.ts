@@ -93,9 +93,13 @@ const sourceFailed = (status: number): boolean => status === 429 || status >= 50
 
 const romeTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
 
+/** The sentence for a source the owners switched off (the API's `SOURCES_OFF`): trying again will not help. */
+const SUSPENDED = 'La lettura automatica di questa fonte è sospesa: cerca il testo sul sito ufficiale.';
+
 /** The sentence for a source that refused us and is left alone for a while (the API's `source_pause.py`): when it will
  *  be asked again, from `retry_at` (a law) or `riprova_alle` (a decision, a measure). Null for any other answer. */
 export function refusedUntil(data: Record<string, unknown>): string | null {
+  if (data.sospesa === true) return SUSPENDED;
   const at = data.retry_at ?? data.riprova_alle;
   if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(at) || Number.isNaN(Date.parse(at))) return null;
   return `La fonte in questo momento rifiuta le richieste: riprova dopo le ${romeTime.format(new Date(at))}.`;

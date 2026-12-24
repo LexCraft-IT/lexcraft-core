@@ -28,7 +28,7 @@ import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import SOURCE_REFUSAL_PAUSE as REFUSAL_PAUSE
-from ..tools.exceptions import SourceRefusedError, refusal_in
+from ..tools.exceptions import SourceRefusedError, refusal_in, suspension_in
 
 log = structlog.get_logger()
 
@@ -207,7 +207,10 @@ source_pauses = SourcePauses()
 
 def unreachable(fonte: str, exc: BaseException | None = None) -> dict:
     """The body of a decision's or a measure's 503. When the source refused us, `riprova_alle` says when it
-    will be asked again (an instant in UTC): before then «Riprova» asks nobody."""
+    will be asked again (an instant in UTC): before then «Riprova» asks nobody. `sospesa` when its
+    automatic reading is switched off (`config.SOURCES_OFF`): trying again will not help."""
     refusal = refusal_in(exc)
     body: dict = {"esito": "fonte_non_raggiungibile", "fonte": fonte}
+    if suspension_in(exc):
+        return {**body, "sospesa": True}
     return {**body, "riprova_alle": refusal.retry_at} if refusal else body

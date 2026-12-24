@@ -152,6 +152,26 @@ class SourceRefusedError(NetworkError):
         return self.until.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+class SourceSuspendedError(NetworkError):
+    """The owners switched the automatic reading of this source off (`config.SOURCES_OFF`): no request leaves."""
+    code = 'source_suspended'
+
+    def __init__(self, source: str):
+        super().__init__("La lettura automatica di questa fonte è sospesa: il testo è sul sito ufficiale.")
+        self.source = source
+
+
+def suspension_in(exc: Optional[BaseException]) -> bool:
+    """Whether a suspended source is behind an error, however many times it was wrapped."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, SourceSuspendedError):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def refusal_in(exc: Optional[BaseException]) -> Optional[SourceRefusedError]:
     """The refusal behind an error, however many times it was wrapped on its way up."""
     seen: set[int] = set()

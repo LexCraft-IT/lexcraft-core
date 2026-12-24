@@ -17,7 +17,8 @@ from ..tools.config import (
     HTTP_TIMEOUT,
 )
 from ..tools.egress import is_allowed
-from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
+from ..tools import config
+from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError, SourceSuspendedError
 from ..tools.single_flight import SingleFlight
 from .source_pause import MAX_STATED, REFUSAL_PAUSE, REFUSALS, fingerprint, source_pauses, stated_wait
 
@@ -160,6 +161,8 @@ class ThrottledHttpClient:
         a refusal pauses this source when it states no wait; None is SOURCE_REFUSAL_PAUSE.
         Raises `SourceRefusedError` for a refusal (403, 429), and without sending while its pause lasts."""
         retries = HTTP_MAX_RETRIES if max_retries is None else max_retries
+        if source in config.SOURCES_OFF:
+            raise SourceSuspendedError(source)
         if not is_allowed(url):
             log.error("Blocked request to undeclared host", host=_host_of(url), source=source)
             raise NetworkError(
