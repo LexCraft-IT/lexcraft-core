@@ -10,6 +10,7 @@ from visualex_api.services import akn_fetch
 from visualex_api.services.http_client import HttpResult
 from visualex_api.tools.cache import PersistentCache
 from visualex_api.tools.cache_manager import get_cache_manager
+from visualex_api.tools.exceptions import SourceRefusedError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "akn"
 LANDING = (FIXTURES / "landing_legge_241_1990.html").read_text(encoding="utf-8")
@@ -161,6 +162,24 @@ class TestFailsClosed:
         with patch("visualex_api.services.akn_fetch.http_client.request",
                    new=AsyncMock(side_effect=RuntimeError("down"))):
             assert await akn_fetch.fetch_act_index(FakeNorma()) is None
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("refused_at", ["landing", "export"])
+    async def test_a_refusal_is_told_apart_until_the_next_fetch(self, refused_at):
+        refusal = SourceRefusedError(status_code=403, retry_after=600, now=0)
+
+        async def refusing(method, url, *, source="generic", **kwargs):
+            if ("caricaAKN" in url) == (refused_at == "export"):
+                raise refusal
+            return HttpResult(text=LANDING, status=200, headers={})
+        norma = FakeNorma()
+        with patch("visualex_api.services.akn_fetch.http_client.request", new=AsyncMock(side_effect=refusing)):
+            assert await akn_fetch.fetch_act_index(norma) is None
+        assert akn_fetch.index_refusal(norma.url) is refusal
+        with patch("visualex_api.services.akn_fetch.http_client.request",
+                   new=AsyncMock(side_effect=RuntimeError("down"))):
+            assert await akn_fetch.fetch_act_index(norma) is None
+        assert akn_fetch.index_refusal(norma.url) is None
 
     @pytest.mark.asyncio
     async def test_failures_are_logged_not_swallowed(self, caplog, structlog_to_stdlib):

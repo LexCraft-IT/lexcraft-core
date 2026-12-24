@@ -43,6 +43,8 @@ export interface DecisionResolution {
   /** Why it was not stored, in Italian, for the person reading the answer; for a decision
    *  stored, what the reader should know (a TAR's seat deduced from its region). */
   detail?: string;
+  /** The source refused us (`unavailable` only): asking again before the time `detail` gives is pointless. */
+  refused?: true;
 }
 
 /**
@@ -227,6 +229,7 @@ async function lookUp(reference: Json, signal: AbortSignal): Promise<DecisionRes
     answer = await postLegalApi('/fetch_decision', reference, { signal });
   } catch (error) {
     if (!(error instanceof SourceUnavailable)) throw error;
+    if (error.refused) return { outcome: 'unavailable', detail: error.copy ?? UNAVAILABLE, refused: true };
     return { outcome: 'unavailable', detail: signal.aborted ? TOO_SLOW : error.copy ?? UNAVAILABLE };
   }
   const { status, data } = answer;
