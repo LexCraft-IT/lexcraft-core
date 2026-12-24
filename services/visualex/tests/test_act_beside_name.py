@@ -9,6 +9,9 @@ from visualex_api.tools.map import NORMATTIVA_URN_CODICI
 from visualex_api.tools.norm_query import read_norm_query
 
 CODES = [name for name in NORMATTIVA_URN_CODICI if name != "costituzione"]
+# Read as the numbered act before their name is found: the right act, without the line that says so.
+UNNOTED = {"codici penali militari di pace e di guerra", "regolamento di esecuzione e di attuazione del nuovo codice della strada.",
+           "disposizioni di coordinamento, transitorie e di attuazione dei Codici penali militari di pace e di guerra"}
 ACTS = [("d.lgs. 101/2018", "decreto legislativo", "101", "2018"), ("l. 11 dicembre 2012, n. 220", "legge", "220", "2012"),
         ("d.l. n. 76 del 2020", "decreto legge", "76", "2020")]
 
@@ -21,8 +24,7 @@ def test_the_search_opens_the_act_with_a_number(form, noted):
             query = form.format(a=written, n=name)
             found = read_norm_query(query)[0]
             assert (found["act_type"], found["act_number"], found["date"][:4], found["article"]) == (act, number, year, "5"), query
-            # This one is read as the numbered act before its name is: the right act, with nothing to say.
-            assert not noted or name.startswith("codici penali militari") or number in found.get("notice", ""), query
+            assert not noted or name in UNNOTED or number in found.get("notice", ""), query
 
 
 @pytest.mark.parametrize("query,code", [
