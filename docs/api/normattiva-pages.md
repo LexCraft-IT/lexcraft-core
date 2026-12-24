@@ -41,8 +41,9 @@
 - A page that declares no number (an act with no articles) is not judged
 - The comment also says which text of the act it is (`flagTipoArticolo`): an annex's article (`;262:2~art1`)
   answered with the act's own of the same number is another article too. Not the reverse
-- Only the session the wrong page was read in is closed (`_read_in`): `/fetch_article_text` reads its
-  articles together, and closing the one another reader had just opened refused right articles. Past
+- Only the session the wrong page was read in is left (`_read_in`), and it is retired, not closed
+  (`ActSessions.retire`, five minutes): `/fetch_article_text` reads its articles together, and closing
+  a session under another reader refused right articles. Past
   texts are read in the shared session, whose Normattiva cookies are dropped instead (`forget_cookies`)
 
 ## The Akoma Ntoso export

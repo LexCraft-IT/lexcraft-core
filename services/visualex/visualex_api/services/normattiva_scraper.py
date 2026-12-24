@@ -273,11 +273,11 @@ class NormattivaScraper(BaseScraper):
             return page
         log.warning("Normattiva answered another article, asked again in a new session")
         act = act_of(urn)
-        # Only the session that page was read in is left: another reader may have opened the
-        # act anew meanwhile, and its fragments are in flight.
+        # Only the session that page was read in is left, and not closed under its other readers:
+        # one may have opened the act anew meanwhile, others are still reading in this one.
         spoilt = self._read_in.pop(urn, None)
         if act and spoilt is not None:
-            self.sessions.drop(act, spoilt)
+            self.sessions.retire(act, spoilt)
         elif not _reads_text_in_force(nv):
             await http_client.forget_cookies(self.base_url)   # a past text is read in the shared session
         session = self.sessions.new()

@@ -101,7 +101,7 @@ class ThrottledHttpClient:
         (Normattiva's last article) starts anew."""
         host = urlparse(url).hostname
         if host and self._session is not None and not self._session.closed:
-            self._session.cookie_jar.clear_domain(host)
+            self._session.cookie_jar.clear_domain(host.removeprefix("www."))   # its subdomains too
 
     async def close(self) -> None:
         if self._session and not self._session.closed:

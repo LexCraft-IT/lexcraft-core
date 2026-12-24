@@ -243,11 +243,42 @@ async def test_articles_read_at_once_are_each_their_own_and_none_is_refused(scra
 
 
 @pytest.mark.asyncio
-async def test_a_page_read_again_for_its_extras_is_not_kept_when_it_is_another_article(scraper):
-    scraper.request_document = Portal().request_document
-    assert await NormaController._page_left_the_cache(scraper, tuf("155").urn, tuf("155")) is True
-    assert await NormaController._page_left_the_cache(scraper, tuf("154.5").urn, tuf("154.5")) is False
-    assert await scraper.cache.get(tuf("154.5").urn) is None
+async def test_a_page_read_again_for_its_extras_is_the_article_or_is_not_kept(scraper):
+    portal, past = Portal(), tuf("154.5", versione="originale")
+    scraper.request_document = portal.request_document
+    with patch.object(scraper_module.http_client, "request", portal.request):
+        for article in ("155", "154.5"):
+            nv = tuf(article)
+            assert await NormaController._page_left_the_cache(scraper, nv.urn, nv) is True
+            assert declared_article(await scraper.cache.get(nv.urn)) == article
+        assert await NormaController._page_left_the_cache(scraper, past.urn, past) is False
+    assert await scraper.cache.get(past.urn) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pace", [2, 3, 5])
+async def test_the_readers_of_a_spoilt_session_finish_in_it(scraper, pace):
+    """The act's tree read from 154.5 leaves a spoilt session open; three articles then share it."""
+    portal, count = Portal(), iter(range(1, 1000))
+
+    def slowly(answer):
+        async def run(*args, **kwargs):
+            session = kwargs.get("session")
+            await asyncio.sleep(0.003 * (next(count) % pace))
+            if session is not None and session.closed:
+                raise NetworkError("Session is closed")
+            return await answer(*args, **kwargs)
+        return run
+
+    scraper.request_document = slowly(portal.request_document)
+    with patch.object(scraper_module.http_client, "request", slowly(portal.request)):
+        await scraper.read_act_page(tuf("154.5").urn)
+        spoilt = scraper.sessions.get(scraper_module.act_of(tuf("154.5").urn)).session
+        read_ = await asyncio.gather(*(scraper.get_document(tuf(a)) for a in ("154.5", "155", "23")))
+    assert [t.split("dell'articolo ")[1].strip() for t, _ in read_] == ["154.5.", "155.", "23."]
+    assert not spoilt.closed
+    await scraper.sessions.close_all()
+    assert spoilt.closed
 
 
 @pytest.mark.asyncio

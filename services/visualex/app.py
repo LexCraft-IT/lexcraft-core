@@ -1584,9 +1584,11 @@ class NormaController:
             if PART_KEY_MARK in url:
                 return bool(nv is not None and nv.parte and await scraper.read_part_page(nv))
             page = await scraper.request_document(url, source="normattiva")
-            # Another article's page is never kept (`normattiva_identity`): no page, no extras.
-            if not page or (nv is not None and another_article(page, nv.numero_articolo, url)):
+            if not page:
                 return False
+            # Another article's page is never kept (`normattiva_identity`): the right one, or none.
+            if nv is not None and isinstance(scraper, NormattivaScraper):
+                page = await scraper._the_article(page, nv, url)
             await cache.set(url, page)
             return True
         except Exception as exc:  # noqa: BLE001 - the text already read still stands
