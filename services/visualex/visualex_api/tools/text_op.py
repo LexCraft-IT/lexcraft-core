@@ -2,6 +2,7 @@ import re
 import datetime
 import asyncio
 from .article_suffixes import ARTICLE_ORDINAL_SOURCE, ARTICLE_ORDINAL_VALUES, ordinal_value
+from .exceptions import refusal_in
 from .map import NORMATTIVA, NORMATTIVA_SEARCH, BROCARDI_SEARCH
 from .logging_config import log_handlers
 from .config import MAX_ARTICLES_PER_REQUEST
@@ -154,6 +155,8 @@ async def parse_article_input(article_string, normurn):
         try:
             all_articles, count = await get_tree(normurn)
         except Exception as e:
+            if refusal_in(e):
+                raise  # it says when to ask again
             # The type only above debug: the address names the act (/fetch_norm_links passes here).
             logging.error("Failed to retrieve the act's articles: %s", type(e).__name__)
             logging.debug(f"Failed to retrieve articles from norm URN: {normurn}, Error: {str(e)}", exc_info=True)
@@ -251,6 +254,8 @@ async def parse_article_input(article_string, normurn):
                     return _too_many(list(dict.fromkeys(articles)))
 
             except Exception as e:
+                if refusal_in(e):
+                    raise  # it says when to ask again
                 # The type only above debug: the address names the act (/fetch_norm_links passes here).
                 logging.error("Failed to retrieve the act's articles: %s", type(e).__name__)
                 logging.debug(f"Failed to retrieve articles from norm URN: {normurn}, Error: {str(e)}", exc_info=True)

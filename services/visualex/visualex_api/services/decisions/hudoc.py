@@ -2,7 +2,7 @@
 
 The source is HUDOC, the Court's own database. It has no official API: the reader asks the two
 addresses the site's page asks, one request at a time, under the readers' own User-Agent, and
-stops asking for half an hour when the site refuses it (403 or 429).
+stops asking for half an hour when the site refuses it (`services/source_pause.py`).
 
 A lookup is two requests:
 
@@ -65,7 +65,7 @@ _ROWS = 50
 #: the search is loose («5/19» also answers «15/19»): a short number may need more than one page
 _PAGES = 5
 _MIN_INTERVAL = 1.0
-#: after a 403 or a 429 no request leaves for this long
+#: how long a refusal pauses HUDOC (services/source_pause.py): longer than another source's
 REFUSAL_PAUSE = 30 * 60.0
 _COLUMNS = "itemid,docname,doctype,appno,kpdate,doctypebranch,respondent,ecli,isplaceholder"
 #: the two kinds of document the reader reads, and the language of each; anything else is refused
@@ -75,10 +75,6 @@ _ITEMID = re.compile(r"001-(\d{1,8})", re.ASCII)
 _APPLICATION = re.compile(r"(\d{1,6})/(\d{2})", re.ASCII)
 _ECLI = re.compile(r"ECLI:CE:ECHR:\d{4}:\d{4}JUD(\d{5,7})(\d{2})", re.ASCII)
 _DAY = re.compile(r"(\d{4}-\d{2}-\d{2})(?:T|$)", re.ASCII)
-
-
-class SourceRefused(NetworkError):
-    """HUDOC refused a request (403, 429), or did so less than `REFUSAL_PAUSE` ago."""
 
 
 def expand_application_year(yy: int) -> int:
@@ -601,14 +597,11 @@ class HudocReader:
     def __init__(self) -> None:
         self._lock = asyncio.Lock()
         self._last = 0.0
-        self._refused_until = 0.0
 
     async def _get(self, url: str, accept: str):
-        """One request at a time, at least `_MIN_INTERVAL` after the one before, one attempt. A 403
-        or a 429 stops every request for `REFUSAL_PAUSE`."""
+        """One request at a time, at least `_MIN_INTERVAL` after the one before, one attempt. A
+        refusal (403, 429) is a `SourceRefusedError`, and pauses HUDOC for `REFUSAL_PAUSE`."""
         async with self._lock:
-            if time.monotonic() < self._refused_until:
-                raise SourceRefused("HUDOC ha rifiutato una richiesta: in pausa", status_code=429)
             wait = _MIN_INTERVAL - (time.monotonic() - self._last)
             if wait > 0:
                 await asyncio.sleep(wait)
@@ -616,14 +609,7 @@ class HudocReader:
                 # the site answers UTF-8: never left to a guess when it declares no charset
                 return await decisions_http_client.request(
                     "GET", url, source="hudoc", timeout=_TIMEOUT, max_retries=0, text_encoding="utf-8",
-                    headers=http_headers({"Accept": accept}))
-            except NetworkError as exc:
-                if exc.status_code in (403, 429):
-                    self._refused_until = time.monotonic() + REFUSAL_PAUSE
-                    log.warning("HUDOC refused a request: paused", status=exc.status_code,
-                                duration=int(REFUSAL_PAUSE))
-                    raise SourceRefused("HUDOC ha rifiutato la richiesta", status_code=exc.status_code) from exc
-                raise
+                    refusal_pause=REFUSAL_PAUSE, headers=http_headers({"Accept": accept}))
             finally:
                 self._last = time.monotonic()
 

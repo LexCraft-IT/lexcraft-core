@@ -41,3 +41,32 @@ def _no_akn_index_warmed_in_the_background(monkeypatch):
         return None
 
     monkeypatch.setattr(akn_fetch, "cached_act_index", none_kept)
+
+
+class MemoryStore:
+    """A cache namespace in memory: what two processes would share."""
+
+    def __init__(self):
+        self.kept = {}
+
+    async def get(self, key):
+        return self.kept.get(key)
+
+    async def set(self, key, value, ttl=None):
+        self.kept[key] = value
+
+
+@pytest.fixture(autouse=True)
+def _no_pause_left_by_another_test(monkeypatch):
+    """A site that refused a test's request would be paused for the next one (`source_pause`), in
+    memory and on disk: each test starts with none, kept in memory."""
+    from visualex_api.services import source_pause
+
+    monkeypatch.setattr(source_pause.source_pauses, "_sites", {})
+    monkeypatch.setattr(source_pause.source_pauses, "_read_at", {})
+    monkeypatch.setattr(source_pause.source_pauses, "_store_override", MemoryStore())
+
+
+@pytest.fixture
+def memory_store():
+    return MemoryStore()
