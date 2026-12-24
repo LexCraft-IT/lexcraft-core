@@ -11,6 +11,8 @@ import { hasNoNul } from '../lingo/noNul';
 import { cardInputSchema, planCards } from '../lingo/planCards';
 import { REVIEWABLE_OWN_STATES } from '../lingo/reviewQueue';
 import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
+import { readValidationCounts } from '../lingo/validationCounts';
+import { PUBLIC_STATES } from '../lingo/community';
 import { currentText, hasAccepted, serializeText } from '../lingo/texts';
 import { romeDay, startOfRomeDay } from '../lingo/studyDay';
 import { lingoCardCreateSchema } from '../schemas/lingo/card';
@@ -238,15 +240,16 @@ router.get('/:id', async (req, res) => {
     return;
   }
   // What the validators said about the current proposal: the count of approvals and each remark, never who made it.
-  const [approvazioni, rilievi] = await Promise.all([
-    prisma.lingoValidazioneCard.count({ where: { cardId: card.id, giudizio: 'APPROVATA' } }),
+  const [countsOf, rilievi] = await Promise.all([
+    readValidationCounts(prisma, [card.id]),
     prisma.lingoValidazioneCard.findMany({
       where: { cardId: card.id, giudizio: { in: ['MIGLIORABILE', 'ERRATA'] } },
       select: { giudizio: true, motivazione: true, createdAt: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     }),
   ]);
-  res.json({ ...serializeForCaller(req, await showsModule(req))(card), approvazioni, rilievi: rilievi.map((r) => ({ ...r, motivazione: r.motivazione ?? '' })) });
+  const validazione = countsOf(card.id);
+  res.json({ ...serializeForCaller(req, await showsModule(req))(card), approvazioni: validazione.favorevoli, validazione: PUBLIC_STATES.includes(card.stato) ? validazione : null, rilievi: rilievi.map((r) => ({ ...r, motivazione: r.motivazione ?? '' })) });
 });
 
 /** The proposal stops for the notice: carried out of the transaction and the daily counter as an exception. */

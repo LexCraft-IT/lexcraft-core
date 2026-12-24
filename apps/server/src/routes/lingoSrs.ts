@@ -13,6 +13,7 @@ import { readProgress } from '../lingo/progress';
 import { readPercorso } from '../lingo/percorso';
 import { courseDayFor, previewIntervals, reviewScope } from '../lingo/reviewQueue';
 import { CARD_INCLUDE, serialize } from '../lingo/serializeCard';
+import { readValidationCounts } from '../lingo/validationCounts';
 import { computeStreak } from '../lingo/streak';
 import { countedDays, markQueueFinished, recordGradeDay, recountToday } from '../lingo/studyDays';
 import { answerPreferences, readPreferences } from '../lingo/studyPreferences';
@@ -170,13 +171,17 @@ router.get('/sessione', async (req, res) => {
     });
   }
 
+  // Someone else's card in the review carries the validators' counts, as its public page does.
+  const countsOf = await readValidationCounts(prisma, [...dueRows.map((row) => row.card), ...newCards].filter((card) => card.autoreId !== userId).map((card) => card.id));
+  const community = (card: { id: string; autoreId: string | null }) =>
+    card.autoreId === userId ? { comunita: false } : { comunita: true, validazione: countsOf(card.id) };
   const cards = [
     ...dueRows.map(({ card, ...state }) => {
       // A clock set back since the last review must not make the elapsed time negative.
       const elapsed = Math.max(0, daysBetween(romeDay(state.lastReviewAt), today));
-      return { ...serialize(card), nuova: false, comunita: card.autoreId !== userId, anteprima: previewIntervals(state, elapsed) };
+      return { ...serialize(card), nuova: false, ...community(card), anteprima: previewIntervals(state, elapsed) };
     }),
-    ...newCards.map((card) => ({ ...serialize(card), nuova: true, comunita: card.autoreId !== userId, anteprima: previewIntervals(null, 0) })),
+    ...newCards.map((card) => ({ ...serialize(card), nuova: true, ...community(card), anteprima: previewIntervals(null, 0) })),
   ];
   if (!enrolment) {
     res.json({ conteggi: { dovute, nuove: newCards.length }, cards });

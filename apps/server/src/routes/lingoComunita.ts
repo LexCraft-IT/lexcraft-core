@@ -9,6 +9,7 @@ import { withDailyLimit } from '../forum/limits';
 import { REPORT_REASONS } from '../forum/reportReasons';
 import { moderatesSubject, readRoles } from '../forum/roles';
 import { hasNoNul } from '../lingo/noNul';
+import { readValidationCounts } from '../lingo/validationCounts';
 import { PUBLIC_INCLUDE, PUBLIC_STATES, publicView, publicWhere, type PublicCardRow } from '../lingo/community';
 
 /**
@@ -53,8 +54,9 @@ async function readerState(userId: string, cardIds: string[]) {
 }
 
 async function views(userId: string, cards: PublicCardRow[]) {
-  const [authors, me] = await Promise.all([readAuthors(prisma, cards.map((c) => c.autoreId)), readerState(userId, cards.map((c) => c.id))]);
-  return cards.map((card) => publicView(card, authors, me));
+  const ids = cards.map((c) => c.id);
+  const [authors, me, countsOf] = await Promise.all([readAuthors(prisma, cards.map((c) => c.autoreId)), readerState(userId, ids), readValidationCounts(prisma, ids)]);
+  return cards.map((card) => publicView(card, authors, me, countsOf(card.id)));
 }
 
 router.get('/', async (req, res) => {

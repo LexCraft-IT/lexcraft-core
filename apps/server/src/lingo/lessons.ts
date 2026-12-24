@@ -27,11 +27,13 @@ export const LESSONS_PER_DAY = 20;
 /** The cards read to draw a lesson from. */
 const CARDS_READ = 300;
 
-export type Esercizio =
+/** `generataConIa`: the card it is built on was written with AI (spec 2026-12-23); absent otherwise. */
+export type Esercizio = { generataConIa?: true } & (
   | { tipo: 'scelta'; domanda: string; opzioni: string[]; giusta: number }
   | { tipo: 'vero-falso'; domanda: string; affermazione: string; giusta: boolean }
   | { tipo: 'abbina'; norme: string[]; istituti: string[]; giusta: number[] }
-  | { tipo: 'completa'; domanda: string; testo: string; opzioni: string[]; giusta: number };
+  | { tipo: 'completa'; domanda: string; testo: string; opzioni: string[]; giusta: number }
+);
 
 export interface Esito {
   indice: number;
@@ -43,6 +45,7 @@ interface LessonCard {
   risposta: string;
   istituto: string;
   norma: string | null;
+  generataConIa?: boolean;
 }
 
 type Rand = (n: number) => number;
@@ -142,7 +145,9 @@ export function buildExercises(cards: LessonCard[], rand: Rand = defaultRand): E
     for (let k = 0; k < BUILDERS.length; k++) {
       const built = BUILDERS[(i + k) % BUILDERS.length](card, cards, rand);
       if (built) {
-        out.push(built);
+        // A true/false statement may be another card's answer: its label counts too.
+        const withAi = card.generataConIa || (built.tipo === 'vero-falso' && cards.some((c) => c.generataConIa && c.risposta === built.affermazione));
+        out.push(withAi ? { ...built, generataConIa: true } : built);
         break;
       }
     }
@@ -172,7 +177,7 @@ export async function createLesson(userId: string, materia: LingoMateria) {
       // Question-and-answer only (T209): an exercise pairs a question with its answer, which a true/false card's reason
       // and a fill-in-the-blank card's text are not.
       where: { AND: [reviewScope(userId, materieComunita, await courseDayFor(tx, today), materia), { stato: 'VALIDATA', formato: 'DOMANDA_RISPOSTA' }] },
-      select: { domanda: true, risposta: true, istituto: true, ancore: { where: { isPrimary: true }, select: { normaKey: true, articleId: true }, take: 1 } },
+      select: { domanda: true, risposta: true, istituto: true, generataConIa: true, ancore: { where: { isPrimary: true }, select: { normaKey: true, articleId: true }, take: 1 } },
       // shortcut: the first CARDS_READ by id, shuffled after; a random sample in SQL if a subject ever holds more.
       orderBy: { id: 'asc' },
       take: CARDS_READ,
@@ -180,7 +185,7 @@ export async function createLesson(userId: string, materia: LingoMateria) {
     if (rows.length < LESSON_MIN_CARDS) {
       throw new AppError(409, `Per una lezione servono almeno ${LESSON_MIN_CARDS} schede validate in questa materia (ne hai ${rows.length}).`);
     }
-    const cards = rows.map((r) => ({ domanda: r.domanda, risposta: r.risposta, istituto: r.istituto, norma: r.ancore[0] ? normLabel(r.ancore[0].normaKey, r.ancore[0].articleId) : null }));
+    const cards = rows.map((r) => ({ domanda: r.domanda, risposta: r.risposta, istituto: r.istituto, generataConIa: r.generataConIa, norma: r.ancore[0] ? normLabel(r.ancore[0].normaKey, r.ancore[0].articleId) : null }));
     const esercizi = buildExercises(cards);
     if (esercizi.length < LESSON_MIN_EXERCISES) {
       throw new AppError(409, 'Le schede di questa materia sono troppo simili tra loro per una lezione: servono risposte diverse.');
