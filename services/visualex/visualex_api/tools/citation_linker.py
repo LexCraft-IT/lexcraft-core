@@ -14,6 +14,7 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from typing import Optional
 
+from .act_beside_name import act_after_name, former_code
 from .act_identity import NUMBERED_ACT_TYPES
 from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import (
@@ -270,6 +271,13 @@ def extract_citations(
             used_starts.insert(i, c.start)
             used_ends.insert(i, c.end)
 
+    def _reserve(start: int, end: int) -> None:
+        """The words are no link: «art. 1129 c.c. (l. 220/2012)» names two acts, and neither is opened in silence."""
+        if not _overlaps(start, end):
+            i = bisect_right(used_starts, start)
+            used_starts.insert(i, start)
+            used_ends.insert(i, end)
+
     # A regional or a provincial law is never read as a State law (G-577): its citation, with the
     # article written before it, is taken before any pass, so no pattern links «legge 65/2014
     # della Regione Toscana» or «l.p. 9/2018» to the State's act of that number; and it ends the
@@ -350,14 +358,19 @@ def extract_citations(
         if not resolved:
             continue
 
+        named, contradicted = act_after_name(text, m.end(3), resolved)
+        named = named or former_code(resolved, act_number, _expand_year(year) if year else None)
+        if contradicted:
+            _reserve(m.start(), m.end())
+            continue
         c = Citation(
             start=m.start(),
             end=m.end(),
             display_text=m.group(0),
             article=article,
-            act_type=resolved,
-            act_number=act_number,
-            date=_expand_year(year) if year else None,
+            act_type=named.act_type if named else resolved,
+            act_number=named.act_number if named else act_number,
+            date=named.year if named else _expand_year(year) if year else None,
         )
         _register(c)
 
@@ -374,14 +387,19 @@ def extract_citations(
         if not resolved:
             continue
 
+        named, contradicted = act_after_name(text, m.end(3), resolved)
+        named = named or former_code(resolved, act_number, _expand_year(year) if year else None)
+        if contradicted:
+            _reserve(m.start(), m.end())
+            continue
         c = Citation(
             start=m.start(),
             end=m.end(),
             display_text=m.group(0),
             article=article,
-            act_type=resolved,
-            act_number=act_number,
-            date=_expand_year(year) if year else None,
+            act_type=named.act_type if named else resolved,
+            act_number=named.act_number if named else act_number,
+            date=named.year if named else _expand_year(year) if year else None,
         )
         _register(c)
 
