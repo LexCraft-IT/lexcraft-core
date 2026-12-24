@@ -9,6 +9,7 @@ import {
 import { createContribClient, ContribClient } from '../../services/merlt/contribClient';
 import { MerltClientError, createMerltClient, merltUnavailableDetail } from '../../services/merlt/merltClient';
 import { getOrSyncAuthority } from '../../services/merlt/authorityCache';
+import { errorForLog } from '../../utils/errorForLog';
 
 /**
  * MERL-T RLCF validation routes (Slice 2c #8) — vote on the community's pending
@@ -67,7 +68,7 @@ function refreshAuthorityAfterConsensus(userId: string, result: unknown): void {
     // eslint-disable-next-line no-console
     console.warn(
       `merlt validate: authority refresh after consensus failed for user=${userId}:`,
-      err instanceof Error ? err.message : String(err)
+      errorForLog(err)
     );
   });
 }

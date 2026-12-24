@@ -7,6 +7,7 @@ import {
 } from 'rate-limiter-flexible';
 import { getRedisClient } from '../utils/redis';
 import { verifyToken, verifyTokenType } from '../utils/jwt';
+import { errorForLog } from '../utils/errorForLog';
 
 // --- Tier configuration ---
 // The desktop app's local mode has one user, on their own machine, whose window and AI applications share one count:
@@ -123,7 +124,7 @@ export const globalRateLimiter = async (
     }
     // Neither Redis nor the memory behind it answered (the insurance limiter of createLimiter):
     // fail-open, as a last resort, to avoid blocking all traffic.
-    console.error('Rate limiter internal error (fail-open):', err);
+    console.error('Rate limiter internal error (fail-open):', errorForLog(err));
     next();
   }
 };
@@ -147,7 +148,7 @@ export const sessionCheckRateLimiter = async (
       sendTooManyRequests(res, err);
       return;
     }
-    console.error('Session check rate limiter internal error (fail-open):', err);
+    console.error('Session check rate limiter internal error (fail-open):', errorForLog(err));
     next();
   }
 };
@@ -172,7 +173,7 @@ export async function chargeWrites(req: Request, res: Response, extra: number): 
       sendTooManyRequests(res, err);
       return false;
     }
-    console.error('Write rate limiter internal error (fail-open):', err);
+    console.error('Write rate limiter internal error (fail-open):', errorForLog(err));
     return true;
   }
 }
@@ -198,7 +199,7 @@ export const writeRateLimiter = async (
       sendTooManyRequests(res, err);
       return;
     }
-    console.error('Write rate limiter internal error (fail-open):', err);
+    console.error('Write rate limiter internal error (fail-open):', errorForLog(err));
     next();
   }
 };

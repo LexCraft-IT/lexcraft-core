@@ -6,6 +6,7 @@ import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
 import { COMMUNITY_READ_SCOPE, COMMUNITY_WRITE_SCOPE, SOURCES_SCOPE, oauthConfig } from '../oauth/config';
 import { canonicalResource } from '../oauth/authorize';
 import { findActiveAccessToken } from '../oauth/tokens';
+import { errorForLog } from '../utils/errorForLog';
 
 /** How often a desktop connection's «last used» is written: enough to show it, without a write per request. */
 export const LAST_USED_EVERY_MS = 5 * 60 * 1000;
@@ -53,7 +54,7 @@ export function desktopToken(scope: string, sourcesResource: string = oauthConfi
       if (Date.now() - last >= LAST_USED_EVERY_MS) {
         // Only a mark for «App collegate»: a write that fails does not refuse the request.
         await prisma.oAuthGrant.update({ where: { id: found.grant.id }, data: { lastUsedAt: new Date() } }).catch((err: unknown) => {
-          console.error('[desktopToken] could not note a desktop connection\'s last use:', err);
+          console.error('[desktopToken] could not note a desktop connection\'s last use:', errorForLog(err));
         });
       }
       req.user = user;
@@ -61,7 +62,7 @@ export function desktopToken(scope: string, sourcesResource: string = oauthConfi
       next();
     } catch (err) {
       // The token could not be read (the database did not answer): our fault, not an ended session, as `authenticate` says.
-      console.error('[desktopToken] could not read a desktop token:', err);
+      console.error('[desktopToken] could not read a desktop token:', errorForLog(err));
       res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
     }
   };
@@ -141,7 +142,7 @@ function cappedPerAddress(name: string, ipPoints: number, read: RequestHandler):
       await perAddress.consume(getClientIp(req));
     } catch (err) {
       if (err instanceof RateLimiterRes) return sendTooManyRequests(res, err);
-      console.error('[desktopToken] address limiter error (fail-open):', err);
+      console.error('[desktopToken] address limiter error (fail-open):', errorForLog(err));
     }
     return read(req, res, next);
   };

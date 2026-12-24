@@ -251,7 +251,7 @@ Il **Loop β** è ora sul grafo stesso (Slice 4). La sua co-autorialità passa d
 
 **Visione & teoria (ALIS_CORE):**
 - `services/merlt/docs/thesis/RLCF_TECHNICAL_DOCUMENT.md` — le 8 fasi del Loop β, REINFORCE, math.
-- `services/merlt/docs/rlcf/RLCF.md` + `.../reference/rlcf-formulas-explained.md` — 4 pilastri, authority, consenso.
+- `services/merlt/docs/rlcf/RLCF.md` — 4 pilastri, authority, consenso.
 - `services/merlt/docs/architecture/{overview,reasoning,storage-layer,learning-layer}.md` — layer, esperti, schema KG.
 - `services/merlt/docs/architecture/DISAGREEMENT_DETECTION_SPEC.md` — tassonomia disaccordo.
 - `_bmad-output/planning-artifacts/{prd,ux-design-specification,epics}.md` — prodotto/UX/epiche.

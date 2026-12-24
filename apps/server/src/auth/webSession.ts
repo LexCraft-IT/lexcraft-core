@@ -3,6 +3,7 @@ import type { Prisma, User } from '../lib/db';
 import { config } from '../config';
 import { prisma } from '../lib/prisma';
 import { randomSecret, sha256 } from '../oauth/hash';
+import { errorForLog } from '../utils/errorForLog';
 
 /**
  * The web's sessions (A.1, spec `docs/superpowers/specs/2026-11-16-web-session-cookies-design.md`). A session is a
@@ -130,7 +131,7 @@ export async function resolveWebSession(secret: string, now = new Date()): Promi
     prisma.webSession
       .updateMany({ where: { id: row.id, lastUsedAt: row.lastUsedAt }, data: { lastUsedAt: now } })
       .catch((error: unknown) => {
-        console.error('webSession: could not record the last use:', error instanceof Error ? error.message : error);
+        console.error('webSession: could not record the last use:', errorForLog(error));
       });
   }
   return { sessionId: row.id, user: row.user };
@@ -175,6 +176,6 @@ export async function sweepWebSessionsAtMostDaily(now = Date.now()): Promise<voi
   try {
     await sweepWebSessions(new Date(now));
   } catch (error) {
-    console.error('webSession sweep failed:', error instanceof Error ? error.message : error);
+    console.error('webSession sweep failed:', errorForLog(error));
   }
 }

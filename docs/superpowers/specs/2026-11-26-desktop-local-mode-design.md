@@ -1,6 +1,6 @@
 # The desktop app's local mode: today's server on an encrypted SQLite file
 
-Status: proposed on 26 November 2026 under G-612 («the server of today on SQLite, rewriting what SQLite cannot do»),
+Status: M1 is built and ships in the desktop app (`docs/server/local-server.md`). Proposed on 26 November 2026 under G-612 («the server of today on SQLite, rewriting what SQLite cannot do»),
 G-613 («the database encrypted already in the first version, even if it takes longer»), G-614 (the porting line is
 one owner's) and G-615 (the local mode is built in this repository first; the app's own repository is created once
 it is merged, public like the others). On the same day the owners set the platforms: Apple Silicon and Windows x64

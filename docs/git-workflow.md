@@ -159,7 +159,7 @@ A release is cut when the owners say so. The checklist, in order:
    `git tag -a vX.Y.Z -m "Release X.Y.Z" && git push origin vX.Y.Z`, then the
    GitHub release from the tag, with the changelog section and the Italian
    note (`apps/web/app/src/content/novita/X.Y.Z.md`, then the changelog section):
-   `gh release create vX.Y.Z --title "VisuaLex X.Y.Z" --notes-file <note>`.
+   `gh release create vX.Y.Z --title "LexCraft X.Y.Z" --notes-file <note>`.
 6. **Deploy** (below), and record it in the coordination register.
 
 ## Deploy
