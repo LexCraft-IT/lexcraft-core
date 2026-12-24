@@ -66,18 +66,36 @@ async def refused(call) -> SourceRefusedError:
 async def test_a_refusal_is_never_sent_again_by_itself(site, status):
     site.pages["/"] = status
     exc = await refused(site.ask())  # the default budget: four retries
-    assert site.hits == ["/"] and exc.status_code == status and exc.retry_after == sp.REFUSAL_PAUSE == 600
+    assert site.hits == ["/"] and exc.status_code == status and exc.retry_after == {403: 600, 429: 60}[status]
 
 
-async def test_a_429_pauses_the_whole_site_and_ends_after_ten_minutes(site, clock):
+async def test_a_429_pauses_the_whole_site_for_a_minute(site, clock):
     site.pages["/a"] = 429
     await refused(site.ask("/a"))
     assert (await refused(site.ask("/b"))).status_code == 429
-    clock.now += 599 - hc.ThrottledHttpClient.MAX_PAUSE_WAIT
-    await refused(site.ask("/b"))
     assert site.hits == ["/a"]
-    clock.now += 60
+    clock.now += 61
     assert (await site.ask("/b")).status == 200
+
+
+async def test_a_429_that_repeats_doubles_the_pause_up_to_ten_minutes(site, clock):
+    site.pages["/a"] = 429
+    waits = []
+    for _ in range(6):
+        waits.append((await refused(site.ask("/a"))).retry_after)
+        clock.now += waits[-1] + 1
+        await site.ask("/b")  # an answer in between does not say we asked little
+    assert waits == [60, 120, 240, 480, 600, 600]
+    clock.now += sp.REFUSAL_PAUSE
+    assert (await refused(site.ask("/a"))).retry_after == 60  # quiet for ten minutes: from the start
+
+
+async def test_refusals_of_requests_already_sent_count_once(clock, memory_store):
+    pauses = sp.SourcePauses(clock, memory_store)
+    waits = [(await pauses.refused("https://example.org/", str(i), 429))[0].retry_after for i in range(3)]
+    assert waits == [60, 60, 60]
+    clock.now += 61
+    assert (await pauses.refused("https://example.org/", "r", 429))[0].retry_after == 120
 
 
 async def test_one_forbidden_page_does_not_turn_the_site_off(site):
@@ -88,12 +106,39 @@ async def test_one_forbidden_page_does_not_turn_the_site_off(site):
     assert site.hits == ["/vietata", "/altra"]
 
 
-async def test_two_requests_refused_in_a_row_pause_the_site(site):
-    site.pages.update({"/a": 403, "/b": 403})
+async def test_two_requests_and_the_home_page_refused_pause_the_site(site, clock):
+    site.pages.update({"/a": 403, "/b": 403, "/": 403})
     await refused(site.ask("/a"))
     await refused(site.ask("/b"))
     await refused(site.ask("/c"))
-    assert site.hits == ["/a", "/b"]
+    assert site.hits == ["/a", "/b", "/"]  # the home page once, and nothing after
+    clock.now += 601
+    assert (await site.ask("/c")).status == 200
+
+
+async def test_nobody_turns_a_source_off_with_words_its_firewall_dislikes(site):
+    """Two searches refused for their words, on a site that welcomes us: they alone pause."""
+    site.pages["/cerca"] = 403
+    for words in ("uno", "due", "tre", "quattro"):
+        await refused(site.ask("/cerca", "POST", data={"q": words}))
+    assert (await site.ask("/altra")).status == 200
+    await refused(site.ask("/cerca", "POST", data={"q": "uno"}))
+    assert site.hits.count("/cerca") == 4
+
+
+async def test_the_home_page_is_asked_as_whoever_was_refused(site, monkeypatch):
+    asked = []
+    real = site.client._welcomes_us
+
+    async def seen(url, sent, **kwargs):
+        asked.append(sent)
+        return await real(url, sent, **kwargs)
+
+    monkeypatch.setattr(site.client, "_welcomes_us", seen)
+    site.pages.update({"/a": 403, "/b": 403})
+    for path in ("/a", "/b"):
+        await refused(site.ask(path, headers={"User-Agent": "LexCraft"}))
+    assert asked == [{"User-Agent": "LexCraft"}]
 
 
 async def test_an_answer_in_between_says_the_refusals_were_the_pages_own(site):
@@ -105,20 +150,8 @@ async def test_an_answer_in_between_says_the_refusals_were_the_pages_own(site):
     assert (await site.ask("/c")).status == 200
 
 
-async def test_a_search_page_is_one_request_for_every_question(site):
-    """The same address asked two different things: the first refusal does not stop the second."""
-    site.pages["/cerca"] = 403
-    await refused(site.ask("/cerca", "POST", data={"q": "uno"}))
-    await refused(site.ask("/cerca", "POST", data={"q": "uno"}))
-    assert len(site.hits) == 1
-    await refused(site.ask("/cerca", "POST", data={"q": "due"}))
-    assert len(site.hits) == 2
-    await refused(site.ask("/cerca", "POST", data={"q": "tre"}))
-    assert len(site.hits) == 2
-
-
 async def test_a_site_in_trouble_says_nothing_of_the_refusals(site):
-    site.pages.update({"/a": 403, "/rotta": 500, "/b": 403})
+    site.pages.update({"/a": 403, "/rotta": 500, "/b": 403, "/": 500})
     await refused(site.ask("/a"))
     with pytest.raises(NetworkError):
         await site.ask("/rotta", max_retries=0)
@@ -149,7 +182,7 @@ async def test_a_process_already_running_learns_of_the_pause(clock, memory_store
     assert await two.remaining(url, "r") == (0.0, 0)
     await one.refused(url, "r", 429)
     clock.now += sp.SHARED_EVERY
-    assert await two.remaining(url, "r") == (598.0, 429)
+    assert await two.remaining(url, "r") == (58.0, 429)
 
 
 @pytest.mark.parametrize("broken", ["get", "set"])
@@ -160,7 +193,7 @@ async def test_without_the_shared_cache_each_process_keeps_its_own(clock, broken
     monkeypatch.setattr(memory_store, broken, fails, raising=False)
     pauses = sp.SourcePauses(clock, memory_store)
     await pauses.refused("https://example.org/", "r", 429)
-    assert (await pauses.remaining("https://example.org/altro", "s"))[0] == 600
+    assert (await pauses.remaining("https://example.org/altro", "s"))[0] == 60
 
 
 @pytest.mark.parametrize("kept", ["testo", 3, [], {"until": 9e12}, {"at": 9e12, "until": "x", "status": 1, "refused": {}, "streak": []}])
@@ -177,7 +210,7 @@ async def test_what_is_kept_never_names_what_was_asked(site):
 
 
 @pytest.mark.parametrize("header,wait", [
-    ("90", 90), ("7200", 3600), ("Wed, 24 Dec 2025 11:05:00 GMT", 300), ("presto", 600), ("nan", 600), ("-5", 600), ("inf", 600)])
+    ("90", 90), ("7200", 3600), ("Wed, 24 Dec 2025 11:05:00 GMT", 300), ("presto", 60), ("nan", 60), ("-5", 60), ("inf", 60)])
 async def test_the_wait_the_site_states_counts_an_hour_at_most(site, header, wait):
     site.pages["/"] = (429, {"Retry-After": header})
     assert (await refused(site.ask())).retry_after == pytest.approx(wait)

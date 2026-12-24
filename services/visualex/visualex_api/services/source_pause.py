@@ -4,9 +4,11 @@ On 24 December 2026 www.giustizia-amministrativa.it answered 403 to every comput
 «Riprova» of a reader sent it two more requests. Now a refusal (403, 429) is never sent again at once:
 
 - a **429** is about how much we ask: the whole site pauses, for the `Retry-After` it states (an hour at
-  most) or for `REFUSAL_PAUSE` (ten minutes);
-- a **403** may be about one page only: that request alone pauses. The site pauses when it refuses
-  `REFUSED_REQUESTS` different requests and answers none in between.
+  most) or for a minute, doubled each time it refuses again soon after, up to `REFUSAL_PAUSE` (ten minutes);
+- a **403** may be about one request only: that request alone pauses, for ten minutes. When the site refuses
+  `REFUSED_REQUESTS` different ones and answers none in between, it is asked for its home page, once
+  (`ThrottledHttpClient.refusal`): only if that is refused too, or does not come, the site pauses. So nobody
+  can turn a source off for everyone with two searches its firewall dislikes.
 
 A site is its host and port, so every reader of it meets the same pause, whatever it calls the source.
 The pauses are kept in the shared cache (`source_pauses`: Redis, or the folder on disk), so every process
@@ -32,7 +34,9 @@ log = structlog.get_logger()
 
 NAMESPACE = "source_pauses"
 REFUSALS = frozenset({403, 429})
-#: different requests refused with a 403, none answered in between, before the whole site pauses
+#: the first pause after a 429 that states no wait
+BUSY_PAUSE = 60.0
+#: different requests refused with a 403, none answered in between, before the whole site is doubted
 REFUSED_REQUESTS = 2
 #: the longest wait a site can impose with a Retry-After
 MAX_STATED = 3600.0
@@ -74,7 +78,8 @@ def stated_wait(headers: Mapping[str, str] | None, now: float | None = None) -> 
 
 class SourcePauses:
     """What each site has refused. A site's record: `until` and `status` of its pause, `refused`
-    (request → when its own pause ends) and `streak`, the requests refused since its last answer."""
+    (request → when its own pause ends), `streak`, the requests refused since its last answer, and
+    `busy`, when the last pause for a 429 ended or will, and how many came close together."""
 
     def __init__(self, clock=time.time, store=None) -> None:
         self._clock = clock
@@ -108,7 +113,8 @@ class SourcePauses:
         self._sites[site] = record
         ends = [record["until"], *record["refused"].values()]
         try:
-            await self._store().set(site, record, ttl=max(1, int(max(ends) - self._clock()) + 60))
+            # past its end too: a 429 soon after counts as repeated
+            await self._store().set(site, record, ttl=max(1, int(max(ends) - self._clock() + REFUSAL_PAUSE) + 60))
         except Exception as exc:  # noqa: BLE001
             log.warning("Shared pauses not written", error_type=type(exc).__name__)
 
@@ -128,32 +134,40 @@ class SourcePauses:
         until = self._clock() + seconds
         if until > record["until"]:
             await self._keep(site, {**record, "until": until, "status": status})
+            log.warning("A source refused us: the site pauses", host=site.partition(":")[0], status=status,
+                        duration=round(seconds))
 
     async def refused(self, url: str, request: str, status: int, headers: Mapping[str, str] | None = None,
-                      pause: float | None = None) -> SourceRefusedError:
-        """The site answered 403 or 429: note it, and give back the error to raise."""
-        stated = stated_wait(headers, self._clock())
-        wait = min(stated, MAX_STATED) if stated is not None else (REFUSAL_PAUSE if pause is None else pause)
-        site, now = site_of(url), self._clock()
-        record = await self._record(site)
-        kept = {key: until for key, until in record["refused"].items() if until > now}
-        streak = [key for key in record["streak"] if key in kept and key != request]
-        whole = status == 429
-        if not whole:
-            kept[request] = now + wait
-            streak.append(request)
-            whole = len(streak) >= REFUSED_REQUESTS
-            kept = dict(sorted(kept.items(), key=lambda item: item[1])[-_MAX_KEPT:])
-        until, by = record["until"], record["status"]
-        if whole and now + wait > until:
-            until, by = now + wait, status
-        await self._keep(site, {**record, "refused": kept, "streak": streak, "until": until, "status": by})
+                      pause: float | None = None) -> tuple[SourceRefusedError, bool]:
+        """The site answered 403 or 429: note it. The error to raise, and whether the site itself is now in
+        doubt (403s in a row), for the caller to ask its home page and `pause` it."""
+        site = site_of(url)
         host = site.partition(":")[0]
-        if whole:
+        stated = stated_wait(headers, self._clock())
+        record = await self._record(site)
+        now = self._clock()
+        if status == 429:
+            busy_until, step = record.get("busy") or (0.0, 0)
+            if busy_until > now:  # sent before the pause it is in: the same refusal, not another one
+                return SourceRefusedError(status_code=status, retry_after=busy_until - now, now=now), False
+            step = step + 1 if now - busy_until < REFUSAL_PAUSE else 0
+            if stated is not None:
+                wait = min(stated, MAX_STATED)
+            else:
+                wait = pause if pause is not None else min(BUSY_PAUSE * 2 ** min(step, 10), REFUSAL_PAUSE)
+            longer = now + wait > record["until"]
+            await self._keep(site, {**record, "busy": [now + wait, step],
+                                    **({"until": now + wait, "status": status} if longer else {})})
             log.warning("A source refused us: the site pauses", host=host, status=status, duration=round(wait))
-        else:
-            log.warning("A source refused a request: it alone pauses", host=host, status=status, duration=round(wait))
-        return SourceRefusedError(status_code=status, retry_after=wait, now=now)
+            return SourceRefusedError(status_code=status, retry_after=wait, now=now), False
+        wait = min(stated, MAX_STATED) if stated is not None else (REFUSAL_PAUSE if pause is None else pause)
+        kept = {key: until for key, until in record["refused"].items() if until > now}
+        kept[request] = now + wait
+        kept = dict(sorted(kept.items(), key=lambda item: item[1])[-_MAX_KEPT:])
+        streak = [key for key in record["streak"] if key in kept and key != request] + [request]
+        await self._keep(site, {**record, "refused": kept, "streak": streak})
+        log.warning("A source refused a request: it alone pauses", host=host, status=status, duration=round(wait))
+        return SourceRefusedError(status_code=status, retry_after=wait, now=now), len(streak) >= REFUSED_REQUESTS
 
     async def answered(self, url: str) -> None:
         """The site answered: the requests it refused before were about themselves, not about us."""
@@ -165,7 +179,9 @@ class SourcePauses:
 def _readable(record: Any) -> bool:
     return (isinstance(record, dict) and isinstance(record.get("refused"), dict)
             and isinstance(record.get("streak"), list)
-            and all(isinstance(record.get(key), (int, float)) for key in ("at", "until", "status")))
+            and all(isinstance(record.get(key), (int, float)) for key in ("at", "until", "status"))
+            and (record.get("busy") is None or (isinstance(record["busy"], (list, tuple)) and len(record["busy"]) == 2
+                 and all(isinstance(value, (int, float)) for value in record["busy"]))))
 
 
 source_pauses = SourcePauses()

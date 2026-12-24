@@ -19,7 +19,7 @@ from ..tools.config import (
 from ..tools.egress import is_allowed
 from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 from ..tools.single_flight import SingleFlight
-from .source_pause import MAX_STATED, REFUSALS, fingerprint, source_pauses, stated_wait
+from .source_pause import MAX_STATED, REFUSAL_PAUSE, REFUSALS, fingerprint, source_pauses, stated_wait
 
 log = structlog.get_logger()
 
@@ -59,6 +59,10 @@ def new_session(**kwargs) -> aiohttp.ClientSession:
     return aiohttp.ClientSession(trace_configs=[redirect_guard()], **kwargs)
 
 
+# Seconds the home page of a site in doubt has to answer (`ThrottledHttpClient.refusal`).
+HOME_TIMEOUT = 10
+
+
 class HttpResult:
     def __init__(self, text: str, status: int, headers: Dict[str, str]) -> None:
         self.text = text
@@ -84,6 +88,8 @@ class ThrottledHttpClient:
         self._request_locks: Dict[str, asyncio.Lock] = {}
         self._last_request_at: Dict[str, float] = {}
         self._flights = SingleFlight()
+        # the hosts whose home page is being asked, after refusals in a row (`refusal`)
+        self._doubted: set[str] = set()
 
     async def _get_session(self) -> aiohttp.ClientSession:
         async with self._session_lock:
@@ -181,7 +187,9 @@ class ThrottledHttpClient:
                         self._log_response(source, url, status, headers)
 
                         if status in REFUSALS:
-                            raise await source_pauses.refused(url, asked, status, headers, refusal_pause)
+                            raise await self.refusal(url, asked, status, headers, refusal_pause,
+                                                     sent=kwargs.get("headers"),
+                                                     **{k: kwargs[k] for k in ("ssl",) if k in kwargs})
                         if status < 500:  # a site in trouble says nothing of whether it accepts us
                             await source_pauses.answered(url)
 
@@ -249,6 +257,40 @@ class ThrottledHttpClient:
         A wait the source stated is not lost: `source_pauses` holds its next request."""
         if attempt <= retries:
             await asyncio.sleep(wait_time)
+
+    async def refusal(self, url: str, asked: str, status: int, headers: Dict[str, str],
+                      pause: Optional[float] = None, sent: Optional[Dict[str, str]] = None,
+                      **kwargs) -> SourceRefusedError:
+        """Note a refusal and give back the error to raise. When different requests are refused in a row the
+        site's home page is asked, once: answered, the requests were the trouble (words a firewall dislikes)
+        and they alone stay paused; refused or silent, the whole site pauses."""
+        error, doubt = await source_pauses.refused(url, asked, status, headers, pause)
+        host = _host_of(url) or ""
+        if doubt and host not in self._doubted:
+            self._doubted.add(host)
+            try:
+                if await self._welcomes_us(url, sent, **kwargs):
+                    await source_pauses.answered(url)
+                else:
+                    await source_pauses.pause(url, status, REFUSAL_PAUSE if pause is None else pause)
+            finally:
+                self._doubted.discard(host)
+        return error
+
+    async def _welcomes_us(self, url: str, sent: Optional[Dict[str, str]] = None, **kwargs) -> bool:
+        """Whether the site answers its home page to whoever was refused (the same User-Agent)."""
+        home = urljoin(url, "/")
+        agent = {name: value for name, value in (sent or {}).items() if name.lower() == "user-agent"}
+        if not is_allowed(home):
+            return False
+        await self._respect_min_interval(_host_of(url) or "")
+        try:
+            async with (await self._get_session()).get(
+                    home, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=HOME_TIMEOUT),
+                    headers=agent, **kwargs) as answer:
+                return answer.status < 500 and answer.status not in REFUSALS
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
+            return False
 
     async def _respect_source_pause(self, url: str, asked: str) -> None:
         """Wait out the source's pause; refuse at once when it is longer than MAX_PAUSE_WAIT,
