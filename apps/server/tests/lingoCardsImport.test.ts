@@ -5,6 +5,7 @@ import path from 'node:path';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { request, app, prisma, createTestUser, authHeader, type TestUser } from './helpers';
 import { cardIdFromKey, importLingoCards, labelMatches } from '../src/lingo/importCards';
+import { resolveDecisionReferences } from '../src/norms/resolveDecisions';
 import { runImportCardsCli } from '../src/utils/importLingoCards';
 
 // The newsroom's cards, published by a command (spec 2026-12-23-ai-generated-label-design §4).
@@ -25,6 +26,8 @@ vi.mock('../src/norms/resolveDecisions', async (importOriginal) => {
         }
         if (reference === 'Corte cost. n. 9/2020' && ++flaky === 1) return { outcome: 'unavailable', detail: 'Fonte non raggiungibile: riprova più tardi.' };
         if (reference === 'Corte cost. n. 9/2020') return { outcome: 'resolved', key: 'corte_costituzionale:9:2020', decision: { corte: 'corte_costituzionale', numero: 9, anno: 2020, tipo: 'sentenza', data_deposito: '2020-01-24' } };
+        const numbered = /^Corte cost\. n\. (1\d\d)\/2021$/.exec(reference);
+        if (numbered) return { outcome: 'resolved', key: `corte_costituzionale:${numbered[1]}:2021`, decision: { corte: 'corte_costituzionale', numero: Number(numbered[1]), anno: 2021, tipo: 'sentenza', data_deposito: '2021-06-01' } };
         if (reference === 'Garante, provv. n. 1/2021') return { outcome: 'resolved', key: 'garante:1:2021', measure: { autorita: 'garante' } };
         if (reference === 'Cass. giù') return { outcome: 'unavailable', detail: 'Fonte non raggiungibile: riprova più tardi.' };
         return { outcome: 'does_not_exist', detail: 'Sentenza non trovata.' };
@@ -152,6 +155,19 @@ describe('publishing the newsroom’s cards', () => {
       ['Corte cost. n. 7/2026', 'Corte cost., sent. 7 maggio 2025, n. 7', false],
       ['sentenza Rossi', 'sentenza Rossi', false],
     ] as const) expect([cited, labelMatches(cited, label)]).toEqual([cited, same]);
+  });
+
+  it('never asks the reader for more decisions at once than it takes', async () => {
+    await accept();
+    vi.mocked(resolveDecisionReferences).mockClear();
+    const heavy = Array.from({ length: 4 }, (_, i) => ({
+      ...FIRST, id: `CIV8-${i + 1}`, domanda: `Domanda ${i + 1}?`,
+      sentenze: Array.from({ length: 4 }, (_, j) => `Corte cost. n. ${100 + i * 4 + j}/2021`),
+    }));
+    expect(await run(heavy)).toMatchObject({ applied: true, problems: [] });
+    const asked = vi.mocked(resolveDecisionReferences).mock.calls.map(([references]) => references.length);
+    expect(Math.max(...asked)).toBeLessThanOrEqual(10);
+    expect(asked.reduce((sum, n) => sum + n, 0)).toBe(16);
   });
 
   it('asks again a source that did not answer', async () => {

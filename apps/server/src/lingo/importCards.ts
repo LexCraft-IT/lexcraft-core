@@ -196,19 +196,29 @@ async function planPatiently(group: Row[], pauseMs: number) {
   }
 }
 
-/** Consecutive groups within what one call of the cards' route checks (20 references), so the sources are read at its pace. */
+// What one call of the reader takes: more decisions than these and `/parse_decision` refuses the whole call.
+const MAX_GROUP_REFERENCES = 20;
+const MAX_GROUP_DECISIONS = 10;
+
+/** Consecutive groups within what one call checks, references and decisions alike, so the sources are read at their pace. */
 function chunks(rows: Row[]): Row[][] {
   const out: Row[][] = [];
   let refs = new Set<string>();
+  let decisions = new Set<string>();
   for (const row of rows) {
     const mine = [...row.ancore, ...row.sentenze];
     const last = out[out.length - 1];
-    if (last && last.length < 10 && new Set([...refs, ...mine]).size <= 20) last.push(row);
+    const fits = last && last.length < 10
+      && new Set([...refs, ...mine]).size <= MAX_GROUP_REFERENCES
+      && new Set([...decisions, ...row.sentenze]).size <= MAX_GROUP_DECISIONS;
+    if (fits) last.push(row);
     else {
       out.push([row]);
       refs = new Set();
+      decisions = new Set();
     }
     mine.forEach((ref) => refs.add(ref));
+    row.sentenze.forEach((ref) => decisions.add(ref));
   }
   return out;
 }
