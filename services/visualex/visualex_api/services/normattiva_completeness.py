@@ -41,6 +41,10 @@ _COMMA_NUMBER = re.compile(r"^[ (\[]*\d{1,4}(?: ?-? ?(?:bis|ter|quater|[a-z]+ies
 _BLOCKS = frozenset({"div", "span", "h1", "h2", "h3", "p", "pre", "table"})
 
 
+#: The tags `untangle_links` weighs: the links, and the blocks a link must not cut across.
+_LINK_OR_BLOCK = re.compile(r"<(/?)(a|div|span|h[1-6]|p)\b[^<>]*>", re.I)
+
+
 def _letters(text: str) -> str:
     return "".join(ch for ch in text if ch.isalnum()).lower()
 
@@ -105,30 +109,66 @@ def _article_runs(page: str) -> List[Tuple[str, str]]:
     return runs
 
 
+def opens_a_comma(text: str) -> bool:
+    """Whether a line of the block before the commi opens with a comma's printed number: a comma, not the rubrica."""
+    return _COMMA_NUMBER.search(text) is not None
+
+
 def missing_text(page: str, served: str) -> Optional[Missing]:
     """What `served`, the text extracted from `page`, lacks of the article the page prints:
     "testo" (a comma, or any of its words), "rubrica" (the rubrica only), or None when it is
     whole. A page with no body answers None: nothing can be said of it."""
     text = _letters(served)
-    rubrica_only = False
-    # The block before the commi is looked for on its own: the extractor may leave all of it out,
-    # and a short run of it, found further on by chance, would move the search past the commi.
     runs = _article_runs(page)
-    before = [run for classes, run in runs if _PRE_COMMA in classes]
-    # A number alone there is a note's mark («((275))», art. 242 c.p.p.), not words.
-    if any(_letters(run) not in text for run in before if not _letters(run).isdigit()):
-        # With a rubrica of its own in the heading, what stands before the commi is the article's text.
-        headed = any(_letters(run) for classes, run in runs if _HEADING in classes)
-        if headed or _COMMA_NUMBER.search("".join(before)):
-            return "testo"
-        rubrica_only = True
+    before = "".join(run for classes, run in runs if _PRE_COMMA in classes)
+    # With a rubrica of its own in the heading, what stands before the commi is the article's text.
+    headed = any(_letters(run) for classes, run in runs if _HEADING in classes)
+    rubrica_only = False
     at = 0
     for classes, run in runs:
-        if _PRE_COMMA in classes:
-            continue
         letters = _letters(run)
+        if _PRE_COMMA in classes:
+            # Looked for in its own place alone: the first comma often repeats the rubrica's words
+            # («(Contributo unificato)», art. 9 d.P.R. 115/2002), and would be taken for it.
+            if text.startswith(letters, at):
+                at += len(letters)
+            elif not letters.isdigit():  # a number alone is a note's mark («((275))», art. 242 c.p.p.), not words
+                if headed or opens_a_comma(before):
+                    return "testo"
+                rubrica_only = True
+            continue
         found = text.find(letters, at)
         if found < 0:
             return "testo"
         at = found + len(letters)
     return "rubrica" if rubrica_only else None
+
+
+def untangle_links(page: str) -> str:
+    """The page without the links that open outside a block and close inside it, or the reverse.
+
+    `<a><h2>Art. 420</h2><div>(Costituzione</a> delle parti)</div>`: at that `</a>`, `html.parser`
+    closes the `<div>` too, the `</div>` that follows then closes the body, and the commi are left
+    out of it. Only the two tags of such a link go; the words, and every other tag, stay.
+    """
+    body = _BODY.search(page)
+    if body is None:
+        return page
+    drop: List[Tuple[int, int]] = []
+    links: List[Tuple[int, int, int]] = []  # start, end, how many blocks were open
+    depth = 0
+    for tag in _LINK_OR_BLOCK.finditer(page, body.start()):
+        closing, name = tag.group(1), tag.group(2).lower()
+        if name != "a":
+            depth += -1 if closing else 1
+        elif not closing:
+            links.append((tag.start(), tag.end(), depth))
+        elif links:
+            start, end, before = links.pop()
+            if depth != before:
+                drop += [(start, end), (tag.start(), tag.end())]
+    kept, at = [], 0
+    for start, end in sorted(drop):
+        kept.append(page[at:start])
+        at = end
+    return "".join(kept) + page[at:]

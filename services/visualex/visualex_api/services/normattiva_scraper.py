@@ -2,7 +2,7 @@ import asyncio
 import re
 from datetime import timedelta
 import warnings
-from typing import Tuple, Optional, Union, Dict, Any
+from typing import Any, Dict, List, Optional, Tuple, Union
 from weakref import WeakValueDictionary
 
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
@@ -22,6 +22,7 @@ from ..tools.selectors import NormattivaSelectors
 from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
 from .http_client import http_client
+from .normattiva_completeness import missing_text, opens_a_comma, untangle_links
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_identity import another_article
@@ -32,6 +33,10 @@ log = structlog.get_logger()
 
 # A part's page opens with an XML declaration; html.parser reads it as before.
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
+
+
+#: The line break before a comma's printed number («\n((2. »), in the block before the commi.
+_BEFORE_A_COMMA = re.compile(r"[ \t]*\n\s*(?=[ (]*\d{1,4}(?:-[a-z]+)?\. )", re.I)
 
 
 def _akn_vigenza(version_date) -> "str | None":
@@ -546,6 +551,65 @@ class NormattivaScraper(BaseScraper):
     def estrai_testo(
         self, atto: str, comma: Optional[str] = None, get_link_dict: bool = False
     ) -> Union[str, Dict[str, Any]]:
+        """The article's text. A text that lacks words the page prints as the article is read again
+        with the page's crossed links undone and the block before the commi; every other article
+        gets what the first reading gave, to the character (root CLAUDE.md, rule 23)."""
+        first = self._extract(atto, get_link_dict)
+        try:
+            if missing_text(atto, self._text_of(first)) is None:
+                return first
+            again = self._extract(untangle_links(atto), get_link_dict, before_commi=True)
+            if missing_text(atto, self._text_of(again)) is None:
+                log.info("Article text read again, whole")
+                return again
+        except Exception as exc:  # noqa: BLE001 - the first text stands, and its answer says it is incomplete
+            log.warning("Incomplete article text could not be read again", **failure(exc))
+        log.warning("Article text is incomplete")
+        return first
+
+    def _blocks_before_the_commi(self, corpo: Tag) -> List[Tag]:
+        """The blocks that stand before the first comma and hold none, in order. One of any other shape
+        is left out: put first it would double or displace commi. The text then stays incomplete, and
+        its answer says so."""
+        blocks = []
+        for block in corpo.find_all('div', class_=[self.selectors.AKN_BEFORE_COMMI, self.selectors.AKN_COMMA_DIV]):
+            if self.selectors.AKN_COMMA_DIV in block.get('class', []):
+                break
+            if block.find(class_=self.selectors.AKN_COMMA_DIV) is None:
+                blocks.append(block)
+        return blocks
+
+    @staticmethod
+    def _heading_of(heading: Optional[Tag], again: bool) -> str:
+        """The rubrica in the heading. The first reading glues its lines («…, art. 3)Controllo e vigilanza»), and
+        the texts it gives are frozen so; a text read again was never whole, and gets its spaces."""
+        if heading is None:
+            return ""
+        return " ".join(heading.get_text().split()) if again else heading.get_text(strip=True)
+
+    @staticmethod
+    def _printed_lines(block: Tag) -> str:
+        """The block's text with a line where the page prints one (`<br>`), not where its source breaks,
+        as `missing_text` reads it: the two must agree on what opens a line."""
+        return "".join("\n" if isinstance(node, Tag) else re.sub(r"\s+", " ", node)
+                       for node in block.descendants
+                       if isinstance(node, NavigableString) or node.name == "br")
+
+    @staticmethod
+    def _rubrica_line(block_text: str) -> str:
+        """A rubrica on one line, as the heading writes it. An amendment's «((» that opens on the commi
+        after it (art. 580 c.p.p.) stays theirs, in its own paragraph."""
+        line = " ".join(block_text.split())
+        opens_on_commi = re.fullmatch(r"(.*\S) \(\(", line)
+        return f"{opens_on_commi.group(1)}\n\n((" if opens_on_commi else line
+
+    @staticmethod
+    def _text_of(extracted: Union[str, Dict[str, Any]]) -> str:
+        return extracted["testo"] if isinstance(extracted, dict) else extracted
+
+    def _extract(
+        self, atto: str, get_link_dict: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             soup: BeautifulSoup = self.parse_document(atto)
             corpo: Optional[Tag] = soup.find('div', class_=self.selectors.BODY_TESTO)
@@ -558,10 +622,10 @@ class NormattivaScraper(BaseScraper):
 
             if corpo.find(class_=self.selectors.AKN_COMMA_DIV):
                 # SCENARIO 1: Formattazione AKN Dettagliata
-                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_dettagliato(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.AKN_JUST_TEXT):
                 # SCENARIO 2: Formattazione Semplice con `akn-just-text`
-                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict)
+                return self._estrai_testo_akn_semplice(corpo, link=get_link_dict, before_commi=before_commi)
             elif corpo.find(class_=self.selectors.ATTACHMENT_TEXT):
                 # SCENARIO 3: Allegato o Testo senza Formattazione AKN
                 return self._estrai_testo_allegato(corpo, link=get_link_dict)
@@ -607,7 +671,9 @@ class NormattivaScraper(BaseScraper):
                     text_parts.append(inner_text)
         return ''.join(text_parts), link_dict
 
-    def _estrai_testo_akn_dettagliato(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_dettagliato(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -615,10 +681,22 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else "Articolo non trovato"
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             # Composizione del testo iniziale
             final_text = f"{article_number}\n{article_title}\n\n"
+
+            # The block before the commi, where Normattiva puts a first comma an amendment rewrote
+            # (art. 533 c.p.p.) or, with no heading of its own, the rubrica (art. 280 c.p.p.). Asked for
+            # only when the text lacks words without it (`estrai_testo`).
+            if before_commi:
+                for block in self._blocks_before_the_commi(corpo):
+                    block_text, _ = self.extract_text_recursive(block, link=link, link_dict=link_dict)
+                    if article_title or opens_a_comma(self._printed_lines(block)):
+                        # Two commi in one block stand apart as everywhere else (art. 307 c.p.p.).
+                        final_text += _BEFORE_A_COMMA.sub('\n\n', block_text.strip()) + '\n\n'
+                    else:
+                        final_text = f"{article_number}\n{self._rubrica_line(block_text)}\n\n"
 
             # Estrazione dei commi
             commi = corpo.find_all('div', class_=self.selectors.AKN_COMMA_DIV)
@@ -642,7 +720,9 @@ class NormattivaScraper(BaseScraper):
             log.error("Article extraction failed", extractor="_estrai_testo_akn_dettagliato", **failure(e))
             raise ParsingError(f"_estrai_testo_akn_dettagliato: {e}") from e
 
-    def _estrai_testo_akn_semplice(self, corpo: Tag, link: bool = False) -> Union[str, Dict[str, Any]]:
+    def _estrai_testo_akn_semplice(
+        self, corpo: Tag, link: bool = False, before_commi: bool = False
+    ) -> Union[str, Dict[str, Any]]:
         try:
             link_dict: Dict[str, str] = {}
 
@@ -650,7 +730,7 @@ class NormattivaScraper(BaseScraper):
             article_number_tag = corpo.find('h2', class_=self.selectors.AKN_ARTICLE_NUMBER)
             article_title_tag = corpo.find('div', class_=self.selectors.AKN_ARTICLE_TITLE)
             article_number = article_number_tag.get_text(strip=True) if article_number_tag else ""
-            article_title = article_title_tag.get_text(strip=True) if article_title_tag else ""
+            article_title = self._heading_of(article_title_tag, before_commi)
 
             final_text = f"{article_number}\n{article_title}\n\n"
 

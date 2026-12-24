@@ -88,6 +88,13 @@ class TestNoFalseAlarm:
                     '</div><div class="art-comma-div-akn">2. Testo.</div>')
         assert missing_text(html, "Art. 7\n\n2. Testo.") == "testo"
 
+    def test_a_rubrica_the_first_comma_repeats_is_missed_all_the_same(self):
+        """Art. 9 d.P.R. 115/2002: «È dovuto il contributo unificato» was taken for the rubrica."""
+        html = body('<div class="article-pre-comma-text-akn">(Contributo unificato)</div>'
+                    '<div class="art-comma-div-akn">1. È dovuto il contributo unificato di iscrizione.</div>')
+        assert missing_text(html, "Art. 7\n\n1. È dovuto il contributo unificato di iscrizione.") == "rubrica"
+        assert missing_text(html, "Art. 7\n(Contributo unificato)\n\n1. È dovuto il contributo unificato di iscrizione.") is None
+
     def test_brackets_alone_are_not_text(self):
         html = body('<div class="article-pre-comma-text-akn"><br> ((</div><div class="art-comma-div-akn">1. Testo.</div>')
         assert missing_text(html, "Art. 7\n\n1. Testo.") is None
