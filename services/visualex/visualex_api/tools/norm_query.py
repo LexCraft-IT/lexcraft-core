@@ -97,10 +97,12 @@ def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optio
         if bare is not None:
             params, source = bare
     # «art. 6.1 GDPR»: article 6, its first paragraph.
-    article, paragraph = split_dotted_paragraph((params or {}).get("article"), (params or {}).get("act_type"))
-    if paragraph:
+    typed = (params or {}).get("article")
+    article, paragraph = split_dotted_paragraph(typed, (params or {}).get("act_type"))
+    if article != typed:
         params = {**params, "article": article}
-        params.setdefault("comma", paragraph)
+        if paragraph:
+            params.setdefault("comma", paragraph)
     return params, source
 
 

@@ -144,7 +144,8 @@ ARTICLE_NUMBER_SOURCE = (
     r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r"(?:" + _DOTTED + r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r")?)?)?"
 )
 _ONE_NUMBER = re.compile(ARTICLE_NUMBER_SOURCE, re.IGNORECASE)
-_NUMBER_AND_SUFFIX = re.compile(r"(\d+)\s*" + _DASH + r"?\s*(" + ARTICLE_ORDINAL_SOURCE + r")\b", re.IGNORECASE)
+# One digit, not the whole number: searched from every digit of a long run, `\d+` took quadratic time.
+_NUMBER_AND_SUFFIX = re.compile(r"(\d)\s*+(?:" + _DASH + r"\s*+)?(" + ARTICLE_ORDINAL_SOURCE + r")\b", re.IGNORECASE)
 _RANGE = re.compile(r"(" + ARTICLE_NUMBER_SOURCE + r")\s*+" + _DASH + r"\s*+(" + ARTICLE_NUMBER_SOURCE + r")", re.IGNORECASE)
 _THOUSANDS = re.compile(r"(\d)\.(\d{3})(?!\d)")
 # «648-ter 1 c.p.», «648 ter1 cp»: the dot left out, before a code's name only («art. 2 bis 5 …» is no number).
@@ -173,14 +174,36 @@ def canonical_article_spelling(raw: str) -> str:
     return "-".join(map(canonical_article_spelling, both.groups())) if both else text
 
 
+_TENS_AND_UNIT = re.compile(r"(vicies|tricies|quadragies)(\w+)")
+
+
+def ordinal_value(words: str):
+    """The number an ordinal stands for, a compound one too: 2 for «bis», 17 for «septies-decies», 21 for «unvicies»
+    and «vicies semel», 0 for none; None for a word that is no ordinal."""
+    joined = re.sub(r"[\s-]", "", words or "").lower()
+    if not joined:
+        return 0
+    known = {**ARTICLE_ORDINAL_VALUES, "semel": 1, "sex": 6, "unvicies": 21, "duovicies": 22}
+    if joined in known:
+        return known[joined]
+    found = _TENS_AND_UNIT.fullmatch(joined)
+    if found and found.group(2) in known:
+        return known[found.group(1)] + known[found.group(2)]
+    unit = joined.removesuffix("decies")
+    return known[unit] + 10 if unit != joined and unit in known else None
+
+
 # The acts that number no article with a dot: there «art. 6.1 GDPR» and «art. 111.2 Cost.» name the paragraph.
 _DOT_IS_A_PARAGRAPH = {"tue", "tfue", "cdfue", "costituzione", "regolamento ue", "direttiva ue", "regolamento", "direttiva"}
 _NUMBER_AND_PARAGRAPH = re.compile(r"(\d+)\.(\d{1,2})")
 
 
 def split_dotted_paragraph(article, act_type):
-    """(article, paragraph): («6», «1») for «6.1» of an act whose dot is the paragraph's, else (article, None)."""
-    found = _NUMBER_AND_PARAGRAPH.fullmatch(article or "")
-    if found and str(act_type or "").casefold() in _DOT_IS_A_PARAGRAPH:
+    """(article, paragraph): («6», «1») for «6.1» of an act whose dot is the paragraph's, («6,9», None) for the list
+    «6.1,9» (a list has no one paragraph), else (article, None)."""
+    if not article or "." not in article or str(act_type or "").casefold() not in _DOT_IS_A_PARAGRAPH:
+        return article, None
+    found = _NUMBER_AND_PARAGRAPH.fullmatch(article)
+    if found:
         return found.group(1), found.group(2)
-    return article, None
+    return ",".join(dict.fromkeys(_NUMBER_AND_PARAGRAPH.sub(r"\1", article).split(","))), None

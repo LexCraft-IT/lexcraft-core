@@ -56,8 +56,8 @@ _NUMBERED_ACT_TYPES = NUMBERED_ACT_TYPES
 # ordinary word. Court texts write the suffix three ways, «615-bis», «615 bis»
 # and «615bis»: reading only the hyphen turned the other two into art. 615, an
 # article that exists, so the wrong link looked right (2026-10-07).
-# The dotted numbers too («648-ter.1»): the shared pattern, with a range of plain numbers.
-_ARTICLE_NUMBER_RE = re.compile(r"(?:\d++\s*+-\s*+\d++|" + ARTICLE_NUMBER_SOURCE + r")", re.IGNORECASE)
+# The dotted numbers too («648-ter.1»): the shared pattern, alone or as the ends of a range.
+_ARTICLE_NUMBER_RE = re.compile(ARTICLE_NUMBER_SOURCE + r"(?:\s*+-\s*+" + ARTICLE_NUMBER_SOURCE + r")?", re.IGNORECASE)
 
 
 def _article(raw: str) -> str:

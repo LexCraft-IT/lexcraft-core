@@ -3,6 +3,7 @@
 «art. 648-ter.1 c.p.» (autoriciclaggio) opened art. 648-ter, «art. 601.1 c.p.» art. 601, «art. 25-octies.1 d.lgs.
 231/2001» art. 25-octies: other articles, with no notice. The numbers below are real ones.
 """
+import time
 from unittest.mock import patch
 
 import pytest
@@ -53,7 +54,7 @@ def test_the_ordinals_of_two_words_are_read_whole(typed, article):
     assert [c.article for c in extract_citations(f"l'art. {typed} c.p. dispone")] == [article]
 
 
-@pytest.mark.parametrize("typed", ["648-ter.100", "126-undequinvicies", "601.1.2", "12-foobar", "5.12.2020"])
+@pytest.mark.parametrize("typed", ["648-ter.100", "126-undequinvicies", "601.1.2", "5.12.2020"])
 def test_a_number_read_only_in_part_opens_no_article(typed):
     """Better nothing than the article its first figures name."""
     for query in (f"art. {typed} c.p.", f"art. {typed} d.lgs. 231/2001"):
@@ -112,6 +113,46 @@ async def test_the_request_accepts_it_and_ranges_of_it():
         assert "error" in await parse_article_input("473-bis.12-473-bis.15", "urn")   # none in the index: said
 
 
+@pytest.mark.asyncio
+async def test_a_range_places_the_compound_ordinals():
+    tree = [{"numero": n} for n in ("70", "70 bis", "70 duodevicies", "70 vicies", "70 unvicies", "70 duovicies", "71", "126",
+                                    "126 bis", "126 vicies", "126 vicies semel", "126 viciesbis", "127", "135 sex decies", "135 septies decies", "136")]
+
+    async def index(_urn):
+        return tree, len(tree)
+
+    with patch.object(text_op, "get_tree", index):
+        assert await parse_article_input("70-bis-71", "urn") == [
+            "70-bis", "70-duodevicies", "70-vicies", "70-unvicies", "70-duovicies", "71"]
+        assert await parse_article_input("126-126-bis", "urn") == ["126", "126-bis"]
+        assert await parse_article_input("126-viciesbis-127", "urn") == ["126-viciesbis", "127"]
+        assert await parse_article_input("135-septies-decies-136", "urn") == ["135-septies-decies", "136"]
+
+
+def test_a_clause_after_a_hyphen_is_no_part_of_the_number():
+    assert read_norm_query("art. 3-comma 2 c.c.")[0]["article"] == "3"
+    assert read_norm_query("art. 1-ultimo comma l. 241/1990")[0]["article"] == "1"
+
+
+def test_the_paragraphs_of_a_list_are_dropped():
+    assert read_norm_query("artt. 6.1 e 9 GDPR")[0]["article"] == "6,9"
+    assert read_norm_query("articoli 5.1, 5.2 e 9 Costituzione")[0]["article"] == "5,9"
+
+
+def test_a_range_in_a_text_is_linked_whole():
+    found = extract_citations("ai sensi degli artt. 473-bis.12-473-bis.15 c.p.c.")
+    assert [(c.article, c.act_type) for c in found] == [("473-bis.12-473-bis.15", "codice di procedura civile")]
+
+
+@pytest.mark.parametrize("run", ["1" * 20_000, "1 " * 10_000, "1" + " " * 20_000 + "bis", "1.1" * 7_000, "1-" * 10_000, "a" * 20_000])
+def test_a_long_run_takes_no_time(run):
+    start = time.perf_counter()
+    extract_citations(f"art. {run} c.c.")
+    read_norm_query(f"art. {run} c.c.")
+    canonical_article_spelling(run)
+    assert time.perf_counter() - start < 3
+
+
 def test_a_refusal_offers_the_article_before_the_dot():
     tree = [{"numero": n} for n in ("648", "648 bis", "648 ter", "649")]
     assert article_hints(tree, "648-ter.9", None)["nearest_article"] == "648-ter"
@@ -120,5 +161,5 @@ def test_a_refusal_offers_the_article_before_the_dot():
 
 @pytest.mark.parametrize("article", DOTTED)
 def test_the_notes_and_citex_read_it(article):
-    assert CITEX_ARTICLE.fullmatch(article)
+    assert CITEX_ARTICLE.fullmatch(article) and CITEX_ARTICLE.fullmatch("135-septies-decies") and CITEX_ARTICLE.fullmatch("314/2")
     assert _NAMED_ARTICLE.match(f"dell'art. {article} del codice penale")["num"] == article

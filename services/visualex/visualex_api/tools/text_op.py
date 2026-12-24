@@ -1,7 +1,7 @@
 import re
 import datetime
 import asyncio
-from .article_suffixes import ARTICLE_ORDINAL_SOURCE, ARTICLE_ORDINAL_VALUES
+from .article_suffixes import ARTICLE_ORDINAL_SOURCE, ARTICLE_ORDINAL_VALUES, ordinal_value
 from .map import NORMATTIVA, NORMATTIVA_SEARCH, BROCARDI_SEARCH
 from .logging_config import log_handlers
 from .config import MAX_ARTICLES_PER_REQUEST
@@ -78,17 +78,22 @@ def _range_ends(part):
     start, end = (end.lower() for end in found.groups())
     low, high = _article_order(start), _article_order(end)
     # The same number twice needs an ordinal or a dot at the end too: "1-bis-1" is no range.
+    if low is None or high is None:  # an ordinal nobody knows: its place cannot be told, so no range
+        return None
     return (start, end) if low < high and (low[0] < high[0] or not end.isdigit()) else None
 
 
 def _article_order(article):
-    """Where an article stands among those of its act: number, dotted number, ordinal, dotted, ordinal."""
+    """Where an article stands among those of its act: number, ordinal, dotted number, ordinal, dotted, ordinal; None
+    for an ordinal that is none (`ordinal_value`)."""
     found = re.match(r'^(\d+)(?:\.(\d+))?((?:-[a-z]+)*)(?:\.(\d+))?((?:-[a-z]+)*)$', article)
     if not found:
-        return (-1,)
+        return None
     number, dotted, ordinal, sub, last = found.groups()
-    value = lambda words: estrai_numero_da_estensione(words.replace('-', '')) if words else 0  # noqa: E731
-    return int(number), value(ordinal) if not dotted else 0, int(dotted or 0), value(ordinal) if dotted else 0, int(sub or 0), value(last)
+    first, second = ordinal_value(ordinal), ordinal_value(last)
+    if first is None or second is None:
+        return None
+    return int(number), 0 if dotted else first, int(dotted or 0), first if dotted else 0, int(sub or 0), second
 
 
 def article_input_error(error):
@@ -231,7 +236,9 @@ async def parse_article_input(article_string, normurn):
                         article_num = int(article_number_match.group(1))
                         if ends:
                             place = _article_order(_canonicalise_article_token(article_str).lower())
-                            inside = _article_order(start) <= place <= _article_order(end)
+                            # An article whose place cannot be told is given when its number is strictly inside.
+                            inside = (_article_order(start) <= place <= _article_order(end) if place
+                                      else _article_order(start)[0] < article_num < _article_order(end)[0])
                         else:
                             inside = start <= article_num <= end
                         if inside:

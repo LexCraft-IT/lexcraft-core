@@ -44,7 +44,8 @@ _ART_NUM_RE = re.compile(
 )
 # What goes on being the number typed after the pattern has read all it knows: «648-ter.100», «126-vicieslex»,
 # an ordinal of no table. The article read so far is not the one typed, so the search reads nothing.
-_NUMBER_GOES_ON = re.compile(r"[.‑-]?\s?[a-z]*(?:cies|ties|xies|gies|semel)\b|[.‑-](?:\d|[a-z]{2,}\d*\b(?!\.))", re.IGNORECASE)
+# «art. 3-comma 2», «art. 1-ultimo comma» go on with a clause, not with the number.
+_NUMBER_GOES_ON = re.compile(r"[.‑-]?\s?[a-z]{0,24}(?:[a-z]ies|semel|quinques)\b|[.‑-]\d", re.IGNORECASE)
 
 # "comma 1", "secondo comma", "par. 1", "n. 3", "lett. b)": qualifies the article, is
 # not the act number, and hides the act name from the resolver if left in place. The
