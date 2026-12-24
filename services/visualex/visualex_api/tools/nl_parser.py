@@ -269,6 +269,7 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
     # A spelling that names two acts («T.U.E.», «TUA») is refused, never read as one of them,
     # unless the number or the year typed with it is one act's («TUA 152/2006»).
     typed = bool(result.act_number or result.date)
+    typed_year = bool(result.date)
     ambiguous = ambiguous_act(text)
     if ambiguous and not typed:
         return None
@@ -288,7 +289,9 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
         annex = annex or sigla_annex
     elif known:
         result.act_type = known["tipo_atto"]
-        if known.get("numero_atto") and not result.act_number:
+        # «art. 183 codice ambiente n. 2»: the act has its own number, and one typed with no year is a point
+        # of the article, not the d.lgs. n. 2.
+        if known.get("numero_atto") and (not result.act_number or not typed_year):
             result.act_number = known["numero_atto"]
         if known.get("data") and not result.date:
             result.date = known["data"]
@@ -364,6 +367,25 @@ def _extract_annex_sigla(text: str) -> tuple[str, Optional[str], Optional[str]]:
     return text, None, None
 
 
+# «1° comma», «2 co.»: the paragraph counted before its word. Read as a number of its own it went on with the
+# list of articles: «art. 2043, 1° comma c.c.» was artt. 2043 and 1. Not «art. 3 comma primo» nor «61 comma 2».
+_COUNTED_COMMA_RE = re.compile(
+    r"(?<!\bart\. )(?<!\bart )(?<!\bartt\. )(?<!\barticolo )(?<!\barticoli )(?<!\bart\.)(?<![\w.,/-])(\d{1,3}) (?:comma|co)\b\.?"
+    r"(?![.\w]| ?\d| (?:prim|second|terz|quart|quint|sest|settim|ottav|non|decim|ultim)o\b)")
+# «n 2», «n. 4-bis» right after an article or its clause, «n. 2 dell'art. 7»: a number of the article's list, never
+# the act's, which has its year or follows its type or its date («l. 7 agosto 1990, n. 241» was the l. n. 2 of 1990).
+_POINT = r"nn?(?:\.\s?|\s)\d{1,2}(?:-?(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b|\.\d{1,2})?(?:\s?(?:,|-|\be\b)\s?\d{1,2}(?![\d/.]))*(?![\d/.])(?!\s?/)(?!\sdel\s\d)"
+_POINT_BEFORE_RE = re.compile(r"(?<![\w.])" + _POINT + r"(?=[\s,]*(?:dell['’]\s?|ex )?art)")
+_POINT_AFTER_RE = re.compile(r"(\b(?:art\.?|articolo)\s?" + ARTICLE_NUMBER_SOURCE + r"(?:,? comma \d+(?:[ -]?(?:"
+                             + ARTICLE_SUFFIX_ALTERNATION + r")\b)?)?(?:,? lett(?:\.|era)? ?[a-z](?:-[a-z]+)?\b)?)\s?,?\s" + _POINT)
+
+
+def clause_in_order(text: str) -> str:
+    """The words of a search with the paragraph written as «comma 1», and without the point of a list."""
+    text = _COUNTED_COMMA_RE.sub(r"comma \1", text)
+    return " ".join(_POINT_AFTER_RE.sub(r"\1 ", _POINT_BEFORE_RE.sub(" ", text)).split())
+
+
 def _normalize(text: str) -> str:
     """Normalize whitespace, lowercase, clean up punctuation."""
     text = _FIRST_DAY_RE.sub(r"\1 ", text.strip().lower())
@@ -374,7 +396,7 @@ def _normalize(text: str) -> str:
     text = re.sub(r"\s+", " ", text)
     # Normalize dashes (en-dash, em-dash → hyphen)
     text = text.replace("–", "-").replace("—", "-").replace("\u2011", "-")
-    return with_its_dot(text)
+    return clause_in_order(with_its_dot(text))
 
 
 def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
