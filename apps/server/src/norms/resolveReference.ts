@@ -54,6 +54,8 @@ export interface Resolution {
   display?: string;
   /** Why it was not resolved, in Italian, for the person reading the answer. */
   detail?: string;
+  /** The source refused us (`unavailable` only): asking again before the time `detail` gives is pointless. */
+  refused?: true;
 }
 
 const TIMEOUT_MS = 30_000;
@@ -66,6 +68,10 @@ const apiBase = (): string => (process.env.LEGAL_API_URL || 'http://localhost:50
 export class SourceUnavailable extends Error {
   constructor(message: string, readonly copy?: string) {
     super(message);
+  }
+  /** The source refused us, and is left alone until the time `copy` gives (`refusedUntil`). */
+  get refused(): boolean {
+    return this.message === 'source_refused';
   }
 }
 
@@ -260,17 +266,19 @@ async function confirmExistence(resolutions: Resolution[]): Promise<void> {
 
   await mapLimited([...byAct.entries()], CONCURRENCY, async ([act, group]) => {
     let verdicts: Verdict[];
+    let refusal: string | undefined;
     try {
       verdicts = act.includes('eur-lex')
         ? await mapLimited(group, CONCURRENCY, (resolution) => euArticleVerdict(resolution.norm!))
         : await normattivaVerdicts(act, group.map((resolution) => resolution.norm!));
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
+      if (error.refused) refusal = error.copy;
       verdicts = group.map(() => 'unknown');
     }
     group.forEach((resolution, i) => {
       if (verdicts[i] === 'missing') markMissing(resolution);
-      else if (verdicts[i] === 'unknown') markUnverifiable(resolution);
+      else if (verdicts[i] === 'unknown') markUnverifiable(resolution, refusal);
     });
   });
 }
@@ -332,9 +340,10 @@ function markMissing(resolution: Resolution): void {
   delete resolution.norm;
 }
 
-function markUnverifiable(resolution: Resolution): void {
+function markUnverifiable(resolution: Resolution, refusal?: string): void {
   resolution.outcome = 'unavailable';
-  resolution.detail = 'Impossibile verificare che l’articolo esista: riprova più tardi.';
+  resolution.detail = refusal ?? 'Impossibile verificare che l’articolo esista: riprova più tardi.';
+  if (refusal) resolution.refused = true;
   delete resolution.norm;
 }
 
@@ -349,7 +358,7 @@ export async function resolveReferences(references: string[]): Promise<Resolutio
       return await identify(reference);
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
-      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
+      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.', ...(error.refused ? { refused: true } : {}) } as Resolution;
     }
   });
   await confirmExistence(resolutions);
