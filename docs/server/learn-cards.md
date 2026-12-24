@@ -139,7 +139,8 @@ the author, when they have none, the Forum profile the cards are signed with («
 decision's label must be of the court, formation, number and year cited, or the file is refused. A source that does not
 answer is asked again every thirty seconds, for
 twelve minutes: a pass over 150 cards makes about 500 of the 1,000 calls the reader takes in ten minutes from one address,
-which in production is the server's own, shared by everyone's references: run it at a quiet hour. One transaction writes every card or none, tried again if it
+which in production is the server's own, shared by everyone's references: run it at a quiet hour. A source that
+**refuses** us (403, 429) is not asked again: the command stops at that group, writes nothing and says when to try. One transaction writes every card or none, tried again if it
 expires; ids derive from the keys, so a second run adds nothing (a card its
 author deleted meanwhile comes back). `sostituisce` (the old card's id) with `motivo` on a card hides that
 one, of the same subject and institute, as the `--moderator`.

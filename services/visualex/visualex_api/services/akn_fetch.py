@@ -33,6 +33,7 @@ import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import AKN_CACHE_MAX_ACTS, AKN_ENABLED
+from ..tools.exceptions import SourceRefusedError, refusal_in
 from ..tools.failure_log import failure
 from ..tools.sources import is_act_address
 from .akn_parser import parse_akn
@@ -118,6 +119,16 @@ def clear_akn_cache() -> None:
     """Tests only."""
     _memory.clear()
     _inflight.clear()
+    _refused.clear()
+
+
+#: act URL -> why its last fetch had no index, when Normattiva refused us. `fetch_act_index` answers None
+#: for every failure; this is what tells the caller not to ask again yet.
+_refused: dict[str, SourceRefusedError] = {}
+
+
+def index_refusal(act_url: str) -> SourceRefusedError | None:
+    return _refused.get(act_url)
 
 
 def _today_vigenza() -> str:
@@ -201,6 +212,12 @@ def _to_index(act, codice: str, data_gu: str) -> AktIndex:
     )
 
 
+def _note_refusal(act_url: str, exc: Exception) -> None:
+    refusal = refusal_in(exc)
+    if refusal:
+        _refused[act_url] = refusal
+
+
 async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     act_url = norma.url
     if not act_url:
@@ -213,9 +230,11 @@ async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
         log.warning("AKN skipped: not the address of an act")
         return None
 
+    _refused.pop(act_url, None)
     try:
         landing = await http_client.request("GET", act_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001 - AKN is a fallback; never fail the request
+        _note_refusal(act_url, exc)
         log.warning("AKN landing page failed", **failure(exc))
         log.debug("AKN landing page failed", norma=str(norma))
         return None
@@ -232,6 +251,7 @@ async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     try:
         export = await http_client.request("GET", export_url, source="normattiva")
     except Exception as exc:  # noqa: BLE001
+        _note_refusal(act_url, exc)
         log.warning("AKN export request failed", **failure(exc))
         log.debug("AKN export request failed", norma=str(norma))
         return None

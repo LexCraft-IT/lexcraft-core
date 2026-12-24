@@ -20,6 +20,14 @@ OTHERS = [
     ACT + "\nHost: x", ACT + "x" * 400, "codice civile 2043", "", None, 5, [ACT]]
 
 
+@pytest.fixture(autouse=True)
+async def _no_tree_left_behind():
+    """`get_tree` remembers its answers: one read here was given to the tests of another file."""
+    from visualex_api.tools import treextractor
+    yield
+    await treextractor.get_tree.cache.clear()
+
+
 def test_every_address_this_service_writes_is_an_act_s():
     built = [Norma(code) for code in NORMATTIVA_URN_CODICI] + [Norma(t) for t in ("TUE", "TFUE", "CDFUE")] + [
         Norma("legge", "1990-08-07", "241"), Norma("decreto del presidente della repubblica", "1990-10-09", "309"),

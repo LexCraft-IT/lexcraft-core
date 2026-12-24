@@ -1,4 +1,4 @@
-import { articleKey, CONCURRENCY, mapLimited, postLegalApi, resolveReferences, SourceUnavailable, type NormaVisitata } from '../norms/resolveReference';
+import { articleKey, CONCURRENCY, mapLimited, postLegalApi, refusedUntil, resolveReferences, SourceUnavailable, type NormaVisitata } from '../norms/resolveReference';
 
 /**
  * The anchors of a study card (MCP second round, spec §6). The owner's answers:
@@ -104,6 +104,8 @@ export function matchPart(parts: Part[], articleNumbers: string[]): Part | null 
 /** What the Python API says of an act once: its fingerprints by part, and its tree when it has parts. */
 interface ActIndex {
   available: boolean;
+  /** Why it is not available, when the source refused us: until when it is left alone. */
+  refusal?: string;
   fingerprints: Fingerprints;
   parts: Part[];
   tree: { allegato?: unknown; numero?: unknown }[] | null;
@@ -114,7 +116,9 @@ export type ActIndexCache = Map<string, Promise<ActIndex>>;
 
 async function actIndex(url: string, needsTree: boolean): Promise<ActIndex> {
   const answer = await postLegalApi('/fetch_act_fingerprints', { urn: url });
-  if (answer.status !== 200 || answer.data.available !== true) return { available: false, fingerprints: {}, parts: [], tree: null };
+  if (answer.status !== 200 || answer.data.available !== true) {
+    return { available: false, refusal: refusedUntil(answer.data) ?? undefined, fingerprints: {}, parts: [], tree: null };
+  }
   const parts = (Array.isArray(answer.data.parts) ? answer.data.parts : []) as Part[];
   let tree: ActIndex['tree'] = null;
   if (parts.length > 1 || needsTree) {
@@ -125,7 +129,7 @@ async function actIndex(url: string, needsTree: boolean): Promise<ActIndex> {
 }
 
 /** A refusal and whether it may pass by itself (a source down) or will be the same next time. */
-type Unavailable = { unavailable: string; transient: boolean };
+type Unavailable = { unavailable: string; transient: boolean; refused?: true };
 
 /** The SHA-256 of the article's AKN text, as the Python API computes it, or why there is none. */
 export async function fingerprintFor(norm: NormaVisitata, cache: ActIndexCache = new Map()): Promise<{ fingerprint: string } | Unavailable> {
@@ -134,6 +138,7 @@ export async function fingerprintFor(norm: NormaVisitata, cache: ActIndexCache =
     const key = `${norm.url}|${norm.allegato ? 'tree' : ''}`;
     if (!cache.has(key)) cache.set(key, actIndex(norm.url, Boolean(norm.allegato)));
     const index = await cache.get(key)!;
+    if (index.refusal) return { unavailable: index.refusal, transient: true, refused: true };
     if (!index.available) return { unavailable: NO_INDEX, transient: true };
     if (index.parts.length <= 1) {
       // An article of an annex with no part to match it to could only take the body's fingerprint: refused (S7).
@@ -148,7 +153,9 @@ export async function fingerprintFor(norm: NormaVisitata, cache: ActIndexCache =
     const hash = part ? fingerprintIn(part.fingerprints, norm.numero_articolo) : null;
     return hash ? { fingerprint: hash } : { unavailable: UNMATCHED, transient: false };
   } catch (error) {
-    if (error instanceof SourceUnavailable) return { unavailable: NO_INDEX, transient: true };
+    if (error instanceof SourceUnavailable) {
+      return error.refused ? { unavailable: error.copy ?? NO_INDEX, transient: true, refused: true } : { unavailable: NO_INDEX, transient: true };
+    }
     throw error;
   }
 }
@@ -161,6 +168,8 @@ export type AnchorOutcome =
       detail: string;
       /** A source that failed: the same reference may anchor later (handed back, and a 503 when nothing else). */
       transient?: boolean;
+      /** The source refused us: not to be asked again before the time `detail` gives. */
+      refused?: true;
     };
 
 
@@ -171,12 +180,12 @@ export async function resolveAnchors(references: string[]): Promise<AnchorOutcom
   return mapLimited(resolutions.map((resolution, i) => ({ resolution, reference: references[i] })), CONCURRENCY, async ({ resolution, reference }): Promise<AnchorOutcome> => {
     if (resolution.outcome !== 'resolved' || !resolution.norm) {
       const outcome = resolution.outcome === 'resolved' ? 'unavailable' : resolution.outcome;
-      return { outcome, reference, detail: resolution.detail ?? 'Riferimento non risolto.', transient: outcome === 'unavailable' };
+      return { outcome, reference, detail: resolution.detail ?? 'Riferimento non risolto.', transient: outcome === 'unavailable', ...(resolution.refused ? { refused: true } : {}) };
     }
     const keys = anchorKeys(resolution.norm);
     if (!keys) return { outcome: 'unavailable', reference, detail: EU, transient: false };
     const found = await fingerprintFor(resolution.norm, cache);
-    if ('unavailable' in found) return { outcome: 'unavailable', reference, detail: found.unavailable, transient: found.transient };
+    if ('unavailable' in found) return { outcome: 'unavailable', reference, detail: found.unavailable, transient: found.transient, ...(found.refused ? { refused: true } : {}) };
     return { outcome: 'anchored', reference, display: resolution.display, anchor: { ...keys, aknFingerprint: found.fingerprint } };
   });
 }

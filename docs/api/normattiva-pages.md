@@ -227,7 +227,8 @@ so a cached page needs no cleaning: its text is read anew.
   change detector, never the text: a client refetches only the articles
   whose hash moved. `available: false` with empty maps when there is no AKN
   index, or an index without fingerprints — the caller must then refetch
-  everything, not conclude nothing changed
+  everything, not conclude nothing changed. When Normattiva refused us (403, 429) that
+  answer also carries `code: source_refused` and `retry_at`, as a 503 does: not to be asked before
 
 ## A missing article gets you a different one (gotcha 24)
 

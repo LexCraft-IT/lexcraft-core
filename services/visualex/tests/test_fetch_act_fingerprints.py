@@ -13,6 +13,7 @@ import pytest
 
 from app import NormaController
 from visualex_api.services.akn_fetch import AktIndex
+from visualex_api.tools.exceptions import SourceRefusedError
 
 
 @pytest.fixture
@@ -111,3 +112,12 @@ class TestDegradedAndInvalid:
         with patch("app.fetch_act_index", AsyncMock(side_effect=RuntimeError("boom"))):
             response = await client.post("/fetch_act_fingerprints", json={"urn": ACT_URL})
         assert response.status_code == 500
+
+
+async def test_an_index_refused_by_the_source_says_when_to_ask_again(client):
+    refusal = SourceRefusedError(status_code=403, retry_after=600, now=0)
+    with patch("app.fetch_act_index", AsyncMock(return_value=None)), patch("app.index_refusal", return_value=refusal):
+        response = await client.post("/fetch_act_fingerprints", json={"urn": ACT_URL})
+    body = await response.get_json()
+    assert response.status_code == 200
+    assert (body["available"], body["code"], body["retry_at"]) == (False, "source_refused", "1970-01-01T00:10:00Z")

@@ -62,7 +62,7 @@ from visualex_api.services.normattiva_parts import (
 from types import SimpleNamespace
 
 from visualex_api.services import akn_fetch
-from visualex_api.services.akn_fetch import fetch_act_index
+from visualex_api.services.akn_fetch import fetch_act_index, index_refusal
 from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
@@ -2676,7 +2676,9 @@ class NormaController:
             if index is None or not index.fingerprints:
                 log.info("No AKN fingerprints available",
                          reason="no index" if index is None else "index without fingerprints")
-                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0})
+                refusal = index_refusal(act_url) if index is None else None
+                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0,
+                                **({'code': refusal.code, 'retry_at': refusal.retry_at} if refusal else {})})
             log.info("Fingerprints served", count=len(index.fingerprints))
             return jsonify({
                 'available': True,
