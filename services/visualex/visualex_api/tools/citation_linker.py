@@ -326,12 +326,17 @@ def extract_citations(
         _register_eu(m, 2, m.start(3), m.end(), resolved)
 
     for m in _EU_ACT_ART_AFTER_RE.finditer(text):
-        if _overlaps(m.start(), m.end()):
+        act_end = m.end(5) if m.group(5) else m.end(4)
+        if _overlaps(m.start(), act_end):
             continue
         resolved = eu_act_from_groups(*m.groups()[0:5], marker_required_for_regulation=True)
         if not resolved:
             continue
-        act_end = m.end(5) if m.group(5) else m.end(4)
+        if _overlaps(m.start(), m.end()):
+            # Its article is a number read only in part: the act is still named, and the articles after it are its own.
+            _register(Citation(start=m.start(), end=act_end, display_text=text[m.start():act_end],
+                               act_type=resolved[0], act_number=resolved[1], date=resolved[2]))
+            continue
         _register_eu(m, 6, m.start(), act_end, resolved)
 
     # Pass 1: Find explicit citations (article + act abbreviation)

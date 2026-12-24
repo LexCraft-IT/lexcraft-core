@@ -152,6 +152,13 @@ def test_thousands_before_a_full_stop_and_numbers_cut_short_in_a_text():
         assert not extract_citations(f"l'art. {typed} c.p. dispone", "codice penale"), typed
 
 
+@pytest.mark.parametrize("cut", ["5.1.2", "5.bis"])
+def test_a_number_cut_short_leaves_its_act_to_the_articles_after_it(cut):
+    text = f"Il d.lgs. 196/2003. Il regolamento (UE) 2016/679, art. {cut}, vieta. L'art. 9 dispone."
+    found = [(c.article, c.act_type, c.act_number) for c in extract_citations(text, "codice civile")]
+    assert found[1:] == [(None, "regolamento ue", "679"), ("9", "regolamento ue", "679")]
+
+
 def test_a_range_in_a_text_is_linked_whole():
     found = extract_citations("ai sensi degli artt. 473-bis.12-473-bis.15 c.p.c.")
     assert [(c.article, c.act_type) for c in found] == [("473-bis.12-473-bis.15", "codice di procedura civile")]
