@@ -125,8 +125,7 @@ class TestRetryAfterOutlivesTheCall:
 
     @pytest.mark.parametrize("max_retries", [0, 1])
     async def test_the_next_request_from_the_same_loop_waits_for_retry_after(self, client, max_retries):
-        # Every attempt of the first call is refused, so its budget is spent on 429s.
-        server, hits = await self._busy_then_ok("0.6", busy=max_retries + 1)
+        server, hits = await self._busy_then_ok("0.6")
         url = str(server.make_url("/"))
         try:
             results = []
@@ -136,26 +135,26 @@ class TestRetryAfterOutlivesTheCall:
                         "GET", url, source="normattiva", max_retries=max_retries)).status)
                 except NetworkError as exc:
                     results.append(exc.status_code)
-                if results[-1] == 200:
-                    break
         finally:
             await server.close()
         assert results == [429, 200]
-        assert len(hits) == max_retries + 2
+        assert len(hits) == 2  # a 429 is never sent again by the call that got it
         assert hits[-1] - hits[-2] >= 0.55
 
-    async def test_the_pause_holds_only_the_source_that_asked(self, client):
+    async def test_the_pause_holds_the_site_whatever_its_readers_call_it(self, client):
         server, hits = await self._busy_then_ok("60")
+        other, _ = await self._busy_then_ok("60", busy=0)
         url = str(server.make_url("/"))
         try:
             async with asyncio.timeout(5):
-                with pytest.raises(NetworkError):
-                    await client.request("GET", url, source="normattiva", max_retries=0)
-                result = await client.request("GET", url, source="eurlex", max_retries=0)
+                for source in ("normattiva", "health_check"):
+                    with pytest.raises(NetworkError):
+                        await client.request("GET", url, source=source, max_retries=0)
+                result = await client.request("GET", str(other.make_url("/")), source="normattiva")
         finally:
             await server.close()
-        assert result.status == 200
-
+            await other.close()
+        assert len(hits) == 1 and result.status == 200
 
     async def test_our_own_backoff_does_not_pause_the_source(self, client, monkeypatch):
         """A page that always fails (no Retry-After) must not slow the next request down."""
@@ -184,13 +183,6 @@ class TestRetryAfterOutlivesTheCall:
 
 
 class TestDefaultBudgetUnchanged:
-    async def test_a_firewall_status_is_retried_up_to_the_configured_budget(self, client):
-        async with Portal([403]) as portal:
-            with pytest.raises(NetworkError) as raised:
-                await client.request("GET", portal.url)
-        assert portal.hits == hc.HTTP_MAX_RETRIES + 1
-        assert raised.value.status_code == 403
-
     async def test_a_transient_status_is_retried_then_the_page_is_returned(self, client):
         async with Portal([503, 200]) as portal:
             result = await client.request("GET", portal.url)

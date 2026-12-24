@@ -22,9 +22,9 @@
 
 - **The gate** (`SiteGate`): one request at a time to each site, at least a second after the last
   one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
-  (`max_retries=0`: a timeout is not retried either). A 403 or a 429 closes the gate to that site
-  for ten minutes, and every request fails at once without leaving (`GateClosed`); the client's own
-  403 for an address the egress list does not hold is not the site's and does not close it. Never send
+  (`max_retries=0`: a timeout is not retried either). A refusal pauses the request or the site as for
+  every source (`services/source_pause.py`, `fetching.md`); the client's own 403 for an address the
+  egress list does not hold is not the site's and pauses nothing. Never send
   these sites a request outside the gate, and never lower its intervals.
 - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
   `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the

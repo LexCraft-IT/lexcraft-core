@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 import weakref
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 
@@ -26,9 +27,10 @@ import structlog
 from ..tools.browser import BrowserUnavailable, async_playwright
 
 from ..tools.egress import is_allowed
-from ..tools.exceptions import DocumentNotFoundError, NetworkError
+from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 from .decisions.http import http_headers
 from .http_client import http_client
+from .source_pause import REFUSALS, fingerprint, source_pauses
 
 log = structlog.get_logger()
 
@@ -173,6 +175,9 @@ async def fetch_with_playwright(url: str, timeout_ms: int = 30000) -> str:
     is refused with a 503 that says to retry."""
     if not is_allowed(url):
         raise NetworkError(f"Host non consentito: {url[:80]}", status_code=403)
+    remaining, status = await source_pauses.remaining(url, fingerprint("GET", url, {}))
+    if remaining:
+        raise SourceRefusedError(status_code=status, retry_after=remaining, now=time.time())
     slots = _browser_slots()
     try:
         await asyncio.wait_for(slots.acquire(), timeout=BROWSER_WAIT_SECONDS)
@@ -200,7 +205,11 @@ async def _visit_with_browser(url: str, timeout_ms: int) -> str:
                 user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
             )
             page = await context.new_page()
-            await page.goto(url, wait_until='networkidle', timeout=timeout_ms)
+            answer = await page.goto(url, wait_until='networkidle', timeout=timeout_ms)
+            if answer is not None and answer.status in REFUSALS:
+                raise await http_client.refusal(url, fingerprint("GET", url, {}), answer.status, answer.headers)
+            if answer is not None and answer.status < 400:
+                await source_pauses.answered(url)
             html = await page.content()
             await context.close()
             return html
@@ -224,7 +233,7 @@ async def fetch_act_page(url: str, timeout_ms: int = 30000) -> str:
         log.info("No browser for EUR-Lex's site: CELLAR's answer stands")
         raise cellar_failure from None
     if not is_act_page(html):
-        raise DocumentNotFoundError(f"EUR-Lex: nessun atto nella pagina (sfida anti-bot?) {url[:80]}", urn=url)
+        raise DocumentNotFoundError(f"EUR-Lex: nessun atto nella pagina (sfida anti-bot?) {url[:80]}", urn=url) from cellar_failure
     return html
 
 

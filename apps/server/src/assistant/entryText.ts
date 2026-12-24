@@ -1,4 +1,4 @@
-import { postLegalApi, SourceUnavailable } from '../norms/resolveReference';
+import { postLegalApi, refusedUntil, SourceUnavailable } from '../norms/resolveReference';
 import { decisionKeyOf } from '../norms/resolveDecisions';
 import { isRecitalContent } from '../schemas/recitalEntry';
 import { parseDecisionItemContent } from '../schemas/decisionItem';
@@ -287,7 +287,7 @@ async function readNorm(content: unknown, signal: AbortSignal): Promise<EntryTex
     throw new SourceHasNoText(typeof said === 'string' ? said.slice(0, 500) : undefined);
   }
   if (status !== 200 || !first || first.error || typeof first.article_text !== 'string' || !first.article_text) {
-    throw new TextUnavailable(`fetch_article_text ${status}`);
+    throw new TextUnavailable(`fetch_article_text ${status}`, (first && refusedUntil(first as Record<string, unknown>)) ?? undefined);
   }
   // The AKN export, served when Normattiva's HTML could not be read (scan A.7), is not the text the
   // reader draws (rule 23): a passage located in it would not land. Not available yet, as a source down.

@@ -10,7 +10,7 @@ from aiocache.serializers import JsonSerializer
 from .cache import PersistentCache
 from .cache_manager import get_cache_manager
 from .egress import is_allowed
-from .exceptions import DocumentNotFoundError, NetworkError
+from .exceptions import DocumentNotFoundError, NetworkError, refusal_in
 from .logging_config import log_handlers
 from .single_flight import call_key, single_flight
 from ..services.akn_parser import comparable_article_key, normalize_article_key
@@ -176,6 +176,9 @@ async def _tree_from_page(normurn, link, details, return_metadata, is_eurlex, eu
             text = (await http_client.request("GET", normurn, source="normattiva",
                                               max_retries=0)).text
     except (NetworkError, DocumentNotFoundError) as e:
+        refusal = refusal_in(e)
+        if refusal:
+            raise refusal  # it says when to ask again: not a message to pass on
         # The type only above debug: the message carries the address.
         logging.error("HTTP error while fetching the tree's page: %s", type(e).__name__)
         logging.debug(f"HTTP error while fetching page: {e}")
