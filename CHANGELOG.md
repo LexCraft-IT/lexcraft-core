@@ -12,6 +12,29 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.1] - 2026-12-24
+
+No way of citing opens another article: what follows the article (a number, a comma, an act's initials) is never read as
+the article. A source that refuses us is left alone for a while, and the answer says when to try again; `SOURCES_OFF`,
+empty by default, suspends the automatic reading of a source, while what was read stays. Two kinds of administrative
+decree and the ordinals 21 to 29 enter the shared table. The reader's routes check the address they are given. No
+migration; one optional setting, `SOURCES_OFF`.
+
+Pins: lexcraft-web v1.93.1 (the note 1.92.1), lexcraft-contracts v2.4.0 and lexcraft-mcp v1.78.0 (unchanged).
+
+### Features
+
+- feat/decree-kinds-and-ordinals — two kinds of decree and the ordinals 21-29 in the shared table (3c062ac26)
+- feat/source-switch — a switch that suspends the automatic reading of a source, off until the owners decide (ccc7c9476)
+
+### Fixes
+
+- fix/source-refusal-pause — a source that refuses us is left alone, and the answer says when to try again (c2726443a)
+- fix/clause-never-the-article — no way of citing opens another article, in the search (ff484eb89)
+- fix/point-after-the-name — a clause after the act's name belongs to the article («art. 4 GDPR n. 7») (c4d400dec)
+- fix/import-stops-on-refusal — the newsroom's import stops at once when a source refuses us (46a96173c)
+- fix/tree-address-shapes — the reader's routes check the address they are given (cc204c723)
+
 ## [1.92.0] - 2026-12-24
 
 Cards and published dossiers written with AI say so, and a card shows its validators' votes in numbers. The privacy
