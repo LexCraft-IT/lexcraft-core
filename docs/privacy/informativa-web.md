@@ -1,7 +1,7 @@
 <!-- The published copy is lexcraft-web app/src/content/privacy/informativa.md (the page /privacy): the two change together, as one text, and a change of substance is a new version approved by both owners. -->
 # Informativa sul trattamento dei dati personali — LexCraft
 
-Versione del 22 dicembre 2026.
+Versione del 24 dicembre 2026.
 
 Questa informativa riguarda il sito app.lexcraft.it (il «web»), il sito di presentazione lexcraft.it e,
 nell'ultima sezione, l'app da scrivania di LexCraft. Ti spiega quali dati trattiamo, perché, su quale
