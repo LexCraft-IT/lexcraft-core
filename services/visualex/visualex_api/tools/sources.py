@@ -54,7 +54,7 @@ def _is_nir(text: str) -> bool:
 # of these sites or of another allowed one, is asked of nobody.
 _NORMATTIVA_ACT = re.compile(r"https?://www\.normattiva\.it/uri-res/N2Ls\?", re.IGNORECASE)
 _EURLEX_ACT = re.compile(
-    r"https://eur-lex\.europa\.eu/(?:eli/[a-z_]{2,12}/\d{1,4}/\d{1,5}/oj(?:/[a-z]{3})?"
+    re.escape("https://eur-lex.europa.eu/") + r"(?:eli/[a-z_]{2,12}/\d{1,4}/\d{1,5}/oj(?:/[a-z]{3})?"
     r"|legal-content/[A-Z]{2}/TXT/(?:HTML/)?\?uri=CELEX:[0-9A-Z()_-]{5,30}(?:/TXT)?)(?:#[\w.-]{1,60})?")
 _ADDRESS_MAX = 400
 
