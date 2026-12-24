@@ -23,6 +23,7 @@ import { AppError } from '../middleware/errorHandler';
 import { createLimiter } from '../middleware/rateLimiter';
 import type { PublishedContent } from '../utils/publishedContent';
 import { assertDossierRoom } from '../utils/dossierCaps';
+import { errorForLog } from '../utils/errorForLog';
 
 /** Imports a user may run in an hour: one small request can create a hundred dossiers. */
 export const IMPORTS_PER_HOUR = 30;
@@ -37,7 +38,7 @@ export async function spendStudyImport(userId: string): Promise<void> {
     if (err instanceof RateLimiterRes) {
       throw new AppError(429, `Hai aggiunto troppe pratiche in poco tempo (al massimo ${IMPORTS_PER_HOUR} volte all'ora): riprova più tardi.`);
     }
-    console.error('study import limiter error (fail-open):', err);
+    console.error('study import limiter error (fail-open):', errorForLog(err));
   }
 }
 

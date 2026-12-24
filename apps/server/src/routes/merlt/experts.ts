@@ -30,6 +30,7 @@ import {
   MerltTimeoutError,
   MerltNetworkError,
 } from '../../services/merlt/merltClient';
+import { errorForLog } from '../../utils/errorForLog';
 
 function clampInt(raw: unknown, def: number, min: number, max: number): number {
   const n = typeof raw === 'string' ? Number.parseInt(raw, 10) : NaN;
@@ -340,7 +341,7 @@ router.post('/experts/query/async', authenticate, limitQuestions, consentGuard, 
     // eslint-disable-next-line no-console
     console.error(
       `merlt qa async: failed to enqueue MERL-T job jobId=${job.id}:`,
-      err instanceof Error ? err.message : String(err)
+      errorForLog(err)
     );
     // A definite refusal (connection refused, MERL-T 4xx/5xx, "orchestrator
     // not initialized") means the deliberation never started: flip the row

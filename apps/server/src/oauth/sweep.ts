@@ -1,5 +1,6 @@
 import { prisma } from '../lib/prisma';
 import { DESKTOP_SOFTWARE_ID } from './config';
+import { errorForLog } from '../utils/errorForLog';
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -158,7 +159,7 @@ export async function sweepAtMostEvery(intervalMs: number = SWEEP_INTERVAL_MS): 
   try {
     await sweepOAuth(new Date(now));
   } catch (error) {
-    console.error('oauth sweep failed:', error instanceof Error ? error.message : error);
+    console.error('oauth sweep failed:', errorForLog(error));
   }
 }
 

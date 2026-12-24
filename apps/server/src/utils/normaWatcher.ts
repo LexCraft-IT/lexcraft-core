@@ -2,6 +2,7 @@ import { Prisma } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { citeStoredNorm } from '../norms/citation';
 import { partOf } from '../norms/parts';
+import { errorForLog } from './errorForLog';
 
 let running = false;
 
@@ -142,7 +143,7 @@ export async function runNormaWatcher(): Promise<void> {
   try {
     const watches = await prisma.normaWatch.findMany({ orderBy: { lastSeenAt: 'asc' }, take: 100 });
     for (const watch of watches) {
-      try { await checkWatch(watch); } catch (error) { console.warn(`[norma-watcher] ${watch.normaKey}:`, error instanceof Error ? error.message : error); }
+      try { await checkWatch(watch); } catch (error) { console.warn(`[norma-watcher] ${watch.normaKey}:`, errorForLog(error)); }
     }
   } finally {
     running = false;
@@ -164,6 +165,6 @@ export function startNormaWatcher(intervalMs = Number(process.env.NORMA_WATCH_IN
   // process: a database error as a run starts must cost that run, not the
   // backend.
   return setInterval(() => {
-    runNormaWatcher().catch((error) => console.warn('[norma-watcher] run failed:', error instanceof Error ? error.message : error));
+    runNormaWatcher().catch((error) => console.warn('[norma-watcher] run failed:', errorForLog(error)));
   }, interval);
 }

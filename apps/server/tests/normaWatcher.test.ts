@@ -73,7 +73,8 @@ describe('startNormaWatcher', () => {
     try {
       await vi.advanceTimersByTimeAsync(60_000);
       expect(findMany).toHaveBeenCalledTimes(1);
-      expect(warn).toHaveBeenCalledWith(expect.stringContaining('[norma-watcher]'), 'database unreachable');
+      // The error's kind, never its message (`errorForLog`).
+      expect(warn).toHaveBeenCalledWith('[norma-watcher] run failed:', 'Error');
     } finally {
       clearInterval(timer as NodeJS.Timeout);
       vi.useRealTimers();
