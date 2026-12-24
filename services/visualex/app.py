@@ -1231,7 +1231,7 @@ class NormaController:
             # be stored under this article's address.
             # It can answer art. 1 for an article the act does hold, too (`normattiva_identity`).
             wanted = comparable_article_key(article)
-            if entries and another_article(page, article) is None and any(
+            if entries and another_article(page, article, urn) is None and any(
                     isinstance(entry, dict) and str(entry.get('allegato') or '') == str(annex or '')
                     and comparable_article_key(entry.get('numero', '')) == wanted
                     for entry in entries):
@@ -1584,7 +1584,8 @@ class NormaController:
             if PART_KEY_MARK in url:
                 return bool(nv is not None and nv.parte and await scraper.read_part_page(nv))
             page = await scraper.request_document(url, source="normattiva")
-            if not page:
+            # Another article's page is never kept (`normattiva_identity`): no page, no extras.
+            if not page or (nv is not None and another_article(page, nv.numero_articolo, url)):
                 return False
             await cache.set(url, page)
             return True

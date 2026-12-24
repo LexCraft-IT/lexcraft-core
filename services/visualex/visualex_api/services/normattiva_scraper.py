@@ -3,6 +3,7 @@ import re
 from datetime import timedelta
 import warnings
 from typing import Tuple, Optional, Union, Dict, Any
+from weakref import WeakValueDictionary
 
 from bs4 import BeautifulSoup, NavigableString, Tag, XMLParsedAsHTMLWarning
 from aiocache import cached, Cache
@@ -162,6 +163,8 @@ class NormattivaScraper(BaseScraper):
         # The acts open on Normattiva, for the fragments of their following articles (G-652).
         self.sessions = ActSessions()
         self._act_pages = SingleFlight()
+        # The open session an article's whole page was last read in (`_the_article`).
+        self._read_in: "WeakValueDictionary[str, Any]" = WeakValueDictionary()
 
     # Readers asking for the same text at once share one read (one request, one parse): the
     # memory cache answers the hits, the single flight joins the misses that arrive together.
@@ -253,7 +256,7 @@ class NormattivaScraper(BaseScraper):
         """The page kept under `key`, or None. A page of another article, kept before the check
         below existed, is thrown away here and read again: a cache mends itself as it is read."""
         page = await self.cache.get(key)
-        found = another_article(page, article) if page else None
+        found = another_article(page, article, key) if page else None
         if found is None:
             return page
         log.warning("Stored page is another article, read again")
@@ -266,24 +269,31 @@ class NormattivaScraper(BaseScraper):
         read again once, in a new session, because a session can go wrong. When the address
         itself is not resolved («~art154.5» opens art. 154), the text in force is read from the
         fragment the page's own index links. After that it is an error with the link, never a text."""
-        if another_article(page, nv.numero_articolo) is None:
+        if another_article(page, nv.numero_articolo, urn) is None:
             return page
         log.warning("Normattiva answered another article, asked again in a new session")
         act = act_of(urn)
-        if act:
-            self.sessions.drop(act)
+        # Only the session that page was read in is left: another reader may have opened the
+        # act anew meanwhile, and its fragments are in flight.
+        spoilt = self._read_in.pop(urn, None)
+        if act and spoilt is not None:
+            self.sessions.drop(act, spoilt)
+        elif not _reads_text_in_force(nv):
+            await http_client.forget_cookies(self.base_url)   # a past text is read in the shared session
         session = self.sessions.new()
         kept = False
         try:
             page = await self.request_document(urn, source="normattiva", session=session)
-            if another_article(page, nv.numero_articolo) is None:
+            if another_article(page, nv.numero_articolo, urn) is None:
                 return page
             if act and _reads_text_in_force(nv) and fragment_link(page, nv.numero_articolo):
+                # Read in this session, with this index, though the breaker pauses the others:
+                # nothing else gives the article.
                 index_key = f"{urn}{INDEX_MARK}"
                 await self.cache.set(index_key, page)
-                kept = self.sessions.keep(act, session, index_key)
-                piece = await self._from_fragment(nv, urn, though_paused=True)
+                piece = await self._read_fragment(nv, urn, session, index_key, page)
                 if piece is not None:
+                    kept = self.sessions.keep(act, session, index_key)
                     return piece
         finally:
             if not kept:
@@ -293,7 +303,7 @@ class NormattivaScraper(BaseScraper):
 
     @staticmethod
     def _refuse_another_article(page: str, nv: NormaVisitata, urn: str) -> None:
-        found = another_article(page, nv.numero_articolo)
+        found = another_article(page, nv.numero_articolo, urn)
         if found is None:
             return
         log.error("Normattiva answered another article")
@@ -316,6 +326,7 @@ class NormattivaScraper(BaseScraper):
         if open_act is not None:
             # The act is open: its session is shared with the fragments other readers may be
             # reading in it now, so it is used, never replaced.
+            self._read_in[urn] = open_act.session
             return await self.request_document(urn, source="normattiva", session=open_act.session,
                                                max_retries=max_retries)
         session = self.sessions.new()
@@ -324,40 +335,48 @@ class NormattivaScraper(BaseScraper):
             page = await self.request_document(urn, source="normattiva", session=session, max_retries=max_retries)
             if act and isinstance(page, str) and "showArticle(" in page:
                 kept = self.sessions.keep(act, session, urn)
+                if kept:
+                    self._read_in[urn] = session
             return page
         finally:
             if not kept:
                 await session.close()
 
-    async def _from_fragment(self, nv: NormaVisitata, urn: str, though_paused: bool = False) -> Optional[str]:
+    async def _from_fragment(self, nv: NormaVisitata, urn: str) -> Optional[str]:
         """The article's fragment, stored under `urn` with its extras (`fragment_meta_key`), when
         its act is open and the fragment is unmistakably the article; else None, and the whole
-        page is read as before. A refused or unreadable answer costs that one attempt.
-        `though_paused`: asked even in the breaker's pause, when nothing else gives the article."""
+        page is read as before. A refused or unreadable answer costs that one attempt."""
         act = act_of(urn)
-        entry = self.sessions.get(act) if act and (though_paused or not self.sessions.paused()) else None
+        entry = self.sessions.get(act) if act and not self.sessions.paused() else None
         if entry is None:
             return None
         index_page = await self.cache.get(entry.index_key)
+        return await self._read_fragment(nv, urn, entry.session, entry.index_key, index_page)
+
+    async def _read_fragment(self, nv: NormaVisitata, urn: str, session, index_key: str,
+                             index_page: Optional[str]) -> Optional[str]:
+        """The article's fragment at the address `index_page` gives, read in `session` (its act's)
+        and stored; None on any doubt."""
+        act = act_of(urn)
         path = fragment_link(index_page, nv.numero_articolo) if index_page else None
         if path is None:
             return None
         try:
             piece = (await http_client.request("GET", self.base_url.rstrip("/") + path, source="normattiva",
-                                               session=entry.session, max_retries=0)).text
+                                               session=session, max_retries=0)).text
         except Exception as exc:  # noqa: BLE001 - the whole page, as before
             log.info("Fragment not read, the whole page instead", error_type=type(exc).__name__)
-            self.sessions.drop(act, entry.session)
+            self.sessions.drop(act, session)
             self.sessions.failed()
             return None
-        checked = await asyncio.to_thread(self._is_the_article, piece, nv.numero_articolo)
+        checked = await asyncio.to_thread(self._is_the_article, piece, nv.numero_articolo, urn)
         if not checked:
             log.info("Fragment is not the article asked for, the whole page instead")
             self.sessions.failed()
             return None
         self.sessions.succeeded()
         meta = {
-            "index": entry.index_key,
+            "index": index_key,
             "act_updated": read_act_updated(index_page),
             "parts": await asyncio.to_thread(extract_parts, index_page, article=nv.numero_articolo),
         }
@@ -366,10 +385,10 @@ class NormattivaScraper(BaseScraper):
         log.info("Article read from the fragment", bytes=len(piece))
         return piece
 
-    def _is_the_article(self, piece: str, article: str) -> bool:
+    def _is_the_article(self, piece: str, article: str, urn: Optional[str] = None) -> bool:
         """The fragment holds the article asked for: its validity reads (which checks the
         article's label) and the extractor finds a text."""
-        if not piece or another_article(piece, article) or extract_validity(piece, article=article) is None:
+        if not piece or another_article(piece, article, urn) or extract_validity(piece, article=article) is None:
             return False
         try:
             text = self.estrai_testo(piece)

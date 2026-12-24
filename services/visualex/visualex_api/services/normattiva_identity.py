@@ -9,6 +9,10 @@ art. 1. The text was then answered, and kept, as the article asked for.
 Every article page says what it is in a comment of its template: «descrizione: 187 bis»,
 «descrizione: CODICE CIVILE-art. 2409 bis», «descrizione: 1 (commi 101-200)». That is what is
 compared here, never the article's words, which may open by citing another article.
+
+The same comment says which text of the act it is, «flagTipoArticolo»: 0 the act's own, 1 or 2 the
+annex, as the address does (`;262:2~art1`), on every page whose address could be rebuilt (some
+13,500). So art. 1 of the decree that approves a code is told from art. 1 of the code.
 """
 from __future__ import annotations
 
@@ -20,6 +24,8 @@ from .akn_parser import comparable_article_key
 
 _DECLARED = re.compile(r"<p>\s*descrizione:\s*([^<]{0,400})</p>", re.I)
 # The number alone, or after the annex's title and «art.»; «Allegato 2» names no article.
+_ANNEX_ASKED = re.compile(r":[1-9]\d*~art")
+_ACT_S_OWN_TEXT = re.compile(r"<p>\s*flagTipoArticolo:\s*0\s*</p>", re.I)
 _NUMBER = re.compile(r"^(?:.*\bart(?:icolo)?\b\.?\s*)?(\d.*)$", re.I | re.S)
 _PART = re.compile(r"\(\s*comm[ai].*$", re.I | re.S)
 
@@ -41,10 +47,16 @@ def _same(a: str, b: str) -> bool:
     return re.sub(r"[-\s]", "", a) == re.sub(r"[-\s]", "", b)
 
 
-def another_article(page, asked) -> Optional[str]:
+def another_article(page, asked, address=None) -> Optional[str]:
     """The number of the article the page is, when it is not the one asked for; None when it is,
-    or when either names no number (an act with no articles, a page without the comment)."""
+    or when either names no number (an act with no articles, a page without the comment). With
+    the `address` asked, an annex's article answered with the act's own of that number is another
+    too. Never the other way round: an address that names no annex may be answered with one."""
     if not isinstance(asked, str) or not re.search(r"\d", asked):
         return None
     found = declared_article(page)
-    return None if found is None or _same(found, asked) else found
+    if found is None or not _same(found, asked):
+        return found
+    if isinstance(address, str) and _ANNEX_ASKED.search(address) and _ACT_S_OWN_TEXT.search(page):
+        return f"{found} del provvedimento, non dell'allegato"
+    return None

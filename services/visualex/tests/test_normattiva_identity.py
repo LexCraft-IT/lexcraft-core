@@ -5,6 +5,7 @@ dotted fragment was refused (its label was read without the dot), the fifth refu
 fragments, and every whole page asked in that session came back as art. 1, answered and kept as the
 article asked for. `Portal` answers as Normattiva did.
 """
+import asyncio
 import re
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -20,16 +21,16 @@ from visualex_api.services.normattiva_scraper import NormattivaScraper
 from visualex_api.services.normattiva_validity import extract_validity
 from visualex_api.tools.cache import PersistentCache
 from visualex_api.tools.cache_manager import get_cache_manager
-from visualex_api.tools.exceptions import WrongArticleError
+from visualex_api.tools.exceptions import NetworkError, WrongArticleError
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.tools.page_memo import PAGE_MEMO
 
 ARTICLES = ("1", "23", "154", "154.1", "154.2", "154.3", "154.4", "154.5", "154 bis", "155")
 
 
-def fragment(number, declared=None):
+def fragment(number, declared=None, annex=0):
     label = number.replace(" ", "-")
-    return (f'<html><body><div class="vigore my-5"><span>Testo in vigore dal:</span> <span id="artInizio">&nbsp;1-1-2026</span></div><!-- <p> flagTipoArticolo: 0</p>'
+    return (f'<html><body><div class="vigore my-5"><span>Testo in vigore dal:</span> <span id="artInizio">&nbsp;1-1-2026</span></div><!-- <p> flagTipoArticolo: {annex}</p>'
             f'<p> descrizione: {declared or number}</p><p> version: 1</p> -->'
             f'<div class="bodyTesto"><h2 class="article-num-akn" id="art_{label}">Art. {label}</h2>'
             f'<div class="art-comma-div-akn"><span class="comma-num-akn">1. </span>'
@@ -204,3 +205,53 @@ def test_the_validity_of_a_dotted_article_is_read(number):
     asked = number.replace(" ", "-")
     assert extract_validity(fragment(number), article=asked) is not None
     assert extract_validity(fragment(number), article="154") is None
+
+
+def test_the_decree_s_article_is_not_the_code_s_of_the_same_number():
+    code = "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:regio.decreto:1942-03-16;262"
+    decree, annex = fragment("1"), fragment("1", "CODICE CIVILE-art. 1", annex=2)
+    assert another_article(decree, "1", f"{code}:2~art1!vig=")
+    assert another_article(annex, "1", f"{code}:2~art1!vig=") is None
+    # An address that names no annex may be answered with one; the decree, asked, is the decree.
+    assert another_article(annex, "1", f"{code}~art1") is None
+    assert another_article(decree, "1", f"{code}~art1") is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("articles", [
+    ("154.4", "154.5"), ("154.1", "154.2", "154.3", "154.4", "154.5"), ("154.5", "155", "154.1", "23")])
+@pytest.mark.parametrize("pace", [2, 3, 5])
+async def test_articles_read_at_once_are_each_their_own_and_none_is_refused(scraper, articles, pace):
+    """/fetch_article_text reads its articles together: no reader closes the session another uses."""
+    portal, count = Portal(), iter(range(1, 1000))
+
+    def slowly(answer):
+        async def run(*args, **kwargs):
+            await asyncio.sleep(0.003 * (next(count) % pace))
+            result = await answer(*args, **kwargs)
+            await asyncio.sleep(0.003 * (next(count) % pace))
+            session = kwargs.get("session")
+            if session is not None and session.closed:
+                raise NetworkError("the session was closed under the request")
+            return result
+        return run
+
+    scraper.request_document = slowly(portal.request_document)
+    with patch.object(scraper_module.http_client, "request", slowly(portal.request)):
+        read_ = await asyncio.gather(*(scraper.get_document(tuf(a)) for a in articles))
+    assert all(f"dell'articolo {a}." in text for a, (text, _) in zip(articles, read_))
+
+
+@pytest.mark.asyncio
+async def test_a_page_read_again_for_its_extras_is_not_kept_when_it_is_another_article(scraper):
+    scraper.request_document = Portal().request_document
+    assert await NormaController._page_left_the_cache(scraper, tuf("155").urn, tuf("155")) is True
+    assert await NormaController._page_left_the_cache(scraper, tuf("154.5").urn, tuf("154.5")) is False
+    assert await scraper.cache.get(tuf("154.5").urn) is None
+
+
+@pytest.mark.asyncio
+async def test_a_past_text_leaves_the_shared_session_s_state(scraper):
+    with patch.object(scraper_module.http_client, "forget_cookies") as forget, pytest.raises(WrongArticleError):
+        await read(scraper, Portal(), "154.5", versione="originale")
+    forget.assert_awaited_once()
