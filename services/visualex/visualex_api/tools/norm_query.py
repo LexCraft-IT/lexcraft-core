@@ -12,11 +12,12 @@ from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES, identifies_act
 from .act_resolver import ambiguous_act, known_act_names, resolve_atto
+from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
 )
 from .alias_resolver import get_all_presets, resolve_alias, split_article
-from .nl_parser import parse_nl_query
+from .nl_parser import parse_nl_query, read_article_clause
 from .recital_clause import split_recital_clause
 from .regional_law import local_law
 from .sources import cite_act
@@ -108,7 +109,60 @@ def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optio
     return params, source
 
 
+# «art. 4 GDPR n. 7», «art. 4 TUB, comma 1, lett. a)»: the clause after the act's name. Its number was read as the
+# act's (the reg. UE n. 7 of 2016), or the name was not found behind it. And «art. 18, comma 4, st. lav.»: a name
+# only the presets know, which they read alone.
+_ONE_ARTICLE = r"^((?:ex )?(?:art\.?|articolo) ?" + ARTICLE_NUMBER_SOURCE + r")"
+_ACT_NAME = r"((?:del(?:la|lo|l['’])? ?)?[^\W\d][^\d,]*?(?:(?<=[a-z])\d)?)"
+_NAME_THEN_CLAUSE = re.compile(
+    _ONE_ARTICLE + r",? " + _ACT_NAME + r"(?=,? (?:n|comm|co|c\.|par|lett|§|prim|second|terz|quart|quint))"
+    r"(" + ARTICLE_CLAUSE_SOURCE + r")$", re.IGNORECASE)
+_CLAUSE_THEN_NAME = re.compile(_ONE_ARTICLE + r"(" + ARTICLE_CLAUSE_SOURCE + r"),? " + _ACT_NAME + r"$", re.IGNORECASE)
+# Beside these names a number alone may be another act's: «jobs act n. 22» is the d.lgs. 22/2015, «legge biagi n. 30»
+# the l. 30/2003, «codice appalti n. 50» the code of 2016.
+_NAMES_SEVERAL_ACTS = re.compile(r"\b(?:legge(?! fall)|decreto|riforma|(?<!ai )act|appalti|contratti)\b", re.IGNORECASE)
+
+
+def _may_be_the_act_s(clause: str, name: str, act: dict) -> bool:
+    """Whether the number that opens the clause may be an act's own, and not a point of the article: of a law or a
+    decree-law known by its name («cura Italia n. 27» is its conversion), of a name of several acts, of three
+    digits («codice privacy n. 101»), beside the Costituzione («art. 3 Cost. n. 1», refused by rule)."""
+    point = re.match(r"(?i)nn?\. ?(\d+)", clause)
+    if not point or point.group(1) == act.get("act_number"):
+        return False
+    kind = str(act["act_type"]).casefold()
+    return (len(point.group(1)) > 2 or kind == "costituzione" or bool(_NAMES_SEVERAL_ACTS.search(name))
+            or kind in ("legge", "decreto legge") and "lav" not in name.casefold())
+
+
+def _read_with_clause(query: str, day: Optional[date], name_first: bool) -> Optional[tuple[dict, str]]:
+    """The reading of an article, its clause and the name of an act that is one by its name alone, in either
+    order; None for any other words."""
+    words = re.sub(r"(?i)(?<= )(nn?) (?=\d)", r"\1. ", " ".join(query.split()))  # «n 7» is «n. 7»
+    found = (_NAME_THEN_CLAUSE if name_first else _CLAUSE_THEN_NAME).match(words) if len(words) <= _BARE_MAX else None
+    if not found:
+        return None
+    article, name, clause = found.group(1), found.group(2 if name_first else 3).strip(" ,"), found.group(3 if name_first else 2).strip(" ,")
+    if not clause:
+        return None
+    act, source = _read_words(name, day)
+    if not act or act.get("article") or not identifies_act(act) or (name_first and _may_be_the_act_s(clause, name, act)):
+        return None
+    number, comma, part = read_article_clause(f"{article}, {clause}")
+    if not number:
+        return None
+    return {**act, "article": number, **({"parte": part} if part else {"comma": comma} if comma else {})}, source
+
+
 def _read_named(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
+    read = _read_with_clause(query, day, name_first=True)
+    if read is None:
+        params, source = _read_words(query, day)
+        read = (params, source) if params else _read_with_clause(query, day, name_first=False) or (None, None)
+    return read
+
+
+def _read_words(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params = resolve_alias(query, day)
     if params:
         notice = _number_only_notice(query, params)
