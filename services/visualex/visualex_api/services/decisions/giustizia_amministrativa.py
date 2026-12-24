@@ -408,9 +408,9 @@ def family_of(kind: str) -> str | None:
 
 
 def section_of(raw: str | None) -> str | None:
-    """«SEZIONE 6» → «VI», «SEZIONE 2Q» → «II-quater», «ADUNANZA PLENARIA» → «plenaria»; None otherwise."""
+    """«SEZIONE 6» → «VI», «SEZIONE 2Q» → «II-quater», «SEZIONE P» → «plenaria»; None otherwise."""
     text = (raw or "").strip().upper()
-    if "PLENARIA" in text:
+    if "PLENARIA" in text or text == "SEZIONE P":  # «SEZIONE P» is how the portal writes it
         return "plenaria"
     m = _SECTION.match(text)
     if not m or not 1 <= int(m.group(1)) <= 10:
@@ -447,7 +447,7 @@ def to_decision(result: Result, corte: str, sede: str | None, testo: dict[str, s
         return None
     return Decision(
         identita=Identity(corte, result.numero, result.anno, sede=sede if corte == "tar" else None, provvedimento=kind),
-        # the portal leaves a plenary decision's section blank: its kind names it
+        # the kind names the plenary too, should the portal write its section another way
         sezione=section_of(result.sezione) or ("plenaria" if kind == PLENARY_KIND else None),
         tipo=family_of(kind),
         data_deposito=published,
