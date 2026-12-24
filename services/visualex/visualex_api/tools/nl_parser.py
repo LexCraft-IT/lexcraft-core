@@ -57,7 +57,7 @@ _COMMA_CLAUSE_RE = re.compile(ARTICLE_CLAUSE_SOURCE, re.IGNORECASE)
 # article that holds it (G-387 (a)). «comma 773», «co. 4-bis»; never a list («commi 1
 # e 2») nor an ordinal («secondo comma»).
 _SINGLE_COMMA_RE = re.compile(
-    r"\s*+(?:,\s*+)?(?:comma|co\.?|c\.)\s*+(\d{1,5})(?:\s*+-?\s*+(" + ARTICLE_SUFFIX_ALTERNATION + r")\b(\.\d{1,2})?)?"
+    r"\s*+(?:,\s*+)?(?:comma|co\.?|c\.)\s*+(\d{1,5}+)(?!\d)(?:\s*+-?\s*+(" + ARTICLE_SUFFIX_ALTERNATION + r")\b(\.\d{1,2})?)?"
     r"(?!\s*+(?:,|\be\b)\s*+\d)",
     re.IGNORECASE,
 )
@@ -364,9 +364,39 @@ def _extract_annex_sigla(text: str) -> tuple[str, Optional[str], Optional[str]]:
     return text, None, None
 
 
+# Not the article's own sign: «art. 1°, 2° comma» is art. 1.
+_SEVERAL_COUNTED_RE = re.compile(r"(?<!\bart\. )(?<!\bart )(?<!\bart\.)(?<!\barticolo )(?<!\d)((?:\d{1,3} ?[°º] ?(?:e|,|-) ?)+)(\d{1,3}) ?[°º] ?"
+                                 r"(?:comm[ai]\b|co\b\.?|c\.(?![a-z]))")
+_COUNTED_C_RE = re.compile(r"(\d{1,3}) ?[°º] ?c\.(?![a-z])")
+_COUNTED_PART_RE = re.compile(r",? ?\d{1,3} ?[°º] ?(?:capoverso|cpv|periodo)\b\.?")  # names no paragraph
+# «1° comma», «2 co.»: the paragraph counted before its word. Read as a number of its own it went on with the
+# list of articles: «art. 2043, 1° comma c.c.» was artt. 2043 and 1. Not «art. 3 comma primo» nor «61 comma 2».
+_COUNTED_COMMA_RE = re.compile(
+    r"(?<!\bart\. )(?<!\bart )(?<!\bartt\. )(?<!\barticolo )(?<!\barticoli )(?<!\bart\.)(?<![\w.,/-])(\d{1,3}) (?:comma|co)\b\.?"
+    r"(?![.\w]| ?\d| (?:prim|second|terz|quart|quint|sest|settim|ottav|non|decim|ultim)o\b)")
+# «n 2», «n. 4-bis» right after an article or its clause, «n. 2 dell'art. 7»: a number of the article's list, never
+# the act's, which has its year or follows its type or its date («l. 7 agosto 1990, n. 241» was the l. n. 2 of 1990).
+_POINT = r"nn?(?:\.\s?|\s)\d{1,2}(?:\s?-?\s?(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b|\.\d{1,2})?(?:\s?(?:,|-|\be\b)\s?\d{1,2}(?![\d/.]))*(?![\d/.])(?!\s?/)(?!\sdel\s\d)"
+# Only at the head of the words: further on «n. 81, art. 5» is the act's number («d.lgs. 9 aprile 2008, n. 81, art. 5»).
+_POINT_BEFORE_RE = re.compile(
+    r"^((?:(?:(?:comma|co\.?|c\.) ?\d+(?:[ -]?(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b)?|(?:prim|second|terz|quart|quint|sest|ultim)o comma),? )?"
+    r"(?:lett(?:\.|era)? ?[a-z](?:-[a-z]+)?\b ?,? )?)" + _POINT + r"(?=[\s,]*(?:dell['’]\s?|ex )?art)")
+_POINT_AFTER_RE = re.compile(r"(\b(?:artt?\.?|articol[oi])\s?" + ARTICLE_NUMBER_SOURCE + r"(?:\s?(?:,|\be\b)\s?" + ARTICLE_NUMBER_SOURCE + r")*(?:,? comma \d+(?:[ -]?(?:"
+                             + ARTICLE_SUFFIX_ALTERNATION + r")\b)?)?(?:,? lett(?:\.|era)? ?[a-z](?:-[a-z]+)?\b)?)\s?,?\s" + _POINT)
+
+
+def clause_in_order(text: str) -> str:
+    """The words of a search with the paragraph written as «comma 1», and without the point of a list."""
+    text = _COUNTED_COMMA_RE.sub(r"comma \1", text)
+    return " ".join(_POINT_AFTER_RE.sub(r"\1 ", _POINT_BEFORE_RE.sub(r"\1 ", text)).split())
+
+
 def _normalize(text: str) -> str:
     """Normalize whitespace, lowercase, clean up punctuation."""
-    text = _FIRST_DAY_RE.sub(r"\1 ", text.strip().lower())
+    # «1° e 2° comma», «2° c.»: counted with the sign, they are paragraphs, never articles of a list.
+    text = _SEVERAL_COUNTED_RE.sub(lambda m: f"commi {' e '.join(re.findall(r'[0-9]+', m[1]))} e {m[2]} ", text.strip().lower())
+    text = _COUNTED_PART_RE.sub(" ", text)
+    text = _FIRST_DAY_RE.sub(r"\1 ", _COUNTED_C_RE.sub(r"\1 comma ", text))
     # "(UE)" is the official spelling of the marker, not noise: with the
     # parentheses in place "regolamento (ue)" matched no act at all.
     text = re.sub(r"[()\[\]]+", " ", text)
@@ -374,7 +404,7 @@ def _normalize(text: str) -> str:
     text = re.sub(r"\s+", " ", text)
     # Normalize dashes (en-dash, em-dash → hyphen)
     text = text.replace("–", "-").replace("—", "-").replace("\u2011", "-")
-    return with_its_dot(text)
+    return clause_in_order(with_its_dot(text))
 
 
 def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Optional[str]]:
@@ -415,6 +445,12 @@ def _extract_articles(text: str) -> tuple[str, Optional[str], Optional[str], Opt
     remaining = re.sub(r"\s+", " ", remaining).strip()
 
     return remaining, full_match_str, comma, part
+
+
+def read_article_clause(words: str) -> tuple[Optional[str], Optional[str], Optional[str]]:
+    """(article, comma, part) of «art. 18, comma 4, lett. a)», with no act in the words."""
+    _, article, comma, part = _extract_articles(_normalize(words))
+    return article, comma, part
 
 
 def _is_eu_year_like(half: str, ceiling: int) -> bool:

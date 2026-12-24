@@ -19,6 +19,9 @@ export const ARTICLE_ORDINAL_SUFFIXES = [
   'nonies', 'quindecies', 'sexdecies', 'duodevicies', 'undevicies', 'vices',
   // second word of the compound forms ("vicies semel", 21)
   'semel',
+  // 21-29 as Normattiva also writes them: art. 70-unvicies d.P.R. 633/1972, art. 126-viciesbis TUB
+  'unvicies', 'duovicies', 'viciessemel', 'viciesbis', 'viciester', 'viciesquater',
+  'viciesquinquies', 'viciessexies', 'viciessepties', 'viciesocties', 'viciesnovies',
   // 21-50, written in one word as estrai_numero_da_estensione (text_op) reads them (T203)
   'vicessemel', 'vicesbis', 'vicester', 'vicesquater', 'vicesquinquies', 'vicessexies',
   'vicessepties', 'duodetricies', 'undetricies', 'tricies',

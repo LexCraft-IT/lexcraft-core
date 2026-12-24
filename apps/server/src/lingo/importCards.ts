@@ -187,11 +187,14 @@ async function writeAgain<T>(write: () => Promise<T>, pauseMs: number): Promise<
 // Past the reader's window (1,000 calls in ten minutes; a pass over 150 cards takes about 500).
 const ATTEMPTS = 25;
 
-/** `planCards`, asked again after a pause while a source does not answer: the last answer stands. */
+/**
+ * `planCards`, asked again after a pause while a source does not answer: the last answer stands. A source that refuses
+ * us (403, 429) is never asked again: insisting is what gets a program shut out.
+ */
 async function planPatiently(group: Row[], pauseMs: number) {
   for (let attempt = 1; ; attempt++) {
     const plan = await planCards(group.map(inputOf));
-    if (attempt === ATTEMPTS || !plan.failures.some((failure) => failure.transient)) return plan;
+    if (attempt === ATTEMPTS || plan.failures.some((failure) => failure.refused) || !plan.failures.some((failure) => failure.transient)) return plan;
     await new Promise((resolve) => setTimeout(resolve, pauseMs));
   }
 }
@@ -274,7 +277,13 @@ export async function importLingoCards(input: unknown, options: ImportCardsOptio
 
   const ready: { row: Row; input: unknown }[] = [];
   for (const group of chunks(fresh)) {
-    const { planned, allTransient } = await planPatiently(group, options.pauseMs ?? 30_000);
+    const { planned, failures, allTransient } = await planPatiently(group, options.pauseMs ?? 30_000);
+    const refusal = failures.find((failure) => failure.refused);
+    if (refusal) {
+      // The cards after these are not checked: the same source would refuse them too.
+      report.problems.push(`${group.map((row) => row.id).join(', ')}: «${refusal.reference}»: ${refusal.detail} Il controllo si è fermato qui.`);
+      return report;
+    }
     if (allTransient) report.problems.push(`${group.map((row) => row.id).join(', ')}: le fonti non rispondono, riprova più tardi`);
     for (const plan of planned) {
       const row = group[plan.index];

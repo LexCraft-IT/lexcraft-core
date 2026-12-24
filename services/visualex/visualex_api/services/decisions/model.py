@@ -39,7 +39,7 @@ PROVVEDIMENTO = re.compile(r"[a-z]{3,6}", re.ASCII)
 FAMIGLIE: dict[str, tuple[str, ...]] = {
     "sentenza": ("sent", "senb"),
     "ordinanza": ("ocau", "ocol", "ord"),
-    "decreto": ("dcau", "ddec", "dpres"),
+    "decreto": ("dcau", "ddec", "dpres", "dpre", "dcol"),
 }
 
 # Section codes as Italgiure indexes them (`szdec`): 1-7, L (lavoro), U (Sezioni Unite),

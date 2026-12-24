@@ -54,6 +54,8 @@ export interface Resolution {
   display?: string;
   /** Why it was not resolved, in Italian, for the person reading the answer. */
   detail?: string;
+  /** The source refused us (`unavailable` only): asking again before the time `detail` gives is pointless. */
+  refused?: true;
 }
 
 const TIMEOUT_MS = 30_000;
@@ -66,6 +68,10 @@ const apiBase = (): string => (process.env.LEGAL_API_URL || 'http://localhost:50
 export class SourceUnavailable extends Error {
   constructor(message: string, readonly copy?: string) {
     super(message);
+  }
+  /** The source refused us, and is left alone until the time `copy` gives (`refusedUntil`). */
+  get refused(): boolean {
+    return this.message === 'source_refused';
   }
 }
 
@@ -91,9 +97,23 @@ const LOCAL_REFUSALS = new Set(['network_needed', 'online_sign_in', 'online_unav
 /** A status that says nothing about the reference: the source is down, slow or limiting us. */
 const sourceFailed = (status: number): boolean => status === 429 || status >= 500 || status === 0;
 
+const romeTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hour: '2-digit', minute: '2-digit' });
+
+/** The sentence for a source the owners switched off (the API's `SOURCES_OFF`): trying again will not help. */
+const SUSPENDED = 'La lettura automatica di questa fonte è sospesa: cerca il testo sul sito ufficiale.';
+
+/** The sentence for a source that refused us and is left alone for a while (the API's `source_pause.py`): when it will
+ *  be asked again, from `retry_at` (a law) or `riprova_alle` (a decision, a measure). Null for any other answer. */
+export function refusedUntil(data: Record<string, unknown>): string | null {
+  if (data.sospesa === true) return SUSPENDED;
+  const at = data.retry_at ?? data.riprova_alle;
+  if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(at) || Number.isNaN(Date.parse(at))) return null;
+  return `La fonte in questo momento rifiuta le richieste: riprova dopo le ${romeTime.format(new Date(at))}.`;
+}
+
 /** A POST to the Python API. `signal` replaces the 30-second timeout: a caller with its own budget
- *  (a cold court decision can take minutes) passes it. A network failure or an abort throws
- *  `SourceUnavailable`. */
+ *  (a cold court decision can take minutes) passes it. A network failure, an abort or a
+ *  source in pause after a refusal throws `SourceUnavailable`. */
 export async function postLegalApi(
   path: string,
   body: unknown,
@@ -120,6 +140,10 @@ export async function postLegalApi(
   if (local && response.status === 503 && data && typeof data === 'object') {
     const { code, detail } = data as { code?: unknown; detail?: unknown };
     if (typeof code === 'string' && LOCAL_REFUSALS.has(code) && typeof detail === 'string') throw new SourceUnavailable(code, detail);
+  }
+  if (response.status === 503 && data && typeof data === 'object') {
+    const again = refusedUntil(data as Record<string, unknown>);
+    if (again) throw new SourceUnavailable('source_refused', again);
   }
   return { status: response.status, data: data && typeof data === 'object' ? (data as Record<string, unknown>) : {} };
 }
@@ -148,7 +172,7 @@ const SPLIT_ORDINAL = /^(\d+)-([a-z]+)-([a-z]+)\b(.*)$/;
 // "2645-bis", "2645 bis", "2645bis" → "2645-bis": the fingerprints, the tree and the norm write it differently.
 // An ordinal split in two words is one when the table holds it joined: Normattiva's tree (and the
 // codice del consumo's AKN export) writes "135 sex decies", its URN "135sexdecies", and a reference
-// either, so both read "135-sexdecies"; "135 vicies semel" stays two words.
+// either, so both read "135-sexdecies". For comparing only: it is never stored.
 export const articleKey = (article: string): string => {
   const key = article.toLowerCase().trim().replace(/[\s-]+/g, '-').replace(/^(\d+)([a-z])/, '$1-$2');
   const split = SPLIT_ORDINAL.exec(key);
@@ -246,17 +270,19 @@ async function confirmExistence(resolutions: Resolution[]): Promise<void> {
 
   await mapLimited([...byAct.entries()], CONCURRENCY, async ([act, group]) => {
     let verdicts: Verdict[];
+    let refusal: string | undefined;
     try {
       verdicts = act.includes('eur-lex')
         ? await mapLimited(group, CONCURRENCY, (resolution) => euArticleVerdict(resolution.norm!))
         : await normattivaVerdicts(act, group.map((resolution) => resolution.norm!));
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
+      if (error.refused) refusal = error.copy;
       verdicts = group.map(() => 'unknown');
     }
     group.forEach((resolution, i) => {
       if (verdicts[i] === 'missing') markMissing(resolution);
-      else if (verdicts[i] === 'unknown') markUnverifiable(resolution);
+      else if (verdicts[i] === 'unknown') markUnverifiable(resolution, refusal);
     });
   });
 }
@@ -318,9 +344,10 @@ function markMissing(resolution: Resolution): void {
   delete resolution.norm;
 }
 
-function markUnverifiable(resolution: Resolution): void {
+function markUnverifiable(resolution: Resolution, refusal?: string): void {
   resolution.outcome = 'unavailable';
-  resolution.detail = 'Impossibile verificare che l’articolo esista: riprova più tardi.';
+  resolution.detail = refusal ?? 'Impossibile verificare che l’articolo esista: riprova più tardi.';
+  if (refusal) resolution.refused = true;
   delete resolution.norm;
 }
 
@@ -335,7 +362,7 @@ export async function resolveReferences(references: string[]): Promise<Resolutio
       return await identify(reference);
     } catch (error) {
       if (!(error instanceof SourceUnavailable)) throw error;
-      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.' } as Resolution;
+      return { outcome: 'unavailable', detail: error.copy ?? 'Fonte non raggiungibile: riprova più tardi.', ...(error.refused ? { refused: true } : {}) } as Resolution;
     }
   });
   await confirmExistence(resolutions);

@@ -62,7 +62,7 @@ from visualex_api.services.normattiva_parts import (
 from types import SimpleNamespace
 
 from visualex_api.services import akn_fetch
-from visualex_api.services.akn_fetch import fetch_act_index
+from visualex_api.services.akn_fetch import fetch_act_index, index_refusal
 from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
@@ -82,13 +82,14 @@ from visualex_api.services.decisions.resolver import (
     sweep_decision_caches,
 )
 from visualex_api.tools.urngenerator import URN_TOO_LONG, complete_request_date, export_url, read_request_date, export_version_date, pdf_cache_path
+from visualex_api.services.source_pause import refusal_in, unreachable
 from visualex_api.tools.cache_manager import prune_normattiva_cache
 from visualex_api.tools.page_memo import PAGE_MEMO
 from visualex_api.services.normattiva_fragments import fragment_meta_key
 from visualex_api.tools.treextractor import get_tree, seed_tree_from_page, tree_is_cached
 from visualex_api.tools.text_op import article_input_error, parse_article_input, normalize_act_type
 from visualex_api.tools.map import CODE_ROWS_OF_SEVERAL_CODES, act_default_annex, codice_urn, extract_codice_details, has_fixed_urn_without_date
-from visualex_api.tools.sources import cite_act, cite_article, cite_recital, recital_numbers
+from visualex_api.tools.sources import cite_act, cite_article, cite_recital, is_act_address, recital_numbers
 from visualex_api.tools.act_identity import identifies_act
 from visualex_api.tools.norm_query import act_names, ambiguous_choices, read_norm_query
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
@@ -539,6 +540,15 @@ async def _comma_starts_for(nv, article_text):
     return None
 
 
+def _article_error(exc) -> dict:
+    """What an article that could not be read says. When its source refused us, the words say when to
+    ask again, `code` is `source_refused` and `retry_at` the same instant in UTC."""
+    refusal = None if isinstance(exc, (ResourceNotFoundError, ValidationError)) else refusal_in(exc)
+    if refusal is None:
+        return {'error': str(exc)}
+    return {'error': str(refusal), 'code': refusal.code, 'retry_at': refusal.retry_at}
+
+
 class NormaController:
     def __init__(self, *, cors_origins: list[str] | None = None):
         """`cors_origins`: the browsers' origins allowed to call (ALLOWED_ORIGINS by default). An empty
@@ -696,7 +706,7 @@ class NormaController:
                         else:
                             budget_spent = True
                     except Exception as exc:
-                        result = {'error': str(exc), 'norma_data': nv.to_dict()}
+                        result = {**_article_error(exc), 'norma_data': nv.to_dict()}
                 if budget_spent:
                     # Past the budget: said in a line of its own, with what was not sent, so
                     # the client can show it and ask for the rest; never a silent cut.
@@ -966,6 +976,8 @@ class NormaController:
         """
         act_type = data.get('act_type')
         act_number = data.get('act_number')
+        if isinstance(act_number, str):
+            act_number = act_number.strip()
         norma_date = data.get('date')
 
         # No address for a regional or a provincial act (G-577): Normattiva would answer it with
@@ -1257,7 +1269,7 @@ class NormaController:
             if part:
                 raise ValidationError("Le parti di un articolo valgono solo per i testi di Normattiva")
             return
-        ranges = await self._ranges_in_tree(nv)
+        ranges = await self._ranges_in_tree(nv, needed=bool(comma))
         article = f"art. {nv.numero_articolo} di {nv.norma}"
         if comma:
             if ranges is None:
@@ -1282,12 +1294,15 @@ class NormaController:
                 f"L'{article} non ha la parte commi {part}: è diviso in {ranges_in_words(ranges)}")
         nv.parte = part
 
-    async def _ranges_in_tree(self, nv):
+    async def _ranges_in_tree(self, nv, needed=False):
         """The comma ranges of `nv`'s article in the act's tree, in order («1-100», …), `[]`
-        when the tree lists it whole, None when the tree cannot be read."""
+        when the tree lists it whole, None when the tree cannot be read. `needed`: the request cannot go on
+        without them, so a source that refuses us says when to ask again."""
         try:
             tree_result = await get_tree(nv.norma.url, link=False, details=False, return_metadata=True)
         except Exception as exc:  # noqa: BLE001 - never fail the request on a tree error
+            if needed and refusal_in(exc):
+                raise
             log.warning("Tree unavailable, parts not checked", **failure(exc))
             return None
         entries = tree_result[0] if isinstance(tree_result, (tuple, list)) and len(tree_result) == 3 else tree_result
@@ -1712,6 +1727,9 @@ class NormaController:
             status = 503
         else:
             status = 500
+        refusal = refusal_in(exc) if status >= 500 else None
+        if refusal:
+            status = 503
         # The class and the place, never the words: a refusal names the norm it refuses
         # («Articolo … non presente in …»), a source's error the address it could not reach.
         log.error("Request failed", endpoint=endpoint, status=status, **failure(exc))
@@ -1724,6 +1742,8 @@ class NormaController:
         # a key that would hide the two above.
         if isinstance(exc, ArticleNotInActError):
             body = {**{k: v for k, v in exc.details.items() if k not in body}, **body}
+        if refusal:
+            body = _article_error(refusal)
         return jsonify(body), status
 
     async def fetch_norma_data(self):
@@ -2099,7 +2119,7 @@ class NormaController:
                     return result
                 except Exception as exc:
                     log.error("Error fetching article text", **failure(exc))
-                    return {'error': str(exc), 'norma_data': nv.to_dict()}
+                    return {**_article_error(exc), 'norma_data': nv.to_dict()}
 
             results = await asyncio.gather(*(fetch_text(nv) for nv in normavisitate), return_exceptions=True)
             processed_results = []
@@ -2124,6 +2144,8 @@ class NormaController:
             if not urn:
                 log.error("Missing 'urn' in request data")
                 return jsonify({'error': "Missing 'urn' in request data"}), 400
+            if not is_act_address(urn):
+                raise ValidationError("L'indirizzo non è quello di un atto di Normattiva o di EUR-Lex")
 
             link = data.get('link', False)
             details = data.get('details', False)
@@ -2160,6 +2182,8 @@ class NormaController:
             log.info("Tree fetched successfully", count=count, has_metadata=bool(metadata))
             return jsonify(response)
         except Exception as e:
+            if refusal_in(e) or isinstance(e, ValidationError):
+                return self._error_response(e, 'fetch_tree')
             log.error("Error in fetch_tree", **failure(e))
             return jsonify({'error': str(e)}), 500
 
@@ -2403,7 +2427,7 @@ class NormaController:
             payload = outcome.to_dict()
         except SourceUnavailable as exc:
             log.warning("Decision source unreachable", fonte=exc.fonte, **failure(exc))
-            return jsonify({'esito': 'fonte_non_raggiungibile', 'fonte': exc.fonte}), 503
+            return jsonify(unreachable(exc.fonte, exc)), 503
         except Exception as exc:
             # a bug, never the caller's or the source's fault: a fixed body, the class and the
             # place in the log, the decision at debug
@@ -2652,7 +2676,9 @@ class NormaController:
             if index is None or not index.fingerprints:
                 log.info("No AKN fingerprints available",
                          reason="no index" if index is None else "index without fingerprints")
-                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0})
+                refusal = index_refusal(act_url) if index is None else None
+                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0,
+                                **({'code': refusal.code, 'retry_at': refusal.retry_at} if refusal else {})})
             log.info("Fingerprints served", count=len(index.fingerprints))
             return jsonify({
                 'available': True,
@@ -2739,7 +2765,7 @@ class NormaController:
                     return result
                 except Exception as exc:
                     log.error("Error fetching all data", **failure(exc))
-                    return {'error': str(exc), 'norma_data': nv.to_dict()}
+                    return {**_article_error(exc), 'norma_data': nv.to_dict()}
 
             processed_results = []
             queue_entries = []

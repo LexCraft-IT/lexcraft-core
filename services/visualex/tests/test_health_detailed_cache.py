@@ -166,19 +166,19 @@ async def test_concurrent_cold_calls_run_a_single_probe(client, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_pause_cellar_asked_for_does_not_hold_normattiva_s_probe(client, monkeypatch):
-    """The client keeps a Retry-After per `source`. With one shared by the three probes, a
+    """The client keeps a Retry-After per site. With one shared by the three probes, a
     «Retry-After: 90» from CELLAR refused Normattiva's next probe without asking it."""
     monkeypatch.setenv('HEALTH_DETAILED_TTL', '0')
     http = app_module.eurlex_fetch.http_client
-    monkeypatch.setattr(http, '_not_before', {})
     monkeypatch.setattr(app_module.eurlex_fetch, 'PROBE_RETRY_AFTER', 0)
+    source_pauses = app_module.eurlex_fetch.source_pauses
     asked = []
 
     async def send(method, url, *, source, **kwargs):
-        await http._respect_source_pause(source)
+        await http._respect_source_pause(url, 'r')
         asked.append(source)
         if 'publications.europa.eu' in url:
-            http._pause_source(source, 90)
+            await source_pauses.pause(url, 503, 90)
             raise NetworkError('busy', status_code=503, retry_after=90)
         return HttpResult('<html>ok</html>', 200, {})
 

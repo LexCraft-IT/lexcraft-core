@@ -526,7 +526,7 @@ class TestOtherSpellingOfTheOrdinal:
     ("391-nonies", "391-novies"), ("21-novies", "21-nonies"),
     ("25-quindecies", "25-quinquiesdecies"), ("25-sexiesdecies", "25-sexdecies"),
     ("518-duodevicies", "518-octiesdecies"), ("25-undevicies", "25-noviesdecies"),
-    ("1-vicies", "1-vices"), ("25-quindecies.1", "25-quinquiesdecies.1"),
+    ("1-vicies", "1-vices"), ("126-vicesbis", "126-viciesbis"), ("70-unvicies", None), ("25-quindecies.1", "25-quinquiesdecies.1"),
     ("2-bis", None), ("2043", None), ("391-novies-x", None),
 ])
 def test_other_ordinal_spelling(key, other):

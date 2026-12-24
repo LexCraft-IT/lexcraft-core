@@ -11,9 +11,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from visualex_api.services import http_client as hc
-from visualex_api.services.authorities.http import CLOSED_SECONDS, GateClosed, SiteGate
+from visualex_api.services.authorities.http import SiteGate
 from visualex_api.services.decisions.http import USER_AGENT
-from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError
+from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 
 
 @pytest.fixture(autouse=True)
@@ -115,59 +115,39 @@ async def test_requests_to_a_site_never_overlap(client):
 
 
 @pytest.mark.parametrize("status", [403, 429])
-async def test_a_refusal_is_sent_once_and_closes_the_gate(client, status):
-    clock = Clock()
+async def test_a_refusal_is_sent_once_and_not_insisted_on(client, status):
     async with Site([status, 200]) as site:
-        gate = gate_on(client, clock)
-        with pytest.raises(NetworkError) as refused:
-            await gate.get(site.url)
-        assert refused.value.status_code == status and site.hits == 1
-        assert gate.closed()
-        # while it is closed nothing leaves, whoever asks
-        with pytest.raises(GateClosed):
-            await gate.get(site.url)
-        assert site.hits == 1
-        clock.now += CLOSED_SECONDS + 1
-        assert await gate.get(site.url) == "pagina"
-    assert site.hits == 2
+        gate = gate_on(client, Clock())
+        for _ in range(2):  # the second leaves nobody: the pause is the client's (source_pause)
+            with pytest.raises(SourceRefusedError) as refused:
+                await gate.get(site.url)
+            assert refused.value.status_code == status
+    assert site.hits == 1
 
 
-@pytest.mark.parametrize("message", ["Host non consentito: https://example.org/", "Rinvio verso un host non consentito: example.org"])
-async def test_the_client_s_own_refusal_of_an_address_leaves_the_gate_open(message):
-    class Refusing:
-        async def request(self, *args, **kwargs):
-            raise NetworkError(message, status_code=403)
-
-    gate = gate_on(Refusing(), Clock())
-    with pytest.raises(NetworkError):
-        await gate.get("https://example.org/")
-    assert not gate.closed()
-
-
-async def test_another_failure_is_sent_once_and_leaves_the_gate_open(client):
+async def test_another_failure_is_sent_once_and_pauses_nothing(client):
     clock = Clock()
     async with Site([500, 200]) as site:
         gate = gate_on(client, clock)
         with pytest.raises(NetworkError):
             await gate.get(site.url)
-        assert site.hits == 1 and not gate.closed()
+        assert site.hits == 1
         assert await gate.get(site.url) == "pagina"
 
 
-async def test_a_missing_page_is_the_client_s_not_found_and_keeps_the_gate_open(client):
+async def test_a_missing_page_is_the_client_s_not_found(client):
     clock = Clock()
     async with Site([404]) as site:
         gate = gate_on(client, clock)
         with pytest.raises(DocumentNotFoundError):
             await gate.get(site.url)
-        assert not gate.closed() and site.hits == 1
+        assert site.hits == 1
 
 
-async def test_a_refusal_is_a_closed_gate_for_those_already_waiting(client):
-    clock = Clock()
+async def test_a_429_stops_those_already_waiting(client):
     async with Site([429], delay=0.02) as site:
-        gate = gate_on(client, clock, interval=0.0)
+        gate = gate_on(client, Clock(), interval=0.0)
         results = await asyncio.gather(*(gate.get(site.url, {"n": str(i)}) for i in range(3)),
                                        return_exceptions=True)
     assert site.hits == 1
-    assert sum(isinstance(r, GateClosed) for r in results) == 2
+    assert all(isinstance(r, SourceRefusedError) for r in results)

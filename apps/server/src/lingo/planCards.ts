@@ -37,13 +37,13 @@ export type Planned = { index: number; input: unknown } | { index: number; refus
 export interface CardsPlan {
   planned: Planned[];
   /** Every reference that did not anchor or resolve, across the cards. */
-  failures: { reference: string; detail: string; transient?: boolean }[];
+  failures: { reference: string; detail: string; transient?: boolean; refused?: true }[];
   /** Sources down for every reference: nothing could be checked. */
   allTransient: boolean;
 }
 
 /** A decision reference: resolved to a court's decision (never an authority's measure), or refused with the reason. */
-type DecisionPlan = { resolved: { decisionKey: string; etichetta: string } } | { reference: string; detail: string; transient: boolean };
+type DecisionPlan = { resolved: { decisionKey: string; etichetta: string } } | { reference: string; detail: string; transient: boolean; refused?: true };
 
 async function resolveDecisions(references: string[]): Promise<Map<string, DecisionPlan>> {
   if (references.length === 0) return new Map();
@@ -54,7 +54,7 @@ async function resolveDecisions(references: string[]): Promise<Map<string, Decis
       const etichetta = r.outcome === 'resolved' && r.decision && r.key ? citeStoredDecision('sentenza', r.decision) : null;
       if (etichetta && r.key) return [reference, { resolved: { decisionKey: r.key, etichetta } }];
       const detail = r.outcome === 'resolved' ? 'Non è una sentenza: una scheda si lega a sentenze, non a provvedimenti.' : r.detail ?? 'Sentenza non trovata.';
-      return [reference, { reference, detail, transient: r.outcome === 'unavailable' }];
+      return [reference, { reference, detail, transient: r.outcome === 'unavailable', ...(r.refused ? { refused: true } : {}) }];
     }),
   );
 }

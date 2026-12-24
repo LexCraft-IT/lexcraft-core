@@ -22,6 +22,7 @@ import structlog
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
+from ..source_pause import unreachable
 from . import consob as consob_site
 from . import garante as garante_site
 from .model import AUTORITA, FIRST_YEAR, GARANTE, InvalidReference, iso_date, parse_reference
@@ -52,7 +53,7 @@ async def fetch_measure(body: Any) -> tuple[dict, int]:
     try:
         outcome = await get_measure_resolver().resolve(reference)
     except SourceUnavailable as exc:
-        return {"esito": "fonte_non_raggiungibile", "fonte": exc.fonte}, 503
+        return unreachable(exc.fonte, exc), 503
     return outcome.to_dict(), 404 if outcome.esito == "non_trovata" else 200
 
 
@@ -121,7 +122,7 @@ async def search_measures(body: Any) -> tuple[dict, int]:
     except _SOURCE_ERRORS as exc:
         # The class and the place only: a source's error carries the query it was sent.
         log.warning("Measure search failed", fonte=autorita, **failure(exc))
-        return {"esito": "fonte_non_raggiungibile", "fonte": autorita}, 503
+        return unreachable(autorita, exc), 503
     # `totale` is absent when the list did not state it
     answer = {"esito": "risultati", "autorita": autorita, "pagina": pagina,
               "per_pagina": per_page, "risultati": results, "tipi": kinds}

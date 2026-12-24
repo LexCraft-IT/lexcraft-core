@@ -10,9 +10,10 @@ from aiocache.serializers import JsonSerializer
 from .cache import PersistentCache
 from .cache_manager import get_cache_manager
 from .egress import is_allowed
-from .exceptions import DocumentNotFoundError, NetworkError
+from .exceptions import DocumentNotFoundError, NetworkError, refusal_in
 from .logging_config import log_handlers
 from .single_flight import call_key, single_flight
+from .sources import is_act_address
 from ..services.akn_parser import comparable_article_key, normalize_article_key
 from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
 from ..services import eurlex_fetch
@@ -152,12 +153,12 @@ async def _tree_from_page(normurn, link, details, return_metadata, is_eurlex, eu
         return (message, 0, {}, from_copy) if return_metadata else (message, 0, from_copy)
 
     # `normurn` comes from the caller (POST /fetch_tree): only a declared host is visited, by
-    # the browser as by the client, and only Normattiva's or EUR-Lex's host.
+    # the browser as by the client, and only the address of an act (`is_act_address`).
     if not is_allowed(normurn):
         logging.error("Tree refused for an undeclared host")
         logging.debug(f"Tree refused for an undeclared host: {normurn[:80]}")
         return failure(f"Host non consentito: {normurn[:80]}")
-    if not is_eurlex and _source_of(normurn) != "normattiva":
+    if not is_act_address(normurn):
         logging.warning("Unrecognized norm URN format")
         logging.debug(f"Unrecognized norm URN format: {normurn}")
         return failure("Unrecognized norm URN format")
@@ -176,6 +177,9 @@ async def _tree_from_page(normurn, link, details, return_metadata, is_eurlex, eu
             text = (await http_client.request("GET", normurn, source="normattiva",
                                               max_retries=0)).text
     except (NetworkError, DocumentNotFoundError) as e:
+        refusal = refusal_in(e)
+        if refusal:
+            raise refusal  # it says when to ask again: not a message to pass on
         # The type only above debug: the message carries the address.
         logging.error("HTTP error while fetching the tree's page: %s", type(e).__name__)
         logging.debug(f"HTTP error while fetching page: {e}")

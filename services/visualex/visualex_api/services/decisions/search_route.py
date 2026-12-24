@@ -18,6 +18,7 @@ import structlog
 
 from ...tools.cache_manager import get_cache_manager
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from ..normattiva_validity import _today_in_rome
 from .resolver import _SOURCE_ERRORS, ITALGIURE_TIMEOUT, SEARCH_NS, get_resolver
 from .corte_cost_search import mask_of, search_corte_cost, words_fit
@@ -203,7 +204,7 @@ async def search_decisions(body: Any) -> tuple[dict, int]:
         since.cancel()
         # The class and the place only: a source's error carries the query it was sent.
         log.warning("Decision search failed", **failure(exc))
-        return {"esito": "fonte_non_raggiungibile", "fonte": "cassazione"}, 503
+        return unreachable("cassazione", exc), 503
     except BaseException:
         since.cancel()
         raise

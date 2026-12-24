@@ -7,6 +7,7 @@ from typing import Any
 import structlog
 
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from .model import FIRST_YEAR, MAX_NUMERO, Identity
 from .resolver import _SOURCE_ERRORS, get_resolver
 
@@ -40,7 +41,7 @@ async def fetch_decision_pdf(body: Any, current_year: int) -> tuple[bytes | dict
     except _SOURCE_ERRORS as exc:
         log.warning("Original PDF unreachable", **failure(exc))
         log.debug("Original PDF unreachable", key=identity.key())
-        return {"esito": "fonte_non_raggiungibile", "fonte": "cassazione"}, 503, {}
+        return unreachable("cassazione", exc), 503, {}
     if not data or not data.startswith(b"%PDF-"):
         return {"esito": "non_disponibile"}, 404, {}
     short = "civ" if identity.archivio == "civile" else "pen"
