@@ -24,12 +24,13 @@ from typing import Any, Dict, List, Optional
 from merlt.storage.graph.schema import canonical_urn
 from merlt.tools.base import BaseTool, ToolResult, ToolParameter, ParameterType
 from merlt.utils.urngenerator import generate_urn
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE
 
 log = structlog.get_logger()
 
 _NORMATTIVA_PREFIX = "https://www.normattiva.it/uri-res/N2Ls?"
 _ARTICLE = re.compile(
-    r"\bart(?:\.|icolo)?\s*(\d+(?:\s*-?\s*(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies)\b)?)"
+    r"\bart(?:\.|icolo)?\s*(" + ARTICLE_NUMBER_SOURCE + r")"
 )
 
 

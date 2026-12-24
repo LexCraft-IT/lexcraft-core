@@ -16,7 +16,9 @@ from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import (
+    ARTICLE_NUMBER_SOURCE, NUMBER_GOES_ON, canonical_article_spelling, split_dotted_paragraph,
+)
 from .map import NORMATTIVA_SEARCH
 from .nl_parser import build_eu_act_pattern, eu_act_from_groups
 from .regional_law import local_law_spans
@@ -56,26 +58,22 @@ _NUMBERED_ACT_TYPES = NUMBERED_ACT_TYPES
 # ordinary word. Court texts write the suffix three ways, «615-bis», «615 bis»
 # and «615bis»: reading only the hyphen turned the other two into art. 615, an
 # article that exists, so the wrong link looked right (2026-10-07).
-_SUFFIX_SOURCE = r"(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b"
-_ARTICLE_NUMBER_RE = re.compile(
-    r"\d+(?:\s*+(?:[-\u2010\u2011\u2013\u2014]\s*+)?" + _SUFFIX_SOURCE + r"|\s*+-\s*+\d+)?",
-    re.IGNORECASE,
-)
-_SPELLED_SUFFIX_RE = re.compile(r"^(\d+)-?(" + ARTICLE_SUFFIX_ALTERNATION + r")$", re.IGNORECASE)
+# The dotted numbers too («648-ter.1»): the shared pattern, alone or as the ends of a range.
+_ARTICLE_NUMBER_RE = re.compile(ARTICLE_NUMBER_SOURCE + r"(?:\s*+-\s*+" + ARTICLE_NUMBER_SOURCE + r")?", re.IGNORECASE)
 
 
 def _article(raw: str) -> str:
     """An article as the convention writes it: «615 bis», «615bis», «615 - BIS» →
     «615-bis». A range («1-10») and a plain number come back without spaces."""
     # A dash that is not the hyphen («615‑ter», «615 – ter», pasted from a word processor) is one.
-    flat = re.sub(r"[\u2010\u2011\u2013\u2014]", "-", re.sub(r"\s+", "", raw))
-    return _SPELLED_SUFFIX_RE.sub(lambda m: f"{m.group(1)}-{m.group(2).lower()}", flat)
+    return canonical_article_spelling(raw)
 
 
 # The word that opens a reference: «art.», «artt.», «articolo», «articoli».
 # Italgiure's texts often leave no space after the dot («all'art.615 ter cod.
 # pen.»); without one, «art» must still be a word of its own.
 _ARTICLE_PREFIX_SOURCE = r"((?<![A-Za-zÀ-ÿ])(?:artt?\.\s*+|(?:artt?|articol[oi])\s++))"
+_ARTICLE_START_RE = re.compile(_ARTICLE_PREFIX_SOURCE + _ARTICLE_NUMBER_RE.pattern, re.IGNORECASE)
 # "articoli 8 e 9", "artt. 1, 2 e 3": every number of the list is an article
 # of the act it is attached to.
 _ARTICLE_LIST_SOURCE = (
@@ -283,6 +281,13 @@ def extract_citations(
             used_starts.insert(i, start)
             used_ends.insert(i, end)
 
+    # A number the pattern reads only in part («art. 648-ter.100») is no link: never the article its first figures name.
+    for m in _ARTICLE_START_RE.finditer(text):
+        if NUMBER_GOES_ON.match(text, m.end()) and not _overlaps(m.start(), m.end()):
+            i = bisect_right(used_starts, m.start())
+            used_starts.insert(i, m.start())
+            used_ends.insert(i, m.end())
+
     def _register_eu(m: re.Match, list_group: int, act_start: int, act_end: int,
                      resolved: tuple[str, str, str]) -> None:
         """One Citation for a single article (the whole match, act included);
@@ -321,12 +326,17 @@ def extract_citations(
         _register_eu(m, 2, m.start(3), m.end(), resolved)
 
     for m in _EU_ACT_ART_AFTER_RE.finditer(text):
-        if _overlaps(m.start(), m.end()):
+        act_end = m.end(5) if m.group(5) else m.end(4)
+        if _overlaps(m.start(), act_end):
             continue
         resolved = eu_act_from_groups(*m.groups()[0:5], marker_required_for_regulation=True)
         if not resolved:
             continue
-        act_end = m.end(5) if m.group(5) else m.end(4)
+        if _overlaps(m.start(), m.end()):
+            # Its article is a number read only in part: the act is still named, and the articles after it are its own.
+            _register(Citation(start=m.start(), end=act_end, display_text=text[m.start():act_end],
+                               act_type=resolved[0], act_number=resolved[1], date=resolved[2]))
+            continue
         _register_eu(m, 6, m.start(), act_end, resolved)
 
     # Pass 1: Find explicit citations (article + act abbreviation)
@@ -430,5 +440,7 @@ def extract_citations(
                 current_context = (c.act_type, c.act_number, c.date)
         elif current_context:
             c.act_type, c.act_number, c.date = current_context
+        # «art. 6.1 del regolamento (UE) 2016/679»: article 6, its first paragraph.
+        c.article, _ = split_dotted_paragraph(c.article, c.act_type)
 
     return citations

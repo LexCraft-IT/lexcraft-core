@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from merlt.storage.graph.schema import canonical_urn, node_text
+from merlt.utils.article_suffixes import ARTICLE_NUMBER_SOURCE
 
 log = structlog.get_logger()
 
@@ -114,7 +115,7 @@ _NORM_PARAM_ALIASES = {
 _REFERENCE_REPAIR_TOOLS = {"cite_law", "cerca_brocardi"}
 _MACHINE_REF_RE = re.compile(r"https?://|urn:", re.IGNORECASE)
 _URN_ART_RE = re.compile(
-    r"art[.\s_]*([0-9]+(?:[-\s]?(?:bis|ter|quater|quinquies|sexies|septies|octies|novies|decies))?)",
+    r"art[.\s_]*(" + ARTICLE_NUMBER_SOURCE + r")",
     re.IGNORECASE,
 )
 # Full-URL NIR act fragments → canonical act name (used by cite_law's NL resolver).
