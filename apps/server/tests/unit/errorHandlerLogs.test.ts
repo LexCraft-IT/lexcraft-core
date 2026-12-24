@@ -51,6 +51,15 @@ describe('the log of an unexpected error', () => {
     expect(logged).toContain('Atto');
   });
 
+  it('answers an expired transaction with a 503 that says to try again, and logs it without its message', () => {
+    const err = new Prisma.PrismaClientKnownRequestError(`Transaction already closed: ${CLIENT_TEXT}`, { code: 'P2028', clientVersion: '7.10.1' });
+    const { logged, res } = handle(err);
+    expect(res.statusCode).toBe(503);
+    expect(res.body).toEqual({ detail: 'Il servizio è occupato e l’operazione non è riuscita: riprova tra poco.', error: 'busy' });
+    expect(logged).toContain('P2028');
+    expect(logged).not.toContain('Mario Rossi');
+  });
+
   it('never carries the message of any other error, nor the query string', () => {
     const { logged } = handle(new TypeError(`Cannot read properties of undefined (reading '${CLIENT_TEXT}')`));
     expect(logged).not.toContain('Mario Rossi');
