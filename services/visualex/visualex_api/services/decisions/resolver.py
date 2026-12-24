@@ -330,16 +330,19 @@ class Resolver:
 
     async def _admin_kept(self, ref: Reference) -> list[tuple[Decision, None]]:
         """The measures with that number whose text was read in the last thirty days, for a portal that cannot
-        be asked: its list is kept a day only. The one asked for or nothing: of the kind and the section the
-        words name, never where another measure not kept could be the one meant (a TAR named by its region, a
-        low number of the Consiglio di Stato, which the Adunanza plenaria uses too)."""
+        be asked: its list is kept a day only. The one asked for or nothing: never where another measure not
+        kept could be the one meant. A sentenza's register is one (`sent`, `senb`); an ordinanza and a decreto
+        are numbered kind by kind, so without the exact kind the copy could be the other one. Nor a TAR named
+        by its region, nor a low number of the Consiglio di Stato, which the Adunanza plenaria uses too."""
         section = ga.named_section(ref.sezione.raw)
         if (ref.corte == "tar" and not ref.sede) or (ref.sezione.raw and section is None):
             return []
+        if not ref.provvedimento and ref.tipo not in (None, "sentenza"):
+            return []
         if ref.corte == "consiglio_di_stato" and not (section or ref.provvedimento) and ref.numero <= PLENARY_NUMBERS:
             return []
-        kinds = (ref.provvedimento,) if ref.provvedimento else FAMIGLIE.get(ref.tipo or "sentenza", ())
-        if section == "plenaria" and ref.tipo in (None, "sentenza"):
+        kinds = (ref.provvedimento,) if ref.provvedimento else FAMIGLIE["sentenza"]
+        if section == "plenaria" and not ref.provvedimento:
             kinds = (*kinds, ga.PLENARY_KIND)
         kept = []
         for kind in kinds:
@@ -373,8 +376,11 @@ class Resolver:
                 raise ga.SourceChanged("giustizia-amministrativa: un provvedimento senza ECLI leggibile")
             measures = [(d, r) for sede, r in same if (d := ga.to_decision(r, ref.corte, sede)) is not None]
         except _SOURCE_ERRORS as exc:
-            measures = await self._admin_kept(ref)
-            if not measures:
+            # A page that changed, or a measure it cannot identify, is said, never covered by a copy.
+            measures = [] if isinstance(exc, ga.SourceChanged) else await self._admin_kept(ref)
+            if measures:
+                log.info("Administrative courts not asked: the kept text is served", error_type=type(exc).__name__)
+            else:
                 log.warning("Decision source failed", fonte="giustizia_amministrativa", **failure(exc))
                 raise SourceUnavailable("giustizia_amministrativa", str(exc)) from exc
         wanted = ((ref.provvedimento,) if ref.provvedimento

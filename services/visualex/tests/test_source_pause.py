@@ -356,6 +356,16 @@ async def test_a_suspended_source_is_never_asked(site, monkeypatch):
     assert (await site.ask(source="cassazione")).status == 200
 
 
+def test_a_name_that_suspends_nothing_stops_the_start():
+    from visualex_api.tools.config import suspended_sources
+
+    assert suspended_sources(None) == suspended_sources(" , ") == frozenset()
+    assert suspended_sources(" giustizia_amministrativa ") == {"giustizia_amministrativa"}
+    for wrong in ("giustizia_ammin", "cassazione", "giustizia_amministrativa,normattiva"):
+        with pytest.raises(ValueError):
+            suspended_sources(wrong)
+
+
 def test_every_request_to_the_portal_carries_the_name_the_switch_reads():
     from pathlib import Path
 

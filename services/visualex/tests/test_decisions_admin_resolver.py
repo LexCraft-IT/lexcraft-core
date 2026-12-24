@@ -329,6 +329,24 @@ async def test_a_decision_already_read_opens_while_the_portal_is_shut():
         assert outcome.esito == "trovata" and outcome.decisione.testo
 
 
+@pytest.mark.parametrize("kind,tipo", [("OCAU", "ordinanza"), ("DDEC", "decreto")])
+async def test_an_order_without_its_exact_kind_may_be_another_one(kind, tipo):
+    """An ordinanza cautelare and a collegiale share a number: the copy of one is not given for the other."""
+    shut = await read_then_shut(r(kind, numero=5042), numero=5042, tipo=tipo)
+    for body in ({"tipo": tipo}, {"tipo": tipo, "sezione": "VI"}):
+        with pytest.raises(SourceUnavailable):
+            await shut.resolve(ref(corte="consiglio_di_stato", numero=5042, **body))
+    exact = await shut.resolve(ref(corte="consiglio_di_stato", numero=5042, provvedimento=kind.lower()))
+    assert exact.decisione.identita.provvedimento == kind.lower()
+
+
+async def test_a_page_that_changed_is_said_even_with_a_copy():
+    shut = await read_then_shut(r("SENT", numero=5042), numero=5042)
+    shut.admin.error = ga.SourceChanged("modulo")
+    with pytest.raises(SourceUnavailable):
+        await shut.resolve(ref(corte="consiglio_di_stato", numero=5042))
+
+
 @pytest.mark.parametrize("body", [{"sezione": "IV"}, {"tipo": "ordinanza"}, {"sezione": "plenaria"}, {"numero": 5043}])
 async def test_another_decision_is_never_given_for_the_one_asked(body):
     shut = await read_then_shut(r("SENT", numero=5042), numero=5042)
