@@ -38,15 +38,15 @@ The others (mail, OAuth, quotas, MERL-T) are in `.env.example`, each with its co
 | `npm run dev` | the server, restarted at each change |
 | `npm run build`, `npm start` | compile to `dist/`, run it |
 | `npm test` | the suite, on a test database it creates and drops |
-| `npm run test:local` | the desktop app's tests, on the encrypted local file |
+| `npm run test:local` | the desktop app's tests, on the encrypted local file (after `npm run local:generate`) |
 | `npm run prisma:studio` | the database in a browser |
-| `npm run db:reset-admin` | a new password for the administrator |
+| `ADMIN_PASSWORD="<new>" npm run db:reset-admin` | a new password for the administrator (`ADMIN_EMAIL` when it is not the default one) |
 
 A migration is written by hand, never generated on the development database ([server/database.md](../server/database.md)).
 
 ## Routes
 
-Everything is under `/api`, except the OAuth endpoints (`/oauth/*` and `/.well-known/oauth-authorization-server`).
+The main groups. Everything is under `/api`, except the OAuth endpoints (`/oauth/*` and `/.well-known/oauth-authorization-server`).
 
 | Routes | What they hold | Read |
 |---|---|---|
@@ -57,6 +57,8 @@ Everything is under `/api`, except the OAuth endpoints (`/oauth/*` and `/.well-k
 | `/article-discussions`, `/forum`, `/moderation` | the Forum's glosses and discussions | [forum-community](../server/forum-community.md) |
 | `/shared-environments` | the dossiers published in the Forum | [forum-publishing](../server/forum-publishing.md) |
 | `/lingo` | Learn: cards, review, courses, exam traces | [learn-cards](../server/learn-cards.md), [learn-review](../server/learn-review.md), [learn-courses](../server/learn-courses.md), [learn-traces](../server/learn-traces.md) |
+| `/rassegne` | the Massimario's volumes, for a connected application | [server CLAUDE.md](../../apps/server/CLAUDE.md) |
+| `/notifications`, `/feedback` | the user's notices, and the messages sent to the administrators | |
 | `/tasks` | the planner | [tasks](../server/tasks.md) |
 | `/merlt` | the gateway to MERL-T | [contract-matrix](../merlt/contract-matrix.md) |
 | `/work` | the clients' practices, in the desktop app only | [work-core](../server/work-core.md) |
@@ -68,18 +70,19 @@ Everything is under `/api`, except the OAuth endpoints (`/oauth/*` and `/.well-k
 - **The web** signs in with an `HttpOnly`, `SameSite=Strict` cookie; its writes carry the header `X-VisuaLex-Client: web`.
 - **Other clients** get an access and a refresh token from `POST /api/auth/login` and send `Authorization: Bearer <token>`.
 - **Sign-up** needs the address confirmed by a mailed link. With `REQUIRE_ADMIN_APPROVAL=true` an administrator activates the account too.
-- **Passwords** are hashed with bcrypt, 10 rounds. They have at least 8 characters, with a lowercase letter, an uppercase one and a digit (`PASSWORD_RULE` in `src/utils/password.ts`).
-- **401** means that the session is over. When the database cannot be read the answer is 503.
+- **Passwords** are hashed with bcrypt, 10 rounds. They have at least 8 characters, with a lowercase letter, an uppercase one and a digit (`PASSWORD_RULE` in `src/utils/password.ts`). The first administrator is the exception: `db:seed` does not check `ADMIN_PASSWORD`, which `./start.sh --prod` generates.
+- **401**, outside sign-in, means that the session is over. When the session or its user cannot be read the answer is 503.
+- **Administrators** cannot remove their own rights, nor deactivate or delete their own account.
 
 ## Errors
 
-An error is JSON with a sentence in `detail` and, where a client must act on it, a stable name in `error`:
+An error is JSON with a sentence in `detail` and, where a client must act on it, a stable name in `error` (in `code` for a write refused as another site's, the limit without a login and most of the desktop app's local routes):
 
 ```json
 { "detail": "Error message" }
 ```
 
-An unexpected error is logged by its kind and place, never with its message, which may quote what the user was saving.
+An unexpected error that reaches the error handler is logged by its kind and place, never with its message, which may quote what the user was saving.
 
 ## Schema
 

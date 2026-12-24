@@ -121,8 +121,8 @@ graph LR
 - **Boundary rule:** the browser never calls `:8000` directly. The Node BFF proxies all MERL-T traffic under `/api/merlt/*` and is the trust boundary: every MERL-T route but `/health` and `/` asks for the API key, which only the BFF holds, and MERL-T trusts the user id the BFF sends.
 - **Services (7):**
   - Always on: `postgres` (the `visualex_platform`, `visualex_test` and `merlt` databases), `redis`, `falkordb`, `qdrant`.
-  - Under the `merlt` profile, started by `start.sh` when `MERLT_ENABLED=true`: `mcp-legal-it` (a git submodule at `vendor/mcp-legal-it`), `merlt-api` (FastAPI :8000) and `merlt-worker` (RQ on `merlt_ingest`, `merlt_extract`, `merlt_ner_train`).
-  - The containers reach the host BFF and Python API through `host.docker.internal`.
+  - Under the `merlt` profile, started by `start.sh` when `MERLT_ENABLED=true`: `mcp-legal-it` (a git submodule at `vendor/mcp-legal-it`), `merlt-api` (FastAPI :8000) and `merlt-worker` (RQ on `merlt_ingest`, `merlt_extract`, `merlt_bulk`, `merlt_ner_train`).
+  - In development the containers reach the BFF and the Python API through `host.docker.internal`; in production by container name.
 - **Status:**
   - The community **graph-enrichment loop** (contribute → vote → consensus → graph) is closed end to end.
   - The **expert Q&A** is integrated on `/grafo`: async progressive, with RLCF feedback channels and admin-triggered training.

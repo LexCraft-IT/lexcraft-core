@@ -10,8 +10,8 @@
 #
 #  - It sits on the `citex` network, internal, with the Python API and nothing else: it reaches no
 #    store, no other module and not the internet, and it publishes no port.
-#  - It is sent only public texts, and keeps none: norms, notes and decisions the API has served and,
-#    with the `community` surface on (CITEX_SURFACES), public glosses and discussion messages.
+#  - It is sent only public texts, and keeps none. Which ones, CITEX_SURFACES says: the notes under an
+#    article (the default), whole articles, decisions, public glosses and discussion messages.
 #  - The host is shared, so both ceilings are hard. citex measured 1.2 GB at rest and 1.8 GB at peak,
 #    for version 1.0 and on another machine: the figures of this version on this host are owed. No
 #    swap: a model that swaps slows every other module. At the ceiling only this container dies, and

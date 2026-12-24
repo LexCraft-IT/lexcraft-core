@@ -139,11 +139,12 @@ it may do. **Autorizza** returns to Claude Code. The connection lasts until you
 revoke it in **Impostazioni → Applicazioni collegate**; a revoked connection
 stops at its next call.
 
-What it can do: read your study dossiers (their entries and notes, and an entry's
-text if you granted that permission), create dossiers, add norms and court
+What it can do: read your study dossiers (their entries; the words of your notes
+and the entries' text only if you granted that permission), create dossiers, add norms and court
 decisions, each checked against the sources (a made-up article is refused), add
 notes, save and list your Learn cards (always drafts), read the Massimario's
-volumes and the exam traces, and report the day's remaining quota. It never
+volumes and the exam traces, and report the day's remaining quota; where switched
+on, propose glosses that you validate and create study courses. It never
 publishes to the Forum. The tools, one by one, are in lexcraft-mcp's `docs/`.
 
 **Deleting** is off until you switch it on, per connection: tick «Eliminare
