@@ -460,6 +460,10 @@ class EurlexScraper(BaseScraper):
             uri = EURLEX[act_type]
             log.debug(f"Act type is a treaty. Using predefined URI: {uri}")
         else:
+            # The caller's words become a path: digits only, or «../../search.html» opened another page.
+            for name, value, digits in (("act_number", num, 5), ("date", year, 4)):
+                if value and not re.fullmatch(rf"[0-9]{{1,{digits}}}", str(value)):
+                    raise ValidationError(f"Campo {name} non valido per un atto dell'Unione: atteso un numero (es. 679, 2016)")
             uri = f'{self.base_url}/{EURLEX[act_type]}/{year}/{num}/oj/ita'
             log.debug(f"Constructed URI for regulation or directive: {uri}")
 

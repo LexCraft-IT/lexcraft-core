@@ -27,6 +27,7 @@ import structlog
 from ..tools.browser import BrowserUnavailable, async_playwright
 
 from ..tools.egress import is_allowed
+from ..tools.sources import is_act_address
 from ..tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 from .decisions.http import http_headers
 from .http_client import http_client
@@ -173,7 +174,8 @@ async def fetch_with_playwright(url: str, timeout_ms: int = 30000) -> str:
     declared host is visited (`is_allowed`); what the page then loads is not re-checked. At most
     `BROWSER_SLOTS` browsers at once; a call that finds none free within `BROWSER_WAIT_SECONDS`
     is refused with a 503 that says to retry."""
-    if not is_allowed(url):
+    if not is_allowed(url) or not is_act_address(url):
+        # the browser opens the page of an act and no other: its redirects are not checked
         raise NetworkError(f"Host non consentito: {url[:80]}", status_code=403)
     remaining, status = await source_pauses.remaining(url, fingerprint("GET", url, {}))
     if remaining:

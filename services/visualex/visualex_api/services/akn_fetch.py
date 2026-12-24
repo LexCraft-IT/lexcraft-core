@@ -35,6 +35,7 @@ from ..tools.cache_manager import get_cache_manager
 from ..tools.config import AKN_CACHE_MAX_ACTS, AKN_ENABLED
 from ..tools.exceptions import SourceRefusedError, refusal_in
 from ..tools.failure_log import failure
+from ..tools.sources import is_act_address
 from .akn_parser import parse_akn
 from .comma_starts import comma_openings
 from .http_client import http_client
@@ -222,6 +223,11 @@ async def _fetch_and_parse(norma, data_vigenza: str) -> AktIndex | None:
     if not act_url:
         log.warning("AKN skipped: no act URL")
         log.debug("AKN skipped: no act URL", norma=str(norma))
+        return None
+
+    # The routes hand over the address their caller sent (/fetch_rubriche, /fetch_act_fingerprints).
+    if not is_act_address(act_url):
+        log.warning("AKN skipped: not the address of an act")
         return None
 
     _refused.pop(act_url, None)
