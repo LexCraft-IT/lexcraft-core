@@ -118,6 +118,32 @@ that decides which anchor is the primary one.
 starts the card as `BOZZA_PERSONALE`; `lingo/cardStates.ts` holds the
 lifecycle (`canTransition`; proposed → draft is the withdrawal).
 
+## Written with AI, and the validation's numbers
+
+Spec `docs/superpowers/specs/2026-12-23-ai-generated-label-design.md`. `LingoCard.generataConIa` is decided by the server
+alone: no schema takes it, an edit, a validation, the trash and a restore keep it, and `serialize` answers it on every read
+(a lesson marks the exercise). A card from a connected application is **not** labelled by that: the owner has not decided it.
+
+`lingo/validationCounts.ts` answers `validazione: { favorevoli, soglia, migliorabili, errate }`, counts and never names, with
+the stored threshold, on the community's list and page, on other people's cards under an article and in the review, and to
+the session's author on `GET /cards/:id` while the card is public (null otherwise). The validators' queue never answers it:
+it would lead the vote.
+
+### Publishing the newsroom's cards
+
+`lingo/importCards.ts`, run by `node dist/utils/importLingoCards.js <file.json> --author <username>
+[--sign-as <name>] [--moderator <username>] [--no-personal-data] [--apply]` (`npx tsx src/utils/importLingoCards.ts` in a checkout). Without
+`--apply` it checks everything and writes nothing. The checks are a proposal's own, the acceptance of the current notice
+included, which the author gives in the interface; the daily limit alone does not apply and no XP is credited. `--sign-as` gives
+the author, when they have none, the Forum profile the cards are signed with («LexCraft — Redazione», which the Forum's form refuses). Every
+decision's label must be of the court, formation, number and year cited, or the file is refused. A source that does not
+answer is asked again every thirty seconds, for
+twelve minutes: a pass over 150 cards makes about 500 of the 1,000 calls the reader takes in ten minutes from one address,
+which in production is the server's own, shared by everyone's references: run it at a quiet hour. One transaction writes every card or none, tried again if it
+expires; ids derive from the keys, so a second run adds nothing (a card its
+author deleted meanwhile comes back). `sostituisce` (the old card's id) with `motivo` on a card hides that
+one, of the same subject and institute, as the `--moderator`.
+
 ## The community's cards (T209)
 
 `routes/lingoComunita.ts` over `lingo/community.ts`, the user's session only (spec

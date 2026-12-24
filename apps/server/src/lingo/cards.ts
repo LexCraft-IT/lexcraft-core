@@ -16,6 +16,7 @@ import { CARD_INCLUDE } from './serializeCard';
  * application acting for the author, taken by the route from the delegation and
  * never from the input; null when the author wrote the card in the web app. `course` ties the card to a
  * module and its competences (Percorsi, A1), checked by the route: such a card is marked `daPercorso` for good.
+ * `fixed` is for the server's own import alone (`lingo/importCards.ts`): the card's id and the AI label.
  */
 export async function createLingoCard(
   authorId: string,
@@ -23,12 +24,14 @@ export async function createLingoCard(
   client: Prisma.TransactionClient = prisma,
   origin: { clientId: string; clientName: string | null } | null = null,
   course: { moduloId: string; competenzaIds: string[] } | null = null,
+  fixed: { id?: string; generataConIa?: boolean } = {},
 ) {
   const card = lingoCardCreateSchema.parse(input);
   const markFirstPrimary = !card.ancore.some((a) => a.isPrimary);
 
   return client.lingoCard.create({
     data: {
+      ...fixed,
       autoreId: authorId,
       materia: card.materia,
       istituto: card.istituto,

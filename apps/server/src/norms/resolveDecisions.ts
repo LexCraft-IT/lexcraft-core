@@ -349,26 +349,36 @@ async function lookUpMeasure(reference: Json, signal: AbortSignal): Promise<Deci
   return { outcome: 'unavailable', detail: UNAVAILABLE };
 }
 
+/** What one `/parse_decision` call takes: it refuses the whole call when there are more. */
+const CITATIONS_PER_READING = 10;
+
+/** One group's readings, in order, or for each citation why the group could not be read. */
+async function readCitations(citations: string[], deadline: AbortSignal): Promise<({ reading: unknown } | { failed: DecisionResolution })[]> {
+  const failed = (detail: string) => citations.map(() => ({ failed: { outcome: 'unavailable', detail } as DecisionResolution }));
+  try {
+    const { status, data } = await postLegalApi('/parse_decision', { citazioni: citations }, { signal: deadline });
+    if (status !== 200 || !Array.isArray(data.risultati) || data.risultati.length !== citations.length) return failed(UNAVAILABLE);
+    return data.risultati.map((reading: unknown) => ({ reading }));
+  } catch (error) {
+    if (!(error instanceof SourceUnavailable)) throw error;
+    return failed(error.copy ?? UNAVAILABLE);
+  }
+}
+
 /**
  * One resolution per reference, in order; one that fails never stops the others. The words are
- * read in one call, then each decision is looked up, at most `concurrency` at a time, within the
- * call's budget.
+ * read ten at a time, then each decision is looked up, at most `concurrency` at a time, within
+ * one budget for the whole call.
  */
 export async function resolveDecisionReferences(references: string[]): Promise<DecisionResolution[]> {
   const deadline = AbortSignal.timeout(decisionLookup.budgetMs);
-  let readings: unknown[];
-  try {
-    const { status, data } = await postLegalApi('/parse_decision', { citazioni: references }, { signal: deadline });
-    if (status !== 200 || !Array.isArray(data.risultati) || data.risultati.length !== references.length) {
-      return references.map(() => ({ outcome: 'unavailable', detail: UNAVAILABLE }));
-    }
-    readings = data.risultati;
-  } catch (error) {
-    if (!(error instanceof SourceUnavailable)) throw error;
-    return references.map(() => ({ outcome: 'unavailable', detail: error.copy ?? UNAVAILABLE }));
-  }
+  const groups: string[][] = [];
+  for (let i = 0; i < references.length; i += CITATIONS_PER_READING) groups.push(references.slice(i, i + CITATIONS_PER_READING));
+  const readings = (await mapLimited(groups, decisionLookup.concurrency, (group) => readCitations(group, deadline))).flat();
 
-  return mapLimited(readings, decisionLookup.concurrency, async (reading): Promise<DecisionResolution> => {
+  return mapLimited(readings, decisionLookup.concurrency, async (read): Promise<DecisionResolution> => {
+    if ('failed' in read) return read.failed;
+    const { reading } = read;
     if (!isObject(reading)) return { outcome: 'unavailable', detail: UNAVAILABLE };
     // A measure of an authority: read before a court's name, which the API of the release before
     // this one sent beside it.

@@ -44,6 +44,13 @@ the block — both also reach a dossier waiting in the trash, whose stored row c
 and `DELETE /admin/forum-blocks/:dossierId`). Messages the Forum shows are Italian (the daily limit: «Puoi pubblicare
 al massimo 5 dossier al giorno: riprova domani.»).
 
+### Written with AI
+
+`aiGenerated` (`ai_generated`) is set by an administrator alone (`PUT /admin/shared-environments/:id/ai-generated`), answered
+on every read, and kept by a new version, a `coexist` copy included. What a reader takes into their own dossiers does not
+carry it, and an item deleted and published again starts without it. An item so marked and published by an administrator
+shows the name of its Forum profile, as the newsroom's cards do (`publisherView`); every other one the username.
+
 ## Study dossiers from content
 
 **Study dossiers from content** (`services/studyImport.ts`, spec D8–D9, D11–D12): the one way

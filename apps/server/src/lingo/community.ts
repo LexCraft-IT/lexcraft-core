@@ -1,6 +1,7 @@
 import type { LingoCardStato, Prisma } from '../lib/db';
 import { userView, type Authors } from '../forum/views';
 import { serialize, type CardRow } from './serializeCard';
+import type { ValidationCounts } from './validationCounts';
 
 /**
  * The community's cards (T209, spec 2026-12-19-learn-community-cards-design §4.2): what everyone signed in may read.
@@ -50,12 +51,15 @@ export function publicView(
   card: PublicCardRow,
   authors: Authors,
   me: { userId: string; votes: ReadonlyMap<string, number>; added: ReadonlySet<string> },
+  validazione: ValidationCounts,
 ) {
   const { propostaTesto, autore: _autore, ...row } = card;
   return {
     ...serialize(row as CardRow),
     autore: authorOf(card, authors),
     licenza: licenceOf(propostaTesto?.corpo),
+    // The validators' votes, counted: apart from the community's score.
+    validazione,
     punteggio: card.punteggio,
     mioVoto: me.votes.get(card.id) ?? 0,
     aggiunta: me.added.has(card.id),

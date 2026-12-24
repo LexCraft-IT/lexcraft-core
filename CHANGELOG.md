@@ -12,6 +12,34 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.91.0] - 2026-12-24
+
+Articles of Normattiva that lost words, or their rubrica, are read whole, and a text that still lacks words says so with
+the source's link. A page of another article, which Normattiva can answer with, is never served nor kept. An article
+numbered with a dot (648-ter.1 c.p., 473-bis.12 c.p.c.) is read whole wherever a number is read. A decision of the
+Adunanza plenaria is no longer confused with a section's of the same number, and one the source gives to another section
+is asked about before it is saved. The local server takes the page's request to look for the app's updates (app 0.5.2).
+No migration and no new setting.
+
+Pins: lexcraft-web v1.92.0 (the note 1.91.0), lexcraft-mcp v1.77.0 and lexcraft-contracts v2.3.0 (unchanged).
+
+### Features
+
+- feat/check-updates — the page asks the app to look for updates (3571a8d44)
+- feat/say-missing-article-text — an article's text that lacks words its page prints says so (1f14f77c0)
+
+### Fixes
+
+- fix/plenary-decision-number — an Adunanza plenaria's number never opens a section's decision (166558488)
+- fix/section-named-when-saving — a decision of another section than the one named is asked, never saved in silence (cf6d66323)
+- fix/wrong-article-served — a page of another article is never served nor kept (97f579300)
+- fix/dotted-article-numbers — an article numbered with a dot is read whole, wherever a number is read (0ab95a92d)
+- fix/missing-article-text-content — the 703 articles whose page was read in part are read whole (fb97c2425)
+
+### Documentation
+
+- docs/readme-vetrina — the README opens with who it is for and how to start (0ebdb2132)
+
 ## [1.90.1] - 2026-12-23
 
 The services' status in the user's menu names the source that is missing and what still works, and one stumble of CELLAR
