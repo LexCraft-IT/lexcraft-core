@@ -8,6 +8,7 @@ import { readSessionCookie } from '../auth/webSession';
 import { createLimiter, getClientIp, sendTooManyRequests } from './rateLimiter';
 import { SOURCES_SCOPE, oauthConfig } from '../oauth/config';
 import { desktopToken } from './desktopToken';
+import { errorForLog } from '../utils/errorForLog';
 export { LAST_USED_EVERY_MS } from './desktopToken';
 
 /**
@@ -163,7 +164,7 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
         sendTooManyRequests(res, err);
         return;
       }
-      console.error('[scrapeGate] address limiter error (fail-open):', err);
+      console.error('[scrapeGate] address limiter error (fail-open):', errorForLog(err));
       next();
     }
   };
@@ -185,7 +186,7 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
         sendTooManyRequests(res, err);
         return;
       }
-      console.error('[scrapeGate] user limiter error (fail-open):', err);
+      console.error('[scrapeGate] user limiter error (fail-open):', errorForLog(err));
       next();
     }
   };
@@ -241,7 +242,7 @@ export function createScrapeGate(options: ScrapeGateOptions): RequestHandler[] {
         return;
       }
       // Fail closed: a reader with no account has no right to a reading the limiter could not count.
-      console.error('[scrapeGate] anonymous limiter error (closed):', err);
+      console.error('[scrapeGate] anonymous limiter error (closed):', errorForLog(err));
       res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
       return;
     }

@@ -112,7 +112,8 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 ## Privacy
 
 - A title, a name, a note, an act may name a client. No error message echoes what was sent, and no log holds text, an
-  address with its query, or a database error's message: use `describeUnexpectedError`. Typed events
+  address with its query, or a database error's message: use `describeUnexpectedError`, or `errorForLog`
+  (`utils/errorForLog.ts`) for an error caught where it happened. Typed events
   (`src/work/activity.ts`) hold counts, error codes and closed values only.
 - `GET /auth/export` gives what the user wrote or what is about them, never another person's id, name or text. A new
   table with personal data goes in the export and in the deletion, in the same change.
