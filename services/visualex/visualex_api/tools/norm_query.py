@@ -13,7 +13,7 @@ from typing import Optional
 from .act_identity import NUMBERED_ACT_TYPES, identifies_act
 from .act_resolver import ambiguous_act, known_act_names, resolve_atto
 from .article_suffixes import (
-    ARTICLE_NUMBER_SOURCE, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
+    ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
 )
 from .alias_resolver import get_all_presets, resolve_alias, split_article
 from .nl_parser import parse_nl_query
@@ -57,7 +57,9 @@ def _number_only_notice(query: str, params: dict) -> Optional[str]:
 # a long run of spaces costs no backtracking.
 _BARE_MAX = 200
 _BARE_NUMBER = r"((?!\d{6})" + ARTICLE_NUMBER_SOURCE + r")"
-_BARE_ARTICLE_FIRST = re.compile(r"^" + _BARE_NUMBER + r"(?![\d/.]) (\D.*)$", re.IGNORECASE)
+# «2645 ter, lett. a) c.c.»: the ordinal is the number's own, never the first word of the rest.
+_BARE_ARTICLE_FIRST = re.compile(
+    r"^" + _BARE_NUMBER + r"(?![\d/.]),? (?!(?:" + ARTICLE_SUFFIX_ALTERNATION + r")\b)(\D.*)$", re.IGNORECASE)
 _BARE_ARTICLE_LAST = re.compile(r"^(\D*) " + _BARE_NUMBER + r"$", re.IGNORECASE)
 
 
