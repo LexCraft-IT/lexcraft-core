@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { clearSessionCookie, readSessionCookie, resolveWebSession } from '../auth/webSession';
+import { errorForLog } from '../utils/errorForLog';
 
 /**
  * Who a request comes from, when it carries the web's session cookie (A.1): sets `req.user` and `req.webSessionId`.
@@ -28,7 +29,7 @@ export async function webSession(req: Request, _res: Response, next: NextFunctio
       req.authClient = 'web';
     }
   } catch (error) {
-    console.error('webSession: could not read the session:', error instanceof Error ? error.message : error);
+    console.error('webSession: could not read the session:', errorForLog(error));
     req.sessionUnavailable = true;
   }
   next();

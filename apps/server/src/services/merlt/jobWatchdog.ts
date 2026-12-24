@@ -1,4 +1,5 @@
 import type { PrismaClient } from '../../lib/db';
+import { errorForLog } from '../../utils/errorForLog';
 
 /**
  * Server-side safety net for the MERL-T worker → BFF callbacks.
@@ -134,7 +135,7 @@ export function scheduleStuckJobSweeper(
           log('flipped stuck jobs', r);
         }
       })
-      .catch((err) => log('sweep error', err instanceof Error ? err.message : err));
+      .catch((err) => log('sweep error', errorForLog(err)));
   };
   // Initial sweep at startup catches zombies left by a previous crash.
   run();

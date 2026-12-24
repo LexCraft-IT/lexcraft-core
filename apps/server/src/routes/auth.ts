@@ -4,6 +4,7 @@ import { RateLimiterRes, type RateLimiterAbstract } from 'rate-limiter-flexible'
 import * as authController from '../controllers/authController';
 import { authenticate } from '../middleware/auth';
 import { createLimiter, getClientIp } from '../middleware/rateLimiter';
+import { errorForLog } from '../utils/errorForLog';
 
 const router = Router();
 
@@ -119,20 +120,20 @@ function countFailedAttempts(options: { perAccount: boolean; perUser?: boolean; 
         // behind its owner's address (an office behind one NAT).
         for (const [limiter, key] of counted) {
           limiter.reward(key, 1).catch((rewardErr: unknown) => {
-            console.error('[auth] attempts limiter reward failed:', rewardErr instanceof Error ? rewardErr.message : rewardErr);
+            console.error('[auth] attempts limiter reward failed:', errorForLog(rewardErr));
           });
         }
         tooManyAttempts(res, err);
         return;
       }
       // Neither Redis nor the memory behind it answered: let the attempt through, as a last resort.
-      console.error('[auth] attempts limiter error (fail-open):', err instanceof Error ? err.message : err);
+      console.error('[auth] attempts limiter error (fail-open):', errorForLog(err));
     }
     res.on('finish', () => {
       if (res.statusCode >= 400) return;
       for (const [limiter, key] of counted) {
         limiter.reward(key, 1).catch((err: unknown) => {
-          console.error('[auth] attempts limiter reward failed:', err instanceof Error ? err.message : err);
+          console.error('[auth] attempts limiter reward failed:', errorForLog(err));
         });
       }
     });
@@ -148,7 +149,7 @@ const limitRefreshes: RequestHandler = async (req: Request, res: Response, next:
       tooManyAttempts(res, err);
       return;
     }
-    console.error('[auth] refresh limiter error (fail-open):', err instanceof Error ? err.message : err);
+    console.error('[auth] refresh limiter error (fail-open):', errorForLog(err));
   }
   next();
 };
@@ -161,7 +162,7 @@ const limitMailRequests: RequestHandler = async (req: Request, res: Response, ne
       tooManyAttempts(res, err);
       return;
     }
-    console.error('[auth] mail limiter error (fail-open):', err instanceof Error ? err.message : err);
+    console.error('[auth] mail limiter error (fail-open):', errorForLog(err));
   }
   next();
 };

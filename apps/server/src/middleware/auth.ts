@@ -2,6 +2,7 @@ import { Request, Response, NextFunction } from 'express';
 import { prisma } from '../lib/prisma';
 import { isCurrentVersion, verifyToken, verifyTokenType } from '../utils/jwt';
 import { channelDelegation } from './channelDelegation';
+import { errorForLog } from '../utils/errorForLog';
 
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<void> => {
   // An exchanged token was already verified, held to its table of routes and
@@ -74,7 +75,7 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
     // Only the checks above prove a session is over. A throw here is our fault
     // (the database could not answer), and a 401 would make the web client log
     // the user out at every hiccup: 503, so it keeps the session and retries.
-    console.error('authenticate: could not load the user:', error);
+    console.error('authenticate: could not load the user:', errorForLog(error));
     res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
   }
 };

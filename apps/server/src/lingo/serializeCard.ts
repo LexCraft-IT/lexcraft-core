@@ -24,6 +24,8 @@ export const serialize = (card: CardRow) => ({
   updatedAt: card.updatedAt,
   // Which connected application wrote the card; the client's id stays on the server.
   origine: card.createdByClientId ? { clientName: card.createdByClientName } : null,
+  // Written with AI (spec 2026-12-23): on every read of a card, validated or not.
+  generataConIa: card.generataConIa,
   ancore: card.ancore.map((a) => ({ normaKey: a.normaKey, articleId: a.articleId, urn: a.urn, isPrimary: a.isPrimary })),
   sentenze: card.sentenze.map((s) => ({ decisionKey: s.decisionKey, etichetta: s.etichetta })),
 });

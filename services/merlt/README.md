@@ -7,8 +7,8 @@
 > `docker-compose.dev.yml`) is not used here. For the architecture, the runbook and the agent
 > guidance, see:
 >
-> - [`../docs/merlt/blueprint.md`](../docs/merlt/blueprint.md)
-> - [`../docs/merlt/integration.md`](../docs/merlt/integration.md)
+> - [`docs/merlt/blueprint.md`](../../docs/merlt/blueprint.md)
+> - [`docs/merlt/integration.md`](../../docs/merlt/integration.md)
 > - [`CLAUDE.md`](CLAUDE.md)
 
 ## Overview

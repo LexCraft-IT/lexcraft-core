@@ -7,6 +7,7 @@ import { ACTOR, delegationSecret } from '../oauth/delegationSecret';
 import { findDelegatedRoute, type DelegatedCounter } from '../oauth/delegatedRoutes';
 import type { DelegatedClaims } from '../oauth/exchange';
 import { createLimiter } from './rateLimiter';
+import { errorForLog } from '../utils/errorForLog';
 
 const DAY_SECONDS = 24 * 60 * 60;
 
@@ -89,7 +90,7 @@ async function refund(userId: string, points: number, counter: DelegatedCounter 
     if (points > 0) await pointsLimiter().reward(userId, points);
     if (counter) await counterLimiter(counter).reward(userId, amount);
   } catch (error) {
-    console.error('delegatedAuth: refund failed:', error instanceof Error ? error.message : error);
+    console.error('delegatedAuth: refund failed:', errorForLog(error));
   }
 }
 
@@ -201,7 +202,7 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
     readsActs = texts && (grant.textConsentVersion ?? 0) >= TEXT_CONSENT_VERSION;
     readsTexts = texts;
   } catch (error) {
-    console.error('delegatedAuth: could not read the grant:', error instanceof Error ? error.message : error);
+    console.error('delegatedAuth: could not read the grant:', errorForLog(error));
     res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
     return;
   }
@@ -230,7 +231,7 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
     try {
       kind = (await prisma.dossier.findFirst({ where: { id: dossierId, userId: user.id }, select: { kind: true } }))?.kind;
     } catch (error) {
-      console.error('delegatedAuth: could not read the dossier kind:', error instanceof Error ? error.message : error);
+      console.error('delegatedAuth: could not read the dossier kind:', errorForLog(error));
       res.status(503).json({ detail: 'Servizio temporaneamente non disponibile, riprova tra poco.' });
       return;
     }
@@ -254,7 +255,7 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
       await refund(user.id, weight, null);
       return overQuota(res, 'points', error);
     }
-    console.error('delegatedAuth: quota limiter error (fail-open):', error instanceof Error ? error.message : error);
+    console.error('delegatedAuth: quota limiter error (fail-open):', errorForLog(error));
   }
   let counted: DelegatedCounter | null = null;
   const counterAmount = route.counterAmount ? route.counterAmount(req) : 1;
@@ -268,7 +269,7 @@ export async function delegatedAuth(req: Request, res: Response, next: NextFunct
         await refund(user.id, charged, route.counter, counterAmount);
         return overQuota(res, route.counter, error);
       }
-      console.error('delegatedAuth: counter limiter error (fail-open):', error instanceof Error ? error.message : error);
+      console.error('delegatedAuth: counter limiter error (fail-open):', errorForLog(error));
     }
   }
   // A call that ends refused (4xx, 5xx) costs nothing; a route may also hand

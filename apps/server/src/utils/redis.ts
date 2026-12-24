@@ -1,5 +1,6 @@
 import Redis from 'ioredis';
 import { config } from '../config';
+import { errorForLog } from './errorForLog';
 
 let redisClient: Redis | null = null;
 
@@ -16,7 +17,7 @@ export function getRedisClient(): Redis | null {
     });
 
     redisClient.on('error', (err) => {
-      console.warn('Redis connection error (rate limiter will use memory fallback):', err.message);
+      console.warn('Redis connection error (rate limiter will use memory fallback):', errorForLog(err));
     });
 
     redisClient.connect().catch(() => {

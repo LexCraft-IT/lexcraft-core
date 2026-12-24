@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from '../../lib/db';
 import { normalizeGraphUrn, type GraphClient } from './graphClient';
+import { errorForLog } from '../../utils/errorForLog';
 
 /**
  * Idempotently ensure an ingestion job exists for an article URN (Slice 2a).
@@ -122,7 +123,7 @@ export async function ensureIngestionJob(
     // eslint-disable-next-line no-console
     console.error(
       `merlt lazy ingest: failed to enqueue MERL-T job for urn=${urn} jobId=${job.id}:`,
-      err instanceof Error ? err.message : String(err)
+      errorForLog(err)
     );
   }
 

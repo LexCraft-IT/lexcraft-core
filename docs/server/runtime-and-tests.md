@@ -15,7 +15,8 @@ mid-request otherwise holds `close()` open for the whole keep-alive timeout
 unhandled throw. `AppError` carries its own, and an optional `code` answered as `error` beside the
 Italian `detail` (a stable name the web can act on, e.g. `own_contribution`); a Zod `ZodError` becomes **400**
 naming the offending fields; the JSON parser's own refusals (a malformed or too large body) keep
-their 4xx with a fixed `detail`, logged by type only — their error carries the raw body; everything
+their 4xx with a fixed `detail`, logged by type only — their error carries the raw body; a transaction that
+could not start or expired (Prisma's P2028, rolled back) is a **503** «riprova tra poco» with `error: "busy"`, logged; everything
 else is a 500. Controllers therefore
 call `schema.parse()` and let it throw, and must not catch it to hand-roll a status. The body is
 `{ detail: string, errors?: [{ field, message }] }`: `detail` stays a plain
