@@ -28,7 +28,7 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 | When you touch | Read `docs/server/…` first | Constraints it details |
 | --- | --- | --- |
 | `prisma/`, a table, raw SQL, `src/lib/` | `database.md` | by-hand migrations, local twin, field classes |
-| sign-in, sessions, mail, rate limits, CSRF, `scrapeGate.ts`, development mode, `adminController.ts` (reset, deactivation) | `auth.md` | no enumeration, public opening, what ends sessions and grants |
+| sign-in, sign-up and its seats, sessions, mail, rate limits, CSRF, `scrapeGate.ts`, development mode, `adminController.ts` (reset, deactivation) | `auth.md` | no enumeration, public opening, what ends sessions and grants |
 | `src/oauth/`, CIMD, the desktop app's token | `oauth.md` | request forgery limits, consent wording |
 | `delegatedRoutes.ts`, what MCP reaches, `src/trash/`, the Massimario | `connected-apps.md` | default deny, no deletion for good |
 | dossiers, practices online, caps, notes, a case's act files | `dossiers.md` | practice gate, caps, encryption key |

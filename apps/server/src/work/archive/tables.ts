@@ -91,6 +91,7 @@ export const LEFT_OUT: Record<string, string> = {
   UsernameHold: ONLINE,
   WebSession: ONLINE,
   AppSwitch: 'a switch of this installation',
+  SignupSettings: ONLINE,
   Folder: PERSONAL,
   Bookmark: PERSONAL,
   SearchHistory: PERSONAL,

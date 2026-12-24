@@ -100,11 +100,13 @@ export async function spendOpenTokens(userId: string, tx: Pick<typeof prisma, 'a
  * Spends a token and returns its account, or null for anything that is not a live token of exactly this purpose:
  * unknown, of the other purpose, used, expired. The caller answers every null alike.
  */
-export async function consumeToken(token: string, purpose: TokenPurpose, now = new Date()): Promise<User | null> {
+export async function consumeToken(
+  token: string, purpose: TokenPurpose, now = new Date(), db: Pick<typeof prisma, 'authToken'> = prisma,
+): Promise<User | null> {
   if (!TOKEN_PATTERN.test(token)) return null;
-  const row = await prisma.authToken.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
+  const row = await db.authToken.findUnique({ where: { tokenHash: hashToken(token) }, include: { user: true } });
   if (!row || row.purpose !== purpose || row.usedAt !== null || row.expiresAt <= now) return null;
-  const claimed = await prisma.authToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: now } });
+  const claimed = await db.authToken.updateMany({ where: { id: row.id, usedAt: null }, data: { usedAt: now } });
   if (claimed.count !== 1) return null;
   return row.user;
 }
