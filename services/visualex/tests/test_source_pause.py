@@ -268,9 +268,12 @@ async def test_the_act_s_index_says_when_to_ask_again(monkeypatch):
     monkeypatch.setattr(treextractor._tree_cache, "get", nothing)
     import app
     client = app.app.test_client() if hasattr(app, "app") else app.NormaController().app.test_client()
-    answer = await client.post("/fetch_tree", json={"urn": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241"})
-    body = await answer.get_json()
-    assert answer.status_code == 503 and (body["code"], body["retry_at"]) == ("source_refused", refusal.retry_at)
+    law = {"act_type": "legge", "date": "1990-08-07", "act_number": "241"}
+    for path, asked in (("/fetch_tree", {"urn": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:legge:1990-08-07;241"}),
+                        ("/fetch_norma_data", {**law, "article": "1-3"}), ("/stream_article_text", {**law, "article": "1-3"})):
+        answer = await client.post(path, json=asked)
+        body = await answer.get_json()
+        assert answer.status_code == 503 and (body["code"], body["retry_at"]) == ("source_refused", refusal.retry_at), path
 
 
 @pytest.mark.parametrize("kept", ["testo", 3, [], {"until": 9e12},
