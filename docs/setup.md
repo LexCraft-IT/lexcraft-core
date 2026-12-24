@@ -139,13 +139,12 @@ it may do. **Autorizza** returns to Claude Code. The connection lasts until you
 revoke it in **Impostazioni → Applicazioni collegate**; a revoked connection
 stops at its next call.
 
-What it can do: read your dossiers (names, the norms they hold and their
-notes, never the article text), create dossiers (ten a day), add 1–50 norms
-per call, each checked against the sources (a made-up article is refused), add
-notes to a dossier or to one of its articles (marked as written by the
-application), save and list your LingoLex study cards (always drafts, anchored
-on articles checked against the sources), and report the day's remaining
-quota. It never changes or moves anything.
+What it can do: read your study dossiers (their entries and notes, and an entry's
+text if you granted that permission), create dossiers, add norms and court
+decisions, each checked against the sources (a made-up article is refused), add
+notes, save and list your Learn cards (always drafts), read the Massimario's
+volumes and the exam traces, and report the day's remaining quota. It never
+publishes to the Forum. The tools, one by one, are in lexcraft-mcp's `docs/`.
 
 **Deleting** is off until you switch it on, per connection: tick «Eliminare
 dossier, voci e schede» on the consent page, or switch «Può eliminare…» in
@@ -160,8 +159,9 @@ archived cards can be deleted, never a card proposed to the community.
 A connection made before the card tools existed lacks their permission: Claude
 Code answers that it is not authorised; reconnect from `/mcp`. If you had
 switched deletion on, its box on the consent page is already ticked: leave it
-to keep it. It works on
-`localhost` only: claude.ai needs a public address, which is a later round.
+to keep it. This local server answers on `localhost` only: an application that
+runs in the cloud, such as claude.ai, needs the online one,
+`https://app.lexcraft.it/mcp`.
 
 The environment variables: `OAUTH_*` in `apps/server/.env` (see its
 `.env.example`), `MCP_*` in `apps/mcp/.env` (see `apps/mcp/.env.example`).

@@ -7,8 +7,12 @@ the web, so that norms citing norms make the chain of links the MERL-T graph wil
 17 December: «e potremmo renderlo facoltativo anche in locale, da scaricare e far girare
 autonomamente».
 
-Phase 1 only: the inventory, the measurements and the design. Nothing is built before the owner's
-answers (§9). citex itself is not touched while its 1.1.1 (the shared suffix table) is under way.
+**State, 24 December 2026:** the owner answered (§10), and articles, decisions, and the web's glosses and
+discussions are built (core #985, #988, #989; web #260, #261, #264). The citex on the lawyer's own computer
+(§6; step 8 of §9) and step 9 are not.
+
+As written on 17 December: phase 1 only, the inventory, the measurements and the design. Nothing is built
+before the owner's answers (§9). citex itself is not touched while its 1.1.1 (the shared suffix table) is under way.
 
 ## 1. Where we start
 

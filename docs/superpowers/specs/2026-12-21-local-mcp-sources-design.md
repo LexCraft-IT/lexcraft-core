@@ -1,6 +1,6 @@
 # The desktop app's MCP serves everything the app does: sources and study too (T214)
 
-Status: decided, to build. Guglielmo, 21 December 2026, relayed by Alfred (T158): «Poi nel momento in cui io ho l'app
+Status: built (core #1015, #1020–#1022; lexcraft-mcp #33, #34, #37, #38; web #293; app #62). Guglielmo, 21 December 2026, relayed by Alfred (T158): «Poi nel momento in cui io ho l'app
 per la ricerca delle sentenze e di tutto il resto, voglio che lo scripting pure possa essere locale, quindi deve essere
 facoltativo l'utilizzo del web.» His answers to the questions of the installation survey (T214, D1 and D2): yes, one
 server per surface; yes, the app's channel widened route by route to the sources and to study.

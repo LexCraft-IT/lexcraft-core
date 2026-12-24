@@ -1,149 +1,101 @@
-# LexCraft Architecture
+# LexCraft architecture
 
-LexCraft is a full-stack web application for advanced legal research and visualization. This document provides a comprehensive technical overview of the system architecture, data flow, and component interactions.
+How the parts fit together. The rules and the detail of each part are in its `CLAUDE.md` and in the topic files it lists; this page only draws the map.
 
----
-
-## System Overview
-
-The application follows a **three-tier architecture** with clearly separated concerns:
+## The parts
 
 ```mermaid
-graph TD
-    subgraph "Frontend (React SPA)"
-        UI[User Interface]
-        Store[Zustand Store]
-    end
+graph LR
+    Web["Web app (React)<br/>apps/web/app"]
+    AI["The user's AI application"]
+    MCP["MCP server :3002<br/>apps/mcp"]
+    Srv["Server (Express) :3001<br/>apps/server"]
+    Api["Python API (Quart) :5000<br/>services/visualex"]
+    PG[(PostgreSQL)]
+    Files[("Cache and indices<br/>on disk")]
+    Src["Public sources"]
 
-    subgraph "Node.js Backend (Platform Services)"
-        Auth[Authentication]
-        UserData[User Data APIs]
-        DB[(PostgreSQL)]
-    end
-
-    subgraph "Python API (Legal Data)"
-        Scraper[Scrapers]
-        Cache[Cache Layer]
-    end
-
-    subgraph "External Sources"
-        Normattiva[Normattiva.it]
-        EurLex[EUR-Lex]
-        Brocardi[Brocardi.it]
-    end
-
-    UI <-->|HTTP/JSON| Auth
-    UI <-->|HTTP/JSON| UserData
-    UI <-->|HTTP/JSON + NDJSON| Scraper
-
-    Auth <--> DB
-    UserData <--> DB
-
-    Scraper <--> Cache
-    Scraper <-->|Web Scraping| Normattiva
-    Scraper <-->|Web Scraping| EurLex
-    Scraper <-->|Web Scraping| Brocardi
+    Web -->|/api| Srv
+    Web -->|reading routes| Api
+    AI -->|OAuth, Streamable HTTP| MCP
+    MCP --> Srv
+    Srv --> PG
+    Srv -->|norms, decisions, citations| Api
+    Api --> Files
+    Api --> Src
 ```
 
----
+| Part | Where | What it holds |
+|---|---|---|
+| **Web app** | `apps/web/`, submodule [lexcraft-web](https://github.com/LexCraft-IT/lexcraft-web) | React 19, TypeScript, Vite; Zustand for the state. The reader, the dossiers, the Forum, Learn |
+| **Server** | [`apps/server/`](../apps/server/README.md) | Express, Prisma, Zod. Accounts and sessions, study dossiers, notes and highlights, the Forum, Learn, the OAuth server for connected applications, the MERL-T gateway |
+| **Python API** | `services/visualex/` | Quart. Reads the sources and serves texts, trees, URNs, citations and searches. No accounts and no login of its own |
+| **MCP server** | `apps/mcp/`, submodule [lexcraft-mcp](https://github.com/LexCraft-IT/lexcraft-mcp) | The tools an AI application uses on the user's account. No database: everything goes through the server |
+| **Convention** | `conventions/`, submodule [lexcraft-contracts](https://github.com/LexCraft-IT/lexcraft-contracts) | How sources are named and cited, and the contract each part asserts instead of reading another's code |
+| **citex** | a container, off by default (`CITEX_ENABLED`) | A model that finds the citations in public texts. Only the Python API reaches it ([api/citex.md](api/citex.md)) |
+| **MERL-T** | [`services/merlt/`](../services/merlt/README.md), off by default | The legal knowledge graph: see [below](#merl-t-sidecar-optional-subsystem) |
 
-## Port Configuration
+The submodules are pinned: work on them happens in their own repositories (root `CLAUDE.md`, «The repositories the core pins»).
 
-| Service | Port | Description |
-|---------|------|-------------|
-| **Python API** | 5000 | Legal data retrieval, PDF export |
-| **Node.js Backend** | 3001 | Authentication, user data, platform services |
-| **Frontend (dev)** | 5173 | Vite development server |
-| **Prisma Studio** | 5555 | Database GUI (optional) |
+### The desktop app
 
----
+[lexcraft-app](https://github.com/LexCraft-IT/lexcraft-app) runs this repository's server on the lawyer's computer, started from `apps/server/src/local/main.ts` on an encrypted SQLite file instead of PostgreSQL, and shows the web app in its window. Work, with the clients' practices, exists only there. The sources are read by the Python API on the same computer or through LexCraft online, as the lawyer chooses. The detail is in [server/local-server.md](server/local-server.md).
 
-## Technical Stack
+## The sources
 
-### Frontend (`/frontend`)
+The Python API has one reader per source, and asks each one gently: a minimum interval between requests, a pause when the source asks for it.
 
-| Category | Technologies |
-|----------|-------------|
-| **Core** | React 19, TypeScript, Vite 7 |
-| **State** | Zustand, Immer |
-| **Styling** | TailwindCSS v4, Framer Motion |
-| **Routing** | React Router DOM v7 |
-| **HTTP** | Axios |
-| **UI** | Lucide React, React RND, Floating UI, cmdk |
-| **Utilities** | DOMPurify, jsPDF, date-fns |
+| Source | What is read |
+|---|---|
+| Normattiva | Italian legislation, in force or at a date |
+| EUR-Lex and CELLAR | Acts of the Union with their recitals, and the decisions of its courts |
+| SentenzeWeb (Italgiure) | Corte di cassazione |
+| Corte costituzionale, open data | Its decisions and its massime |
+| Giustizia amministrativa | Consiglio di Stato, C.G.A.R.S. and TARs |
+| HUDOC | European Court of Human Rights |
+| Garante privacy, CONSOB | Their measures |
+| Portale del Massimario | The Massimario's reviews and volumes |
 
-### Node.js Backend (`/backend`)
+The hosts, and how far the list is enforced, are in [SECURITY.md](../SECURITY.md). Brocardi is no longer a source (D-078).
 
-| Category | Technologies |
-|----------|-------------|
-| **Framework** | Express.js |
-| **ORM** | Prisma |
-| **Database** | PostgreSQL |
-| **Auth** | JWT (jsonwebtoken, bcryptjs) |
-| **Validation** | Zod |
-| **Language** | TypeScript |
+**The text is a contract.** Notes and highlights are pinned to the characters of the text served, so a reader may not change one (root `CLAUDE.md`, rule 23).
 
-### Python API (`/visualex_api`)
+## How a request travels
 
-| Category | Technologies |
-|----------|-------------|
-| **Framework** | Quart (async Flask-like) |
-| **Scraping** | BeautifulSoup4, Playwright |
-| **HTTP** | aiohttp, requests |
-| **Caching** | aiocache |
-| **Logging** | structlog |
-| **CORS** | quart_cors |
+In development Vite proxies `/api` to the server and the reading routes to the Python API. In production one ingress (Caddy, `infra/ingress/Caddyfile`) faces the network and serves the built web app:
 
----
+```mermaid
+sequenceDiagram
+    participant B as Browser
+    participant I as Ingress
+    participant S as Server
+    participant P as Python API
+    participant N as Source
 
-## Service Architecture
+    B->>I: POST /fetch_article_text
+    I->>S: GET /api/auth/verify
+    S-->>I: 204, or 401 / 429
+    I->>P: the request, once allowed
+    alt in the cache
+        P-->>B: the text
+    else
+        P->>N: read the page
+        N-->>P: the page
+        P-->>B: the text
+    end
+```
 
-### 1. Frontend (React SPA)
+- **The gate.** Every reading route but `/health` and `/version` is let through by the server first, which checks the session and the user's quota. A few routes for norms answer without a login, within a limit per address.
+- **The list of public routes** is `conventions/contract/legal-paths.json`; the ingress and Vite's proxy must equal it. The Python API's internal routes are not on it.
 
-The frontend is a Single Page Application providing the user interface for legal research.
+## Sign-in and data
 
-**Key Responsibilities:**
-- Search form and article display
-- Multi-tab workspace with draggable windows
-- Study mode for focused reading
-- Bookmarks, annotations, and highlights
-- Dossier management
-- Theme switching and settings
+- **The web's session** is a cookie, `HttpOnly` and `SameSite=Strict`; the server keeps only the hash of its secret and can revoke it. JWT tokens remain for clients that are not the web.
+- **Sign-up** is self-service, with the address confirmed by a mailed link; `REQUIRE_ADMIN_APPROVAL` puts an administrator's approval back.
+- **Connected applications** get their tokens from the server's OAuth 2 endpoints, with scopes the user grants and can revoke.
+- **The schema** is `apps/server/prisma/schema.prisma`. The desktop app's file has its own, generated from it (`prisma/local/`).
 
-**State Management:**
-- Global state via Zustand store
-- Persisted data synced with Node.js backend
-- Local UI state in components
-
-### 2. Node.js Backend (Platform Services)
-
-Handles all user-related data and authentication.
-
-**Key Responsibilities:**
-- User registration and login
-- JWT token management
-- Bookmarks CRUD
-- Folders and organization
-- Annotations and highlights
-- Dossiers (research collections)
-- Search history
-- Feedback collection
-
-**Database:** PostgreSQL with Prisma ORM
-
-### 3. Python API (Legal Data)
-
-Retrieves and processes legal texts from external sources.
-
-**Key Responsibilities:**
-- Normattiva scraping (Italian laws)
-- EUR-Lex scraping (EU regulations)
-- Brocardi scraping (legal annotations)
-- Document tree extraction
-- PDF export
-- Server-side caching
-
----
+The detail: [server/auth.md](server/auth.md), [server/oauth.md](server/oauth.md), [server/database.md](server/database.md).
 
 ## MERL-T Sidecar (Optional Subsystem)
 
@@ -166,7 +118,7 @@ graph LR
     WK -->|scraping| PY[Python API :5000]
 ```
 
-- **Boundary rule:** the browser never calls `:8000` directly. The Node BFF proxies all MERL-T traffic under `/api/merlt/*` and is the trust boundary: MERL-T makes its API key optional, so only `require_role("admin")` routes check it.
+- **Boundary rule:** the browser never calls `:8000` directly. The Node BFF proxies all MERL-T traffic under `/api/merlt/*` and is the trust boundary: every MERL-T route but `/health` and `/` asks for the API key, which only the BFF holds, and MERL-T trusts the user id the BFF sends.
 - **Services (7):**
   - Always on: `postgres` (the `visualex_platform`, `visualex_test` and `merlt` databases), `redis`, `falkordb`, `qdrant`.
   - Under the `merlt` profile, started by `start.sh` when `MERLT_ENABLED=true`: `mcp-legal-it` (a git submodule at `vendor/mcp-legal-it`), `merlt-api` (FastAPI :8000) and `merlt-worker` (RQ on `merlt_ingest`, `merlt_extract`, `merlt_ner_train`).
@@ -178,307 +130,20 @@ graph LR
 
 For the architecture verified against the code see **[MERL-T blueprint](merlt/blueprint.md)**. For the route contract and the runbook see [contract-matrix.md](merlt/contract-matrix.md) and [integration.md](merlt/integration.md). For the big picture (the two RLCF loops, existing vs. target) see the **[MERL-T × RLCF System Map](merlt/system-map.md)** and the **[docs index](README.md)**.
 
----
-
-## Database Schema
-
-```mermaid
-erDiagram
-    User ||--o{ Folder : owns
-    User ||--o{ Bookmark : owns
-    User ||--o{ Annotation : owns
-    User ||--o{ Highlight : owns
-    User ||--o{ Dossier : owns
-    User ||--o{ Feedback : submits
-    User ||--o{ SearchHistory : has
-
-    Folder ||--o{ Folder : contains
-    Folder ||--o{ Bookmark : contains
-    Bookmark ||--o{ Annotation : has
-    Bookmark ||--o{ Highlight : has
-    Dossier ||--o{ DossierItem : contains
-
-    User {
-        uuid id PK
-        string email UK
-        string username UK
-        string password
-        boolean isActive
-        boolean isAdmin
-    }
-
-    Bookmark {
-        uuid id PK
-        string normaKey
-        json normaData
-        string title
-        array tags
-    }
-
-    Dossier {
-        uuid id PK
-        string name
-        string description
-    }
-
-    Highlight {
-        uuid id PK
-        string normaKey
-        string text
-        string color
-        int startOffset
-        int endOffset
-    }
-```
-
-See [Node.js Backend Documentation](backend/node_backend.md) for complete schema details.
-
----
-
-## Data Flow
-
-### Legal Data Retrieval
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant F as Frontend
-    participant P as Python API
-    participant N as Normattiva/EUR-Lex
-    participant B as Brocardi
-
-    U->>F: Search "Art. 2043 c.c."
-    F->>P: POST /fetch_article_text
-    P->>P: Check cache
-    alt Cache hit
-        P-->>F: Return cached data
-    else Cache miss
-        P->>N: Scrape article
-        N-->>P: HTML content
-        P->>P: Parse & cache
-        P->>B: Fetch Brocardi info
-        B-->>P: Annotations
-        P-->>F: Article + Brocardi
-    end
-    F->>F: Update Zustand store
-    F-->>U: Display article
-```
-
-### User Data Sync
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant F as Frontend
-    participant N as Node.js Backend
-    participant D as PostgreSQL
-
-    U->>F: Bookmark article
-    F->>N: POST /api/bookmarks
-    N->>D: INSERT bookmark
-    D-->>N: Success
-    N-->>F: Bookmark created
-    F->>F: Update local store
-    F-->>U: Show confirmation
-```
-
-### Authentication Flow
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant F as Frontend
-    participant N as Node.js Backend
-
-    U->>F: Login (email, password)
-    F->>N: POST /api/auth/login
-    N->>N: Verify credentials
-    N-->>F: {access_token, refresh_token}
-    F->>F: Store tokens
-    F->>N: GET /api/bookmarks (with token)
-    N->>N: Verify JWT
-    N-->>F: User bookmarks
-
-    Note over F,N: Token expires after 30m
-
-    F->>N: POST /api/auth/refresh
-    N-->>F: New tokens
-```
-
----
-
-## Scraper Architecture
-
-The Python API routes requests to appropriate scrapers based on act type:
-
-```mermaid
-graph TD
-    Request[Incoming Request]
-    Router{Act Type Router}
-
-    Request --> Router
-
-    Router -->|Italian Law| Normattiva[NormattivaScraper]
-    Router -->|EU Regulation| EurLex[EurlexScraper]
-    Router -->|Annotations| Brocardi[BrocardiScraper]
-
-    Normattiva --> Cache[(Cache)]
-    EurLex --> Cache
-    Brocardi --> Cache
-
-    Cache --> Response[JSON Response]
-```
-
-**Source Routing:**
-
-| Act Types | Scraper |
-|-----------|---------|
-| Codice Civile, Codice Penale, Legge, D.Lgs., D.P.R., etc. | Normattiva |
-| TUE, TFUE, CDFUE, Regolamento UE, Direttiva UE | EUR-Lex |
-| Legal annotations | Brocardi (supplements Normattiva) |
-
----
-
-## Caching Strategy
-
-### Python API
-
-| Cache Type | TTL | Purpose |
-|------------|-----|---------|
-| **Memory Cache** | 24 hours | In-process document cache |
-| **Persistent Cache** | 24 hours | File-based cache in `/download/cache/` |
-| **History** | Permanent | JSON file in `/data/history.json` |
-
-### Frontend
-
-| Storage | Data | Persistence |
-|---------|------|-------------|
-| **Zustand Store** | UI state, settings | Session (with localStorage hydration) |
-| **Backend Sync** | Bookmarks, dossiers, annotations | Server-side (PostgreSQL) |
-
----
-
-## Security
-
-### Authentication
-
-- **JWT Tokens**: Access (30m) + Refresh (7d)
-- **Password Hashing**: bcrypt with 10 salt rounds
-- **User Activation**: Admin approval required for new users
-
-### API Protection
-
-- **Rate Limiting**: 1000 requests / 10 minutes per IP (Python API)
-- **CORS**: Configured for localhost origins
-- **Input Validation**: Zod schemas on all endpoints
-
-### Data Protection
-
-- All user data cascades on user deletion
-- Users can only access their own data
-- Sensitive fields excluded from responses
-
----
-
-## Error Handling
-
-### Python API
-
-Custom exception hierarchy with HTTP status mapping:
-
-```
-VisuaLexError (base)
-├── ScraperError
-│   ├── NetworkError (transient, status_code)
-│   ├── DocumentNotFoundError (urn)
-│   └── ParsingError (html_snippet)
-├── ValidationError → 400
-├── ResourceNotFoundError → 404
-├── RateLimitExceededError → 429
-└── ExtractionError → 500
-```
-
-### Node.js Backend
-
-- `AppError` class with statusCode
-- Global error handler middleware
-- Consistent JSON error responses
-
----
-
-## Development Workflow
-
-### Starting All Services
-
-```bash
-./start.sh
-```
-
-Or manually:
-
-```bash
-# Terminal 1: Python API
-cd services/visualex && source .venv/bin/activate && python app.py
-
-# Terminal 2: Node.js Backend
-cd apps/server && npm run dev
-
-# Terminal 3: Frontend
-cd apps/web/app && npm run dev
-```
-
-### Development Proxies
-
-Vite proxies API requests during development:
-
-```
-/api/*           → http://localhost:3001 (Node.js)
-/fetch_*         → http://localhost:5000 (Python)
-/stream_*        → http://localhost:5000 (Python)
-/export_pdf      → http://localhost:5000 (Python)
-```
-
----
-
-## Deployment Considerations
-
-### Production Build
-
-```bash
-# Frontend
-cd apps/web/app && npm run build  # Creates dist/
-
-# Node.js Backend
-cd apps/server && npm run build   # Compiles to dist/
-
-# Python API
-# Run with gunicorn or hypercorn for production
-```
-
-### Environment Variables
-
-**Required for Production:**
-- `JWT_SECRET`: Strong, unique secret
-- `DATABASE_URL`: Production PostgreSQL URL
-- `NODE_ENV`: Set to "production"
-- `ALLOWED_ORIGINS`: Production domain(s)
-
-### Scalability Notes
-
-- Python API is stateless (can scale horizontally)
-- Node.js Backend is stateless (can scale horizontally)
-- Database is single point (consider read replicas)
-- Cache is per-instance (consider Redis for shared cache)
-
----
-
-## Related Documentation
-
-- [Documentation Index](README.md) — full docs map
-- [MERL-T × RLCF System Map](merlt/system-map.md) — the MERL-T subsystem (existing vs. target)
-- [Python API Setup](backend/python_api_setup.md)
-- [Python API Reference](backend/python_api_reference.md)
-- [Node.js Backend](backend/node_backend.md)
-- [Frontend Setup](frontend/setup.md)
-- [Component Library](frontend/component_library.md)
-- [User Guide](user_guide.md)
+## Where it runs
+
+| | Development | Production |
+|---|---|---|
+| **Start** | `./start.sh` | `./start.sh --prod`, on the deployment host only |
+| **Stores** | containers (`infra/compose.yml`) | the same |
+| **Server, web, Python API, MCP server** | processes on the computer | containers, on separate networks (`infra/compose.*.yml`) |
+| **What is published** | ports of the computer | the ingress; the stores and the MCP server on the host's loopback only |
+
+[setup.md](setup.md) and [deployment.md](deployment.md) are the two guides. The Python API runs as **one process**: its rate limits, its per-source queues and pauses live in memory, so a second worker or a second copy would multiply the requests to the sources.
+
+## Read next
+
+- [Documentation index](README.md)
+- [The server by topic](server/) and [the Python API by topic](api/)
+- [Git workflow and releases](git-workflow.md)
+- [MERL-T × RLCF system map](merlt/system-map.md)
