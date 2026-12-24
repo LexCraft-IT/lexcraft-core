@@ -37,6 +37,8 @@ from .http_client import new_session
 SESSION_IDLE_SECONDS = 15 * 60
 SESSION_MAX_AGE_SECONDS = 15 * 60
 MAX_SESSIONS = 32
+# How long a retired session stays open for the requests already in it, queued ones included.
+RETIRED_SECONDS = 5 * 60
 # After this many fragments refused or not the article in a row, no fragment is asked for a while:
 # if Normattiva changed, every article would otherwise cost one request more.
 BREAKER_FAILURES = 5
@@ -109,6 +111,7 @@ class ActSessions:
         self._acts: "OrderedDict[str, _ActSession]" = OrderedDict()
         self._failures = 0
         self._paused_until = 0.0
+        self._retired: "set[_ActSession]" = set()
 
     def paused(self) -> bool:
         """No fragment is asked while the breaker is open."""
@@ -163,9 +166,26 @@ class ActSessions:
         if not entry.session.closed:
             _close_later(entry)
 
+    def retire(self, act: str, session: aiohttp.ClientSession) -> None:
+        """Forget the act's session, if it is `session`, for the readers to come, and close it only
+        later: others may be reading in it now, or waiting their turn to."""
+        entry = self._acts.get(act)
+        if entry is None or entry.session is not session:
+            return
+        del self._acts[act]
+        self._retired.add(entry)
+
+        def close() -> None:
+            self._retired.discard(entry)
+            if not entry.session.closed:
+                _close_later(entry)
+
+        asyncio.get_running_loop().call_later(RETIRED_SECONDS, close)
+
     async def close_all(self) -> None:
-        entries = list(self._acts.values())
+        entries = [*self._acts.values(), *self._retired]
         self._acts.clear()
+        self._retired.clear()
         for entry in entries:
             if not entry.session.closed and entry.loop is asyncio.get_running_loop():
                 await entry.session.close()

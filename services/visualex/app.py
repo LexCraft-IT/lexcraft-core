@@ -28,6 +28,7 @@ from visualex_api.tools.config import (
 from visualex_api.tools import config as tools_config
 from visualex_api.tools.norma import Norma, NormaVisitata
 from visualex_api.services.http_client import http_client
+from visualex_api.services.normattiva_identity import another_article
 from visualex_api.services.normattiva_scraper import NormattivaScraper, text_source_of
 from visualex_api.services.eurlex_scraper import EurlexScraper
 from visualex_api.services import eurlex_fetch
@@ -96,6 +97,7 @@ from visualex_api.tools.changelog import build_changelog, changelog_boundary, SC
 from visualex_api.tools.failure_log import failure
 from visualex_api.tools.exceptions import (
     IndexUnavailableError,
+    WrongArticleError,
     ValidationError,
     ResourceNotFoundError,
     ArticleNotInActError,
@@ -1227,8 +1229,9 @@ class NormaController:
             # Kept for the read only when the act holds that article where it was asked: for an
             # article it does not hold, Normattiva answers another page (art. 1), which must never
             # be stored under this article's address.
+            # It can answer art. 1 for an article the act does hold, too (`normattiva_identity`).
             wanted = comparable_article_key(article)
-            if entries and any(
+            if entries and another_article(page, article, urn) is None and any(
                     isinstance(entry, dict) and str(entry.get('allegato') or '') == str(annex or '')
                     and comparable_article_key(entry.get('numero', '')) == wanted
                     for entry in entries):
@@ -1583,6 +1586,9 @@ class NormaController:
             page = await scraper.request_document(url, source="normattiva")
             if not page:
                 return False
+            # Another article's page is never kept (`normattiva_identity`): the right one, or none.
+            if nv is not None and isinstance(scraper, NormattivaScraper):
+                page = await scraper._the_article(page, nv, url)
             await cache.set(url, page)
             return True
         except Exception as exc:  # noqa: BLE001 - the text already read still stands
@@ -1700,8 +1706,9 @@ class NormaController:
             status = 400
         elif isinstance(exc, RateLimitExceededError):
             status = 429
-        elif isinstance(exc, IndexUnavailableError):
-            # The act's index could not be read: the request may work later.
+        elif isinstance(exc, (IndexUnavailableError, WrongArticleError)):
+            # The act's index could not be read, or the source answered another article: the
+            # request may work later.
             status = 503
         else:
             status = 500
