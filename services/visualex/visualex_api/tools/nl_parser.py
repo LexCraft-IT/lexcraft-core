@@ -269,7 +269,6 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
     # A spelling that names two acts («T.U.E.», «TUA») is refused, never read as one of them,
     # unless the number or the year typed with it is one act's («TUA 152/2006»).
     typed = bool(result.act_number or result.date)
-    typed_year = bool(result.date)
     ambiguous = ambiguous_act(text)
     if ambiguous and not typed:
         return None
@@ -289,9 +288,7 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
         annex = annex or sigla_annex
     elif known:
         result.act_type = known["tipo_atto"]
-        # «art. 183 codice ambiente n. 2»: the act has its own number, and one typed with no year is a point
-        # of the article, not the d.lgs. n. 2.
-        if known.get("numero_atto") and (not result.act_number or (not typed_year and len(result.act_number) <= 2)):
+        if known.get("numero_atto") and not result.act_number:
             result.act_number = known["numero_atto"]
         if known.get("data") and not result.date:
             result.date = known["data"]
@@ -367,8 +364,11 @@ def _extract_annex_sigla(text: str) -> tuple[str, Optional[str], Optional[str]]:
     return text, None, None
 
 
-_TWO_COUNTED_RE = re.compile(r"(\d{1,3}) ?[°º] ?(?:e|,|-) ?(\d{1,3}) ?[°º] ?(?:comm[ai]\b|co\b\.?)")
-_COUNTED_C_RE = re.compile(r"(\d{1,3}) ?[°º] ?(?:c\.(?![a-z])|(?:capoverso|cpv|periodo)\b\.?)")
+# Not the article's own sign: «art. 1°, 2° comma» is art. 1.
+_SEVERAL_COUNTED_RE = re.compile(r"(?<!\bart\. )(?<!\bart )(?<!\bart\.)(?<!\barticolo )(?<!\d)((?:\d{1,3} ?[°º] ?(?:e|,|-) ?)+)(\d{1,3}) ?[°º] ?"
+                                 r"(?:comm[ai]\b|co\b\.?|c\.(?![a-z]))")
+_COUNTED_C_RE = re.compile(r"(\d{1,3}) ?[°º] ?c\.(?![a-z])")
+_COUNTED_PART_RE = re.compile(r",? ?\d{1,3} ?[°º] ?(?:capoverso|cpv|periodo)\b\.?")  # names no paragraph
 # «1° comma», «2 co.»: the paragraph counted before its word. Read as a number of its own it went on with the
 # list of articles: «art. 2043, 1° comma c.c.» was artt. 2043 and 1. Not «art. 3 comma primo» nor «61 comma 2».
 _COUNTED_COMMA_RE = re.compile(
@@ -394,7 +394,8 @@ def clause_in_order(text: str) -> str:
 def _normalize(text: str) -> str:
     """Normalize whitespace, lowercase, clean up punctuation."""
     # «1° e 2° comma», «2° c.»: counted with the sign, they are paragraphs, never articles of a list.
-    text = _TWO_COUNTED_RE.sub(r"commi \1 e \2", text.strip().lower())
+    text = _SEVERAL_COUNTED_RE.sub(lambda m: f"commi {' e '.join(re.findall(r'[0-9]+', m[1]))} e {m[2]} ", text.strip().lower())
+    text = _COUNTED_PART_RE.sub(" ", text)
     text = _FIRST_DAY_RE.sub(r"\1 ", _COUNTED_C_RE.sub(r"\1 comma ", text))
     # "(UE)" is the official spelling of the marker, not noise: with the
     # parentheses in place "regolamento (ue)" matched no act at all.

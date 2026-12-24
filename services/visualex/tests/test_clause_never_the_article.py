@@ -39,9 +39,10 @@ def test_the_article_read_is_the_one_written(written, act, number, articles):
     assert not wrong and read > 0
 
 
-def test_an_act_with_its_own_number_keeps_it_beside_a_point():
-    assert read_norm_query("art. 183 codice ambiente n. 2")[0]["act_number"] == "152"
-    assert read_norm_query("art. 81 TUIR 917/1986")[0]["act_number"] == "917"
+def test_a_number_typed_beside_a_name_is_never_replaced():
+    """«jobs act n. 22» is the d.lgs. 22/2015, not the 23/2015 the name first means."""
+    for query, number in (("art. 5 jobs act n. 22", "22"), ("art. 5 legge divorzio n. 74", "74"), ("art. 81 TUIR 917/1986", "917")):
+        assert read_norm_query(query)[0]["act_number"] == number
 
 
 # What the table does not make (the review of 24 December 2026).
@@ -50,6 +51,8 @@ def test_an_act_with_its_own_number_keeps_it_beside_a_point():
     ("d.lgs. 24 febbraio 1998, n. 58, artt. 1 e 2", "decreto legislativo", "58", "1,2", None),
     ("art. 625 n. 8 bis c.p.", "codice penale", None, "625", None), ("art. 625, comma 1, n. 8 bis, c.p.", "codice penale", None, "625", "1"),
     ("art. 61 n. 11 quater c.p.", "codice penale", None, "61", None), ("art. 1 c. 773 e 774 l. 296/2006", "legge", "296", "1", None),
+    ("art. 1°, 2° comma, l. 604/1966", "legge", "604", "1", "2"), ("art. 2, 2° periodo, l. 604/1966", "legge", "604", "2", None),
+    ("art. 5, 1°, 2° e 3° comma c.c.", "codice civile", None, "5", None), ("art. 5, 2° e 3° c., c.c.", "codice civile", None, "5", None),
     ("art. 10, 2° c., cost.", "costituzione", None, "10", "2"), ("art. 3 legge severino n. 235", "legge", "235", "3", None)])
 def test_what_the_review_found(query, act, number, article, comma):
     found = read_norm_query(query)[0] or {}
