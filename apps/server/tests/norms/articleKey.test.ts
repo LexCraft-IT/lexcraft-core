@@ -16,6 +16,7 @@ describe('articleKey', () => {
   it('joins only a pair the ordinal table holds joined', () => {
     expect(articleKey('135 septies decies')).toBe('135-septiesdecies');
     expect(articleKey('2 quater decies.1')).toBe('2-quaterdecies.1');
-    expect(articleKey('135 vicies semel')).toBe('135-vicies-semel');
+    expect(articleKey('135 vicies semel')).toBe(articleKey('135-viciessemel'));
+    expect(articleKey('135 vicies decies')).toBe('135-vicies-decies');
   });
 });

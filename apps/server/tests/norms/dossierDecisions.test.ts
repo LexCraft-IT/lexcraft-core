@@ -135,7 +135,7 @@ function stubPythonApi(fetchDelayMs = 0) {
     if (numero === 2012) {
       return [200, { esito: 'ambigua', candidati: [
         { identita: { corte, provvedimento: 'ddec', numero, anno }, attributi: { tipo: 'decreto', sezione: 'IV' } },
-        { identita: { corte, provvedimento: 'dpre', numero, anno }, attributi: { sezione: 'VI' } }] }];
+        { identita: { corte, provvedimento: 'dxxx', numero, anno }, attributi: { sezione: 'VI' } }] }];
     }
     if (numero === 4444) {
       const [status, answer] = found({ identita: { corte, archivio: 'penale', numero, anno }, attributi: { sezione: '4', tipo: 'sentenza' } });
