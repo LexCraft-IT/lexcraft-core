@@ -82,7 +82,7 @@ from visualex_api.services.decisions.resolver import (
     sweep_decision_caches,
 )
 from visualex_api.tools.urngenerator import URN_TOO_LONG, complete_request_date, export_url, read_request_date, export_version_date, pdf_cache_path
-from visualex_api.services.source_pause import refusal_in, unreachable
+from visualex_api.services.source_pause import refusal_in, suspension_in, unreachable
 from visualex_api.tools.cache_manager import prune_normattiva_cache
 from visualex_api.tools.page_memo import PAGE_MEMO
 from visualex_api.services.normattiva_fragments import fragment_meta_key
@@ -545,7 +545,7 @@ def _article_error(exc) -> dict:
     ask again, `code` is `source_refused` and `retry_at` the same instant in UTC."""
     refusal = None if isinstance(exc, (ResourceNotFoundError, ValidationError)) else refusal_in(exc)
     if refusal is None:
-        return {'error': str(exc)}
+        return {'error': str(exc), **({'code': 'source_suspended'} if suspension_in(exc) else {})}
     return {'error': str(refusal), 'code': refusal.code, 'retry_at': refusal.retry_at}
 
 

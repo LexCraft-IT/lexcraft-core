@@ -309,3 +309,35 @@ async def test_a_plenary_judgment_named_as_one_is_not_its_decree():
     admin = FakeAdmin({"Consiglio di Stato": [r("DCOL", sezione="SEZIONE P"), plenary()]})
     outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="plenaria", tipo="sentenza"))
     assert outcome.decisione.identita.provvedimento == "aple"
+
+
+# A portal that cannot be asked (a refusal, or the owners' switch, `config.SOURCES_OFF`): what was read stays.
+
+async def read_then_shut(result, **body):
+    """`result` read once; then the portal's list, kept a day, is over and the portal refuses us."""
+    cache = MemoryCache()
+    await resolver(FakeAdmin({"Consiglio di Stato": [result]}), cache).resolve(ref(corte="consiglio_di_stato", **body))
+    for key in [k for k in cache.data if "ga:v1:search" in str(k)]:
+        del cache.data[key]
+    return resolver(FakeAdmin(error=NetworkError("403", status_code=403)), cache)
+
+
+async def test_a_decision_already_read_opens_while_the_portal_is_shut():
+    shut = await read_then_shut(r("SENT", numero=5042), numero=5042)
+    for body in ({}, {"sezione": "VI"}, {"tipo": "sentenza"}):
+        outcome = await shut.resolve(ref(corte="consiglio_di_stato", numero=5042, **body))
+        assert outcome.esito == "trovata" and outcome.decisione.testo
+
+
+@pytest.mark.parametrize("body", [{"sezione": "IV"}, {"tipo": "ordinanza"}, {"sezione": "plenaria"}, {"numero": 5043}])
+async def test_another_decision_is_never_given_for_the_one_asked(body):
+    shut = await read_then_shut(r("SENT", numero=5042), numero=5042)
+    with pytest.raises(SourceUnavailable):
+        await shut.resolve(ref(corte="consiglio_di_stato", **{"numero": 5042, **body}))
+
+
+async def test_a_low_number_may_be_the_plenary_s_and_is_not_guessed():
+    shut = await read_then_shut(r("SENT", numero=5), numero=5, sezione="VI")
+    with pytest.raises(SourceUnavailable):
+        await shut.resolve(ref(corte="consiglio_di_stato", numero=5))
+    assert (await shut.resolve(ref(corte="consiglio_di_stato", numero=5, sezione="VI"))).esito == "trovata"

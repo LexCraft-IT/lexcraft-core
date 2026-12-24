@@ -86,3 +86,9 @@ CITEX_MAX_TEXT_CHARS = int(os.getenv("CITEX_MAX_TEXT_CHARS") or 200000)
 # Also read the rinvii citex can deduce from the text's own words (owner's answer 2(a), 17 December 2026:
 # on, with a threshold in the core, `spans.CERTAIN_RULES`). Read at call time.
 CITEX_DEDUCED = os.getenv("CITEX_DEDUCED", "true").strip().lower() in {"true", "1", "yes"}
+
+# The sources nobody asks automatically, by the name their readers give them, comma-separated
+# («giustizia_amministrativa»): what is in the cache is still served, everything else answers that the
+# reading is suspended. The owners' switch, for a source whose terms or whose refusal say to stop: it never
+# goes back on by itself.
+SOURCES_OFF = frozenset(s.strip() for s in (os.getenv("SOURCES_OFF") or "").split(",") if s.strip())

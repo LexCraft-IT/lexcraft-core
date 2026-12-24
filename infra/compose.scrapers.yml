@@ -45,6 +45,8 @@ services:
       # The norms read, counted per norm and day, nothing else (design 2026-12-15-norm-reading-counts).
       # Off unless infra/.env says READING_COUNTS=on: it goes on with the web's privacy notice.
       READING_COUNTS: "${READING_COUNTS:-off}"
+      # The sources whose automatic reading is suspended («giustizia_amministrativa»); empty, none.
+      SOURCES_OFF: "${SOURCES_OFF:-}"
     volumes:
       # The Python API's own search history and dossier file, and its cache.
       - scrapers_data:/repo/services/visualex/data
