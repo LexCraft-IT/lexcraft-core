@@ -283,10 +283,22 @@ async def test_the_section_named_tells_two_of_a_kind_apart():
 
 
 async def test_the_section_s_own_measure_is_offered_beside_another_section_s():
-    """Sez. VII, decr. n. 1/2023: its kind (DPRE) has no family yet, and the Quinta's decree is not it."""
-    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 5"), r("DPRE", sezione="SEZIONE 7")]})
+    """Sez. VII, decr. n. 1/2023: a kind with no family (DXXX, made up), and the Quinta's decree is not it."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 5"), r("DXXX", sezione="SEZIONE 7")]})
     outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VII", tipo="decreto"))
     assert outcome.esito == "ambigua" and [c.sezione for c in outcome.candidati] == ["V", "VII"]
+
+
+@pytest.mark.parametrize("kind", ["DPRE", "DCOL"])
+async def test_a_president_s_and_a_collegiate_decree_are_decrees(kind):
+    """«Sez. VII, decr., n. 1/2023» opens the Settima's own decree, not a choice with the Quinta's."""
+    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 5"), r(kind, sezione="SEZIONE 7"),
+                                              r("SENT", sezione="SEZIONE 7")]})
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VII", tipo="decreto"))
+    assert (outcome.esito, outcome.decisione.identita.provvedimento) == ("trovata", kind.lower())
+    # no kind named is still the sentenza
+    outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VII"))
+    assert outcome.decisione.identita.provvedimento == "sent"
 
 
 @pytest.mark.parametrize("dash", ["-", " – ", "—", " "])
@@ -297,10 +309,10 @@ def test_a_section_s_suffix_after_any_dash(dash):
 
 async def test_a_kind_named_leaves_out_the_section_s_other_kinds():
     """Sez. VI, decr., n. 12/2020: the Sesta's sentenza with that number is not offered for a decree."""
-    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 4"), r("DPRE"), r("SENT")]})
+    admin = FakeAdmin({"Consiglio di Stato": [r("DDEC", sezione="SEZIONE 4"), r("DXXX"), r("SENT")]})
     outcome = await resolver(admin).resolve(ref(corte="consiglio_di_stato", sezione="VI", tipo="decreto"))
-    assert [c.identita.provvedimento for c in outcome.candidati] == ["ddec", "dpre"]
-    alone = FakeAdmin({"Consiglio di Stato": [r("DPRE")]})
+    assert [c.identita.provvedimento for c in outcome.candidati] == ["ddec", "dxxx"]
+    alone = FakeAdmin({"Consiglio di Stato": [r("DXXX")]})
     outcome = await resolver(alone).resolve(ref(corte="consiglio_di_stato", sezione="VI", tipo="decreto"))
     assert outcome.esito == "ambigua"  # never «does not exist»
 

@@ -405,7 +405,7 @@ class Resolver:
                     hits = of_section  # the section named tells two measures of one kind apart
                 else:
                     # That section has the number with a kind the words do not name, or (a kind named) with one
-                    # no family holds yet (DPRE, a president's decree): offered beside the others, never picked.
+                    # no family holds (a suffix the reader does not know): offered beside the others, never picked.
                     own = [(d, r) for d, r in measures if d.sezione == section
                            and (ref.tipo is None or ga.family_of(d.identita.provvedimento) is None)]
                     if own:

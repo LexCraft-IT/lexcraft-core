@@ -354,7 +354,7 @@ def comparable_article_key(numero_articolo: str) -> str:
     "135-sexdecies" was «non presente» against the tree. Both read "135-sexdecies"
     here. `normalize_article_key` keeps them apart because its keys are what
     /fetch_rubriche and the fingerprints answer. A pair the table does not hold
-    joined ("135 vicies semel") stays two words.
+    joined ("135 vicies decies") stays two words.
 
     Cached: the existence check compares every entry of an act's index (some 3,700 for the
     codice civile) for each norm asked, and /fetch_norm_links asks up to 200 of one act.
