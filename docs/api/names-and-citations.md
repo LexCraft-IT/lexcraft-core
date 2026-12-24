@@ -121,6 +121,9 @@
 - `norm_query.py` — `read_norm_query(query)`: the search's reading, the preset aliases then the
   parser, which `/parse_query` and `/parse_query_batch` share so they cannot drift; and
   `act_names()`, the names that name an act on their own (`/fetch_alias_catalog`'s `act_names`)
+- A clause after the act's name belongs to the article («art. 4 GDPR n. 7», «art. 18 st. lav., comma 4»:
+  `_read_with_clause`). A bare number stays the act's when it may be one: three digits, a law or a decree-law known
+  by its name, a name of several acts («jobs act n. 22»); beside the Costituzione it is refused
 - `act_identity.py` — `identifies_act(params)`: a reading names an act when its type needs no
   number, or has its number and its date («art. 2 d.m.» reads and names none). The types that
   need them are a copy of `conventions/sources/numbered-act-types.json`
