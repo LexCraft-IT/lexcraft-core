@@ -1267,7 +1267,7 @@ class NormaController:
             if part:
                 raise ValidationError("Le parti di un articolo valgono solo per i testi di Normattiva")
             return
-        ranges = await self._ranges_in_tree(nv)
+        ranges = await self._ranges_in_tree(nv, needed=bool(comma))
         article = f"art. {nv.numero_articolo} di {nv.norma}"
         if comma:
             if ranges is None:
@@ -1292,12 +1292,15 @@ class NormaController:
                 f"L'{article} non ha la parte commi {part}: è diviso in {ranges_in_words(ranges)}")
         nv.parte = part
 
-    async def _ranges_in_tree(self, nv):
+    async def _ranges_in_tree(self, nv, needed=False):
         """The comma ranges of `nv`'s article in the act's tree, in order («1-100», …), `[]`
-        when the tree lists it whole, None when the tree cannot be read."""
+        when the tree lists it whole, None when the tree cannot be read. `needed`: the request cannot go on
+        without them, so a source that refuses us says when to ask again."""
         try:
             tree_result = await get_tree(nv.norma.url, link=False, details=False, return_metadata=True)
         except Exception as exc:  # noqa: BLE001 - never fail the request on a tree error
+            if needed and refusal_in(exc):
+                raise
             log.warning("Tree unavailable, parts not checked", **failure(exc))
             return None
         entries = tree_result[0] if isinstance(tree_result, (tuple, list)) and len(tree_result) == 3 else tree_result
@@ -2175,6 +2178,8 @@ class NormaController:
             log.info("Tree fetched successfully", count=count, has_metadata=bool(metadata))
             return jsonify(response)
         except Exception as e:
+            if refusal_in(e):
+                return self._error_response(e, 'fetch_tree')
             log.error("Error in fetch_tree", **failure(e))
             return jsonify({'error': str(e)}), 500
 

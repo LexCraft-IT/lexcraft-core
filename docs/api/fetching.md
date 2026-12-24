@@ -19,8 +19,8 @@ the source. **A refusal (403, 429) is never sent again by the call that got it**
 (`services/source_pause.py`): a 429 pauses the whole site, for the `Retry-After` it states (an hour
 at most) or a minute, doubled when it repeats within ten minutes, up to `SOURCE_REFUSAL_PAUSE` (600 s;
 HUDOC half an hour); a 403 pauses that request alone for those 600 s. When a site refuses two different
-requests and answers none in between, its home page is asked once: only if that is refused or silent does
-the whole site pause, so neither a forbidden page nor two searches whose words a firewall dislikes turn a
+requests and answers none in between, its home page is asked once: only if that is refused too does the
+whole site pause, so neither a forbidden page nor two searches whose words a firewall dislikes turn a
 source off for everyone. A text still in the cache goes on being served during a pause. A site is its host and port, whatever its readers call it. The
 pauses are in the shared cache (`source_pauses`), so every process on it stops together, and hold a
 digest of the request, never its address. The caller gets a `SourceRefusedError`; the answer is a

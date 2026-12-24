@@ -95,7 +95,7 @@ const romeTime = new Intl.DateTimeFormat('it-IT', { timeZone: 'Europe/Rome', hou
 
 /** The sentence for a source that refused us and is left alone for a while (the API's `source_pause.py`): when it will
  *  be asked again, from `retry_at` (a law) or `riprova_alle` (a decision, a measure). Null for any other answer. */
-function refusedUntil(data: Record<string, unknown>): string | null {
+export function refusedUntil(data: Record<string, unknown>): string | null {
   const at = data.retry_at ?? data.riprova_alle;
   if (typeof at !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(at) || Number.isNaN(Date.parse(at))) return null;
   return `La fonte in questo momento rifiuta le richieste: riprova dopo le ${romeTime.format(new Date(at))}.`;

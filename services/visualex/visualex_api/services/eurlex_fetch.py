@@ -208,6 +208,8 @@ async def _visit_with_browser(url: str, timeout_ms: int) -> str:
             answer = await page.goto(url, wait_until='networkidle', timeout=timeout_ms)
             if answer is not None and answer.status in REFUSALS:
                 raise await http_client.refusal(url, fingerprint("GET", url, {}), answer.status, answer.headers)
+            if answer is not None and answer.status < 400:
+                await source_pauses.answered(url)
             html = await page.content()
             await context.close()
             return html

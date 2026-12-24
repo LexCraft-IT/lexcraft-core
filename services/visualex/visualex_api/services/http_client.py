@@ -181,15 +181,17 @@ class ThrottledHttpClient:
                 client = session or await self._get_session()
                 try:
                     async with client.request(method, url, **kwargs) as response:
-                        text = await response.text(encoding=text_encoding)
                         headers = dict(response.headers)
                         status = response.status
                         self._log_response(source, url, status, headers)
 
+                        # Before the body: a firewall's page may be cut short or in another charset,
+                        # and a refusal that failed to be read was sent again as a broken answer.
                         if status in REFUSALS:
                             raise await self.refusal(url, asked, status, headers, refusal_pause,
                                                      sent=kwargs.get("headers"),
                                                      **{k: kwargs[k] for k in ("ssl",) if k in kwargs})
+                        text = await response.text(encoding=text_encoding)
                         if status < 500:  # a site in trouble says nothing of whether it accepts us
                             await source_pauses.answered(url)
 
@@ -262,23 +264,24 @@ class ThrottledHttpClient:
                       pause: Optional[float] = None, sent: Optional[Dict[str, str]] = None,
                       **kwargs) -> SourceRefusedError:
         """Note a refusal and give back the error to raise. When different requests are refused in a row the
-        site's home page is asked, once: answered, the requests were the trouble (words a firewall dislikes)
-        and they alone stay paused; refused or silent, the whole site pauses."""
+        site's home page is asked, once: only if that is refused too the whole site pauses. Answered, slow
+        or broken (Italgiure's home times out half the time) it says nothing against us, and the requests
+        refused stay paused alone: words a firewall dislikes, an odd address."""
         error, doubt = await source_pauses.refused(url, asked, status, headers, pause)
         host = _host_of(url) or ""
         if doubt and host not in self._doubted:
             self._doubted.add(host)
             try:
-                if await self._welcomes_us(url, sent, **kwargs):
-                    await source_pauses.answered(url)
-                else:
+                if await self._home_refuses_us(url, sent, **kwargs):
                     await source_pauses.pause(url, status, REFUSAL_PAUSE if pause is None else pause)
+                else:
+                    await source_pauses.answered(url)
             finally:
                 self._doubted.discard(host)
         return error
 
-    async def _welcomes_us(self, url: str, sent: Optional[Dict[str, str]] = None, **kwargs) -> bool:
-        """Whether the site answers its home page to whoever was refused (the same User-Agent)."""
+    async def _home_refuses_us(self, url: str, sent: Optional[Dict[str, str]] = None, **kwargs) -> bool:
+        """Whether the site refuses its home page to whoever was refused (the same User-Agent)."""
         home = urljoin(url, "/")
         agent = {name: value for name, value in (sent or {}).items() if name.lower() == "user-agent"}
         if not is_allowed(home):
@@ -288,7 +291,7 @@ class ThrottledHttpClient:
             async with (await self._get_session()).get(
                     home, allow_redirects=False, timeout=aiohttp.ClientTimeout(total=HOME_TIMEOUT),
                     headers=agent, **kwargs) as answer:
-                return answer.status < 500 and answer.status not in REFUSALS
+                return answer.status in REFUSALS
         except (aiohttp.ClientError, asyncio.TimeoutError, OSError):
             return False
 

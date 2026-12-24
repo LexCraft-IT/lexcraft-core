@@ -44,7 +44,9 @@ import structlog
 
 from ...tools.article_suffixes import ARTICLE_ORDINAL_SUFFIXES
 from ...tools.config import PERSISTENT_CACHE_DIR
+from ...tools.exceptions import refusal_in
 from ...tools.failure_log import failure
+from ..source_pause import unreachable
 from ...tools.map import NORMATTIVA_URN_CODICI, act_default_annex, codice_urn
 from ...tools.sources import NORMATTIVA_RESOLVER, normalize_norm_urn
 from .corte_cost import _CP1252, _TIPI, PAGE_URL, _iso, _store_bundle
@@ -417,6 +419,7 @@ class CorteCostMassime:
         self._task: asyncio.Task | None = None
         self._checked_at: float | None = None
         self._failed_at: float | None = None
+        self._refusal = None  # the refusal behind the last failure, when it was one
 
     async def _bundle(self, name: str, ttl: int) -> Path:
         path = self.cache_dir / name
@@ -449,9 +452,9 @@ class CorteCostMassime:
                 log.info("Corte costituzionale massime indexed", count=counts["massime"],
                          dropped=counts["non_mappati"])
                 await asyncio.to_thread(_drop_old_indexes, self.cache_dir)
-            self._checked_at, self._failed_at = self.clock(), None
+            self._checked_at, self._failed_at, self._refusal = self.clock(), None, None
         except Exception as exc:  # a cancellation is not an Exception: it propagates
-            self._failed_at = self.clock()
+            self._failed_at, self._refusal = self.clock(), refusal_in(exc)
             log.warning("Corte costituzionale massime not refreshed", **failure(exc))
             raise
 
@@ -462,26 +465,30 @@ class CorteCostMassime:
             self._task.add_done_callback(lambda t: t.cancelled() or t.exception())
         return self._task
 
+    def _rest(self) -> float:
+        """The seconds without a new try after one failed: the source's own pause when it refused us."""
+        return self._refusal.retry_after if self._refusal else RETRY_AFTER
+
     async def _ready(self) -> Path:
         now = self.clock()
         if self.index.exists():
             if self._checked_at is None:
                 self._checked_at = self.index.stat().st_mtime
             due = now - self._checked_at >= OPEN_TTL
-            resting = self._failed_at is not None and now - self._failed_at < RETRY_AFTER
+            resting = self._failed_at is not None and now - self._failed_at < self._rest()
             if due and not resting:
                 self._start_refresh()  # in the background: the index on disk answers now
             return self.index
-        if self._failed_at is not None and now - self._failed_at < RETRY_AFTER \
+        if self._failed_at is not None and now - self._failed_at < self._rest() \
                 and (self._task is None or self._task.done()):
-            raise MassimeUnavailable(preparing=False)
+            raise MassimeUnavailable(preparing=False) from self._refusal
         task = self._start_refresh()
         try:
             await asyncio.wait_for(asyncio.shield(task), self.first_build_wait)
         except asyncio.TimeoutError:
             raise MassimeUnavailable(preparing=True) from None
-        except Exception:
-            raise MassimeUnavailable(preparing=False) from None
+        except Exception as exc:
+            raise MassimeUnavailable(preparing=False) from exc
         return self.index
 
     async def massime_for(self, identity: str, page: int = 1, ruolo: str | None = None,
@@ -572,8 +579,7 @@ async def search_massime(urn: Any, pagina: Any = 1, ruolo: Any = None,
         massime, counts, built_at = await (reader or get_massime_reader()).massime_for(
             identity, pagina, ruolo)
     except MassimeUnavailable as exc:
-        return {"esito": "fonte_non_raggiungibile", "fonte": "corte_costituzionale",
-                "in_preparazione": exc.preparing}, 503
+        return {**unreachable("corte_costituzionale", exc), "in_preparazione": exc.preparing}, 503
     per_ruolo = {role: counts.get(role, 0) for role in ROLES}
     return {"esito": "risultati", "urn": identity, "pagina": pagina, "ruolo": ruolo,
             "per_pagina": PAGE_SIZE,

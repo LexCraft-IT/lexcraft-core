@@ -30,6 +30,7 @@ from pathlib import Path
 
 import structlog
 
+from ...tools.exceptions import refusal_in
 from ...tools.failure_log import failure
 from ..source_pause import unreachable
 from .corte_cost import BUNDLES, CorteCostReader, clean, court_head, to_decision
@@ -243,7 +244,11 @@ class CorteCostIndex:
         log.warning("Corte costituzionale index build failed", **failure(exc))
 
     def _paused(self) -> bool:
-        return self._failed_at is not None and time.monotonic() - self._failed_at < RETRY_AFTER
+        """No new build for an hour after one failed, or for the source's own pause when it refused us."""
+        failed = self._building.exception() if self._building and self._building.done() and not self._building.cancelled() else None
+        refusal = refusal_in(failed)
+        rest = refusal.retry_after if refusal else RETRY_AFTER
+        return self._failed_at is not None and time.monotonic() - self._failed_at < rest
 
     async def ready(self) -> None:
         """The index, built or refreshed when needed; an existing index serves while a refresh runs
@@ -258,7 +263,7 @@ class CorteCostIndex:
         if task is None or (task.done() and not task.cancelled() and task.exception() is None):
             return
         if task.done():
-            raise IndexUnavailable()
+            raise IndexUnavailable() from (None if task.cancelled() else task.exception())
         try:
             await asyncio.wait_for(asyncio.shield(task), BUILD_WAIT)
         except asyncio.TimeoutError as exc:
@@ -290,8 +295,8 @@ async def search_corte_cost(mask: Mask, dal: int | None, al: int | None, pagina:
         page = await get_corte_cost_index().search(mask, dal, al, pagina)
     except IndexNotReady:
         return {"esito": "fonte_non_raggiungibile", "fonte": "corte_costituzionale", "in_preparazione": True}, 503
-    except IndexUnavailable:  # the build's failure is logged where it happened
-        return {"esito": "fonte_non_raggiungibile", "fonte": "corte_costituzionale"}, 503
+    except IndexUnavailable as exc:  # the build's failure is logged where it happened
+        return unreachable("corte_costituzionale", exc), 503
     except Exception as exc:  # noqa: BLE001 - the source or the index failed: never an empty list
         log.warning("Corte costituzionale search failed", **failure(exc))
         return unreachable("corte_costituzionale", exc), 503

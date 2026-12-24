@@ -7,7 +7,7 @@ On 24 December 2026 www.giustizia-amministrativa.it answered 403 to every comput
   most) or for a minute, doubled each time it refuses again soon after, up to `REFUSAL_PAUSE` (ten minutes);
 - a **403** may be about one request only: that request alone pauses, for ten minutes. When the site refuses
   `REFUSED_REQUESTS` different ones and answers none in between, it is asked for its home page, once
-  (`ThrottledHttpClient.refusal`): only if that is refused too, or does not come, the site pauses. So nobody
+  (`ThrottledHttpClient.refusal`): only if that is refused too the site pauses. So nobody
   can turn a source off for everyone with two searches its firewall dislikes.
 
 A site is its host and port, so every reader of it meets the same pause, whatever it calls the source.
@@ -28,7 +28,7 @@ import structlog
 
 from ..tools.cache_manager import get_cache_manager
 from ..tools.config import SOURCE_REFUSAL_PAUSE as REFUSAL_PAUSE
-from ..tools.exceptions import SourceRefusedError
+from ..tools.exceptions import SourceRefusedError, refusal_in
 
 log = structlog.get_logger()
 
@@ -72,14 +72,26 @@ def stated_wait(headers: Mapping[str, str] | None, now: float | None = None) -> 
             wait = parsedate_to_datetime(raw).timestamp() - (time.time() if now is None else now)
         except (TypeError, ValueError, OverflowError):
             return None
-    # not `max(0, wait)`: «nan» would pass it
-    return wait if 0 <= wait < float("inf") else None
+    # nothing, or a wait of no time from a site that has just refused us, states nothing («nan» fails both)
+    return wait if 0 < wait < float("inf") else None
+
+
+def _merged(one: dict, two: dict) -> dict:
+    """What two processes know of a site, together: the later of each thing, so neither loses a pause the
+    other noted. A pause is never shortened."""
+    longer = one if one["until"] >= two["until"] else two
+    refused = dict(two["refused"])
+    for request, (when, until) in one["refused"].items():
+        there = refused.get(request, (0.0, 0.0))
+        refused[request] = [max(when, there[0]), max(until, there[1])]
+    return {"until": longer["until"], "status": longer["status"], "refused": refused,
+            "answered": max(one["answered"], two["answered"]), "busy": max(list(one["busy"]), list(two["busy"]))}
 
 
 class SourcePauses:
-    """What each site has refused. A site's record: `until` and `status` of its pause, `refused`
-    (request → when its own pause ends), `streak`, the requests refused since its last answer, and
-    `busy`, when the last pause for a 429 ended or will, and how many came close together."""
+    """What each site has refused. A site's record: `until` and `status` of its pause; `refused`, request →
+    [when, end of its own pause]; `answered`, the last answer after a refusal; `busy`, the end of the last
+    pause for a 429 and how many came close together."""
 
     def __init__(self, clock=time.time, store=None) -> None:
         self._clock = clock
@@ -90,31 +102,36 @@ class SourcePauses:
     def _store(self):
         return self._store_override or get_cache_manager().get_persistent(NAMESPACE)
 
-    async def _record(self, site: str) -> dict:
-        now = self._clock()
-        mine = self._sites.get(site)
-        if not 0 <= now - self._read_at.get(site, float("-inf")) < SHARED_EVERY:
-            self._read_at[site] = now
-            try:
-                shared = await self._store().get(site)
-            except Exception as exc:  # noqa: BLE001 - without the shared cache each process keeps its own
-                log.warning("Shared pauses not read", error_type=type(exc).__name__)
-                shared = None
-            mine = self._sites.get(site)  # another request may have noted a refusal meanwhile
-            if _readable(shared) and (mine is None or shared["at"] > mine["at"]):
-                mine = shared
-        if mine is None:
-            mine = {"at": 0.0, "until": 0.0, "status": 0, "refused": {}, "streak": []}
-        self._sites[site] = mine
-        return mine
+    def _mine(self, site: str) -> dict:
+        return self._sites.get(site) or {"until": 0.0, "status": 0, "refused": {}, "answered": 0.0, "busy": [0.0, 0]}
 
-    async def _keep(self, site: str, record: dict) -> None:
-        record["at"] = self._clock()
-        self._sites[site] = record
-        ends = [record["until"], *record["refused"].values()]
+    async def _read(self, site: str) -> dict:
+        """This process's record with the shared one."""
+        self._read_at[site] = self._clock()
+        try:
+            shared = await self._store().get(site)
+        except Exception as exc:  # noqa: BLE001 - without the shared cache each process keeps its own
+            log.warning("Shared pauses not read", error_type=type(exc).__name__)
+            shared = None
+        # `_mine` after the wait: another request may have noted a refusal meanwhile
+        self._sites[site] = _merged(self._mine(site), shared) if _readable(shared) else self._mine(site)
+        return self._sites[site]
+
+    async def _record(self, site: str) -> dict:
+        fresh = 0 <= self._clock() - self._read_at.get(site, float("-inf")) < SHARED_EVERY
+        return self._mine(site) if fresh else await self._read(site)
+
+    async def _keep(self, site: str, **change) -> None:
+        """Change this process's record at once, then share it, merged with what is there by now."""
+        self._sites[site] = {**self._mine(site), **change}
+        record = await self._read(site)
+        now = self._clock()
+        kept = sorted(((key, both) for key, both in record["refused"].items() if both[1] > now), key=lambda item: item[1][1])
+        record = self._sites[site] = {**record, "refused": dict(kept[-_MAX_KEPT:])}
+        last = max(record["until"], record["busy"][0], *(until for _, until in record["refused"].values()), now)
         try:
             # past its end too: a 429 soon after counts as repeated
-            await self._store().set(site, record, ttl=max(1, int(max(ends) - self._clock() + REFUSAL_PAUSE) + 60))
+            await self._store().set(site, record, ttl=int(last - now + REFUSAL_PAUSE) + 60)
         except Exception as exc:  # noqa: BLE001
             log.warning("Shared pauses not written", error_type=type(exc).__name__)
 
@@ -123,17 +140,17 @@ class SourcePauses:
         record = await self._record(site_of(url))
         now = self._clock()
         until, status = record["until"], record["status"]
-        if record["refused"].get(request, 0.0) > until:
-            until, status = record["refused"][request], 403
+        alone = record["refused"].get(request, (0.0, 0.0))[1]
+        if alone > until:
+            until, status = alone, 403
         return (until - now, status) if until > now else (0.0, 0)
 
     async def pause(self, url: str, status: int, seconds: float) -> None:
         """The whole site pauses. A pause already longer stands."""
         site = site_of(url)
-        record = await self._record(site)
         until = self._clock() + seconds
-        if until > record["until"]:
-            await self._keep(site, {**record, "until": until, "status": status})
+        if until > self._mine(site)["until"]:
+            await self._keep(site, until=until, status=status)
             log.warning("A source refused us: the site pauses", host=site.partition(":")[0], status=status,
                         duration=round(seconds))
 
@@ -142,60 +159,50 @@ class SourcePauses:
         """The site answered 403 or 429: note it. The error to raise, and whether the site itself is now in
         doubt (403s in a row), for the caller to ask its home page and `pause` it."""
         site = site_of(url)
-        host = site.partition(":")[0]
         stated = stated_wait(headers, self._clock())
-        record = await self._record(site)
-        now = self._clock()
+        await self._record(site)
+        record, now = self._mine(site), self._clock()  # no wait from here to `_keep`: nothing is lost in between
         if status == 429:
-            busy_until, step = record.get("busy") or (0.0, 0)
-            if busy_until > now:  # sent before the pause it is in: the same refusal, not another one
-                return SourceRefusedError(status_code=status, retry_after=busy_until - now, now=now), False
-            step = step + 1 if now - busy_until < REFUSAL_PAUSE else 0
+            ended, step = record["busy"]
+            if ended > now:  # sent before the pause it is in: the same refusal, not another one
+                return SourceRefusedError(status_code=status, retry_after=ended - now, now=now), False
+            step = step + 1 if now - ended < REFUSAL_PAUSE else 0
             if stated is not None:
                 wait = min(stated, MAX_STATED)
             else:
                 wait = pause if pause is not None else min(BUSY_PAUSE * 2 ** min(step, 10), REFUSAL_PAUSE)
-            longer = now + wait > record["until"]
-            await self._keep(site, {**record, "busy": [now + wait, step],
-                                    **({"until": now + wait, "status": status} if longer else {})})
-            log.warning("A source refused us: the site pauses", host=host, status=status, duration=round(wait))
+            longer = {"until": now + wait, "status": status} if now + wait > record["until"] else {}
+            await self._keep(site, busy=[now + wait, step], **longer)
+            log.warning("A source refused us: the site pauses", host=site.partition(":")[0], status=status,
+                        duration=round(wait))
             return SourceRefusedError(status_code=status, retry_after=wait, now=now), False
         wait = min(stated, MAX_STATED) if stated is not None else (REFUSAL_PAUSE if pause is None else pause)
-        kept = {key: until for key, until in record["refused"].items() if until > now}
-        kept[request] = now + wait
-        kept = dict(sorted(kept.items(), key=lambda item: item[1])[-_MAX_KEPT:])
-        streak = [key for key in record["streak"] if key in kept and key != request] + [request]
-        await self._keep(site, {**record, "refused": kept, "streak": streak})
-        log.warning("A source refused a request: it alone pauses", host=host, status=status, duration=round(wait))
-        return SourceRefusedError(status_code=status, retry_after=wait, now=now), len(streak) >= REFUSED_REQUESTS
+        await self._keep(site, refused={**record["refused"], request: [now, now + wait]})
+        record = self._mine(site)
+        in_a_row = sum(when > record["answered"] for when, _ in record["refused"].values())
+        log.warning("A source refused a request: it alone pauses", host=site.partition(":")[0], status=status,
+                    duration=round(wait))
+        return SourceRefusedError(status_code=status, retry_after=wait, now=now), in_a_row >= REFUSED_REQUESTS
 
     async def answered(self, url: str) -> None:
         """The site answered: the requests it refused before were about themselves, not about us."""
-        record = self._sites.get(site_of(url))
-        if record and record["streak"]:
-            await self._keep(site_of(url), {**record, "streak": []})
+        site = site_of(url)
+        record = self._mine(site)
+        if any(when > record["answered"] for when, _ in record["refused"].values()):
+            await self._keep(site, answered=self._clock())
+
+
+def _numbers(values: Any, count: int) -> bool:
+    return isinstance(values, (list, tuple)) and len(values) == count and all(isinstance(v, (int, float)) for v in values)
 
 
 def _readable(record: Any) -> bool:
-    return (isinstance(record, dict) and isinstance(record.get("refused"), dict)
-            and isinstance(record.get("streak"), list)
-            and all(isinstance(record.get(key), (int, float)) for key in ("at", "until", "status"))
-            and (record.get("busy") is None or (isinstance(record["busy"], (list, tuple)) and len(record["busy"]) == 2
-                 and all(isinstance(value, (int, float)) for value in record["busy"]))))
+    return (isinstance(record, dict) and _numbers([record.get(key) for key in ("until", "status", "answered")], 3)
+            and _numbers(record.get("busy"), 2) and isinstance(record.get("refused"), dict)
+            and all(_numbers(both, 2) for both in record["refused"].values()))
 
 
 source_pauses = SourcePauses()
-
-
-def refusal_in(exc: BaseException | None) -> SourceRefusedError | None:
-    """The refusal behind an error, however many times it was wrapped on its way up."""
-    seen: set[int] = set()
-    while exc is not None and id(exc) not in seen:
-        if isinstance(exc, SourceRefusedError):
-            return exc
-        seen.add(id(exc))
-        exc = exc.__cause__ or exc.__context__
-    return None
 
 
 def unreachable(fonte: str, exc: BaseException | None = None) -> dict:

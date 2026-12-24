@@ -338,6 +338,30 @@ async def test_a_failed_refresh_keeps_the_index_and_rests_an_hour(monkeypatch, t
     assert len(rows) == 2 and len(calls) == 1  # resting: not asked again within the hour
 
 
+async def test_a_source_that_refuses_us_says_when_and_is_asked_again_after_its_pause(tmp_path):
+    from visualex_api.services.source_pause import refusal_in
+    from visualex_api.tools.exceptions import SourceRefusedError
+
+    refusal, asked = SourceRefusedError(status_code=403, retry_after=600, now=0), []
+
+    async def refuses(*_args):
+        asked.append(1)
+        raise refusal
+
+    clock = Clock(1000.0)
+    reader = CorteCostMassime(tmp_path / "cache", clock=clock)
+    reader._bundle = refuses
+    for _ in range(2):  # the second time from its own rest, without asking
+        with pytest.raises(MassimeUnavailable) as raised:
+            await reader.massime_for(CP_131_BIS)
+        assert refusal_in(raised.value) is refusal
+    assert len(asked) == 1
+    clock.now += 601
+    with pytest.raises(MassimeUnavailable):
+        await reader.massime_for(CP_131_BIS)
+    assert len(asked) == 2
+
+
 async def test_no_index_and_no_source_is_unavailable(monkeypatch, tmp_path, served):
     _serve(monkeypatch, served, fail=True)
     reader = CorteCostMassime(tmp_path / "cache")

@@ -152,6 +152,17 @@ class SourceRefusedError(NetworkError):
         return self.until.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
+def refusal_in(exc: Optional[BaseException]) -> Optional[SourceRefusedError]:
+    """The refusal behind an error, however many times it was wrapped on its way up."""
+    seen: set[int] = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, SourceRefusedError):
+            return exc
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return None
+
+
 class DocumentNotFoundError(ScraperError):
     """
     Document not found (404, article doesn't exist, act not published).
