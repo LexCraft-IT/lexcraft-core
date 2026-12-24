@@ -51,7 +51,7 @@ describe('the log of a session check the database could not answer', () => {
 
 describe('the server\'s sources', () => {
   // Run by hand at a terminal, never by the server.
-  const COMMANDS = ['importLingoTracce.ts', 'legacy-practices.ts', 'reset-admin-password.ts', 'seed.ts'].map((name) => join('utils', name));
+  const COMMANDS = ['importLingoCards.ts', 'importLingoTracce.ts', 'legacy-practices.ts', 'reset-admin-password.ts', 'seed.ts'].map((name) => join('utils', name));
   const src = join(__dirname, '../../src');
 
   it('log no caught error whole, nor its message', () => {
