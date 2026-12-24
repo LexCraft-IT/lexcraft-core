@@ -19,7 +19,7 @@ describe('rebuildNormEntry', () => {
       .toEqual({ tipo_atto: 'Regolamento UE', numero_atto: '679', data: '2016', numero_articolo: '5' });
     expect(ok({ tipo_atto: 'codice in materia di protezione dei dati personali', tipo_atto_reale: 'decreto legislativo',
       numero_atto: '196', data: '2003-06-30', numero_articolo: '2-quater' }).numero_articolo).toBe('2-quater');
-    for (const articolo of ['270-bis.1', '135-sex-decies', '314/2', '2409octiesdecies', '2043 bis', '8a', '1-a', '21-vicies semel']) {
+    for (const articolo of ['270-bis.1', '135-sex-decies', '314/2', '2409octiesdecies', '2043 bis', '8a', '1-a', '21-vicies semel', '154.1', '190.1-bis', '60-bis.4-bis', '60 bis.4 bis', '70-unvicies', '126-viciesbis']) {
       expect(ok({ tipo_atto: 'codice penale', numero_articolo: articolo }).numero_articolo).toBe(articolo);
     }
     expect(ok({ tipo_atto: 'decreto legislativo', numero_atto: 36, data: '2023-03-31', numero_articolo: '1', allegato: 'I.1' }))
@@ -46,6 +46,7 @@ describe('rebuildNormEntry', () => {
     expect(reason({ tipo_atto: 'legge regionale', numero_articolo: '1' })).toMatch(/^Tipo di atto non riconosciuto/);
     expect(reason({ tipo_atto: 'legge', tipo_atto_reale: 'x', numero_articolo: '1' })).toMatch(/^Tipo di atto non riconosciuto/);
     expect(reason({ tipo_atto: 'legge', numero_articolo: '1 premi' })).toMatch(/^Numero di articolo non valido/);
+    expect(reason({ tipo_atto: 'legge', numero_articolo: '60-bis.4-premi' })).toMatch(/^Numero di articolo non valido/);
     expect(reason({ tipo_atto: 'legge', numero_articolo: '1', numero_atto: '1 e altro' })).toMatch(/^Numero dell'atto non valido/);
     expect(reason({ tipo_atto: 'legge', numero_articolo: '1', data: '2024-13-01' })).toMatch(/^Data dell'atto non valida/);
     expect(reason({ tipo_atto: 'legge', numero_articolo: '1', allegato: 'A B' })).toMatch(/^Allegato non valido/);

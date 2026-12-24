@@ -118,7 +118,7 @@ _ADMIN_COURT = re.compile(
     r"|(t\.\s*r\.\s*g\.\s*a\.?|trga|tribunale\s+regionale\s+di\s+giustizia\s+amministrativa)"
     r"|(t\.\s*a\.\s*r\.?|tar|tribunale\s+amministrativo(?:\s+regionale)?))(?=[\s,.;:(]|$)", _F)
 _ADMIN_SECTION = re.compile(
-    r"\bsez(?:ione)?\.?\s*(?:(i{1,3}|iv|v|vi{0,3}|ix|x|[1-9]|10)(?:\s*-?\s*(bis|ter|quater))?(?=[\s,.;]|$))"
+    r"\bsez(?:ione)?\.?\s*(?:(i{1,3}|iv|v|vi{0,3}|ix|x|[1-9]|10)(?:\s*[-–—]?\s*(bis|ter|quater))?(?=[\s,.;]|$))"
     r"|\b(ad(?:unanza)?\.?\s*plen(?:aria)?\.?)", _F)
 _ADMIN_KIND = re.compile(r"\b(sent(?:enza)?|ord(?:inanza)?|decr(?:eto)?|par(?:ere)?)\b\.?", _F)
 _KIND_FAMILY = (("sent", "sentenza"), ("ord", "ordinanza"), ("decr", "decreto"), ("par", "parere"))

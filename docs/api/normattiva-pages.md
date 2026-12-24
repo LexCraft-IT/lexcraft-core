@@ -22,6 +22,43 @@
   the article in a row none is asked for 10 minutes; a dated request never takes this path. A
   following article of a code: 4.2 → 0.6 s
 
+## An article read again when its text lacks words
+
+`NormattivaScraper.estrai_testo` checks the text it extracted against the page (`normattiva_completeness.missing_text`,
+`docs/api/article-answers.md`, «Parts and partial text»). When a comma, words of one, or the rubrica are missing it reads the page
+once more: without the links that cross a block (`untangle_links`: Normattiva opens an `<a>` before a `<div>` and closes
+it inside, and `html.parser` closes the whole body there; art. 420 c.p.p., art. 452-quaterdecies c.p.) and with the block
+before the commi (`article-pre-comma-text-akn`, where a rewritten first comma sits, art. 533 c.p.p., or the rubrica of an article with no heading, art. 280 c.p.p.: it
+takes the heading's place, on one line). The second text is
+served only when it lacks nothing; otherwise the first stands and the answer says it is incomplete. So a text that was
+whole never changes (rule 23): of the 6,353 articles of the five codes and the Constitution, 99 changed (16 lacked words, 83 of the
+c.p.p. their rubrica) and 6,254 are the same to the character. The stored page is raw,
+so a cached page needs no cleaning: its text is read anew.
+
+## The page is the article asked for, or nothing is served
+
+- `normattiva_identity.py` — Normattiva answers HTTP 200 with another article for an address it does
+  not resolve: «~art154.5» (TUF) opens art. 154, or the article the session read last, and the whole
+  pages asked afterwards in that session come back as art. 1. Until 24 December 2026 that text was
+  answered and kept as the article asked for (163 articles of the TUB and 101 of the TUF in one slow
+  reading, after five dotted articles in a row had paused the fragments). `another_article` compares
+  the number the page declares in its template comment (`<p> descrizione: 187 bis</p>`) with the one
+  asked, never the article's words, which may open by citing another article. Every path asks it:
+  whole page, fragment, part, a date, the original, and the page `_tree_from_article_page` keeps
+- **A stored page is checked when it is read** (`NormattivaScraper._stored_page`): another article's is
+  deleted and read again, so every cache mends itself as it is used, the desktop app's included
+- A wrong page is asked once more in a new session; then, for the text in force, the fragment is read
+  from the index that page carries (the dotted articles have no other way); then
+  `WrongArticleError` (503, `wrong_article`), whose message carries the link. A past text of a dotted
+  article whose address is not resolved is that error: the index links the current version only
+- A page that declares no number (an act with no articles) is not judged
+- The comment also says which text of the act it is (`flagTipoArticolo`): an annex's article (`;262:2~art1`)
+  answered with the act's own of the same number is another article too. Not the reverse
+- Only the session the wrong page was read in is left (`_read_in`), and it is retired, not closed
+  (`ActSessions.retire`, five minutes): `/fetch_article_text` reads its articles together, and closing
+  a session under another reader refused right articles. Past
+  texts are read in the shared session, whose Normattiva cookies are dropped instead (`forget_cookies`)
+
 ## The Akoma Ntoso export
 
 - `akn_parser.py` / `akn_fetch.py` — Normattiva's Akoma Ntoso export.

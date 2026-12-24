@@ -68,7 +68,7 @@ def generate_urn(
     if article and '-' in article:
         parts = article.split('-')
         article = parts[0]
-        extension = parts[1]
+        extension = ''.join(parts[1:])  # «60-bis.4-bis» is ~art60bis.4bis
 
     # Handle EURLEX cases - not supported locally, return None
     if normalized_act_type.lower() in EURLEX:

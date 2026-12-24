@@ -147,5 +147,14 @@ A trimmed capture of 2026-10-30, for reading one part (`NormattivaScraper.read_p
   index's current version, captured on 2026-11-28: the version repealed from 1 January 2027, the
   one the undated whole page shows (`dpr131_1986_art3_undated_abrogato_2027_trimmed.html`).
 
+Captures of 23 December 2026, for text the reader lost (`normattiva_completeness.py`,
+`tests/test_normattiva_completeness.py`): `div.bodyTesto` as served, wrapped in `<html><body>`.
+
+- `art533_cpp_first_comma_before_commi_trimmed.html` — the first comma in `article-pre-comma-text-akn`.
+- `art280_cpp_rubrica_before_commi_trimmed.html` — the rubrica there instead.
+- `art420_cpp_link_across_rubrica_trimmed.html`, `art129bis_cpp_link_across_insertion_trimmed.html`,
+  `art560_cpp_replaced_notice_trimmed.html`, `art452quaterdecies_cp_link_across_insertion_trimmed.html` — a link
+  that opens before a block and closes inside it: `html.parser` closes the block, and all it holds, there.
+
 The extractor's output for every file here is frozen (CLAUDE.md gotcha 23:
 `article_text` is the offset space of every stored highlight and note).

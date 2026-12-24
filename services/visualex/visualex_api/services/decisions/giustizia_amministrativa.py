@@ -386,6 +386,18 @@ def kind_of(result: Result) -> str | None:
     return m.group(1).lower() if m else None
 
 
+def named_section(raw: str | None) -> str | None:
+    """The section a reference names, as `section_of` writes one («vi» → «VI», «Ad. plen.» → «plenaria»); None when it
+    names none the reader can read."""
+    text = re.sub(r"[\s.]", "", raw or "").upper()
+    if "PLEN" in text:
+        return "plenaria"
+    m = re.fullmatch(r"([IVX]{1,4})(?:-?(BIS|TER|QUATER))?", text)
+    if not m or m.group(1) not in _ROMAN[1:]:
+        return None
+    return m.group(1) + (f"-{m.group(2).lower()}" if m.group(2) else "")
+
+
 def is_parere(kind: str) -> bool:
     """The Consiglio di Stato's advisory measures (PINTE, PARE, …): left out (D5)."""
     return kind.startswith("p")
@@ -396,9 +408,9 @@ def family_of(kind: str) -> str | None:
 
 
 def section_of(raw: str | None) -> str | None:
-    """«SEZIONE 6» → «VI», «SEZIONE 2Q» → «II-quater», «ADUNANZA PLENARIA» → «plenaria»; None otherwise."""
+    """«SEZIONE 6» → «VI», «SEZIONE 2Q» → «II-quater», «SEZIONE P» → «plenaria»; None otherwise."""
     text = (raw or "").strip().upper()
-    if "PLENARIA" in text:
+    if "PLENARIA" in text or text == "SEZIONE P":  # «SEZIONE P» is how the portal writes it
         return "plenaria"
     m = _SECTION.match(text)
     if not m or not 1 <= int(m.group(1)) <= 10:
@@ -407,6 +419,11 @@ def section_of(raw: str | None) -> str | None:
     if suffix and suffix not in _SUFFIX:
         return None
     return _ROMAN[int(m.group(1))] + (f"-{_SUFFIX[suffix]}" if suffix else "")
+
+
+#: The ECLI's suffix of the Adunanza plenaria («ECLI:IT:CDS:2018:5APLE»). The plenary numbers its decisions apart, from
+#: 1 each year, so a section's sentenza and a plenary one share a number.
+PLENARY_KIND = "aple"
 
 
 def published_on(document: bytes | str) -> str | None:
@@ -430,7 +447,8 @@ def to_decision(result: Result, corte: str, sede: str | None, testo: dict[str, s
         return None
     return Decision(
         identita=Identity(corte, result.numero, result.anno, sede=sede if corte == "tar" else None, provvedimento=kind),
-        sezione=section_of(result.sezione),
+        # the kind names the plenary too, should the portal write its section another way
+        sezione=section_of(result.sezione) or ("plenaria" if kind == PLENARY_KIND else None),
         tipo=family_of(kind),
         data_deposito=published,
         ecli=result.ecli,

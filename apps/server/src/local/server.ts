@@ -14,6 +14,7 @@ import { onlineStatus } from './onlineStatus';
 import { wipeRoute } from './wipe';
 import { accountRoutes, type AccountOptions } from './account';
 import { mcpRoutes, type McpChannel } from './mcp';
+import { appUpdates, updatesRoute } from './updates';
 
 /**
  * The page's policy. The window loads http://127.0.0.1, so this header is the page's only policy: the production
@@ -106,6 +107,8 @@ export function buildLocalServer({ port, webDir, launchSecret, profileId, versio
   if (shellLine) local.use(wipeRoute({ write: shellLine, prepare: prepareWipe }));
   // Connecting an account on LexCraft online (T201): the choices, the sign-out, the sources; behind the same guards.
   if (shellLine && account) local.use(accountRoutes({ ...account, write: shellLine }));
+  // «Cerca aggiornamenti» (Guglielmo, 23 Dec 2026): the shell looks and answers; behind the same guards.
+  if (shellLine) local.use(updatesRoute({ available: appUpdates(), write: shellLine }));
   // The page's view of the connected AI applications, behind the same guards: it asks, the shell's dialog decides.
   // They read the file, so they wait for it as the app does.
   const mcpPage = whenReady(ready, mcpRoutes(mcp));

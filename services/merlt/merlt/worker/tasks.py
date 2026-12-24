@@ -21,7 +21,7 @@ import structlog
 from merlt.core.legal_knowledge_graph import LegalKnowledgeGraph
 from merlt.pipeline.visualex import NormaMetadata
 from merlt.storage.graph.schema import canonical_urn
-from merlt.utils.article_suffixes import ARTICLE_SUFFIX_ALTERNATION
+from merlt.utils.article_suffixes import ARTICLE_ORDINAL_SOURCE
 from merlt.utils.text_op import normalize_act_type
 from merlt.worker.config import merlt_config_from_env
 
@@ -62,7 +62,7 @@ _ARTICLE_URN_RE = re.compile(
     r"(?::(?P<date>\d{4}(?:-\d{2}-\d{2})?))?"
     r"(?:;(?P<number>\d+[a-z]*))?"
     r"(?::(?P<annex>\d+))?"
-    r"~art(?P<article>\d+[a-z]*(?:\.\d+)?)"
+    r"~art(?P<article>\d+(?:\.\d+)?[a-z]*(?:\.\d+[a-z]*)?)"
 )
 
 _ANNEX_TAIL_RE = re.compile(r":\d+$")
@@ -74,7 +74,7 @@ _ANNEX_TAIL_RE = re.compile(r":\d+$")
 # solved: "135viciessemel" -> "135-viciessemel" passes the identity check, but
 # VisuaLex keys that article "135-vicies-semel", so its existence check answers
 # 404 (before, a 400); that needs urngenerator to read every hyphen.
-_JOINED_SUFFIX_RE = re.compile(r"^(\d+)(?=(?:" + ARTICLE_SUFFIX_ALTERNATION + r"))")
+_JOINED_SUFFIX_RE = re.compile(r"(\d)(?=" + ARTICLE_ORDINAL_SOURCE + r")")
 
 
 class UrnNotIngestible(ValueError):

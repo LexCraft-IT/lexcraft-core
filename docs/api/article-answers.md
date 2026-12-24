@@ -87,6 +87,15 @@ parziale: commi 1-100 di 1364 (diviso in 14 parti)», or «commi 701-800 di 1364
 (`normattiva_parts.partial_notice`). The page is read once for both (`_page_extras_for`), and one reader's failure
 leaves the other's answer.
 
+`testo_mancante` says that the text lacks words the page prints as the article: `"testo"` (a comma, or part of
+one; `testo_parziale` is then true, with `parti` `[]`) or `"rubrica"` (the rubrica alone; `testo_parziale` stays as
+it was). Absent when the text is whole or the page cannot be read. `normattiva_completeness.missing_text` reads the
+raw `div.bodyTesto` a second time, with no knowledge of its layout, and looks for each run of text in the served
+one; the act's preamble, its closing, the editorial notes and the update notes are not the article. The answer is about the page: a text kept in
+memory from an older page differs from it and lacks nothing. Measured on
+23 December 2026 on the 6,353 articles of the five codes and the Constitution: 16 «testo», 83 «rubrica», all in the
+c.p.p. but one, and no comma of the AKN exports missing from a text it calls whole. A client says so and links the source.
+
 ## Validity
 
 `validity` rides next to `article_text` in `/stream_article_text`,
@@ -149,7 +158,8 @@ range, or a whole act, whose index `get_tree` could not read answers
 `article_input_error`), everything else 500, except `/fetch_decision`,
 whose handler answers every failure with `esito` and never with the exception's text.
 The body is `{"error": <message>, "code": <code>}` (T172): each class of `exceptions.py` names its code —
-`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, and `article_not_in_act`
+`bad_request`, `not_found`, `rate_limited`, `index_unavailable`, `wrong_article` (503: Normattiva answered another
+article's page, which is never served, `normattiva-pages.md`), and `article_not_in_act`
 (`ArticleNotInActError`, a `ResourceNotFoundError`: no asked article is in the act or in the part named) —
 and an exception of no `VisuaLexError` class is `internal_error`. The web words its notice from the code (what
 happened, why, what to do), never from the status alone; the message stays as it was, which the server's

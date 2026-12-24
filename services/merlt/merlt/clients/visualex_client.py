@@ -88,6 +88,9 @@ class ArticleResult:
     # names ("701-800", G-387 (a)), else the first.
     parti: Optional[List[Dict[str, Any]]] = None
     testo_parziale: bool = False
+    # "testo" when the page prints words of the article the text lacks, "rubrica" when only
+    # its rubrica is missing; None for a whole text and for an answer from before the field.
+    testo_mancante: Optional[str] = None
     # Scan A.7: "akn" when VisuaLex could not read Normattiva's HTML and served the AKN
     # export instead. Not the article's text (root CLAUDE.md, rule 23): never stored
     # (`get_document` refuses it); a model may read it. "html" otherwise, and for an
@@ -105,6 +108,8 @@ def partial_text_notice(result: ArticleResult) -> str:
     part served is the one `norma_data.parte` names («commi 701-800 di 1364»), else the first."""
     if not result.testo_parziale:
         return ""
+    if result.testo_mancante == "testo":  # not a split: words of the article are missing
+        return "testo incompleto: manca una parte dell'articolo, leggerlo su Normattiva"
     asked = (result.norma_data or {}).get("parte")
     parte = asked if isinstance(asked, str) and asked else None
     parts = [p for p in result.parti or [] if isinstance(p, dict) and p.get("commi_dal") and p.get("commi_al")]
@@ -403,6 +408,7 @@ class VisuaLexClient:
                         note_nel_testo=item.get("note_nel_testo") is True,
                         parti=item.get("parti") if isinstance(item.get("parti"), list) else None,
                         testo_parziale=item.get("testo_parziale") is True,
+                        testo_mancante=item.get("testo_mancante") if item.get("testo_mancante") in ("testo", "rubrica") else None,
                         text_source="akn" if item.get("text_source") == "akn" else "html",
                     ))
             return results

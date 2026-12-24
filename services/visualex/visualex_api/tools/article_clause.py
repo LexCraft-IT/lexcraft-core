@@ -23,7 +23,8 @@ _ORDINAL = r"(?:primo|secondo|terzo|quarto|quinto|sesto|settimo|ottavo|nono|deci
 # sentence's («secondo periodo», «secondo la Corte»), never a paragraph; and an
 # ordinal before «periodo» is a sentence of the paragraph, not another paragraph.
 _ORDINAL_ITEM = _ORDINAL + r"(?!\s++periodo\b)"
-_DIGITS = r"\d+(?:\s*+(?:-\s*+)?" + _SUFFIX + r")?"
+# «comma 3-bis.1» too: read up to the ordinal, the «.1» was left among the act's words.
+_DIGITS = r"\d+(?:\s*+(?:-\s*+)?" + _SUFFIX + r"(?:\.\d{1,2}(?![\d/]))?)?"
 _SEPARATOR = r"\s*+(?:,|\be\b)\s*+"
 _LEAD = r"\s*+(?:,\s*+)?"
 

@@ -35,3 +35,17 @@ ARTICLE_ORDINAL_SUFFIXES = (
 # before "terdecies" would claim the head of the longer word. A pattern that embeds it
 # must close the group (a boundary or a fixed continuation).
 ARTICLE_SUFFIX_ALTERNATION = "|".join(sorted(ARTICLE_ORDINAL_SUFFIXES, key=len, reverse=True))
+
+# One article's number, the dotted ones included: «648-ter.1» and «601.1» c.p., «473-bis.12» c.p.c., «60-bis.4-bis»
+# TUF. A reader that stops at the dot names another article (art. 648-ter is another crime). The rule is the API's
+# (`services/visualex/visualex_api/tools/article_suffixes.py`): two digits at most, never part of a date. The
+# ordinals of two words («135 sex decies»), or in one the table lacks («126 viciesbis»), are read whole too. The
+# underscore is the graph's and the exports' own separator. No group of its own; use it with re.IGNORECASE.
+_DOTTED = r"(?:\.\d{1,2}(?![\d/]|\.\d))"
+_COMPOUND = (r"(?:bis|sex|septies|octies|novies)[\s-]decies|unvicies|duovicies"
+             r"|(?:vicies|tricies|quadragies)[\s-]?(?:semel|bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies)")
+ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + ARTICLE_SUFFIX_ALTERNATION + r")(?![^\W\d_])"
+_ORDINAL = ARTICLE_ORDINAL_SOURCE
+ARTICLE_NUMBER_SOURCE = (
+    r"\d+" + _DOTTED + r"?(?:[\s_]*(?:-\s*)?" + _ORDINAL + r"(?:" + _DOTTED + r"(?:[\s_-]?" + _ORDINAL + r")?)?)?"
+)

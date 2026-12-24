@@ -42,7 +42,8 @@ API's list, unless the text already holds them, `note_nel_testo`; `avviso_note` 
 verificare su Normattiva» when some could not be read; `assistant/entryText.ts` `updateNotesOf`, a malformed note
 counted as not read), `avviso_testo_parziale` when the text is one part of an article Normattiva splits («testo
 parziale: commi 1-100 di 1364 (diviso in 14 parti)», G-387, `partialNoticeOf`; for a part stored as an entry, the part
-served: «commi 701-800 di 1364»), and the glosses this application proposed still `proposed`, as the model wrote them (`glosse: [{ testo,
+served: «commi 701-800 di 1364»; «testo incompleto: …» when the API says words of the article are missing,
+`testo_mancante: "testo"`), and the glosses this application proposed still `proposed`, as the model wrote them (`glosse: [{ testo,
 nota }]`; never the user's marks, a saved coloured proposal, a state, a comment, an edit or moved boundaries).
 
 ### Proposing glosses
