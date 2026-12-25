@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { ensureIngestionJob } from '../../../../src/services/merlt/lazyIngest';
 import type { GraphClient, IngestArticleResponse } from '../../../../src/services/merlt/graphClient';
 import { prisma, createTestUser, request, app, type TestUser } from '../../../helpers';
@@ -249,5 +249,23 @@ describe('ensureIngestionJob per-article key and per-user rows', () => {
     expect((await prisma.merltIngestionJob.findUnique({ where: { id: mirror.id } }))?.status).toBe(
       'timeout'
     );
+  });
+});
+
+describe('ensureIngestionJob when MERL-T cannot be reached', () => {
+  it('keeps the job and logs its id, never the address a user sent', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const client = { ingestArticle: async () => { throw new Error('down'); } } as unknown as GraphClient;
+      const result = await ensureIngestionJob(prisma, client, `${URN}%s%d`, user.id);
+      expect(result).toMatchObject({ status: 'pending', created: true });
+      const lines = log.mock.calls.map((call) => call.map(String).join(' ')).filter((line) => line.includes('merlt lazy ingest'));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain(result.jobId);
+      expect(lines[0]).not.toContain('urn:');
+      expect(lines[0]).not.toContain('%s');
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -12,9 +12,12 @@ import { z } from 'zod';
  * BFF to MERL-T's internal node/edge property layout.
  */
 
+/** An article's address as a user sends it: the same limit as the reader's (`routes/lingoArticolo.ts`). */
+export const MAX_ARTICLE_URN = 600;
+
 // POST /api/merlt/graph/ingest — body sent by the frontend.
 export const ingestRequestSchema = z.object({
-  urn: z.string().min(1, 'urn is required'),
+  urn: z.string().min(1, 'urn is required').max(MAX_ARTICLE_URN),
 });
 export type IngestRequest = z.infer<typeof ingestRequestSchema>;
 
