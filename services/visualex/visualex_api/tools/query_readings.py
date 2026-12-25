@@ -22,16 +22,18 @@ from typing import Callable, Optional
 
 from .act_beside_name import ACT_SOURCE, CONTRACTS, OWN, VERSIONS, version_in
 from .act_identity import NUMBERED_ACT_TYPES, identifies_act
-from .act_resolver import AMBIGUOUS_NAMES, act_typed_with, ambiguous_act, known_act_names, resolve_atto
+from .act_resolver import AMBIGUOUS_NAMES, act_typed_with, ambiguous_act, known_act_names
 from .alias_resolver import get_all_presets
 from .article_clause import ARTICLE_CLAUSE_SOURCE
-from .article_suffixes import ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION
+from .article_suffixes import ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, NUMBER_GOES_ON
 from .map import ANNEX_SIGLE, NORMATTIVA_SEARCH
 from .nl_parser import build_eu_act_pattern
 from .sources import cite_act, cite_article
 
 # As `parse_nl_query`: longer words are no citation.
 MAX_CHARS = 500
+# How far before an act the words that tie it to an article or to another act are looked for.
+_NEAR = 160
 MAX_CHOICES = 8
 
 Reader = Callable[[str], tuple[Optional[dict], Optional[str]]]
@@ -60,6 +62,9 @@ _MORE_NAMES = {
     "stat. lav.": "st. lav.", "statuto lav.": "st. lav.", "ord. pen.": "ordinamento penitenziario", "c. cons.": "codice del consumo", "cod. cons.": "codice del consumo",
 }
 
+# Acts the tables do not read: beside another one they are a second citation all the same.
+_UNREAD = ("cedu", "convenzione edu", "convenzione europea dei diritti dell'uomo", "ccnl")
+
 
 def _key(name: str) -> str:
     return re.sub(r"[.\s]", "", name.lower().replace("’", "'"))
@@ -68,6 +73,8 @@ def _key(name: str) -> str:
 def _spelled(name: str) -> str:
     """A name as people type it: every dot left out, or all of them followed by a space («c. p. c.»)."""
     name = re.sub(r"\s+", " ", name.strip().lower().replace("’", "'"))
+    if re.fullmatch(r"[a-z]{2,5}", name) and name not in ("cost", "mica", "dora", "prel"):
+        return r"\.?".join(name) + r"\.?"  # «cpi», «c.p.i.»
     loose = re.sub(r"\\\.(?:\\ )?(?=.)", r"\\.? ?", re.escape(name)) if " " in name else re.escape(name).replace(r"\.", r"\.?")
     loose = re.sub(r"\\\.$", r"\\.?", loose)
     spaced = r"\. ".join(re.escape(p) for p in name.rstrip(".").split(".")) + r"\." if "." in name and " " not in name else ""
@@ -86,8 +93,8 @@ def _names() -> dict[str, str]:
 @lru_cache(maxsize=1)
 def _mention() -> re.Pattern:
     kinds = {k.lower() for k, v in NORMATTIVA_SEARCH.items() if v.lower() in NUMBERED_ACT_TYPES} - {"l"}
-    known = {n.lower() for n in [*known_act_names(), *get_all_presets(), *ANNEX_SIGLE.values()]} | set(_MORE_NAMES) | set(AMBIGUOUS_NAMES)
-    typed = "|".join(_spelled(n) for n in sorted(known, key=lambda n: (-len(n), n)) if _key(n) in _names() or n in AMBIGUOUS_NAMES)
+    known = {n.lower() for n in [*known_act_names(), *get_all_presets(), *ANNEX_SIGLE.values()]} | set(_MORE_NAMES) | set(AMBIGUOUS_NAMES) | set(_UNREAD)
+    typed = "|".join(_spelled(n) for n in sorted(known, key=lambda n: (-len(n), n)) if _key(n) in _names() or n in AMBIGUOUS_NAMES or n in _UNREAD)
     bare = "|".join(_spelled(k) for k in sorted(kinds, key=lambda n: (-len(n), n)))
     return re.compile(
         r"(?P<number>" + ACT_SOURCE + r"|" + build_eu_act_pattern() + r")"
@@ -97,9 +104,11 @@ def _mention() -> re.Pattern:
 
 
 _ITEM = ARTICLE_NUMBER_SOURCE + r"(?![\d/])"
-_NEXT = _ITEM + r"(?! ?[°º]| (?:comma|co\.))"
+# «2 comma» counts a paragraph, «9 co. 1» is an article with one.
+_NEXT = _ITEM + r"(?! ?[°º]| (?:comma|co\.)(?! ?\d))"
 _OF = r"(?: ?,)? ?(?:del(?:la |lo |l['’] ?| ))?"
 _HEAD = re.compile(r"(?<![\w.])(?P<art>artt?\.? ?|articol[oi] )(?P<rest>" + _ITEM + r"(?:(?: ?, ?| ed? | ?- ?)" + _NEXT + r")*" + ARTICLE_CLAUSE_SOURCE + r")", re.IGNORECASE)
+_LISTED = _ITEM + r"(?:(?: ?, ?| ed? | ?- ?)" + _NEXT + r")*"
 _BARE = r"(?P<rest>" + _ITEM + r"(?:(?: ?, ?| ed? )" + _NEXT + r")*" + ARTICLE_CLAUSE_SOURCE + r")"
 # «2043 c.c. e 2059 c.c.», «… c.c. e 2059»: a number that can only be an article.
 _BARE_BEFORE = re.compile(r"(?:^|[,;(] ?|\be ?(?=\d)|\bed |\bo(?:vvero|ppure)? |\bex )" + _BARE + _OF + r"$", re.IGNORECASE)
@@ -112,11 +121,11 @@ _THE_SAME = re.compile(r"[ ,(\[–-]*(?:(?:di cui |approvat[oa] )(?:al(?:la|l['�
 _OF_ITS_ARTICLE = r"(?:(?:artt?\.? ?|articol[oi] )" + _ITEM + ARTICLE_CLAUSE_SOURCE + _OF + r")?"
 _BY = r"da(?:l|lla|ll['’]|gli|i|lle)? ?(?:successiv[oa] )?" + _OF_ITS_ARTICLE + r"$"
 _AMENDED_BY = re.compile(
-    r"[ ,(]*(?:(?:da ultimo |poi )?(?:così )?come |così |poi |quale |nel testo )?(?:mod(?:if)?\.|(?:modificat|sostituit|introdott|aggiunt|inserit|novellat)[oaie])"
+    r"(?<![ ,(])[ ,(]*+(?:(?:da ultimo |poi )?(?:così )?come |così |poi |quale |nel testo )?(?:mod(?:if)?\.|(?:modificat|sostituit|introdott|aggiunt|inserit|novellat)[oaie])"
     r"(?: ed? integrat[oaie])?,?(?: (?:da ultimo|in ultimo|poi|successivamente),?)? (?:ad opera (?:del(?:la |l['’]|) ?" + _OF_ITS_ARTICLE + r"|dell['’] ?" + _OF_ITS_ARTICLE + r")$|" + _BY + ")", re.IGNORECASE)
 _AND_BY = re.compile(r" ?(?:,|,? ed?|,? e poi|,? nonché) " + _BY, re.IGNORECASE)
 _CONVERTED = re.compile(
-    r"[ ,()]*(?:come |poi )?(?:conv\.|conv(?= )|convertit[oa]\b)(?:[ ,(]*(?:con\b|mod(?:if)?\.|modif\b|modificazion[ei]\b|modifiche\b|in\b|nella\b|nell['’]|dalla\b|dall['’]|"
+    r"(?<![ ,()])[ ,()]*+(?:come |poi )?(?:conv\.|conv(?= )|convertit[oa]\b)(?:[ ,(]*(?:con\b|mod(?:if)?\.|modif\b|modificazion[ei]\b|modifiche\b|in\b|nella\b|nell['’]|dalla\b|dall['’]|"
     r"legge\b|(?:artt?\.? ?|articolo )" + _ITEM + ARTICLE_CLAUSE_SOURCE + r"(?: ?,)? della\b))*[ ,)]*", re.IGNORECASE)
 _NOTHING_NAMED = re.compile(
     r"(?:[ ,;.()°º\d-]|\b(?:ed?|o|nonché|comm[ai]|co|c|nn?|numer[oi]|lett|letter[ae]|[a-z]\)|periodo|capoverso|cpv|par|ss|segg?|seguenti|ex|v|cfr|"
@@ -144,6 +153,8 @@ class _Head:
     start: int
     end: int
     rest: str
+    # «art.» is written before it, not only its number.
+    said: bool = True
 
 
 def _acts(words: str, reader: Reader) -> tuple[list[_Act], list[tuple[int, int]]]:
@@ -153,10 +164,10 @@ def _acts(words: str, reader: Reader) -> tuple[list[_Act], list[tuple[int, int]]
         text, end = m.group(0), m.end()
         if m["name"]:
             key = _key(m["name"])
-            if (key in _ALSO_WORDS or key == "costituzione" and _AN_APPEARANCE.match(words, end)) and not _AFTER_AN_ARTICLE.search(words[:m.start()]):
+            if (key in _ALSO_WORDS or key == "costituzione" and _AN_APPEARANCE.match(words, end)) and not _AFTER_AN_ARTICLE.search(words, max(0, m.start() - _NEAR), m.start()):
                 common.append((m.start(), end))
                 continue
-            text = m["name"] if ambiguous_act(m["name"]) else _names()[key] + (m["version"] or "")
+            text = m["name"] if ambiguous_act(m["name"]) else _names().get(key, m["name"]) + (m["version"] or "")
         read = reader(text)[0]
         kind = str((read or {}).get("act_type") or "").casefold()
         pair = (str((read or {}).get("act_number") or ""), str((read or {}).get("date") or "")[:4])
@@ -176,18 +187,18 @@ def _heads(words: str, acts: list[_Act]) -> list[_Head]:
     heads = [_Head(m.start(), m.end(), m["rest"]) for m in _HEAD.finditer(words) if free(m.start(), m.start("rest") + 1, [])]
     for i, act in enumerate(acts):
         since = acts[i - 1].end if i else 0
-        bare = _BARE_BEFORE.search(words[since:act.start])
+        bare = _BARE_BEFORE.search(words, max(since, act.start - _NEAR), act.start)
         # «artt. 2, comma 1, e 13 c.p.», never «art. 61 n. 1 bis e 2 c.p.»: after an article, only past a comma.
-        led = words[:since + bare.start("rest")].rstrip() if bare else ""
+        led = words[:bare.start("rest")].rstrip() if bare else ""
         led = led[:-2].rstrip() if led.endswith(" e") else led
-        if bare and any(h.start >= since and h.end <= since + bare.start("rest") for h in heads) and not led.endswith(","):
+        if bare and any(h.start >= since and h.end <= bare.start("rest") for h in heads) and not led.endswith(","):
             continue
-        if bare and free(since + bare.start("rest"), since + bare.end("rest"), heads):
-            heads.append(_Head(since + bare.start("rest"), since + bare.end("rest"), bare["rest"]))
+        if bare and free(bare.start("rest"), bare.end("rest"), heads):
+            heads.append(_Head(bare.start("rest"), bare.end("rest"), bare["rest"], False))
     for act in acts:
         after = _BARE_AFTER.match(words, act.end)
         if after and heads and heads[0].start < act.start and free(after.start("rest"), after.end("rest"), heads):
-            heads.append(_Head(after.start("rest"), after.end("rest"), after["rest"]))
+            heads.append(_Head(after.start("rest"), after.end("rest"), after["rest"], False))
     return sorted(heads, key=lambda h: h.start)
 
 
@@ -218,7 +229,7 @@ def _one_less(words: str, acts: list[_Act], heads: list[_Head], day: Optional[da
         first = i
         while first > 1 and _AND_BY.fullmatch(words[acts[first - 1].end:acts[first].start]):
             first -= 1
-        led = _AMENDED_BY.search(words[:acts[first].start])
+        led = _AMENDED_BY.search(words, max(0, acts[first].start - _NEAR), acts[first].start)
         if led and led.start() >= acts[first - 1].end:
             if acts[first - 1].several:
                 continue
@@ -314,6 +325,9 @@ def _alone(words: str, acts: list[_Act], heads: list[_Head], reader: Reader) -> 
     """The words left with one act, or that act and its article where the reader does not follow the rest («cod. cons.»)."""
     if not acts or not heads or reader(words)[0]:
         return words
+    listed = re.match(_LISTED, heads[0].rest, re.IGNORECASE).group(0)
+    if re.search(r",| ed? ", listed):
+        return f"artt. {listed} {acts[0].text}"
     clause = _CLAUSE.match(words, acts[0].end).group(0) if heads[0].start < acts[0].start else ""
     return f"art. {heads[0].rest} {acts[0].text}{clause}"
 
@@ -333,7 +347,17 @@ def readings(query: str, reader: Reader, day: Optional[date] = None) -> tuple[Op
             continue
         heads = _heads(words, acts)
         if len(acts) < 2 and len(heads) < 2:
-            return (query if words == typed else _alone(words, acts, heads, reader)), []
+            if words != typed:
+                return _alone(words, acts, heads, reader), []
+            # «art. 166 c.p.c. del convenuto»: the reader stops at the words after a code; the citation is one all the same.
+            # Never past a number left over, which may be another act's («jobs act n. 22/2015») or another article.
+            named = len(acts) == len(heads) == 1 and heads[0].said and not acts[0].numbered and acts[0].kind != "costituzione"
+            left = "".join(c if not any(x.start <= i < x.end for x in (*acts, *heads)) else " " for i, c in enumerate(words)) if named else "0"
+            return (_alone(words, acts, heads, reader) if not re.search(r"\d", left) and not NUMBER_GOES_ON.match(words, heads[0].end) else query), []
+        if len(acts) == 1 and heads[0].said and not any(h.said for h in heads[1:]) and all(h.start < acts[0].start for h in heads):
+            # «artt. 2, comma 1, e 3 Cost.»: a list, as «artt. 2 e 3 Cost.».
+            numbers = [re.match(_LISTED, h.rest, re.IGNORECASE).group(0) for h in heads]
+            return f"artt. {', '.join(numbers)} {acts[0].text}", []
         shorter = _one_less(words, acts, heads, day)
         if shorter is None or shorter == words:
             break
@@ -344,4 +368,4 @@ def readings(query: str, reader: Reader, day: Optional[date] = None) -> tuple[Op
     if every and len(choices) == 1:
         parsed = choices[0]["parsed"]
         return f"art. {parsed['article']} {acts[0].text}" if parsed.get("article") else acts[0].text, []
-    return None, choices if 1 < len(choices) <= MAX_CHOICES else []
+    return None, choices if len(choices) <= MAX_CHOICES else []

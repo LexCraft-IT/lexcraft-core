@@ -42,9 +42,9 @@ TIED_SOURCE = r"(?: ?,)? ?(?:[(\[] ?)?(?:(?:di cui |approvat[oa] |emanat[oa] |ad
 _TIED = re.compile(TIED_SOURCE + r"$", re.IGNORECASE)
 _NEAR = re.compile(r" ?,? ?$")
 _AMENDED = re.compile(
-    r"[ ,(]*(?:come |così come |nel testo )?(?:mod(?:if)?\.|modificat[oa]|sostituit[oa]|introdott[oa]|aggiunt[oa]|inserit[oa]|novellat[oa])"
+    r"(?<![ ,(])[ ,(]*+(?:come |così come |nel testo )?(?:mod(?:if)?\.|modificat[oa]|sostituit[oa]|introdott[oa]|aggiunt[oa]|inserit[oa]|novellat[oa])"
     r"(?: ed? integrat[oa])?(?: da ultimo)?(?: ad opera)? d(?:a|e)(?:l|lla|ll['’])? ?$", re.IGNORECASE)
-_AN_ARTICLE = re.compile(r"[ ,(]*art", re.IGNORECASE)
+_AN_ARTICLE = re.compile(r"(?<![ ,(])[ ,(]*+art", re.IGNORECASE)
 CONTRACTS, CRISIS = "codice dei contratti pubblici", "codice della crisi d'impresa e dell'insolvenza"
 _PRIVACY, _ROAD = "codice in materia di protezione dei dati personali", "codice della strada"
 # The acts each name has meant before the one of today, the last first: (number, year) → (type, day).

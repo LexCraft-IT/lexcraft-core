@@ -61,11 +61,11 @@ def test_one_article_beside_two_acts_opens_nothing():
     ("art. 337 cod. pen. e 186, comma 7, codice della strada", ["art. 337 c.p.", "art. 186, d.lgs. 30 aprile 1992, n. 285"]),
     ("artt. 589-bis cod. pen. e 186 del decreto legislativo 30 aprile 1992, n. 285 (Nuovo codice della strada)", ["art. 589-bis c.p.", "art. 186, d.lgs. 30 aprile 1992, n. 285"]),
     ("2043 c.c. e 2059 c.c.", ["art. 2043 c.c.", "art. 2059 c.c."]), ("art. 2043 c.c., art. 2059", ["art. 2043 c.c.", "art. 2059 c.c."]),
-    ("art. 3 e art. 24 della Costituzione", ["art. 3 Cost.", "art. 24 Cost."]), ("artt. 2, comma 1, e 13 c.p.", ["art. 2 c.p.", "art. 13 c.p."]),
-    ("artt. 2043, 2° comma, e 2059 c.c.", ["art. 2043 c.c.", "art. 2059 c.c."]), ("artt. 5, 6 n. 2, e 7 c.p.", ["artt. 5, 6 c.p.", "art. 7 c.p."]),
+    ("art. 3 e art. 24 della Costituzione", ["art. 3 Cost.", "art. 24 Cost."]),
     ("art. 5 d.lgs. 231 e art. 25 c.p.", ["art. 5 d.lgs. 231", "art. 25 c.p."]), ("c.c. e c.p.", ["c.c.", "c.p."]),
-    # Words that cannot be told: no row, and nothing opens.
-    ("art. 5 pippo e art. 7 c.c.", [])])
+    ("art. 5 l. 102/2023 c.p.i.", ["art. 5, l. n. 102 del 2023", "art. 5, d.lgs. 10 febbraio 2005, n. 30"]),
+    # One of the two cannot be told: its row is missing, and the other still waits to be chosen.
+    ("art. 5 pippo e art. 7 c.c.", ["art. 7 c.c."]), ("artt. 3 Cost. e 14 CEDU", ["art. 3 Cost."])])
 def test_the_rows(query, rows):
     assert read_norm_query(query)[0] is None
     assert [c["name"] for c in ambiguous_choices(query) or []] == rows
@@ -123,7 +123,9 @@ def test_every_code_beside_its_own_decree_is_the_code():
         (", conv.", ""), (", convertito con modificazioni dall'art. 1, comma 1, della", ""), (", conv. con modificazioni nella", ""), (", convertito con", ""))),
     ("art. 83 d.l. 17 marzo 2020, n. 18, convertito, con modificazioni, dalla l. 24 aprile 2020, n. 27", ("decreto legge", "18", "2020", "83")),
     # One list is one citation; a subject is no act.
-    ("artt. 2043 e 2059 c.c.", ("codice civile", None, "", "2043,2059")), ("art. 195 c.p.c. ctu", ("codice di procedura civile", None, "", "195")),
+    ("artt. 2043 e 2059 c.c.", ("codice civile", None, "", "2043,2059")), ("artt. 2, comma 1, e 13 c.p.", ("codice penale", None, "", "2,13")),
+    ("artt. 2043, 2° comma, e 2059 c.c.", ("codice civile", None, "", "2043,2059")), ("artt. 5, 6 n. 2, e 7 c.p.", ("codice penale", None, "", "5,6,7")),
+    ("artt. 360 e 9 co. 1 cpv c.p.c.", ("codice di procedura civile", None, "", "360,9")), ("art. 166 c.p.c. del convenuto", ("codice di procedura civile", None, "", "166")), ("art. 195 c.p.c. ctu", ("codice di procedura civile", None, "", "195")),
     ("art. 1571 c.c. locazioni abitative", ("codice civile", None, "", "1571")), ("art. 61 n. 1 bis e 2 c.p.", ("codice penale", None, "", "61"))])
 def test_what_opens_alone(query, expected):
     assert key(query) == expected
@@ -137,6 +139,11 @@ def test_a_day_is_never_an_acts_number(query, number, day):
     assert (found["act_number"], found["date"]) == (number, day)
 
 
+@pytest.mark.parametrize("query", ["art. 5 jobs act n. 22/2015", "art. 80 codice dei contratti n. 50", "artt. 360, comma 1, n. 3 e 366, comma 1, n. 6 c.p.c."])
+def test_a_number_left_over_is_not_passed_in_silence(query):
+    assert read_norm_query(query)[0] is None
+
+
 async def test_the_route_answers_the_rows_and_no_reading():
     import app as app_module
     controller = app_module.NormaController()
@@ -146,8 +153,17 @@ async def test_the_route_answers_the_rows_and_no_reading():
     assert [(c["parsed"]["article"], c["display"]) for c in answer["ambiguous"]] == [("7", "l. n. 241 del 1990"), ("2043", "c.c.")]
 
 
-def test_long_words_cost_no_backtracking():
-    started = time.perf_counter()
-    for words in ("art. 5 c.c. (" + "come modificato " * 30, "art. 1, comma 1, " * 28, "c. " * 160, "d.lgs. " * 70, "1 e " * 124, "(" * 499, " " * 9000 + "c.c.", "art. 1 c.c. e " * 35):
-        read_norm_query(words)
-    assert time.perf_counter() - started < 3
+@pytest.mark.parametrize("unit", ["( ", " ", ", ", ",( ", "1 e ", "art. 1, comma 1, ", "come modificato ", "modificato dall'art. 1 ", "conv. con mod. ", "c. ", "c.p. ", "d.lgs. ",
+                                  "31/03/", "codice dei ", "reg. ", "1-bis ", "art. 1 c.c. e ", "e dal ", "primo comma "])
+def test_the_time_grows_with_the_words(unit):
+    def cost(size):
+        words = ("art. 5 c.c. " + unit * size)[:size]
+        times = []
+        for _ in range(3):
+            started = time.perf_counter()
+            read_norm_query(words), ambiguous_choices(words)
+            times.append(time.perf_counter() - started)
+        return min(times)
+
+    assert cost(500) < 0.25
+    assert cost(20_000) < 0.5
