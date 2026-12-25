@@ -17,8 +17,9 @@ from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
 )
 from .alias_resolver import get_all_presets, resolve_alias, split_article
-from .act_beside_name import choose, former_code, split_name_and_act, version_of, written_first
+from .act_beside_name import former_code
 from .nl_parser import parse_nl_query, read_article_clause
+from .query_readings import readings
 from .recital_clause import split_recital_clause
 from .regional_law import local_law
 from .sources import cite_act
@@ -91,72 +92,26 @@ def _read_bare_article(query: str, day: Optional[date]) -> Optional[tuple[dict, 
     return {**params, "article": canonical_article_spelling(number)}, source
 
 
-_ASK = "ask"
-
-
-def _name_and_act(query: str, day: Optional[date] = None) -> Optional[tuple[str, dict, dict]]:
-    """(what stands, the name's reading, the act's) for a code's name followed by another act written in full
-    (`act_beside_name`): "name", "act" or "ask". None for every other query, two articles included."""
-    words = " ".join(query.split())
-    split = split_name_and_act(words) if len(words) <= _BARE_MAX else None
-    if split is None:
-        return None
-    head, rest, act, amending = split
-    if not _ARTICLE_HEAD.search(rest) or len(re.findall(r"\bart(?:icol[oi]|t?\.)", rest, re.IGNORECASE)) > 1:
-        return None
-    named, _ = _read_named(head, day)
-    if not named or not named.get("act_type") or named.get("annex"):
-        return None
-    stands = choose(named, act)
-    if stands is None:
-        return None
-    params, _ = _read_named(rest, day)
-    if not params or not params.get("article") or params.get("act_type") != named["act_type"]:
-        return None
-    clause = {k: v for k, v in params.items() if k in ("article", "comma", "parte")}
-    return "name" if amending else stands, params, {**version_of(str(named["act_type"]), act).params(), **clause}
-
-
-def name_beside_act(query: str, day: Optional[date] = None) -> Optional[tuple[dict, dict]]:
-    """(the reading that stands, the other one) for a code's name and another act side by side; None when there are not
-    two. The caller asks when it knows that the first has no such article."""
-    found = _name_and_act(query, day)
-    if found is None or found[0] in (_ASK, "same"):
-        return None
-    return (found[1], found[2]) if found[0] == "name" else (found[2], found[1])
-
-
-def _the_act_beside_the_code(query: str, params: dict) -> dict:
-    """The act written before a code's name, or the version of it that the number typed with the name says."""
-    if params.get("annex") or len(re.findall(r"\bart(?:icol[oi]|t?\.)", query, re.IGNORECASE)) > 1:
-        return params
-    code = str(params.get("act_type") or "")
-    act = former_code(code, params.get("act_number"), params.get("date")) or written_first(" ".join(query[:_BARE_MAX].split()), code)
-    if act is None:
-        return params
-    read = act.params()
-    if str(params.get("date") or "").startswith(f"{act.year}-"):
-        read["date"] = params["date"]
-    return {**{k: v for k, v in params.items() if k != "notice"}, **read}
+def _version_typed(params: dict) -> dict:
+    """«codice dei contratti pubblici 50/2016»: the version of the name that the number typed with it says."""
+    act = None if params.get("annex") else former_code(str(params.get("act_type") or ""), params.get("act_number"), params.get("date"))
+    return {**{k: v for k, v in params.items() if k != "notice"}, **act.params()} if act else params
 
 
 def _read(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
-    beside = _name_and_act(query, day)
-    if beside is not None:
-        stands, name, act = beside
-        if stands == _ASK:
-            return None, None
-        if stands == "act":
-            return act, "nl_parser"
-        if stands == "same":
-            written = str((_read_named(query, day)[0] or {}).get("date") or "")
-            # The day written in full is kept.
-            return ({**name, "date": written} if written.startswith(f"{act['date'][:4]}-") else name), "alias"
-        other = f"{act['act_type']} n. {act['act_number']} del {act['date'][:4]}"
-        return {**name, "notice": name.get("notice") or f"È letto l’articolo dell’atto che hai nominato. Per quello dell’altro scrivi: art. {name['article']} {other}."}, "alias"
+    """The one citation of the words, or nothing where they hold more (`query_readings`): `ambiguous_choices` lists them."""
+    one, _ = _several(query, day)
+    return (None, None) if one is None else _read_one(one, day)
+
+
+def _several(query: str, day: Optional[date]) -> tuple[Optional[str], list[dict]]:
+    return readings(_names_in_full(query), lambda words: _read_one(words, day), day)
+
+
+def _read_one(query: str, day: Optional[date] = None) -> tuple[Optional[dict], Optional[str]]:
     params, source = _read_named(query, day)
     if params:
-        params = _the_act_beside_the_code(query, params)
+        params = _version_typed(params)
     # Only where the first reading named no article and no annex, and no numbered act: «codice appalti 2006»
     # is the d.lgs. 163/2006, «cpa allegato 1» the c.p.a.'s annex, never an article.
     if params is None or not (params.get("article") or params.get("annex")
@@ -229,7 +184,13 @@ _CONTRACTS_CODES = {"2006": "d.lgs. 12 aprile 2006, n. 163", "2016": "d.lgs. 18 
 _SHORT_LAW = re.compile(r"\bl\. ?(\d{2,3})\b(?! ?/| del\b|,? ?n\.? ?\d{3})", re.IGNORECASE)
 
 
+# «d. lgs. n. 33 del 2013», «d. l. 18/2020», «decreto del Presidente della Repubblica n. 380 del 2001»: left unread.
+_PRESIDENT = re.compile(r"\bdecreto del presidente della repubblica\b", re.IGNORECASE)
+_SPACED_DECREE = re.compile(r"\bd\. (?=(?:lgs|l|p\. ?r|p\. ?c\. ?m|m)\.)", re.IGNORECASE)
+
+
 def _names_in_full(query: str) -> str:
+    query = _PRESIDENT.sub("d.P.R.", _SPACED_DECREE.sub(lambda m: m[0][:2], query))
     words = _CONTRACTS_CODE.sub(lambda m: _CONTRACTS_CODES[m[1]], " ".join(query.split())) if len(query) <= _BARE_MAX else query
     if _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", words)):
         return words
@@ -304,26 +265,17 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
     return {**act, "recital": spec}, source
 
 
-def choices_of(*readings: dict) -> list[dict]:
-    """The readings to choose between, as `ambiguous_choices` gives them."""
-    choices = []
-    for each in readings:
-        label = cite_act({"tipo_atto": each["act_type"], "numero_atto": each.get("act_number"), "data": each.get("date")})
-        choices.append({"name": label, "parsed": {k: v for k, v in each.items() if k != "notice"}, "display": label})
-    return choices
-
-
 def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[dict]]:
     """The acts an ambiguous name could mean («art. 1 tua», «T.U.E.»), so the search can ask
     which: each as `{name, parsed, display}`, where `parsed` is the act's reading (with the
-    article, when one was typed) and `display` the act's citation. None when the query names no
-    ambiguous act."""
-    beside = _name_and_act(query, day)
-    if beside is not None and beside[0] == _ASK:
-        return choices_of(beside[1], beside[2])
-
+    article, when one was typed) and `display` the act's citation. The same for words that hold more
+    than one citation («art. 7 l. 241/1990 e art. 2043 c.c.»), where `name` is the whole citation
+    (`query_readings`). None when the query names one act."""
     if not query or not query.strip():
         return None
+    one, several = _several(query, day)
+    if one is None:
+        return several or None
     with_comma = _ARTICLE_AND_COMMA.match(query.strip())
     if with_comma:
         article, name = canonical_article_spelling(with_comma.group(1)), with_comma.group(2)
