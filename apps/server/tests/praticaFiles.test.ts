@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach, afterAll } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, afterAll, vi } from 'vitest';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdtempSync, readFileSync, existsSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,6 +8,15 @@ import { delegated } from './delegatedHelper';
 import { deleteUserAccount } from '../src/lingo/deleteUserAccount';
 import { sweepExpiredTrash } from '../src/trash/trash';
 import { readPraticaFileContent } from '../src/pratica/fileStore';
+
+// What happens to a file while its reading waits for a turn: run after the request found the file, before its bytes load.
+const turn = vi.hoisted(() => ({ wait: async (): Promise<void> => {} }));
+vi.mock('../src/pratica/textThread', async (original) => {
+  const real = await original<typeof import('../src/pratica/textThread')>();
+  const readFileText: typeof real.readFileText = (person, load, mime, options) =>
+    real.readFileText(person, async () => { await turn.wait(); return load(); }, mime, options);
+  return { ...real, readFileText };
+});
 
 /** A case's act files (LC50): encrypted at rest, versions, trash, instructions, access log, owner only. */
 
@@ -265,6 +274,43 @@ describe('Pratica files', () => {
     expect((await request(app).delete(`${base}/${original.id}`).set(h)).status).toBe(204);
     expect(filesOnDisk()).toEqual([]);
     expect(await prisma.praticaFile.count()).toBe(0);
+  });
+
+  it('answers as not found a file trashed or deleted, or whose dossier is trashed, while its reading waits', async () => {
+    const { user, dossier } = await setup('pf-text-wait');
+    const h = authHeader(user);
+    const base = `/api/dossiers/${dossier.id}/files`;
+    const add = async (name: string): Promise<string> => (await upload(user, dossier.id, Buffer.from(SECRET), name)).body.file.id;
+    const [trashed, deleted, inDossier] = [await add('a.txt'), await add('b.txt'), await add('c.txt')];
+    const text = (id: string) => request(app).get(`${base}/${id}/text`).set(h);
+    const reads = () => prisma.praticaFileAccesso.count({ where: { azione: 'scaricamento' } });
+    const trash = async (id: string) => { expect((await request(app).post(`${base}/${id}/trash`).set(h)).status).toBe(200); };
+
+    const whole = await text(trashed);
+    expect(whole.status).toBe(200);
+    expect(whole.body.testo).toBe(SECRET);
+    expect(await reads()).toBe(1);
+
+    const meanwhile: Array<[string, string, () => Promise<void>]> = [
+      [trashed, 'File non trovato.', () => trash(trashed)],
+      [deleted, 'File non trovato.', async () => {
+        await trash(deleted);
+        expect((await request(app).delete(`${base}/${deleted}`).set(h)).status).toBe(204);
+      }],
+      [inDossier, 'Pratica non trovata.', async () => { expect((await request(app).delete(`/api/dossiers/${dossier.id}`).set(h)).status).toBe(200); }],
+    ];
+    try {
+      for (const [id, message, wait] of meanwhile) {
+        turn.wait = wait;
+        const res = await text(id);
+        expect({ status: res.status, text: JSON.stringify(res.body).includes(SECRET) }).toEqual({ status: 404, text: false });
+        expect(JSON.stringify(res.body)).toContain(message);
+      }
+    } finally {
+      turn.wait = async () => {};
+    }
+    // No text given out, no line in the access log.
+    expect(await reads()).toBe(1);
   });
 
   it('reads and writes the case instructions', async () => {

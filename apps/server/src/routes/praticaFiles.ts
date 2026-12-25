@@ -383,11 +383,17 @@ router.get('/:dossierId/files/:fileId/text', files, wrap(async (req, res) => {
   }
   const parte = parteQuery.parse(req.query.parte);
   const row = await ownFile(req, { deletedAt: null });
+  // Both looked up again when the reading's turn comes: a file trashed or deleted while it waited, alone or with its
+  // dossier (whose files keep their rows), is not read.
+  const load = async () => {
+    await new Promise<void>((resolve, reject) => ownDossier(req, res, (error?: unknown) => (error ? reject(error) : resolve())));
+    return readBlob(config, await ownFile(req, { deletedAt: null }));
+  };
   let text: string | null = null;
   let motivo: string | null = null;
   if (row.mime.startsWith('image/')) motivo = "È un'immagine: il testo non si estrae.";
   else if (row.mime !== PDF_MIME && !EXTRACTABLE.has(row.mime)) motivo = `Il testo di un file ${KIND[row.mime] ?? row.mime} non si estrae ancora: solo PDF, DOCX, ODT e TXT.`;
-  else ({ text, motivo } = await readFileText(req.user!.id, () => readBlob(config, row), row.mime));
+  else ({ text, motivo } = await readFileText(req.user!.id, load, row.mime));
   const parti = Math.max(1, Math.ceil((text?.length ?? 0) / TEXT_PAGE));
   if (parte > parti) throw new AppError(400, `Il testo ha ${parti} ${parti === 1 ? 'parte' : 'parti'}.`);
   if (text !== null) await prisma.praticaFileAccesso.create({ data: logLine(req, 'scaricamento', row.id) });
