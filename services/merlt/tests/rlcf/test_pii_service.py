@@ -34,6 +34,11 @@ def test_what_is_not_a_phone_number_stays():
     assert mask(text) == text
 
 
+def test_the_blanks_around_the_numbers_stay_as_written():
+    text = "a  b\t\n333  123\t4567 \u00a0 c\n\n+39  06 1234567\n d  "
+    assert mask(text) == "a  b[TELEFONO] \u00a0 c\n\n[TELEFONO]\n d  "
+
+
 def test_the_other_data_are_masked():
     assert mask("RSSMRA80A01H501U, mario@example.it, 1/2/2020") == "[CF], [EMAIL], [DATA]"
 
