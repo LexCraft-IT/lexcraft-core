@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from datetime import date as _date
 from typing import Optional
 
-from .act_resolver import act_typed_with, ambiguous_act, resolve_atto
+from .act_resolver import (
+    OLD_PROCUREMENT_CODE, PROCUREMENT_CODE, act_typed_with, ambiguous_act, resolve_atto, successive_acts,
+)
 from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, NUMBER_GOES_ON, canonical_article_spelling, with_its_dot,
@@ -283,6 +285,12 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
         known = act_typed_with(text, result.act_number, result.date, day)
         if known is None:
             return None
+    elif not annex_code and typed and successive_acts(text):
+        # «codice degli appalti n. 50» is the code of 2016; a number and a year together are read as typed.
+        known = ({"tipo_atto": "decreto legislativo"} if result.act_number and result.date
+                 else act_typed_with(text, result.act_number, result.date, day))
+        if known is None:
+            return None
     if annex_code:
         result.act_type = annex_code
         annex = annex or sigla_annex
@@ -299,6 +307,9 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
         act_type = _identify_act_type(text)
         if act_type:
             result.act_type = act_type
+            # «vecchio codice dei contratti pubblici (abrogato)» is never the code in force (G-880).
+            if act_type == PROCUREMENT_CODE and not typed and OLD_PROCUREMENT_CODE.search(text):
+                return None
 
     if not result.is_valid:
         return None
