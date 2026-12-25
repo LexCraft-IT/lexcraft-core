@@ -117,6 +117,8 @@ export function extractText(content: Buffer, mime: string): string | null {
 }
 
 export const PDF_MIME = 'application/pdf';
+/** How long a PDF's pages are read for: past it, the text of the pages read so far. */
+export const PDF_READING_MS = 20_000;
 
 /**
  * The text of a PDF, each page under «[pagina N]», or null and the reason in Italian (encrypted, damaged, a scan).
@@ -124,7 +126,7 @@ export const PDF_MIME = 'application/pdf';
  * Node build, no worker thread, nothing fetched: no font, CMap, ICC profile or wasm decoder is loaded, none is
  * needed for text. No OCR.
  */
-export async function pdfText(content: Buffer, limits = { pages: 500, ms: 20_000 }): Promise<{ text: string | null; motivo: string | null }> {
+export async function pdfText(content: Buffer, limits = { pages: 500, ms: PDF_READING_MS }): Promise<{ text: string | null; motivo: string | null }> {
   const deadline = Date.now() + limits.ms;
   // An ES module: tsc makes this a require(), which Node 22.12+ and 24 load.
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');

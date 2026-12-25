@@ -4,8 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { checkLessonText } from '../../src/lingo/courseFormat';
-import { DOCX_MIME, ODT_MIME, extractText, textToDocx } from '../../src/pratica/docText';
-import { readFileText } from '../../src/pratica/textThread';
+import { DOCX_MIME, ODT_MIME, PDF_READING_MS, extractText, textToDocx } from '../../src/pratica/docText';
+import { DEADLINE_MS, readFileText } from '../../src/pratica/textThread';
 
 /**
  * A text or a file a user sends is read in a time that follows its length, and away from the thread that answers
@@ -109,21 +109,42 @@ describe('the thread that reads an uploaded file', () => {
   };
   const answers = 'const { parentPort } = require("node:worker_threads"); parentPort.postMessage({ text: Object.keys(process.env).join(","), motivo: null })';
 
+  type Options = Parameters<typeof readFileText>[3];
+  let people = 0;
+  /** Each call by another person, unless one is named. */
+  const read = (content: Buffer, mime: string, options?: Options, person = `person-${(people += 1)}`) => readFileText(person, async () => content, mime, options);
+
+  it('leaves a long PDF the time to give the pages it read', () => {
+    expect(DEADLINE_MS).toBeGreaterThanOrEqual(PDF_READING_MS + 20_000);
+  });
+  it('one person has at most three files in hand, and the others are still served', async () => {
+    const file = worker('slow.cjs', `setTimeout(() => { ${answers} }, 60)`);
+    const hers = Array.from({ length: 5 }, () => read(Buffer.from('x'), 'text/plain', { worker: file }, 'one'));
+    const his = read(Buffer.from('x'), 'text/plain', { worker: file }, 'another');
+    expect((await Promise.allSettled(hers)).map((one) => one.status)).toEqual(['fulfilled', 'fulfilled', 'fulfilled', 'rejected', 'rejected']);
+    expect((await his).motivo).toBeNull();
+    expect((await read(Buffer.from('x'), 'text/plain', { worker: file }, 'one')).motivo).toBeNull();
+  }, 20_000);
+  it('a file that cannot be loaded gives its place back', async () => {
+    const file = worker('fine.cjs', answers);
+    for (let i = 0; i < 6; i += 1) await expect(readFileText('two', () => Promise.reject(new Error('gone')), 'text/plain', { worker: file })).rejects.toThrow('gone');
+    expect((await read(Buffer.from('x'), 'text/plain', { worker: file }, 'two')).motivo).toBeNull();
+  });
   it('without its compiled worker reads on the spot, and says why a file has no text', async () => {
-    expect(await readFileText(textToDocx('Primo\nSecondo'), DOCX_MIME)).toEqual({ text: 'Primo\nSecondo', motivo: null });
-    expect(await readFileText(Buffer.from('no'), DOCX_MIME)).toEqual({ text: null, motivo: 'Il file non si legge: è danneggiato o non è un documento valido.' });
+    expect(await read(textToDocx('Primo\nSecondo'), DOCX_MIME)).toEqual({ text: 'Primo\nSecondo', motivo: null });
+    expect(await read(Buffer.from('no'), DOCX_MIME)).toEqual({ text: null, motivo: 'Il file non si legge: è danneggiato o non è un documento valido.' });
   });
   it('is stopped when it takes too long or crashes, and holds none of the server\'s settings', async () => {
     const heavy = { text: null, motivo: 'Il testo non si estrae: il file è troppo pesante o complesso.' };
-    expect(await readFileText(Buffer.from('x'), 'text/plain', { worker: worker('spins.cjs', 'for (;;) {}'), deadlineMs: 200 })).toEqual(heavy);
-    expect(await readFileText(Buffer.from('x'), 'text/plain', { worker: worker('crashes.cjs', 'throw new Error("Rossi")') })).toEqual(heavy);
-    expect(await readFileText(Buffer.from('x'), 'text/plain', { worker: worker('answers.cjs', answers) })).toEqual({ text: '', motivo: null });
+    expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('spins.cjs', 'for (;;) {}'), deadlineMs: 200 })).toEqual(heavy);
+    expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('crashes.cjs', 'throw new Error("Rossi")') })).toEqual(heavy);
+    expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('answers.cjs', answers) })).toEqual({ text: '', motivo: null });
   });
   it('tells the caller to try again when too many are waiting, then goes on', async () => {
     const file = worker('later.cjs', `setTimeout(() => { ${answers} }, 30)`);
-    const all = await Promise.allSettled(Array.from({ length: 25 }, () => readFileText(Buffer.from('x'), 'text/plain', { worker: file })));
+    const all = await Promise.allSettled(Array.from({ length: 25 }, () => read(Buffer.from('x'), 'text/plain', { worker: file })));
     expect(all.filter((one) => one.status === 'fulfilled')).toHaveLength(22);
     expect(all.filter((one) => one.status === 'rejected').map((one) => (one as PromiseRejectedResult).reason.statusCode)).toEqual([503, 503, 503]);
-    expect((await readFileText(Buffer.from('x'), 'text/plain', { worker: file })).motivo).toBeNull();
+    expect((await read(Buffer.from('x'), 'text/plain', { worker: file })).motivo).toBeNull();
   }, 20_000);
 });

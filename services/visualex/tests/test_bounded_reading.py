@@ -25,6 +25,15 @@ async def test_a_query_too_long_is_refused_before_it_is_read(client, monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_a_body_that_declares_no_length_is_measured_too(client):
+    async with client.request("/parse_query", method="POST", headers={"Content-Type": "application/json"}) as sent:
+        await sent.send(b'{"query": "art. 1 cc", "x": "' + b"a" * 9_000 + b'"}')
+        await sent.send_complete()
+    answer = await sent.as_response()
+    assert answer.status_code == 400
+
+
+@pytest.mark.asyncio
 async def test_a_query_at_the_limit_is_read(client):
     query = "considerando 1 " + "x" * 485
     answer = await client.post("/parse_query", json={"query": query})
