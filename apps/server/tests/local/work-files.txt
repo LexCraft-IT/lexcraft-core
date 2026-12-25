@@ -34,6 +34,8 @@ tests/schemas/normEntry.test.ts
 tests/schemas/recitalEntry.test.ts
 tests/schemas/decisionItem.rebuild.test.ts
 tests/smoke.test.ts
+tests/ownNotesSearch.test.ts
+tests/notesMatchWords.test.ts
 
 # not run: tests/trash.test.ts — it drives the trash through a connected application (OAuth and MCP are online in M1); the trash's own statements run on the local file in tests/local/dialect.test.ts
 # not run: tests/praticaFilesMcp.test.ts — the act files through a connected application (OAuth and MCP are online in M1)

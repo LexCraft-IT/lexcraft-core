@@ -45,6 +45,28 @@ first. `tests/highlightsSplit.test.ts`.
 `2026-10-13-environments-into-forum`, D10).
 Notes and highlights are deleted one at a time.
 
+## Searching one's own notes and highlights
+
+**`POST /annotations/search`** (G-877; `src/notes/`, `controllers/ownNotesController.ts`): the caller's own notes and
+highlights, on norms and decisions, newest first; `{ words?, limit?, cursor? }` → `{ items, next }`. `words` (200
+characters at most, 12 words read) keeps the rows where every word begins a word of the note or of the passage it is
+written on, with no case and no accents; without it, all of them. An assistant's marks are left out, as in `GET
+/highlights`, and a highlight's `note` is not looked in: the web never shows it.
+
+- **A POST that writes nothing**: the words may name a client, and an address is written in the ingress's log. It is not
+  in `delegatedRoutes.ts`, so no connected application reaches it. 120 a minute per user, on top of the general limits.
+- **Compared in the server, not in SQL**: Postgres and the desktop app's SQLite do not fold accents alike. No pattern is
+  ever made of the words, and a text is read once, word by word (`matchWords.ts`; its test holds the time to the length).
+- **Two at a time per person** (`searchTurns.ts`), six waiting, the rest refused with a 429: the count a minute does not
+  stop them from starting together. One whose caller has gone ends at its next step.
+- **Bounded**: 5 texts in memory at a time, a pause for the other requests every 100,000 characters, and a request stops
+  after 2,000 rows or, at the row that passes it, a million characters. A page may
+  then hold fewer rows than asked, or none, and still have a `next`: only `next: null` is the end.
+- A row gives a piece of its text (220 characters) and where the words are in it, never the whole text; what it is on is
+  the stored `normaKey`, which the web reads back (`ownNoteTarget.ts` there).
+
+`tests/ownNotesSearch.test.ts` (on both databases), `tests/notesMatchWords.test.ts`.
+
 ## Saved-norm change tracking
 
 **Saved-norm change tracking** (`routes/notifications.ts`, all behind
