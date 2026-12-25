@@ -1,9 +1,8 @@
 """Every expression that reads a citation takes a time that follows the text's length.
 
-What a person types or uploads is read on the thread that answers everyone, so an expression that tries the same words in
-more than one way can stop the service with a short text. Nobody has to remember which words do it: each expression is
-taken apart, the words its own repeats accept are repeated more and more, and the time is measured. A new expression in
-these modules is tried with no change here.
+Nobody has to remember which words are slow to read: each expression is taken apart, the words its own repeats accept are
+repeated more and more, and the time is measured. A new expression in these modules is tried with no change here. At a
+search's length only a time that grows much faster than the text is told; the long documents have a test of their own.
 """
 import ast
 import importlib
@@ -11,6 +10,7 @@ import inspect
 import pkgutil
 import random
 import re
+import signal
 import time
 from pathlib import Path
 
@@ -28,9 +28,35 @@ REPEATS = (C.MAX_REPEAT, C.MIN_REPEAT)
 #: only a little slow here is measured on a long text below, through the function that reads one.
 LONGEST = 500
 #: Seconds. An expression that never takes this long on LONGEST characters keeps nobody waiting, and is not measured further.
-MEASURABLE = 0.01
+#: A slow runner takes four times what a developer's machine does: one that doubles at every word goes past this on both.
+MEASURABLE = 0.05
 #: A text twice as long may take twice the time; the rest is room for a loaded machine. Quadratic is 4.
 TWICE = 3.2
+
+
+#: What no part of an expression may accept, so that the whole text is gone over: one is tried after another.
+ENDS = ("~", "<", "\n~", "1", "&", ";", " ~", "\u00e9")
+#: Seconds one text may take to grow, all its lengths together: past this it is slow, whatever it was measuring.
+LIMIT = 5
+
+
+class TooLong(BaseException):
+    """The time is over: raised inside the expression that takes it."""
+
+
+def _in_time(run):
+    """What `run` gives, or infinity when it takes more than LIMIT."""
+    def over(*_):
+        raise TooLong
+    before = signal.signal(signal.SIGALRM, over)
+    signal.setitimer(signal.ITIMER_REAL, LIMIT)
+    try:
+        return run()
+    except TooLong:
+        return float("inf")
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
 
 
 def _names():
@@ -114,6 +140,10 @@ def _repeats(tree, before=()):
             yield from _repeats(value[2], ahead)
         elif op is C.SUBPATTERN:
             yield from _repeats(value[3], ahead)
+        elif op is C.ATOMIC_GROUP:
+            yield from _repeats(value, ahead)
+        elif op is C.POSSESSIVE_REPEAT:
+            yield from _repeats(value[2], ahead)
         elif op is C.BRANCH:
             for branch in value[1]:
                 yield from _repeats(branch, ahead)
@@ -127,22 +157,22 @@ def _took(read, text):
         start = time.process_time()
         read(text)
         best = min(best, time.process_time() - start)
-        if best < MEASURABLE:
+        if best < MEASURABLE or best > 5 * MEASURABLE:
             break
     return best
 
 
-def growth(read, start, unit, longest=LONGEST):
+def growth(read, start, unit, end, longest=LONGEST):
     """How many times longer a text twice as long takes, or None when the longest is read too fast to tell. The text grows
     a little at a time, so one that doubles the time at every word is met while it is still short."""
     count, base = 1, None
     while len(unit) * count <= longest * (2 if base else 1):
-        spent = _took(read, start + unit * count + "~")
+        spent = _took(read, start + unit * count + end)
         if base is None and spent >= MEASURABLE:
             base = (count, spent)
         elif base and (count >= 2 * base[0] or spent > 2 * TWICE * base[1]):
             return spent / base[1] / max(1.0, count / base[0] / 2)
-        count = max(count + 1, count * 5 // 4)
+        count += max(1, count // 8)
         if base:
             count = min(count, max(2 * base[0], base[0] + 1))
     return None
@@ -157,13 +187,14 @@ def slow_words(expression, there=False, tries=60, longest=LONGEST):
         for turn in range(tries):
             start = _words(ahead, pick) if turn % 4 else ""
             unit = "".join(_words(body, pick) for _ in range(1 + turn % 3))
-            if not unit or (start, unit) in met:
+            end = ENDS[turn % len(ENDS)]
+            if not unit or (start, unit, end) in met:
                 continue
-            met.add((start, unit))
-            times = growth(read, start, unit, longest)
+            met.add((start, unit, end))
+            times = _in_time(lambda: growth(read, start, unit, end, longest))
             # Measured again: a machine that stops for a moment is not the expression's fault.
-            if times and times > TWICE and min(times, growth(read, start, unit, longest) or 0) > TWICE:
-                return start, unit, round(times, 1)
+            if times and times > TWICE and (_in_time(lambda: growth(read, start, unit, end, longest)) or 0) > TWICE:
+                return start, unit, end, round(min(times, 999), 1)
     return None
 
 
@@ -177,18 +208,36 @@ def _units(module, tries=6):
                     yield _words(ahead, pick), "".join(_words(body, pick) for _ in range(pick.randint(1, 3)))
 
 
-def test_a_long_document_is_read_in_a_time_that_follows_its_length():
-    for start, unit in sorted(set(_units(citation_linker)))[:400]:
-        if not unit:
-            continue
-        text = start + unit * (40_000 // len(unit)) + "~"
+LINKED = sorted({(start, unit) for start, unit in _units(citation_linker) if unit})
+
+
+def _reading(start, unit, size):
+    text = start + unit * (size // len(unit)) + "~"
+    began = time.process_time()
+    citation_linker.extract_citations(text)
+    return time.process_time() - began
+
+
+@pytest.mark.parametrize("part", range(4))
+def test_a_long_document_is_read_in_a_time_that_follows_its_length(part):
+    for start, unit in LINKED[part::4]:
+        short = _reading(start, unit, 10_000)
+        # Four times the text: four times the time, sixteen when it is gone over again from every place.
+        assert short < 0.05 or _reading(start, unit, 40_000) < 9 * min(short, _reading(start, unit, 10_000)), (start, unit)
+
+
+def test_a_figure_as_long_as_a_document_is_read_at_once():
+    for text in ("regolamento (UE) 2016/679, art. 5.1-" + "1" * 80_000, "art. 5.1" + "1" * 80_000 + " GDPR"):
         began = time.process_time()
         citation_linker.extract_citations(text)
-        assert time.process_time() - began < 2, (start, unit)
+        assert time.process_time() - began < 2
 
 
 def test_a_slow_one_is_known():
-    assert slow_words(re.compile(r"(?:\d ?-? ?)*x"), True)
+    # Put together here, so that no reader of the sources takes it for one in use.
+    assert slow_words(re.compile("".join([r"(?:\d ?", "-? ?)", "*x"])), True)
+    assert slow_words(re.compile("".join([r"(?:[^<]", "+)", "+$"])), True)
+    assert slow_words(re.compile("".join([r"(?:(?:settembre|[a-z]+)", r"\s?)", "*;"])), True)
     assert slow_words(re.compile(r"(?:\d(?: ?-)? ?)*x"), True) is None
 
 

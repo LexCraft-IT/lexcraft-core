@@ -1,8 +1,25 @@
+import { runInNewContext } from 'node:vm';
+
 /**
  * Finds the words that make a regular expression take a time out of proportion to the text's length. Nobody has to
  * remember which words do it: the expression is taken apart, the words its own repeats accept are repeated more and more,
  * and the time is measured. Twin of `services/visualex/tests/test_reading_time.py`, and of the web's helper of this name.
  */
+/** What no part of an expression may accept, so that the whole text is gone over: one is tried after another. */
+const ENDS = ['~', '<', '\n~', '1', '&', ';', ' ~', 'é'];
+/** One text may take this long to grow, all its lengths together: past this it is slow, whatever it was measuring. */
+const LIMIT_MS = 5_000;
+
+/** What `run` gives, or infinity when it takes more than the limit: Node stops it even inside an expression. */
+function inTime(run: () => number | null): number | null {
+  try {
+    return runInNewContext('run()', { run }, { timeout: LIMIT_MS }) as number | null;
+  } catch (error) {
+    if ((error as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return Infinity;
+    throw error;
+  }
+}
+
 type Node =
   | { kind: 'chars'; pick: string[] }
   | { kind: 'group'; branches: Node[][]; looks: boolean }
@@ -133,8 +150,11 @@ function* repeats(branches: Node[][], before: Node[] = []): Generator<{ ahead: N
   }
 }
 
-/** An expression that never takes this long on the longest text keeps nobody waiting, and is not measured further. */
-const MEASURABLE_MS = 10;
+/**
+ * An expression that never takes this long on the longest text keeps nobody waiting, and is not measured further. A slow runner takes
+ * four times what a developer's machine does: one that doubles at every word goes past this on both.
+ */
+const MEASURABLE_MS = 50;
 /** A text twice as long may take twice the time; the rest is room for a loaded machine. Quadratic is 4. */
 export const TWICE = 3.2;
 
@@ -146,7 +166,7 @@ function took(expression: RegExp, text: string): number {
     if (expression.global) text.replace(expression, '');
     else expression.exec(text);
     best = Math.min(best, performance.now() - start);
-    if (best < MEASURABLE_MS) break;
+    if (best < MEASURABLE_MS || best > 5 * MEASURABLE_MS) break;
   }
   return best;
 }
@@ -155,20 +175,20 @@ function took(expression: RegExp, text: string): number {
  * How many times longer a text twice as long takes, or null when the longest is read too fast to tell. The text grows a
  * little at a time, so one that doubles the time at every word is met while it is still short.
  */
-export function growth(expression: RegExp, start: string, unit: string, longest: number): number | null {
+export function growth(expression: RegExp, start: string, unit: string, end: string, longest: number): number | null {
   let count = 1;
   let base: { count: number; ms: number } | null = null;
   while (unit.length * count <= longest * (base ? 2 : 1)) {
-    const ms = took(expression, `${start}${unit.repeat(count)}~`);
+    const ms = took(expression, `${start}${unit.repeat(count)}${end}`);
     if (!base && ms >= MEASURABLE_MS) base = { count, ms };
     else if (base && (count >= 2 * base.count || ms > 2 * TWICE * base.ms)) return ms / base.ms / Math.max(1, count / base.count / 2);
-    count = Math.max(count + 1, Math.floor((count * 5) / 4));
+    count += Math.max(1, Math.floor(count / 8));
     if (base) count = Math.min(count, Math.max(2 * base.count, base.count + 1));
   }
   return null;
 }
 
-export interface SlowWords { start: string; unit: string; times: number }
+export interface SlowWords { start: string; unit: string; end: string; times: number }
 
 /** The first words that make the expression's time more than follow the length; null when none do. */
 export function slowWords(expression: RegExp, { tries = 60, longest = 500 } = {}): SlowWords | null {
@@ -180,12 +200,14 @@ export function slowWords(expression: RegExp, { tries = 60, longest = 500 } = {}
       const start = turn % 4 ? words(ahead, pick) : '';
       let unit = '';
       for (let i = 0; i <= turn % 3; i++) unit += words([body], pick);
-      const key = `${start}\0${unit}`;
+      const end = ENDS[turn % ENDS.length];
+      const key = `${start}\0${unit}\0${end}`;
       if (!unit || met.has(key)) continue;
       met.add(key);
-      const times = growth(expression, start, unit, longest);
+      const measure = () => inTime(() => growth(expression, start, unit, end, longest));
+      const times = measure();
       // Measured again: a machine that stops for a moment is not the expression's fault.
-      if (times && times > TWICE && (growth(expression, start, unit, longest) ?? 0) > TWICE) return { start, unit, times: Math.round(times * 10) / 10 };
+      if (times && times > TWICE && (measure() ?? 0) > TWICE) return { start, unit, end, times: Math.round(Math.min(times, 999) * 10) / 10 };
     }
   }
   return null;

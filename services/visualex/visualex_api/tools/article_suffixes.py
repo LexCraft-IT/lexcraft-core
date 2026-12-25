@@ -146,8 +146,7 @@ _DASH = r"[-\u2010\u2011\u2013\u2014]"
 # semel»): read up to their first word they named another article too.
 _COMPOUND = (r"(?:bis|sex|septies|octies|novies)[\s-]decies"
              r"|(?:vicies|tricies|quadragies)[\s-]?(?:semel|bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies)")
-# An ordinal both lists hold («viciessemel») is read by the first alone: read in two ways, every one of a list doubled
-# the time (`tests/test_reading_time.py`).
+# Each ordinal is in one of the two lists only, so that it is read in one way.
 _ONE_WORD = "|".join(word for word in ARTICLE_SUFFIX_ALTERNATION.split("|") if not re.fullmatch(_COMPOUND, word))
 ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + _ONE_WORD + r")"
 _ORDINAL = ARTICLE_ORDINAL_SOURCE + r"\b"
@@ -214,7 +213,7 @@ def ordinal_value(words: str):
 
 # The acts that number no article with a dot: there «art. 6.1 GDPR» and «art. 111.2 Cost.» name the paragraph.
 _DOT_IS_A_PARAGRAPH = {"tue", "tfue", "cdfue", "costituzione", "regolamento ue", "direttiva ue", "regolamento", "direttiva"}
-_NUMBER_AND_PARAGRAPH = re.compile(r"(\d+)\.(\d{1,2}(?:-[a-z]+)*)")
+_NUMBER_AND_PARAGRAPH = re.compile(r"(?<!\d)(\d+)\.(\d{1,2}(?:-[a-z]+)*)")
 
 
 def split_dotted_paragraph(article, act_type):
