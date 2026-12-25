@@ -289,7 +289,10 @@ _ATTI_DENOMINATI_SPEC: list[tuple[str, str, str, list[str]]] = [
     ("decreto legislativo", "2017-07-03", "117", ["codice del terzo settore"]),
     ("decreto legislativo", "2023-03-31", "36", ["nuovo codice appalti"]),
     ("decreto legislativo", "2006-04-12", "163", [
-        "codice degli appalti", "vecchio codice appalti", "codice appalti 2006"]),
+        # «vecchio codice appalti» is also the code of 2016, and «codice degli appalti» the one in
+        # force: act_resolver.OLD_PROCUREMENT_CODE and SUCCESSIVE_NAMES (G-880).
+        "codice appalti 2006", "vecchio codice appalti 2006"]),
+    ("decreto legislativo", "2016-04-18", "50", ["vecchio codice appalti 2016"]),
 
     # --- Lavoro --------------------------------------------------------------
     ("legge", "1970-05-20", "300", [
