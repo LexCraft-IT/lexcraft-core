@@ -63,6 +63,7 @@ const PARSED: Record<string, {
   // What /parse_query reads since G-577: a regional law refused, a name of two acts listed.
   'art. 3 l.r. Toscana 65/2014': { parsed: null, recognized: false, refusal: 'regional_law' },
   'art. 3 l.p. 9/2018': { parsed: null, recognized: false, refusal: 'provincial_law' },
+  'art. 7 l. 241/1990 e art. 2043 c.c.': { parsed: null, recognized: false, refusal: 'several_citations' },
   'art. 29 tua': {
     parsed: null, recognized: false, ambiguous: [
       { name: "codice dell'ambiente", display: 'd.lgs. 3 aprile 2006, n. 152',
@@ -407,6 +408,15 @@ describe('POST /api/dossiers/:id/norms', () => {
       ['not_recognised', 'Le leggi provinciali non sono coperte: verifica il testo sul Bollettino ufficiale o sulla banca dati della Provincia autonoma.'],
       ['ambiguous', "Il nome indica più atti: codice dell'ambiente (d.lgs. 3 aprile 2006, n. 152) o testo unico accise "
         + '(d.lgs. 26 ottobre 1995, n. 504). Indica l’atto per numero e data.'],
+    ]);
+    expect(calls['/fetch_norma_data'] ?? 0).toBe(0);
+    expect(await prisma.dossierItem.count()).toBe(0);
+  });
+
+  it('adds nothing from words that hold two citations, and asks for one', async () => {
+    const response = await addNorms(alice, dossierId, ['art. 7 l. 241/1990 e art. 2043 c.c.']);
+    expect(response.body.results.map((r: { outcome: string; detail: string }) => [r.outcome, r.detail])).toEqual([
+      ['ambiguous', 'Ho trovato più citazioni: scrivine una sola.'],
     ]);
     expect(calls['/fetch_norma_data'] ?? 0).toBe(0);
     expect(await prisma.dossierItem.count()).toBe(0);

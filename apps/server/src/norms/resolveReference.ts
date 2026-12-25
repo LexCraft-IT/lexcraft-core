@@ -207,6 +207,10 @@ async function identify(reference: string): Promise<Resolution> {
   if (localLaw) {
     return { outcome: 'not_recognised', detail: localLaw };
   }
+  // Two articles or two acts («art. 7 l. 241/1990 e art. 2043 c.c.»): the API chooses none, and neither does this.
+  if (parsed.data.refusal === 'several_citations') {
+    return { outcome: 'ambiguous', detail: 'Ho trovato più citazioni: scrivine una sola.' };
+  }
   // A recital clause («considerando 26 GDPR», refused or not): added from the reader, not by reference
   // (spec 2026-11-17 §6.3). Checked first: a refused reading must never fall through to an article.
   if (params?.recital || parsed.data.refusal) {

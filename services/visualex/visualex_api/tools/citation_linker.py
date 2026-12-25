@@ -43,7 +43,8 @@ _ACT_ABBREVS = sorted(
 # … and a name is not the prefix of a longer one: "codice penale militare di
 # pace" is not the codice penale.
 _ACT_ABBREV_PATTERN = (
-    "(?:" + "|".join(re.escape(a) for a in _ACT_ABBREVS) + r")(?![A-Za-z])(?!['\u2019][A-Za-z])(?!\s+milita(?:re|ri)\b)"
+    # «D. L. 18/2020»: read from its «L.» it was the legge n. 18.
+    r"(?:r\. ?d\. ?l\.|d\. l\.|" + "|".join(re.escape(a) for a in _ACT_ABBREVS) + r")(?![A-Za-z])(?!['\u2019][A-Za-z])(?!\s+milita(?:re|ri)\b)"
 )
 
 # Acts that cannot be opened without a number (act_identity.py, the convention's list).
@@ -212,6 +213,7 @@ def _expand_year(year_str: str) -> str:
 def _resolve_act_type(abbrev: str) -> Optional[str]:
     """Resolve an abbreviation to its full act type name (case-insensitive)."""
     key = abbrev.lower().strip().rstrip(".")
+    key = {"d. l": "d.l", "r. d. l": "r.d.l", "r.d. l": "r.d.l", "r. d.l": "r.d.l"}.get(key, key)
     if key in _SEARCH_LOWER:
         return _SEARCH_LOWER[key]
     # Try with trailing dot

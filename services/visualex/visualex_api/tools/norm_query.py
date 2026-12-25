@@ -20,6 +20,7 @@ from .alias_resolver import get_all_presets, resolve_alias, split_article
 from .nl_parser import parse_nl_query, read_article_clause
 from .recital_clause import split_recital_clause
 from .regional_law import local_law
+from .second_citation import decree_law, one_citation
 from .sources import cite_act
 
 # The acts with numbered recitals (spec 2026-11-17 §1): a regulation or a directive of the Union.
@@ -201,6 +202,10 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
     refusal = local_law(query)
     if refusal:
         return {"refusal": refusal}, refusal.removesuffix("_law")
+    alone = one_citation(query)
+    if alone is None:
+        return {"refusal": SEVERAL_CITATIONS}, None
+    query = decree_law(alone)
     spec, rest = split_recital_clause(query)
     if spec is None:
         return _read(query, day)
@@ -218,6 +223,10 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
     if not eu:
         return {**act, "recital": spec, "refusal": "recital_not_eu"}, source
     return {**act, "recital": spec}, source
+
+
+#: The refusal code of words that hold two whole citations: nothing is chosen in silence.
+SEVERAL_CITATIONS = "several_citations"
 
 
 def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[dict]]:
