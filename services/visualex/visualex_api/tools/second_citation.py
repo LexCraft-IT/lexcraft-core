@@ -45,7 +45,7 @@ _ACT = (
     r"|(?:regolamento|reg\.|direttiva|dir\.) ?(?:\(?(?:ue|cee?)\)? ?)?(?:n\. ?)?\d{1,4}/\d{1,4}(?:/(?:ue|cee?))?(?![\d/])"
     r"|(?:disp\. ?|disposizioni di )(?:att|prel|trans)[a-z]*\.? (?:del )?(?:cod(?:ice|\.) [a-zà-ù. ]{3,20}?|c\. ?[cp]\.(?: ?[cp]\.)?)"
     r"|c\. ?c\. ?i\.(?: ?i\.)?|c\. ?d\. ?s\.|c\. ?a\. ?d\.|c\. ?p\. ?[acip]\.|c\. ?[cp]\.|cc|cp|cp[acip]|cci|ccii|cad|cds|cost\b\.?|costituzione|preleggi|l\. ?f(?:all)?\."
-    r"|tu[a-z]{1,3}|tfue|gdpr|cedu|cdfue|ccnl|pidcp|n\. ?t\. ?a\.|(?:statuto|st\.|stat\.) (?:dei )?lav(?:oratori|\.)"
+    r"|tu(?:b|e|el|f|ir|lps|r|s|sl|sp|ssl)|tfue|gdpr|cedu|cdfue|pidcp|n\. ?t\. ?a\.|(?:statuto|st\.|stat\.) (?:dei )?lav(?:oratori|\.)"
     r"|" + _NAMED + r")(?![a-zà-ù\d])"
 )
 _OF = r" ?,? ?(?:(?:del(?:la|lo|l['’])?|dei|di cui al(?:la|l['’])?) ?)?(?:(?:citat|predett|medesim|stess|suddett|richiamat|menzionat|nuov)[oa] |vigente )?"
@@ -64,7 +64,7 @@ _BARE_NEXT = re.compile(_JOIN + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
 # «statuto del contribuente art. 6-bis e art. 7 l. 212/2000», «TUB art. 117 e art. 119 d.lgs. 385/1993»: a name first and a
 # number after may be one act, and are not refused. The four codes and the Costituzione are never cited by number.
 _NEVER_BY_NUMBER = re.compile(r"cod(?:ice|\.) (?:civ|pen|(?:di )?proc)|c\.? ?[cp]\b(?!\.? ?[ai]\b)|cp[cp]\b|cost", re.IGNORECASE)
-_BY_NUMBER = re.compile(r"(?<![\w.])" + _KIND + r" ?(?:del(?:l['’]| ) ?)?(?:n\b|\d)", re.IGNORECASE)
+_BY_NUMBER = re.compile(r"(?<![\w.])(?:" + _KIND + r"|(?:regolamento|reg\.|direttiva|dir\.) ?(?:\(?(?:ue|cee?)\)?)?) ?(?:del(?:l['’]| ) ?)?(?:n\b|\d)", re.IGNORECASE)
 _AN_ARTICLE = re.compile(r"\s*(?:ex )?(?:art|\d|reg|dir)", re.IGNORECASE)
 _CONVERTED = re.compile(r"[ ,(]*conv(?:\.|ertit[oa])[a-zà-ù ,.'’]{0,60}?" + _ACT + r"\)?", re.IGNORECASE)
 # Beside «D. L.» any word that may be an act counts: there the words are left as typed.
