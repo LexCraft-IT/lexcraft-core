@@ -147,6 +147,9 @@ class Decision:
     # why the text read from the court's PDF is not the whole decision: "pagina_scansionata" (a page is an
     # image nothing was read from) or "fine_mancante" (no dispositivo, and it stops); None when nothing says so
     testo_incompleto: str | None = None
+    # the Cassazione's: the court obscures this decision, so it is kept a day and not a month. For the
+    # resolver alone: it is not in the answer, nor in what the cache keeps
+    oscurata: bool = False
     # the courts of the Union: the parties as the source names them, every case of a judgment on
     # joined cases («C-293/12», «C-594/12»), the procedure language
     parti: str | None = None

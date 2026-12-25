@@ -129,6 +129,18 @@ The Cassazione's text is read from the court's original PDF (`decisions/pdf_text
 court's words («REPUBBLICA ITALIANA», «ha pronunciato», «SENTENZA»…); the cut falls at a
 paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 17
 split; of the other two, one has no heading before its reasoning, one reads as four paragraphs). The field's text is not split: its cut would fall on a space the projection keeps.
+**Decisions the court obscures** (`decisions/obscured.py`): when anything says so and the file's name
+does not carry `@oY`, the court's mark of an obscured file, the PDF is neither read (`/fetch_decision`)
+nor given (`/fetch_decision_pdf`): the archive's text stands, with `testo_da_archivio`. It is asked before
+every other check, and before the file is requested when the field already says it. The signs: any
+wording with «oscuramento» or «oscurata», the order to omit names and data when the decision is spread,
+art. 52 of d.lgs. 196/2003, and, in the field, asterisks or initials in the names' place. They are looked
+for in the whole field and in the whole PDF, whose last paragraph the field can lack. A reasoning that
+only discusses such an order counts too: the rule is closed by default. With the mark, and a header that
+names the decision, the first words are not compared, since the field opens with the archive's notice.
+Such a decision is kept 24 hours, not 30 days, and its file is not kept. A PDF that cannot be
+read (no text layer, too long, too slow) says nothing: there the field alone decides.
+
 A PDF can lack part of the decision. `read_pdf` then says why in `attributi.testo_incompleto`, and
 the resolver adds the notice `testo_incompleto`: `pagina_scansionata` when a page is an image with
 (almost) no text layer and the text has no dispositivo, or a page before the last gave nothing;
@@ -136,7 +148,7 @@ the resolver adds the notice `testo_incompleto`: `pagina_scansionata` when a pag
 character of the text changes. On the 768 PDFs in the development caches (25/12) it marks five, all of
 them cut short; a scanned last page of three lines, all read, is not marked, nor is a decision that ends
 «Rigetta il ricorso. Così è deciso» without «P.Q.M.». A dispositivo that stops halfway is not looked
-for. Entries cached before carry no such attribute until they expire (30 days).
+for.
 The PDF costs one more request per decision found, with a budget of its own (one try, 8 s,
 parse 6 s, the whole step 15 s of the resolver's 25) so a slow PDF falls back instead of
 failing the lookup. The PDF is refused when its filename or its first-page header names
@@ -144,10 +156,7 @@ another decision (a filename without tags or a PDF without a header is accepted;
 PDF is never accepted); it must also be at least 70% of the field's length and share 10 of
 the field's first 20 words with its first 250 (`_plausible`). Some records hold the decision twice
 in the field, which made a whole PDF look too short: such a field (a third or more of it repeated)
-is measured with each passage counted once (25/12: the six found pass, 0.83 to 1.05). The field of a
-decision already obscured opens with the archive's notice, so its first words are not compared when
-the PDF's header names the decision and the file name carries `@oY`, the court's mark of an obscured
-file: a PDF without that mark never replaces an obscured field this way. Otherwise (no filename, a PDF
+is measured with each passage counted once (25/12: the six found pass, 0.83 to 1.05). Otherwise (no filename, a PDF
 that cannot be fetched or parsed, or one that fails these checks) the field's text
 stands, `testo_origine` is `"archivio"`, a warning logs the reason, and the resolver adds the
 notice `testo_da_archivio` and keeps the decision 24 hours in `decisions_pending`, so the PDF
@@ -179,7 +188,7 @@ A record with no `collegio` is left as it was.
 ## The cache keys' versions
 
 Whatever changes the shape of what a reader returns must raise the version in its cache
-key (`italgiure:v5:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
+key (`italgiure:v6:…`, `corte_cost:v3:…`, `curia:v1:…`, one answer per case: the list of its
 judgments; `ga:v2:…`, a measure's text by its key, and `ga:v1:search:…`, what a seat lists for a
 number and year, kept a day), or the entries cached before are served for up to 30 days. What each version changed is in the comment of `resolver._cass`.
 

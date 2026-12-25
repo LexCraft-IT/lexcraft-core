@@ -71,6 +71,8 @@ from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdfparser import PDFParser
 
+from .obscured import orders_obscuring
+
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 200
 TOP_BAND = 90       # points from the top edge (Task 2, 2026-10-05: 60 missed a running header by 17 pt)
@@ -169,10 +171,12 @@ _CLOSING_WORDS = re.compile(r"\bCos[iì]['’]?\s+(?:è\s+)?(?:deciso|deliberato
 @dataclass(frozen=True)
 class PdfReading:
     """What a PDF gives: the text, the (numero, anno) its header names, and why the text is not whole
-    ("pagina_scansionata", "fine_mancante"), None when nothing says so."""
+    ("pagina_scansionata", "fine_mancante"), None when nothing says so; and whether any line, page
+    furniture included, says that the decision is obscured or is to be."""
     testo: dict[str, str]
     identita: tuple[int, int] | None
     incompleto: str | None
+    oscuramento: bool
 
 
 class PdfRefused(ValueError):
@@ -481,7 +485,8 @@ def read_pdf(data: bytes) -> PdfReading:
     testo["motivazione"] = "\n\n".join(paragraphs[reasoning or 0:end])
     if end < len(paragraphs):
         testo["dispositivo"] = "\n\n".join(paragraphs[end:])
-    return PdfReading(testo, identity, _incomplete(testo, scans))
+    return PdfReading(testo, identity, _incomplete(testo, scans),
+                      orders_obscuring(" ".join(l["text"] for l in lines)))
 
 
 async def text_from_pdf_async(data: bytes, timeout: float = 20.0) -> dict[str, str]:

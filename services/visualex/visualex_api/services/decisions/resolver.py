@@ -101,7 +101,7 @@ def _text_notices(decision: Decision) -> list[dict[str, str]]:
 
 def _cass_key(archivio: str, numero: int, anno: int) -> str:
     """The cache key of a Cassazione decision's text (see the version note in `_cass`)."""
-    return f"italgiure:v5:{archivio}:{numero}:{anno}"
+    return f"italgiure:v6:{archivio}:{numero}:{anno}"
 
 
 def _citata(raw: str | None) -> str | None:
@@ -148,13 +148,14 @@ class Resolver:
             await self.absent.set(key, True)
         elif not store:
             pass  # a record read without its PDF is not the decision's text: never kept
-        elif decision.testo and decision.testo_origine != "archivio":
+        elif decision.testo and decision.testo_origine != "archivio" and not decision.oscurata:
             await self.found.set(key, decision.to_dict())
         else:
             # found without its text (the source withholds it while personal data are
             # removed, or the record lacks it), or with the archive's field in place of the
-            # court's PDF: kept for a day, not a month, so the text shows up once the source
-            # releases it and the PDF is read again soon
+            # court's PDF, or one the court obscures: kept for a day, not a month, so the text shows
+            # up once the source releases it, the PDF is read again soon, and a correction of the
+            # court's is followed
             await self.pending.set(key, decision.to_dict())
         return decision
 
@@ -168,7 +169,8 @@ class Resolver:
         # shape of what it returns — the shape only (blocks, `\n`): a change of characters is refused
         # by test_decisions_text_frozen.py (design 2026-10-05 §8.5); the last change of characters
         # was italgiure:v4's (carriage returns normalised, 7 October). v5 (13 December): the PDF's
-        # epigrafe is a block of its own (F12), a change of shape only.
+        # epigrafe is a block of its own (F12), a change of shape only. v6 (25 December): the rule on
+        # obscured decisions (`obscured.py`) and `testo_incompleto` hold for every text served.
         pdf: list[bytes] = []
 
         async def read() -> Decision | None:
@@ -176,7 +178,7 @@ class Resolver:
             if found is None:
                 return None
             decision, data = found
-            if data:
+            if data and not decision.oscurata:  # the file is asked for again when it is wanted
                 pdf.append(data)
             return decision
 
@@ -233,7 +235,9 @@ class Resolver:
         if not data or not data.startswith(b"%PDF-") or len(data) > MAX_BYTES:
             return None
         try:
-            await self.pdfs.set(key, base64.b64encode(data).decode())
+            if await self.pending.get(_cass_key(identity.archivio, identity.numero, identity.anno)) is None:
+                # a text kept for a day only (an obscured decision's too) keeps no file for a month
+                await self.pdfs.set(key, base64.b64encode(data).decode())
         except Exception as exc:  # noqa: BLE001
             log.warning("Decision PDF not cached", error_type=type(exc).__name__)
             log.debug("Decision PDF not cached", key=key)
