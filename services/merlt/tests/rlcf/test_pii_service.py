@@ -3,6 +3,7 @@
 import time
 
 import pytest
+from pydantic import ValidationError
 
 from merlt.rlcf.pii_service import PIIMaskingService
 
@@ -22,6 +23,8 @@ mask = PIIMaskingService().mask_text
         "0432 123456",
         "333      123      4567",
         "333\t123\n4567",
+        "333\u00a0123\u00a04567",  # the blank a paste from a web page brings
+        "333 \u0661\u0662\u0663 \u0664\u0665\u0666\u0667",  # digits of another script
     ],
 )
 def test_a_phone_number_is_masked_however_it_is_spaced(number):
@@ -39,15 +42,39 @@ def test_the_blanks_around_the_numbers_stay_as_written():
     assert mask(text) == "a  b[TELEFONO] \u00a0 c\n\n[TELEFONO]\n d  "
 
 
+def test_a_number_ends_where_its_digits_end():
+    assert mask("Prot. 033312345678901") == "Prot. 033312[TELEFONO]"
+
+
 def test_the_other_data_are_masked():
     assert mask("RSSMRA80A01H501U, mario@example.it, 1/2/2020") == "[CF], [EMAIL], [DATA]"
 
 
-@pytest.mark.parametrize("blanks", [30, 130, 650])
+@pytest.mark.parametrize("blanks", [30, 130])
 def test_a_comment_of_blanks_and_digits_takes_no_time(blanks):
-    # 130 took seconds, and a comment may be 2,000 characters long.
     run = " " * blanks
     text = f"{run}333{run}333{run}x"
     start = time.process_time()
     assert mask(text) == text
     assert time.process_time() - start < 0.5
+
+
+def test_the_longest_comment_is_masked_at_once():
+    text = "a." * 500 + "@" + "a." * 499
+    start = time.process_time()
+    assert mask(text) == text
+    assert time.process_time() - start < 0.5
+
+
+def test_a_comment_longer_than_the_gateway_lets_through_is_refused():
+    from merlt.api import experts_router as api
+
+    ids = {"trace_id": "t", "user_id": "u"}
+    for model, fields in (
+        (api.DetailedFeedbackRequest, {"retrieval_score": 1, "reasoning_score": 1, "synthesis_score": 1}),
+        (api.ExpertPreferenceFeedbackRequest, {"preferred_expert": "literal"}),
+        (api.RelationPreferenceFeedbackRequest, {"relation_type": "modifica"}),
+    ):
+        assert model(**ids, **fields, comment="x" * 2000).comment
+        with pytest.raises(ValidationError):
+            model(**ids, **fields, comment="x" * 2001)

@@ -757,6 +757,11 @@ class InlineFeedbackRequest(BaseModel):
     rating: int = Field(..., ge=1, le=5, description="1=thumbs down, 5=thumbs up")
 
 
+# A comment's length, as the gateway checks it (`apps/server/src/schemas/merlt/experts.ts`): it is masked before it is
+# stored, and the masking reads no more than this.
+MAX_COMMENT = 2000
+
+
 class DetailedFeedbackRequest(BaseModel):
     """Detailed 3-dimension feedback."""
     trace_id: str
@@ -764,7 +769,7 @@ class DetailedFeedbackRequest(BaseModel):
     retrieval_score: float = Field(..., ge=0.0, le=1.0, description="Quality of retrieved sources")
     reasoning_score: float = Field(..., ge=0.0, le=1.0, description="Quality of reasoning")
     synthesis_score: float = Field(..., ge=0.0, le=1.0, description="Quality of synthesis")
-    comment: Optional[str] = Field(None, description="Optional textual comment")
+    comment: Optional[str] = Field(None, max_length=MAX_COMMENT, description="Optional textual comment")
     user_authority: Optional[float] = None
 
 
@@ -794,7 +799,7 @@ class ExpertPreferenceFeedbackRequest(BaseModel):
     trace_id: str
     user_id: str
     preferred_expert: str = Field(..., description="Expert type (literal, systemic, principles, precedent)")
-    comment: Optional[str] = Field(None, description="Optional comment explaining preference")
+    comment: Optional[str] = Field(None, max_length=MAX_COMMENT, description="Optional comment explaining preference")
 
 
 class RelationPreferenceFeedbackRequest(BaseModel):
@@ -811,7 +816,7 @@ class RelationPreferenceFeedbackRequest(BaseModel):
         ..., min_length=1, max_length=180,
         description="Graph relation type to favour (e.g. 'modifica', 'DISCIPLINA', 'RIFERIMENTO')"
     )
-    comment: Optional[str] = Field(None, description="Optional comment explaining the steer")
+    comment: Optional[str] = Field(None, max_length=MAX_COMMENT, description="Optional comment explaining the steer")
 
 
 class RouterFeedbackRequest(BaseModel):
