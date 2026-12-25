@@ -198,7 +198,7 @@ describe('the thread that reads an uploaded file', () => {
       used = 1000;
       const next = read(x, 'text/plain', holds());
       await pause(300);
-      used = 1600; // 600 MB more than at its start, but 1,590 over the least
+      used = 1800; // 800 MB more than at its start: allowed alone, not over what was left
       expect(await next).toEqual(heavy);
     });
     it('still reads large files when the server itself has grown', async () => {
