@@ -146,7 +146,10 @@ _DASH = r"[-\u2010\u2011\u2013\u2014]"
 # semel»): read up to their first word they named another article too.
 _COMPOUND = (r"(?:bis|sex|septies|octies|novies)[\s-]decies"
              r"|(?:vicies|tricies|quadragies)[\s-]?(?:semel|bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies)")
-ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + ARTICLE_SUFFIX_ALTERNATION + r")"
+# An ordinal both lists hold («viciessemel») is read by the first alone: read in two ways, every one of a list doubled
+# the time (`tests/test_reading_time.py`).
+_ONE_WORD = "|".join(word for word in ARTICLE_SUFFIX_ALTERNATION.split("|") if not re.fullmatch(_COMPOUND, word))
+ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + _ONE_WORD + r")"
 _ORDINAL = ARTICLE_ORDINAL_SOURCE + r"\b"
 
 # One article's number as a citation writes it, THE one pattern: every reader of articles embeds it, with

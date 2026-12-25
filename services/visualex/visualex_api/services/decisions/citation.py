@@ -204,7 +204,7 @@ _EDU_APPLICATION = re.compile(
     r"\bric(?:c|orso|orsi)?\.?\s*(?:n(?:n|um(?:ero|eri)?)?\.?|n[°ºo]\.?)?\s*(\d{1,6})\s*/\s*(\d{4}|\d{2})(?![\d/])", _F)
 # «Torreggiani e altri c. Italia»: an applicant (no comma, no figure, not another court's name), «c.», a State.
 _EDU_CASE_NAME = re.compile(
-    r"^\s*(?!(?:trib|app|corte|c\.\s*app|g\.?\s*d\.?\s*p|giudice|tar|t\.\s*a\.\s*r|cons|cass|garante|comm|ctp|ctr)(?![a-z]))"
+    r"^(?!(?:trib|app|corte|c\.\s*app|g\.?\s*d\.?\s*p|giudice|tar|t\.\s*a\.\s*r|cons|cass|garante|comm|ctp|ctr)(?![a-z]))"
     r"[^,;:\d]{1,80}?\s+c\.\s+(?:" + "|".join(re.escape(name).replace(r"\ ", r"\s+") for name in CITED_NAMES)
     + r")(?=[\s,.;:(]|$)", _F)
 _MONTHS = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre",
