@@ -189,6 +189,9 @@ def test_ranges_are_always_inside_the_text_sorted_and_not_empty(snippet, unglue)
     ("del 27 novembre 2026dal Consigliere", "del 27 novembre 2026 dal Consigliere"),
     ("settembre 2026 dallaConsigliera dott.ssa", "settembre 2026 dalla Consigliera dott.ssa"),
     ("raccolta generale 31528/2026Numero sezionale", "raccolta generale 31528/2026 Numero sezionale"),
+    ("fatto colposodel terzo", "fatto colposo del terzo"), ("la responsabilitàdel custode", "la responsabilità del custode"),
+    ("esclusivamentela parte", "esclusivamente la parte"), ("motivazioneinsufficiente", "motivazione insufficiente"),
+    ("il dirittodell'imputato", "il diritto dell'imputato"), ("per colpadella parte", "per colpa della parte"),
 ])
 def test_the_ocr_s_glued_line_ends_are_spaced_where_they_can_be_told(glued, spaced):
     assert fragment_ranges(glued, unglue=True)["testo"] == spaced
@@ -200,6 +203,8 @@ def test_the_ocr_s_glued_line_ends_are_spaced_where_they_can_be_told(glued, spac
     "art. 615ter c.p.", "art. 2-bis", "1,5 per cento", "n.2152/2025", "ex art.117 Cost.", "McDonald",
     "dell'Avvocatura", "C-311/18", "avevaaderito", "2 Cost.", "art. 3 TUE", "reg. UE 2016/679",
     "100mila euro", "un 22enne", "il 18esimo",
+    "la cittadella", "il modello del brandello", "alimenterà e menzionerà", "compassionevole", "esprimentesi", "segmentectomia", "veementemente", "i princìpi, in sèguito",
+    "avevaaderito", "insufficientevalorizzazione",  # two words, but nothing in the letters says where
 ])
 def test_what_is_not_surely_glued_stays_as_it_is(text):
     assert fragment_ranges(text, unglue=True)["testo"] == text

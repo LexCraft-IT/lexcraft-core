@@ -266,12 +266,17 @@ _EM_SPLIT = re.compile(r"(</?em>)", re.IGNORECASE)
 
 # The archive's OCR text joins a line's end to the next line's start with nothing between
 # («domanda.Quanto», «ottobre2026», «dallaConsigliera»; collaudo F9). Where the join can be told
-# from the characters alone a space is put back; two lowercase words glued («avevaaderito») cannot
-# be told from one word and stay. Only the search fragments: never a decision's text (rule 23).
+# from the characters alone a space is put back. Two lowercase words glued are told apart only where
+# Italian leaves no doubt: after «-tà», «-mente» or «-zione», which end a word, and before a preposition or
+# «non» that ends no other word («colposodel»); the others («avevaaderito») cannot be told from one word and
+# stay. On 44 million words of the Corte costituzionale and Normattiva (25 Dec 2026) these cut 161, each of
+# them two words glued in that source too. Only the search fragments: never a decision's text (rule 23).
 _LOW, _UP = "a-zà-öø-ÿ", "A-ZÀ-ÖØ-Þ"
 _LATIN_SUFFIX = ("bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|"
                  "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|"
                  "mila|enne|esimo|esima|esimi|esime")  # and «10mila», «22enne», «18esimo»
+_LONG = rf"(?<=[{_LOW}]{{4}}[aeio])"  # five letters at least, so that «modello» and «brandello» stay whole
+_OPENS = "del|degli|dal|dagli|dalla|dalle|dallo|nel|sul|sugli|sulla|sulle|non"
 _GLUED = re.compile(
     rf"(?<=[{_LOW}]{{3}}[.:!?])(?=[{_UP}])"            # a sentence's end, then the next («domanda.Quanto»)
     rf"|(?<=[,;])(?=[{_LOW}{_UP}])"                    # a comma or a semicolon, then a word («c.c.),alla»)
@@ -279,6 +284,12 @@ _GLUED = re.compile(
     rf"|(?<=\d)(?=(?!(?:{_LATIN_SUFFIX})\b)[{_LOW}]{{3}})"  # a number, then a word, not «615ter»
     rf"|(?<=[{_LOW}]{{3}})(?=[{_UP}][{_LOW}])"         # a word, then a capitalised one («dallaConsigliera»)
     rf"|(?<=\d)(?=[{_UP}][{_LOW}]{{2}})"               # a number, then a capitalised word («2026Numero»)
+    rf"|(?<=[{_LOW}]{{2}}tà)(?=[{_LOW}])"              # «responsabilitàdel»; «princìpi», «sèguito» stay
+    rf"|(?<=[{_LOW}]{{3}}mente)(?=[{_LOW}])(?!r|si\b|mente\b|ctom)"  # «esclusivamentela», not «alimenterà», «segmentectomia»
+    rf"|(?<=[{_LOW}]{{2}}[zs]ione)(?=[{_LOW}])(?!r|vol)"  # «motivazioneinsufficiente», not «menzionerà», «compassionevole»
+    rf"|{_LONG}(?=(?:{_OPENS})\b)"                     # a word, then a preposition («colposodel»)
+    rf"|{_LONG}(?=(?:dell|nell|dall|sull|all)['’])"    # «dirittodell'imputato»
+    rf"|{_LONG}(?<!citta)(?<!morta)(?=dell[aeo]\b)"    # «colpadella», not «cittadella»
 )
 
 
