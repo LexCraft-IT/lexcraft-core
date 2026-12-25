@@ -1,7 +1,7 @@
 """What anyone may send is bounded before it is read, and read in a time that follows its length."""
-import random
-import re
+import json
 import time
+from pathlib import Path
 
 import pytest
 
@@ -60,24 +60,14 @@ def test_an_ambiguous_name_is_told_with_its_comma_as_before():
         assert ambiguous_choices(query), query
 
 
-# The expression `_other_act_after` replaced: the same phrases, read in a time that doubled with every number.
-_AS_ONE_EXPRESSION = re.compile(
-    r"(?:\s*,?\s*(?:e\s+)?(?:(?:comm[ai]|co\.|lett(?:era|ere|\.)|numer[oi]|n\.|punt[oi]|paragraf[oi]|period[oi]|alinea|cpv\.?)"
-    r"(?:\s*[\da-z]{1,4}(?:-[a-z]+)?\)?)?|(?:prim|second|terz|quart|quint|sest|settim|ottav|ultim)[oaie]\b|\d{1,4}\b\)?))*"
-    r"\s*,?\s*\(?(?:del(?:l[oae])?\b|dell['’]|degli\b|dei\b|di\s+cui\b|di\s+(?:tale|detta|detto|quest)|ivi\b|cit\b)", re.I)
-
-
-def test_the_words_after_an_article_are_read_as_the_expression_read_them():
-    words = ["comma", "commi", "co.", "lett.", "lettera", "numero", "n.", "punto", "cpv", "cpv.", "primo", "ultimo", "1", "12", "1234",
-             "12345", "a", "bis", "-bis", ")", "(", ",", "e", "del", "dell'", "dei", "di cui", "di tale", "ivi", "cit", "DEL", "abc", ".", "\n"]
-    pick = random.Random(7)
-    named = 0
-    for _ in range(40_000):
-        text = "".join(pick.choice(words) + pick.choice(["", " ", " ", "  "]) for _ in range(pick.randint(1, 8)))
-        expected = bool(_AS_ONE_EXPRESSION.match(text))
-        assert spans._other_act_after(text) is expected, text
-        named += expected
-    assert named > 5_000
+def test_the_words_after_an_article_are_read_as_before():
+    """3,000 phrases with the answer of the expression `_other_act_after` replaced, recorded once from that expression
+    (the last release with it in this file is v1.92.2). They are never recorded again from the code they check."""
+    cases = json.loads((Path(__file__).parent / "fixtures/citex/words_after_an_article.json").read_text(encoding="utf-8"))
+    assert {answer: len(texts) for answer, texts in cases.items()} == {"another_act": 1500, "no_other_act": 1500}
+    for answer, texts in cases.items():
+        for text in texts:
+            assert spans._other_act_after(text) is (answer == "another_act"), text
 
 
 @pytest.mark.parametrize("words", ["1 ", "n. ", "n. 1 ", "comma ", "comma 1 ", "lett. a) ", "a-bis "])
