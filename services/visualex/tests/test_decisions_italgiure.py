@@ -446,6 +446,129 @@ def test_the_plausibility_checks_are_both_needed():
     assert "opening words" in _plausible(unrelated, field)
 
 
+def _doubled(lines: list[str]) -> str:
+    """A field as some records hold it: the decision twice, words glued where the lines broke."""
+    return "".join(lines) + "Numero registro generale 1/2026" + "".join(lines)
+
+
+async def test_a_field_that_holds_the_decision_twice_does_not_refuse_the_whole_pdf(monkeypatch):
+    # the first line whole, as in the field, so its opening words are there to compare
+    record = _record(LINES, ocr=" ".join(LINES[:3]) + _doubled(LINES[3:]) + " ".join(LINES[:3]))
+    pdf = _pdf_of(LINES)
+    _serve_with_pdf(monkeypatch, record, pdf)
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "pdf" and data == pdf
+    assert decision.testo == text_from_pdf(pdf)
+
+
+async def test_half_a_pdf_is_refused_against_a_doubled_field_too(monkeypatch):
+    record = _record(LINES, ocr=" ".join(LINES) + " " + " ".join(LINES))
+    _serve_with_pdf(monkeypatch, record, _pdf_of(LINES[:20]))
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "archivio" and data is None
+
+
+MARKED = FILENAME.replace("@tO", "@tO@oY")
+HEADER = "Civile Ord. Sez. 1 Num. 12345 Anno 2026"
+NAME = "Fulgenzio Inventati"  # invented: it must not come out of a file without the mark
+NAMED = [f"sul ricorso proposto da {NAME}, contro il Comune", *LINES]
+NOTICE = "!CORTE SUPREMA DI CASSAZIONE ITALGIUREWEB La sentenza richiesta è in fase di oscuramento"
+ORDER = "In caso di diffusione del presente provvedimento omettere le generalità e gli altri dati identificativi"
+
+#: every form found in the texts held in development (25/12): what the field says around the reasons
+FIELD_FORMS = {
+    "notice, by the court": (NOTICE + "* disposto d ufficio Numero registro generale 1/2021", ""),
+    "notice, short": (NOTICE + "* d Ufficio", ""),
+    "notice, by law": (NOTICE + "* imposto dalla legge", ""),
+    "notice glued to the order": (NOTICE + "In caso di diffusione delpresente provvedimento", ""),
+    "notice in other words": ("Decisione oscurata.", ""),
+    "one word": ("OSCURAMENTO", ""),
+    "stamp on every page": ("", "Oscuramento disposto Numero registro generale 1/2023"),
+    "order, words glued": ("", "in caso di diffusione del presente provvedimento siano omesse legeneralità e gli altri dati"),
+    "order, as an omission": ("", "va disposta l’omissione, in caso di diffusione, delle generalità e degli altri datiidentificativi"),
+    "order, in any form": ("", "per l’ipotesi di riproduzione del provvedimento in qualsiasi forma, sia omessa l'indicazione delle generalità"),
+    "order, art. 52": ("", "Omissis ai sensi dell'art. 52 del d.lgs. 30 giugno 2003, n. 196."),
+    "order, decree first": ("", "Dispone che, ai sensi del D.Lgs. n. 196 del 2003, art. 52, siano omessi i dati."),
+    "order, to obscure": ("", "va disposto l’oscuramento dei dati del ricorrente"),
+    "asterisks for the names": ("sul ricorso proposto da * * contro * *", ""),
+    "initials for the names": ("sul ricorso proposto da F.I. , rappresentato e difeso", ""),
+}
+
+
+@pytest.mark.parametrize("form", FIELD_FORMS)
+async def test_an_obscured_field_keeps_a_file_without_the_mark_out(monkeypatch, form):
+    before, after = FIELD_FORMS[form]
+    record = _record(LINES, ocr=" ".join(filter(None, [before, *LINES, after])))
+    # the PDF would pass every other check: same words, same length, right header
+    calls = _serve_with_pdf(monkeypatch, record, _pdf_of([*LINES[:2], *NAMED], HEADER))
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "archivio" and data is None and decision.oscurata
+    assert NAME not in str(decision.to_dict())
+    assert await ItalgiureReader().original_pdf("civile", 12345, 2026) is None
+    assert not any("verbo=attach" in c[1] for c in calls)  # the file is not even asked for
+
+
+@pytest.mark.parametrize("form", FIELD_FORMS)
+async def test_the_obscured_file_is_read_and_given(monkeypatch, form):
+    before, after = FIELD_FORMS[form]
+    record = _record(LINES, filename=MARKED, ocr=" ".join(filter(None, [before, *LINES, after])))
+    pdf = _pdf_of(LINES, HEADER)
+    _serve_with_pdf(monkeypatch, record, pdf)
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "pdf" and data == pdf and decision.oscurata
+    assert await ItalgiureReader().original_pdf("civile", 12345, 2026) == pdf
+
+
+@pytest.mark.parametrize("line", [ORDER.upper() + " A NORMA DELL'ART. 52 D.LGS. 196/03", ORDER + ".",
+                                  "la sentenza deve essere oscurata.", "va disposto l'oscuramento come da dispositivo."])
+async def test_an_order_only_the_pdf_holds_keeps_it_out_too(monkeypatch, line):
+    # the field is cut before the order, the court's last paragraph
+    _serve_with_pdf(monkeypatch, _record(LINES), _pdf_of([*NAMED, line], HEADER))
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "archivio" and data is None and decision.oscurata
+    assert NAME not in str(decision.to_dict())
+    assert await ItalgiureReader().original_pdf("civile", 12345, 2026) is None
+
+
+async def test_the_order_in_the_margin_of_the_page_counts(monkeypatch):
+    # the header band is dropped from the text as page furniture
+    _serve_with_pdf(monkeypatch, _record(LINES), _pdf_of(LINES, "Presidente: ALFA - oscuramento disposto"))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "archivio"
+
+
+@pytest.mark.parametrize("words", [
+    "contro GARI S.R.L., in persona del legale rappresentante", "iscritto al N.R.G. 18246/2019 R.G.N. 5 , e",
+    "iscritto al n. 1 R.G. , proposto da ALFA S.R.L. , BETA S.P.A. , e GAMMA S.N.C. , cfr. Cass. S.U. , n. 1",
+    "ha omesso di contestare il foro generale delle persone fisiche", "di * e di altri",
+    "l'omessa notifica e il mancato inserimento del nominativo dei difensori", "ai sensi dell'art. 52 c.p.",
+    "l'art. 521 c.p.c. e la legge n. 196", "d.lgs. 196/2003, art. 82"])
+async def test_ordinary_words_are_no_sign(monkeypatch, words):
+    lines = [words, *LINES]
+    pdf = _pdf_of(lines, HEADER)
+    _serve_with_pdf(monkeypatch, _record(lines), pdf)
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "pdf" and data == pdf and not decision.oscurata
+
+
+async def test_the_obscured_file_needs_a_header_when_the_field_opens_with_the_notice(monkeypatch):
+    record = _record(LINES, filename=MARKED, ocr=" ".join([NOTICE + "* disposto d ufficio" + " * 1/2021" * 12, *LINES]))
+    for header, origin in ((HEADER, "pdf"), (None, "archivio")):
+        _serve_with_pdf(monkeypatch, record, _pdf_of(LINES, header))
+        decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+        assert decision.testo_origine == origin
+
+
+async def test_a_pdf_without_the_decisions_end_is_read_and_said(monkeypatch):
+    _serve_with_pdf(monkeypatch, _record(LINES), _pdf_of(LINES))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert (decision.testo_origine, decision.testo_incompleto) == ("pdf", "fine_mancante")
+    whole = [*LINES, "P.Q.M. rigetta il ricorso. Così deciso in Roma."]
+    _serve_with_pdf(monkeypatch, _record(whole), _pdf_of(whole))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert (decision.testo_origine, decision.testo_incompleto) == ("pdf", None)
+
+
 def test_the_pdf_step_leaves_room_in_the_resolvers_limit():
     from visualex_api.services.decisions.resolver import ITALGIURE_TIMEOUT
     assert italgiure.PDF_REQUEST_TIMEOUT + italgiure.PDF_PARSE_TIMEOUT <= italgiure.PDF_STEP_TIMEOUT
