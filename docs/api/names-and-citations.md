@@ -160,11 +160,10 @@
   `tools/dated_names.py`) is read at today's date in Rome: `parsed.annex` when the act's text is an
   annex, and a top-level `notice`, the one line to show with it. A regional or a provincial law is
   not recognised, with `refusal: "regional_law"` or `"provincial_law"`. An ambiguous name («art. 1 tua», «T.U.E.») is not recognised, and
-  `ambiguous` lists `{name, parsed, display}` for each act it could mean (G-577). Words that hold two
-  whole citations, each with its article and its act («art. 7 l. 241/1990 e art. 2043 c.c.»), are not
-  recognised, with `refusal: "several_citations"` (`tools/second_citation.py`, and its twin in the
-  web): that module only refuses, and reads nothing. The citation of the act that amends or converts
-  the first is taken out before the reading. A recital clause
+  `ambiguous` lists `{name, parsed, display}` for each act it could mean (G-577). Words that begin with two
+  whole citations, each with its article and its act, joined by «e» or «nonché» («art. 7 l. 241/1990 e
+  art. 2043 c.c.») are not recognised, with `refusal: "several_citations"` (`tools/second_citation.py`,
+  and its twin in the web): that module only refuses, and reads nothing. A recital clause
   («considerando 26 GDPR», «cons. 26 reg. 2016/679», lists and ranges up to 150; spec
   `docs/superpowers/specs/2026-11-17-eu-recitals-design.md` §3) is taken out first by
   `tools/recital_clause.py` and the rest read as today (`read_norm_query`): the answer is
