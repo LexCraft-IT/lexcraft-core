@@ -120,9 +120,10 @@ export async function ensureIngestionJob(
       });
     }
   } catch (err) {
+    // The job names the article (its row holds the address): what a user wrote stays out of the log.
     // eslint-disable-next-line no-console
     console.error(
-      `merlt lazy ingest: failed to enqueue MERL-T job for urn=${urn} jobId=${job.id}:`,
+      `merlt lazy ingest: failed to enqueue MERL-T job ${job.id}:`,
       errorForLog(err)
     );
   }

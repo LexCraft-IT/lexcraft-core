@@ -28,8 +28,9 @@ def _escape(text: str) -> bytes:
     return raw.replace(b"\\", b"\\\\").replace(b"(", b"\\(").replace(b")", b"\\)")
 
 
-def _content(page: list[Text]) -> bytes:
-    out = []
+def _content(page: list[Text], scan: bool = False) -> bytes:
+    # a scan: one image over the whole page, under whatever the text layer holds
+    out = [b"q %d 0 0 %d 0 0 cm BI /W 1 /H 1 /CS /G /BPC 8 ID \xff EI Q" % (PAGE_WIDTH, PAGE_HEIGHT)] if scan else []
     for t in page:
         # rotated 90 degrees counter-clockwise: (cos, sin, -sin, cos) = (0, 1, -1, 0)
         a, b, c, d = (0, 1, -1, 0) if t.rotate else (1, 0, 0, 1)
@@ -38,8 +39,9 @@ def _content(page: list[Text]) -> bytes:
     return b"\n".join(out)
 
 
-def make_pdf(pages: list[list[Text]]) -> bytes:
-    """A minimal valid PDF with a correct xref table, one A4 page per list of `Text`."""
+def make_pdf(pages: list[list[Text]], scans: frozenset[int] = frozenset()) -> bytes:
+    """A minimal valid PDF with a correct xref table, one A4 page per list of `Text`; the pages of
+    `scans` (from 0) are images too."""
     n = len(pages)
     # objects: 1 catalog, 2 pages, 3 font, then per page a page (4+2i) and its content (5+2i)
     objects: list[bytes] = [
@@ -49,7 +51,7 @@ def make_pdf(pages: list[list[Text]]) -> bytes:
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ]
     for i, page in enumerate(pages):
-        body = _content(page)
+        body = _content(page, i in scans)
         objects.append(b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 %d %d] "
                        b"/Resources << /Font << /F1 3 0 R >> >> /Contents %d 0 R >>"
                        % (PAGE_WIDTH, PAGE_HEIGHT, 5 + 2 * i))

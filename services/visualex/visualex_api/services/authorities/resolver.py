@@ -119,6 +119,12 @@ def reference_key(ref: Reference) -> str:
                      ref.data or (str(ref.anno) if ref.anno else "-")))
 
 
+def pages_key(numero: str, year: int | str | None) -> str:
+    """The key the pages of the Garante already opened are remembered by: the number and the year of
+    their own register line, whatever request opened them."""
+    return ":".join((CACHE_VERSION, "pages", GARANTE, numero, str(year or "-")))
+
+
 def identity_key(identita: Identity) -> str:
     return reference_key(Reference(identita.autorita, numero=identita.numero, data=identita.data,
                                    tipo=identita.tipo))
@@ -156,9 +162,11 @@ class MeasureResolver:
         cached = await self.found.get(key)
         if cached is not None:
             measure = Measure.from_dict(cached)
-            if tipologia and not measure.tipologia:
+            renewed = bool(tipologia and not measure.tipologia)
+            if renewed:
                 measure.tipologia = tipologia
                 await self.found.set(key, measure.to_dict())
+            await self._remember_page(measure, renewed)
             return measure
         if await self.absent.get(key) is not None:
             return None
@@ -168,7 +176,20 @@ class MeasureResolver:
             return None
         measure.tipologia = measure.tipologia or tipologia
         await self.found.set(key, measure.to_dict())
+        await self._remember_page(measure, True)
         return measure
+
+    async def _remember_page(self, measure: Measure, renewed: bool) -> None:
+        """A page opened by its web document answers for its number too, even one the portal's search
+        does not list. Written again whenever the page's copy is (`renewed`), so it never ends before
+        the copy; a page served from its copy puts back an entry that was lost."""
+        identita = measure.identita
+        if identita is None or identita.numero is None:
+            return
+        key = pages_key(identita.numero, identita.data[:4])
+        pages = (await self.found.get(key) or {}).get("docweb", [])
+        if renewed or measure.docweb not in pages:
+            await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
 
     async def _garante(self, ref: Reference) -> Outcome:
         if not ref.numbered:
@@ -178,32 +199,40 @@ class MeasureResolver:
             return Outcome("trovata", measure)
         key = reference_key(ref)
         known = await self.found.get(key)
-        hints = [known["docweb"]] if known else ([ref.docweb] if ref.docweb else [])
-        # the key does not hold the web document a citation names: an absence remembered for the
-        # number never hides the page the citation itself points to
+        # the search found none a little while ago
         absent = not known and await self.absent.get(key) is not None
-        if absent and not hints:
+        opened = (await self.found.get(pages_key(ref.numero, ref.year())) or {}).get("docweb", [])
+        if absent and not opened and not ref.docweb:
             return Outcome("non_trovata", motivo="inesistente")
+        searched = False
 
         async def lookup() -> tuple[list[Measure], bool]:
             """The pages that are the measure, and whether every candidate was read."""
-            # the page a citation names, or the one found before, is read first: one request
-            for docweb in hints:
-                measure = await self._garante_document(docweb)
+            nonlocal searched
+            # The page the request names is read first and alone: two pages may bear one register line,
+            # and the reader asked for this one.
+            if ref.docweb:
+                measure = await self._garante_document(ref.docweb)
                 if measure is not None and _matches(measure.identita, ref):
                     return [measure], True
-            if absent:
-                return [], True  # the search found none a little while ago
+            # then the pages of that number already opened, and the one the search found before
+            matching: dict[int, Measure] = {}
+            for docweb in dict.fromkeys([*([known["docweb"]] if known else []), *opened]):
+                measure = await self._garante_document(docweb)
+                if measure is not None and _matches(measure.identita, ref):
+                    matching[docweb] = measure
+            if absent or (known and matching):
+                return list(matching.values()), True  # the portal was asked a little while ago
+            searched = True
             dal, al = _year_bounds(ref)
             page = await self.garante.candidates(ref.numero, dal, al)
             # the documents the portal dates to the day asked for are opened first
             cards = sorted(page.risultati, key=lambda card: card.data != ref.data)
-            matching: list[Measure] = []
             for card in cards[:MAX_CANDIDATES]:
                 measure = await self._garante_document(card.docweb, card.tipologia)
                 if measure is not None and _matches(measure.identita, ref):
-                    matching.append(measure)
-            return matching, len(cards) <= MAX_CANDIDATES and page.totale <= len(cards)
+                    matching[card.docweb] = measure
+            return list(matching.values()), len(cards) <= MAX_CANDIDATES and page.totale <= len(cards)
 
         matching, whole = await self._source(GARANTE, GARANTE_TIMEOUT, lookup)
         if not matching and not whole:
@@ -212,11 +241,14 @@ class MeasureResolver:
         if not matching:
             if (ref.year() or 0) < GARANTE_REGISTER_FROM:
                 return Outcome("non_trovata", motivo="non_verificabile")
-            await self.absent.set(key, True)
+            if searched:  # an absence already remembered is not renewed: the portal is asked again after its hour
+                await self.absent.set(key, True)
             return Outcome("non_trovata", motivo="inesistente")
         if len(matching) > 1:
             return Outcome("ambigua", candidati=[_candidate(m) for m in matching])
-        await self.found.set(key, {"docweb": matching[0].docweb})
+        if searched:
+            # only what the portal was asked for: a page the request named says nothing of the others
+            await self.found.set(key, {"docweb": matching[0].docweb})
         return Outcome("trovata", matching[0])
 
     # --- CONSOB --------------------------------------------------------------------------

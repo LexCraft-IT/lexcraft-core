@@ -42,7 +42,7 @@ export const promoteRequestSchema = z.discriminatedUnion('candidateType', [
     // Optional for free-text notes that don't link to a specific norma; the
     // BFF route falls back to the `user_document` placeholder so the proposal
     // is created stand-alone (community can later attach a real URN).
-    articleUrn: z.string().min(1).optional(),
+    articleUrn: z.string().min(1).max(300).optional(),
     nome: z.string().min(1),
     tipo: z.string().min(1),
     /** The user's reformulated description (gated against the verbatim). */
@@ -56,7 +56,7 @@ export const promoteRequestSchema = z.discriminatedUnion('candidateType', [
   }),
   z.object({
     candidateType: z.literal('relation'),
-    articleUrn: z.string().min(1),
+    articleUrn: z.string().min(1).max(300), // varchar(300) on the MERL-T side
     // Resolved identifiers only (see isResolvedRelationEndpoint); varchar(300)
     // on the MERL-T side.
     sourceUrn: relationEndpointSchema,
