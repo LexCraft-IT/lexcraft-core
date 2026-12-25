@@ -137,6 +137,12 @@ PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
 
+# /parse_query's limits: what the search field, a reference of a dossier or a card and the parser itself (which
+# reads nothing longer) need. Checked before anything reads the words: the route answers without a sign-in.
+PARSE_QUERY_MAX_CHARS = 500
+PARSE_QUERY_MAX_BYTES = 8 * 1024
+PARSE_QUERY_TOO_LONG = f"La ricerca è troppo lunga: al massimo {PARSE_QUERY_MAX_CHARS} caratteri."
+
 # /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
 PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
@@ -1779,8 +1785,14 @@ class NormaController:
         it could mean, each with its own `parsed`.
         """
         try:
+            if (request.content_length or 0) > PARSE_QUERY_MAX_BYTES:
+                return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
             data = await request.get_json() or {}
-            query = (data.get("query") or data.get("q") or "").strip()
+            query = data.get("query") or data.get("q") or ""
+            # The length as sent, spaces included: what is refused is not read, not even to be trimmed.
+            if isinstance(query, str) and len(query) > PARSE_QUERY_MAX_CHARS:
+                return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
+            query = query.strip()
             if not query:
                 return jsonify({"error": "Missing required field: query"}), 400
 
