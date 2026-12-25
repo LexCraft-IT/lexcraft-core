@@ -141,6 +141,15 @@ describe('the thread that reads an uploaded file', () => {
     expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('crashes.cjs', 'throw new Error("Rossi")') })).toEqual(heavy);
     expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('answers.cjs', answers) })).toEqual({ text: '', motivo: null });
   });
+  // Real buffers, which the thread's own limit does not count. Before the tests that say what the memory is: the least
+  // they say would stay. Linux, as in production: elsewhere the process's memory does not follow what it holds.
+  it.skipIf(process.platform !== 'linux')('measures the memory that is really taken', async () => {
+    const MB = 1024 * 1024;
+    const grows = `const held = []; const timer = setInterval(() => { held.push(Buffer.alloc(${20 * MB}, 1)); if (held.length === 100) { clearInterval(timer); ${answers} } }, 30)`;
+    const light = read(Buffer.from('x'), 'text/plain', { worker: worker('light.cjs', `setTimeout(() => { ${answers} }, 2500)`), maxGrowth: 300 * MB });
+    expect((await read(Buffer.from('x'), 'text/plain', { worker: worker('grows.cjs', grows), maxGrowth: 300 * MB })).text).toBeNull();
+    expect((await light).motivo).toBeNull();
+  });
   describe('the memory of the whole process', () => {
     const heavy = { text: null, motivo: 'Il testo non si estrae: il file è troppo pesante o complesso.' };
     const MB = 1024 * 1024;
@@ -183,26 +192,26 @@ describe('the thread that reads an uploaded file', () => {
         threads.getHeapStatistics = own;
       }
     });
-    it('still reads a large file when the server itself has grown', async () => {
+    it('counts what earlier files left behind, past what is tolerated', async () => {
+      await read(x, 'text/plain', after(1));
+      await pause(200);
+      used = 1000;
+      const next = read(x, 'text/plain', holds());
+      await pause(300);
+      used = 1600; // 600 MB more than at its start, but 1,590 over the least
+      expect(await next).toEqual(heavy);
+    });
+    it('still reads large files when the server itself has grown', async () => {
       await read(x, 'text/plain', after(1));
       await pause(200);
       used = 3000;
       const large = read(x, 'text/plain', after(400));
       await pause(100);
-      used = 3400;
+      used = 3700; // about what two real files of 22 and 27 MB take, one beside the other
       expect((await large).motivo).toBeNull();
     });
   });
 
-  // The same with real buffers, which the thread's own limit does not count. Linux, as in production: elsewhere the
-  // process's memory does not follow what it holds.
-  it.skipIf(process.platform !== 'linux')('measures the memory that is really taken', async () => {
-    const MB = 1024 * 1024;
-    const grows = `const held = []; const timer = setInterval(() => { held.push(Buffer.alloc(${20 * MB}, 1)); if (held.length === 100) { clearInterval(timer); ${answers} } }, 30)`;
-    const light = read(Buffer.from('x'), 'text/plain', { worker: worker('light.cjs', `setTimeout(() => { ${answers} }, 2500)`), maxGrowth: 300 * MB });
-    expect((await read(Buffer.from('x'), 'text/plain', { worker: worker('grows.cjs', grows), maxGrowth: 300 * MB })).text).toBeNull();
-    expect((await light).motivo).toBeNull();
-  });
   it('tells the caller to try again when too many are waiting, then goes on', async () => {
     const file = worker('later.cjs', `setTimeout(() => { ${answers} }, 30)`);
     const all = await Promise.allSettled(Array.from({ length: 25 }, () => read(Buffer.from('x'), 'text/plain', { worker: file })));

@@ -87,8 +87,8 @@ function watched(one: Reading): void {
   if (!readings.size) {
     const now = process.memoryUsage.rss();
     least = Math.min(least, now);
-    // However much the server itself has grown since, half the room is always there: one large file is read.
-    before = Math.max(Math.min(now, least + MAX_LEFT_OVER), now - MAX_GROWTH / 2);
+    // However much the server itself has grown since, three quarters of the room are always there.
+    before = Math.max(Math.min(now, least + MAX_LEFT_OVER), now - MAX_GROWTH / 4);
     watch = setInterval(checkMemory, WATCH_MS);
   }
   readings.add(one);
