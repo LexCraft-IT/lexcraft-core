@@ -67,6 +67,10 @@
   before 2020 or of no year the request names (the Bollettino's depth is not measured: the issuers'
   regulation of 1999 is not in it) are `non_verificabile`. What a search listed opens with its page alone (`remember_listed`), unless the
   list gave that kind, number and day to two pages.
+  Two pages may bear one register line: the page a request names comes before any other. Every page
+  opened is remembered by the number and the year of its own line, at least as long as its copy
+  (`pages_key`), so the number alone finds it even when the portal's search does not list it, and
+  says `ambigua` when the pages opened and those the search finds are two.
 
 ## The text
 
