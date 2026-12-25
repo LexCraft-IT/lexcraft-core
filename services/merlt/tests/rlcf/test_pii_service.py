@@ -1,5 +1,6 @@
 """The masking of a comment's personal data: what it covers, and the time it takes."""
 
+import importlib
 import time
 
 import pytest
@@ -59,15 +60,16 @@ def test_a_comment_of_blanks_and_digits_takes_no_time(blanks):
     assert time.process_time() - start < 0.5
 
 
-def test_the_longest_comment_is_masked_at_once():
-    text = "a." * 500 + "@" + "a." * 499
+@pytest.mark.parametrize("text", ["a." * 500 + "@" + "a." * 499, "a@" + "a" * 1998])
+def test_the_longest_comment_is_masked_at_once(text):
     start = time.process_time()
     assert mask(text) == text
     assert time.process_time() - start < 0.5
 
 
 def test_a_comment_longer_than_the_gateway_lets_through_is_refused():
-    from merlt.api import experts_router as api
+    # The package gives this name to the router: the module is asked for by its own.
+    api = importlib.import_module("merlt.api.experts_router")
 
     ids = {"trace_id": "t", "user_id": "u"}
     for model, fields in (
