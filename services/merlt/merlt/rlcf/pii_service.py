@@ -46,8 +46,11 @@ DATE_PATTERN = re.compile(
 )
 
 # Italian phone numbers: +39, 0039, or local formats
+# A run of blanks is read one way only (from its first one, and never split around a separator that is not there), so
+# the time follows the text's length whatever it holds.
 PHONE_PATTERN = re.compile(
-    r"(?:\+39|0039)?\s*(?:3[0-9]{2}|0[0-9]{1,3})\s*[\-\.]?\s*\d{3}\s*[\-\.]?\s*\d{3,4}\b"
+    r"(?:(?:\+39|0039)\s*|(?<!\s)\s*)(?:3[0-9]{2}|0[0-9]{1,3})"
+    r"\s*(?:[\-\.]\s*)?\d{3}\s*(?:[\-\.]\s*)?\d{3,4}\b"
 )
 
 

@@ -1,0 +1,48 @@
+"""The masking of a comment's personal data: what it covers, and the time it takes."""
+
+import time
+
+import pytest
+
+from merlt.rlcf.pii_service import PIIMaskingService
+
+mask = PIIMaskingService().mask_text
+
+
+@pytest.mark.parametrize(
+    "number",
+    [
+        "3331234567",
+        "333 1234567",
+        "333-123-4567",
+        "333 . 123 . 4567",
+        "+39 333 1234567",
+        "+393331234567",
+        "0039 06 123 4567",
+        "0432 123456",
+        "333      123      4567",
+        "333\t123\n4567",
+    ],
+)
+def test_a_phone_number_is_masked_however_it_is_spaced(number):
+    masked = mask(f"Chiamare:{number}, grazie")
+    assert masked == "Chiamare:[TELEFONO], grazie"
+
+
+def test_what_is_not_a_phone_number_stays():
+    text = "Art. 2043 c.c., comma 3; Cass. 12345 del 2020: 333 pagine"
+    assert mask(text) == text
+
+
+def test_the_other_data_are_masked():
+    assert mask("RSSMRA80A01H501U, mario@example.it, 1/2/2020") == "[CF], [EMAIL], [DATA]"
+
+
+@pytest.mark.parametrize("blanks", [30, 130, 650])
+def test_a_comment_of_blanks_and_digits_takes_no_time(blanks):
+    # 130 took seconds, and a comment may be 2,000 characters long.
+    run = " " * blanks
+    text = f"{run}333{run}333{run}x"
+    start = time.process_time()
+    assert mask(text) == text
+    assert time.process_time() - start < 0.5
