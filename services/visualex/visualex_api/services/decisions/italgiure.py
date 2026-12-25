@@ -50,7 +50,7 @@ from ...tools.exceptions import DocumentNotFoundError, NetworkError
 from ...tools.tls import italgiure_ssl_context
 from .http import decisions_http_client, http_headers
 from .model import Decision, Identity
-from .pdf_text import MAX_BYTES, PdfRefused, read_decision_pdf_async
+from .pdf_text import MAX_BYTES, PdfRefused, read_decision_pdf_async, read_pdf_async
 from .search import IndexCoordinates, cites
 
 log = structlog.get_logger()
@@ -86,6 +86,15 @@ _WITHHELD_CAUSES = (("in fase di valutazione oscuramento", "valutazione_oscurame
 PDF_REQUEST_TIMEOUT, PDF_RETRIES, PDF_PARSE_TIMEOUT, PDF_STEP_TIMEOUT = 8.0, 0, 6.0, 15.0
 MIN_LENGTH_RATIO = 0.70
 FIELD_WORDS, PDF_WORDS, MIN_COMMON_WORDS = 20, 250, 10
+# Some records hold the decision twice in `ocr` (25/12: 6 of the 27 read from the field, 46-52% of the
+# text repeated), so a whole PDF looked half as long and was refused. Then the field is measured without
+# what it repeats. A passage is this many characters, spaces aside; a decision quoting itself stays far
+# below the share that makes a field «doubled».
+REPEAT_WINDOW, MIN_REPEATED = 60, 1 / 3
+# How the field of a decision the court has already obscured opens: the archive's notice, then the text with
+# asterisks for the names. The file name's `@oY` says the PDF is the obscured one too.
+_OBSCURED_FIELD = re.compile(r"\W*CORTE SUPREMA DI CASSAZIONE ITALGIUREWEB\b.{0,60}\boscuramento\b", re.S)
+_OBSCURED_FILE = re.compile(r"@oY(?=@|\.)")
 
 # Italgiure's text arrives as one line (measured on 2026-10-04: 45 of 45 sampled texts, up to
 # 82,322 characters). Paragraphs are restored by inserting blank lines and nothing else: a note
@@ -182,11 +191,32 @@ def _common_words(a: list[str], b: list[str]) -> int:
     return row[-1]
 
 
-def _plausible(pdf: dict[str, str], field: dict[str, str]) -> str | None:
-    """None when the PDF's text is the field's decision, else which check failed."""
+def _said_once(words: list[str]) -> int | None:
+    """The characters of a doubled field, spaces aside, each passage counted once; None when the field is
+    not doubled."""
+    flat = "".join(words)
+    seen: set[str] = set()
+    repeated = 0
+    for i in range(len(flat) - REPEAT_WINDOW + 1):
+        passage = flat[i:i + REPEAT_WINDOW]
+        if passage in seen:
+            repeated += 1
+        else:
+            seen.add(passage)
+    return len(flat) - repeated if repeated >= MIN_REPEATED * len(flat) else None
+
+
+def _plausible(pdf: dict[str, str], field: dict[str, str], *, same_obscured: bool = False) -> str | None:
+    """None when the PDF's text is the field's decision, else which check failed. `same_obscured`: the
+    header names this decision and both the field and the file are the obscured ones, so the field opens
+    with the archive's notice and its first words say nothing."""
     pdf_words, field_words = _words(pdf), _words(field)
     if len(" ".join(pdf_words)) < MIN_LENGTH_RATIO * len(" ".join(field_words)):
-        return "text shorter than the archive's"
+        once = _said_once(field_words)
+        if once is None or len("".join(pdf_words)) < MIN_LENGTH_RATIO * once:
+            return "text shorter than the archive's"
+    if same_obscured:
+        return None
     if _common_words(field_words[:FIELD_WORDS], pdf_words[:PDF_WORDS]) < MIN_COMMON_WORDS:
         return "opening words differ from the archive's"
     return None
@@ -530,18 +560,22 @@ class ItalgiureReader:
             return None, "no usable filename"
         try:
             data = await self.fetch_pdf(url)
-            text, header = await read_decision_pdf_async(data, PDF_PARSE_TIMEOUT)
+            reading = await read_pdf_async(data, PDF_PARSE_TIMEOUT)
         except PdfRefused as exc:
             return None, f"PDF refused: {exc}"
         except (NetworkError, DocumentNotFoundError, OSError) as exc:
             return None, f"PDF request failed: {type(exc).__name__}"
-        ident = decision.identita
+        ident, header = decision.identita, reading.identita
         if header is not None and header != (ident.numero, ident.anno):
             return None, "header names another decision"
-        failed = _plausible(text, decision.testo)
+        same_obscured = (header is not None
+                         and _OBSCURED_FIELD.match(_text(doc.get("ocr"))) is not None
+                         and _OBSCURED_FILE.search(_scalar(doc.get("filename"))) is not None)
+        failed = _plausible(reading.testo, decision.testo, same_obscured=same_obscured)
         if failed:
             return None, failed
-        decision.testo, decision.testo_origine = text, "pdf"
+        decision.testo, decision.testo_origine = reading.testo, "pdf"
+        decision.testo_incompleto = reading.incompleto
         return data, ""
 
     async def archive_start(self, archivio: str) -> tuple[int, str] | None:

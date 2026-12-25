@@ -332,6 +332,18 @@ async def test_a_text_from_the_archive_says_so_and_is_kept_a_day_only():
     assert len(italgiure.calls) == 1
 
 
+async def test_a_pdf_that_lacks_the_end_says_so_from_the_cache_too():
+    d = _cass("civile", 5, 2022, "1")
+    d.testo_origine, d.testo_incompleto = "pdf", "pagina_scansionata"
+    italgiure = FakeItalgiure([d])
+    resolver = _resolver(italgiure, cache=FakeCache())
+    for _ in range(2):
+        out = await resolver.resolve(ref(numero=5, anno=2022, archivio="civile"))
+        assert out.avvisi == [{"tipo": "testo_incompleto"}] and out.decisione.testo
+        assert out.to_dict()["attributi"]["testo_incompleto"] == "pagina_scansionata"
+    assert len(italgiure.calls) == 1
+
+
 async def test_a_pdf_cache_that_cannot_be_written_is_not_an_unreachable_court():
     d = _cass("civile", 5, 2022, "1")
     d.testo_origine = "pdf"

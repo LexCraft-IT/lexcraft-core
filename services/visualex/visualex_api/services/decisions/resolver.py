@@ -90,10 +90,13 @@ class Outcome:
 def _text_notices(decision: Decision) -> list[dict[str, str]]:
     """The notices about a decision's text. Without one the page says so instead of showing an
     empty text, and reads why from `attributi.testo_assente`, set only when the source said so;
-    a text read from the archive's field, not the court's PDF, is declared provisional."""
+    a text read from the archive's field, not the court's PDF, is declared provisional, and one the
+    court's PDF gives without its end is declared incomplete (`attributi.testo_incompleto` says why)."""
     if not decision.testo:
         return [{"tipo": "testo_non_disponibile"}]
-    return [{"tipo": "testo_da_archivio"}] if decision.testo_origine == "archivio" else []
+    if decision.testo_origine == "archivio":
+        return [{"tipo": "testo_da_archivio"}]
+    return [{"tipo": "testo_incompleto"}] if decision.testo_incompleto else []
 
 
 def _cass_key(archivio: str, numero: int, anno: int) -> str:

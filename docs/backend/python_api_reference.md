@@ -304,7 +304,9 @@ limit is 1 MB, and the ingress's own page answers).
   (it answers that the obscuring is being evaluated); and `testo_origine` (Cassazione),
   where the text was read from: `"pdf"` (the court's original PDF) or `"archivio"` (the
   archive's text field, the fallback: no filename, a PDF that cannot be fetched or parsed, or one
-  that fails the checks; see the notice `testo_da_archivio`).
+  that fails the checks; see the notice `testo_da_archivio`); and `testo_incompleto` (Cassazione),
+  why a text read from the PDF is not the whole decision: `pagina_scansionata` or `fine_mancante`
+  (see the notice `testo_incompleto`).
 - `testo`: the whole text, never cut, in blocks: `epigrafe` (Corte costituzionale),
   `motivazione`, `dispositivo` (a block left empty is absent). It is `{}` when the decision
   comes without its text (notice `testo_non_disponibile`). The Cassazione's text is read from
@@ -509,6 +511,10 @@ may be a different decision.
   original PDF (`attributi.testo_origine` is `"archivio"`): the PDF could not be used, and its
   layout, which gives the paragraphs, is not there, so the paragraphs are the restored ones
   described above. The decision is kept 24 hours and the PDF is tried again soon.
+- `testo_incompleto`: the text was read from the court's PDF and part of the decision is not in it.
+  `attributi.testo_incompleto` says why: `pagina_scansionata`, a page is an image nothing (or almost
+  nothing) could be read from, so the PDF shows more than the text; `fine_mancante`, the text has no
+  dispositivo and stops.
 
 `citata` is the section as the caller wrote it, and it is present only when that is a short
 plain form: at most 20 characters, all of them letters, digits, `_`, spaces, `.`, `-` or `/`.

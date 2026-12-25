@@ -129,12 +129,25 @@ The Cassazione's text is read from the court's original PDF (`decisions/pdf_text
 court's words («REPUBBLICA ITALIANA», «ha pronunciato», «SENTENZA»…); the cut falls at a
 paragraph boundary, so the projection is the same (F12, 13/12; 19 of 19 cached PDFs, 17
 split; of the other two, one has no heading before its reasoning, one reads as four paragraphs). The field's text is not split: its cut would fall on a space the projection keeps.
+A PDF can lack part of the decision. `read_pdf` then says why in `attributi.testo_incompleto`, and
+the resolver adds the notice `testo_incompleto`: `pagina_scansionata` when a page is an image with
+(almost) no text layer and the text has no dispositivo, or a page before the last gave nothing;
+`fine_mancante` when there is no dispositivo and the text does not close as decisions do. No
+character of the text changes. On the 768 PDFs in the development caches (25/12) it marks five, all of
+them cut short; a scanned last page of three lines, all read, is not marked, nor is a decision that ends
+«Rigetta il ricorso. Così è deciso» without «P.Q.M.». A dispositivo that stops halfway is not looked
+for. Entries cached before carry no such attribute until they expire (30 days).
 The PDF costs one more request per decision found, with a budget of its own (one try, 8 s,
 parse 6 s, the whole step 15 s of the resolver's 25) so a slow PDF falls back instead of
 failing the lookup. The PDF is refused when its filename or its first-page header names
 another decision (a filename without tags or a PDF without a header is accepted; a damaged
 PDF is never accepted); it must also be at least 70% of the field's length and share 10 of
-the field's first 20 words with its first 250 (`_plausible`). Otherwise (no filename, a PDF
+the field's first 20 words with its first 250 (`_plausible`). Some records hold the decision twice
+in the field, which made a whole PDF look too short: such a field (a third or more of it repeated)
+is measured with each passage counted once (25/12: the six found pass, 0.83 to 1.05). The field of a
+decision already obscured opens with the archive's notice, so its first words are not compared when
+the PDF's header names the decision and the file name carries `@oY`, the court's mark of an obscured
+file: a PDF without that mark never replaces an obscured field this way. Otherwise (no filename, a PDF
 that cannot be fetched or parsed, or one that fails these checks) the field's text
 stands, `testo_origine` is `"archivio"`, a warning logs the reason, and the resolver adds the
 notice `testo_da_archivio` and keeps the decision 24 hours in `decisions_pending`, so the PDF

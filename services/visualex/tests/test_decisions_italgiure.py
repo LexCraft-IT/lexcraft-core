@@ -446,6 +446,57 @@ def test_the_plausibility_checks_are_both_needed():
     assert "opening words" in _plausible(unrelated, field)
 
 
+def _doubled(lines: list[str]) -> str:
+    """A field as some records hold it: the decision twice, words glued where the lines broke."""
+    return "".join(lines) + "Numero registro generale 1/2026" + "".join(lines)
+
+
+async def test_a_field_that_holds_the_decision_twice_does_not_refuse_the_whole_pdf(monkeypatch):
+    # the first line whole, as in the field, so its opening words are there to compare
+    record = _record(LINES, ocr=" ".join(LINES[:3]) + _doubled(LINES[3:]) + " ".join(LINES[:3]))
+    pdf = _pdf_of(LINES)
+    _serve_with_pdf(monkeypatch, record, pdf)
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "pdf" and data == pdf
+    assert decision.testo == text_from_pdf(pdf)
+
+
+async def test_half_a_pdf_is_refused_against_a_doubled_field_too(monkeypatch):
+    record = _record(LINES, ocr=" ".join(LINES) + " " + " ".join(LINES))
+    _serve_with_pdf(monkeypatch, record, _pdf_of(LINES[:20]))
+    decision, data = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == "archivio" and data is None
+
+
+OBSCURED = ("!CORTE SUPREMA DI CASSAZIONE ITALGIUREWEB La sentenza richiesta è in fase di oscuramento* disposto "
+            "d ufficio Numero registro generale 1/2021 Numero sezionale 2/2024 * * Data pubblicazione * * ")
+
+
+@pytest.mark.parametrize("filename, header, origin", [
+    (FILENAME.replace("@tO", "@tO@oY"), "Civile Ord. Sez. 1 Num. 12345 Anno 2026", "pdf"),
+    # not the file the court marks as obscured: names could be in clear, so the field stands
+    (FILENAME, "Civile Ord. Sez. 1 Num. 12345 Anno 2026", "archivio"),
+    # nothing in the PDF says which decision it is
+    (FILENAME.replace("@tO", "@tO@oY"), None, "archivio"),
+])
+async def test_an_obscured_field_gives_way_only_to_the_obscured_file(monkeypatch, filename, header, origin):
+    text = " ".join(LINES)
+    record = _record(LINES, filename=filename, ocr=OBSCURED + text + " " + OBSCURED + text)
+    _serve_with_pdf(monkeypatch, record, _pdf_of(LINES, header))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert decision.testo_origine == origin
+
+
+async def test_a_pdf_without_the_decisions_end_is_read_and_said(monkeypatch):
+    _serve_with_pdf(monkeypatch, _record(LINES), _pdf_of(LINES))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert (decision.testo_origine, decision.testo_incompleto) == ("pdf", "fine_mancante")
+    whole = [*LINES, "P.Q.M. rigetta il ricorso. Così deciso in Roma."]
+    _serve_with_pdf(monkeypatch, _record(whole), _pdf_of(whole))
+    decision, _ = await ItalgiureReader().lookup_with_pdf("civile", 12345, 2026)
+    assert (decision.testo_origine, decision.testo_incompleto) == ("pdf", None)
+
+
 def test_the_pdf_step_leaves_room_in_the_resolvers_limit():
     from visualex_api.services.decisions.resolver import ITALGIURE_TIMEOUT
     assert italgiure.PDF_REQUEST_TIMEOUT + italgiure.PDF_PARSE_TIMEOUT <= italgiure.PDF_STEP_TIMEOUT

@@ -49,7 +49,7 @@ _NAMED = {"SU": "U", "U": "U", "UNITE": "U", "SEZIONIUNITE": "U", "SSUU": "U",
           "L": "L", "LAV": "L", "LAVORO": "L", "F": "F", "FER": "F", "FERIALE": "F"}
 _TRIBUTARIA = {"T", "TRIB", "TRIBUTARIA"}
 _ATTRIBUTES = ("sezione", "tipo", "data_deposito", "data_decisione", "ecli", "relatore",
-               "presidente", "materia", "testo_assente", "testo_origine",
+               "presidente", "materia", "testo_assente", "testo_origine", "testo_incompleto",
                "parti", "cause_riunite", "lingua_processuale", "lingua_testo")
 
 
@@ -144,6 +144,9 @@ class Decision:
     # where the Cassazione's text was read: "pdf" (the court's original) or "archivio" (Italgiure's
     # text field, possibly cut short); None for a source with one way to read
     testo_origine: str | None = None
+    # why the text read from the court's PDF is not the whole decision: "pagina_scansionata" (a page is an
+    # image nothing was read from) or "fine_mancante" (no dispositivo, and it stops); None when nothing says so
+    testo_incompleto: str | None = None
     # the courts of the Union: the parties as the source names them, every case of a judgment on
     # joined cases («C-293/12», «C-594/12»), the procedure language
     parti: str | None = None
