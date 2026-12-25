@@ -140,6 +140,31 @@ describe('the thread that reads an uploaded file', () => {
     expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('crashes.cjs', 'throw new Error("Rossi")') })).toEqual(heavy);
     expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('answers.cjs', answers) })).toEqual({ text: '', motivo: null });
   });
+  describe('the memory of the whole process', () => {
+    const heavy = { text: null, motivo: 'Il testo non si estrae: il file è troppo pesante o complesso.' };
+    const MB = 1024 * 1024;
+    // Buffers, which the thread's own limit does not count: 20 MB every 10 ms, up to 1.2 GB, and then it would answer.
+    const grows = `const held = []; const timer = setInterval(() => { held.push(Buffer.alloc(${20 * MB}, 1)); if (held.length === 60) { clearInterval(timer); ${answers} } }, 10)`;
+
+    it('stops a file that takes too much of it, and reads the next', async () => {
+      const options = { worker: worker('grows.cjs', grows), maxGrowth: 200 * MB };
+      expect(await read(Buffer.from('x'), 'text/plain', options)).toEqual(heavy);
+      expect((await read(Buffer.from('x'), 'text/plain', { worker: worker('next.cjs', answers) })).motivo).toBeNull();
+    });
+    it('counts the files read together, each under the limit', async () => {
+      const half = worker('half.cjs', grows.replace('=== 60', '=== 15'));
+      const alone = await read(Buffer.from('x'), 'text/plain', { worker: half, maxGrowth: 900 * MB });
+      expect(alone.motivo).toBeNull();
+      const both = await Promise.all([1, 2].map(() => read(Buffer.from('x'), 'text/plain', { worker: worker('holds.cjs', grows.replace('=== 60', '=== 15').replace(answers, `setTimeout(() => { ${answers} }, 1500)`)), maxGrowth: 450 * MB })));
+      expect(both).toContainEqual(heavy);
+    });
+    // Elsewhere the system keeps what the stopped thread held for a while, and the other file is stopped too.
+    it.skipIf(process.platform !== 'linux')('stops the heaviest and lets the other finish', async () => {
+      const light = read(Buffer.from('x'), 'text/plain', { worker: worker('light.cjs', `setTimeout(() => { ${answers} }, 1500)`), maxGrowth: 300 * MB });
+      expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('grows.cjs', grows), maxGrowth: 300 * MB })).toEqual(heavy);
+      expect((await light).motivo).toBeNull();
+    });
+  });
   it('tells the caller to try again when too many are waiting, then goes on', async () => {
     const file = worker('later.cjs', `setTimeout(() => { ${answers} }, 30)`);
     const all = await Promise.allSettled(Array.from({ length: 25 }, () => read(Buffer.from('x'), 'text/plain', { worker: file })));
