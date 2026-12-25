@@ -21,6 +21,9 @@
   and opened another article (autoriciclaggio, 648-ter.1, as 648-ter). Also the ordinals of two words (135-septies-decies
   cod. consumo), and arts. 314/2-314/28 c.c.
   Two figures at most after a dot: three are thousands («art. 2.043»), a second dot is a date's
+- **A change of these readers is judged against the version of today**: `python3 tools/citations/compare.py [--web ../lexcraft-web]`
+  reads some 50,000 citations with both, in about fifteen seconds, and fails when one read right is lost or one opens another
+  article. Run it by hand before the pull request; the CI runs the fixed table (`test_clause_never_the_article.py`)
 - `canonical_article_spelling` writes it as a request does. In the acts that number no article with a dot (the EU's, the
   Costituzione) the dot is the paragraph: «art. 6.1 GDPR» is art. 6, comma 1 (`split_dotted_paragraph`)
 - What the search reads only in part («648-ter.100», an ordinal of no table) opens nothing: never the article its first

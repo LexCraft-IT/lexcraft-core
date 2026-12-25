@@ -47,6 +47,25 @@ _NIR_TAIL = re.compile(r"[^\s:~]+:[A-Za-z.\- ]*[A-Za-z.\-](?:[:~;!@]\S*)?")
 def _is_nir(text: str) -> bool:
     at = text.lower().rfind("urn:nir:")
     return at != -1 and bool(_NIR_PREFIX.fullmatch(text[:at])) and bool(_NIR_TAIL.fullmatch(text[at + 8:]))
+
+
+# The addresses of an act as this service builds them (`generate_urn`, `EurlexScraper.get_uri`), an article's
+# included. A caller of /fetch_tree, /fetch_rubriche and /fetch_act_fingerprints sends one back: any other address,
+# of these sites or of another allowed one, is asked of nobody.
+_NORMATTIVA_ACT = re.compile(r"https?://www\.normattiva\.it/uri-res/N2Ls\?", re.IGNORECASE)
+_EURLEX_ACT = re.compile(
+    re.escape("https://eur-lex.europa.eu/") + r"(?:eli/[a-z_]{2,12}/\d{1,4}/\d{1,5}/oj(?:/[a-z]{3})?"
+    r"|legal-content/[A-Z]{2}/TXT/(?:HTML/)?\?uri=CELEX:[0-9A-Z()_-]{5,30}(?:/TXT)?)(?:#[\w.-]{1,60})?")
+_ADDRESS_MAX = 400
+
+
+def is_act_address(value: object) -> bool:
+    """Whether `value` is the address of an act, or of an article of one, as this service writes them."""
+    if not isinstance(value, str) or len(value) > _ADDRESS_MAX or not value.isprintable():
+        return False
+    return bool(_EURLEX_ACT.fullmatch(value)) or (bool(_NORMATTIVA_ACT.match(value)) and _is_nir(value))
+
+
 _YEAR_ONLY = re.compile(r"[a-z.]+:[a-z.]+:\d{4};.*")
 
 

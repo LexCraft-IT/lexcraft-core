@@ -62,7 +62,7 @@ from visualex_api.services.normattiva_parts import (
 from types import SimpleNamespace
 
 from visualex_api.services import akn_fetch
-from visualex_api.services.akn_fetch import fetch_act_index
+from visualex_api.services.akn_fetch import fetch_act_index, index_refusal
 from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
@@ -89,7 +89,7 @@ from visualex_api.services.normattiva_fragments import fragment_meta_key
 from visualex_api.tools.treextractor import get_tree, seed_tree_from_page, tree_is_cached
 from visualex_api.tools.text_op import article_input_error, parse_article_input, normalize_act_type
 from visualex_api.tools.map import CODE_ROWS_OF_SEVERAL_CODES, act_default_annex, codice_urn, extract_codice_details, has_fixed_urn_without_date
-from visualex_api.tools.sources import cite_act, cite_article, cite_recital, recital_numbers
+from visualex_api.tools.sources import cite_act, cite_article, cite_recital, is_act_address, recital_numbers
 from visualex_api.tools.act_identity import identifies_act
 from visualex_api.tools.norm_query import act_names, ambiguous_choices, choices_of, name_beside_act, read_norm_query
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
@@ -976,6 +976,8 @@ class NormaController:
         """
         act_type = data.get('act_type')
         act_number = data.get('act_number')
+        if isinstance(act_number, str):
+            act_number = act_number.strip()
         norma_date = data.get('date')
 
         # No address for a regional or a provincial act (G-577): Normattiva would answer it with
@@ -2161,6 +2163,8 @@ class NormaController:
             if not urn:
                 log.error("Missing 'urn' in request data")
                 return jsonify({'error': "Missing 'urn' in request data"}), 400
+            if not is_act_address(urn):
+                raise ValidationError("L'indirizzo non è quello di un atto di Normattiva o di EUR-Lex")
 
             link = data.get('link', False)
             details = data.get('details', False)
@@ -2197,7 +2201,7 @@ class NormaController:
             log.info("Tree fetched successfully", count=count, has_metadata=bool(metadata))
             return jsonify(response)
         except Exception as e:
-            if refusal_in(e):
+            if refusal_in(e) or isinstance(e, ValidationError):
                 return self._error_response(e, 'fetch_tree')
             log.error("Error in fetch_tree", **failure(e))
             return jsonify({'error': str(e)}), 500
@@ -2691,7 +2695,9 @@ class NormaController:
             if index is None or not index.fingerprints:
                 log.info("No AKN fingerprints available",
                          reason="no index" if index is None else "index without fingerprints")
-                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0})
+                refusal = index_refusal(act_url) if index is None else None
+                return jsonify({'available': False, 'fingerprints': {}, 'parts': [], 'count': 0,
+                                **({'code': refusal.code, 'retry_at': refusal.retry_at} if refusal else {})})
             log.info("Fingerprints served", count=len(index.fingerprints))
             return jsonify({
                 'available': True,
