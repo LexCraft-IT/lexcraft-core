@@ -39,7 +39,9 @@ _ACT = (
     r"(?:(?! nonché )(?! (?:e|ed|o|artt?|articol[oi]|ex|in relazione|in combinato|come|anche|(?:introdott|modificat|sostituit|aggiunt|inserit|approvat)[oaie]|di cui|conv|recante)\b)[ ][a-zà-ù'’.]+){0,8})(?![a-zà-ù\d])"
 )
 _OF = r" ?,? ?(?:(?:del(?:la|lo|l['’])?|dei|di cui al(?:la|l['’])?) ?)?(?:(?:citat|predett|medesim|stess|suddett|richiamat|menzionat|nuov)[oa] |vigente )?"
-_WHOLE = re.compile(_ARTICLE + _OF + _ACT + r"|" + _ACT + r" ?,? ?" + _ARTICLE, re.IGNORECASE)
+# Before its article a common word is no act: «violazione di legge, art. 3 e art. 7 l. 241/1990», «contratto a termine art. 19».
+_A_WORD = r"(?!(?:legge|contratto|regolamento|convenzione|statuto|ordinamento|carta)\b(?! ?(?:\d|n\b|del \d|cost|dei lav|\(?(?:ue|cee?)\b)))"
+_WHOLE = re.compile(_ARTICLE + _OF + _ACT + r"|" + _A_WORD + _ACT + r" ?,? ?" + _ARTICLE, re.IGNORECASE)
 _BARE_FIRST = re.compile(r"\s*(?:ex )?" + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
 # What joins two citations: «e», «ed», «nonché», and the article or preposition after it («e l'art.»). The list is
 # closed: any other word, or a comma alone, may make the second a part of the first («d.lgs. 231/2001 (a norma dell'art. 11
@@ -56,10 +58,12 @@ _ANY_ACT = re.compile(_ACT, re.IGNORECASE)
 _DL_SPACED = re.compile(r"(?<![\w.])(?<!r\. )d\. l\.? ?(?=n|\d)", re.IGNORECASE)
 # The letter d of a list: «lett. d. l. 241/1990», «lettere c. e d. l. 104/1992».
 _A_LETTER = re.compile(r"\blet(?:t|tera|tere)?\b[\sa-z,.]{0,20}$", re.IGNORECASE)
+# Written small it may be one after any part of an article: «lett. a) e d. l. 241/1990», «punto d. l. 241/1990».
+_A_PART = re.compile(r"\b(?:let|lit|punt|sub|alinea|comm|co\.|par|n\.)(?!.*\bdel $)", re.IGNORECASE)
 
 
 def two_citations(words: str) -> bool:
-    """The words begin with two whole citations joined by «e» or «nonché»."""
+    """The first whole citation of the words is joined to another by «e» or «nonché»."""
     if len(words) > MAX_CHARS:
         return False
     words = " ".join(words.split())
@@ -77,6 +81,8 @@ def decree_law(words: str) -> str:
     is left out, or they would take the number of that law."""
     spaced = _DL_SPACED.search(words)
     if not spaced or len(words) > MAX_CHARS or _A_LETTER.search(words, 0, spaced.start()):
+        return words
+    if spaced.group(0)[0] == "d" and _A_PART.search(words[:spaced.start()]):
         return words
     joined = _DL_SPACED.sub("d.l. ", words)
     act = _ANY_ACT.search(joined)
