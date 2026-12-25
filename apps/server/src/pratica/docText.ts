@@ -17,6 +17,8 @@ export const EXTRACTABLE = new Set([DOCX_MIME, ODT_MIME, 'text/plain']);
 
 /** An XML part inflated past this is refused: a 25 MB upload must not become gigabytes in memory. */
 const MAX_XML_BYTES = 64 * 1024 * 1024;
+/** The spaces an ODT's `<text:s text:c="…"/>` may add in all: a tag of a few bytes stands for up to a thousand. */
+const MAX_ADDED_SPACES = 10_000_000;
 
 // ─── Reading ─────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -60,10 +62,13 @@ const decode = (text: string) =>
     return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
   });
 
+// Every expression below reads a file in time proportional to its length, whatever the file holds: a tag's body stops at
+// the next `<` too (XML allows none inside a tag), and a run of blanks is tried from its first one only.
+
 /** Word's runs: `<w:t>` text, a run's `<w:tab/>` (tab stops in `<w:tabs>` carry attributes), breaks, paragraphs. */
 function docxText(xml: string): string {
   let out = '';
-  for (const m of xml.matchAll(/<w:t(?:\s[^>]*)?>([^<]*)<\/w:t>|<w:tab\/>|<w:(?:br|cr)\b[^>]*\/>|<\/w:p>|<w:p\b[^>]*\/>/g)) {
+  for (const m of xml.matchAll(/<w:t(?:\s[^<>]*)?>([^<]*)<\/w:t>|<w:tab\/>|<w:(?:br|cr)\b[^<>]*\/>|<\/w:p>|<w:p\b[^<>]*\/>/g)) {
     if (m[1] !== undefined) out += decode(m[1]);
     else out += m[0] === '<w:tab/>' ? '\t' : '\n';
   }
@@ -73,17 +78,23 @@ function docxText(xml: string): string {
 /** LibreOffice's body: paragraphs and headings, tabs, line breaks, runs of spaces; every other tag dropped. */
 function odtText(xml: string): string {
   const body = xml.slice(Math.max(0, xml.indexOf('<office:body')));
+  let added = 0;
   return decode(
     body
       .replace(/<text:tab\/>/g, '\t')
       .replace(/<text:line-break\/>/g, '\n')
-      .replace(/<text:s(?:\s+text:c="(\d+)")?\s*\/>/g, (_, n?: string) => ' '.repeat(Math.min(Number(n ?? 1), 1000)))
-      .replace(/<\/text:(?:p|h)>|<text:(?:p|h)\b[^>]*\/>/g, '\n')
-      .replace(/<[^>]*>/g, ''),
+      .replace(/<text:s(?:\s+text:c="(\d+)")?\s*\/>/g, (_, n?: string) => {
+        const spaces = Math.min(Number(n ?? 1), 1000);
+        added += spaces;
+        if (added > MAX_ADDED_SPACES) throw new Error('too many spaces');
+        return ' '.repeat(spaces);
+      })
+      .replace(/<\/text:(?:p|h)>|<text:(?:p|h)\b[^<>]*\/>/g, '\n')
+      .replace(/<[^<>]*>/g, ''),
   );
 }
 
-const tidy = (text: string) => text.replace(/\r\n?/g, '\n').replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+const tidy = (text: string) => text.replace(/\r\n?/g, '\n').replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
 /**
  * The text of a file, or null when it cannot be read (a damaged package, a part too large). Throws for a type
@@ -106,6 +117,8 @@ export function extractText(content: Buffer, mime: string): string | null {
 }
 
 export const PDF_MIME = 'application/pdf';
+/** How long a PDF's pages are read for: past it, the text of the pages read so far. */
+export const PDF_READING_MS = 20_000;
 
 /**
  * The text of a PDF, each page under «[pagina N]», or null and the reason in Italian (encrypted, damaged, a scan).
@@ -113,7 +126,7 @@ export const PDF_MIME = 'application/pdf';
  * Node build, no worker thread, nothing fetched: no font, CMap, ICC profile or wasm decoder is loaded, none is
  * needed for text. No OCR.
  */
-export async function pdfText(content: Buffer, limits = { pages: 500, ms: 20_000 }): Promise<{ text: string | null; motivo: string | null }> {
+export async function pdfText(content: Buffer, limits = { pages: 500, ms: PDF_READING_MS }): Promise<{ text: string | null; motivo: string | null }> {
   const deadline = Date.now() + limits.ms;
   // An ES module: tsc makes this a require(), which Node 22.12+ and 24 load.
   const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
@@ -154,6 +167,19 @@ export async function pdfText(content: Buffer, limits = { pages: 500, ms: 20_000
   } finally {
     await task.destroy().catch(() => undefined);
   }
+}
+
+/** A file's text, or the reason in Italian why there is none. */
+export interface FileText {
+  text: string | null;
+  motivo: string | null;
+}
+
+/** The text of a PDF, a DOCX, an ODT or a TXT, on the thread it is called on (`textThread.ts` gives it one). */
+export async function readText(content: Buffer, mime: string): Promise<FileText> {
+  if (mime === PDF_MIME) return pdfText(content);
+  const text = extractText(content, mime);
+  return { text, motivo: text === null ? 'Il file non si legge: è danneggiato o non è un documento valido.' : null };
 }
 
 // ─── Writing ─────────────────────────────────────────────────────────────────────────────────────────────

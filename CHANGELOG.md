@@ -12,6 +12,18 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.2] - 2026-12-25
+
+Limits on the reading of very long texts. The search reads at most 500 characters and says so; an uploaded file's text
+is read within a time and a memory limit; the reading of citations and of a lesson's links takes a time that follows the
+text's length. What is read does not change. No migration and no new setting.
+
+Pins: lexcraft-web v1.93.2 (the note 1.92.2), lexcraft-contracts v2.4.0 and lexcraft-mcp v1.78.0 (unchanged).
+
+### Fixes
+
+- hotfix/bounded-text-reading — limits on the reading of very long texts
+
 ## [1.92.1] - 2026-12-24
 
 No way of citing opens another article: what follows the article (a number, a comma, an act's initials) is never read as
