@@ -178,22 +178,28 @@ class MeasureResolver:
             return Outcome("trovata", measure)
         key = reference_key(ref)
         known = await self.found.get(key)
-        hints = [known["docweb"]] if known else ([ref.docweb] if ref.docweb else [])
+        # The page the request names comes before the one remembered for the number: two pages may bear
+        # one register line, and the reader asked for this one.
+        hints = list(dict.fromkeys(d for d in (ref.docweb, known["docweb"] if known else None) if d))
         # the key does not hold the web document a citation names: an absence remembered for the
         # number never hides the page the citation itself points to
         absent = not known and await self.absent.get(key) is not None
         if absent and not hints:
             return Outcome("non_trovata", motivo="inesistente")
+        # whether the portal was asked which pages bear the number, now or when the absence was remembered
+        searched = absent
 
         async def lookup() -> tuple[list[Measure], bool]:
             """The pages that are the measure, and whether every candidate was read."""
-            # the page a citation names, or the one found before, is read first: one request
+            nonlocal searched
+            # the page a citation names, then the one found before, are read first: one request each
             for docweb in hints:
                 measure = await self._garante_document(docweb)
                 if measure is not None and _matches(measure.identita, ref):
                     return [measure], True
             if absent:
                 return [], True  # the search found none a little while ago
+            searched = True
             dal, al = _year_bounds(ref)
             page = await self.garante.candidates(ref.numero, dal, al)
             # the documents the portal dates to the day asked for are opened first
@@ -216,7 +222,10 @@ class MeasureResolver:
             return Outcome("non_trovata", motivo="inesistente")
         if len(matching) > 1:
             return Outcome("ambigua", candidati=[_candidate(m) for m in matching])
-        await self.found.set(key, {"docweb": matching[0].docweb})
+        if searched:
+            # a page only named is not remembered for the number: another may bear the same line, and
+            # the number alone must then say `ambigua`
+            await self.found.set(key, {"docweb": matching[0].docweb})
         return Outcome("trovata", matching[0])
 
     # --- CONSOB --------------------------------------------------------------------------

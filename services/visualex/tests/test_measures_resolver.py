@@ -152,6 +152,36 @@ async def test_the_web_document_a_citation_names_is_read_first_and_alone():
     assert out.esito == "trovata" and source.calls == [("document", 9677876)]
 
 
+@pytest.mark.parametrize("first, second", [(1, 2), (2, 1)])
+async def test_of_two_pages_with_one_register_line_the_one_named_is_served(first, second):
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [card(1), card(2)])
+    one = resolver(source, cache=FakeCache())
+    for docweb in (first, second, first):
+        out = await one.resolve(g(numero="112", data="2023-03-30", docweb=docweb))
+        assert out.esito == "trovata" and out.provvedimento.testo == f"testo del documento {docweb}"
+    # each page is read once: the second time it is served from its copy
+    assert source.calls == [("document", first), ("document", second)]
+
+
+async def test_a_page_named_by_one_request_does_not_answer_for_the_number_alone():
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [card(1), card(2)])
+    one = resolver(source, cache=FakeCache())
+    await one.resolve(g(numero="112", data="2023-03-30", docweb=1))
+    assert (await one.resolve(g(numero="112", data="2023-03-30"))).esito == "ambigua"
+
+
+async def test_a_page_named_after_the_number_was_found_is_the_one_served():
+    # the search lists one page only; the other is known by the citation that names it
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [card(1)])
+    one = resolver(source, cache=FakeCache())
+    assert (await one.resolve(g(numero="112", data="2023-03-30"))).provvedimento.docweb == 1
+    assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=2))).provvedimento.docweb == 2
+    # a page named that is not the measure falls back on the one found, without a second search
+    source.calls.clear()
+    assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=5))).provvedimento.docweb == 1
+    assert source.calls == [("document", 5)]
+
+
 async def test_a_wrong_web_document_does_not_hide_the_measure():
     source = FakeGarante([measure(5, "9", "2021-06-10"), measure(9677876, "231", "2021-06-10")], [card(9677876)])
     out = await resolver(source).resolve(g(numero="231", data="2021-06-10", docweb=5))
