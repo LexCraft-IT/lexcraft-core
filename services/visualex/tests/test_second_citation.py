@@ -5,6 +5,7 @@ import time
 
 import pytest
 
+from visualex_api.tools.citation_linker import extract_citations
 from visualex_api.tools.norm_query import read_norm_query
 from visualex_api.tools.second_citation import decree_law, one_citation
 
@@ -16,6 +17,9 @@ TWO = [
     "art. 9 codice deontologico forense e 1176 c.c.", "art. 5 d.lgs. 28/2010, come modificato dall'art. 7 d.lgs. 149/2022, e art. 2 c.c.",
     ]
 AMENDED = [
+    ("art. 18 l. 300/1970 come modificato dall'art. 1 della l. 92/2012, legge Fornero", "art. 18 l. 300/1970"),
+    ("art. 14 d.lgs. 286/1998, come modificato dall'art. 2 d.l. 113/2018, l. 132/2018", "art. 14 d.lgs. 286/1998"),
+    ("art. 18 l. 300/1970, modificato dall'art. 1 l. 92/2012 e poi dal d.lgs. 23/2015", "art. 18 l. 300/1970"),
     ("art. 337-ter c.c. aggiunto dall'art. 55 d.lgs. 154/2013", "art. 337-ter c.c."),
     ("art. 18 statuto dei lavoratori come modificato dall'art. 1 l. 92/2012", "art. 18 statuto dei lavoratori"),
     ("art. 18 St. lav. come modificato dalla l. 92/2012, art. 1, comma 42", "art. 18 St. lav."),
@@ -25,6 +29,11 @@ AMENDED = [
     ("art. 83 d.l. 18/2020, convertito, con modificazioni, dall'art. 1 l. 27/2020", "art. 83 d.l. 18/2020")]
 # Left as they are to the readers, right or wrong as they read them.
 AS_TYPED = [
+    "art. 7 l. 241/1990, 1 e 2 comma, legge sul procedimento",
+    "art. 7 legge Gelli, 2017, l. 24/2017",
+    "art. 41-bis ordinamento penitenziario, art. 41-bis l. 354/1975", "art. 1129 c.c. come modificato dalla l. 220/2012, art. 9, legge sul condominio",
+    "art. 122 codice del consumo, d.lgs. 206/2005, art. 122",
+    "art. 7 comma 1 lett. d. l. 241/1990",
     "art. 6 d.lgs. 231/2001 (a norma dell'art. 11 della l. 300/2000)",
     "art. 29 d.lgs. 2 luglio 2010, n. 104 (Attuazione dell'articolo 44 della legge 18 giugno 2009, n. 69)",
     "art. 18 d.lgs. 267/2000 a norma dell'art. 31 l. 265/1999",
@@ -52,7 +61,8 @@ def test_two_citations_in_every_order_and_however_joined():
         for join in (" e ", ", ", "; ", " ed ", " o ", " nonché ", " e l'", ", e dell'"):
             bare = join.rstrip("dell'") if "'" in join else join
             for query in (f"art. {a} {act}{join}art. {b} {other}", f"art. {a}, comma 1, {act}{bare}{b} {other}", f"{act}, art. {a}{join}art. {b} {other}"):
-                assert one_citation(query) is None, query
+                # After a comma alone, the same article may be the same act written twice: as typed.
+                assert one_citation(query) is None or (a == b and join == ", "), query
 
 
 @pytest.mark.parametrize("query,left", AMENDED)
@@ -71,6 +81,9 @@ def test_dl_with_a_space_is_the_decree_law():
         found = read_norm_query(query)[0]
         assert (found["act_type"], found["act_number"], found["article"]) == ("decreto legge", "18", "83")
     assert read_norm_query("art. 5 l. 18/2020")[0]["act_type"] == "legge"
+    for query in ("art. 7 comma 1 lett. d. l. 241/1990", "art. 21 comma 2 lettera d. l. 104/1992"):  # the letter d
+        assert read_norm_query(query)[0]["act_type"] == "legge"
+    assert [(c.act_type, c.act_number) for c in extract_citations("il D. L. 18/2020 e la lettera d. l. 104/1992") if c.act_number] == [("decreto legge", "18"), ("legge", "104")]
     assert decree_law("art. 5 D. L. n. 201/2011, conv. in L. n. 214/2011") == "art. 5 d.l. n. 201/2011"
     for query in ("art. 7 r.d. 267/1942 rectius D. L. 34/2020", "art. 7 c.c. D. L. 34/2020", "D. L. 34/2020 e r.d. 267/1942, art. 7"):
         assert decree_law(query) == query  # beside another act, as typed

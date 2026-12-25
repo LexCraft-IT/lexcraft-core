@@ -56,7 +56,9 @@ _JOIN = (
 )
 _JOINED = re.compile(_REST + _JOIN, re.IGNORECASE)
 # The second with no «art.» only right after the act: after a clause it may be a paragraph («commi 2 e 3, statuto …»).
-_BARE_NEXT = re.compile(_JOIN + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
+# Nor where it is a year («legge Gelli, 2017, l. 24/2017») or counts paragraphs («7 e 8 comma»).
+_NO_ARTICLE = r"(?!(?:19\d|20[0-2])\d\b|\d{1,2}(?: ?(?:,|e) ?\d{1,2})* ?[°º]? ?comm[ai]\b(?! ?\d| (?:" + _ORDINAL + r")\b))"
+_BARE_NEXT = re.compile(_JOIN + _NO_ARTICLE + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
 
 _AMENDS = re.compile(
     r"(?<![ ,(-])[ ,(-]*(?:(?:e|come|così|da ultimo|poi|quale|nel testo)[ ,]+)*(?:modificat|sostituit|introdott|aggiunt|inserit|novellat|integrat|riformulat)[oaie]"
@@ -64,11 +66,12 @@ _AMENDS = re.compile(
     r"|(?<![ ,(-])[ ,(-]*(?:come |poi |quale |nel testo )*conv(?:\.|ertit[oa])(?:[ ,]*(?:con|in legge|mod\.|modif\.|modificazion[ei]|modifiche))*[ ,]*(?:d[ae](?:l|lla|ll['’])?|in|nella) ?$"
     r"|[ ,(]*mod(?:if)?\. ?(?:d[ae](?:l|lla|ll['’]) ?)?$", re.IGNORECASE)
 _AND_BY = re.compile(r" ?,? ?(?:e|ed|nonché)(?: poi)? d[ae](?:l|lla|llo|ll['’])? ?", re.IGNORECASE)
-_AND_CONVERTED = re.compile(r"(?:[ ,(]*conv(?:\.|ertit[oa])[a-zà-ù ,.'’]{0,60}?|,? e (?:poi |successivamente |da ultimo )?(?:modificat|sostituit)[oa] d[ae](?:l|lla|ll['’]) ?)" + _ACT, re.IGNORECASE)
+_AND_CONVERTED = re.compile(r"(?:[ ,(]*conv(?:\.|ertit[oa])[a-zà-ù ,.'’]{0,60}?|,? e (?:poi |successivamente |da ultimo )?(?:(?:modificat|sostituit)[oa] )?d[ae](?:l|lla|ll['’]) ?)" + _ACT, re.IGNORECASE)
 
 
 _ANY_ACT = re.compile(_ACT, re.IGNORECASE)
-_DL_SPACED = re.compile(r"(?<![\w.])(?<!r\. )d\. l\.? ?(?=n|\d)", re.IGNORECASE)
+# Not the letter d of a list: «lett. d. l. 241/1990».
+_DL_SPACED = re.compile(r"(?<![\w.])(?<!r\. )(?<!lett\. )(?<!lett )(?<!lettera )d\. l\.? ?(?=n|\d)", re.IGNORECASE)
 
 
 def decree_law(words: str) -> str:
@@ -83,6 +86,12 @@ def decree_law(words: str) -> str:
     if not act.group(0).lower().startswith("d.l.") or _ANY_ACT.search(joined, end):
         return words
     return f"{joined[:act.end()]}{joined[end:]}"
+
+
+def _repeated(first: str, second: str, between: str) -> bool:
+    """«art. 122 codice del consumo, d.lgs. 206/2005, art. 122»: after a comma alone, the same article of the act again."""
+    number, again = (re.search(r"art\D*(\d+" + _SUFFIX + r"?)", words, re.IGNORECASE) for words in (first, second))
+    return between.strip().endswith(",") and bool(number and again) and number[1].lower() == again[1].lower()
 
 
 def one_citation(words: str) -> Optional[str]:
@@ -104,18 +113,23 @@ def one_citation(words: str) -> Optional[str]:
         if not after:
             break
         if _JOINED.fullmatch(words, end, after.start()):
-            return None
+            return typed if _repeated(first.group(0), after.group(0), words[end:after.start()]) else None
         led = _AMENDS.search(words, end, after.start()) or (_AND_BY.fullmatch(words, end, after.start()) if taken_from is not None else None)
         if not led:
             return typed
-        if _ITS_ACT.match(words, after.end()):  # «modificato dal d.lgs. 149/2022, art. 366 c.p.c.»
-            return None
+        its_act = _ITS_ACT.match(words, after.end())
+        if its_act and not after.group(0).lower().startswith("art"):
+            # «modificato dal d.lgs. 149/2022, art. 366 c.p.c.»; after a comma it may be the same act by its name.
+            return typed if "," in its_act.group(0) else None
+        until = (its_act or after).end()  # «dall'art. 1 l. 92/2012, legge Fornero»: one act, two names
         taken_from = led.start() if taken_from is None else taken_from
-        converted = _AND_CONVERTED.match(words, after.end())
-        end = converted.end() if converted else after.end()
+        converted = _AND_CONVERTED.match(words, until)
+        end = converted.end() if converted else until
     if taken_from is None:
         return typed
     rest = words[end:]
+    if _ANY_ACT.search(rest):
+        return typed  # one more act is left, and the readers would mix it with the first
     opened = words[taken_from:end]
     if opened.count("(") > opened.count(")"):
         rest = rest.replace(")", "", 1)

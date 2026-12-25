@@ -207,7 +207,7 @@ async function identify(reference: string): Promise<Resolution> {
   if (localLaw) {
     return { outcome: 'not_recognised', detail: localLaw };
   }
-  // Two articles or two acts («art. 7 l. 241/1990 e art. 2043 c.c.»): the API chooses none, and neither does this.
+  // Two whole citations («art. 7 l. 241/1990 e art. 2043 c.c.»): the API chooses none, and neither does this.
   if (parsed.data.refusal === 'several_citations') {
     return { outcome: 'ambiguous', detail: 'Ho trovato più citazioni: scrivine una sola.' };
   }
