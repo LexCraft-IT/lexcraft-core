@@ -47,7 +47,8 @@ _HWS = r"[ \t\xa0]"
 _NOTES = re.compile(rf"(?:^|\n){_HWS}*(?:-{{3,}}{_HWS}*\n(?:{_HWS}*\n)*{_HWS}*)?"
                     rf"(AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\))")
 # A `testo` has its line breaks collapsed, and may hold two notes on one line, behind their separator.
-_NOTE_HEAD = re.compile(rf"(?:^|\n|-{{3,}}){_HWS}*AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\)\s*")
+# The separator is read from its first hyphen only: from each of a long run's, the search was quadratic.
+_NOTE_HEAD = re.compile(rf"(?:^|\n|(?<!-)-{{3,}}){_HWS}*AGGIORNAMENTO{_HWS}*\({_HWS}*\d{{1,4}}[a-z]?{_HWS}*\)\s*")
 
 
 def notes_start(text: str) -> Optional[int]:
@@ -95,9 +96,64 @@ _FORMULA = re.compile(r"\(\s*con\s|(?<=dispost[oaie])\s{1,3}[^\s\w]?\d?\s?con\s+
 # «lett. a)», «lettere a) e b)», «n. 2)»: a bracket that closes an enumerator and not the formula.
 _ENUMERATOR = re.compile(r"(?:\blett(?:era|ere|\.)?\s*|[,;e]\s+)[a-z]{1,2}(?:-[a-z]+)?$|(?:\bn(?:umer[oi]|\.)|\bpunt[oi])\s*\d+$", re.I)
 # After the article: the rest of its own words, then «del/della …» or «di cui …», which name something else.
-_OWN_WORDS = (r"(?:\s*,?\s*(?:e\s+)?(?:(?:comm[ai]|co\.|lett(?:era|ere|\.)|numer[oi]|n\.|punt[oi]|paragraf[oi]|period[oi]|alinea|cpv\.?)"
-              r"(?:\s*[\da-z]{1,4}(?:-[a-z]+)?\)?)?|(?:prim|second|terz|quart|quint|sest|settim|ottav|ultim)[oaie]\b|\d{1,4}\b\)?))*")
-_OTHER_ACT_AFTER = re.compile(_OWN_WORDS + r"\s*,?\s*\(?(?:del(?:l[oae])?\b|dell['’]|degli\b|dei\b|di\s+cui\b|di\s+(?:tale|detta|detto|quest)|ivi\b|cit\b)", re.I)
+# They are followed position by position (`_other_act_after`): as one expression, the many ways of dividing a run of
+# numbers among its parts were each tried in turn, and the time doubled with every number.
+_GAP = re.compile(r"\s*(?:,\s*)?")
+_AND = re.compile(r"e\s+", re.I)
+_PART = re.compile(r"(?:comm[ai]|co\.|lett(?:era|ere|\.)|numer[oi]|n\.|punt[oi]|paragraf[oi]|period[oi]|alinea|cpv\.?)", re.I)
+_PART_VALUE = re.compile(r"[\da-z]{1,4}", re.I)
+_PART_SUFFIX = re.compile(r"-[a-z]+", re.I)
+_COUNTED = re.compile(r"(?:prim|second|terz|quart|quint|sest|settim|ottav|ultim)[oaie]\b", re.I)
+_COUNT = re.compile(r"\d{1,4}\b")
+_BLANKS = re.compile(r"\s*")
+_OTHER_ACT = re.compile(r"\(?(?:del(?:l[oae])?\b|dell['’]|degli\b|dei\b|di\s+cui\b|di\s+(?:tale|detta|detto|quest)|ivi\b|cit\b)", re.I)
+
+
+def _bracketed(text: str, ends: set[int]) -> set[int]:
+    """The same ends, and those one closing bracket further on."""
+    return ends | {end + 1 for end in ends if text.startswith(")", end)}
+
+
+def _own_word_ends(text: str, start: int) -> set[int]:
+    """Where one more of the article's own words may end, of those that can begin at `start`."""
+    ends: set[int] = set()
+    if counted := _COUNTED.match(text, start):
+        ends.add(counted.end())
+    if count := _COUNT.match(text, start):
+        ends |= _bracketed(text, {count.end()})
+    if part := _PART.match(text, start):
+        words = {part.end()}
+        if part.group().lower() == "cpv.":
+            words.add(part.end() - 1)
+        for word in words:
+            ends.add(word)
+            if value := _PART_VALUE.match(text, _BLANKS.match(text, word).end()):
+                values = set(range(value.start() + 1, value.end() + 1))
+                for end in list(values):
+                    if suffix := _PART_SUFFIX.match(text, end):
+                        values |= set(range(end + 2, suffix.end() + 1))
+                ends |= _bracketed(text, values)
+    return ends
+
+
+def _other_act_after(text: str) -> bool:
+    """Whether the article's own words, if any, are followed by words that name another act. Each position is
+    looked at once, whatever the way it was reached."""
+    seen, waiting = {0}, [0]
+    while waiting:
+        after = _GAP.match(text, waiting.pop()).end()
+        if _OTHER_ACT.match(text, after):
+            return True
+        starts = [after]
+        if joined := _AND.match(text, after):
+            starts.append(joined.end())
+        for start in starts:
+            fresh = _own_word_ends(text, start) - seen
+            seen |= fresh
+            waiting.extend(fresh)
+    return False
+
+
 # The same words inside the span («33 del suddetto D.Lgs.»): citex took them with the article.
 _OTHER_ACT_INSIDE = re.compile(r"\b(?:del|dello|della|delle|dei|degli|di\s+cui)\b|\bdell['’]", re.I)
 # Before it: the act just named («n. 304, art. 5»), or the agent of a change («modificato dall'art. 5»).
@@ -111,7 +167,7 @@ _ARTICLE_WORD = re.compile(r"\bart(?:icol[oi]|t?\.?)\s*$", re.I)
 
 def _names_another_act(region: str, start: int, end: int) -> bool:
     """Whether the reference itself says whose article it is, in words citex could not resolve."""
-    return bool(_OTHER_ACT_INSIDE.search(region, start, end) or _OTHER_ACT_AFTER.match(region[end:end + 160]))
+    return bool(_OTHER_ACT_INSIDE.search(region, start, end) or _other_act_after(region[end:end + 160]))
 
 
 def _one_article(locators: dict) -> Optional[str]:
@@ -172,7 +228,7 @@ def _quotes(text: str) -> list[tuple[int, int]]:
 # A sentence of a note begins after a full stop (or a closing quotation mark) and a capital letter, or on a new line.
 _SENTENCE = re.compile(r"""(?:(?<=[.;])["”»]?|(?<=["”»]))\s+(?=[A-ZÀ-Ý])|\n\s*""")
 # How the sentence that names the amending act opens: «La », «Successivamente il », nothing else.
-_SUBJECT_OPENING = re.compile(r"(?:(?:successivamente|inoltre|infine|poi)\s*,?\s*)?(?:il|lo|la|l['’])\s*", re.I)
+_SUBJECT_OPENING = re.compile(r"(?:(?:successivamente|inoltre|infine|poi)\s*(?:,\s*)?)?(?:il|lo|la|l['’])\s*", re.I)
 _PROVIDES = re.compile(r"\bha\b[^.;\n]{0,60}?\bdispost[oaie]\b", re.I)
 # A sentence that goes on about the same act: «Ha inoltre disposto (con …)», «- (con l'art. 7, comma 3) che …».
 _GOES_ON = re.compile(r"(?:ha\b[^.;\n]{0,60}?\bdispost[oaie]\b|-\s*\(\s*con\s|\(\s*con\s)", re.I)
