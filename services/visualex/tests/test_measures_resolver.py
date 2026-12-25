@@ -170,13 +170,65 @@ async def test_a_page_named_by_one_request_does_not_answer_for_the_number_alone(
     assert (await one.resolve(g(numero="112", data="2023-03-30"))).esito == "ambigua"
 
 
+@pytest.mark.parametrize("opened_by", [{"numero": "112", "data": "2023-03-30", "docweb": 1},
+                                       {"numero": "112", "anno": 2023, "docweb": 1}, {"docweb": 1}])
+@pytest.mark.parametrize("asked", [{"data": "2023-03-30"}, {"anno": 2023}])
+async def test_a_page_opened_answers_for_its_number_even_if_the_search_does_not_list_it(opened_by, asked):
+    source = FakeGarante([measure(1, "112", "2023-03-30")], [])
+    one = resolver(source, cache=FakeCache())
+    await one.resolve(g(**opened_by))
+    for _ in range(2):
+        out = await one.resolve(g(numero="112", **asked))
+        assert out.esito == "trovata" and out.provvedimento.docweb == 1
+    # the portal is asked once, the page is not read again
+    assert source.calls == [("document", 1), ("candidates", "112", "2023-01-01", "2023-12-31")]
+    # a number no page opened bears is still missing, and another day is not this measure
+    assert (await one.resolve(g(numero="113", anno=2023))).motivo == "inesistente"
+    assert (await one.resolve(g(numero="112", data="2023-03-31"))).motivo == "inesistente"
+
+
+@pytest.mark.parametrize("cards", [[], [card(1)], [card(2)], [card(1), card(2)]])
+@pytest.mark.parametrize("asked_before", [False, True])
+async def test_two_pages_opened_with_one_register_line_ask_the_reader(cards, asked_before):
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], cards)
+    one = resolver(source, cache=FakeCache())
+    if asked_before:  # the number alone, when the search's answer is all there is: found, missing or two
+        await one.resolve(g(numero="112", data="2023-03-30"))
+    for docweb in (1, 2):
+        assert (await one.resolve(g(docweb=docweb))).provvedimento.docweb == docweb
+    out = await one.resolve(g(numero="112", data="2023-03-30"))
+    assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
+    # and each is still the one served when named
+    for docweb in (1, 2):
+        assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=docweb))).provvedimento.docweb == docweb
+
+
+async def test_a_page_opened_that_the_portal_withdrew_does_not_answer():
+    source = FakeGarante([measure(1, "112", "2023-03-30")], [])
+    cache = FakeCache()
+    one = resolver(source, cache=cache)
+    await one.resolve(g(docweb=1))
+    source.documents.clear()
+    del one.found["v1:doc:garante_privacy:1"]  # its copy expired
+    assert (await one.resolve(g(numero="112", anno=2023))).motivo == "inesistente"
+
+
 async def test_a_page_named_after_the_number_was_found_is_the_one_served():
     # the search lists one page only; the other is known by the citation that names it
     source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [card(1)])
     one = resolver(source, cache=FakeCache())
     assert (await one.resolve(g(numero="112", data="2023-03-30"))).provvedimento.docweb == 1
     assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=2))).provvedimento.docweb == 2
-    # a page named that is not the measure falls back on the one found, without a second search
+    # a page named that is not the measure falls back on the two known by now, without a second search
+    source.calls.clear()
+    assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=5))).esito == "ambigua"
+    assert source.calls == [("document", 5)]
+
+
+async def test_a_wrong_page_named_falls_back_on_the_one_found_without_a_second_search():
+    source = FakeGarante([measure(1, "112", "2023-03-30")], [card(1)])
+    one = resolver(source, cache=FakeCache())
+    await one.resolve(g(numero="112", data="2023-03-30"))
     source.calls.clear()
     assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=5))).provvedimento.docweb == 1
     assert source.calls == [("document", 5)]
