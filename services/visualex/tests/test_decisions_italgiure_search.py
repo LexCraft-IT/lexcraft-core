@@ -203,7 +203,7 @@ def test_the_ocr_s_glued_line_ends_are_spaced_where_they_can_be_told(glued, spac
     "art. 615ter c.p.", "art. 2-bis", "1,5 per cento", "n.2152/2025", "ex art.117 Cost.", "McDonald",
     "dell'Avvocatura", "C-311/18", "avevaaderito", "2 Cost.", "art. 3 TUE", "reg. UE 2016/679",
     "100mila euro", "un 22enne", "il 18esimo",
-    "la cittadella", "il modello del brandello", "alimenterà e menzionerà", "compassionevole", "esprimentesi", "i princìpi, in sèguito",
+    "la cittadella", "il modello del brandello", "alimenterà e menzionerà", "compassionevole", "esprimentesi", "segmentectomia", "veementemente", "i princìpi, in sèguito",
     "avevaaderito", "insufficientevalorizzazione",  # two words, but nothing in the letters says where
 ])
 def test_what_is_not_surely_glued_stays_as_it_is(text):

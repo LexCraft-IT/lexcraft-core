@@ -285,7 +285,7 @@ _GLUED = re.compile(
     rf"|(?<=[{_LOW}]{{3}})(?=[{_UP}][{_LOW}])"         # a word, then a capitalised one («dallaConsigliera»)
     rf"|(?<=\d)(?=[{_UP}][{_LOW}]{{2}})"               # a number, then a capitalised word («2026Numero»)
     rf"|(?<=[{_LOW}]{{2}}tà)(?=[{_LOW}])"              # «responsabilitàdel»; «princìpi», «sèguito» stay
-    rf"|(?<=[{_LOW}]{{3}}mente)(?=[{_LOW}])(?!r|si\b)" # «esclusivamentela», not «alimenterà», «esprimentesi»
+    rf"|(?<=[{_LOW}]{{3}}mente)(?=[{_LOW}])(?!r|si\b|mente\b|ctom)"  # «esclusivamentela», not «alimenterà», «segmentectomia»
     rf"|(?<=[{_LOW}]{{2}}[zs]ione)(?=[{_LOW}])(?!r|vol)"  # «motivazioneinsufficiente», not «menzionerà», «compassionevole»
     rf"|{_LONG}(?=(?:{_OPENS})\b)"                     # a word, then a preposition («colposodel»)
     rf"|{_LONG}(?=(?:dell|nell|dall|sull|all)['’])"    # «dirittodell'imputato»
