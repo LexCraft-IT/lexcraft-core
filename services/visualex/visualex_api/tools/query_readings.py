@@ -122,7 +122,9 @@ _OF_ITS_ARTICLE = r"(?:(?:artt?\.? ?|articol[oi] )" + _ITEM + ARTICLE_CLAUSE_SOU
 _BY = r"da(?:l|lla|ll['’]|gli|i|lle)? ?(?:successiv[oa] )?" + _OF_ITS_ARTICLE + r"$"
 _AMENDED_BY = re.compile(
     r"(?<![ ,(])[ ,(]*+(?:(?:da ultimo |poi )?(?:così )?come |così |poi |quale |nel testo )?(?:mod(?:if)?\.|(?:modificat|sostituit|introdott|aggiunt|inserit|novellat)[oaie])"
-    r"(?: ed? integrat[oaie])?,?(?: (?:da ultimo|in ultimo|poi|successivamente),?)? (?:ad opera (?:del(?:la |l['’]|) ?" + _OF_ITS_ARTICLE + r"|dell['’] ?" + _OF_ITS_ARTICLE + r")$|" + _BY + ")", re.IGNORECASE)
+    r"(?: ed? integrat[oaie])?,?(?: (?:da ultimo|in ultimo|poi|successivamente),?)? (?:ad opera (?:del(?:la |l['’]|) ?" + _OF_ITS_ARTICLE + r"|dell['’] ?" + _OF_ITS_ARTICLE + r")$|" + _BY + r")"
+    # «modificato con d.l. 225/2010», never «ha sostituito con».
+    r"|(?<![ ,(])[ ,(]*+(?:(?:così )?come |così |poi )?(?<!ha )(?<!aveva )(?:modificat|sostituit)[oaie] con(?: il| la| l['’])? ?$", re.IGNORECASE)
 _AND_BY = re.compile(r" ?(?:,|,? ed?|,? e poi|,? nonché) " + _BY, re.IGNORECASE)
 _CONVERTED = re.compile(
     r"(?<![ ,()])[ ,()]*+(?:come |poi )?(?:conv\.|conv(?= )|convertit[oa]\b)(?:[ ,(]*(?:con\b|mod(?:if)?\.|modif\b|modificazion[ei]\b|modifiche\b|in\b|nella\b|nell['’]|dalla\b|dall['’]|"

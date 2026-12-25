@@ -115,6 +115,9 @@ def test_every_code_beside_its_own_decree_is_the_code():
     ("art.7 Legge n.241 del 1990, come modificata ed integrata dalla Legge n.15 del 2005", ("legge", "241", "1990", "7")),
     ("art. 56-bis legge 24 novembre 1981, n. 689, come modificato ad opera del d.lgs. 10 ottobre 2022, n. 150", ("legge", "689", "1981", "56-bis")),
     ("art. 18 Statuto dei Lavoratori (Legge 300/1970 come modificata dalla L. 92/2012)", ("legge", "300", "1970", "18")),
+    ("art. 32 della legge 183 del 2010, come modificato con d.l. n. 225 del 2010", ("legge", "183", "2010", "32")),
+    ("art. 360 c.p.c., sostituito con l. 134/2012", ("codice di procedura civile", None, "", "360")),
+    ("art. 360 c.p.c. (così modificato con il d.lgs. 149/2022)", ("codice di procedura civile", None, "", "360")),
     ("art. 38 c.p.c. come modificato dal d. lgs. 164/24", ("codice di procedura civile", None, "", "38")),
     ("art. 201 del d.lgs. n. 285/1992, recante il nuovo “Codice della strada”", ("codice della strada", None, "", "201")),
     # A decree-law and its conversion.
@@ -137,6 +140,21 @@ def test_what_opens_alone(query, expected):
 def test_a_day_is_never_an_acts_number(query, number, day):
     found = read_norm_query(query)[0]
     assert (found["act_number"], found["date"]) == (number, day)
+
+
+def test_modified_with_asks_beside_a_name_of_several_acts_and_when_it_is_the_act_that_amends():
+    for query in ("art. 83 codice degli appalti, modificato con d.lgs. 56/2017", "art. 1 d.lgs. 149/2022, che ha sostituito con l. 134/2012",
+                  "art. 211 d.lgs. 50/2016, interpolato dal d.lgs. 56/2017", "art. 6 l. 149/2001, recante «Modifiche alla l. 184/1983»"):
+        assert read_norm_query(query)[0] is None, query
+
+
+def test_the_contracts_code_is_the_one_in_force_in_both_spellings():
+    for form in ("art. 94 {}", "{} art. 94", "art. 94, comma 2, {}", "art. 94 del {}", "{}, art. 94", "94 {}"):
+        one, other = (read_norm_query(form.format(name))[0] for name in ("codice appalti", "codice degli appalti"))
+        assert one == other and one["act_type"] == "codice dei contratti pubblici", form
+    for name in ("codice appalti", "codice degli appalti"):
+        assert key(f"art. 80 {name} (d.lgs. 50/2016)") == ("decreto legislativo", "50", "2016", "80")
+        assert key(f"art. 38 vecchio {name}")[1] == "163"
 
 
 @pytest.mark.parametrize("query", ["art. 5 jobs act n. 22/2015", "art. 80 codice dei contratti n. 50", "artt. 360, comma 1, n. 3 e 366, comma 1, n. 6 c.p.c."])

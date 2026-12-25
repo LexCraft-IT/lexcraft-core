@@ -287,9 +287,9 @@ _ATTI_DENOMINATI_SPEC: list[tuple[str, str, str, list[str]]] = [
         # «TUA» alone is also the testo unico accise: ambiguous (act_resolver.AMBIGUOUS_NAMES, G-577).
         "codice dell'ambiente", "codice ambiente", "testo unico ambientale"]),
     ("decreto legislativo", "2017-07-03", "117", ["codice del terzo settore"]),
-    ("decreto legislativo", "2023-03-31", "36", ["nuovo codice appalti"]),
+    ("decreto legislativo", "2023-03-31", "36", ["nuovo codice appalti", "codice degli appalti"]),
     ("decreto legislativo", "2006-04-12", "163", [
-        "codice degli appalti", "vecchio codice appalti", "codice appalti 2006"]),
+        "vecchio codice appalti", "codice appalti 2006"]),
 
     # --- Lavoro --------------------------------------------------------------
     ("legge", "1970-05-20", "300", [

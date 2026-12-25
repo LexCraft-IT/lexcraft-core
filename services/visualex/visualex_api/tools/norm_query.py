@@ -189,7 +189,12 @@ _PRESIDENT = re.compile(r"\bdecreto del presidente della repubblica\b", re.IGNOR
 _SPACED_DECREE = re.compile(r"\bd\. (?=(?:lgs|l|p\. ?r|p\. ?c\. ?m|m)\.)", re.IGNORECASE)
 
 
+# «codice degli appalti» is «codice appalti», the one in force.
+_OF_THE_CONTRACTS = re.compile(r"\bcodice degli appalti\b", re.IGNORECASE)
+
+
 def _names_in_full(query: str) -> str:
+    query = _OF_THE_CONTRACTS.sub("codice appalti", query)
     query = _PRESIDENT.sub("d.P.R.", _SPACED_DECREE.sub(lambda m: m[0][:2], query))
     words = _CONTRACTS_CODE.sub(lambda m: _CONTRACTS_CODES[m[1]], " ".join(query.split())) if len(query) <= _BARE_MAX else query
     if _A_YEAR.search(_ARTICLE_NUMBER.sub(" ", words)):
