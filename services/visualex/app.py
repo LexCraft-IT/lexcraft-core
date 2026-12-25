@@ -1788,11 +1788,10 @@ class NormaController:
             if (request.content_length or 0) > PARSE_QUERY_MAX_BYTES:
                 return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
             data = await request.get_json() or {}
-            query = data.get("query") or data.get("q") or ""
-            # The length as sent, spaces included: what is refused is not read, not even to be trimmed.
-            if isinstance(query, str) and len(query) > PARSE_QUERY_MAX_CHARS:
+            # The blanks around it are not counted: a pasted citation may bring some.
+            query = (data.get("query") or data.get("q") or "").strip()
+            if len(query) > PARSE_QUERY_MAX_CHARS:
                 return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
-            query = query.strip()
             if not query:
                 return jsonify({"error": "Missing required field: query"}), 400
 

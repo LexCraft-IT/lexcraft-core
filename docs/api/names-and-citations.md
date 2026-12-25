@@ -168,6 +168,9 @@
   `source: "recital"`. An article of an act with no recitals («art. 2043 c.c. considerando 5
   anni») reads as before, the clause ignored: there «considerando» is the gerund
 
+  The query is at most 500 characters, the blanks around it aside (the parser's own ceiling), and the body 8 KB: a longer one is a 400
+  that says so, before anything reads it (`tests/test_bounded_reading.py`)
+
 ## `/parse_query_batch`
 
 - `/parse_query_batch` — `{"queries": [...]}`, 1 to 200 strings of 1 to 200 characters, the body

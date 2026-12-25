@@ -16,7 +16,7 @@ def client():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("query", ["a" * 501, "art. 1" + " " * 495, " " * 501, "è" * 501, "x" * 20_000])
+@pytest.mark.parametrize("query", ["a" * 501, "art. 1" + " " * 495 + "z", "è" * 501, "x" * 20_000])
 async def test_a_query_too_long_is_refused_before_it_is_read(client, monkeypatch, query):
     monkeypatch.setattr(root_app, "read_norm_query", lambda _: pytest.fail("read"))
     answer = await client.post("/parse_query", json={"query": query})
@@ -32,6 +32,9 @@ async def test_a_query_at_the_limit_is_read(client):
     # Escaped as JSON may write it, the longest query still fits the body's own limit.
     answer = await client.post("/parse_query", json={"query": "😀" * 500})
     assert answer.status_code == 200
+    # The blanks a paste brings around a citation are not counted.
+    answer = await client.post("/parse_query", json={"query": "\n" * 300 + "codice civile" + " " * 300})
+    assert (await answer.get_json())["recognized"] is True
 
 
 @pytest.mark.parametrize("blank", [" ", "\t", "\n"])
