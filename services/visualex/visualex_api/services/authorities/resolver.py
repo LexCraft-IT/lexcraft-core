@@ -162,10 +162,11 @@ class MeasureResolver:
         cached = await self.found.get(key)
         if cached is not None:
             measure = Measure.from_dict(cached)
-            if tipologia and not measure.tipologia:
+            renewed = bool(tipologia and not measure.tipologia)
+            if renewed:
                 measure.tipologia = tipologia
                 await self.found.set(key, measure.to_dict())
-            await self._remember_page(measure)
+            await self._remember_page(measure, renewed)
             return measure
         if await self.absent.get(key) is not None:
             return None
@@ -175,19 +176,20 @@ class MeasureResolver:
             return None
         measure.tipologia = measure.tipologia or tipologia
         await self.found.set(key, measure.to_dict())
-        await self._remember_page(measure)
+        await self._remember_page(measure, True)
         return measure
 
-    async def _remember_page(self, measure: Measure) -> None:
+    async def _remember_page(self, measure: Measure, renewed: bool) -> None:
         """A page opened by its web document answers for its number too, even one the portal's search
-        does not list. Read again at every opening, so an entry lost or expired comes back."""
+        does not list. Written again whenever the page's copy is (`renewed`), so it never ends before
+        the copy; a page served from its copy puts back an entry that was lost."""
         identita = measure.identita
         if identita is None or identita.numero is None:
             return
         key = pages_key(identita.numero, identita.data[:4])
         pages = (await self.found.get(key) or {}).get("docweb", [])
-        if measure.docweb not in pages:
-            await self.found.set(key, {"docweb": [*pages, measure.docweb]})
+        if renewed or measure.docweb not in pages:
+            await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
 
     async def _garante(self, ref: Reference) -> Outcome:
         if not ref.numbered:
@@ -239,7 +241,8 @@ class MeasureResolver:
         if not matching:
             if (ref.year() or 0) < GARANTE_REGISTER_FROM:
                 return Outcome("non_trovata", motivo="non_verificabile")
-            await self.absent.set(key, True)
+            if searched:  # an absence already remembered is not renewed: the portal is asked again after its hour
+                await self.absent.set(key, True)
             return Outcome("non_trovata", motivo="inesistente")
         if len(matching) > 1:
             return Outcome("ambigua", candidati=[_candidate(m) for m in matching])

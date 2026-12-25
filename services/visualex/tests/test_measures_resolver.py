@@ -9,7 +9,7 @@ import pytest
 from visualex_api.services.authorities import consob, garante
 from visualex_api.services.authorities.model import Identity, Measure, parse_reference
 from visualex_api.services.authorities.resolver import (
-    MEASURE_NAMESPACES, MeasureResolver, SourceUnavailable, sweep_measure_caches)
+    MEASURE_NAMESPACES, MeasureResolver, SourceUnavailable, pages_key, sweep_measure_caches)
 from visualex_api.tools.exceptions import NetworkError
 
 TODAY = date(2026, 12, 12)
@@ -29,6 +29,26 @@ class FakeCache:
 
     def get_persistent(self, ns):
         return self.stores.setdefault(ns, FakeStore())
+
+
+class ExpiringStore(FakeStore):
+    """A store whose entries expire, by a clock the test moves (hours)."""
+    def __init__(self, clock, ttl):
+        super().__init__()
+        self.clock, self.ttl, self.until = clock, ttl, {}
+
+    async def get(self, key):
+        return await super().get(key) if self.clock["hour"] < self.until.get(key, 0) else None
+
+    async def set(self, key, value):
+        self.until[key] = self.clock["hour"] + self.ttl
+        await super().set(key, value)
+
+
+def expiring():
+    """The clock, and a cache with the lifetimes of the real one: found 24 hours, absent one."""
+    clock = {"hour": 0}
+    return clock, FakeCache({"measures_found": ExpiringStore(clock, 24), "measures_absent": ExpiringStore(clock, 1)})
 
 
 def measure(docweb, numero=None, data=None, titolo="Provvedimento"):
@@ -201,6 +221,40 @@ async def test_two_pages_opened_with_one_register_line_ask_the_reader(cards, ask
     # and each is still the one served when named
     for docweb in (1, 2):
         assert (await one.resolve(g(numero="112", data="2023-03-30", docweb=docweb))).provvedimento.docweb == docweb
+
+
+@pytest.mark.parametrize("cards", [[], [card(2)]])
+async def test_a_page_read_again_answers_for_its_number_as_long_as_its_copy(cards):
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], cards)
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    for clock["hour"], docweb in ((0, 1), (10, 2), (30, 1)):
+        await one.resolve(g(docweb=docweb))
+    clock["hour"] = 35  # the first memory of the number is over, the copy read at 30 is not
+    out = await one.resolve(g(numero="112", data="2023-03-30"))
+    assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
+
+
+async def test_a_page_served_from_its_copy_is_remembered_for_its_number():
+    source = FakeGarante([measure(1, "112", "2023-03-30")], [])
+    one = resolver(source, cache=FakeCache())
+    await one.resolve(g(docweb=1))
+    del one.found[pages_key("112", 2023)]  # a copy made before the numbers were remembered
+    await one.resolve(g(docweb=1))
+    assert (await one.resolve(g(numero="112", anno=2023))).provvedimento.docweb == 1
+    assert source.calls.count(("document", 1)) == 1
+
+
+async def test_an_absence_asked_again_and_again_still_ends_after_its_hour():
+    source = FakeGarante([measure(1, "112", "2023-03-30")], [])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    await one.resolve(g(docweb=1))
+    searches = []
+    for clock["hour"] in (0, 0.6, 1.2):  # the right number, another day
+        assert (await one.resolve(g(numero="112", data="2023-03-31"))).motivo == "inesistente"
+        searches.append(sum(call[0] == "candidates" for call in source.calls))
+    assert searches == [1, 1, 2]
 
 
 async def test_a_page_opened_that_the_portal_withdrew_does_not_answer():
