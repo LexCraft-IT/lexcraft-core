@@ -15,8 +15,46 @@ export const CITATION_MARKER = /^c[1-9][0-9]?$/;
 const CONTROL = /[\u0000-\u0009\u000B-\u001F\u007F]/;
 /** An HTML tag, comment, declaration or processing instruction: `<` followed by a letter, `/`, `!` or `?`. */
 const HTML = /<[A-Za-z/!?]/;
-/** A link or an image as Markdown writes it inline. */
-const INLINE_LINK = /(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/g;
+interface InlineLink {
+  start: number;
+  end: number;
+  image: boolean;
+  label: string;
+  target: string;
+}
+
+/**
+ * The links and the images as Markdown writes them inline, `[label](target)`, neither part over a line break: what
+ * `/(!?)\[([^\]\n]*)\]\(([^)\n]*)\)/g` finds, in one pass. The expression looked for the closing bracket again from
+ * every opening one, so a text of brackets alone took the square of its length.
+ */
+function inlineLinks(text: string): InlineLink[] {
+  const links: InlineLink[] = [];
+  /** The first `mark` or line break at or after `from`; asked with a `from` that only grows, it reads the text once. */
+  const finder = (mark: string) => {
+    let at = -1;
+    return (from: number): number => {
+      if (at < from) for (at = from; at < text.length && text[at] !== mark && text[at] !== '\n'; at += 1);
+      return at;
+    };
+  };
+  const labelEnd = finder(']');
+  const targetEnd = finder(')');
+  for (let open = text.indexOf('['); open >= 0; open = text.indexOf('[', open)) {
+    const close = labelEnd(open + 1);
+    if (text[close] === ']' && text[close + 1] === '(') {
+      const last = targetEnd(close + 2);
+      if (text[last] === ')') {
+        const image = open > (links.at(-1)?.end ?? 0) && text[open - 1] === '!';
+        links.push({ start: image ? open - 1 : open, end: last + 1, image, label: text.slice(open + 1, close), target: text.slice(close + 2, last) });
+        open = last + 1;
+        continue;
+      }
+    }
+    open += 1;
+  }
+  return links;
+}
 
 export type FormatCheck = { ok: true; markers: string[]; words: number } | { ok: false; reason: string };
 
@@ -49,9 +87,9 @@ export function checkLessonText(text: string): FormatCheck {
     if (problem) return { ok: false, reason: problem };
   }
   const markers: string[] = [];
-  for (const match of text.matchAll(INLINE_LINK)) {
-    const [, bang, label, target] = match;
-    if (bang) return { ok: false, reason: 'le immagini non sono ammesse' };
+  const links = inlineLinks(text);
+  for (const { image, label, target } of links) {
+    if (image) return { ok: false, reason: 'le immagini non sono ammesse' };
     if (!target.startsWith('#') || !CITATION_MARKER.test(target.slice(1))) {
       return { ok: false, reason: `un link può solo citare una voce della pratica («[testo](#c1)»), non «${target.slice(0, 40)}»` };
     }
@@ -59,7 +97,13 @@ export function checkLessonText(text: string): FormatCheck {
     if (!markers.includes(target.slice(1))) markers.push(target.slice(1));
   }
   // What is left once the citation links are taken out may not hold another link's pieces: `](`, `][`, `<…>`.
-  const rest = text.replace(INLINE_LINK, '');
+  let rest = '';
+  let from = 0;
+  for (const { start, end } of links) {
+    rest += text.slice(from, start);
+    from = end;
+  }
+  rest += text.slice(from);
   if (/\]\(|\]\[/.test(rest)) return { ok: false, reason: 'un link non è scritto nella forma «[testo](#c1)»' };
   return { ok: true, markers, words: countWords(text) };
 }

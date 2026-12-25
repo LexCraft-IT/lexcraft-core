@@ -264,8 +264,8 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
 # «art. 29, comma 1, TUA», «art. 29 bis comma 1 TUA»: an article with its comma ahead of the name,
 # which `split_article` leaves whole. The comma is dropped: the choice names the act and the article.
 _ARTICLE_AND_COMMA = re.compile(
-    rf"^(?:artt?\.?|articol[oi])\s*({ARTICLE_NUMBER_SOURCE})\s*,?\s*"
-    r"(?:comma|co\.)\s*\d+[a-z]*\s*,?\s*(\S.*)$",
+    rf"^(?:artt?\.?|articol[oi])\s*({ARTICLE_NUMBER_SOURCE})\s*(?:,\s*)?"
+    r"(?:comma|co\.)\s*\d+[a-z]*\s*(?:,\s*)?(\S.*)$",
     re.IGNORECASE)
 
 

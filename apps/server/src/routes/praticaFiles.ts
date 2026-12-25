@@ -11,7 +11,8 @@ import { hasNoNul } from '../lingo/noNul';
 import { prisma } from '../lib/prisma';
 import { provenanceFromRequest } from '../controllers/dossierController';
 import { readBlob, removeBlob, requireStore, writeBlob } from '../pratica/fileStore';
-import { EXTRACTABLE, PDF_MIME, extractText, pdfText, textToDocx } from '../pratica/docText';
+import { EXTRACTABLE, PDF_MIME, textToDocx } from '../pratica/docText';
+import { readFileText } from '../pratica/textThread';
 import { advisoryXactLock } from '../lib/sqlDialect';
 import { reachableDossiers } from '../middleware/practiceGate';
 
@@ -382,15 +383,17 @@ router.get('/:dossierId/files/:fileId/text', files, wrap(async (req, res) => {
   }
   const parte = parteQuery.parse(req.query.parte);
   const row = await ownFile(req, { deletedAt: null });
+  // Both looked up again when the reading's turn comes: a file trashed or deleted while it waited, alone or with its
+  // dossier (whose files keep their rows), is not read.
+  const load = async () => {
+    await new Promise<void>((resolve, reject) => ownDossier(req, res, (error?: unknown) => (error ? reject(error) : resolve())));
+    return readBlob(config, await ownFile(req, { deletedAt: null }));
+  };
   let text: string | null = null;
   let motivo: string | null = null;
   if (row.mime.startsWith('image/')) motivo = "È un'immagine: il testo non si estrae.";
-  else if (row.mime === PDF_MIME) ({ text, motivo } = await pdfText(await readBlob(config, row)));
-  else if (!EXTRACTABLE.has(row.mime)) motivo = `Il testo di un file ${KIND[row.mime] ?? row.mime} non si estrae ancora: solo PDF, DOCX, ODT e TXT.`;
-  else {
-    text = extractText(await readBlob(config, row), row.mime);
-    if (text === null) motivo = 'Il file non si legge: è danneggiato o non è un documento valido.';
-  }
+  else if (row.mime !== PDF_MIME && !EXTRACTABLE.has(row.mime)) motivo = `Il testo di un file ${KIND[row.mime] ?? row.mime} non si estrae ancora: solo PDF, DOCX, ODT e TXT.`;
+  else ({ text, motivo } = await readFileText(req.user!.id, load, row.mime));
   const parti = Math.max(1, Math.ceil((text?.length ?? 0) / TEXT_PAGE));
   if (parte > parti) throw new AppError(400, `Il testo ha ${parti} ${parti === 1 ? 'parte' : 'parti'}.`);
   if (text !== null) await prisma.praticaFileAccesso.create({ data: logLine(req, 'scaricamento', row.id) });

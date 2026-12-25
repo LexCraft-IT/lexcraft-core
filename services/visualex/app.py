@@ -137,6 +137,12 @@ PARSE_BATCH_MAX_QUERIES = 200
 PARSE_BATCH_MAX_CHARS = 200
 PARSE_BATCH_MAX_BYTES = 48 * 1024
 
+# /parse_query's limits: what the search field, a reference of a dossier or a card and the parser itself (which
+# reads nothing longer) need. Checked before anything reads the words: the route answers without a sign-in.
+PARSE_QUERY_MAX_CHARS = 500
+PARSE_QUERY_MAX_BYTES = 8 * 1024
+PARSE_QUERY_TOO_LONG = f"La ricerca è troppo lunga: al massimo {PARSE_QUERY_MAX_CHARS} caratteri."
+
 # /export_pdf without the browser (the desktop app, before it is downloaded: G-765).
 PDF_NEEDS_BROWSER = "Per esportare in PDF serve un componente da scaricare: il browser (circa 150 MB)."
 
@@ -1781,8 +1787,16 @@ class NormaController:
         l. 241/1990 e art. 2043 c.c.») are not recognised, with `refusal: "several_citations"`.
         """
         try:
+            if (request.content_length or 0) > PARSE_QUERY_MAX_BYTES:
+                return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
+            raw = await request.get_data()  # a body sent in pieces declares no length
+            if len(raw) > PARSE_QUERY_MAX_BYTES:
+                return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
             data = await request.get_json() or {}
+            # The blanks around it are not counted: a pasted citation may bring some.
             query = (data.get("query") or data.get("q") or "").strip()
+            if len(query) > PARSE_QUERY_MAX_CHARS:
+                return jsonify({"error": PARSE_QUERY_TOO_LONG}), 400
             if not query:
                 return jsonify({"error": "Missing required field: query"}), 400
 
