@@ -7,13 +7,16 @@
  * all. The reading is bounded: `TEXTS` rows' text in memory at a time, and a request stops after `MAX_ROWS` rows or
  * `MAX_CHARS` characters, handing back where it stopped, so a page may hold fewer rows than asked and still have a next.
  */
+import { setImmediate as othersTurn } from 'node:timers/promises';
 import { prisma } from '../lib/prisma';
 import { ReadText, type Snippet } from './matchWords';
 
 const IDS = 400;
-const TEXTS = 40;
+const TEXTS = 20;
 const MAX_ROWS = 2_000;
-const MAX_CHARS = 4_000_000;
+const MAX_CHARS = 1_000_000;
+/** After this many characters read in one go the other requests have their turn. */
+const TURN = 100_000;
 
 type Kind = 'note' | 'highlight';
 
@@ -113,6 +116,7 @@ export async function searchOwnNotes(
   let position = from;
   let readRows = 0;
   let readChars = 0;
+  let sinceTurn = 0;
   for (;;) {
     const { rows, last } = await nextRows(userId, position);
     for (let at = 0; at < rows.length; at += TEXTS) {
@@ -124,7 +128,13 @@ export async function searchOwnNotes(
         const read = texts.get(`${row.kind}.${row.id}`);
         // Removed meanwhile.
         if (!read) continue;
-        readChars += read.text.length + (read.passage?.length ?? 0);
+        const length = read.text.length + (read.passage?.length ?? 0);
+        readChars += length;
+        sinceTurn += length;
+        if (sinceTurn >= TURN) {
+          sinceTurn = 0;
+          await othersTurn();
+        }
         const hit = match(read, query);
         if (hit) items.push({ kind: row.kind, id: row.id, normaKey: read.normaKey, createdAt: row.at, color: read.color, ...hit });
         const end = last && at + i === rows.length - 1;

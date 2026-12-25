@@ -107,9 +107,10 @@ describe('POST /annotations/search — one\'s own notes and highlights (G-877)',
     const first = await search({ words: 'ago' }).expect(200);
     expect(first.body.items).toEqual([]);
     expect(first.body.next).not.toBeNull();
-    const second = await search({ words: 'ago', cursor: first.body.next }).expect(200);
-    expect(second.body.items).toHaveLength(1);
-    expect(second.body.next).toBeNull();
+    let last = first;
+    for (let i = 0; i < 10 && last.body.next; i += 1) last = await search({ words: 'ago', cursor: last.body.next }).expect(200);
+    expect(last.body.items).toHaveLength(1);
+    expect(last.body.next).toBeNull();
   });
 
   it('gives a hostile text back as it is, and takes signs for signs', async () => {
