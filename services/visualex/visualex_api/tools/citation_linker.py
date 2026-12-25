@@ -43,8 +43,8 @@ _ACT_ABBREVS = sorted(
 # … and a name is not the prefix of a longer one: "codice penale militare di
 # pace" is not the codice penale.
 _ACT_ABBREV_PATTERN = (
-    # «D. L. 18/2020»: read from its «L.» it was the legge n. 18.
-    r"(?:r\. ?d\. ?l\.|(?<!lett\.\s)(?<!lett\.\s\s)(?<!let\.\s)(?<!lett\s)(?<!lettera\s)(?<!\be\s)d\. l\.|" + "|".join(re.escape(a) for a in _ACT_ABBREVS) + r")(?![A-Za-z])(?!['\u2019][A-Za-z])(?!\s+milita(?:re|ri)\b)"
+    # «D. L. 18/2020»: read from its «L.» it was the legge n. 18. Small, only after its preposition: «punto d. l. 104/1992».
+    r"(?:r\. ?d\. ?l\.|(?<!lett\.\s)(?<!lett\.\s\s)(?<!let\.\s)(?<!lett\s)(?<!lettera\s)(?<!\be\s)(?:(?-i:D)|(?<=del )d|(?<=nel )d|(?<=dal )d)\. l\.|" + "|".join(re.escape(a) for a in _ACT_ABBREVS) + r")(?![A-Za-z])(?!['\u2019][A-Za-z])(?!\s+milita(?:re|ri)\b)"
 )
 
 # Acts that cannot be opened without a number (act_identity.py, the convention's list).

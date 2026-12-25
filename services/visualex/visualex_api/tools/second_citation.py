@@ -29,19 +29,27 @@ _KIND = (
     r"(?:d\.? ?lgs\b\.?(?: ?lgt\.?)?|d\.? ?p\.? ?c\.? ?m\b\.?|d\.? ?p\.? ?r\b\.?|r\.? ?d\.? ?l\b\.?|r\.? ?d\b\.?|d\.? ?l\b\.?|d\.? ?m\b\.?|l\b\.?(?: ?cost\b\.?)?"
     r"|legge(?: cost\b\.?| costituzionale)?|regio decreto(?:[ -]legge)?|decreto(?:[ -]legge| legislativo| ministeriale| del presidente della repubblica| del presidente del consiglio dei ministri))"
 )
+# The acts written by name: a closed list. «contratto», «regolamento», «codice disciplinare», «legge» are words that stand
+# beside an article as well («art. 1351 contratto preliminare e art. 2932 c.c.»), and are no act here.
+_NAMED = (
+    r"(?:codice|cod\.) (?:civile|civ\.|penale|pen\.|(?:di )?(?:procedura|proc\.) (?:civile|civ\.|penale|pen\.)|(?:della )?strada|(?:del )?consumo|(?:della )?privacy"
+    r"|(?:degli )?appalti|(?:dei )?contratti pubblici|(?:dell['’])?ambiente|(?:della )?crisi(?: d['’]impresa)?(?: e dell['’]insolvenza)?|(?:del )?processo (?:amministrativo|tributario)"
+    r"|(?:della )?navigazione|(?:del )?terzo settore|(?:del )?turismo|antimafia|(?:delle )?assicurazioni(?: private)?|(?:dei )?beni culturali(?: e del paesaggio)?"
+    r"|(?:della )?proprietà industriale|dell['’]amministrazione digitale|(?:deontologico|deont\.) forense)"
+    r"|(?:legge|l\.) (?:fallimentare|pinto)|(?:ordinamento|ord\.) (?:penitenziario|penit\.|pen\.)|statuto (?:dei diritti )?del contribuente"
+    r"|convenzione europea dei diritti dell['’]uomo|(?:convenzione|conv\.) edu|carta di nizza|carta dei diritti fondamentali(?: dell['’]unione europea)?"
+    r"|(?:testo unico|t\. ?u\.) (?:bancario|(?:dell['’])?edilizia|(?:sull['’])?immigrazione|(?:sugli )?stupefacenti|(?:degli )?enti locali|(?:della )?finanza)"
+)
 _ACT = (
     r"(?<![\w.])(?:" + _KIND + r" ?(?:del(?:l['’]| ) ?)?(?:" + _DAY + r",? ?n(?:r|um)?\b[.°]? ?\d{1,5}|(?:n(?:r|um)?\b[.°]? ?)?\d{1,5}(?: ?/ ?\d{2,4}|,? (?:del(?:l['’]| ) ?)?(?:" + _DAY + r"|\d{4}))?)(?![\d/])"
     r"|(?:regolamento|reg\.|direttiva|dir\.) ?(?:\(?(?:ue|cee?)\)? ?)?(?:n\. ?)?\d{1,4}/\d{1,4}(?:/(?:ue|cee?))?(?![\d/])"
     r"|(?:disp\. ?|disposizioni di )(?:att|prel|trans)[a-z]*\.? (?:del )?(?:cod(?:ice|\.) [a-zà-ù. ]{3,20}?|c\. ?[cp]\.(?: ?[cp]\.)?)"
     r"|c\. ?c\. ?i\.(?: ?i\.)?|c\. ?d\. ?s\.|c\. ?a\. ?d\.|c\. ?p\. ?[acip]\.|c\. ?[cp]\.|cc|cp|cp[acip]|cci|ccii|cad|cds|cost\b\.?|costituzione|preleggi|l\. ?f(?:all)?\."
     r"|tu[a-z]{1,3}|tfue|gdpr|cedu|cdfue|ccnl|pidcp|n\. ?t\. ?a\.|(?:statuto|st\.|stat\.) (?:dei )?lav(?:oratori|\.)"
-    r"|(?:t\. ?u\.|testo unico|cod\.|codice|legge|l\.(?= [a-zà-ù]{3})|convenzione|conv\. (?:edu|eur)|carta|contratto|ordinamento|regolamento|statuto)"
-    r"(?:(?! nonché )(?! (?:e|ed|o|artt?|articol[oi]|ex|in relazione|in combinato|come|anche|(?:introdott|modificat|sostituit|aggiunt|inserit|approvat)[oaie]|di cui|conv|recante)\b)[ ][a-zà-ù'’.]+){0,8})(?![a-zà-ù\d])"
+    r"|" + _NAMED + r")(?![a-zà-ù\d])"
 )
 _OF = r" ?,? ?(?:(?:del(?:la|lo|l['’])?|dei|di cui al(?:la|l['’])?) ?)?(?:(?:citat|predett|medesim|stess|suddett|richiamat|menzionat|nuov)[oa] |vigente )?"
-# Before its article a common word is no act: «violazione di legge, art. 3 e art. 7 l. 241/1990», «contratto a termine art. 19».
-_A_WORD = r"(?!(?:legge|contratto|regolamento|convenzione|statuto|ordinamento|carta)\b(?! ?(?:\d|n\b|del \d|cost|dei lav|\(?(?:ue|cee?)\b)))"
-_WHOLE = re.compile(_ARTICLE + _OF + _ACT + r"|" + _A_WORD + _ACT + r" ?,? ?" + _ARTICLE, re.IGNORECASE)
+_WHOLE = re.compile(_ARTICLE + _OF + _ACT + r"|" + _ACT + r" ?,? ?" + _ARTICLE, re.IGNORECASE)
 _BARE_FIRST = re.compile(r"\s*(?:ex )?" + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
 # What joins two citations: «e», «ed», «nonché», and the article or preposition after it («e l'art.»). The list is
 # closed: any other word, or a comma alone, may make the second a part of the first («d.lgs. 231/2001 (a norma dell'art. 11
@@ -53,13 +61,22 @@ _JOIN = (
 _JOINED = re.compile(_REST + _JOIN, re.IGNORECASE)
 # The second with no «art.», right after the first act: «art. 185 c.p. e 2059 c.c.».
 _BARE_NEXT = re.compile(_JOIN + _NUMBER + _REST + _OF + _ACT, re.IGNORECASE)
+# «statuto del contribuente art. 6-bis e art. 7 l. 212/2000», «TUB art. 117 e art. 119 d.lgs. 385/1993»: a name first and a
+# number after may be one act, and are not refused. The four codes and the Costituzione are never cited by number.
+_NEVER_BY_NUMBER = re.compile(r"cod(?:ice|\.) (?:civ|pen|(?:di )?proc)|c\.? ?[cp]\b(?!\.? ?[ai]\b)|cp[cp]\b|cost", re.IGNORECASE)
+_BY_NUMBER = re.compile(r"(?<![\w.])" + _KIND + r" ?(?:del(?:l['’]| ) ?)?(?:n\b|\d)", re.IGNORECASE)
+_AN_ARTICLE = re.compile(r"\s*(?:ex )?(?:art|\d|reg|dir)", re.IGNORECASE)
 _CONVERTED = re.compile(r"[ ,(]*conv(?:\.|ertit[oa])[a-zà-ù ,.'’]{0,60}?" + _ACT + r"\)?", re.IGNORECASE)
-_ANY_ACT = re.compile(_ACT, re.IGNORECASE)
+# Beside «D. L.» any word that may be an act counts: there the words are left as typed.
+_ANY_ACT = re.compile(
+    _ACT + r"|(?<![\w.])(?:t\. ?u\.|testo unico|cod\.|codice|legge|l\.(?= [a-zà-ù]{3})|convenzione|conv\. (?:edu|eur)|carta|contratto|ordinamento|regolamento|statuto)(?![a-zà-ù\d])",
+    re.IGNORECASE)
 _DL_SPACED = re.compile(r"(?<![\w.])(?<!r\. )d\. l\.? ?(?=n|\d)", re.IGNORECASE)
 # The letter d of a list: «lett. d. l. 241/1990», «lettere c. e d. l. 104/1992».
 _A_LETTER = re.compile(r"\blet(?:t|tera|tere)?\b[\sa-z,.]{0,20}$", re.IGNORECASE)
-# Written small it may be one after any part of an article: «lett. a) e d. l. 241/1990», «punto d. l. 241/1990».
-_A_PART = re.compile(r"\b(?:let|lit|punt|sub|alinea|comm|co\.|par|n\.)(?!.*\bdel $)", re.IGNORECASE)
+# Written small it is the decree-law only at the start, after its preposition or right after the article: anywhere else it
+# may be the letter d («lett. a) e d. l. 241/1990», «punto d. l. 241/1990»).
+_BEFORE_SMALL = re.compile(r"(?:^|\b(?:del|nel|dal|sul|il) |(?:^|(?<![\w.])(?:artt?\b\.? ?|articol[oi] ))" + _NUMBER + r"(?:(?: ?,| e) " + _NUMBER + r")* ?,? ?)$", re.IGNORECASE)
 
 
 def two_citations(words: str) -> bool:
@@ -72,7 +89,11 @@ def two_citations(words: str) -> bool:
     if not first:
         return False
     after = _WHOLE.search(words, first.end())
-    return bool(_BARE_NEXT.match(words, first.end()) or after and _JOINED.fullmatch(words, first.end(), after.start()))
+    second = _BARE_NEXT.match(words, first.end()) or (after if after and _JOINED.fullmatch(words, first.end(), after.start()) else None)
+    if not second:
+        return False
+    named = not any(p.match(words, first.start()) for p in (_AN_ARTICLE, _NEVER_BY_NUMBER, _BY_NUMBER))
+    return not (named and _BY_NUMBER.search(second.group(0)))
 
 
 def decree_law(words: str) -> str:
@@ -82,7 +103,7 @@ def decree_law(words: str) -> str:
     spaced = _DL_SPACED.search(words)
     if not spaced or len(words) > MAX_CHARS or _A_LETTER.search(words, 0, spaced.start()):
         return words
-    if spaced.group(0)[0] == "d" and _A_PART.search(words[:spaced.start()]):
+    if spaced.group(0)[0] == "d" and not _BEFORE_SMALL.search(words[:spaced.start()]):
         return words
     joined = _DL_SPACED.sub("d.l. ", words)
     act = _ANY_ACT.search(joined)

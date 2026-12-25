@@ -14,9 +14,12 @@ TWO = [
     "artt. 73 d.P.R. 9 ottobre 1990, n. 309 e 81 cpv. c.p.", "art. 117 TUB e 1284, comma 4, c.c.", "legge 7 agosto 1990, n. 241, art. 7 e art. 2043 c.c.", "statuto dei lavoratori, art. 18 e art. 2119 c.c.",
     "art. 3 Cost. e art. 14 CEDU",
     "D.P.R. n. 309 del 1990, art. 73, comma 5, e art. 81 cpv. c.p.", "art. 7 l. 241/1990, e l'art. 2043 c.c.",
-    "art. 1138 c.c. e art. 5 del regolamento di condominio", "art. 9 codice deontologico forense e 1176 c.c."]
+    "legge fallimentare, art. 67 e art. 2901 c.c.", "ordinamento penitenziario, art. 4-bis e art. 416-bis c.p.", "art. 9 codice deontologico forense e 1176 c.c."]
 # No second citation, or one no rule knows: the readers read them, right or wrong, as they always have.
 OTHER = [
+    "statuto del contribuente art. 6-bis e art. 7 l. 212/2000", "TUB art. 117 e art. 119 d.lgs. 385/1993", "legge Pinto art. 2 e art. 4 l. 89/2001",
+    "art. 1351 contratto preliminare e art. 2932 c.c.", "art. 1321 contratto e 1325 c.c.", "art. 1138 regolamento di condominio e art. 1129 c.c.", "art. 2328 statuto e art. 2380 c.c.",
+    "art. 19 contratto a termine e art. 21 d.lgs. 81/2015", "codice disciplinare, art. 7 e art. 18 l. 300/1970", "codice di comportamento, art. 54 e art. 55 d.lgs. 165/2001", "art. 1138 c.c. e art. 5 del regolamento di condominio",
     "art. 7 l. 241/1990, art. 2043 c.c.", "art. 7 l. 241/1990; art. 2043 c.c.", "art. 7 l. 241/1990 o art. 2043 c.c.",
     "violazione di legge, art. 3 e art. 7 l. 241/1990", "contratto a termine art. 19 e art. 21 d.lgs. 81/2015", "regolamento di competenza, art. 42 e art. 47 c.p.c.",
     "art. 31 d.P.R. 380/2001, 2 e 3 co., T.U. edilizia", "art. 18 l. 300/1970 come modificato dalla legge Fornero, art. 1 l. 92/2012",
@@ -36,10 +39,12 @@ OTHER = [
 # «D. L.» beside another act, or after the letter d of a list.
 DL_AS_TYPED = [
     "art. 7 comma 1 lett. d. l. 241/1990", "art. 21 comma 2 lettere c. e d. l. 104/1992", "art. 7 comma 1 lett. a) e d. l. 241/1990", "art. 2, punto d. l. 241/1990",
-    "art. 2 let. d. l. 241/1990",
+    "art. 2 let. d. l. 241/1990", "art. 7 co 1, a) e d. l. 241/1990", "art. 7, c. 1, a) e d. l. 241/1990",
     "art. 7 r.d. 267/1942 rectius D. L. 34/2020", "art. 7 c.c. D. L. 34/2020", "D. L. 34/2020 e r.d. 267/1942, art. 7"]
 SINGLES = [("2043", "c.c."), ("575", "codice penale"), ("360", "cpc"), ("24", "Cost."), ("7", "l. 241/1990"), ("5", "d.lgs. 9 aprile 2008, n. 81"), ("73", "d.P.R. n. 309 del 1990"),
            ("18", "statuto dei lavoratori"), ("13", "GDPR"), ("21", "TUF"), ("6", "reg. (UE) 2024/1689"), ("25-bis", "codice della crisi"), ("5", "D. L. 6 dicembre 2011, n. 201"), ("7", "c.d.s.")]
+
+NUMBERED_NAMES = {"statuto dei lavoratori", "GDPR", "TUF", "codice della crisi", "c.d.s."}
 
 
 @pytest.mark.parametrize("query", TWO)
@@ -52,7 +57,10 @@ def test_two_citations_in_every_order_and_however_joined():
     for (a, act), (b, other) in itertools.permutations(SINGLES, 2):
         for join in (" e ", " ed ", " nonché ", " e l'", ", e dell'"):
             bare = join.rstrip("dell'") if "'" in join else join
-            for query in (f"art. {a} {act}{join}art. {b} {other}", f"art. {a}, comma 1, {act}{bare}{b} {other}", f"{act}, art. {a}{join}art. {b} {other}"):
+            first = [f"{act}, art. {a}{join}art. {b} {other}"]
+            if act in NUMBERED_NAMES and any(c.isdigit() for c in other) and "reg." not in other:
+                assert not two_citations(first.pop())  # may be one act, by its name and by its number
+            for query in (f"art. {a} {act}{join}art. {b} {other}", f"art. {a}, comma 1, {act}{bare}{b} {other}", *first):
                 assert two_citations(query), query
 
 
@@ -69,6 +77,8 @@ def test_dl_with_a_space_is_the_decree_law():
     for query in ("art. 7 comma 1 lett. d. l. 241/1990", "art. 21 comma 2 lettera d. l. 104/1992"):  # the letter d
         assert read_norm_query(query)[0]["act_type"] == "legge"
     assert [(c.act_type, c.act_number) for c in extract_citations("il D. L. 18/2020 e la lettera d. l. 104/1992") if c.act_number] == [("decreto legge", "18"), ("legge", "104")]
+    for text in ("punto d. l. 104/1992", "lettere a, b, d. l. 104/1992"):
+        assert [c.act_type for c in extract_citations(text) if c.act_number] == ["legge"]
     assert decree_law("art. 5 D. L. n. 201/2011, conv. in L. n. 214/2011") == "art. 5 d.l. n. 201/2011"
     for query in DL_AS_TYPED:
         assert decree_law(query) == query
