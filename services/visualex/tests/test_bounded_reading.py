@@ -61,10 +61,10 @@ def test_an_ambiguous_name_is_told_with_its_comma_as_before():
 
 
 def test_the_words_after_an_article_are_read_as_before():
-    """3,000 phrases with the answer of the expression `_other_act_after` replaced, recorded once from that expression
+    """3,004 phrases with the answer of the expression `_other_act_after` replaced, recorded once from that expression
     (the last release with it in this file is v1.92.2). They are never recorded again from the code they check."""
     cases = json.loads((Path(__file__).parent / "fixtures/citex/words_after_an_article.json").read_text(encoding="utf-8"))
-    assert {answer: len(texts) for answer, texts in cases.items()} == {"another_act": 1500, "no_other_act": 1500}
+    assert {answer: len(texts) for answer, texts in cases.items()} == {"another_act": 1502, "no_other_act": 1502}
     for answer, texts in cases.items():
         for text in texts:
             assert spans._other_act_after(text) is (answer == "another_act"), text
