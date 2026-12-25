@@ -12,7 +12,7 @@ import { prisma } from '../lib/prisma';
 import { ReadText, type Snippet } from './matchWords';
 
 const IDS = 400;
-const TEXTS = 20;
+const TEXTS = 5;
 const MAX_ROWS = 2_000;
 const MAX_CHARS = 1_000_000;
 /** After this many characters read in one go the other requests have their turn. */
@@ -110,7 +110,7 @@ function match(row: Row, query: readonly string[]): Pick<OwnNote, 'text' | 'pass
 
 export async function searchOwnNotes(
   userId: string,
-  { query, limit, from }: { query: readonly string[]; limit: number; from: Position | null },
+  { query, limit, from, gone = () => false }: { query: readonly string[]; limit: number; from: Position | null; /** Nobody waits for the answer any more. */ gone?: () => boolean },
 ): Promise<{ items: OwnNote[]; next: string | null }> {
   const items: OwnNote[] = [];
   let position = from;
@@ -120,6 +120,7 @@ export async function searchOwnNotes(
   for (;;) {
     const { rows, last } = await nextRows(userId, position);
     for (let at = 0; at < rows.length; at += TEXTS) {
+      if (gone()) return { items, next: null };
       const batch = rows.slice(at, at + TEXTS);
       const texts = await readTexts(userId, batch);
       for (const [i, row] of batch.entries()) {

@@ -4,6 +4,7 @@ import { AppError } from '../middleware/errorHandler';
 import { hasNoNul } from '../lingo/noNul';
 import { readQuery } from '../notes/matchWords';
 import { readCursor, searchOwnNotes } from '../notes/searchOwnNotes';
+import { inTurn } from '../notes/searchTurns';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 
 const searchSchema = z.object({
@@ -31,5 +32,14 @@ export const searchNotes = async (req: Request, res: Response) => {
     res.json({ items: [], next: null });
     return;
   }
-  res.json(await searchOwnNotes(req.user.id, { query, limit, from }));
+  const userId = req.user.id;
+  // One left by the web as the words change ends here, and gives its turn back.
+  const gone = () => res.destroyed;
+  const page = await inTurn(userId, async () => (gone() ? { items: [], next: null } : searchOwnNotes(userId, { query, limit, from, gone })));
+  if (gone()) return;
+  if (!page) {
+    res.set('Retry-After', '1');
+    throw new AppError(429, 'Troppe ricerche insieme nelle tue note: riprova tra poco.', 'busy');
+  }
+  res.json(page);
 };

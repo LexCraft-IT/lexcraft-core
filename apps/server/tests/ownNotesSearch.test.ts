@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { prisma as appPrisma } from '../src/lib/prisma';
 import { app, authHeader, createTestUser, prisma, request, type TestUser } from './helpers';
 
 const ART = 'codice-civile::art::2043';
@@ -111,6 +112,39 @@ describe('POST /annotations/search — one\'s own notes and highlights (G-877)',
     for (let i = 0; i < 10 && last.body.next; i += 1) last = await search({ words: 'ago', cursor: last.body.next }).expect(200);
     expect(last.body.items).toHaveLength(1);
     expect(last.body.next).toBeNull();
+  });
+
+  it('runs two searches of one person at a time, five texts each, whatever they send at once, and keeps nobody else waiting', async () => {
+    const bob = await createTestUser('notes-turns-bob');
+    await note('nesso di Bob', 1, {}, bob);
+    await prisma.annotation.createMany({
+      data: Array.from({ length: 12 }, (_, i) => ({ userId: alice.id, normaKey: ART, content: `riga ${i}`, createdAt: at(i) })),
+    });
+    let together = 0;
+    let most = 0;
+    let texts = 0;
+    const real = appPrisma.annotation.findMany.bind(appPrisma.annotation);
+    vi.spyOn(appPrisma.annotation, 'findMany').mockImplementation(((args: { where: { userId: string; id?: { in: string[] } } }) => {
+      if (args.where.userId !== alice.id || !args.where.id?.in) return real(args as never);
+      together += 1;
+      most = Math.max(most, together);
+      texts = Math.max(texts, args.where.id.in.length);
+      return new Promise((resolve) => { setTimeout(resolve, 20); }).then(() => real(args as never)).finally(() => { together -= 1; });
+    }) as never);
+
+    const all = Promise.all(Array.from({ length: 20 }, () => search({ words: 'riga' })));
+    const other = await search({ words: 'nesso' }, bob);
+    const statuses = (await all).map((res) => res.status);
+
+    expect(other.body.items).toHaveLength(1);
+    expect(most).toBe(2);
+    expect(texts).toBe(5);
+    // Two run and six wait; the web's own pace never gets here.
+    expect(statuses.filter((s) => s === 200).length).toBeGreaterThanOrEqual(8);
+    expect(statuses.filter((s) => s === 429).length).toBeGreaterThan(0);
+    expect(new Set(statuses)).toEqual(new Set([200, 429]));
+    // Every turn was given back.
+    expect((await search({ words: 'riga' })).body.items).toHaveLength(12);
   });
 
   it('gives a hostile text back as it is, and takes signs for signs', async () => {

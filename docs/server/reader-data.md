@@ -57,7 +57,9 @@ written on, with no case and no accents; without it, all of them. An assistant's
   in `delegatedRoutes.ts`, so no connected application reaches it. 120 a minute per user, on top of the general limits.
 - **Compared in the server, not in SQL**: Postgres and the desktop app's SQLite do not fold accents alike. No pattern is
   ever made of the words, and a text is read once, word by word (`matchWords.ts`; its test holds the time to the length).
-- **Bounded**: 20 texts in memory at a time, a pause for the other requests every 100,000 characters, and a request stops
+- **Two at a time per person** (`searchTurns.ts`), six waiting, the rest refused with a 429: the count a minute does not
+  stop them from starting together. One whose caller has gone ends at its next step.
+- **Bounded**: 5 texts in memory at a time, a pause for the other requests every 100,000 characters, and a request stops
   after 2,000 rows or, at the row that passes it, a million characters. A page may
   then hold fewer rows than asked, or none, and still have a `next`: only `next: null` is the end.
 - A row gives a piece of its text (220 characters) and where the words are in it, never the whole text; what it is on is
