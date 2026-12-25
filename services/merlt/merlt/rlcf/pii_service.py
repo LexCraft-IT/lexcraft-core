@@ -45,10 +45,30 @@ DATE_PATTERN = re.compile(
     r"\b\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{2,4}\b"
 )
 
-# Italian phone numbers: +39, 0039, or local formats
+_BLANKS = re.compile(r"\s+")
+
+# Italian phone numbers: +39, 0039, or local formats, in a text whose runs of blanks are one space each
+# (`_mask_phones`): nothing here repeats without a limit, so the time follows the text's length.
 PHONE_PATTERN = re.compile(
-    r"(?:\+39|0039)?\s*(?:3[0-9]{2}|0[0-9]{1,3})\s*[\-\.]?\s*\d{3}\s*[\-\.]?\s*\d{3,4}\b"
+    r"(?:\+39|0039)? ?(?:3[0-9]{2}|0[0-9]{1,3})"
+    r" ?(?:[\-\.] ?)?\d{3} ?(?:[\-\.] ?)?\d{3,4}\b"
 )
+
+
+def _mask_phones(text: str) -> tuple[str, int]:
+    """The text with its phone numbers masked, however spaced, and how many. The blanks elsewhere stay as written."""
+    blanks = iter(_BLANKS.findall(text))
+
+    def as_written(part: str) -> str:
+        return "".join(next(blanks) if char == " " else char for char in part)
+
+    single = _BLANKS.sub(" ", text)
+    out, at, count = [], 0, 0
+    for match in PHONE_PATTERN.finditer(single):
+        out += [as_written(single[at:match.start()]), "[TELEFONO]"]
+        as_written(match.group())  # its blanks go with it
+        at, count = match.end(), count + 1
+    return "".join(out) + as_written(single[at:]), count
 
 
 class PIIMaskingService:
@@ -77,7 +97,7 @@ class PIIMaskingService:
         masked, n = EMAIL_PATTERN.subn("[EMAIL]", masked)
         replacements += n
 
-        masked, n = PHONE_PATTERN.subn("[TELEFONO]", masked)
+        masked, n = _mask_phones(masked)
         replacements += n
 
         masked, n = DATE_PATTERN.subn("[DATA]", masked)
