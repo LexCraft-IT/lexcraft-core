@@ -2,7 +2,8 @@ import { crc32, deflateRawSync } from 'node:zlib';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { Worker } from 'node:worker_threads';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkLessonText } from '../../src/lingo/courseFormat';
 import { DOCX_MIME, ODT_MIME, PDF_READING_MS, extractText, textToDocx } from '../../src/pratica/docText';
 import { DEADLINE_MS, readFileText } from '../../src/pratica/textThread';
@@ -143,27 +144,64 @@ describe('the thread that reads an uploaded file', () => {
   describe('the memory of the whole process', () => {
     const heavy = { text: null, motivo: 'Il testo non si estrae: il file è troppo pesante o complesso.' };
     const MB = 1024 * 1024;
-    // Buffers, which the thread's own limit does not count: 20 MB every 10 ms, up to 1.2 GB, and then it would answer.
-    const grows = `const held = []; const timer = setInterval(() => { held.push(Buffer.alloc(${20 * MB}, 1)); if (held.length === 60) { clearInterval(timer); ${answers} } }, 10)`;
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    const x = Buffer.from('x');
+    const after = (ms: number) => ({ worker: worker(`after-${ms}.cjs`, `setTimeout(() => { ${answers} }, ${ms})`) });
+    const holds = () => ({ worker: worker('holds.cjs', `const held = Buffer.alloc(${100 * MB}, 1); setInterval(() => held.length, 1000)`) });
+    // The process's memory as the test says, in MB: what the system gives back, and when, differs from one to another.
+    let used = 10;
+    beforeEach(async () => {
+      await pause(200); // the thread of the test before is gone, and its measure with it
+      used = 10;
+      vi.spyOn(process.memoryUsage, 'rss').mockImplementation(() => used * MB);
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    });
+    afterEach(() => vi.restoreAllMocks());
 
-    it('stops a file that takes too much of it, and reads the next', async () => {
-      const options = { worker: worker('grows.cjs', grows), maxGrowth: 200 * MB };
-      expect(await read(Buffer.from('x'), 'text/plain', options)).toEqual(heavy);
-      expect((await read(Buffer.from('x'), 'text/plain', { worker: worker('next.cjs', answers) })).motivo).toBeNull();
-    });
-    it('counts the files read together, each under the limit', async () => {
-      const half = worker('half.cjs', grows.replace('=== 60', '=== 15'));
-      const alone = await read(Buffer.from('x'), 'text/plain', { worker: half, maxGrowth: 900 * MB });
-      expect(alone.motivo).toBeNull();
-      const both = await Promise.all([1, 2].map(() => read(Buffer.from('x'), 'text/plain', { worker: worker('holds.cjs', grows.replace('=== 60', '=== 15').replace(answers, `setTimeout(() => { ${answers} }, 1500)`)), maxGrowth: 450 * MB })));
-      expect(both).toContainEqual(heavy);
-    });
-    // Elsewhere the system keeps what the stopped thread held for a while, and the other file is stopped too.
-    it.skipIf(process.platform !== 'linux')('stops the heaviest and lets the other finish', async () => {
-      const light = read(Buffer.from('x'), 'text/plain', { worker: worker('light.cjs', `setTimeout(() => { ${answers} }, 1500)`), maxGrowth: 300 * MB });
-      expect(await read(Buffer.from('x'), 'text/plain', { worker: worker('grows.cjs', grows), maxGrowth: 300 * MB })).toEqual(heavy);
+    it('stops the heaviest reading, and what it leaves behind is not held against the other', async () => {
+      const light = read(x, 'text/plain', after(1200));
+      const heaviest = read(x, 'text/plain', holds());
+      await pause(500);
+      used = 2000;
+      expect(await heaviest).toEqual(heavy);
+      used = 500;
+      await pause(200);
+      used = 1400;
       expect((await light).motivo).toBeNull();
+      expect(console.warn).toHaveBeenCalledTimes(1);
     });
+    it('stops every reading when it cannot tell which', async () => {
+      const threads = Worker.prototype as unknown as { getHeapStatistics?: unknown };
+      const own = threads.getHeapStatistics;
+      threads.getHeapStatistics = undefined;
+      try {
+        const both = [read(x, 'text/plain', after(5000)), read(x, 'text/plain', holds())];
+        await pause(100);
+        used = 2000;
+        expect(await Promise.all(both)).toEqual([heavy, heavy]);
+      } finally {
+        threads.getHeapStatistics = own;
+      }
+    });
+    it('still reads a large file when the server itself has grown', async () => {
+      await read(x, 'text/plain', after(1));
+      await pause(200);
+      used = 3000;
+      const large = read(x, 'text/plain', after(400));
+      await pause(100);
+      used = 3400;
+      expect((await large).motivo).toBeNull();
+    });
+  });
+
+  // The same with real buffers, which the thread's own limit does not count. Linux, as in production: elsewhere the
+  // process's memory does not follow what it holds.
+  it.skipIf(process.platform !== 'linux')('measures the memory that is really taken', async () => {
+    const MB = 1024 * 1024;
+    const grows = `const held = []; const timer = setInterval(() => { held.push(Buffer.alloc(${20 * MB}, 1)); if (held.length === 100) { clearInterval(timer); ${answers} } }, 30)`;
+    const light = read(Buffer.from('x'), 'text/plain', { worker: worker('light.cjs', `setTimeout(() => { ${answers} }, 2500)`), maxGrowth: 300 * MB });
+    expect((await read(Buffer.from('x'), 'text/plain', { worker: worker('grows.cjs', grows), maxGrowth: 300 * MB })).text).toBeNull();
+    expect((await light).motivo).toBeNull();
   });
   it('tells the caller to try again when too many are waiting, then goes on', async () => {
     const file = worker('later.cjs', `setTimeout(() => { ${answers} }, 30)`);

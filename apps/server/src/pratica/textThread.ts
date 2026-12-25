@@ -61,9 +61,11 @@ function weigh(one: Reading): void {
   thread.getHeapStatistics().then(
     (held) => {
       one.asked = false;
-      one.weight = Math.max(one.weight ?? 0, held.used_heap_size + held.external_memory);
+      // Below zero for a moment when a buffer changes hands: no answer, then.
+      if (held.external_memory >= 0) one.weight = Math.max(one.weight ?? 0, held.used_heap_size + held.external_memory);
     },
-    () => undefined, // the thread has ended
+    // Refused while the thread starts, and once it has ended: asked again at the next check.
+    () => { one.asked = false; },
   );
 }
 
@@ -76,20 +78,27 @@ function checkMemory(): void {
   // Which one it is cannot be told until each has answered: then all of them.
   const known = all.every((one) => one.weight !== undefined);
   const heaviest = all.reduce((a, b) => ((b.weight ?? 0) > (a.weight ?? 0) ? b : a));
-  for (const one of known ? [heaviest] : all) one.stop();
+  const stopped = known ? [heaviest] : all;
+  console.warn(`[pratica-files] reading stopped for memory: ${stopped.length} of ${all.length}, the process grew by ${Math.round((process.memoryUsage.rss() - before) / 1024 / 1024)} MB`);
+  for (const one of stopped) one.stop();
 }
 
 function watched(one: Reading): void {
   if (!readings.size) {
     const now = process.memoryUsage.rss();
     least = Math.min(least, now);
-    before = Math.min(now, least + MAX_LEFT_OVER);
+    // However much the server itself has grown since, half the room is always there: one large file is read.
+    before = Math.max(Math.min(now, least + MAX_LEFT_OVER), now - MAX_GROWTH / 2);
     watch = setInterval(checkMemory, WATCH_MS);
   }
   readings.add(one);
+  one.thread.once('online', () => weigh(one));
   one.thread.once('exit', () => {
     readings.delete(one);
-    if (!readings.size) clearInterval(watch);
+    if (!readings.size) return clearInterval(watch);
+    // What it held and the system has not given back yet is not the others' doing.
+    const theirs = [...readings].reduce((sum, other) => sum + (other.weight ?? 0), 0);
+    before = Math.max(before, Math.min(process.memoryUsage.rss() - theirs, least + MAX_LEFT_OVER));
   });
 }
 
