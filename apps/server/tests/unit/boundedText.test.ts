@@ -56,6 +56,10 @@ describe('the text of ordinary files, character by character', () => {
     // As it has always been read: a «>» in an attribute ends the tag there.
     expect(text).toBe('Titolo\n1">a   b\tc\nd\n\nfine');
   });
+  it('OpenDocument: a tag goes once, and a «<» that opens none stays', () => {
+    // Dropping the tags is one reading: what is left when they go is not read again as a tag.
+    expect(extractText(odt('<text:p>a<<b>c>d < e<!-- <i>x</i> --></text:p>'), ODT_MIME)).toBe('a<c>d < e<!-- x -->');
+  });
   it('plain text: blanks before a line break go, the others stay', () => {
     expect(extractText(Buffer.from('a \t \r\n  b  c\n\n\n\nd\t'), 'text/plain')).toBe('a\n  b  c\n\nd');
   });
