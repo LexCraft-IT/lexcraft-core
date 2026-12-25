@@ -17,10 +17,10 @@ _PART = r"(?:comm[ai]\b|co\b\.?|cpv\b\.?|capovers[oi]\b|period[oi]\b)"
 # What follows an article's number: its clause, or more numbers. One item at a time, each read in one way only, or a long
 # list would be split every way it could.
 _REST = (
-    r"(?:(?: ?,(?: e)?| ed?| a| ?-) ?" + _NUMBER + r"(?! ?[°º]| (?:comma|co\.|cpv)(?! ?\d))"
+    r"(?:(?: ?,(?: e)?| ed?| a| ?-) ?" + _NUMBER + r"(?! ?[°º]| ?(?:comma|co\.|co\b(?!\.)|cpv|capoverso)(?! ?\d))"
     r"|(?: ?,| ed?)? ?(?:(?:comm[ai]|co\b\.?|c\.(?= ?\d)|nn?\b\.?|numer[oi]|parr?\b\.?|paragraf[oi]|§) ?\d{1,4}" + _SUFFIX + r"?[°º)]?(?![\d/])"
     r"|(?:comma|co\.) (?:" + _ORDINAL + r")\b|(?:" + _ORDINAL + r")(?:(?: ?,| e) (?:" + _ORDINAL + r"))* " + _PART + r"(?! ?\d| (?:" + _ORDINAL + r")\b)"
-    r"|\d{1,2} ?[°º]? ?" + _PART + r"(?! ?\d)|(?:lett\b\.?|letter[ae]) ?[a-z]\b\)?(?:(?: ?,| ed?) ?[a-z]\))*|cpv\b\.?|capoverso\b|ss\b\.?|segg?\b\.?))*"
+    r"|\d{1,2}(?: ?[°º])? ?" + _PART + r"(?! ?\d)|(?:lett\b\.?|letter[ae]) ?[a-z]\b\)?(?:(?: ?,| ed?) ?[a-z]\))*|cpv\b\.?|capoverso\b|ss\b\.?|segg?\b\.?))*"
 )
 _ARTICLE = r"(?<![\w.])(?:artt?\b\.? ?|articol[oi] )" + _NUMBER + _REST
 _MONTH = r"(?:gennaio|febbraio|marzo|aprile|maggio|giugno|luglio|agosto|settembre|ottobre|novembre|dicembre)"
