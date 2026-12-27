@@ -11,7 +11,9 @@ from datetime import date
 from typing import Optional
 
 from .act_identity import NUMBERED_ACT_TYPES, identifies_act
-from .act_resolver import ambiguous_act, known_act_names, resolve_atto
+from .act_resolver import (
+    OLD_PROCUREMENT_CODE, PROCUREMENT_CODE, ambiguous_act, known_act_names, resolve_atto,
+)
 from .article_clause import ARTICLE_CLAUSE_SOURCE
 from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
@@ -240,7 +242,17 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
         article, name = canonical_article_spelling(with_comma.group(1)), with_comma.group(2)
     else:
         article, name = split_article(query)
-    names = ambiguous_act(name)
+    names, clause = ambiguous_act(name), {}
+    # The old procurement code wherever its name stands («vecchio codice appalti, art. 80», «art. 80, comma 5,
+    # vecchio codice appalti»): the words are read with the name of the code in force, and only the article is kept.
+    old_code = OLD_PROCUREMENT_CODE.search(" ".join(query.split()))
+    if old_code:
+        words = " ".join(query.split())
+        read = read_norm_query(words[:old_code.start()] + PROCUREMENT_CODE + words[old_code.end():], day)[0] or {}
+        if read.get("act_type") != PROCUREMENT_CODE or read.get("refusal") or read.get("recital"):
+            return None
+        names, article = ambiguous_act(old_code.group()), read.get("article")
+        clause = {key: read[key] for key in ("comma", "parte", "annex") if read.get(key)}
     if not names:
         return None
     choices = []
@@ -257,6 +269,7 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
             parsed["annex"] = act["allegato"]
         if article:
             parsed["article"] = article
+        parsed.update(clause)
         choices.append({"name": each, "parsed": parsed, "display": cite_act(act)})
     return choices or None
 
