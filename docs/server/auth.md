@@ -58,6 +58,9 @@ account its owner confirms. It opens a session as a sign-in does, unless the acc
 `tokenVersion` + 1, every web session ended, every OAuth grant revoked, every open link spent, as the
 administrator's reset.
 
+An administrator cannot take away their own rights, nor deactivate or delete their own account, from the administration
+(`adminController.ts`, 400).
+
 An account whose address nobody confirmed is deleted seven days after its sign-up, or after the last link it was sent
 (`auth/unverifiedSweep.ts`, as the privacy notice says), never one made before self-service sign-up.
 
@@ -150,15 +153,16 @@ of articles its body names, which the gate cannot see (`forward_auth` sends no b
 «una lettura è un articolo aperto» —, any other request one against `SCRAPE_ANON_OTHER_SHORT_POINTS`
 300 and `SCRAPE_ANON_OTHER_DAY_POINTS` 1500; then every such request together against `SCRAPE_ANON_GLOBAL_POINTS`
 3000 in the short window; over any a `429` with `code: 'anonymous_limit'`; a limiter that fails shuts it, `503`;
-`SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis, Brocardi and MERL-T stay behind the login).
+`SCRAPE_ANON_SHORT_POINTS=0` turns it off; decisions, PDF, document analysis and MERL-T stay behind the login).
 
 ### Before the public opening
 
 Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
 client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
 header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
-range or a list under it: `infra/`, to reserve); and `/fetch_tree` and `/fetch_rubriche` would need their address
-checked before they could join.
+range or a list under it: `infra/`, to reserve). `/fetch_tree` and `/fetch_rubriche` ask a source only
+for the address of an act (`tools/sources.is_act_address`) and are not among `ANONYMOUS_NORM_ROUTES`: adding them is a
+decision of its own.
 
 ### The user's quota
 

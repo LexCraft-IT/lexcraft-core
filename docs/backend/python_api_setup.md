@@ -65,6 +65,8 @@ All environment variables are optional and have sensible defaults.
 | `HTTP_INITIAL_BACKOFF` | `0.5` | Initial backoff delay (seconds) |
 | `HTTP_JITTER` | `0.3` | Random jitter factor for backoff |
 | `HTTP_TIMEOUT` | `30` | Request timeout (seconds) |
+| `SOURCE_REFUSAL_PAUSE` | `600` | How long a source that refused us (403, 429) is left alone (seconds): [fetching](../api/fetching.md) |
+| `SOURCES_OFF` | empty | The sources whose automatic reading is suspended, comma-separated; `giustizia_amministrativa` is the only name accepted today, and an unknown one stops the start |
 
 ### Queue Configuration
 

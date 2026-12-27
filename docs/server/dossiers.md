@@ -108,7 +108,11 @@ logs each listing, download, deposit, trash, restore and deletion (user, client,
 foreign key to the file). No table has a foreign key to `dossiers`: a dossier in the trash keeps its
 files (unreachable, the owner check finds no dossier) and gets them back on restore;
 `purgeTrashEntry` and `sweepExpiredTrash` remove them (`deleteDossierFileRows` in the transaction, `removeDossierDir` after it), and `deleteUserAccount`
-removes the user's directory after its transaction. `readPraticaFileContent` is an internal reader no
+removes the user's directory after its transaction. `GET /:dossierId/files/:fileId/text?parte=n` gives the text of a PDF, DOCX, ODT or
+TXT in parts of 50,000 characters, **read in a worker thread** (`pratica/textThread.ts`, `textWorker.ts`) that gets the one file
+and no environment: two at a time with twenty waiting, three per person (past either, a 503), stopped after 45 s, 512 MB of
+JavaScript memory, or when the process grows by 1 GB while files are read. Without the compiled worker (`tsx`, the tests) the
+text is read in place. `readPraticaFileContent` is an internal reader no
 route calls. `tests/praticaFiles.test.ts`.
 **An exchanged MCP token** reaches none of these routes (T170): the practices are the desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
 and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.
