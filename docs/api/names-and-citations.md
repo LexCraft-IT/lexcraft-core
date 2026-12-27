@@ -21,6 +21,9 @@
   and opened another article (autoriciclaggio, 648-ter.1, as 648-ter). Also the ordinals of two words (135-septies-decies
   cod. consumo), and arts. 314/2-314/28 c.c.
   Two figures at most after a dot: three are thousands («art. 2.043»), a second dot is a date's
+- **A change of these readers is judged against the version of today**: `python3 tools/citations/compare.py [--web ../lexcraft-web]`
+  reads some 50,000 citations with both, in about fifteen seconds, and fails when one read right is lost or one opens another
+  article. Run it by hand before the pull request; the CI runs the fixed table (`test_clause_never_the_article.py`)
 - `canonical_article_spelling` writes it as a request does. In the acts that number no article with a dot (the EU's, the
   Costituzione) the dot is the paragraph: «art. 6.1 GDPR» is art. 6, comma 1 (`split_dotted_paragraph`)
 - What the search reads only in part («648-ter.100», an ordinal of no table) opens nothing: never the article its first
@@ -157,7 +160,10 @@
   `tools/dated_names.py`) is read at today's date in Rome: `parsed.annex` when the act's text is an
   annex, and a top-level `notice`, the one line to show with it. A regional or a provincial law is
   not recognised, with `refusal: "regional_law"` or `"provincial_law"`. An ambiguous name («art. 1 tua», «T.U.E.») is not recognised, and
-  `ambiguous` lists `{name, parsed, display}` for each act it could mean (G-577). A recital clause
+  `ambiguous` lists `{name, parsed, display}` for each act it could mean (G-577). Words that begin with two
+  whole citations, each with its article and its act, joined by «e» or «nonché» («art. 7 l. 241/1990 e
+  art. 2043 c.c.») are not recognised, with `refusal: "several_citations"` (`tools/second_citation.py`,
+  and its twin in the web): that module only refuses, and reads nothing. A recital clause
   («considerando 26 GDPR», «cons. 26 reg. 2016/679», lists and ranges up to 150; spec
   `docs/superpowers/specs/2026-11-17-eu-recitals-design.md` §3) is taken out first by
   `tools/recital_clause.py` and the rest read as today (`read_norm_query`): the answer is

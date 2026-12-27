@@ -157,7 +157,7 @@ _ARTICLE_NUMBER = ARTICLE_NUMBER_SOURCE
 #: a regional or a provincial law: the articles are that law's, not the act named before it.
 _ARTICLE_BEFORE = re.compile(
     rf"\bart(?:icol[oi]|t?\.)?\s*{_ARTICLE_NUMBER}(?:\s*(?:,|\be\b|\bed\b)\s*{_ARTICLE_NUMBER})*"
-    r"(?:\s*,\s*comma\s*\d+[\w-]*)?\s*,?\s*(?:(?:della|del|dell['’]|di)\s*)?$",
+    r"(?:\s*,\s*comma\s*\d[\w-]*)?\s*,?\s*(?:(?:della|del|dell['’]|di)\s*)?$",
     re.IGNORECASE,
 )
 #: How far before such a law an article is looked for: a short list of articles.

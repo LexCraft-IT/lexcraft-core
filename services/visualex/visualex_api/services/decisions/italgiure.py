@@ -50,7 +50,8 @@ from ...tools.exceptions import DocumentNotFoundError, NetworkError
 from ...tools.tls import italgiure_ssl_context
 from .http import decisions_http_client, http_headers
 from .model import Decision, Identity
-from .pdf_text import MAX_BYTES, PdfRefused, read_decision_pdf_async
+from .obscured import field_is_obscured, has_mark
+from .pdf_text import MAX_BYTES, PdfRefused, read_pdf_async
 from .search import IndexCoordinates, cites
 
 log = structlog.get_logger()
@@ -86,6 +87,13 @@ _WITHHELD_CAUSES = (("in fase di valutazione oscuramento", "valutazione_oscurame
 PDF_REQUEST_TIMEOUT, PDF_RETRIES, PDF_PARSE_TIMEOUT, PDF_STEP_TIMEOUT = 8.0, 0, 6.0, 15.0
 MIN_LENGTH_RATIO = 0.70
 FIELD_WORDS, PDF_WORDS, MIN_COMMON_WORDS = 20, 250, 10
+# Some records hold the decision twice in `ocr` (25/12: 6 of the 27 read from the field, 46-52% of the
+# text repeated), so a whole PDF looked half as long and was refused. Then the field is measured without
+# what it repeats. A passage is this many characters, spaces aside; a decision quoting itself stays far
+# below the share that makes a field «doubled».
+REPEAT_WINDOW, MIN_REPEATED = 60, 1 / 3
+# Why the PDF of a decision the court obscures is not used (`obscured.py`).
+NO_MARK = "obscured decision, file without the court's mark"
 
 # Italgiure's text arrives as one line (measured on 2026-10-04: 45 of 45 sampled texts, up to
 # 82,322 characters). Paragraphs are restored by inserting blank lines and nothing else: a note
@@ -182,11 +190,32 @@ def _common_words(a: list[str], b: list[str]) -> int:
     return row[-1]
 
 
-def _plausible(pdf: dict[str, str], field: dict[str, str]) -> str | None:
-    """None when the PDF's text is the field's decision, else which check failed."""
+def _said_once(words: list[str]) -> int | None:
+    """The characters of a doubled field, spaces aside, each passage counted once; None when the field is
+    not doubled."""
+    flat = "".join(words)
+    seen: set[str] = set()
+    repeated = 0
+    for i in range(len(flat) - REPEAT_WINDOW + 1):
+        passage = flat[i:i + REPEAT_WINDOW]
+        if passage in seen:
+            repeated += 1
+        else:
+            seen.add(passage)
+    return len(flat) - repeated if repeated >= MIN_REPEATED * len(flat) else None
+
+
+def _plausible(pdf: dict[str, str], field: dict[str, str], *, same_obscured: bool = False) -> str | None:
+    """None when the PDF's text is the field's decision, else which check failed. `same_obscured`: the
+    header names this decision and both the field and the file are the obscured ones, so the field opens
+    with the archive's notice, or asterisks, and its first words say nothing."""
     pdf_words, field_words = _words(pdf), _words(field)
     if len(" ".join(pdf_words)) < MIN_LENGTH_RATIO * len(" ".join(field_words)):
-        return "text shorter than the archive's"
+        once = _said_once(field_words)
+        if once is None or len("".join(pdf_words)) < MIN_LENGTH_RATIO * once:
+            return "text shorter than the archive's"
+    if same_obscured:
+        return None
     if _common_words(field_words[:FIELD_WORDS], pdf_words[:PDF_WORDS]) < MIN_COMMON_WORDS:
         return "opening words differ from the archive's"
     return None
@@ -209,6 +238,10 @@ def _text(value: object) -> str:
     # carriage returns are line breaks, as the Corte costituzionale reader reads them: a CR
     # inside a line would not survive the page's HTML and would shift every anchor after it
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _field_is_obscured(doc: dict) -> bool:
+    return field_is_obscured(f'{_text(doc.get("ocr"))}\n{_text(doc.get("ocrdis"))}')
 
 
 def _iso(raw: str) -> str | None:
@@ -266,12 +299,17 @@ _EM_SPLIT = re.compile(r"(</?em>)", re.IGNORECASE)
 
 # The archive's OCR text joins a line's end to the next line's start with nothing between
 # («domanda.Quanto», «ottobre2026», «dallaConsigliera»; collaudo F9). Where the join can be told
-# from the characters alone a space is put back; two lowercase words glued («avevaaderito») cannot
-# be told from one word and stay. Only the search fragments: never a decision's text (rule 23).
+# from the characters alone a space is put back. Two lowercase words glued are told apart only where
+# Italian leaves no doubt: after «-tà», «-mente» or «-zione», which end a word, and before a preposition or
+# «non» that ends no other word («colposodel»); the others («avevaaderito») cannot be told from one word and
+# stay. On 44 million words of the Corte costituzionale and Normattiva (25 Dec 2026) these cut 161, each of
+# them two words glued in that source too. Only the search fragments: never a decision's text (rule 23).
 _LOW, _UP = "a-zà-öø-ÿ", "A-ZÀ-ÖØ-Þ"
 _LATIN_SUFFIX = ("bis|ter|quater|quinquies|sexies|septies|octies|novies|nonies|decies|undecies|"
                  "duodecies|terdecies|quaterdecies|quinquiesdecies|sexiesdecies|septiesdecies|"
                  "mila|enne|esimo|esima|esimi|esime")  # and «10mila», «22enne», «18esimo»
+_LONG = rf"(?<=[{_LOW}]{{4}}[aeio])"  # five letters at least, so that «modello» and «brandello» stay whole
+_OPENS = "del|degli|dal|dagli|dalla|dalle|dallo|nel|sul|sugli|sulla|sulle|non"
 _GLUED = re.compile(
     rf"(?<=[{_LOW}]{{3}}[.:!?])(?=[{_UP}])"            # a sentence's end, then the next («domanda.Quanto»)
     rf"|(?<=[,;])(?=[{_LOW}{_UP}])"                    # a comma or a semicolon, then a word («c.c.),alla»)
@@ -279,6 +317,12 @@ _GLUED = re.compile(
     rf"|(?<=\d)(?=(?!(?:{_LATIN_SUFFIX})\b)[{_LOW}]{{3}})"  # a number, then a word, not «615ter»
     rf"|(?<=[{_LOW}]{{3}})(?=[{_UP}][{_LOW}])"         # a word, then a capitalised one («dallaConsigliera»)
     rf"|(?<=\d)(?=[{_UP}][{_LOW}]{{2}})"               # a number, then a capitalised word («2026Numero»)
+    rf"|(?<=[{_LOW}]{{2}}tà)(?=[{_LOW}])"              # «responsabilitàdel»; «princìpi», «sèguito» stay
+    rf"|(?<=[{_LOW}]{{3}}mente)(?=[{_LOW}])(?!r|si\b|mente\b|ctom)"  # «esclusivamentela», not «alimenterà», «segmentectomia»
+    rf"|(?<=[{_LOW}]{{2}}[zs]ione)(?=[{_LOW}])(?!r|vol)"  # «motivazioneinsufficiente», not «menzionerà», «compassionevole»
+    rf"|{_LONG}(?=(?:{_OPENS})\b)"                     # a word, then a preposition («colposodel»)
+    rf"|{_LONG}(?=(?:dell|nell|dall|sull|all)['’])"    # «dirittodell'imputato»
+    rf"|{_LONG}(?<!citta)(?<!morta)(?=dell[aeo]\b)"    # «colpadella», not «cittadella»
 )
 
 
@@ -435,7 +479,8 @@ class ItalgiureReader:
     async def original_pdf(self, archivio: str, numero: int, anno: int) -> bytes | None:
         """The court's own PDF of a decision, for the user to download; None when there is none
         to give: no record, a text the source withholds, no usable filename, an answer that is
-        not a PDF (or is over MAX_BYTES), or a PDF whose header names another decision. The
+        not a PDF (or is over MAX_BYTES), a PDF whose header names another decision, or a decision the
+        court obscures when the file does not carry its mark (`obscured.py`). The
         record is read first because the archive serves the attachment only within the session
         its query opens. Source errors propagate (an unreachable court is not "no PDF")."""
         doc = await self.record(archivio, numero, anno)
@@ -449,6 +494,11 @@ class ItalgiureReader:
         ident = decision.identita
         if (ident.numero, ident.anno) != (numero, anno) or not decision.testo:
             return None  # another decision, or withheld: there is no PDF to give
+        marked = has_mark(_scalar(doc.get("filename")))
+        if not marked and _field_is_obscured(doc):
+            log.warning("Original PDF not given", reason=NO_MARK)
+            log.debug("Original PDF not given", key=ident.key())
+            return None  # before any request for the file
         url = pdf_url(doc)
         if url is None:
             return None
@@ -459,7 +509,7 @@ class ItalgiureReader:
         if not data.startswith(b"%PDF-") or len(data) > MAX_BYTES:
             return None
         try:
-            _, header = await read_decision_pdf_async(data, PDF_PARSE_TIMEOUT)
+            reading = await read_pdf_async(data, PDF_PARSE_TIMEOUT)
         except PdfRefused as exc:
             if exc.kind != "unreadable":
                 # a damaged file (cut short, corrupt): never served as the court's
@@ -472,6 +522,12 @@ class ItalgiureReader:
             log.warning("Original PDF header not read", reason=str(exc))
             log.debug("Original PDF header not read", key=ident.key())
             header = None
+        else:
+            header = reading.identita
+            if reading.oscuramento and not marked:
+                log.warning("Original PDF not given", reason=NO_MARK)
+                log.debug("Original PDF not given", key=ident.key())
+                return None
         if header is not None and header != (numero, anno):
             log.warning("Original PDF names another decision")
             log.debug("Original PDF names another decision", key=ident.key())
@@ -513,24 +569,36 @@ class ItalgiureReader:
         return decision, data_pdf
 
     async def _read_pdf(self, doc: dict, decision: Decision) -> tuple[bytes | None, str]:
-        """The PDF's bytes once its text is in `decision`, else (None, why not)."""
+        """The PDF's bytes once its text is in `decision`, else (None, why not). Whether the court
+        obscures the decision is asked first, and again of the PDF's own text: the order is often its
+        last paragraph, which the field can lack."""
+        marked, obscured = has_mark(_scalar(doc.get("filename"))), _field_is_obscured(doc)
+        decision.oscurata = marked or obscured
+        if obscured and not marked:
+            return None, NO_MARK
         url = pdf_url(doc)
         if url is None:
             return None, "no usable filename"
         try:
             data = await self.fetch_pdf(url)
-            text, header = await read_decision_pdf_async(data, PDF_PARSE_TIMEOUT)
+            reading = await read_pdf_async(data, PDF_PARSE_TIMEOUT)
         except PdfRefused as exc:
             return None, f"PDF refused: {exc}"
         except (NetworkError, DocumentNotFoundError, OSError) as exc:
             return None, f"PDF request failed: {type(exc).__name__}"
-        ident = decision.identita
+        if reading.oscuramento:
+            decision.oscurata = True
+            if not marked:
+                return None, NO_MARK
+        ident, header = decision.identita, reading.identita
         if header is not None and header != (ident.numero, ident.anno):
             return None, "header names another decision"
-        failed = _plausible(text, decision.testo)
+        failed = _plausible(reading.testo, decision.testo,
+                            same_obscured=header is not None and obscured and marked)
         if failed:
             return None, failed
-        decision.testo, decision.testo_origine = text, "pdf"
+        decision.testo, decision.testo_origine = reading.testo, "pdf"
+        decision.testo_incompleto = reading.incompleto
         return data, ""
 
     async def archive_start(self, archivio: str) -> tuple[int, str] | None:

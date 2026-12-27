@@ -64,7 +64,7 @@ _SINGLE_COMMA_RE = re.compile(
 # A part of a split article as the convention labels it (G-389): «art. 1, commi
 # 701-800, l. …» and «art. 1 (commi 701-800) l. …», read before the clause above,
 # which would stop at «commi 701». _normalize has dropped the brackets by then.
-_PART_CLAUSE_RE = re.compile(r"\s*,?\s*\(?\s*commi\s+(\d{1,5})\s*-\s*(\d{1,5})\s*\)?\s*,?", re.IGNORECASE)
+_PART_CLAUSE_RE = re.compile(r"\s*(?:,\s*)?(?:\(\s*)?commi\s+(\d{1,5})\s*-\s*(\d{1,5})\s*(?:\)\s*)?,?", re.IGNORECASE)
 
 # Act number patterns: "241/90", "241/1990", "n. 241", "241 del 1990"
 _ACT_NUM_DATE_PATTERNS = [

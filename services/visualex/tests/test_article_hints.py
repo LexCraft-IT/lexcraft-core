@@ -34,8 +34,8 @@ def test_two_neighbours_swapped():
 def test_of_several_slips_the_closest_in_value():
     # 3000 on a code ending at 2969: 300 (a key pressed twice) before 2000 (one changed)
     assert article_hints(_code(), "3000", "2") == {"last_article": "2969", "nearest_article": "300"}
-    # 9999: 999, a key pressed twice
-    assert article_hints(_code(), "9999", "2")["nearest_article"] == "999"
+    # 9999: one digit all along is no slip, and only the last article is said
+    assert article_hints(_code(), "9999", "2") == {"last_article": "2969"}
     # no key pressed twice nor swapped: the closest in value of the plain slips
     rows = [{"numero": str(n), "allegato": None} for n in (84, 804, 1840)]
     assert article_hints(rows, "840", None)["nearest_article"] == "804"

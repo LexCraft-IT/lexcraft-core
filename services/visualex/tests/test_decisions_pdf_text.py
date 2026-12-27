@@ -13,7 +13,7 @@ import pytest
 from tests.decisions_pdf_synth import Text, make_pdf
 from visualex_api.services.decisions.pdf_text import (
     MAX_BYTES, MAX_PAGES, PdfRefused, _furniture, _left_per_page, _lines, _POINT, _paragraphs,
-    text_from_pdf, text_from_pdf_async)
+    read_pdf, text_from_pdf, text_from_pdf_async)
 
 
 def _flow(x, y, lines, step=14):
@@ -406,3 +406,28 @@ def test_compound_headings():
     from visualex_api.services.decisions.pdf_text import _reasoning_at
     paragraphs = ["REPUBBLICA ITALIANA", "ha pronunciato la seguente", "RITENUTO IN FATTO e CONSIDERATO IN DIRITTO", "x"]
     assert _reasoning_at(paragraphs, len(paragraphs)) == 2
+
+
+# --- a PDF that lacks part of the decision (25/12): the text stays as it is, the reading says so ---
+
+REASONS = _flow(85, 700, [f"Riga {i} dei motivi, che il collegio svolge per esteso sulla questione." for i in range(30)])
+CUT = _flow(85, 700, ["La sentenza va cassata con rinvio al Tribunale, in diversa"])
+ORDER = [Text(255, 700, "P.Q.M."), *_flow(85, 670, ["Rigetta il ricorso.", "Così deciso in Roma, il 12/02/2026."])]
+
+
+@pytest.mark.parametrize("name, pages, scans, why", [
+    ("whole", [REASONS, ORDER], (), None),
+    ("every page scanned, every line read", [REASONS, ORDER], (0, 1), None),
+    ("no «P.Q.M.», closed as decisions are", [REASONS, _flow(85, 700, ["Rigetta il ricorso.", "Così è deciso, 03/12/2026"])], (), None),
+    ("stops in the middle", [REASONS, CUT], (), "fine_mancante"),
+    # «depositato» in the reasons is not the clerk's stamp
+    ("stops after «depositato»", [REASONS, _flow(85, 700, ["con l'atto non era stato depositato, come prescritto"])], (), "fine_mancante"),
+    ("last page an image, its date alone read", [REASONS, _flow(85, 200, ["Così deciso in Roma, il 12/02/2026."])], (1,), "pagina_scansionata"),
+    ("a page in the middle not read at all", [REASONS, [], ORDER], (1,), "pagina_scansionata"),
+    ("a last page of stamps after the dispositivo", [REASONS, ORDER, []], (2,), None),
+    ("a blank page that is no image", [REASONS, [], ORDER], (), None),
+])
+def test_a_reading_says_when_part_of_the_decision_is_missing(name, pages, scans, why):
+    reading = read_pdf(make_pdf(pages, frozenset(scans)))
+    assert reading.incompleto == why, name
+    assert reading.testo == text_from_pdf(make_pdf(pages))  # the image changes no character

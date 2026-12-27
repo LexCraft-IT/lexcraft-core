@@ -91,7 +91,7 @@ from visualex_api.tools.text_op import article_input_error, parse_article_input,
 from visualex_api.tools.map import CODE_ROWS_OF_SEVERAL_CODES, act_default_annex, codice_urn, extract_codice_details, has_fixed_urn_without_date
 from visualex_api.tools.sources import cite_act, cite_article, cite_recital, is_act_address, recital_numbers
 from visualex_api.tools.act_identity import identifies_act
-from visualex_api.tools.norm_query import act_names, ambiguous_choices, read_norm_query
+from visualex_api.tools.norm_query import SEVERAL_CITATIONS, act_names, ambiguous_choices, read_norm_query
 from visualex_api.tools.regional_law import LOCAL_LAW_REFUSALS, local_act_type_refusal
 from visualex_api.tools.citation_linker import extract_citations as extract_citations_from_text
 from visualex_api.tools.changelog import build_changelog, changelog_boundary, SCAN_LIMIT
@@ -1775,14 +1775,16 @@ class NormaController:
         Returns:
             { recognized: bool, parsed?: {...api params}, urn?: str,
               display?: str, source?: 'alias' | 'nl_parser' | 'recital',
-              refusal?: 'recital_not_eu' | 'recital_with_article' | 'regional_law' | 'provincial_law',
+              refusal?: 'recital_not_eu' | 'recital_with_article' | 'regional_law' | 'provincial_law' |
+                        'several_citations',
               notice?: str, ambiguous?: [{name, parsed, display}] }
 
         G-577: a dated name («art. 1 tuir») is read at today's date in Rome; its `parsed` carries
         `annex` when the act's text is an annex, and `notice` is the one line to show with it. A
         regional or a provincial law is not recognised, with `refusal: "regional_law"` or
         `"provincial_law"`, never read as a State law. An ambiguous name («art. 1 tua») is not recognised, and `ambiguous` lists the acts
-        it could mean, each with its own `parsed`.
+        it could mean, each with its own `parsed`. Words that hold two whole citations («art. 7
+        l. 241/1990 e art. 2043 c.c.») are not recognised, with `refusal: "several_citations"`.
         """
         try:
             if (request.content_length or 0) > PARSE_QUERY_MAX_BYTES:
@@ -1807,7 +1809,7 @@ class NormaController:
                 if choices:
                     answer["ambiguous"] = choices
                 return jsonify(answer)
-            if parsed_params.get("refusal") in LOCAL_LAW_REFUSALS:
+            if parsed_params.get("refusal") in (*LOCAL_LAW_REFUSALS, SEVERAL_CITATIONS):
                 return jsonify({"parsed": None, "recognized": False, "identifies_act": False,
                                 "refusal": parsed_params["refusal"]})
             if parsed_params.get("recital"):

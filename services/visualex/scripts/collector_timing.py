@@ -190,7 +190,7 @@ def instrument() -> None:
     _wrap_async(root_app, "extract_pdf", "playwright:pdf")
     _wrap_async(root_app, "complete_request_date", "date_completion")
     _wrap_async(root_app, "read_validity", "validity")
-    _wrap_async(italgiure, "read_decision_pdf_async", "parse:cass_pdf")
+    _wrap_async(italgiure, "read_pdf_async", "parse:cass_pdf")
     _wrap_sync(curia, "text_from_xhtml", "parse:curia")
     _wrap_async(cache_module.PersistentCache, "get", lambda a, k: f"cache_get:{a[0].namespace}")
     _wrap_async(cache_module.PersistentCache, "set", lambda a, k: f"cache_set:{a[0].namespace}")

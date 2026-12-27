@@ -63,12 +63,15 @@ import asyncio
 import io
 import re
 import statistics
+from dataclasses import dataclass
 
 from pdfminer.high_level import extract_pages
-from pdfminer.layout import LAParams, LTChar, LTTextContainer, LTTextLine
+from pdfminer.layout import LAParams, LTChar, LTFigure, LTImage, LTTextContainer, LTTextLine
 from pdfminer.pdfdocument import PDFDocument
 from pdfminer.pdfpage import PDFPage
 from pdfminer.pdfparser import PDFParser
+
+from .obscured import orders_obscuring
 
 MAX_BYTES = 5 * 1024 * 1024
 MAX_PAGES = 200
@@ -151,6 +154,31 @@ def _reasoning_at(paragraphs: list[str], end: int) -> int | None:
     return None
 
 
+# Whether the court's text is all there (25/12): the reader never changes a character for it, it only says so.
+SCAN_AREA = 0.5      # an image over this share of the page is a scan of the page
+SCAN_MAX_LETTERS = 150  # a scan with fewer letters than this may have lost its text (22003/2026: 23 of a full page)
+SCAN_EMPTY = 20      # with fewer than this, nothing of the page was read
+END_CHARS = 700      # where a decision's closing words are looked for
+# «P.Q.M.» however spaced, and the words it stands for: anywhere in the text, since a heading glued to its
+# paragraph gives no `dispositivo` block and is still there to read.
+_DISPOSITIVO_WORDS = re.compile(r"P\s?\.?\s?Q\s?\.?\s?M\b|PER\s+(?:QUESTI|TALI|I\s+SUESPOSTI)\s+MOTIVI", re.I)
+# The words a decision closes with. «depositato» alone is not one: the reasons use it too.
+_CLOSING_WORDS = re.compile(r"\bCos[iì]['’]?\s+(?:è\s+)?(?:deciso|deliberato|provveduto|statuito)\b|\bDeciso\s+(?:in|il)\b"
+                            r"|\bRoma,?\s+(?:l[iì]\s+|il\s+|l['’]\s?)?\d|\bDepositat[ao]\s+in\s+cancelleria\b"
+                            r"|\bConsigliere\s+(?:estensore|relatore)\b", re.I)
+
+
+@dataclass(frozen=True)
+class PdfReading:
+    """What a PDF gives: the text, the (numero, anno) its header names, and why the text is not whole
+    ("pagina_scansionata", "fine_mancante"), None when nothing says so; and whether any line, page
+    furniture included, says that the decision is obscured or is to be."""
+    testo: dict[str, str]
+    identita: tuple[int, int] | None
+    incompleto: str | None
+    oscuramento: bool
+
+
 class PdfRefused(ValueError):
     """Not a PDF this reader will read: the caller falls back to the text field.
 
@@ -203,7 +231,16 @@ def _cluster_rows(pieces: list[dict]) -> list[list[dict]]:
     return rows
 
 
-def _lines(data: bytes) -> list[dict]:
+def _has_scan(element, area: float) -> bool:
+    """Whether an image covers more than `SCAN_AREA` of a page of this area."""
+    if isinstance(element, LTImage):
+        return element.width * element.height > SCAN_AREA * area
+    return isinstance(element, LTFigure) and any(_has_scan(child, area) for child in element)
+
+
+def _lines(data: bytes, scans: dict[int, int] | None = None) -> list[dict]:
+    """The lines of the text layer. `scans`, when given, receives the letters read on each page that is a
+    scan, by page; the last page's number is under the key -1."""
     if not data.startswith(b"%PDF-"):
         raise PdfRefused("not a PDF")
     if len(data) > MAX_BYTES:
@@ -234,6 +271,10 @@ def _lines(data: bytes) -> list[dict]:
                     out.append({"page": pno, "x0": row[0]["x0"], "x1": max(p["x1"] for p in row),
                                 "y": row[0]["y0"], "text": text,
                                 "height": page.height, "width": page.width})
+            if scans is not None:
+                scans[-1] = pno
+                if any(_has_scan(element, page.width * page.height) for element in page):
+                    scans[pno] = sum(len(_letters(l["text"])) for l in out if l["page"] == pno)
     except PdfRefused:
         raise
     except Exception as exc:  # noqa: BLE001 — untrusted input to a parser: any failure is a refusal
@@ -389,13 +430,36 @@ def _header_identity(lines: list[dict]) -> tuple[int, int] | None:
     return None
 
 
+def _incomplete(testo: dict[str, str], scans: dict[int, int]) -> str | None:
+    """Why the text is not the whole decision, None when nothing says so (measured on 768 cached PDFs,
+    25/12). A scan with little text is not enough: most are a last page of three lines, all read. It
+    counts when the decision has no dispositivo, or when a page before the last gave nothing. A text
+    with no dispositivo that closes as decisions do («Rigetta il ricorso. Così è deciso») is whole."""
+    last = scans.get(-1)
+    pages = {page: letters for page, letters in scans.items() if page >= 0}
+    text = "\n".join(testo.values())
+    if any(letters < SCAN_EMPTY and page != last for page, letters in pages.items()):
+        return "pagina_scansionata"
+    if _DISPOSITIVO_WORDS.search(text):
+        return None
+    if any(letters < SCAN_MAX_LETTERS for letters in pages.values()):
+        return "pagina_scansionata"
+    return None if _CLOSING_WORDS.search(text[-END_CHARS:]) else "fine_mancante"
+
+
 def text_from_pdf(data: bytes) -> dict[str, str]:
-    return read_decision_pdf(data)[0]
+    return read_pdf(data).testo
 
 
 def read_decision_pdf(data: bytes) -> tuple[dict[str, str], tuple[int, int] | None]:
     """The text exactly as `text_from_pdf` gives it, and the (numero, anno) its header names."""
-    lines = _lines(data)
+    reading = read_pdf(data)
+    return reading.testo, reading.identita
+
+
+def read_pdf(data: bytes) -> PdfReading:
+    scans: dict[int, int] = {}
+    lines = _lines(data, scans)
     identity = _header_identity(lines)
     drop = _furniture(lines)
     body = [l for i, l in enumerate(lines) if i not in drop]
@@ -421,7 +485,8 @@ def read_decision_pdf(data: bytes) -> tuple[dict[str, str], tuple[int, int] | No
     testo["motivazione"] = "\n\n".join(paragraphs[reasoning or 0:end])
     if end < len(paragraphs):
         testo["dispositivo"] = "\n\n".join(paragraphs[end:])
-    return testo, identity
+    return PdfReading(testo, identity, _incomplete(testo, scans),
+                      orders_obscuring(" ".join(l["text"] for l in lines)))
 
 
 async def text_from_pdf_async(data: bytes, timeout: float = 20.0) -> dict[str, str]:
@@ -435,5 +500,12 @@ async def read_decision_pdf_async(
         data: bytes, timeout: float = 20.0) -> tuple[dict[str, str], tuple[int, int] | None]:
     try:
         return await asyncio.wait_for(asyncio.to_thread(read_decision_pdf, data), timeout)
+    except asyncio.TimeoutError as exc:
+        raise PdfRefused("parsing took too long", "unreadable") from exc
+
+
+async def read_pdf_async(data: bytes, timeout: float = 20.0) -> PdfReading:
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read_pdf, data), timeout)
     except asyncio.TimeoutError as exc:
         raise PdfRefused("parsing took too long", "unreadable") from exc

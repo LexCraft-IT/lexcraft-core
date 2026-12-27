@@ -133,6 +133,9 @@ def article_hints(entries: Iterable[dict], article: str, scope: Optional[str]) -
         rank = _slip(wanted, key)
         if rank is None or (past_the_end and rank > 1):
             continue
+        # «9999» is one digit all along: no key of it was pressed twice by mistake.
+        if past_the_end and len(wanted) > 2 and len(set(wanted)) == 1:
+            continue
         value = _value(key)
         distance = abs(value - wanted_value) if value is not None and wanted_value is not None else 10 ** 9
         if best is None or (rank, distance) < best[0]:

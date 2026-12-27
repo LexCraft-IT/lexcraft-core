@@ -75,11 +75,22 @@ function docxText(xml: string): string {
   return out;
 }
 
+/** What stands between the tags. The result is plain text, never markup: a `<` that opens no tag stays as written. */
+function betweenTags(xml: string): string {
+  let out = '';
+  let from = 0;
+  for (const tag of xml.matchAll(/<[^<>]*>/g)) {
+    out += xml.slice(from, tag.index);
+    from = tag.index + tag[0].length;
+  }
+  return out + xml.slice(from);
+}
+
 /** LibreOffice's body: paragraphs and headings, tabs, line breaks, runs of spaces; every other tag dropped. */
 function odtText(xml: string): string {
   const body = xml.slice(Math.max(0, xml.indexOf('<office:body')));
   let added = 0;
-  return decode(
+  return decode(betweenTags(
     body
       .replace(/<text:tab\/>/g, '\t')
       .replace(/<text:line-break\/>/g, '\n')
@@ -89,9 +100,8 @@ function odtText(xml: string): string {
         if (added > MAX_ADDED_SPACES) throw new Error('too many spaces');
         return ' '.repeat(spaces);
       })
-      .replace(/<\/text:(?:p|h)>|<text:(?:p|h)\b[^<>]*\/>/g, '\n')
-      .replace(/<[^<>]*>/g, ''),
-  );
+      .replace(/<\/text:(?:p|h)>|<text:(?:p|h)\b[^<>]*\/>/g, '\n'),
+  ));
 }
 
 const tidy = (text: string) => text.replace(/\r\n?/g, '\n').replace(/(?<![ \t])[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();

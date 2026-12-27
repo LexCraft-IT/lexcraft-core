@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_ARTICLE_URN } from './graph';
 
 /**
  * Zod schemas for the 5 RLCF events VisuaLex emits to MERL-T (Slice 1).
@@ -10,7 +11,7 @@ import { z } from 'zod';
 
 // 1. article:viewed
 export const articleViewedRequestSchema = z.object({
-  articleUrn: z.string().min(1, 'articleUrn is required'),
+  articleUrn: z.string().min(1, 'articleUrn is required').max(MAX_ARTICLE_URN),
   normaVisitataId: z.string().guid().optional(),
   dwellMs: z.number().int().nonnegative(),
   scrollMaxPct: z.number().min(0).max(100),
@@ -25,7 +26,7 @@ export const highlightAnnotationRequestSchema = z.object({
   kind: z.enum(['highlight', 'annotation']),
   anchorText: z.string().min(1).max(2000),
   startOffset: z.number().int().nonnegative(),
-  articleUrn: z.string().min(1),
+  articleUrn: z.string().min(1).max(MAX_ARTICLE_URN),
   color: z.string().max(50).optional(),
 });
 export type HighlightAnnotationRequest = z.infer<typeof highlightAnnotationRequestSchema>;
@@ -33,7 +34,7 @@ export type HighlightAnnotationRequest = z.infer<typeof highlightAnnotationReque
 // 3. dossier:item:added + bookmark:added (discriminator field `kind`)
 export const dossierBookmarkRequestSchema = z.object({
   kind: z.enum(['dossier', 'bookmark']),
-  articleUrn: z.string().min(1),
+  articleUrn: z.string().min(1).max(MAX_ARTICLE_URN),
   dossierId: z.string().guid().optional(),
   tags: z.array(z.string()).max(20).optional(),
 });
@@ -41,8 +42,8 @@ export type DossierBookmarkRequest = z.infer<typeof dossierBookmarkRequestSchema
 
 // 4. citation:clicked
 export const citationClickedRequestSchema = z.object({
-  sourceArticleUrn: z.string().min(1),
-  targetArticleUrn: z.string().min(1).nullable(),
+  sourceArticleUrn: z.string().min(1).max(MAX_ARTICLE_URN),
+  targetArticleUrn: z.string().min(1).max(MAX_ARTICLE_URN).nullable(),
   citationText: z.string().min(1).max(1000),
 });
 export type CitationClickedRequest = z.infer<typeof citationClickedRequestSchema>;
