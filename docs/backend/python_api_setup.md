@@ -65,7 +65,7 @@ All environment variables are optional and have sensible defaults.
 | `HTTP_INITIAL_BACKOFF` | `0.5` | Initial backoff delay (seconds) |
 | `HTTP_JITTER` | `0.3` | Random jitter factor for backoff |
 | `HTTP_TIMEOUT` | `30` | Request timeout (seconds) |
-| `SOURCE_REFUSAL_PAUSE` | `600` | How long a source that refused us (403, 429) is left alone (seconds): [fetching](../api/fetching.md) |
+| `SOURCE_REFUSAL_PAUSE` | `600` | Seconds a request refused with a 403 is paused (the whole site, if its home page is refused too), and the ceiling of the growing pause after a 429. A stated `Retry-After` wins, up to an hour; HUDOC has its own. See [fetching](../api/fetching.md) |
 | `SOURCES_OFF` | empty | The sources whose automatic reading is suspended, comma-separated; `giustizia_amministrativa` is the only name accepted today, and an unknown one stops the start |
 
 ### Queue Configuration

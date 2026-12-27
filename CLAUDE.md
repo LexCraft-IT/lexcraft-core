@@ -36,7 +36,7 @@ security risk.
 | `services/visualex/` | Quart: sources, reading text, URNs, citations, AKN | `services/visualex/CLAUDE.md` |
 | `services/merlt/` | MERL-T and RLCF — MPL-2.0, as the rest of the repository | `services/merlt/CLAUDE.md` |
 | `tools/archivio-normativo/` | CLI: a local archive of acts | `tools/archivio-normativo/CLAUDE.md` |
-| `tools/citations/` | compares the citation readers with today's version, by hand before a change to them | `docs/api/names-and-citations.md` |
+| `tools/citations/` | compares changed citation readers with `origin/develop`'s, by hand before the change is merged | `docs/api/names-and-citations.md` |
 | `tools/e2e/` | end-to-end and stress harness | `tools/e2e/README.md` |
 | `conventions/` | **submodule: LexCraft-IT/lexcraft-contracts**. The convention for legal sources: identity and labels of norms and decisions, as one golden file (read today by the web and API suites, by the others as they adopt it); and the contract the core, the web and the MCP server each assert instead of reading each other's code (`contract/`) | `conventions/sources/README.md`, `conventions/contract/README.md` |
 | `infra/` | the Compose stack: stores and MERL-T, and the production modules (app, scrapers, overlay) | `infra/compose.yml` header |

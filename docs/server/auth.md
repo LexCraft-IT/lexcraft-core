@@ -160,8 +160,8 @@ of articles its body names, which the gate cannot see (`forward_auth` sends no b
 Before the site opens to the public (attack review of core #905): the address behind the ingress must be the
 client's for IPv6 too (the docker-proxy); a reading without a login must be one article (the gate answers with a
 header the ingress copies to the scrapers, after dropping any the client sent, and `fetch_article_text` refuses a
-range or a list under it: `infra/`, to reserve). `/fetch_tree` and `/fetch_rubriche` ask a source only
-for the address of an act (`tools/sources.is_act_address`) and are not among `ANONYMOUS_NORM_ROUTES`: adding them is a
+range or a list under it: `infra/`, to reserve). `/fetch_tree` and `/fetch_rubriche` accept from the
+caller only the address of an act (`tools/sources.is_act_address`) and are not among `ANONYMOUS_NORM_ROUTES`: adding them is a
 decision of its own.
 
 ### The user's quota

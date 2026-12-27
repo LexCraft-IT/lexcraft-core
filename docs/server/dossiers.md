@@ -115,4 +115,4 @@ JavaScript memory, or when the process grows by 1 GB while files are read. Witho
 text is read in place. `readPraticaFileContent` is an internal reader no
 route calls. `tests/praticaFiles.test.ts`.
 **An exchanged MCP token** reaches none of these routes (T170): the practices are the desktop app's. `pratica/docText.ts`: text out of DOCX (`word/document.xml`), ODT (`content.xml`) and TXT,
-and a minimal DOCX in, with `node:zlib` only (no package reads PDF here). `tests/praticaFilesMcp.test.ts`.
+and a minimal DOCX in, with `node:zlib` only; out of PDF with `pdfjs-dist` (at most 500 pages or 20 s, then the text read so far; no OCR). `tests/praticaFilesMcp.test.ts`.
