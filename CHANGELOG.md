@@ -12,6 +12,44 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.3] - 2026-12-27
+
+Two whole citations joined by «e» or «nonché», each with its article and its act, open none and say so; «D. L.» with a
+space is the decree-law, in the links inside the texts as well. An OpenDocument's text is read between its tags, and
+MERL-T's requests limit an article's address. Of two Garante pages with one register number, the one asked for is
+served, and the number alone offers the choice; a document the source does not show is no longer said to exist. A reload
+keeps the readings open, for the same person and in the same tab, never their texts. The Cassazione's search extracts
+part more glued words, and an article past the last proposes none. A dossier's full-text PDF carries the reader's
+highlights and notes on the articles, and since when each is in force. A Cassazione record that holds its decision twice
+is read from the court's PDF, a text that lacks a part says so, and one rule covers the decisions the court obscures;
+kept decisions are read again when opened. An article's words are read one way each. A tool compares the citation
+readers with the version of today. No migration and no new setting.
+
+Pins: lexcraft-web v1.93.3 (the note 1.92.3), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.4.0 (unchanged).
+
+### Fixes
+
+- fix/merlt-article-address-limit — an article's address has a length limit in the MERL-T requests (7b695eede)
+- fix/follow-up-bounded-reading — an OpenDocument's text is read between its tags, and a test on recorded cases (d7342fe0f)
+- fix/merlt-phone-masking — the phone numbers of a comment are looked for in one pass (9d528b487)
+- fix/two-citations-open-nothing — two citations joined by «e» open nothing, and «D. L.» with a space is the decree-law (3b4292dc0)
+- fix/measure-opened-page — two Garante measures with one number are told apart (88cd40c5c)
+- fix/glued-extract-words — the Cassazione's extracts part more glued words, and art. 9999 proposes no article (584fbb5bb)
+- fix/simpler-parts-reading — a simpler reading of an article's parts (007c979d4)
+- fix/cassazione-text-whole — Cassazione decisions read whole from the PDF, with one rule for obscured ones (45bb1c74c)
+
+### Refactoring
+
+- refactor/reading-in-one-way — an article's words are read one way each, with a test on the reading time (dd6e2cfe1)
+
+### Maintenance
+
+- chore/citations-compare — a comparison of the citation readers with the version of today (b595ef6f2)
+
+### Other
+
+- main — hotfix 1.92.2 into develop (356248e19)
+
 ## [1.92.2] - 2026-12-25
 
 Limits on the reading of very long texts. The search reads at most 500 characters and says so; an uploaded file's text
