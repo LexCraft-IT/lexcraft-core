@@ -24,7 +24,10 @@
   one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
   (`max_retries=0`: a timeout is not retried either). A refusal pauses the request or the site as for
   every source (`services/source_pause.py`, `fetching.md`); the client's own 403 for an address the
-  egress list does not hold is not the site's and pauses nothing. Never send
+  egress list does not hold is not the site's and pauses nothing. A **200 that is a firewall's check for a
+  robot** (one packed script and no word, seen on the Garante's site on 28 December 2026: `is_bot_check`)
+  counts as a refusal of the whole site: the same ten minutes, the same `riprova_alle`, and nothing more is
+  asked, not even the home page. It is never answered nor worked around. Never send
   these sites a request outside the gate, and never lower its intervals.
 - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
   `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
