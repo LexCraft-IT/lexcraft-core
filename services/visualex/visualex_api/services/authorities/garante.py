@@ -377,8 +377,13 @@ class GaranteReader:
     async def document(self, docweb: int) -> Measure | None:
         try:
             page = await self.gate.get(PRINT_URL.format(docweb=int(docweb)))
-        except (DocumentNotFoundError, UnicodeDecodeError):
-            return None  # no such page, or a file where a page was expected
+        except DocumentNotFoundError:
+            return None  # no such page
+        except UnicodeDecodeError as exc:
+            body = bytes(exc.object).lower()
+            if b"<html" in body[:2000] and _PORTAL.encode() not in body:
+                raise NotThePortal("garante: una pagina che non è del portale") from None  # the error holds the page
+            return None  # a file where a page was expected
         return read_document(page, int(docweb))
 
     async def search(self, text: str, kind: str | None, dal: str | None, al: str | None,

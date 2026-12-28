@@ -286,6 +286,8 @@ class MeasureResolver:
         reading, waiting = self._reading.get(docweb) or (None, [])
         if reading is None:
             reading = asyncio.create_task(self._read_document(docweb))
+            # looked at as soon as it ends: asyncio logs, with the address, a failure nobody looked at
+            reading.add_done_callback(lambda done: done.cancelled() or done.exception())
             self._reading[docweb] = (reading, waiting)
         waiting.append(None)
         try:
@@ -294,8 +296,7 @@ class MeasureResolver:
         finally:
             waiting.pop()
             if reading.done() or not waiting:
-                if not reading.cancel() and not reading.cancelled():
-                    reading.exception()  # looked at, so that asyncio does not log it when the last reader left
+                reading.cancel()
                 if (self._reading.get(docweb) or (None,))[0] is reading:
                     del self._reading[docweb]
         return replace(measure) if measure is not None else None  # each caller adds the kind it knows
@@ -339,22 +340,26 @@ class MeasureResolver:
         else:
             await self.found.delete(reserve_key(measure.docweb))
 
-    async def _drop_unlisted(self, ref: Reference, matching: dict[int, Measure]) -> None:
+    async def _drop_unlisted(self, ref: Reference, matching: dict[int, Measure], since: datetime) -> None:
         """The portal showed its whole list for a number: a copy in reserve of a page that is not in it, nor
-        opened within the day, may be of one taken away. The number's pages are now those found."""
+        opened within the day, may be of one taken away. The number's pages are now those found. `since`: when
+        the search began; a page read after it is there, whatever the list says."""
         key = reserve_pages_key(ref.numero, ref.year())
         pages = (await self.found.get(key) or {}).get("docweb", [])
-        gone = [docweb for docweb in pages if docweb not in matching and await self._is_not_another(docweb, ref)]
+        gone = [docweb for docweb in pages if docweb not in matching and await self._may_be_gone(docweb, ref, since)]
         for docweb in gone:
             await self.found.delete(reserve_key(docweb))
         if gone:
             await self.found.set(key, {"docweb": [docweb for docweb in pages if docweb not in gone]},
                                  ttl=cache_manager.GUIDELINES_TTL)
 
-    async def _is_not_another(self, docweb: int, ref: Reference) -> bool:
-        """Whether a page known for the number may be the one asked for: a copy that bears another day is not."""
+    async def _may_be_gone(self, docweb: int, ref: Reference, since: datetime) -> bool:
+        """Not when its copy bears another day than the one asked for, or was read since the search began."""
         kept = await self.found.get(reserve_key(docweb))
-        return kept is None or _matches(Measure.from_dict(kept).identita, ref)
+        if kept is None:
+            return True
+        copy = Measure.from_dict(kept)
+        return _matches(copy.identita, ref) and datetime.fromisoformat(copy.letto_il) < since
 
     async def _reserve_for(self, ref: Reference) -> Measure | None:
         """The one copy in reserve that is what is asked for. A page the request names answers alone: when it
@@ -464,9 +469,10 @@ class MeasureResolver:
                     matching[card.docweb] = measure
             return list(matching.values()), len(cards) <= MAX_CANDIDATES and page.totale <= len(cards)
 
+        began = self.now().replace(microsecond=0)  # as `letto_il` is kept
         matching, whole = await self._source(GARANTE, GARANTE_TIMEOUT, lookup)
         if searched and whole:
-            await self._drop_unlisted(ref, {measure.docweb: measure for measure in matching})
+            await self._drop_unlisted(ref, {measure.docweb: measure for measure in matching}, began)
         if not matching and not whole:
             # more documents hold that line than were opened: the source did not say
             return Outcome("non_trovata", motivo="non_verificabile")

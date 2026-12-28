@@ -1,6 +1,7 @@
 """A guideline's copy in reserve (G-891): the source is asked first, as ever, and the copy answers only when it
 refuses or stays silent. The readers are faked: no request leaves."""
 import asyncio
+import gc
 from types import SimpleNamespace
 
 import pytest
@@ -459,3 +460,59 @@ async def test_what_a_page_not_known_does_to_the_copy(page, shown, kept, by):
     else:
         with pytest.raises(SourceUnavailable):
             await one.resolve(g(**by), reserve=True)
+
+
+@pytest.mark.parametrize("body, kept", [
+    ("<html><head><title>Verifica</title></head><body>Un attimo: è un controllo</body></html>".encode("latin-1"), True),
+    (b"%PDF-1.7 \xe8\xff", False)], ids=["a check in another encoding", "a file"])
+async def test_a_page_that_cannot_be_decoded_deletes_a_copy_only_when_it_is_a_file(body, kept):
+    class Gate:
+        async def get(self, url, params=None):
+            return body.decode("utf-8")
+    site, one, _ = await opened()
+    one.garante = garante.GaranteReader(Gate())
+    out = await one.resolve(g(docweb=1), reserve=True)
+    assert (out.copia == "silenzio") if kept else (out.motivo == "non_disponibile")
+    assert (await one.found.get(resolver_module.reserve_key(1)) is not None) is kept
+
+
+async def test_a_page_read_while_the_search_was_out_keeps_its_copy():
+    site, one, clock = await opened(cards=[])
+    site.speak = asyncio.Event()
+    asking = asyncio.create_task(one.resolve(g(**BY_NUMBER)))
+    await asyncio.sleep(0)
+    await one._keep_in_reserve(guideline_read_at(one._read_at()))  # another reader opened the page meanwhile
+    site.speak.set()
+    assert (await asking).motivo == "inesistente"
+    assert await one.found.get(resolver_module.reserve_key(1)) is not None
+
+
+def guideline_read_at(when):
+    read = guideline()
+    read.letto_il = when
+    return read
+
+
+async def test_a_search_for_another_day_removes_no_copy():
+    site, one, _ = await opened(cards=[])
+    assert (await one.resolve(g(numero="231", data="2021-06-11"), reserve=True)).motivo == "inesistente"
+    assert await one.found.get(resolver_module.reserve_key(1)) is not None
+
+
+async def test_a_failure_nobody_waits_for_never_reaches_asyncio_s_log():
+    """Its message holds the address asked. The readers leave, the reading fails."""
+    said = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+    site, one, _ = await opened()
+    site.speak, site.error = asyncio.Event(), NetworkError("Exceeded retry budget for https://example.test/print/1")
+    leaving = asyncio.create_task(one.resolve(g(docweb=1)))
+    staying = asyncio.create_task(one.resolve(g(docweb=1), reserve=True))
+    await asyncio.sleep(0.005)
+    leaving.cancel()
+    assert (await staying).copia == "silenzio"
+    site.speak.set()
+    await asyncio.gather(*one._lookups.values(), return_exceptions=True)
+    del leaving, staying
+    gc.collect()
+    await asyncio.sleep(0)
+    assert said == []
