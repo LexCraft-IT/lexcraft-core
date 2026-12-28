@@ -41,7 +41,8 @@ log = structlog.get_logger()
 FOUND_NS, ABSENT_NS, SEARCH_NS = "measures_found", "measures_absent", "measures_search"
 MEASURE_NAMESPACES = (FOUND_NS, ABSENT_NS, SEARCH_NS)
 # Bump when the shape of what is kept changes, so copies made before are not served again.
-CACHE_VERSION = "v1"
+# v2: a Garante document with no line of the measures' register no longer begins with the portal's links.
+CACHE_VERSION = "v2"
 #: a lookup is a search and the pages of its candidates, each behind the site's gate
 GARANTE_TIMEOUT = 60.0
 CONSOB_TIMEOUT = 60.0

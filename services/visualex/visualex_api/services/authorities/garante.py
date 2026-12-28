@@ -22,11 +22,16 @@ as markdown or cut to a length.
   identity.
 - **A deliberation** names another register («Registro delle deliberazioni»), not known to share the
   measures' numbers: the document stays identified by its web document number, and the line only
-  gives the day when the title bears none. Its text is still the whole element.
+  gives the day when the title bears none. Its text begins at that line.
 - **The text** (root rule 23) is the measure from its register line on. The lines above it are
   the portal's: links to press releases and to other documents, which grow over time, the web
   document number, the title. They are served apart as `intestazione` and take no mark. A
-  document with no register line is its whole element.
+  document with no line of either register begins at the Garante's own heading («IL GARANTE PER LA
+  PROTEZIONE DEI DATI PERSONALI»), when it is near the top; else at the block that opens with the
+  page's title; with neither (an FAQ, a translation) it is its whole element. Where the text begins
+  is fixed for good from the first mark stored (`docs/api/measures.md`).
+- **The parts** (`parts.py`): where an annexed guideline and a translation begin, as ranges beside
+  the text.
 - **The search** reads a quoted phrase, bounds the document's date and filters by kind; a parent
   kind does not include its children, so a family is sent whole.
 """
@@ -43,6 +48,7 @@ from .citation import _DATE, _day
 from .html_text import blocks, join
 from .http import SiteGate
 from .model import GARANTE, NOMI, NUMERO_REGISTRO, Identity, Measure
+from .parts import GARANTE_HEADING, text_parts
 
 _BASE = "https://www.garanteprivacy.it"
 SEARCH_URL = _BASE + "/web/guest/home/ricerca"
@@ -294,18 +300,46 @@ def _register(parts: list[str]) -> tuple[int, str, str] | None:
     return None
 
 
-def _deliberation_day(parts: list[str]) -> str | None:
-    """The day a deliberations' register line states. Its number is not read: taken for one of the
-    register of the measures, it could name another measure. After «del» the day must stand alone:
-    words after it make the paragraph prose that quotes the line."""
+def _deliberation(parts: list[str]) -> tuple[int, str | None] | None:
+    """Where a deliberation begins, the index of its register line's block, and the day the line
+    states. Its number is not read: taken for one of the register of the measures, it could name
+    another measure. After «del» the day must stand alone: words after it make the paragraph prose
+    that quotes the line."""
     for index, block in enumerate(parts):
         if _DELIBERATION_ALONE.fullmatch(block) and index + 1 < len(parts):
             block = f"{block}\n{parts[index + 1]}"
         line = _DELIBERATION.fullmatch(block)
         if line:
             day = _DATE.fullmatch(_clean(line.group(1)).rstrip(" ."))
-            return _day(day) if day else None
+            return index, _day(day) if day else None
     return None
+
+
+#: how far from the top the Garante's heading, or the title, still opens the document: further down it is
+#: written again by an annex, or quoted
+_OPENS_WITHIN = 15
+
+
+def _title_block(parts: list[str], titolo: str | None) -> int | None:
+    """The block that opens with the page's title. The portal cuts a long one («… del pubblico minister...»)."""
+    wanted = re.sub(r"\s*(?:\.{3}|…)$", "", titolo).casefold() if titolo else ""
+    if len(wanted) < 10:
+        return None
+    return next((index for index, block in enumerate(parts[:_OPENS_WITHIN]) if _clean(block).casefold().startswith(wanted)), None)
+
+
+def _title_line_day(block: str) -> str | None:
+    """The day the title ends with in the page, where the portal cut it off: «… informazione giuridica - 2
+    dicembre 2010», a line of its own under it left aside."""
+    tail = re.search(r"\s[-–—]\s*([^\n]{8,20})$", block.split("\n(")[0].strip())
+    day = _DATE.fullmatch(_clean(tail.group(1)).rstrip(" .")) if tail else None
+    return _day(day) if day else None
+
+
+def _opening(parts: list[str], titled: int | None) -> int:
+    """Where a document with no register line begins."""
+    heading = next((index for index, block in enumerate(parts[:_OPENS_WITHIN]) if GARANTE_HEADING.fullmatch(block)), None)
+    return heading if heading is not None else titled or 0
 
 
 def read_document(page: str, docweb: int, today: date | None = None) -> Measure | None:
@@ -326,18 +360,27 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
     measure = Measure(
         autorita=GARANTE, testo=join(parts), titolo=titolo or None, docweb=docweb, data=title_day,
         fonte={"nome": NOMI[GARANTE], "url": PAGE_URL.format(docweb=docweb)})
+
+    def begin(index: int) -> None:
+        measure.intestazione = join(parts[:index]) or None
+        measure.testo = join(parts[index:])
+        measure.parti = text_parts(parts[index:])
+
     register = _register(parts)
     if register is None:
         # no register number: identified by its web document and the day it bears (G-752), the title's
         # first: a document that has one keeps the identity it was saved with
-        day = title_day or _deliberation_day(parts)
+        deliberation, titled = _deliberation(parts), _title_block(parts, titolo)
+        day = title_day or (deliberation[1] if deliberation else None)
+        if day is None and titled is not None and titolo.endswith(("...", "…")):
+            day = _title_line_day(parts[titled])
         if day is not None and "1997-01-01" <= day <= today.isoformat():
             measure.identita = Identity(GARANTE, None, day, docweb=docweb)
             measure.data = day
+        begin(deliberation[0] if deliberation else _opening(parts, titled))
         return measure
     index, raw_number, tail = register
-    measure.intestazione = join(parts[:index]) or None
-    measure.testo = join(parts[index:])
+    begin(index)
     numero = str(int(raw_number))
     # `_DATE` knows ASCII spaces only. The tolerant reading comes last: before the title's day it
     # would change the key of measures already saved. It touches a copy, never the text (rule 23).
