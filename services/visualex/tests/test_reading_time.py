@@ -237,6 +237,25 @@ def test_a_figure_as_long_as_a_document_is_read_at_once():
         assert time.process_time() - began < 2
 
 
+def _best(text):
+    times = []
+    for _ in range(3):
+        began = time.process_time()
+        citation_linker.extract_citations(text)
+        times.append(time.process_time() - began)
+    return min(times)
+
+
+@pytest.mark.parametrize("before, after", [
+    ("regolamento (UE) 2016/679, art. 5.1-", ""), ("art. ", " c.c."), ("artt. 1, ", ""),
+    ("art. 5, comma ", " c.c."), ("art. 5, par. ", " GDPR"), ("art. ", " l.r. Toscana 65/2014"),
+])
+def test_a_figure_is_read_whole_wherever_it_stands(before, after):
+    # Against the same figure alone, so that the machine's speed does not count.
+    figure = "1" * 100_000
+    assert _best(before + figure + after) < 12 * _best(figure)
+
+
 def test_a_slow_one_is_known():
     # Put together here, so that no reader of the sources takes it for one in use.
     assert slow_words(re.compile("".join([r"(?:\d ?", "-? ?)", "*x"])), True)
