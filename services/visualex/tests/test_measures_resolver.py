@@ -2,11 +2,11 @@
 is asked of each site, what is kept and for what, and that a source that fails is never «not
 found». The readers are faked: no request leaves."""
 import threading
-from datetime import date
+from datetime import date, datetime, timezone
 
 import pytest
 
-from visualex_api.services.authorities import consob, garante
+from visualex_api.services.authorities import consob, forget, garante
 from visualex_api.services.authorities.model import Identity, Measure, parse_reference
 from visualex_api.services.authorities.resolver import (
     MEASURE_NAMESPACES, MeasureResolver, SourceUnavailable, pages_key, sweep_measure_caches)
@@ -21,6 +21,9 @@ class FakeStore(dict):
 
     async def set(self, key, value):
         self[key] = value
+
+    async def delete(self, key):
+        self.pop(key, None)
 
 
 class FakeCache:
@@ -253,6 +256,36 @@ async def test_a_guideline_s_copy_lasts_thirty_days_and_any_other_a_day(titolo, 
     clock["hour"] = days * 24  # reading the copy did not renew it
     await one.resolve(g(docweb=1))
     assert documents_read(source) == [1, 1]
+
+
+@pytest.mark.parametrize("titolo", ["Linee guida di prova", "Provvedimento di prova"])
+async def test_a_copy_removed_by_hand_is_read_again_and_no_other(titolo):
+    source = FakeGarante([measure(1, "231", "2021-06-10", titolo), measure(2, "232", "2021-06-10", titolo)], [])
+    one = resolver(source, cache=FakeCache())
+    for docweb in (1, 2):
+        await one.resolve(g(docweb=docweb))
+    assert await one.forget_document(1) is True and await one.forget_document(1) is False
+    source.documents[1].testo = "testo senza il nome"
+    assert (await one.resolve(g(docweb=1))).provvedimento.testo == "testo senza il nome"
+    await one.resolve(g(docweb=2))
+    assert documents_read(source) == [1, 2, 1]
+
+
+async def test_the_answer_says_when_the_source_was_read_and_a_copy_keeps_it():
+    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova")], [])
+    hours = iter((9, 10))
+    one = resolver(source, cache=FakeCache())
+    one.now = lambda: datetime(2026, 12, 28, next(hours), 5, tzinfo=timezone.utc)
+    for _ in range(2):
+        out = (await one.resolve(g(docweb=1))).to_dict()
+        assert out["letto_il"] == "2026-12-28T09:05:00+00:00"
+    await one.forget_document(1)
+    assert (await one.resolve(g(docweb=1))).to_dict()["letto_il"] == "2026-12-28T10:05:00+00:00"
+
+
+@pytest.mark.parametrize("argv", [[], ["abc"], ["0"], ["1", "2"], ["100000000"], ["\u0661"]])
+def test_the_removal_command_refuses_what_is_not_a_web_document(argv):
+    assert forget.main(argv) == 2
 
 
 async def test_a_document_the_search_calls_a_guideline_is_kept_as_one():

@@ -25,7 +25,7 @@ import asyncio
 import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import structlog
@@ -125,6 +125,10 @@ def reference_key(ref: Reference) -> str:
                      ref.data or (str(ref.anno) if ref.anno else "-")))
 
 
+def garante_document_key(docweb: int) -> str:
+    return f"{CACHE_VERSION}:doc:{GARANTE}:{docweb}"
+
+
 def pages_key(numero: str, year: int | str | None) -> str:
     """The key the pages of the Garante already opened are remembered by: the number and the year of
     their own register line, whatever request opened them."""
@@ -143,10 +147,11 @@ def identity_key(identita: Identity) -> str:
 
 class MeasureResolver:
     def __init__(self, garante=None, consob=None, cache=None,
-                 today: Callable[[], date] = _today_in_rome) -> None:
+                 today: Callable[[], date] = _today_in_rome,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.garante = garante if garante is not None else garante_site.GaranteReader()
         self.consob = consob if consob is not None else consob_site.ConsobReader()
-        self.today = today
+        self.today, self.now = today, now
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
         self.guidelines = manager.get_persistent(GUIDELINES_NS)
@@ -170,7 +175,7 @@ class MeasureResolver:
     async def _garante_document(self, docweb: int, tipologia: str | None = None) -> Measure | None:
         """The document of a web document number, from the copy or the portal. A kind the search
         gave is added to it: a document's own page does not say its kind."""
-        key = f"{CACHE_VERSION}:doc:{GARANTE}:{docweb}"
+        key = garante_document_key(docweb)
         lasting = await self.guidelines.get(key)
         cached = lasting or await self.found.get(key)
         if cached is not None:
@@ -190,10 +195,23 @@ class MeasureResolver:
         if measure is None:
             await self.absent.set(key, True)
             return None
+        measure.letto_il = self._read_at()
         measure.tipologia = measure.tipologia or tipologia
         await self._copies(measure).set(key, measure.to_dict())
         await self._remember_page(measure, True)
         return measure
+
+    def _read_at(self) -> str:
+        return self.now().isoformat(timespec="seconds")
+
+    async def forget_document(self, docweb: int) -> bool:
+        """Delete the kept copy of a Garante document, of either lifetime; whether there was one. The
+        next reader is served the page as the portal shows it then."""
+        key, had = garante_document_key(docweb), False
+        for store in (self.found, self.guidelines):
+            had = await store.get(key) is not None or had
+            await store.delete(key)
+        return had
 
     def _copies(self, measure: Measure) -> Any:
         """Where a document's copy is kept: a guideline's for longer."""
@@ -294,6 +312,7 @@ class MeasureResolver:
             if measure is None:
                 await self.absent.set(key, True)
                 return None
+            measure.letto_il = self._read_at()
         elif listed is None or measure.identita is not None:
             return measure
         if listed is not None:

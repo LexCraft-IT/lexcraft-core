@@ -152,6 +152,7 @@ class Measure:
     docweb: int | None = None               # the Garante's web document number
     pagina: str | None = None               # the Bollettino's page
     data_pubblicazione: str | None = None   # CONSOB
+    letto_il: str | None = None             # when the source was read (ISO, UTC): a copy keeps it
 
     _ATTRIBUTES = ("titolo", "data", "tipologia", "docweb", "pagina", "data_pubblicazione")
 
@@ -168,6 +169,8 @@ class Measure:
         }
         if self.intestazione:
             out["intestazione"] = self.intestazione
+        if self.letto_il:
+            out["letto_il"] = self.letto_il
         return out
 
     @classmethod
@@ -180,6 +183,7 @@ class Measure:
             fonte=dict(data.get("fonte", {})),
             identita=Identity.from_dict(ident) if ident else None,
             intestazione=data.get("intestazione"),
+            letto_il=data.get("letto_il"),
             **{name: attrs.get(name) for name in cls._ATTRIBUTES},
         )
 

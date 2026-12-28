@@ -93,6 +93,14 @@
   say its kind), an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
   what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
+- **To remove one copy at once** (the Garante took a name out of a page, or corrected it), in the folder
+  `services/visualex` of the running service, with the web document number:
+  `docker compose exec scrapers python -m visualex_api.services.authorities.forget 9677876`. It says
+  «copy removed» or «no copy was kept» and asks the site nothing: the next reader gets the page as it is
+  then. It does not reach the desktop app's own copies, nor a search's page, which holds a title and an
+  extract and lasts an hour at most.
+- **When the source was read** is `letto_il` in the answer (ISO, UTC), kept with the copy: a text shown
+  from a copy says its age. A copy made before the field existed has none.
 
 ## `/fetch_measure`
 
@@ -105,7 +113,7 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  lines above the measure; `fonte: {nome, url}`; `letto_il`), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
   not tell an unknown number from one published as a file; `non_verificabile` when the
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the
