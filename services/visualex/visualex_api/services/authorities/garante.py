@@ -329,12 +329,12 @@ _ACT_HEADING = re.compile(GARANTE_HEADING.pattern)
 
 
 def _title_block(parts: list[str], titolo: str | None, start: int, end: int) -> int | None:
-    """The last block between two that opens with the page's title: a link above may repeat it. The portal cuts a long
-    one («… del pubblico minister...»)."""
+    """The first block between two that opens with the page's title: a later one may be an annex's. The portal cuts a
+    long one («… del pubblico minister...»)."""
     wanted = re.sub(r"\s*(?:\.{3}|…)$", "", titolo).casefold() if titolo else ""
     if len(wanted) < 10:
         return None
-    return next((index for index in reversed(range(start, min(end, len(parts), start + _OPENS_WITHIN)))
+    return next((index for index in range(start, min(end, len(parts), start + _OPENS_WITHIN))
                  if _clean(parts[index]).casefold().startswith(wanted)), None)
 
 

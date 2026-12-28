@@ -132,7 +132,9 @@ The place is looked for below the page's own «[doc. web n. N]», since the link
 
 **In doubt it begins earlier.** A link of the portal's too many in the text can be borne; an act cut short cannot. So a
 title found below the act, a signature, a number at the foot of the page, a line far from the title never move the start
-down.
+down, and of two titles the first counts. What cannot be avoided: where the title is not found (five of the sixteen
+pages), a document's own words before an act it reproduces stay above the text; and so does a line or two between the
+title and the act.
 
 What is above is shown apart and takes no mark: the links, the number, and in case 1 the title and the note of its
 publication. The rule is fixed for good from the first mark; if the portal changes what it looks at, §5 holds the marks.

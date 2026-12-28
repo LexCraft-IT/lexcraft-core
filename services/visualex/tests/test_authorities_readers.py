@@ -292,9 +292,22 @@ def test_a_document_that_reproduces_an_act_with_its_heading_keeps_its_own_words(
     assert measure.inizio == "titolo" and measure.testo.startswith(TITLE)
 
 
-def test_a_link_below_the_number_that_repeats_the_title_is_not_the_title():
+def test_a_link_below_the_number_that_repeats_the_title_lets_links_in_and_loses_nothing():
     markup = page("garante_old_document.html").replace("<p>vedi anche", f'<p><a href="/x">{TITLE}</a></p>' + LINK * 3 + "<p>vedi anche")
-    assert garante.read_document(markup, 1990001, TODAY).testo == garante.read_document(page("garante_old_document.html"), 1990001, TODAY).testo
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.inizio == "titolo" and measure.testo.endswith(garante.read_document(page("garante_old_document.html"), 1990001, TODAY).testo)
+
+
+@pytest.mark.parametrize("heading", ["", "<p>IL GARANTE PER LA</p><p>PROTEZIONE DEI DATI PERSONALI</p>", HEADING.replace("</p>", " (1)</p>")])
+def test_an_annex_with_the_same_title_does_not_open_the_text_when_the_heading_is_not_read(heading):
+    markup = page("garante_old_document.html").replace(HEADING, heading).replace("<p>Il presente", f"<p>Roma, 3 marzo 2009</p><p>{TITLE}</p><p>Il presente")
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.testo.startswith(TITLE) and "Come indicato nel Registro" in measure.testo
+
+
+def test_a_title_written_again_right_before_the_act_keeps_the_words_above_it():
+    markup = page("garante_old_document.html").replace(HEADING, "<p>parole proprie</p>" * 4 + f"<p>{TITLE}</p>" + HEADING)
+    assert garante.read_document(markup, 1990001, TODAY).testo.count("parole proprie") == 4
 
 
 @pytest.mark.parametrize("entries", [3, 8, 9, 30])
