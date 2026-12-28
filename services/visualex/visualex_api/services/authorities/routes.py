@@ -31,6 +31,10 @@ from .resolver import (_SOURCE_ERRORS, CACHE_VERSION, CONSOB_TIMEOUT, GARANTE_TI
 
 log = structlog.get_logger()
 MAX_PAGE = 10
+#: Sent by a page that shows, with its date, that a text is a copy and why (`copia`, `letto_il`). A caller that
+#: does not send it (an app installed before, an AI's tool, the dossiers) is never given one: it would show it
+#: as today's text. A header, not a field: a service that does not know it ignores it.
+RESERVE_HEADER = "X-Reserve-Copy"
 MAX_WORDS = 200
 EVERY_KIND = "tutto"  # the Garante's whole portal, press and news included
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
@@ -45,13 +49,14 @@ def get_cache():
     return get_cache_manager().get_persistent(SEARCH_NS)
 
 
-async def fetch_measure(body: Any) -> tuple[dict, int]:
+async def fetch_measure(body: Any, reserve: bool = False) -> tuple[dict, int]:
+    """`reserve`: the caller shows a copy kept in reserve as one (`RESERVE_HEADER`)."""
     try:
         reference = parse_reference(body, today())
     except InvalidReference as exc:
         return {"esito": "richiesta_non_valida", "errori": exc.errors}, 400
     try:
-        outcome = await get_measure_resolver().resolve(reference)
+        outcome = await get_measure_resolver().resolve(reference, reserve)
     except SourceUnavailable as exc:
         return unreachable(exc.fonte, exc), 503
     return outcome.to_dict(), 404 if outcome.esito == "non_trovata" else 200

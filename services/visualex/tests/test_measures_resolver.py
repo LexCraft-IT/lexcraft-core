@@ -3,14 +3,14 @@ is asked of each site, what is kept and for what, and that a source that fails i
 found». The readers are faked: no request leaves."""
 import hashlib
 import threading
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from visualex_api.services.authorities import consob, garante
+from visualex_api.services.authorities import consob, forget, garante
 from visualex_api.services.authorities.model import Identity, Measure, parse_reference
 from visualex_api.services.authorities.resolver import (
-    MEASURE_NAMESPACES, MeasureResolver, SourceUnavailable, pages_key, sweep_measure_caches)
+    MEASURE_NAMESPACES, CacheNotWritten, MeasureResolver, SourceUnavailable, pages_key, sweep_measure_caches)
 from visualex_api.tools.exceptions import NetworkError
 
 TODAY = date(2026, 12, 12)
@@ -20,8 +20,11 @@ class FakeStore(dict):
     async def get(self, key):
         return super().get(key)
 
-    async def set(self, key, value):
+    async def set(self, key, value, ttl=None):
         self[key] = value
+
+    async def delete(self, key):
+        self.pop(key, None)
 
 
 class FakeCache:
@@ -41,8 +44,8 @@ class ExpiringStore(FakeStore):
     async def get(self, key):
         return await super().get(key) if self.clock["hour"] < self.until.get(key, 0) else None
 
-    async def set(self, key, value):
-        self.until[key] = self.clock["hour"] + self.ttl
+    async def set(self, key, value, ttl=None):
+        self.until[key] = self.clock["hour"] + (self.ttl if ttl is None else ttl / 3600)
         await super().set(key, value)
 
 
@@ -106,9 +109,11 @@ class FakeConsob:
                        fonte={"nome": "Consob", "url": f"https://www.consob.it/web/area-pubblica/-/{slug}"}) if text else None
 
 
-def resolver(garante_reader=None, consob_reader=None, cache=None):
+def resolver(garante_reader=None, consob_reader=None, cache=None, clock=None):
+    start = datetime(2026, 12, 12, tzinfo=timezone.utc)
     return MeasureResolver(garante_reader or FakeGarante(), consob_reader or FakeConsob(),
-                           cache=cache or FakeCache(), today=lambda: TODAY)
+                           cache=cache or FakeCache(), today=lambda: TODAY,
+                           now=lambda: start + timedelta(hours=clock["hour"] if clock else 0))
 
 
 def g(**body):
@@ -228,12 +233,62 @@ async def test_two_pages_opened_with_one_register_line_ask_the_reader(cards, ask
 async def test_a_page_read_again_answers_for_its_number_as_long_as_its_copy(cards):
     source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], cards)
     clock, cache = expiring()
-    one = resolver(source, cache=cache)
+    one = resolver(source, cache=cache, clock=clock)
     for clock["hour"], docweb in ((0, 1), (10, 2), (30, 1)):
         await one.resolve(g(docweb=docweb))
     clock["hour"] = 35  # the first memory of the number is over, the copy read at 30 is not
     out = await one.resolve(g(numero="112", data="2023-03-30"))
     assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
+
+
+def documents_read(source):
+    return [call[1] for call in source.calls if call[0] == "document"]
+
+
+@pytest.mark.parametrize("titolo", ["Linee guida di prova", "Provvedimento di prova"])
+async def test_a_copy_removed_by_hand_is_read_again_and_no_other(titolo):
+    source = FakeGarante([measure(1, "231", "2021-06-10", titolo), measure(2, "232", "2021-06-10", titolo)], [])
+    one = resolver(source, cache=FakeCache())
+    for docweb in (1, 2):
+        await one.resolve(g(docweb=docweb))
+    assert await one.forget_document(1) is True and await one.forget_document(1) is False
+    source.documents[1].testo = "testo senza il nome"
+    assert (await one.resolve(g(docweb=1))).provvedimento.testo == "testo senza il nome"
+    await one.resolve(g(docweb=2))
+    assert documents_read(source) == [1, 2, 1]
+
+
+async def test_the_answer_says_when_the_source_was_read_and_a_copy_keeps_it():
+    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova")], [])
+    clock = {"at": 9}
+    one = resolver(source, cache=FakeCache())
+    one.now = lambda: datetime(2026, 12, 28, clock["at"], 5, tzinfo=timezone.utc)
+    for _ in range(2):
+        out = (await one.resolve(g(docweb=1))).to_dict()
+        assert out["letto_il"] == "2026-12-28T09:05:00+00:00"
+        clock["at"] = 10
+    await one.forget_document(1)
+    assert (await one.resolve(g(docweb=1))).to_dict()["letto_il"] == "2026-12-28T10:05:00+00:00"
+
+
+@pytest.mark.parametrize("argv", [[], ["abc"], ["0"], ["1", "2"], ["100000000"], ["\u0661"]])
+def test_the_removal_command_refuses_what_is_not_a_web_document(argv):
+    assert forget.main(argv) == 2
+
+
+@pytest.mark.parametrize("broken", ["silent", "keeps"])
+async def test_a_copy_that_could_not_be_removed_is_never_said_removed(broken):
+    class Broken(FakeStore):
+        async def set(self, key, value, ttl=None):
+            if broken == "keeps":
+                await super().set(key, value)
+
+        async def delete(self, key):
+            pass
+    one = resolver(FakeGarante([measure(1)], []), cache=FakeCache({"measures_found": Broken()}))
+    await one.resolve(g(docweb=1))
+    with pytest.raises(CacheNotWritten):
+        await one.forget_document(1)
 
 
 async def test_a_page_served_from_its_copy_is_remembered_for_its_number():
@@ -249,7 +304,7 @@ async def test_a_page_served_from_its_copy_is_remembered_for_its_number():
 async def test_an_absence_asked_again_and_again_still_ends_after_its_hour():
     source = FakeGarante([measure(1, "112", "2023-03-30")], [])
     clock, cache = expiring()
-    one = resolver(source, cache=cache)
+    one = resolver(source, cache=cache, clock=clock)
     await one.resolve(g(docweb=1))
     searches = []
     for clock["hour"] in (0, 0.6, 1.2):  # the right number, another day

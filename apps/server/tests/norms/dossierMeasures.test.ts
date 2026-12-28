@@ -237,6 +237,15 @@ describe('the measures of the authorities in a dossier', () => {
     expect(calls['/fetch_measure']).toBeUndefined();
   });
 
+  it('adds the measure on the page without asking its source, so also while a kept copy stands in for it', async () => {
+    // n. 77: asked, its source does not answer. The page sends what it shows, a text just read or a copy alike.
+    const added = await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send({
+      itemType: 'provvedimento', title: 'x', content: { autorita: 'garante_privacy', numero: '77', data: '2023-03-30', docweb: 9990001, etichetta: '-' } });
+    expect(added.status).toBe(201);
+    expect(calls['/fetch_measure']).toBeUndefined();
+    expect(await prisma.dossierItem.count({ where: { dossierId } })).toBe(1);
+  });
+
   it('checks a `provvedimento` item like any other write: the label is the server\'s, the content closed', async () => {
     const add1 = await request(app).post(`/api/dossiers/${dossierId}/items`).set(authHeader(alice)).send({
       itemType: 'provvedimento', title: 'un titolo qualsiasi',

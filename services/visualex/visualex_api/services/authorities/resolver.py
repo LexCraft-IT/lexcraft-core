@@ -3,6 +3,10 @@
 - **Read on request, kept briefly, no archive** (the owner, G-531): a document read is kept 24
   hours, an absence 1 hour, an error never. `sweep_measure_caches` deletes what expired, since a
   copy holds a whole text with the names the authority published in it.
+- **The source is always asked first** (the owner, G-891). One of the Garante's guidelines is also kept
+  aside 30 days, in reserve: it is served only when the source refuses, is in pause or stays silent, never
+  in place of asking, always as a copy and only to a caller that says it shows so (`resolve(reserve=True)`).
+  What is asked of the site is the same with a reserve and without.
 - **A source that cannot be reached is never «not found»**: a refusal, a timeout or a page the
   reader does not know raises `SourceUnavailable`.
 - **A numbered measure is confirmed at the source.** The Garante's: the documents of that year
@@ -22,15 +26,17 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import re
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
-from datetime import date, timedelta
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
 import structlog
 
+from ...tools import cache_manager
 from ...tools.cache_manager import get_cache_manager
-from ...tools.exceptions import DocumentNotFoundError, NetworkError
+from ...tools.exceptions import DocumentNotFoundError, NetworkError, SourceSuspendedError, refusal_in
 from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from . import consob as consob_site
@@ -42,6 +48,13 @@ log = structlog.get_logger()
 
 FOUND_NS, ABSENT_NS, SEARCH_NS = "measures_found", "measures_absent", "measures_search"
 MEASURE_NAMESPACES = (FOUND_NS, ABSENT_NS, SEARCH_NS)
+#: how long a document read answers in the source's place
+MEASURE_TTL = 24 * 3600
+#: a source silent this long is answered for by the reserve, while its reading goes on
+SILENCE = 8.0
+#: a guideline by the portal's kind; only while that is not known (a document's own page does not say
+#: it) by how its title begins
+_GUIDELINE = re.compile(r"\s*linee\s+guida\b", re.IGNORECASE)
 # Bump when the shape of what is kept changes, so copies made before are not served again.
 # v2: a Garante document with no line of the measures' register no longer begins with the portal's links.
 CACHE_VERSION = "v2"
@@ -62,6 +75,10 @@ BOLLETTINO_SEEN_FROM = 2020
 _SOURCE_ERRORS = (NetworkError, DocumentNotFoundError, asyncio.TimeoutError, ValueError, OSError)
 
 
+class CacheNotWritten(Exception):
+    """The cache does not answer, or keeps what it was told to delete."""
+
+
 class SourceUnavailable(Exception):
     def __init__(self, fonte: str):
         super().__init__(f"{fonte} non raggiungibile")
@@ -74,12 +91,14 @@ class Outcome:
     provvedimento: Measure | None = None
     candidati: list[dict[str, Any]] = field(default_factory=list)
     motivo: str | None = None                    # inesistente | non_disponibile | non_verificabile
+    copia: str | None = None                     # rifiuto | silenzio: why the reserve answers for the source
 
     def to_dict(self) -> dict[str, Any]:
         if self.esito == "trovata":
             # beside the text, not in the copy: what a mark made on it is stored with (rule 23)
             return {"esito": "trovata", **self.provvedimento.to_dict(),
-                    "proiezione_sha256": hashlib.sha256(projection(self.provvedimento.testo).encode("utf-8")).hexdigest()}
+                    "proiezione_sha256": hashlib.sha256(projection(self.provvedimento.testo).encode("utf-8")).hexdigest(),
+                    **({"copia": self.copia} if self.copia else {})}
         if self.esito == "ambigua":
             return {"esito": "ambigua", "candidati": self.candidati}
         return {"esito": "non_trovata", "motivo": self.motivo}
@@ -124,6 +143,40 @@ def reference_key(ref: Reference) -> str:
                      ref.data or (str(ref.anno) if ref.anno else "-")))
 
 
+def garante_document_key(docweb: int) -> str:
+    return f"{CACHE_VERSION}:doc:{GARANTE}:{docweb}"
+
+
+def reserve_key(docweb: int) -> str:
+    return f"{CACHE_VERSION}:reserve:{GARANTE}:{docweb}"
+
+
+def kind_key(docweb: int) -> str:
+    """The key the portal's kind of a document is remembered by, once a search said it."""
+    return f"{CACHE_VERSION}:reserve:kind:{GARANTE}:{docweb}"
+
+
+def reserve_pages_key(numero: str, year: int | str | None) -> str:
+    """The key the pages known for a number are remembered by, for the reserve."""
+    return ":".join((CACHE_VERSION, "reserve", "pages", GARANTE, numero, str(year or "-")))
+
+
+def is_guideline(measure: Measure, kind: str | None = None) -> bool:
+    """`kind`: the portal's, when a search said it before."""
+    return measure.autorita == GARANTE and bool(_GUIDELINE.match(measure.tipologia or kind or measure.titolo or ""))
+
+
+def _why_no_answer(exc: BaseException) -> str | None:
+    """Why the reserve may answer for the source: `rifiuto` (a refusal, a pause, a check for a robot) or
+    `silenzio` (no answer, a site that is down, or a page that is not the portal's). None for what is neither:
+    a page of the portal the reader does not know, and a reading the owners suspended, which is not made up
+    for with a copy."""
+    if isinstance(exc, SourceSuspendedError) or not isinstance(exc, (NetworkError, garante_site.NotThePortal, asyncio.TimeoutError, OSError)):
+        return None
+    refused = refusal_in(exc) is not None or getattr(exc, "status_code", None) in (401, 403, 429)
+    return "rifiuto" if refused else "silenzio"
+
+
 def pages_key(numero: str, year: int | str | None) -> str:
     """The key the pages of the Garante already opened are remembered by: the number and the year of
     their own register line, whatever request opened them."""
@@ -137,13 +190,18 @@ def identity_key(identita: Identity) -> str:
 
 class MeasureResolver:
     def __init__(self, garante=None, consob=None, cache=None,
-                 today: Callable[[], date] = _today_in_rome) -> None:
+                 today: Callable[[], date] = _today_in_rome,
+                 now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)) -> None:
         self.garante = garante if garante is not None else garante_site.GaranteReader()
         self.consob = consob if consob is not None else consob_site.ConsobReader()
-        self.today = today
+        self.today, self.now = today, now
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
         self.absent = manager.get_persistent(ABSENT_NS)
+        #: the lookups a reserve may answer for, by what was asked: the same question is not put twice at once
+        self._lookups: dict[str, asyncio.Task[Outcome]] = {}
+        #: the documents being read at the source, and how many wait for each: read once, whoever asks
+        self._reading: dict[int, tuple[asyncio.Task[Measure | None], list[None]]] = {}
 
     async def _source(self, fonte: str, timeout: float, call: Callable[[], Awaitable[Any]]) -> Any:
         try:
@@ -153,34 +211,49 @@ class MeasureResolver:
             log.warning("Measure source failed", fonte=fonte, **failure(exc))
             raise SourceUnavailable(fonte) from exc
 
-    async def resolve(self, ref: Reference) -> Outcome:
+    async def resolve(self, ref: Reference, reserve: bool = False) -> Outcome:
+        """`reserve`: the caller shows a copy as a copy, with its date. Any other is told that the source
+        does not answer, as before there was a reserve."""
         if ref.autorita == GARANTE:
+            if reserve and await self._reserve_for(ref) is not None:
+                return await self._garante_or_reserve(ref)
             return await self._garante(ref)
         return await self._consob(ref)
+
+    async def close(self) -> None:
+        """Stop the lookups left behind by an answer from the reserve."""
+        lookups = list(self._lookups.values())
+        for lookup in lookups:
+            lookup.cancel()
+        await asyncio.gather(*lookups, return_exceptions=True)
 
     # --- the Garante ---------------------------------------------------------------------
 
     async def _garante_document(self, docweb: int, tipologia: str | None = None) -> Measure | None:
         """The document of a web document number, from the copy or the portal. A kind the search
         gave is added to it: a document's own page does not say its kind."""
-        key = f"{CACHE_VERSION}:doc:{GARANTE}:{docweb}"
+        key = garante_document_key(docweb)
         cached = await self.found.get(key)
         if cached is not None:
             measure = Measure.from_dict(cached)
             renewed = bool(tipologia and not measure.tipologia)
             if renewed:
                 measure.tipologia = tipologia
-                await self.found.set(key, measure.to_dict())
+                # what is left of its day: a kind learnt later never puts off the next reading
+                await self.found.set(key, measure.to_dict(), ttl=self._left(measure, MEASURE_TTL))
+                await self._keep_in_reserve(measure, tipologia)
             await self._remember_page(measure, renewed)
             return measure
         if await self.absent.get(key) is not None:
             return None
-        measure = await self.garante.document(docweb)
+        measure = await self._read_once(docweb)
         if measure is None:
             await self.absent.set(key, True)
             return None
-        measure.tipologia = measure.tipologia or tipologia
-        await self.found.set(key, measure.to_dict())
+        if tipologia and not measure.tipologia:
+            measure.tipologia = tipologia
+            await self.found.set(key, measure.to_dict(), ttl=self._left(measure, MEASURE_TTL))
+            await self._keep_in_reserve(measure, tipologia)
         await self._remember_page(measure, True)
         return measure
 
@@ -195,6 +268,164 @@ class MeasureResolver:
         pages = (await self.found.get(key) or {}).get("docweb", [])
         if renewed or measure.docweb not in pages:
             await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
+
+    # --- the reserve ---------------------------------------------------------------------
+
+    def _read_at(self) -> str:
+        return self.now().isoformat(timespec="seconds")
+
+    def _left(self, measure: Measure, lifetime: int) -> int:
+        """The seconds left of a lifetime counted from when the source was read, never from a later
+        writing; one at least. A copy of the version before does not say when: the whole of it."""
+        if measure.letto_il is None:
+            return lifetime
+        return max(1, int(lifetime - (self.now() - datetime.fromisoformat(measure.letto_il)).total_seconds()))
+
+    async def _read_once(self, docweb: int) -> Measure | None:
+        """A document read at the source, one request for all who want it at the same moment. It stops when
+        none of them waits any more, as a reading of one's own would."""
+        reading, waiting = self._reading.get(docweb) or (None, [])
+        if reading is None:
+            reading = asyncio.create_task(self._read_document(docweb))
+            # looked at as soon as it ends: asyncio logs, with the address, a failure nobody looked at
+            reading.add_done_callback(lambda done: done.cancelled() or done.exception())
+            self._reading[docweb] = (reading, waiting)
+        waiting.append(None)
+        try:
+            await asyncio.wait({reading})  # not `shield`: it logs a failure nobody waits for, with the address asked
+            measure = reading.result()
+        finally:
+            waiting.pop()
+            if reading.done() or not waiting:
+                reading.cancel()
+                if (self._reading.get(docweb) or (None,))[0] is reading:
+                    del self._reading[docweb]
+        return replace(measure) if measure is not None else None  # each caller adds the kind it knows
+
+    async def _read_document(self, docweb: int) -> Measure | None:
+        """The document as the source has it now. One taken away takes its copy in reserve with it, and so does
+        one the portal shows without its text. A page that is not the portal's says nothing of the document:
+        a check for a robot of another shape never deletes a copy."""
+        try:
+            measure = await self.garante.document(docweb)
+        except (NetworkError, garante_site.PageEmptied) as exc:
+            if isinstance(exc, garante_site.PageEmptied) or exc.status_code in (410, 451):
+                await self.found.delete(reserve_key(docweb))
+            raise
+        if measure is None:
+            await self.found.delete(reserve_key(docweb))
+            return None
+        measure.letto_il = self._read_at()
+        # kept here too: whoever asked may have gone
+        await self.found.set(garante_document_key(docweb), measure.to_dict())
+        await self._keep_in_reserve(measure)
+        return measure
+
+    async def _keep_in_reserve(self, measure: Measure, kind: str | None = None) -> None:
+        """Keep a guideline aside, in place of its earlier copy; a document that is none has none. `kind`: the
+        portal's, just learnt from a search. It is remembered: the document's page does not say it."""
+        lifetime = cache_manager.GUIDELINES_TTL
+        if lifetime <= MEASURE_TTL:
+            return  # the desktop app: no copy on a user's computer outlives its day
+        kind = kind or await self.found.get(kind_key(measure.docweb))
+        if kind:
+            await self.found.set(kind_key(measure.docweb), kind, ttl=lifetime)
+        identita = measure.identita
+        if identita is not None and identita.numero is not None:
+            # every page of the number, guideline or not: the reserve answers for a number only when it holds them all
+            pages = reserve_pages_key(identita.numero, identita.data[:4])
+            known = (await self.found.get(pages) or {}).get("docweb", [])
+            await self.found.set(pages, {"docweb": list(dict.fromkeys([*known, measure.docweb]))}, ttl=lifetime)
+        if is_guideline(measure, kind) and measure.letto_il is not None:
+            await self.found.set(reserve_key(measure.docweb), measure.to_dict(), ttl=self._left(measure, lifetime))
+        else:
+            await self.found.delete(reserve_key(measure.docweb))
+
+    async def _drop_unlisted(self, ref: Reference, matching: dict[int, Measure], since: datetime) -> None:
+        """The portal showed its whole list for a number: a copy in reserve of a page that is not in it, nor
+        opened within the day, may be of one taken away. The number's pages are now those found. `since`: when
+        the search began; a page read after it is there, whatever the list says."""
+        key = reserve_pages_key(ref.numero, ref.year())
+        pages = (await self.found.get(key) or {}).get("docweb", [])
+        gone = [docweb for docweb in pages if docweb not in matching and await self._may_be_gone(docweb, ref, since)]
+        for docweb in gone:
+            await self.found.delete(reserve_key(docweb))
+        if gone:
+            await self.found.set(key, {"docweb": [docweb for docweb in pages if docweb not in gone]},
+                                 ttl=cache_manager.GUIDELINES_TTL)
+
+    async def _may_be_gone(self, docweb: int, ref: Reference, since: datetime) -> bool:
+        """Not when its copy bears another day than the one asked for, or was read since the search began."""
+        kept = await self.found.get(reserve_key(docweb))
+        if kept is None:
+            return True
+        copy = Measure.from_dict(kept)
+        return _matches(copy.identita, ref) and datetime.fromisoformat(copy.letto_il) < since
+
+    async def _reserve_for(self, ref: Reference) -> Measure | None:
+        """The one copy in reserve that is what is asked for. A page the request names answers alone: when it
+        has no copy, that of another page with its number is not what the reader asked for. A number answers
+        only when it has one page and that is in reserve: of two, the source would ask the reader which."""
+        if ref.docweb:
+            pages = [ref.docweb]
+        else:
+            pages = (await self.found.get(reserve_pages_key(ref.numero, ref.year())) or {}).get("docweb", [])
+        if len(pages) != 1 or (kept := await self.found.get(reserve_key(pages[0]))) is None:
+            return None
+        copy = Measure.from_dict(kept)
+        return copy if not ref.numbered or _matches(copy.identita, ref) else None
+
+    async def _garante_or_reserve(self, ref: Reference) -> Outcome:
+        """The source's answer, asked for as ever; the reserve's when the source refuses or fails, or after
+        `SILENCE`. The lookup then goes on by itself, for whoever opens the document next: the same
+        question put again meanwhile waits for it and starts none."""
+        asked = f"{reference_key(ref)}:{ref.docweb or '-'}"
+        lookup = self._lookups.get(asked)
+        if lookup is None:
+            lookup = self._lookups[asked] = asyncio.create_task(self._garante(ref))
+            lookup.add_done_callback(lambda done: self._lookup_over(done, asked))
+        await asyncio.wait({lookup}, timeout=SILENCE)
+        why = "silenzio"
+        if lookup.done():
+            if lookup.cancelled():
+                raise SourceUnavailable(GARANTE)
+            exc = lookup.exception()
+            if exc is None:
+                return lookup.result()
+            why = _why_no_answer(exc.__cause__ or exc) if isinstance(exc, SourceUnavailable) else None
+        # looked for again: since the question was put, the copy may have been corrected, or removed
+        copy = await self._reserve_for(ref) if why else None
+        if copy is None:
+            await asyncio.wait({lookup})  # as without a reserve: its error, or its answer when it comes
+            return lookup.result()
+        log.info("Measure served from the reserve", fonte=GARANTE, reason=why)
+        return Outcome("trovata", copy, copia=why)
+
+    def _lookup_over(self, lookup: asyncio.Task, asked: str) -> None:
+        if self._lookups.get(asked) is lookup:
+            del self._lookups[asked]
+        if not lookup.cancelled():
+            lookup.exception()  # said by `_source` already: nobody may be waiting for it any more
+
+    async def forget_document(self, docweb: int) -> bool:
+        """Delete the kept copies of a Garante document; whether there was one. Raises `CacheNotWritten`
+        when the cache does not answer or a copy is still there: never «removed» on trust. The next
+        reader is served the page as the portal shows it then."""
+        probe = f"{CACHE_VERSION}:probe"
+        try:
+            await self.found.set(probe, True, ttl=60)
+            answers = await self.found.get(probe) is not None
+        except OSError as exc:
+            raise CacheNotWritten from exc
+        if not answers:
+            raise CacheNotWritten
+        had = False
+        for key in (garante_document_key(docweb), reserve_key(docweb)):
+            had = await self.found.get(key) is not None or had
+            await self.found.delete(key)
+            if await self.found.get(key) is not None:
+                raise CacheNotWritten
+        return had
 
     async def _garante(self, ref: Reference) -> Outcome:
         if not ref.numbered:
@@ -239,7 +470,10 @@ class MeasureResolver:
                     matching[card.docweb] = measure
             return list(matching.values()), len(cards) <= MAX_CANDIDATES and page.totale <= len(cards)
 
+        began = self.now().replace(microsecond=0)  # as `letto_il` is kept
         matching, whole = await self._source(GARANTE, GARANTE_TIMEOUT, lookup)
+        if searched and whole:
+            await self._drop_unlisted(ref, {measure.docweb: measure for measure in matching}, began)
         if not matching and not whole:
             # more documents hold that line than were opened: the source did not say
             return Outcome("non_trovata", motivo="non_verificabile")
@@ -271,6 +505,7 @@ class MeasureResolver:
             if measure is None:
                 await self.absent.set(key, True)
                 return None
+            measure.letto_il = self._read_at()
         elif listed is None or measure.identita is not None:
             return measure
         if listed is not None:
@@ -377,3 +612,8 @@ def get_measure_resolver() -> MeasureResolver:
     if _resolver is None:
         _resolver = MeasureResolver()
     return _resolver
+
+
+async def close_measure_resolver() -> None:
+    if _resolver is not None:
+        await _resolver.close()

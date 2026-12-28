@@ -31,7 +31,8 @@ means that its readings are done.
 | 8 | core, web | A guideline opens on its text, the adopting measure folded above (G-869) | 3, 7 |
 | 9 | core, then web | Glosses on a **Garante** measure: the target `measure` (a migration), placed by spec §5, the Forum's lists and links | 7 |
 
-Alone, at any time: a guideline's copy is kept 30 days (C, core #1117), with a command that removes one copy at once and
+Alone, at any time, together with the web's notice: a guideline's copy waits in reserve 30 days, shown as a copy only when the source
+does not answer (C as the owner changed it, G-891; core #1117), with a command that removes one copy at once and
 the day the source was read in the answer (`letto_il`). The web shows it at the foot of the measure, beside the source's
 name, with step 7 or before.
 

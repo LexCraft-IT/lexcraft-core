@@ -4,7 +4,7 @@ faked: no request leaves."""
 import hashlib
 import logging
 import re
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -21,8 +21,11 @@ class Store(dict):
     async def get(self, key):
         return super().get(key)
 
-    async def set(self, key, value):
+    async def set(self, key, value, ttl=None):
         self[key] = value
+
+    async def delete(self, key):
+        self.pop(key, None)
 
 
 class Manager:
@@ -101,7 +104,9 @@ def client():
 async def test_a_measure_is_answered_with_its_identity_its_text_and_its_source(client, sources):
     resp = await client.post("/fetch_measure", json={"autorita": "garante_privacy", "numero": "112", "anno": 2023})
     assert resp.status_code == 200
-    assert (await resp.get_json()) == {
+    answer = await resp.get_json()
+    assert datetime.fromisoformat(answer.pop("letto_il")).tzinfo is not None  # when the source was read
+    assert answer == {
         "esito": "trovata", "autorita": "garante_privacy",
         "identita": {"autorita": "garante_privacy", "numero": "112", "data": "2023-03-30"},
         "attributi": {"titolo": "Provvedimento del 30 marzo 2023", "data": "2023-03-30",
@@ -117,6 +122,20 @@ async def test_a_document_that_is_not_there_is_a_404(client, sources):
     resp = await client.post("/fetch_measure", json={"autorita": "garante_privacy", "docweb": 42})
     assert resp.status_code == 404
     assert (await resp.get_json()) == {"esito": "non_trovata", "motivo": "non_disponibile"}
+
+
+async def test_a_copy_in_reserve_is_given_only_to_a_page_that_says_it_shows_it_as_one(client, sources, monkeypatch):
+    asked = {"autorita": "garante_privacy", "docweb": 9870832}
+    kept = Measure(autorita="garante_privacy", testo="Linee guida di prova", titolo="Linee guida di prova", docweb=9870832,
+                   letto_il=sources._read_at())
+    await sources._keep_in_reserve(kept)
+    sources.garante.error = NetworkError("refused", status_code=403)
+    for headers in ({}, {"X-Reserve-Copy": "0"}):
+        resp = await client.post("/fetch_measure", json=asked, headers=headers)
+        assert resp.status_code == 503 and (await resp.get_json())["esito"] == "fonte_non_raggiungibile"
+    resp = await client.post("/fetch_measure", json=asked, headers={"X-Reserve-Copy": "1"})
+    answer = await resp.get_json()
+    assert resp.status_code == 200 and answer["copia"] == "rifiuto" and answer["letto_il"] == kept.letto_il
 
 
 async def test_a_consob_measure_is_read_at_the_page_its_list_gave(client, sources):
