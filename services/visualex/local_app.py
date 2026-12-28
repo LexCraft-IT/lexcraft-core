@@ -45,7 +45,7 @@ SECRET_LINE = re.compile(r"^secret=([A-Za-z0-9_-]{32,128})$")
 SECRET_WAIT_SECONDS = 10.0
 READY_PREFIX = "VISUALEX_READY"
 DEFAULT_CACHE_MAX_MB = 1024
-#: a day, as every measure; the server keeps a guideline thirty (`cache_manager.GUIDELINES_TTL`)
+#: a day, as every measure, so nothing in reserve; the server keeps a guideline thirty (`cache_manager.GUIDELINES_TTL`)
 APP_GUIDELINES_TTL = 24 * 3600
 LOG_NAME = "scrapers.log"
 

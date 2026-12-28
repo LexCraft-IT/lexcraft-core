@@ -93,18 +93,30 @@
 ## The copies
 
 - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
-  (`measures_found`), one of the Garante's guidelines 30 days (`cache_manager.GUIDELINES_TTL`, G-886; a day in
-  the desktop app, `local_app.py`, whose copies cannot be removed from here), both counted from when the source was
-  read, never from a later writing. A guideline is one by the portal's kind, and only while that is not known (a
-  document's own page does not say it) by a title that begins with «Linee guida», an absence and a page of a search an hour, a failure never;
+  (`measures_found`), an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
   what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
-- **To remove one copy at once** (the Garante took a name out of a page, or corrected it), in the folder
+- **After its day a document is always read again at the source** (the owner, G-891). One of the Garante's
+  guidelines is also kept **in reserve** 30 days from its reading (`cache_manager.GUIDELINES_TTL`, G-886), and
+  that copy is served only when the source refuses, is in pause, asks for a robot check, fails, or has said
+  nothing for 8 seconds (`SILENCE`). The reading then goes on by itself and serves the next opening; who opens
+  the document meanwhile waits for that reading, so the site is asked nothing more than without a reserve.
+  - A guideline is one by the portal's kind, and only while that is not known (a document's own page does not
+    say it) by a title that begins with «Linee guida».
+  - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it. A
+    page the reader does not know is an error and shows no copy: it may be one the Garante emptied.
+  - A reading the owners suspended (`SOURCES_OFF`) shows no copy either.
+  - Only a caller that sends `X-Reserve-Copy: 1` is given a copy in reserve, and the answer then says so
+    (`copia`): it must show it as a copy, with `letto_il`. Any other caller (an app installed before, an AI's
+    tool, the dossiers) gets `fonte_non_raggiungibile`, as before.
+  - The desktop app's own service keeps nothing in reserve (`local_app.py`): a copy on a user's computer cannot be
+    removed from here.
+- **To remove the copies of one document at once** (the Garante took a name out of a page, or corrected it), in the folder
   `services/visualex` of the running service, with the web document number:
   `docker compose exec scrapers python -m visualex_api.services.authorities.forget 9677876`. It says
-  «copy removed» or «no copy was kept», or «NOT removed» and ends with 1 when the cache does not answer, and asks the site nothing: the next reader gets the page as it is
-  then. It does not reach the desktop app's own copies, which last a day, nor a search's page, which holds a title and an
-  extract and lasts an hour at most.
+  «copy removed» or «no copy was kept», or «NOT removed» and ends with 1 when the cache does not answer, and asks the
+  site nothing: the next reader gets the page as it is then. It does not reach the desktop app's own copies, which last
+  a day, nor a search's page, which holds a title and an extract and lasts an hour at most.
 - **When the source was read** is `letto_il` in the answer (ISO, UTC), kept with the copy: a text shown
   from a copy says its age. A copy made before the field existed has none.
 
@@ -119,7 +131,7 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`; `letto_il`), ambigua 200 (`candidati`), non_trovata 404
+  lines above the measure; `fonte: {nome, url}`; `letto_il`; `copia`, `rifiuto` or `silenzio`, only on a copy in reserve), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
   not tell an unknown number from one published as a file; `non_verificabile` when the
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the

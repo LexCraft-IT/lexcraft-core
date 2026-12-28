@@ -1,8 +1,9 @@
-"""Remove at once the kept copy of one document of the Garante: `python -m
+"""Remove at once the kept copies of one document of the Garante: `python -m
 visualex_api.services.authorities.forget <web document number>`.
 
-For the day the Garante takes a name out of a page, or corrects it: a guideline's copy would show the
-earlier text for up to thirty days (G-886). It deletes the copy and reads nothing: the next reader gets
+For the day the Garante takes a name out of a page, or corrects it: the day's copy would show the
+earlier text until the next reading, and a guideline's in reserve, up to thirty days, whenever the source does not
+answer (G-886, G-891). It deletes both and reads nothing: the next reader gets
 the page as it is then. It reaches the copies of this service only: those the desktop app keeps on its
 users' computers last a day.
 """

@@ -244,21 +244,6 @@ def documents_read(source):
     return [call[1] for call in source.calls if call[0] == "document"]
 
 
-@pytest.mark.parametrize("titolo, days", [
-    ("Linee guida cookie di prova - 10 giugno 2021", 30), ("LINEE  GUIDA di prova", 30),
-    ("Parere sulle linee guida di prova", 1), ("Provvedimento del 10 giugno 2021", 1), (None, 1)])
-async def test_a_guideline_s_copy_lasts_thirty_days_and_any_other_a_day(titolo, days):
-    source = FakeGarante([measure(1, "231", "2021-06-10", titolo)], [])
-    clock, cache = expiring()
-    one = resolver(source, cache=cache, clock=clock)
-    for clock["hour"] in (0, days * 24 - 1):
-        assert (await one.resolve(g(docweb=1))).esito == "trovata"
-    assert documents_read(source) == [1]
-    clock["hour"] = days * 24  # reading the copy did not renew it
-    await one.resolve(g(docweb=1))
-    assert documents_read(source) == [1, 1]
-
-
 @pytest.mark.parametrize("titolo", ["Linee guida di prova", "Provvedimento di prova"])
 async def test_a_copy_removed_by_hand_is_read_again_and_no_other(titolo):
     source = FakeGarante([measure(1, "231", "2021-06-10", titolo), measure(2, "232", "2021-06-10", titolo)], [])
@@ -290,49 +275,6 @@ def test_the_removal_command_refuses_what_is_not_a_web_document(argv):
     assert forget.main(argv) == 2
 
 
-async def test_a_document_the_search_calls_a_guideline_is_kept_as_one():
-    listed = garante.Card(1, "Provvedimento", "2021-06-10", "Linee guida")
-    source = FakeGarante([measure(1, "231", "2021-06-10")], [listed])
-    clock, cache = expiring()
-    one = resolver(source, cache=cache, clock=clock)
-    await one.resolve(g(docweb=1))                               # its own page does not say its kind
-    clock["hour"] = 2
-    await one.resolve(g(numero="231", data="2021-06-10"))        # the search does
-    clock["hour"] = 20 * 24
-    out = await one.resolve(g(docweb=1))
-    assert out.provvedimento.tipologia == "Linee guida" and documents_read(source) == [1]
-
-
-async def test_a_kind_learnt_later_counts_from_the_reading_and_is_kept():
-    for titolo in ("Provvedimento", "Linee guida di prova"):
-        listed = garante.Card(1, titolo, "2021-06-10", "Linee guida")
-        source = FakeGarante([measure(1, "231", "2021-06-10", titolo)], [listed])
-        clock, cache = expiring()
-        one = resolver(source, cache=cache, clock=clock)
-        await one.resolve(g(docweb=1))
-        clock["hour"] = 23
-        await one.resolve(g(numero="231", data="2021-06-10"))
-        clock["hour"] = 30 * 24 - 1
-        assert (await one.resolve(g(docweb=1))).provvedimento.tipologia == "Linee guida"
-        clock["hour"] = 30 * 24
-        await one.resolve(g(docweb=1))
-        assert documents_read(source) == [1, 1]
-
-
-async def test_a_document_the_portal_files_elsewhere_is_no_guideline_whatever_its_title():
-    listed = garante.Card(1, "Linee guida", "2021-06-10", "Parere del Garante")
-    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova - Parere")], [listed])
-    clock, cache = expiring()
-    one = resolver(source, cache=cache, clock=clock)
-    await one.resolve(g(docweb=1))                               # a guideline by its title
-    clock["hour"] = 48
-    await one.resolve(g(numero="231", data="2021-06-10"))        # the search says it is not: its day is over
-    assert documents_read(source) == [1, 1]
-    clock["hour"] = 48 + 24
-    await one.resolve(g(docweb=1))
-    assert documents_read(source) == [1, 1, 1]
-
-
 @pytest.mark.parametrize("broken", ["silent", "keeps"])
 async def test_a_copy_that_could_not_be_removed_is_never_said_removed(broken):
     class Broken(FakeStore):
@@ -346,29 +288,6 @@ async def test_a_copy_that_could_not_be_removed_is_never_said_removed(broken):
     await one.resolve(g(docweb=1))
     with pytest.raises(CacheNotWritten):
         await one.forget_document(1)
-
-
-async def test_a_guideline_answers_for_its_number_as_long_as_its_copy():
-    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova"), measure(2, "231", "2021-06-10")], [card(2)])
-    clock, cache = expiring()
-    one = resolver(source, cache=cache, clock=clock)
-    await one.resolve(g(docweb=1))
-    clock["hour"] = 20 * 24
-    out = await one.resolve(g(numero="231", data="2021-06-10"))
-    assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
-
-
-async def test_a_number_remembered_before_its_end_was_kept_is_written_again():
-    """An entry of the version before: no `fino`, so nothing says how long it still lasts."""
-    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [])
-    clock, cache = expiring()
-    one = resolver(source, cache=cache, clock=clock)
-    clock["hour"] = 10
-    await one.found.set(pages_key("112", 2023), {"docweb": [1, 2]})  # it ends at 34
-    clock["hour"] = 30
-    await one.resolve(g(docweb=1))                                   # its copy ends at 54
-    clock["hour"] = 35
-    assert (await one.resolve(g(numero="112", data="2023-03-30"))).esito == "ambigua"
 
 
 async def test_a_page_served_from_its_copy_is_remembered_for_its_number():
