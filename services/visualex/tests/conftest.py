@@ -1,20 +1,31 @@
+import ipaddress
 import os
 import socket
+import sys
 import tempfile
 from pathlib import Path
 
 import pytest
 
-# Before the service is imported: its caches on disk start empty and are thrown away. With those a run
-# before had left, a test that asked a source was answered from them here and by the network in CI.
-_DATA = tempfile.TemporaryDirectory(prefix="visualex-tests-", ignore_cleanup_errors=True)
-os.environ["VISUALEX_DATA_DIR"] = _DATA.name
 
-import aiohttp  # noqa: E402
+def pytest_configure(config):
+    """Before the service is imported: its caches on disk start empty and are thrown away. With those a run
+    before had left, a test that asked a source was answered from them here and by the network in CI. A run of
+    the live tests keeps the real ones: what is there is not asked of a source again."""
+    if not _runs_live(config.getoption("markexpr")):
+        config._visualex_data = tempfile.TemporaryDirectory(prefix="visualex-tests-", ignore_cleanup_errors=True)
+        os.environ["VISUALEX_DATA_DIR"] = config._visualex_data.name
+
+
+def _runs_live(markexpr: str) -> bool:
+    return "live" in markexpr and "not live" not in markexpr
+
+
+import aiohttp
 
 pytest_plugins = ("pytest_asyncio",)
 
-from visualex_api.tools.exceptions import NetworkError  # noqa: E402
+from visualex_api.tools.exceptions import NetworkError  # noqa: E402  (it does not read the data folder)
 
 #: What ThrottledHttpClient.request raises once its own retries are spent. A 404
 #: (DocumentNotFoundError) is not here: it means a moved endpoint, and fails a live test.
@@ -26,45 +37,92 @@ def skip_if_unreachable(source: str, exc: Exception) -> None:
     pytest.skip(f"{source} unreachable: {exc}")
 
 
-#: what a test asked of the network. The service answers without a source that is down, so a refusal alone
-#: would go unseen: the test fails when it ends.
+#: what was asked of the network. The service answers without a source that is down, so a refusal alone would
+#: go unseen: the test fails when it ends.
 _asked: list[str] = []
-_LOOPBACK = {None, "", "localhost", "127.0.0.1", "::1", "0.0.0.0", "::"}
+#: a `live` test is running, its fixtures included
+_live = False
+#: where each of these events of the interpreter holds the host, or the address, it is about
+_NETWORK_EVENTS = {"socket.getaddrinfo": 0, "socket.gethostbyname": 0, "socket.gethostbyaddr": 0,
+                   "socket.connect": 1, "socket.sendto": 1, "socket.sendmsg": 1}
+_THIS_COMPUTER = {"", "localhost", socket.gethostname().lower()}
 
 
 def _is_outside(host) -> bool:
-    return (host.decode() if isinstance(host, bytes) else host) not in _LOOPBACK
+    if host is None:
+        return False
+    name = (host.decode() if isinstance(host, (bytes, bytearray)) else str(host)).lower()
+    if name in _THIS_COMPUTER:
+        return False
+    try:
+        address = ipaddress.ip_address(name)
+    except ValueError:
+        return True
+    address = getattr(address, "ipv4_mapped", None) or address
+    return not (address.is_loopback or address.is_unspecified)
+
+
+def _refuse_the_network(event, args):
+    """Under every library, and for as long as the interpreter runs: a module's fixture, a thread that outlives
+    its test and a test that undoes its patches are held too."""
+    if event not in _NETWORK_EVENTS or _live:
+        return
+    host = args[_NETWORK_EVENTS[event]]
+    if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
+        if not isinstance(host, tuple):   # a socket file, or a datagram on a socket already connected
+            return
+        host = host[0]
+    if _is_outside(host):
+        _asked.append(host.decode() if isinstance(host, (bytes, bytearray)) else str(host))
+        raise socket.gaierror(f"the test suite has no network: {host}")
+
+
+sys.addaudithook(_refuse_the_network)
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item):
+    global _live
+    _live = item.get_closest_marker("live") is not None
+    yield
+    _live = False
+
+
+def _take_asked() -> list[str]:
+    asked = sorted(set(_asked))
+    _asked.clear()
+    return asked
+
+
+def pytest_sessionfinish(session):
+    """What was asked after the last test's own check: by a module's fixture as it closed, or by a thread."""
+    if asked := _take_asked():
+        print(f"\nthe suite asked the network for {asked} outside a test: serve a saved page")
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
 
 
 @pytest.fixture(autouse=True)
-def _no_network(request, monkeypatch):
+def _no_network():
     """No test leaves this computer, but those marked `live`. One that needs a source's page serves a saved
     one (`normattiva_pages`)."""
-    if request.node.get_closest_marker("live"):
-        yield
-        return
-    lookup, connect, connect_ex = socket.getaddrinfo, socket.socket.connect, socket.socket.connect_ex
-
-    def refuse(host):
-        _asked.append(str(host))
-        raise socket.gaierror(f"the test suite has no network: {host}")
-
-    def guarded_lookup(host, *args, **kwargs):
-        return refuse(host) if _is_outside(host) else lookup(host, *args, **kwargs)
-
-    def guarded(original):
-        def call(self, address):
-            return refuse(address[0]) if isinstance(address, tuple) and _is_outside(address[0]) else original(self, address)
-        return call
-
-    monkeypatch.setattr(socket, "getaddrinfo", guarded_lookup)
-    monkeypatch.setattr(socket.socket, "connect", guarded(connect))
-    monkeypatch.setattr(socket.socket, "connect_ex", guarded(connect_ex))
-    _asked.clear()
     yield
-    asked = sorted(set(_asked))
-    _asked.clear()
-    assert not asked, f"this test asked the network for {asked}: serve a saved page"
+    asked = _take_asked()
+    assert not asked, f"this test, or what ran just before it, asked the network for {asked}: serve a saved page"
+
+
+@pytest.fixture(autouse=True)
+def _shared_clients_start_anew(monkeypatch):
+    """The shared clients keep a session, locks and requests under way, which belong to the event loop of the
+    test that made them. In the next test's loop a request through them failed with «Event loop is closed»
+    before it reached the network, and `_no_network` never saw it."""
+    from visualex_api.services.authorities.http import authorities_http_client
+    from visualex_api.services.decisions.http import decisions_http_client
+    from visualex_api.services.http_client import ThrottledHttpClient, http_client
+
+    for client in (http_client, decisions_http_client, authorities_http_client):
+        new = ThrottledHttpClient()
+        for name in ("_session", "_session_lock", "_semaphores", "_request_locks", "_flights"):
+            monkeypatch.setattr(client, name, getattr(new, name))
 
 
 NORMATTIVA = Path(__file__).parent / "fixtures" / "normattiva"
