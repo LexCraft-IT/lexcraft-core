@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { Prisma } from '../lib/db';
 import { AppError } from '../middleware/errorHandler';
-import { refuseMeasureMark } from '../norms/markKeys';
+import { requireMarkContext } from '../norms/markKeys';
 
 // An offset the column holds (`Int`, PostgreSQL's integer): a larger one was refused by the database with a 500.
 const offset = z.number().int().min(0).max(2_147_483_647);
@@ -23,6 +23,10 @@ const createHighlightSchema = z.object({
   // here and takes the cut highlight's attribution, so a highlight taken from the Forum keeps its first author on both.
   // Null is no part, as before the field existed.
   splitFrom: z.string().guid().nullish(),
+  // Beside a mark on a measure of an authority, required there and stored nowhere else (`norms/markKeys.ts`).
+  contextBefore: z.string().nullish(),
+  contextAfter: z.string().nullish(),
+  textHash: z.string().nullish(),
 });
 
 // A highlight's colour and note; and its range (G-417, the owner's decision of 3 November 2026): the words it covers, in
@@ -37,6 +41,10 @@ const updateHighlightSchema = z
     text: boundedText(500_000, 'testo evidenziato').min(1).optional(),
     startOffset: offset.optional(),
     endOffset: offset.optional(),
+    // With the range, on a measure: the context and the fingerprint of the text the new words are in.
+    contextBefore: z.string().nullish(),
+    contextAfter: z.string().nullish(),
+    textHash: z.string().nullish(),
   })
   .superRefine((data, ctx) => {
     const given = [data.text, data.startOffset, data.endOffset].filter((v) => v !== undefined).length;
@@ -59,7 +67,7 @@ export const createHighlight = async (req: Request, res: Response) => {
   }
 
   const data = parseBody(createHighlightSchema, req.body);
-  refuseMeasureMark(data.normaKey);
+  const context = requireMarkContext(data.normaKey, true, data);
 
   // Check if bookmark exists and belongs to user (if bookmarkId provided)
   if (data.bookmarkId) {
@@ -108,6 +116,7 @@ export const createHighlight = async (req: Request, res: Response) => {
       color: data.color,
       startOffset: data.startOffset,
       endOffset: data.endOffset,
+      ...context,
       note: data.note,
       bookmarkId: data.bookmarkId || null,
       userId,
@@ -191,13 +200,16 @@ export const updateHighlight = async (req: Request, res: Response) => {
     throw new AppError(404, 'Highlight not found');
   }
 
+  // A range moved takes its context with it, or it would be looked for where it no longer is.
+  const context = data.text !== undefined ? requireMarkContext(existingHighlight.normaKey, true, data) : {};
+
   // The same row: its id, its owner and its first author (`originalAuthorId`, `sourceSuggestionId`) never change here.
   const highlight = await prisma.highlight.update({
     where: { id },
     data: {
       ...(data.color && { color: data.color }),
       ...(data.note !== undefined && { note: data.note }),
-      ...(data.text !== undefined && { text: data.text, startOffset: data.startOffset, endOffset: data.endOffset }),
+      ...(data.text !== undefined && { text: data.text, startOffset: data.startOffset, endOffset: data.endOffset, ...context }),
     },
     // As GET /highlights: the original author, for the web's AttributionChip (gotcha 21).
     include: { originalAuthor: { select: { id: true, username: true } } },

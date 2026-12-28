@@ -1,3 +1,4 @@
+import { readMeasureMarkKey } from '../norms/markKeys';
 import { postLegalApi, refusedUntil, SourceUnavailable } from '../norms/resolveReference';
 import { decisionKeyOf } from '../norms/resolveDecisions';
 import { isRecitalContent } from '../schemas/recitalEntry';
@@ -364,6 +365,12 @@ export function wireKeyOfEntry(itemType: string, content: unknown): string | nul
     if (itemType === 'sentenza') {
       const { _dossierMeta: _meta, ...stored } = content && typeof content === 'object' ? (content as Record<string, unknown>) : {};
       return wireNormaKey(decisionKeyOf(parseDecisionItemContent(stored)), '');
+    }
+    if (itemType === 'provvedimento') {
+      // The page its text is read from, never its number (`norms/markKeys.ts`); CONSOB takes no mark yet.
+      const { autorita, docweb } = (content ?? {}) as Record<string, unknown>;
+      const key = `${autorita}:docweb:${docweb}`;
+      return readMeasureMarkKey(key) ? wireNormaKey(key, '') : null;
     }
   } catch {
     // An entry that names nothing readable takes no anchors.

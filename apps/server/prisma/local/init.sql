@@ -224,10 +224,14 @@ CREATE TABLE "annotations" (
     "updated_at" DATETIME NOT NULL,
     "source_suggestion_id" TEXT,
     "original_author_id" TEXT,
+    "context_before" TEXT,
+    "context_after" TEXT,
+    "text_hash" TEXT,
     CONSTRAINT "annotations_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "annotations_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "annotations_source_suggestion_id_fkey" FOREIGN KEY ("source_suggestion_id") REFERENCES "environment_suggestions" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
-    CONSTRAINT "annotations_original_author_id_fkey" FOREIGN KEY ("original_author_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE
+    CONSTRAINT "annotations_original_author_id_fkey" FOREIGN KEY ("original_author_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "annotations_context_check" CHECK (("context_before" IS NULL) = ("text_hash" IS NULL) AND ("context_after" IS NULL) = ("text_hash" IS NULL) AND ("text_hash" IS NULL OR length("text_hash") = 64))
 );
 
 -- CreateTable
@@ -258,10 +262,14 @@ CREATE TABLE "highlights" (
     "note_edited_at" DATETIME,
     "note_edited_by" TEXT,
     "kind" TEXT NOT NULL DEFAULT 'mark',
+    "context_before" TEXT,
+    "context_after" TEXT,
+    "text_hash" TEXT,
     CONSTRAINT "highlights_user_id_fkey" FOREIGN KEY ("user_id") REFERENCES "users" ("id") ON DELETE CASCADE ON UPDATE CASCADE,
     CONSTRAINT "highlights_bookmark_id_fkey" FOREIGN KEY ("bookmark_id") REFERENCES "bookmarks" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "highlights_source_suggestion_id_fkey" FOREIGN KEY ("source_suggestion_id") REFERENCES "environment_suggestions" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
     CONSTRAINT "highlights_original_author_id_fkey" FOREIGN KEY ("original_author_id") REFERENCES "users" ("id") ON DELETE SET NULL ON UPDATE CASCADE,
+    CONSTRAINT "highlights_context_check" CHECK (("context_before" IS NULL) = ("text_hash" IS NULL) AND ("context_after" IS NULL) = ("text_hash" IS NULL) AND ("text_hash" IS NULL OR length("text_hash") = 64)),
     CONSTRAINT "highlights_assistant_mark_check" CHECK ("created_by_client_id" IS NULL OR ("dossier_item_id" IS NOT NULL AND "assistant_text" IS NOT NULL AND "assistant_start_offset" IS NOT NULL)),
     CONSTRAINT "highlights_assistant_note_check" CHECK (("assistant_note" IS NULL OR "created_by_client_id" IS NOT NULL) AND (("note_state" IS NULL) = ("assistant_note" IS NULL))),
     CONSTRAINT "highlights_gloss_colour_check" CHECK (("kind" = 'gloss') = ("color" IS NULL)),

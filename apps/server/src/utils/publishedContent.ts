@@ -16,6 +16,7 @@
  * items published before this filter answer only what it allows, with no row rewritten.
  */
 import { AppError } from '../middleware/errorHandler';
+import { markContext } from '../norms/markKeys';
 import { sourceUrl } from '../schemas/normEntry';
 import { rebuildEntry } from './environmentDossiers';
 import { MAX_ITEMS_PER_DOSSIER } from './dossierCaps';
@@ -99,6 +100,14 @@ function annotation(row: unknown, id: string): Check<Json> {
     out.anchorText = anchor;
     out.startOffset = start;
   }
+  return withContext(row, out, out.anchorText !== undefined);
+}
+
+/** A mark on a measure travels with its context, or not at all (`norms/markKeys.ts`); any other as it is. */
+function withContext(row: Json, out: Json, anchored: boolean): Check<Json> {
+  const read = markContext(`${String(out.normaKey)}${ARTICLE_SEPARATOR}${String(out.articleId)}`, anchored, row);
+  if (!read.ok) return { ok: false, reason: read.reason };
+  if (read.context.textHash !== null) Object.assign(out, read.context);
   return { ok: true, value: out };
 }
 
@@ -116,7 +125,7 @@ function highlight(row: unknown, id: string): Check<Json> {
     if (start === undefined) return { ok: false, reason: 'posizione non valida' };
     out.startOffset = start;
   }
-  return { ok: true, value: out };
+  return withContext(row, out, true);
 }
 
 function searchParams(value: unknown, keys: readonly string[]): Check<Json> {
