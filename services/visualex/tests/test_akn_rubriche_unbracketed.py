@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from visualex_api.services.akn_parser import comparable_article_key, normalize_article_key, parse_akn
+from tests.conftest import act_index_page
 
 FIXTURES = Path(__file__).parent / "fixtures" / "akn"
 
@@ -148,7 +149,7 @@ class TestRepeatedNumberIsLinear:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("asked", ["135-sexdecies", "135 sex decies", "135-sexiesdecies"])
-async def test_a_split_ordinal_only_in_an_annex_is_read_there(asked):
+async def test_a_split_ordinal_only_in_an_annex_is_read_there(asked, normattiva_pages):
     """The smart lookup compares the same keys as the existence check: the tree's
     «135 sex decies» in annex 1 is the request's «135-sexdecies» (or its other
     spelling), so the request goes to the annex, not to the dispositivo's art. 1."""
@@ -158,6 +159,7 @@ async def test_a_split_ordinal_only_in_an_annex_is_read_there(asked):
                 {"number": None, "label": "Dispositivo", "article_count": 1, "article_numbers": ["1"]},
                 {"number": "1", "label": "Allegato 1", "article_count": 1, "article_numbers": ["135 sex decies"]},
             ]})
+    normattiva_pages["decreto.legislativo:2020-01-01;5"] = act_index_page(tree)
     ctrl = NormaController.__new__(NormaController)
     with patch("app.get_tree", new=AsyncMock(return_value=tree)):
         found = await ctrl.create_norma_visitata_from_data(
