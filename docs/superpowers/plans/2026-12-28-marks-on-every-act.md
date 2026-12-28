@@ -18,25 +18,30 @@ someone who did not write it; the web's after the core's it reads. Migrations ar
 
 **Stop.** The orchestrator shows the design to both owners.
 
-## Phase 2 — the Garante and CONSOB
+## Phase 2 — the Garante
 
 | # | Repository | What | Waits for |
 |---|---|---|---|
-| 3 | core | Where a document with no register line begins (spec §6); the parts and headings as ranges beside the text; the frozen values set once more, on the real pages | the design, B |
+| 3 | core | Where a document with no register line begins (spec §6); the parts and headings as ranges beside the text; the frozen values set once more, on the real pages. The characters served change, so `CACHE_VERSION` goes up: a copy kept with the old text is not served | the design, B |
 | 4 | contracts | `sources/mark-keys.json`; measures in `contract/anchors.json`, with the cases of spec §5. Additions only: a minor | the design, A |
-| 5 | core | `/fetch_measure` answers the text's SHA-256; the migration (three columns, two tables, and the local schema); the server's checks; export, import, trash, environments, study import | 4, a reserved migration |
+| 5 | core | `/fetch_measure` answers the SHA-256 of the **projection** (`html_text.projection`, UTF-8; not of the text as served, which is what `testo_sha256` means elsewhere); the migration (three columns, two tables, and the local schema); the checks on creation and on a change of range; every place that carries marks (spec §4), `wireKeyOfEntry` first: it answers null for a measure today, so «Esporta tutto» and a practice's folder would leave its marks out | 4, D, a reserved migration |
 | 6 | web | The common surface taken out of `DecisionReadingSurface`; nothing changes on screen, the decisions' tests untouched | the design |
-| 7 | web | Highlights and notes on a measure, the list of those not found, the measure's name in the Cronologia, in ⌘K and wherever a mark names its act. **From this merge the text is frozen** | 3, 5, 6, A, B |
+| 7 | web | Highlights and notes on a measure, the list of those not found, the list when there is no text, the filter of what leaves the account (`decisionAnchorsTravel.ts`), the dossier's PDF. In the Cronologia and in ⌘K the act is named by what its key says, «doc. web n. …». **From this merge the Garante's text is frozen**, and root rule 23 says so, with the exception of A if it is given | 3, 5, 6, A, B |
 | 8 | core, web | A guideline opens on its text, the adopting measure folded above (G-869) | 3, 7 |
-| 9 | core, then web | Glosses: the target `measure` (a migration), the Forum's lists and links | 7 |
+| 9 | core, then web | Glosses: the target `measure` (a migration), placed by spec §5, the Forum's lists and links | 7, A |
 
 Alone, whenever C is answered: the life of a guideline's copy (core).
 
-Step 7 is released only after step 5 is online: an older server would store the marks without their context.
+Step 7 is released only after step 5 is online: an older server would store the marks without their context. A release of
+the desktop app carries both or neither.
 
 ## Phase 3 — the others, each a pull request on the same surface
 
-Recitals (PR 4a and 4b of `2026-11-17-eu-recitals.md`, on the common surface), then the Massimario, once it is known how a
+CONSOB first: one real page is at hand and no change of its site was ever simulated, so its text is not frozen with the
+Garante's. Its step repeats the measure of spec §2 and makes the dossier entry keep the page of a numbered act, which the
+web leaves out today.
+
+Then the recitals (PR 4a and 4b of `2026-11-17-eu-recitals.md`, on the common surface), and the Massimario, once it is known how a
 rebuild of its archive changes the text. The test of spec §7 («no source without a key») comes with the last of them.
 
 Saving a part of an act (norms and decisions included) and the Garante's PDFs are plans of their own.
@@ -46,9 +51,12 @@ Saving a part of an act (norms and decisions included) and the Garante's PDFs ar
 - **3** The frozen projections, synthetic and real (`_local`); a link added at every place above the text moves no
   character; a range never changes the text.
 - **4** The contract's comparison says «minor»; the cases: same text, moved once, repeated, withdrawn, spaces changed.
-- **5** A mark on these keys without its context, or with a malformed key, is refused; the marks of articles and decisions
-  are answered as today; an export imported again gives the same rows, on both databases.
+- **5** An anchored mark on these keys without its context, or with a malformed key, is refused, a free note is not; a
+  change of range without the three fields is refused; each batch leaves an incomplete mark out and counts it; the marks
+  of articles and decisions are answered as today. The app's «Esporta tutto», imported again, gives the same rows; online,
+  where an account is exported and never imported, the export holds the three fields.
 - **6** No test of a decision changes.
-- **7** The text nodes spell the projection with marks and signs on; drawn plus listed is stored; a browser pass at 1280
+- **7** The text nodes spell the projection with marks and signs on; drawn plus listed is stored, with a text and without; a mark that §5 lists never travels; a highlight cut in two has the
+  context of each part; a browser pass at 1280
   and 390 px, light and dark, on synthetic «[PROVA]» data.
 - **9** The three targets each refuse the other two's fields; moderation and withdrawal as on a decision.
