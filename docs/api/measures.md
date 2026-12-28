@@ -100,7 +100,8 @@
   guidelines is also kept **in reserve** 30 days from its reading (`cache_manager.GUIDELINES_TTL`, G-886), and
   that copy is served only when the source refuses, is in pause, asks for a robot check, fails, or has said
   nothing for 8 seconds (`SILENCE`). The reading then goes on by itself and serves the next opening. A document is
-  read once for all who want it at the same moment, so the site is asked nothing more than without a reserve.
+  read once for all who want it at the same moment, so the site is asked nothing more than without a reserve, but
+  for a reader who leaves before the answer: the reading then ends all the same.
   - A guideline is one by the portal's kind, and only while that is not known (a document's own page does not
     say it) by a title that begins with «Linee guida». A kind a search said is remembered with the reserve.
   - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it, and so

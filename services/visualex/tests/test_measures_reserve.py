@@ -281,6 +281,31 @@ async def test_a_page_the_search_no_longer_lists_loses_its_copy():
             await one.resolve(g(**by), reserve=True)
 
 
+async def test_a_page_that_could_not_be_read_is_still_one_of_its_number_s():
+    site, one, clock = await opened(guideline(1), guideline(2), hour=0)
+    await one.resolve(g(docweb=2))
+    clock["hour"] = 2 * DAY
+    for site.error, by in ((garante.SourceChanged("x"), BY_PAGE), (REFUSAL, BY_NUMBER)):
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(**by), reserve=True)
+
+
+async def test_a_page_gone_that_was_no_guideline_does_not_block_its_number():
+    site, one, clock = await opened(guideline(1), guideline(2, titolo="Provvedimento"), cards=[card(1)], hour=0)
+    await one.resolve(g(docweb=2))
+    del site.documents[2]
+    clock["hour"] = 2 * DAY
+    assert (await one.resolve(g(**BY_NUMBER), reserve=True)).copia is None  # the source: one page
+    clock["hour"], site.error = 4 * DAY, REFUSAL
+    assert (await one.resolve(g(**BY_NUMBER), reserve=True)).provvedimento.docweb == 1
+
+
+async def test_who_reads_together_does_not_share_what_each_adds():
+    site, one, _ = await opened()
+    two = await asyncio.gather(one._read_once(1), one._read_once(1))
+    assert two[0] == two[1] and two[0] is not two[1] and documents_read(site) == [1]
+
+
 async def test_a_list_not_seen_whole_removes_no_copy():
     site, one, clock = await opened()
     site.total = 12

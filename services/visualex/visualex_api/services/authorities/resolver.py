@@ -288,11 +288,13 @@ class MeasureResolver:
             self._reading[docweb] = (reading, waiting)
         waiting.append(None)
         try:
-            measure = await asyncio.shield(reading)
+            await asyncio.wait({reading})  # not `shield`: it logs a failure nobody waits for, with the address asked
+            measure = reading.result()
         finally:
             waiting.pop()
             if reading.done() or not waiting:
-                reading.cancel()
+                if not reading.cancel() and not reading.cancelled():
+                    reading.exception()  # looked at, so that asyncio does not log it when the last reader left
                 if (self._reading.get(docweb) or (None,))[0] is reading:
                     del self._reading[docweb]
         return replace(measure) if measure is not None else None  # each caller adds the kind it knows
@@ -304,10 +306,10 @@ class MeasureResolver:
             measure = await self.garante.document(docweb)
         except (NetworkError, ValueError) as exc:
             if isinstance(exc, ValueError) or exc.status_code in (410, 451):
-                await self._drop_reserve(docweb)
+                await self.found.delete(reserve_key(docweb))
             raise
         if measure is None:
-            await self._drop_reserve(docweb)
+            await self.found.delete(reserve_key(docweb))
             return None
         measure.letto_il = self._read_at()
         # kept here too: whoever asked may have gone
@@ -335,23 +337,22 @@ class MeasureResolver:
         else:
             await self.found.delete(reserve_key(measure.docweb))
 
-    async def _drop_reserve(self, docweb: int) -> None:
-        """No copy outlives the page: delete it, and its place among its number's pages."""
-        kept = await self.found.get(reserve_key(docweb))
-        await self.found.delete(reserve_key(docweb))
-        identita = Measure.from_dict(kept).identita if kept is not None else None
-        if identita is not None and identita.numero is not None:
-            pages = reserve_pages_key(identita.numero, identita.data[:4])
-            known = (await self.found.get(pages) or {}).get("docweb", [])
-            await self.found.set(pages, {"docweb": [page for page in known if page != docweb]}, ttl=cache_manager.GUIDELINES_TTL)
-
     async def _drop_unlisted(self, ref: Reference, matching: dict[int, Measure]) -> None:
         """The portal showed its whole list for a number: a copy in reserve of a page that is not in it, nor
-        opened within the day, may be of one taken away."""
-        for docweb in (await self.found.get(reserve_pages_key(ref.numero, ref.year())) or {}).get("docweb", []):
-            kept = await self.found.get(reserve_key(docweb))
-            if docweb not in matching and kept is not None and _matches(Measure.from_dict(kept).identita, ref):
-                await self._drop_reserve(docweb)
+        opened within the day, may be of one taken away. The number's pages are now those found."""
+        key = reserve_pages_key(ref.numero, ref.year())
+        pages = (await self.found.get(key) or {}).get("docweb", [])
+        gone = [docweb for docweb in pages if docweb not in matching and await self._is_not_another(docweb, ref)]
+        for docweb in gone:
+            await self.found.delete(reserve_key(docweb))
+        if gone:
+            await self.found.set(key, {"docweb": [docweb for docweb in pages if docweb not in gone]},
+                                 ttl=cache_manager.GUIDELINES_TTL)
+
+    async def _is_not_another(self, docweb: int, ref: Reference) -> bool:
+        """Whether a page known for the number may be the one asked for: a copy that bears another day is not."""
+        kept = await self.found.get(reserve_key(docweb))
+        return kept is None or _matches(Measure.from_dict(kept).identita, ref)
 
     async def _reserve_for(self, ref: Reference) -> Measure | None:
         """The one copy in reserve that is what is asked for. A page the request names answers alone: when it
@@ -387,7 +388,8 @@ class MeasureResolver:
         # looked for again: since the question was put, the copy may have been corrected, or removed
         copy = await self._reserve_for(ref) if why else None
         if copy is None:
-            return await asyncio.shield(lookup)  # as without a reserve: its error, or its answer when it comes
+            await asyncio.wait({lookup})  # as without a reserve: its error, or its answer when it comes
+            return lookup.result()
         log.info("Measure served from the reserve", fonte=GARANTE, why=why)
         return Outcome("trovata", copy, copia=why)
 
