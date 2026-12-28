@@ -31,10 +31,24 @@ means that its readings are done.
 | 8 | core, web | A guideline opens on its text, the adopting measure folded above (G-869) | 3, 7 |
 | 9 | core, then web | Glosses on a **Garante** measure: the target `measure` (a migration), placed by spec §5, the Forum's lists and links | 7 |
 
-Alone, at any time: a guideline's copy is kept 30 days (C, core).
+Alone, at any time: a guideline's copy is kept 30 days (C, core #1117), with a command that removes one copy at once and
+the day the source was read in the answer (`letto_il`). The web shows it at the foot of the measure, beside the source's
+name, with step 7 or before.
 
 Step 7 is released only after step 5 is online: an older server would store the marks without their context. A release of
 the desktop app carries both or neither.
+
+### State, 28 December 2026
+
+| Step | Where |
+|---|---|
+| 1 | core #1116 |
+| 2 | core #1115 |
+| 3 | not begun: it waits for the readings of B |
+| 4 | contracts #32 (2.5.0) |
+| C | core #1117 |
+| 5 | not begun: it needs contracts #32 on `develop` (the core pins a commit of it) and the answer to question D. The migration's name, `20261228120000_measure_mark_context`, and its local twin are reserved |
+| 6 to 9 | not begun |
 
 ## Phase 3 — the others, each a pull request on the same surface
 
