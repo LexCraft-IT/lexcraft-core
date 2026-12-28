@@ -12,7 +12,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from visualex_api.services import http_client as hc
-from visualex_api.services.authorities.http import SiteGate, is_bot_check
+from visualex_api.services.authorities.http import _BOT_CHECK_MAX, SiteGate, is_bot_check
 from visualex_api.services.decisions.http import USER_AGENT
 from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 
@@ -193,7 +193,10 @@ async def test_any_other_page_is_handed_to_the_reader(client, page):
 
 
 def test_the_recognition_is_quick_on_a_hostile_page():
+    packed = BOT_CHECK[:BOT_CHECK.index("(p,a,c,k,e,d)") + 13]
+    pages = ("<html>" + " " * 15_000 + "x", packed + "<script" * 2_000, packed + "<" * 15_000, "<html><head></head><body>" * 700)
     start = time.perf_counter()
-    for page in ("<html>" + " " * 60_000, BOT_CHECK[:120] + "<script" * 8_000, "<html><head></head><body>" * 2_500):
+    for page in pages:
+        assert len(page) <= _BOT_CHECK_MAX  # or the length alone would answer
         assert not is_bot_check(page)
     assert time.perf_counter() - start < 0.5
