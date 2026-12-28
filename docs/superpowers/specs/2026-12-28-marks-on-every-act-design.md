@@ -114,6 +114,17 @@ The measure's page keeps its place, its frontispiece and its commands. It gains 
 selection's popup (highlight, note, gloss, copy), the bar over the text, the signs, «A margine» with the same voices, the
 list of the marks not found. No new gesture, no new control.
 
+The text itself keeps the look the measure's page has today. A prototype drawn with the decisions' own component (28
+December 2026, invented data) showed three differences, none of them wanted on a measure:
+
+- no «Testo» label over the text: it names a decision's block, and a measure has one text;
+- no indent at the left: the text starts at the edge of the heading and the commands above it;
+- today's spacing between lines and paragraphs, not the decisions' tighter one, and a line end of the source still
+  shown as a line end.
+
+Beside the text «A margine» opens only where there is room, as on a decision: at 1280 px it starts closed, and its button
+in the bar opens it.
+
 One component, not a copy: `DecisionReadingSurface` is split into the common surface (text, marks, margin, bar) and a
 decision's own part (blocks, key passages, citations). A measure is a second adapter: key, label, projection, blocks,
 renderer. The split comes first and alone, with the decisions' tests unchanged.
