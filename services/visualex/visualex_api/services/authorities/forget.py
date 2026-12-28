@@ -12,14 +12,18 @@ import asyncio
 import sys
 
 from .model import MAX_DOCWEB
-from .resolver import get_measure_resolver
+from .resolver import CacheNotWritten, get_measure_resolver
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 1 or not argv[0].isascii() or not argv[0].isdigit() or not 1 <= int(argv[0]) <= MAX_DOCWEB:
         print("usage: python -m visualex_api.services.authorities.forget <web document number>", file=sys.stderr)
         return 2
-    had = asyncio.run(get_measure_resolver().forget_document(int(argv[0])))
+    try:
+        had = asyncio.run(get_measure_resolver().forget_document(int(argv[0])))
+    except CacheNotWritten:
+        print("NOT removed: the cache does not answer or cannot be written", file=sys.stderr)
+        return 1
     print("copy removed" if had else "no copy was kept")
     return 0
 

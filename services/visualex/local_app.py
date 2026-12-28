@@ -211,7 +211,7 @@ async def serve(app: App, sock: socket.socket, stopped: asyncio.Event, ready: Ca
 
 
 def build_app(cache_max_mb: int) -> App:
-    """The service with the computer's limits, set before `app` is imported: a cache takes its lifetime when it is made."""
+    """The service with the computer's limits."""
     from visualex_api.tools import cache_manager
 
     cache_manager.NORMATTIVA_CACHE_MAX_BYTES = cache_max_mb * 1024 * 1024

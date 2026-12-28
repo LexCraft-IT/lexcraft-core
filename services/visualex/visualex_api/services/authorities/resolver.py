@@ -30,6 +30,7 @@ from typing import Any
 
 import structlog
 
+from ...tools import cache_manager
 from ...tools.cache_manager import get_cache_manager
 from ...tools.exceptions import DocumentNotFoundError, NetworkError
 from ...tools.failure_log import failure
@@ -41,10 +42,11 @@ from .model import CONSOB, GARANTE, Identity, Measure, Reference
 log = structlog.get_logger()
 
 FOUND_NS, ABSENT_NS, SEARCH_NS = "measures_found", "measures_absent", "measures_search"
-GUIDELINES_NS = "measures_guidelines"
-MEASURE_NAMESPACES = (FOUND_NS, GUIDELINES_NS, ABSENT_NS, SEARCH_NS)
-#: a guideline by the portal's kind, or, opened by its number alone (its own page does not say its
-#: kind), by how its title begins: a «Parere sulle linee guida» is not one
+MEASURE_NAMESPACES = (FOUND_NS, ABSENT_NS, SEARCH_NS)
+#: how long a copy lasts; a guideline of the Garante's, `cache_manager.GUIDELINES_TTL`
+MEASURE_TTL = 24 * 3600
+#: a guideline by the portal's kind; only while that is not known (a document's own page does not say
+#: it) by how its title begins
 _GUIDELINE = re.compile(r"\s*linee\s+guida\b", re.IGNORECASE)
 # Bump when the shape of what is kept changes, so copies made before are not served again.
 CACHE_VERSION = "v1"
@@ -63,6 +65,10 @@ MAX_LIST_PAGES = 3
 GARANTE_REGISTER_FROM = 2012
 BOLLETTINO_SEEN_FROM = 2020
 _SOURCE_ERRORS = (NetworkError, DocumentNotFoundError, asyncio.TimeoutError, ValueError, OSError)
+
+
+class CacheNotWritten(Exception):
+    """The cache does not answer, or keeps what it was told to delete."""
 
 
 class SourceUnavailable(Exception):
@@ -136,8 +142,7 @@ def pages_key(numero: str, year: int | str | None) -> str:
 
 
 def is_guideline(measure: Measure) -> bool:
-    return measure.autorita == GARANTE and any(
-        _GUIDELINE.match(words) for words in (measure.tipologia, measure.titolo) if words)
+    return measure.autorita == GARANTE and bool(_GUIDELINE.match(measure.tipologia or measure.titolo or ""))
 
 
 def identity_key(identita: Identity) -> str:
@@ -154,7 +159,6 @@ class MeasureResolver:
         self.today, self.now = today, now
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
-        self.guidelines = manager.get_persistent(GUIDELINES_NS)
         self.absent = manager.get_persistent(ABSENT_NS)
 
     async def _source(self, fonte: str, timeout: float, call: Callable[[], Awaitable[Any]]) -> Any:
@@ -176,66 +180,76 @@ class MeasureResolver:
         """The document of a web document number, from the copy or the portal. A kind the search
         gave is added to it: a document's own page does not say its kind."""
         key = garante_document_key(docweb)
-        lasting = await self.guidelines.get(key)
-        cached = lasting or await self.found.get(key)
+        cached = await self.found.get(key)
         if cached is not None:
             measure = Measure.from_dict(cached)
             learnt = bool(tipologia and not measure.tipologia)
-            if learnt:
-                measure.tipologia = tipologia
-            # a guideline's copy is not written again for its kind alone: its thirty days would start over
-            renewed = learnt and lasting is None
-            if renewed:
-                await self._copies(measure).set(key, measure.to_dict())
-            await self._remember_page(measure, renewed)
-            return measure
-        if await self.absent.get(key) is not None:
+            measure.tipologia = measure.tipologia or tipologia
+            left = self._left(measure)
+            if left is None or left > 0:  # else the kind just learnt gives it a shorter life, already over
+                if learnt and left is not None:
+                    await self.found.set(key, measure.to_dict(), ttl=left)
+                await self._remember_page(measure)
+                return measure
+        elif await self.absent.get(key) is not None:
             return None
         measure = await self.garante.document(docweb)
         if measure is None:
+            if cached is not None:
+                await self.found.delete(key)  # its life was over
             await self.absent.set(key, True)
             return None
         measure.letto_il = self._read_at()
         measure.tipologia = measure.tipologia or tipologia
-        await self._copies(measure).set(key, measure.to_dict())
-        await self._remember_page(measure, True)
+        await self.found.set(key, measure.to_dict(), ttl=self._left(measure))
+        await self._remember_page(measure)
         return measure
 
     def _read_at(self) -> str:
         return self.now().isoformat(timespec="seconds")
 
-    async def forget_document(self, docweb: int) -> bool:
-        """Delete the kept copy of a Garante document, of either lifetime; whether there was one. The
-        next reader is served the page as the portal shows it then."""
-        key, had = garante_document_key(docweb), False
-        for store in (self.found, self.guidelines):
-            had = await store.get(key) is not None or had
-            await store.delete(key)
-        return had
+    def _left(self, measure: Measure) -> int | None:
+        """The seconds a copy still lasts, counted from when its source was read and never from a later
+        writing; None for a copy made before that moment was kept with it."""
+        if measure.letto_il is None:
+            return None
+        lifetime = cache_manager.GUIDELINES_TTL if is_guideline(measure) else MEASURE_TTL
+        return int(lifetime - (self.now() - datetime.fromisoformat(measure.letto_il)).total_seconds())
 
-    def _copies(self, measure: Measure) -> Any:
-        """Where a document's copy is kept: a guideline's for longer."""
-        return self.guidelines if is_guideline(measure) else self.found
-
-    async def _opened(self, key: str) -> list[int]:
-        """The pages already opened under a number and a year (`pages_key`), of either lifetime."""
-        pages: list[int] = []
-        for store in (self.found, self.guidelines):
-            pages += (await store.get(key) or {}).get("docweb", [])
-        return list(dict.fromkeys(pages))
-
-    async def _remember_page(self, measure: Measure, renewed: bool) -> None:
+    async def _remember_page(self, measure: Measure) -> None:
         """A page opened by its web document answers for its number too, even one the portal's search
-        does not list. Written again whenever the page's copy is (`renewed`), so it never ends before
-        the copy; a page served from its copy puts back an entry that was lost."""
+        does not list. The memory never ends before the last of its pages' copies (`fino`)."""
         identita = measure.identita
         if identita is None or identita.numero is None:
             return
-        key = pages_key(identita.numero, identita.data[:4])
-        store = self._copies(measure)
-        pages = (await store.get(key) or {}).get("docweb", [])
-        if renewed or measure.docweb not in pages:
-            await store.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
+        key, now = pages_key(identita.numero, identita.data[:4]), self.now().timestamp()
+        kept = await self.found.get(key) or {}
+        pages = kept.get("docweb", [])
+        left = self._left(measure)
+        until = now + (MEASURE_TTL if left is None else left)
+        known_until = kept.get("fino", now + MEASURE_TTL if pages else 0)
+        if measure.docweb not in pages or until > known_until + 1:
+            fino = max(until, known_until)
+            await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb])), "fino": fino},
+                                 ttl=max(1, int(fino - now)))
+
+    async def forget_document(self, docweb: int) -> bool:
+        """Delete the kept copy of a Garante document; whether there was one. Raises `CacheNotWritten`
+        when the cache does not answer or the copy is still there: never «removed» on trust. The next
+        reader is served the page as the portal shows it then."""
+        key, probe = garante_document_key(docweb), f"{CACHE_VERSION}:probe"
+        try:
+            await self.found.set(probe, True, ttl=60)
+            answers = await self.found.get(probe) is not None
+        except OSError as exc:
+            raise CacheNotWritten from exc
+        if not answers:
+            raise CacheNotWritten
+        had = await self.found.get(key) is not None
+        await self.found.delete(key)
+        if await self.found.get(key) is not None:
+            raise CacheNotWritten
+        return had
 
     async def _garante(self, ref: Reference) -> Outcome:
         if not ref.numbered:
@@ -247,7 +261,7 @@ class MeasureResolver:
         known = await self.found.get(key)
         # the search found none a little while ago
         absent = not known and await self.absent.get(key) is not None
-        opened = await self._opened(pages_key(ref.numero, ref.year()))
+        opened = (await self.found.get(pages_key(ref.numero, ref.year())) or {}).get("docweb", [])
         if absent and not opened and not ref.docweb:
             return Outcome("non_trovata", motivo="inesistente")
         searched = False

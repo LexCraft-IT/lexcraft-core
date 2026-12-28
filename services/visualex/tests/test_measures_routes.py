@@ -20,7 +20,7 @@ class Store(dict):
     async def get(self, key):
         return super().get(key)
 
-    async def set(self, key, value):
+    async def set(self, key, value, ttl=None):
         self[key] = value
 
 
