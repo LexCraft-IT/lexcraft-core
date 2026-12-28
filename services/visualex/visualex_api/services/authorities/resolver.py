@@ -1,7 +1,8 @@
 """One reference in, one outcome out (design 2026-12-12 §4).
 
 - **Read on request, kept briefly, no archive** (the owner, G-531): a document read is kept 24
-  hours, an absence 1 hour, an error never. `sweep_measure_caches` deletes what expired, since a
+  hours, one of the Garante's guidelines 30 days (the owner, G-886: they are few and seldom
+  change), an absence 1 hour, an error never. `sweep_measure_caches` deletes what expired, since a
   copy holds a whole text with the names the authority published in it.
 - **A source that cannot be reached is never «not found»**: a refusal, a timeout or a page the
   reader does not know raises `SourceUnavailable`.
@@ -21,6 +22,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -39,7 +41,11 @@ from .model import CONSOB, GARANTE, Identity, Measure, Reference
 log = structlog.get_logger()
 
 FOUND_NS, ABSENT_NS, SEARCH_NS = "measures_found", "measures_absent", "measures_search"
-MEASURE_NAMESPACES = (FOUND_NS, ABSENT_NS, SEARCH_NS)
+GUIDELINES_NS = "measures_guidelines"
+MEASURE_NAMESPACES = (FOUND_NS, GUIDELINES_NS, ABSENT_NS, SEARCH_NS)
+#: a guideline by the portal's kind, or, opened by its number alone (its own page does not say its
+#: kind), by how its title begins: a «Parere sulle linee guida» is not one
+_GUIDELINE = re.compile(r"\s*linee\s+guida\b", re.IGNORECASE)
 # Bump when the shape of what is kept changes, so copies made before are not served again.
 CACHE_VERSION = "v1"
 #: a lookup is a search and the pages of its candidates, each behind the site's gate
@@ -125,6 +131,11 @@ def pages_key(numero: str, year: int | str | None) -> str:
     return ":".join((CACHE_VERSION, "pages", GARANTE, numero, str(year or "-")))
 
 
+def is_guideline(measure: Measure) -> bool:
+    return measure.autorita == GARANTE and any(
+        _GUIDELINE.match(words) for words in (measure.tipologia, measure.titolo) if words)
+
+
 def identity_key(identita: Identity) -> str:
     return reference_key(Reference(identita.autorita, numero=identita.numero, data=identita.data,
                                    tipo=identita.tipo))
@@ -138,6 +149,7 @@ class MeasureResolver:
         self.today = today
         manager = cache or get_cache_manager()
         self.found = manager.get_persistent(FOUND_NS)
+        self.guidelines = manager.get_persistent(GUIDELINES_NS)
         self.absent = manager.get_persistent(ABSENT_NS)
 
     async def _source(self, fonte: str, timeout: float, call: Callable[[], Awaitable[Any]]) -> Any:
@@ -159,13 +171,17 @@ class MeasureResolver:
         """The document of a web document number, from the copy or the portal. A kind the search
         gave is added to it: a document's own page does not say its kind."""
         key = f"{CACHE_VERSION}:doc:{GARANTE}:{docweb}"
-        cached = await self.found.get(key)
+        lasting = await self.guidelines.get(key)
+        cached = lasting or await self.found.get(key)
         if cached is not None:
             measure = Measure.from_dict(cached)
-            renewed = bool(tipologia and not measure.tipologia)
-            if renewed:
+            learnt = bool(tipologia and not measure.tipologia)
+            if learnt:
                 measure.tipologia = tipologia
-                await self.found.set(key, measure.to_dict())
+            # a guideline's copy is not written again for its kind alone: its thirty days would start over
+            renewed = learnt and lasting is None
+            if renewed:
+                await self._copies(measure).set(key, measure.to_dict())
             await self._remember_page(measure, renewed)
             return measure
         if await self.absent.get(key) is not None:
@@ -175,9 +191,20 @@ class MeasureResolver:
             await self.absent.set(key, True)
             return None
         measure.tipologia = measure.tipologia or tipologia
-        await self.found.set(key, measure.to_dict())
+        await self._copies(measure).set(key, measure.to_dict())
         await self._remember_page(measure, True)
         return measure
+
+    def _copies(self, measure: Measure) -> Any:
+        """Where a document's copy is kept: a guideline's for longer."""
+        return self.guidelines if is_guideline(measure) else self.found
+
+    async def _opened(self, key: str) -> list[int]:
+        """The pages already opened under a number and a year (`pages_key`), of either lifetime."""
+        pages: list[int] = []
+        for store in (self.found, self.guidelines):
+            pages += (await store.get(key) or {}).get("docweb", [])
+        return list(dict.fromkeys(pages))
 
     async def _remember_page(self, measure: Measure, renewed: bool) -> None:
         """A page opened by its web document answers for its number too, even one the portal's search
@@ -187,9 +214,10 @@ class MeasureResolver:
         if identita is None or identita.numero is None:
             return
         key = pages_key(identita.numero, identita.data[:4])
-        pages = (await self.found.get(key) or {}).get("docweb", [])
+        store = self._copies(measure)
+        pages = (await store.get(key) or {}).get("docweb", [])
         if renewed or measure.docweb not in pages:
-            await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
+            await store.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb]))})
 
     async def _garante(self, ref: Reference) -> Outcome:
         if not ref.numbered:
@@ -201,7 +229,7 @@ class MeasureResolver:
         known = await self.found.get(key)
         # the search found none a little while ago
         absent = not known and await self.absent.get(key) is not None
-        opened = (await self.found.get(pages_key(ref.numero, ref.year())) or {}).get("docweb", [])
+        opened = await self._opened(pages_key(ref.numero, ref.year()))
         if absent and not opened and not ref.docweb:
             return Outcome("non_trovata", motivo="inesistente")
         searched = False

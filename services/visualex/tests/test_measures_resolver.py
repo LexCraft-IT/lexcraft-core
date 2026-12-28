@@ -48,7 +48,8 @@ class ExpiringStore(FakeStore):
 def expiring():
     """The clock, and a cache with the lifetimes of the real one: found 24 hours, absent one."""
     clock = {"hour": 0}
-    return clock, FakeCache({"measures_found": ExpiringStore(clock, 24), "measures_absent": ExpiringStore(clock, 1)})
+    return clock, FakeCache({"measures_found": ExpiringStore(clock, 24), "measures_absent": ExpiringStore(clock, 1),
+                             "measures_guidelines": ExpiringStore(clock, 30 * 24)})
 
 
 def measure(docweb, numero=None, data=None, titolo="Provvedimento"):
@@ -232,6 +233,61 @@ async def test_a_page_read_again_answers_for_its_number_as_long_as_its_copy(card
         await one.resolve(g(docweb=docweb))
     clock["hour"] = 35  # the first memory of the number is over, the copy read at 30 is not
     out = await one.resolve(g(numero="112", data="2023-03-30"))
+    assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
+
+
+def documents_read(source):
+    return [call[1] for call in source.calls if call[0] == "document"]
+
+
+@pytest.mark.parametrize("titolo, days", [
+    ("Linee guida cookie di prova - 10 giugno 2021", 30), ("LINEE  GUIDA di prova", 30),
+    ("Parere sulle linee guida di prova", 1), ("Provvedimento del 10 giugno 2021", 1), (None, 1)])
+async def test_a_guideline_s_copy_lasts_thirty_days_and_any_other_a_day(titolo, days):
+    source = FakeGarante([measure(1, "231", "2021-06-10", titolo)], [])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    for clock["hour"] in (0, days * 24 - 1):
+        assert (await one.resolve(g(docweb=1))).esito == "trovata"
+    assert documents_read(source) == [1]
+    clock["hour"] = days * 24  # reading the copy did not renew it
+    await one.resolve(g(docweb=1))
+    assert documents_read(source) == [1, 1]
+
+
+async def test_a_document_the_search_calls_a_guideline_is_kept_as_one():
+    listed = garante.Card(1, "Provvedimento", "2021-06-10", "Linee guida")
+    source = FakeGarante([measure(1, "231", "2021-06-10")], [listed])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    await one.resolve(g(docweb=1))                               # its own page does not say its kind
+    clock["hour"] = 2
+    await one.resolve(g(numero="231", data="2021-06-10"))        # the search does
+    clock["hour"] = 20 * 24
+    out = await one.resolve(g(docweb=1))
+    assert out.provvedimento.tipologia == "Linee guida" and documents_read(source) == [1]
+
+
+async def test_a_kind_learnt_later_does_not_prolong_a_guideline_s_copy():
+    listed = garante.Card(1, "Linee guida", "2021-06-10", "Linee guida")
+    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova")], [listed])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    await one.resolve(g(docweb=1))
+    clock["hour"] = 29 * 24
+    assert (await one.resolve(g(numero="231", data="2021-06-10"))).provvedimento.tipologia == "Linee guida"
+    clock["hour"] = 30 * 24
+    await one.resolve(g(docweb=1))
+    assert documents_read(source) == [1, 1]
+
+
+async def test_a_guideline_answers_for_its_number_as_long_as_its_copy():
+    source = FakeGarante([measure(1, "231", "2021-06-10", "Linee guida di prova"), measure(2, "231", "2021-06-10")], [card(2)])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache)
+    await one.resolve(g(docweb=1))
+    clock["hour"] = 20 * 24
+    out = await one.resolve(g(numero="231", data="2021-06-10"))
     assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
 
 
@@ -538,7 +594,7 @@ async def test_the_expired_copies_are_deleted_off_the_event_loop():
     assert await sweep_measure_caches(cache) == 5
     assert threading.get_ident() not in cache.stores["measures_found"].threads
     assert cache.stores["decisions_found"].threads == []
-    assert set(MEASURE_NAMESPACES) == {"measures_found", "measures_absent", "measures_search"}
+    assert set(MEASURE_NAMESPACES) == {"measures_found", "measures_guidelines", "measures_absent", "measures_search"}
 
 
 def test_a_copy_lasts_a_day_and_an_absence_an_hour():
@@ -547,5 +603,6 @@ def test_a_copy_lasts_a_day_and_an_absence_an_hour():
 
     manager = CacheManager()
     assert manager.get_persistent("measures_found").ttl == 24 * 3600
+    assert manager.get_persistent("measures_guidelines").ttl == 30 * 24 * 3600  # G-886
     assert manager.get_persistent("measures_absent").ttl == 3600
     assert manager.get_persistent("measures_search").ttl == 3600

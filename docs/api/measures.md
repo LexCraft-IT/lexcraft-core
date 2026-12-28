@@ -88,7 +88,9 @@
 ## The copies
 
 - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
-  (`measures_found`), an absence and a page of a search an hour, a failure never;
+  (`measures_found`), one of the Garante's guidelines 30 days from its reading (`measures_guidelines`, G-886: by
+  the portal's kind, or by a title that begins with «Linee guida», since a page opened by its number does not
+  say its kind), an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
   what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
 
