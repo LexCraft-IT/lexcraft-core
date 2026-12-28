@@ -93,9 +93,20 @@
 ## The copies
 
 - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
-  (`measures_found`), an absence and a page of a search an hour, a failure never;
+  (`measures_found`), one of the Garante's guidelines 30 days (`cache_manager.GUIDELINES_TTL`, G-886; a day in
+  the desktop app, `local_app.py`, whose copies cannot be removed from here), both counted from when the source was
+  read, never from a later writing. A guideline is one by the portal's kind, and only while that is not known (a
+  document's own page does not say it) by a title that begins with «Linee guida», an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
   what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
+- **To remove one copy at once** (the Garante took a name out of a page, or corrected it), in the folder
+  `services/visualex` of the running service, with the web document number:
+  `docker compose exec scrapers python -m visualex_api.services.authorities.forget 9677876`. It says
+  «copy removed» or «no copy was kept», or «NOT removed» and ends with 1 when the cache does not answer, and asks the site nothing: the next reader gets the page as it is
+  then. It does not reach the desktop app's own copies, which last a day, nor a search's page, which holds a title and an
+  extract and lasts an hour at most.
+- **When the source was read** is `letto_il` in the answer (ISO, UTC), kept with the copy: a text shown
+  from a copy says its age. A copy made before the field existed has none.
 
 ## `/fetch_measure`
 
@@ -108,7 +119,7 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`; `proiezione_sha256`, the SHA-256 of the text's
+  lines above the measure; `fonte: {nome, url}`; `letto_il`; `proiezione_sha256`, the SHA-256 of the text's
   projection, `html_text.projection` in UTF-8, which a mark is stored with: not the text's as served, which
   is what `testo_sha256` means for a decision), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
@@ -117,7 +128,7 @@
   authority; a refusal, a closed gate, a timeout, a page the reader does not know),
   richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
   at worst a search and up to four documents (Garante) or up to three pages of the Bollettino and the
-  document (CONSOB); what was read is kept a day. Routed by the ingress's `@legal` behind the login,
+  document (CONSOB); what was read is kept a day, a guideline thirty. Routed by the ingress's `@legal` behind the login,
   priced 2 points by the scrape gate, forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`);
   Vite's proxy is lexcraft-web's. Design:
   docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md

@@ -164,6 +164,15 @@ def _get(port, path, headers=None, method="GET"):
         return error.code, dict(error.headers), error.read()
 
 
+def test_the_app_keeps_a_guideline_a_day_and_the_server_thirty(tmp_path):
+    """A process of its own for each: the setting is the process's."""
+    ttl = "from visualex_api.services.authorities.resolver import cache_manager as m; print('ttl', m.GUIDELINES_TTL)"
+    env = {**{k: v for k, v in os.environ.items() if not k.startswith("VISUALEX_")}, "VISUALEX_DATA_DIR": str(tmp_path)}
+    for start, days in (("import local_app; local_app.build_app(1024); ", 1), ("import app; ", 30)):
+        done = subprocess.run([sys.executable, "-c", start + ttl], cwd=str(HERE), env=env, capture_output=True, text=True, timeout=90)
+        assert f"ttl {days * 24 * 3600}" in done.stdout, done.stderr[-2000:]
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="select on a pipe")
 def test_the_process_end_to_end(tmp_path):
     proc, data, logs = _start(tmp_path, f"secret={SECRET}\n")
