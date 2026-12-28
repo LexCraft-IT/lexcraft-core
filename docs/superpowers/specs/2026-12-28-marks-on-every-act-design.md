@@ -78,19 +78,20 @@ the same three things a gloss does:**
 
 - They cannot be rebuilt later: a mark saved without them is held by its offset alone. They are therefore stored from
   the first mark, **whatever the answer to question A**.
-- The rule is for **anchored** marks on the keys of the authorities. A free note, on the whole measure, needs none. The
-  recitals follow their own design until their step decides it.
+- The rule is for **anchored** marks on the Garante's keys. A free note, on the whole measure, needs none. **Until
+  CONSOB's own step the server refuses marks and glosses on its keys**, free notes included. The recitals follow their own design until their step decides it.
 - The server refuses an anchored mark on these keys without all three, or with a malformed key. It does not check them
   against the text, as today.
 - **A change of range rewrites everything.** The highlighter shrinks and splits a highlight on the same row: words,
-  offsets, context and hash are then written together, from the text on screen, and the server refuses a range without
-  them. The same for a note whose anchor is changed.
+  offsets, context and hash are then written together, from the text on screen, and on these keys the server refuses a
+  range without them. The same for a note whose anchor is changed.
 - **They travel wherever a mark does:** the account's export, «Esporta tutto» and its import, a practice's folder, the
   published environments, the Forum's suggestions, the study import, the desktop app's database. Several of these rebuild
   a mark from a closed list of fields and would drop the new ones without a word: each has a test.
-- **No side door.** Where marks arrive in a batch (an import, a study import, an accepted suggestion), an anchored mark
-  without all three is left out and counted in the answer; the rest goes in. Two marks are the same only if their hash is
-  too.
+- **No side door.** In a study import or a recovered environment, an anchored mark on these keys without all three is left
+  out and counted in the answer; the rest goes in. A Forum suggestion's entry is refused with a sentence and stays
+  pending, as a highlight with no position is today. The import of «Esporta tutto» gives a person's data back, so it
+  restores every row as it was, and §5 lists an incomplete one. Two marks are the same only if their hash is too.
 - A migration, additive: three nullable columns on two tables, and the same on the local schema. **To be reserved.**
 
 ## 5. Opening a text again
@@ -113,8 +114,8 @@ the same three things a gloss does:**
   the text it was made on, until its owner changes its range (§4). The rule can then be changed, or withdrawn, with nothing to repair.
 - Moving a mark answers a change of the **source**. It never licenses a change of our reader: the frozen test binds
   as for decisions.
-- Nothing is ever dropped silently: the count of the drawn and of the listed is the count of the stored, and a test
-  says so.
+- Nothing is ever dropped silently: the drawn and the listed together are the stored **anchored** marks, and a test
+  says so (a free note is in the notes, as today).
 
 ## 6. Where the text begins
 
@@ -169,6 +170,8 @@ asking.
   words of a mark are classed today «non-personal; mirror: yes», while the dossier entry leaves a measure's title out
   because it names people. Proposed: the two contexts are `pseudonymisable; mirror: pseudonymise`, the hash
   `non-personal`. **The class of the words themselves is for the owners to decide with the migration** (question D).
+- **Connected AIs.** Once a dossier's measure gives the key of its marks, an AI connected to the desktop app can read the
+  user's marks on it, as it does on norms and decisions; online that stays closed.
 - **What leaves the account.** On a decision only a mark that still lands may travel to the Forum or to a shared
   environment. That filter knows the decisions' keys alone and would let any mark on a measure pass: it learns these keys,
   and what travels is what §5 draws, not what lands by words and offset alone. Glosses are public: the moderation is
@@ -188,4 +191,4 @@ Asked and relayed by the orchestrator on 28 December 2026.
 | A | When the source changes its page, may a mark move by itself? (an exception to rule 23's «no fallback») | G-886, yes: only where words and context are identical and found once; the others are listed, and the stored row is not rewritten |
 | B | 27 slow readings of the Garante's site, once, to measure the real changes and freeze on real pages | G-886, yes: by day, one at a time, at least 30 seconds apart, through the site's gate and under the program's own name, no PDF. At the first refusal or anti-robot check they stop, with no second attempt |
 | C | How long a copy of a guideline is kept (24 hours, G-531) | G-886, yes: 30 days, guidelines only |
-| D | How the words of a mark on a measure are classed for the pseudonymised copy (§9) | **Open.** Recommended: as text to pseudonymise, with their context. The migration of step 5 waits for it |
+| D | How the words of a mark are classed for the pseudonymised copy (§9). The class belongs to the column, so the answer holds for articles and decisions too; a rule for measures alone would need columns of its own | **Open.** Recommended: as text to pseudonymise, with their context. The migration of step 5 waits for it |
