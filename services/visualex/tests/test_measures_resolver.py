@@ -358,6 +358,19 @@ async def test_a_guideline_answers_for_its_number_as_long_as_its_copy():
     assert out.esito == "ambigua" and {k["attributi"]["docweb"] for k in out.candidati} == {1, 2}
 
 
+async def test_a_number_remembered_before_its_end_was_kept_is_written_again():
+    """An entry of the version before: no `fino`, so nothing says how long it still lasts."""
+    source = FakeGarante([measure(1, "112", "2023-03-30"), measure(2, "112", "2023-03-30")], [])
+    clock, cache = expiring()
+    one = resolver(source, cache=cache, clock=clock)
+    clock["hour"] = 10
+    await one.found.set(pages_key("112", 2023), {"docweb": [1, 2]})  # it ends at 34
+    clock["hour"] = 30
+    await one.resolve(g(docweb=1))                                   # its copy ends at 54
+    clock["hour"] = 35
+    assert (await one.resolve(g(numero="112", data="2023-03-30"))).esito == "ambigua"
+
+
 async def test_a_page_served_from_its_copy_is_remembered_for_its_number():
     source = FakeGarante([measure(1, "112", "2023-03-30")], [])
     one = resolver(source, cache=FakeCache())

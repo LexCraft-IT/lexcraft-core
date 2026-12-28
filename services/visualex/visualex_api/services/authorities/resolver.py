@@ -227,7 +227,7 @@ class MeasureResolver:
         pages = kept.get("docweb", [])
         left = self._left(measure)
         until = now + (MEASURE_TTL if left is None else left)
-        known_until = kept.get("fino", now + MEASURE_TTL if pages else 0)
+        known_until = kept.get("fino", 0)
         if measure.docweb not in pages or until > known_until + 1:
             fino = max(until, known_until)
             await self.found.set(key, {"docweb": list(dict.fromkeys([*pages, measure.docweb])), "fino": fino},
