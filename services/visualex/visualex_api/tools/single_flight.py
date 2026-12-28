@@ -9,7 +9,7 @@ with the same key while it is in flight awaits it and gets its result, or its ex
 - **Nothing is cached here.** A key is forgotten the moment its run ends; the next caller starts a
   new run. The caches stay where they are (the scrapers' memory and persistent caches).
 - **A caller that leaves does not stop the others; the last one stops the run.** The run is a task
-  of its own, awaited through `asyncio.shield`: a reader who closes the tab, or whose time limit
+  of its own, waited for with `asyncio.wait`: a reader who closes the tab, or whose time limit
   passes, cancels its own wait, never the fetch the other readers are waiting for. When the last
   caller leaves, the run is cancelled, as the caller's own request was before: a request still
   queued behind our limit toward the source is never sent for nobody.
@@ -23,17 +23,19 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from types import TracebackType
 from typing import Any, Awaitable, Callable, Hashable, Optional
 
 
 class _Run:
     """One run in flight and how many callers wait on it."""
 
-    __slots__ = ("task", "waiters")
+    __slots__ = ("task", "waiters", "failed_at")
 
     def __init__(self, task: asyncio.Task) -> None:
         self.task = task
         self.waiters = 0
+        self.failed_at: Optional[TracebackType] = None
 
 
 class SingleFlight:
@@ -61,7 +63,13 @@ class SingleFlight:
             entry.task.add_done_callback(functools.partial(self._finished, key, entry))
         entry.waiters += 1
         try:
-            result = await asyncio.shield(entry.task)
+            # Not `asyncio.shield`: once its caller has left, it logs the run's failure, which holds the
+            # address asked (from Python 3.14 on).
+            await asyncio.wait({entry.task})
+            if entry.failed_at is not None:
+                # a task gives its error's traceback back once: every caller is told where it failed
+                raise entry.task.exception().with_traceback(entry.failed_at)
+            result = entry.task.result()
         except asyncio.CancelledError:
             entry.waiters -= 1
             if entry.waiters == 0 and not entry.task.done():
@@ -79,7 +87,8 @@ class SingleFlight:
             del self._runs[key]
         if not task.cancelled():
             # Retrieved here, so a run that failed after its callers left logs nothing.
-            task.exception()
+            exc = task.exception()
+            entry.failed_at = exc.__traceback__ if exc is not None else None
 
 
 def single_flight(key: Callable[..., Hashable], share: Optional[Callable[[Any], Any]] = None):
