@@ -35,6 +35,24 @@ whole never changes (rule 23): of the 6,353 articles of the five codes and the C
 c.p.p. their rubrica) and 6,254 are the same to the character. The stored page is raw,
 so a cached page needs no cleaning: its text is read anew.
 
+## The page is parsed from the article's box on
+
+`_extract` parses the page from `div.bodyTesto` to its end, without the act's index before it (`normattiva_cut.article_soup`, G-894;
+the box is at the end of the page, so what follows it stays). The cut is used only when the box is provably the one the
+whole page gives (rule 23), and any doubt parses the whole page as before: markup before the box outside a strict grammar
+(`_HEAD`: an open comment, script or `pre`, an unquoted attribute, a broken `&#`), two boxes, or a closing tag in the box
+that nothing in it opened (art. 524 c.p.: such a tag closes the box from outside). A page with less than 10,000 characters
+before the box (a fragment, a part) is not cut. On the 23 pages of codes at hand (median 1.6 MB) the extraction went from about 150-180
+ms to 19, all that is read from the page from about 185-205 to 52-56; on ordinary acts from 14 to 6.5 and from 29-33 to 21-22.
+
+Who reads what, so a new reader knows: the validity and the notes already parse from the box on, by themselves; the window, the
+version number, the act's update date, the parts, the declared article and the fragment addresses are regular expressions on the
+whole page; the completeness check walks the box alone. **The act's tree needs the whole parse**
+(`treextractor`, about 0.2 s for a code): the first article of an act whose tree is not cached still pays it once.
+
+A change of the portal's template outside the grammar costs the saving, never the text; `test_normattiva_cut.py` notices only on
+the saved pages. A new Python or BeautifulSoup needs that file green: the grammar holds what every supported `html.parser` reads alike.
+
 ## The page is the article asked for, or nothing is served
 
 - `normattiva_identity.py` — Normattiva answers HTTP 200 with another article for an address it does

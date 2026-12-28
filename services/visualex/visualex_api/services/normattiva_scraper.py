@@ -23,6 +23,7 @@ from ..tools.single_flight import SingleFlight, call_key, single_flight
 from .akn_fetch import fetch_act_article
 from .http_client import http_client
 from .normattiva_completeness import missing_text, opens_a_comma, untangle_links
+from .normattiva_cut import article_soup
 from .normattiva_parts import extract_parts, part_cache_key, part_range, ranges_in_words
 from .normattiva_fragments import INDEX_MARK, ActSessions, act_of, fragment_link, fragment_meta_key
 from .normattiva_identity import another_article
@@ -611,7 +612,7 @@ class NormattivaScraper(BaseScraper):
         self, atto: str, get_link_dict: bool = False, before_commi: bool = False
     ) -> Union[str, Dict[str, Any]]:
         try:
-            soup: BeautifulSoup = self.parse_document(atto)
+            soup: BeautifulSoup = self._article_tree(atto)
             corpo: Optional[Tag] = soup.find('div', class_=self.selectors.BODY_TESTO)
             if corpo is None:
                 log.warning("Missing expected div.bodyTesto in document")
@@ -842,6 +843,16 @@ class NormattivaScraper(BaseScraper):
             # fire for the failure it was built for: a selector break here.
             log.error("Article extraction failed", extractor="_estrai_testo_fallback", **failure(e))
             raise ParsingError(f"_estrai_testo_fallback: {e}") from e
+
+    def _article_tree(self, atto: str) -> BeautifulSoup:
+        """The tree the text is read from: the page from the article's box on when that gives the same box
+        (`normattiva_cut`), else the whole page. The cut only saves processor: its failure costs no text."""
+        try:
+            soup = article_soup(atto)
+        except Exception as exc:  # noqa: BLE001 - the whole page, as before
+            log.warning("Page could not be cut, parsed whole", **failure(exc))
+            soup = None
+        return self.parse_document(atto) if soup is None else soup
 
     def parse_document(self, atto: str) -> BeautifulSoup:
         return BeautifulSoup(atto, 'html.parser')

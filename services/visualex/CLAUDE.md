@@ -162,7 +162,7 @@ The numbers are quoted in code comments; 23 is the root file's rule.
 
 1. **Scraper fragility** — every scraper depends on third-party HTML. Breakage means the site changed:
    update selectors, not logic.
-2. **Async context** — never block the event loop: a code's page takes up to 279 ms to parse, a 10 MB AKN
+2. **Async context** — never block the event loop: a code's page takes up to 279 ms to parse whole (its index), a 10 MB AKN
    export about 250. Both run in
    `asyncio.to_thread()` (`estrai_testo`, `parse_normattiva_tree`, `parse_akn`).
 3. **Rate limiting** — per IP, configured in `config.py`; 429 when exceeded.
