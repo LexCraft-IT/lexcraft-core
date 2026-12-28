@@ -24,7 +24,10 @@
   one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
   (`max_retries=0`: a timeout is not retried either). A refusal pauses the request or the site as for
   every source (`services/source_pause.py`, `fetching.md`); the client's own 403 for an address the
-  egress list does not hold is not the site's and pauses nothing. Never send
+  egress list does not hold is not the site's and pauses nothing. A **200 that is a firewall's check for a
+  robot** (one packed script and no word, seen on the Garante's site on 28 December 2026: `is_bot_check`)
+  counts as a refusal of the whole site: the same ten minutes, the same `riprova_alle`, and nothing more is
+  asked, not even the home page. It is never answered nor worked around. Never send
   these sites a request outside the gate, and never lower its intervals.
 - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
   `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
@@ -42,7 +45,9 @@
   a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
   through the list. A document with no number is identified by what opens it and the day it
   bears (the owner, G-752 and G-753): a Garante document with no register line by its web
-  document number and its title's day (key `garante_privacy:docweb:1712680`), a CONSOB document
+  document number and its title's day, or, when the title bears none, the day of its line in the
+  deliberations' register («Registro delle deliberazioni»: its number is never read, it could be
+  another measure's in the measures' register) (key `garante_privacy:docweb:1712680`), a CONSOB document
   with no number by its page and what it is (`genere`, from the start of its title, a closed
   list: avviso, orientamenti, comunicazione_congiunta, documento), the day from the list or its
   title (key `consob:pagina:<page>`). One that bears no day (an FAQ) has no identity: read, never
