@@ -12,8 +12,8 @@ On 24 December 2026 www.giustizia-amministrativa.it answered 403 to every comput
 
 One exception, chosen: a firewall's check for a robot (`authorities/http.py`, `is_bot_check`) pauses the whole
 site at its first answer. It is taken to be about who asks and how often; whether words searched can set it off is
-not known, and is not to be tried on the site. If they can, a signed-in user could stop the new readings of that
-site for ten minutes at a time (the copies kept are still served). Insisting with a firewall is worse.
+not known, and is not to be tried on the site. Insisting with a
+firewall is worse.
 
 A site is its host and port, so every reader of it meets the same pause, whatever it calls the source.
 The pauses are kept in the shared cache (`source_pauses`: Redis, or the folder on disk), so every process
