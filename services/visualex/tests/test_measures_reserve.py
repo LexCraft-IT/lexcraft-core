@@ -16,6 +16,7 @@ from visualex_api.tools.exceptions import NetworkError, SourceRefusedError, Sour
 DAY = 24
 REFUSAL = SourceRefusedError(status_code=403, retry_after=3600, now=0)
 READ = "2026-12-12T00:00:00+00:00"
+SILENCE = resolver_module.SILENCE  # before `quick` shortens it
 BY_PAGE, BY_NUMBER = {"docweb": 1}, {"numero": "231", "data": "2021-06-10"}
 
 
@@ -130,13 +131,14 @@ async def test_a_silent_source_is_not_waited_for_and_its_reading_serves_the_next
     first, second = await asyncio.gather(*(one.resolve(g(**by), reserve=True) for _ in range(2)))
     third = await one.resolve(g(docweb=1), reserve=True)      # asked in other words, while it is read
     assert [out.copia for out in (first, second, third)] == ["silenzio"] * 3
-    assert len(site.calls) == 1                               # one reading for the three
+    # one reading for the three; by number, the search is one and the page asked for by itself another
+    assert len(site.calls) == (1 if by is BY_PAGE else 2)
     site.speak.set()
-    await asyncio.gather(*one._readings.values())
+    await asyncio.gather(*one._lookups.values())
     before = len(site.calls)
     out = await one.resolve(g(**by), reserve=True)
     assert out.copia is None and out.provvedimento.letto_il > READ and len(site.calls) == before
-    assert one._readings == {}
+    assert one._lookups == {}
 
 
 async def test_who_waits_with_another_gets_the_answer_when_it_comes_in_time(monkeypatch):
@@ -155,7 +157,7 @@ async def test_a_page_found_missing_after_the_silence_removes_the_copy():
     site.speak = asyncio.Event()
     assert (await one.resolve(g(docweb=1), reserve=True)).copia == "silenzio"
     site.speak.set()
-    await asyncio.gather(*one._readings.values())
+    await asyncio.gather(*one._lookups.values())
     assert (await one.resolve(g(docweb=1), reserve=True)).motivo == "non_disponibile"
     assert not [key for key in one.found if ":reserve:garante" in key]
 
@@ -213,16 +215,146 @@ async def test_the_app_keeps_nothing_in_reserve(monkeypatch):
     assert not [key for key in one.found if ":reserve:" in key]
 
 
-async def test_two_copies_with_one_register_line_ask_the_reader_and_a_page_named_answers_alone():
-    site, one, clock = await opened(guideline(1), guideline(2), hour=0)
+@pytest.mark.parametrize("other_title", ["Linee guida di prova", "Provvedimento"])
+async def test_a_number_with_two_pages_is_not_answered_from_the_reserve_and_a_page_named_is(other_title):
+    site, one, clock = await opened(guideline(1), guideline(2, titolo=other_title), hour=0)
     await one.resolve(g(docweb=2))
     clock["hour"], site.error = 2 * DAY, REFUSAL
-    out = await one.resolve(g(**BY_NUMBER), reserve=True)
-    assert out.esito == "ambigua" and [k["attributi"]["docweb"] for k in out.candidati] == [1, 2]
-    assert (await one.resolve(g(**BY_NUMBER, docweb=2), reserve=True)).provvedimento.docweb == 2
-    for other in ({**BY_NUMBER, "docweb": 5}, {"numero": "231", "data": "2021-06-11"}, {"numero": "9", "anno": 2021}):
-        with pytest.raises(SourceUnavailable):
+    assert (await one.resolve(g(**BY_NUMBER, docweb=1), reserve=True)).provvedimento.docweb == 1
+    for other in (BY_NUMBER, {**BY_NUMBER, "docweb": 5}, {"numero": "231", "data": "2021-06-11"}, {"numero": "9", "anno": 2021}):
+        with pytest.raises(SourceUnavailable):  # of two pages the source would ask which
             await one.resolve(g(**other), reserve=True)
+
+
+def test_the_silence_is_eight_seconds():
+    assert SILENCE == 8
+
+
+class Refusing(Site):
+    """Answers for some pages and refuses the others."""
+    refused = ()
+
+    async def document(self, docweb):
+        if docweb in self.refused:
+            self.calls.append(("document", docweb))
+            raise REFUSAL
+        return await super().document(docweb)
+
+
+@pytest.mark.parametrize("fate", ["removed", "corrected"])
+async def test_the_copy_shown_is_the_one_kept_at_that_moment(fate):
+    """By number, two candidates: the first is found removed, or corrected, and then the second is refused."""
+    site = Refusing([guideline()], [card(1), card(9)])
+    clock, cache = expiring()
+    one = resolver(site, cache=cache, clock=clock)
+    await one.resolve(g(docweb=1))
+    clock["hour"], site.refused = 2 * DAY, (9,)
+    if fate == "removed":
+        site.documents.clear()
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(**BY_NUMBER), reserve=True)
+    else:
+        site.documents[1].testo = "testo corretto"
+        out = await one.resolve(g(**BY_NUMBER), reserve=True)
+        assert out.provvedimento.testo == "testo corretto" and out.provvedimento.letto_il > READ
+
+
+async def test_a_copy_removed_by_hand_while_a_reader_waits_is_not_shown():
+    site, one, _ = await opened()
+    site.speak, site.error = asyncio.Event(), REFUSAL
+    waiting = asyncio.create_task(one.resolve(g(docweb=1), reserve=True))
+    await asyncio.sleep(0.005)
+    assert await one.forget_document(1) is True
+    await asyncio.sleep(0.05)
+    assert not waiting.done()  # past the silence, it waits for the source as without a reserve
+    site.speak.set()
+    with pytest.raises(SourceUnavailable):
+        await waiting
+
+
+async def test_a_page_the_search_no_longer_lists_loses_its_copy():
+    site, one, clock = await opened(cards=[])
+    assert (await one.resolve(g(**BY_NUMBER), reserve=True)).motivo == "inesistente"
+    clock["hour"], site.error = clock["hour"] + 2, REFUSAL
+    for by in (BY_PAGE, BY_NUMBER):
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(**by), reserve=True)
+
+
+async def test_a_list_not_seen_whole_removes_no_copy():
+    site, one, clock = await opened()
+    site.total = 12
+    assert (await one.resolve(g(**BY_NUMBER), reserve=True)).motivo == "non_verificabile"
+    clock["hour"], site.error = clock["hour"] + 2, REFUSAL
+    assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto"
+
+
+@pytest.mark.parametrize("error", [garante.SourceChanged("x"), NetworkError("x", status_code=410), NetworkError("x", status_code=451)])
+async def test_a_page_emptied_or_said_gone_does_not_come_back_at_the_next_refusal(error):
+    site, one, _ = await opened()
+    for site.error in (error, REFUSAL):
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(docweb=1), reserve=True)
+
+
+@pytest.mark.parametrize("first, second", [(BY_PAGE, BY_NUMBER), (BY_NUMBER, BY_PAGE)])
+async def test_each_reader_has_the_answer_to_their_own_question(first, second):
+    """The search fails and the page answers: the page's reader has today's text, the number's the copy or it."""
+    class SearchDown(Site):
+        async def candidates(self, numero, dal, al):
+            self.calls.append(("candidates",))
+            await asyncio.sleep(0)
+            raise garante.SourceChanged("x") if self.changed else REFUSAL
+        changed = False
+    for changed in (False, True):
+        site = SearchDown([guideline()])
+        site.changed = changed
+        clock, cache = expiring()
+        one = resolver(site, cache=cache, clock=clock)
+        await one.resolve(g(docweb=1))
+        clock["hour"] = 2 * DAY
+        out = dict(zip(("first", "second"), await asyncio.gather(
+            *(one.resolve(g(**by), reserve=True) for by in (first, second)), return_exceptions=True)))
+        page, number = (out["first"], out["second"]) if first is BY_PAGE else (out["second"], out["first"])
+        assert page.copia is None and page.provvedimento.letto_il > READ
+        assert isinstance(number, SourceUnavailable) if changed else number.copia == "rifiuto"
+
+
+async def test_a_document_wanted_by_two_questions_is_read_once_and_stops_when_nobody_waits():
+    site, one, clock = await opened(cards=[card(1)])
+    site.speak = asyncio.Event()
+    asking = [asyncio.create_task(one.resolve(g(docweb=1), reserve=reserve)) for reserve in (False, False, True)]
+    await asyncio.sleep(0.005)
+    assert documents_read(site) == [1]
+    asking[0].cancel()
+    await asyncio.sleep(0)
+    reading = one._reading[1][0]
+    assert not reading.done()
+    await asking[2]                       # the copy, after the silence: its lookup still waits
+    asking[1].cancel()
+    await one.close()
+    await asyncio.sleep(0)
+    assert reading.cancelled() and one._reading == {}
+
+
+@pytest.mark.parametrize("titolo, kind, kept", [("Provvedimento", "Linee guida", True), ("Linee guida - Parere", "Parere del Garante", False)])
+async def test_the_portal_s_kind_is_not_forgotten_when_the_page_is_read_again(titolo, kind, kept):
+    site, one, clock = await opened(guideline(titolo=titolo), cards=[card(1, kind)], hour=20)
+    await one.resolve(g(**BY_NUMBER))
+    clock["hour"] = 50
+    await one.resolve(g(docweb=1))        # by its page, which does not say its kind
+    clock["hour"], site.error = 100, REFUSAL
+    if kept:
+        assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto"
+    else:
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(docweb=1), reserve=True)
+
+
+async def test_a_pause_the_site_stated_with_another_status_is_a_refusal_too():
+    site, one, _ = await opened()
+    site.error = SourceRefusedError(status_code=503, retry_after=60, now=0)
+    assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto"
 
 
 async def test_the_copy_in_reserve_is_removed_by_hand_with_the_other():
@@ -239,22 +371,7 @@ async def test_closing_stops_the_reading_left_behind():
     await one.resolve(g(docweb=1), reserve=True)
     await one.close()
     await asyncio.sleep(0)
-    assert one._readings == {}
-
-
-@pytest.mark.parametrize("status, gone", [(404, True), (410, True), (451, True), (403, False), (500, False)])
-async def test_a_page_the_site_says_is_gone_is_told_from_a_failure(status, gone):
-    class Gate:
-        async def get(self, url, params=None):
-            if status == 404:
-                raise garante.DocumentNotFoundError("x")
-            raise NetworkError("x", status_code=status)
-    reader = garante.GaranteReader(Gate())
-    if gone:
-        assert await reader.document(1) is None
-    else:
-        with pytest.raises(NetworkError):
-            await reader.document(1)
+    assert one._lookups == {}
 
 
 async def test_the_check_for_a_robot_is_a_refusal_and_the_copy_answers(monkeypatch):

@@ -99,12 +99,16 @@
 - **After its day a document is always read again at the source** (the owner, G-891). One of the Garante's
   guidelines is also kept **in reserve** 30 days from its reading (`cache_manager.GUIDELINES_TTL`, G-886), and
   that copy is served only when the source refuses, is in pause, asks for a robot check, fails, or has said
-  nothing for 8 seconds (`SILENCE`). The reading then goes on by itself and serves the next opening; who opens
-  the document meanwhile waits for that reading, so the site is asked nothing more than without a reserve.
+  nothing for 8 seconds (`SILENCE`). The reading then goes on by itself and serves the next opening. A document is
+  read once for all who want it at the same moment, so the site is asked nothing more than without a reserve.
   - A guideline is one by the portal's kind, and only while that is not known (a document's own page does not
-    say it) by a title that begins with «Linee guida».
-  - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it. A
-    page the reader does not know is an error and shows no copy: it may be one the Garante emptied.
+    say it) by a title that begins with «Linee guida». A kind a search said is remembered with the reserve.
+  - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it, and so
+    does a number's whole list that no longer names it. A page the reader does not know is an error, shows no copy
+    and deletes it: it may be one the Garante emptied.
+  - The copy is looked for again at the moment of showing it: one removed or corrected while the reader waited is
+    not shown.
+  - A number of which more than one page is known is never answered from the reserve: the source would ask which.
   - A reading the owners suspended (`SOURCES_OFF`) shows no copy either.
   - Only a caller that sends `X-Reserve-Copy: 1` is given a copy in reserve, and the answer then says so
     (`copia`): it must show it as a copy, with `letto_il`. Any other caller (an app installed before, an AI's
@@ -141,7 +145,7 @@
   authority; a refusal, a closed gate, a timeout, a page the reader does not know),
   richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
   at worst a search and up to four documents (Garante) or up to three pages of the Bollettino and the
-  document (CONSOB); what was read is kept a day, a guideline thirty. Routed by the ingress's `@legal` behind the login,
+  document (CONSOB); what was read answers for a day. Routed by the ingress's `@legal` behind the login,
   priced 2 points by the scrape gate, forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`);
   Vite's proxy is lexcraft-web's. Design:
   docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md

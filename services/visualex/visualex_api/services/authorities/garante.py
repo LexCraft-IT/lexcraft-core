@@ -38,7 +38,7 @@ from datetime import date
 
 from bs4 import BeautifulSoup
 
-from ...tools.exceptions import DocumentNotFoundError, NetworkError
+from ...tools.exceptions import DocumentNotFoundError
 from .citation import _DATE, _day
 from .html_text import blocks, join
 from .http import SiteGate
@@ -357,10 +357,6 @@ class GaranteReader:
             page = await self.gate.get(PRINT_URL.format(docweb=int(docweb)))
         except (DocumentNotFoundError, UnicodeDecodeError):
             return None  # no such page, or a file where a page was expected
-        except NetworkError as exc:
-            if exc.status_code in (410, 451):
-                return None  # taken away, and said so
-            raise
         return read_document(page, int(docweb))
 
     async def search(self, text: str, kind: str | None, dal: str | None, al: str | None,
