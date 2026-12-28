@@ -29,8 +29,8 @@ as markdown or cut to a length.
   that an index under it stays in; else it is the whole element (an FAQ, a translation). In doubt it
   begins earlier (`_opening`). What is above is the portal's: links to press releases and to other
   documents, which grow over time, the number, the title. It is served apart as `intestazione` and
-  takes no mark. `inizio` says which rule spoke. Where the text begins is fixed for good from the
-  first mark stored (`docs/api/measures.md`).
+  takes no mark. `inizio` says which rule spoke. Its characters and where it begins are **frozen**
+  (root rule 23, `docs/api/measures.md`): nothing here that decides them may change.
 - **The parts** (`parts.py`): where an annexed guideline and a translation begin, as ranges beside
   the text.
 - **The search** reads a quoted phrase, bounds the document's date and filters by kind; a parent
@@ -49,7 +49,7 @@ from .citation import _DATE, _day
 from .html_text import blocks, join
 from .http import SiteGate
 from .model import GARANTE, NOMI, NUMERO_REGISTRO, Identity, Measure
-from .parts import GARANTE_HEADING, text_parts
+from .parts import text_parts
 
 _BASE = "https://www.garanteprivacy.it"
 SEARCH_URL = _BASE + "/web/guest/home/ricerca"
@@ -324,8 +324,9 @@ _HEADING_WITHIN = 15
 #: how far below the title the act still opens at its own line or heading; with more between, that is an index or the
 #: document's own words before an act it reproduces, and they stay in
 _AFTER_TITLE = 2
-#: the act's heading is in capitals; «Il Garante per la protezione dei dati personali» is a signature, or prose
-_ACT_HEADING = re.compile(GARANTE_HEADING.pattern)
+#: the act's heading is in capitals; «Il Garante per la protezione dei dati personali» is a signature, or prose.
+#: Frozen with the text it opens: `parts.py` has a reading of its own, which may change
+_ACT_HEADING = re.compile(r"(?:IL\s+)?GARANTE\s+PER\s+LA\s+PROTEZIONE\s+DEI\s+DATI\s+PERSONALI")
 
 
 def _title_block(parts: list[str], titolo: str | None, start: int, end: int) -> int | None:
@@ -347,7 +348,7 @@ def _title_line_day(block: str) -> str | None:
 
 
 def _opening(parts: list[str], docweb: int, titolo: str | None) -> tuple[int, str, int | None]:
-    """Where the text begins, by what, and the title's block. Fixed for good from the first mark stored.
+    """Where the text begins, by what, and the title's block. Frozen (root rule 23).
 
     In doubt it begins earlier: a link of the portal's too many can be borne, an act cut short cannot. So a place that
     would leave the document's own words out is not taken: a title below the act, a line or a heading far from the

@@ -267,7 +267,7 @@ ingress's list behind the login and the gate's price come in one step, with the 
   `provvedimento` by its citation.
 - **Marks** (highlights, notes, glosse) on a measure's text come after the reader and the item, in a
   pull request of their own: the key space `conventions/sources/measure-keys.json`, the server's
-  target derivation, the web's renderer test. From that pull request the frozen test binds.
+  target derivation, the web's renderer test. The frozen test binds before it, since 28 December 2026.
 - **Events.** The dossier's routes record no typed event today (the typed events of 7 December 2026
   are Work's, local only), and the reading routes' rule is that nothing kept says what a lawyer read
   or searched. This round adds no event log for measures alone: one for the dossier would be a

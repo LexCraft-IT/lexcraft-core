@@ -42,6 +42,9 @@ def synthetic_cases() -> dict:
             (FIX / "garante_measure.html").read_text(encoding="utf-8"), 9990001, TODAY).testo,
         "synthetic_garante_old_document": garante.read_document(
             (FIX / "garante_old_document.html").read_text(encoding="utf-8"), 1990001, TODAY).testo,
+        # every kind of block and of character the rule knows, where the real pages are not at hand (CI)
+        "synthetic_garante_shapes": garante.read_document(
+            (FIX / "garante_shapes.html").read_text(encoding="utf-8"), 9990005, TODAY).testo,
         "synthetic_consob_document": consob.read_document(
             (FIX / "consob_document.html").read_text(encoding="utf-8"), "comunicazione-n.-7/26-del-4-giugno-2026").testo,
     }
@@ -52,7 +55,7 @@ CASES = synthetic_cases()
 
 def test_every_synthetic_page_is_in_the_golden_file():
     assert set(CASES) <= set(GOLDEN)
-    assert len(CASES) == 3
+    assert len(CASES) == 4
 
 
 @pytest.mark.parametrize("key", sorted(CASES))

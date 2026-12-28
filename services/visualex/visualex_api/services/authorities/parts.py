@@ -20,7 +20,7 @@ import re
 
 from .html_text import projection
 
-GARANTE_HEADING = re.compile(r"(?:IL\s+)?GARANTE\s+PER\s+LA\s+PROTEZIONE\s+DEI\s+DATI\s+PERSONALI", re.IGNORECASE)
+_GARANTE_HEADING = re.compile(r"(?:IL\s+)?GARANTE\s+PER\s+LA\s+PROTEZIONE\s+DEI\s+DATI\s+PERSONALI", re.IGNORECASE)
 _PLACE_AND_DAY = re.compile(r"(?:In\s+)?Roma,\s[^\n]{4,30}\d{4}", re.IGNORECASE)
 _SIGNATURE = re.compile(r"IL\s+(?:PRESIDENTE|RELATORE|SEGRETARIO\s+GENERALE)\b")
 _ENGLISH_SIGNATURE = re.compile(r"THE\s+PRESIDENT\b")
@@ -59,7 +59,7 @@ def _translation(parts: list[str], signed: int) -> int | None:
     english = next((i for i in range(signed, len(parts)) if _ENGLISH_SIGNATURE.match(parts[i])), None)
     if english is None:
         return None
-    heading = next((i for i in range(signed, english) if GARANTE_HEADING.fullmatch(parts[i])), None)
+    heading = next((i for i in range(signed, english) if _GARANTE_HEADING.fullmatch(parts[i])), None)
     if heading is None:
         return None
     rule = next((i for i in range(heading - 1, max(signed, heading - _HEADING_WITHIN) - 1, -1) if _RULE.fullmatch(parts[i])), None)
