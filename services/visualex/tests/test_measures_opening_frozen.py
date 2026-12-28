@@ -63,3 +63,17 @@ def test_the_heading_is_read_with_or_without_its_article_and_whatever_its_spaces
 @pytest.mark.parametrize("words", ["Il Garante per la protezione dei dati personali", "IL GARANTE", HEADING + " (1)", "THE " + HEADING])
 def test_other_words_are_not_the_heading(words):
     assert begins(NUMBER, words) == (NUMBER, "documento")
+
+
+@pytest.mark.parametrize("register", ["provvedimenti", "deliberazioni"])
+def test_a_register_line_holds_at_most_forty_characters_after_del(register):
+    head = f"Registro de{'i' if register == 'provvedimenti' else 'lle'} {register} n. 5 del"
+    for length, expected in ((40, "registro"), (41, "intestazione")):
+        line = head + " 3 marzo 2020".ljust(length, "x")
+        assert begins(NUMBER, line, HEADING) == (line if expected == "registro" else HEADING, expected)
+
+
+def test_the_number_of_another_document_is_not_the_page_s_own():
+    # counted from the other's, the heading would be too far
+    assert begins("[doc. web n. 1234567]", *links(5), NUMBER, *links(14), HEADING) == (HEADING, "intestazione")
+    assert begins("[doc. web n. 1234567]", *links(14), HEADING) == ("[doc. web n. 1234567]", "documento")
