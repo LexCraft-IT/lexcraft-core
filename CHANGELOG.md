@@ -12,6 +12,35 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.4] - 2026-12-28
+
+One's own notes and highlights are searched: a group in the search bar, a filter in the Cronologia, and a click that
+opens the source on the passage, or says that the passage is no longer in the text. The words travel in a request's
+body, and only the reader's own rows are read, with a limit per person. «Vecchio codice appalti» and its variants offer
+the code of 2006 and that of 2016; a number or a year right after the name says which, and «codice degli appalti» is
+the code in force, no longer that of 2006. Known limit, as before: with «del 2016», «n. 50 del 2016» or «dei contratti
+pubblici (d.lgs. 50/2016)» after the old name, the code in force still opens. The web's axios goes to 1.22.0, which
+closes two advisories. The guard on the reading time asks the longest text first, and the documents follow the code. No
+migration and no new setting.
+
+Pins: lexcraft-web v1.93.4 (the note 1.92.4), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.4.0 (unchanged).
+
+### Features
+
+- feat/search-own-notes — one's own notes and highlights are searched (27b363fed)
+
+### Fixes
+
+- fix/old-procurement-code — the old procurement code asks between 2006 and 2016 (5d8c19c94)
+
+### Documentation
+
+- docs/sync-2026-12-27 — the documents as the code is (8bd6ec1d2)
+
+### Other
+
+- test/lighter-reading-time — the guard on the reading time asks the longest text first (c07b25d01)
+
 ## [1.92.3] - 2026-12-27
 
 Two whole citations joined by «e» or «nonché», each with its article and its act, open none and say so; «D. L.» with a

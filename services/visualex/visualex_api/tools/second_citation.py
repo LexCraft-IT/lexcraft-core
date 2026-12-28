@@ -36,6 +36,7 @@ _NAMED = (
     r"|(?:degli )?appalti|(?:dei )?contratti pubblici|(?:dell['’])?ambiente|(?:della )?crisi(?: d['’]impresa)?(?: e dell['’]insolvenza)?|(?:del )?processo (?:amministrativo|tributario)"
     r"|(?:della )?navigazione|(?:del )?terzo settore|(?:del )?turismo|antimafia|(?:delle )?assicurazioni(?: private)?|(?:dei )?beni culturali(?: e del paesaggio)?"
     r"|(?:della )?proprietà industriale|dell['’]amministrazione digitale|(?:deontologico|deont\.) forense)"
+    r"|vecchio codice (?:(?:degli )?appalti|(?:dei )?contratti pubblici)"
     r"|(?:legge|l\.) (?:fallimentare|pinto)|(?:ordinamento|ord\.) (?:penitenziario|penit\.|pen\.)|statuto (?:dei diritti )?del contribuente"
     r"|convenzione europea dei diritti dell['’]uomo|(?:convenzione|conv\.) edu|carta di nizza|carta dei diritti fondamentali(?: dell['’]unione europea)?"
     r"|(?:testo unico|t\. ?u\.) (?:bancario|(?:dell['’])?edilizia|(?:sull['’])?immigrazione|(?:sugli )?stupefacenti|(?:degli )?enti locali|(?:della )?finanza)"
