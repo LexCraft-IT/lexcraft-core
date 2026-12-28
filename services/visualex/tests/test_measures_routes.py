@@ -4,7 +4,7 @@ faked: no request leaves."""
 import hashlib
 import logging
 import re
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
@@ -21,7 +21,7 @@ class Store(dict):
     async def get(self, key):
         return super().get(key)
 
-    async def set(self, key, value):
+    async def set(self, key, value, ttl=None):
         self[key] = value
 
 
@@ -101,7 +101,9 @@ def client():
 async def test_a_measure_is_answered_with_its_identity_its_text_and_its_source(client, sources):
     resp = await client.post("/fetch_measure", json={"autorita": "garante_privacy", "numero": "112", "anno": 2023})
     assert resp.status_code == 200
-    assert (await resp.get_json()) == {
+    answer = await resp.get_json()
+    assert datetime.fromisoformat(answer.pop("letto_il")).tzinfo is not None  # when the source was read
+    assert answer == {
         "esito": "trovata", "autorita": "garante_privacy",
         "identita": {"autorita": "garante_privacy", "numero": "112", "data": "2023-03-30"},
         "attributi": {"titolo": "Provvedimento del 30 marzo 2023", "data": "2023-03-30",
