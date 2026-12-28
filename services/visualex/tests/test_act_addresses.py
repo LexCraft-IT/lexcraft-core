@@ -126,7 +126,7 @@ async def test_the_browser_opens_the_page_of_an_act_only(monkeypatch):
             await eurlex_fetch.fetch_with_playwright(url)
 
 
-async def test_a_number_typed_with_a_space_is_trimmed():
+async def test_a_number_typed_with_a_space_is_trimmed(normattiva_pages):
     from app import NormaController
 
     client = NormaController().app.test_client()
