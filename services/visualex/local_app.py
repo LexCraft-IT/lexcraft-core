@@ -45,6 +45,8 @@ SECRET_LINE = re.compile(r"^secret=([A-Za-z0-9_-]{32,128})$")
 SECRET_WAIT_SECONDS = 10.0
 READY_PREFIX = "VISUALEX_READY"
 DEFAULT_CACHE_MAX_MB = 1024
+#: a day, as every measure, so nothing in reserve; the server keeps a guideline thirty (`cache_manager.GUIDELINES_TTL`)
+APP_GUIDELINES_TTL = 24 * 3600
 LOG_NAME = "scrapers.log"
 
 Scope = dict
@@ -208,6 +210,17 @@ async def serve(app: App, sock: socket.socket, stopped: asyncio.Event, ready: Ca
                        shutdown_trigger=stopped.wait)
 
 
+def build_app(cache_max_mb: int) -> App:
+    """The service with the computer's limits."""
+    from visualex_api.tools import cache_manager
+
+    cache_manager.NORMATTIVA_CACHE_MAX_BYTES = cache_max_mb * 1024 * 1024
+    cache_manager.GUIDELINES_TTL = APP_GUIDELINES_TTL
+    from app import NormaController
+
+    return NormaController(cors_origins=[]).app
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     # The shell's channel is stdout, kept on a descriptor of its own: whatever a library prints, and whatever a
@@ -234,11 +247,7 @@ def main(argv: Optional[list[str]] = None) -> int:
     if here not in sys.path:
         sys.path.insert(0, here)
 
-    from app import NormaController
-    from visualex_api.tools import cache_manager
-
-    cache_manager.NORMATTIVA_CACHE_MAX_BYTES = args.cache_max_mb * 1024 * 1024
-    app = SecretGuard(NormaController(cors_origins=[]).app, secret)
+    app = SecretGuard(build_app(args.cache_max_mb), secret)
 
     sock = bind_loopback()
     loop = asyncio.new_event_loop()

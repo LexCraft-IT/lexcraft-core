@@ -166,6 +166,26 @@ class SourceChanged(ValueError):
     """The page is not what the reader knows: never read as «nothing found»."""
 
 
+class PageEmptied(SourceChanged):
+    """The portal's own page of a document, without the document's text."""
+
+
+class NotThePortal(SourceChanged):
+    """A 200 from something in front of the portal (a check for a robot, a notice of maintenance): the portal
+    has not answered, and nothing is said of what was asked."""
+
+
+#: the frame the portal draws a document in, and the software every page of the portal is made with: both on
+#: every page of a document saved on 28 December 2026, neither on the check for a robot
+DOCUMENT_FRAME = "p_p_id_GDocwebDisplay_"
+_PORTAL = "liferay"
+
+
+def _not_known(page: str, what: str) -> SourceChanged:
+    kind = SourceChanged if _PORTAL in page.lower() else NotThePortal
+    return kind(f"garante: {what} non è riconoscibile")
+
+
 @dataclass(frozen=True)
 class Card:
     """One document the search lists."""
@@ -247,7 +267,7 @@ def read_results(page: str) -> SearchPage:
     if total is None:
         if _NONE.search(words):
             return SearchPage(0)
-        raise SourceChanged("garante: la pagina dei risultati non è riconoscibile")
+        raise _not_known(page, "la pagina dei risultati")
     cards: list[Card] = []
     for box in soup.find_all("div", class_="card-risultato"):
         link = box.find("a", class_="titolo-risultato")
@@ -379,7 +399,9 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
     if element is None:
         if _UNAVAILABLE in soup.get_text(" ", strip=True):
             return None
-        raise SourceChanged("garante: la pagina del documento non è riconoscibile")
+        if soup.find(id=DOCUMENT_FRAME) is not None:
+            raise PageEmptied("garante: la pagina del documento è senza testo")
+        raise _not_known(page, "la pagina del documento")
     parts = blocks(element)
     if not parts:
         return None
@@ -421,17 +443,30 @@ class GaranteReader:
     def __init__(self, gate: SiteGate | None = None) -> None:
         self.gate = gate or SiteGate("garante_privacy", INTERVAL)
 
+    async def _page(self, url: str, params: dict[str, str] | None = None) -> str | None:
+        """The page at an address; None for a file where a page was expected."""
+        try:
+            return await self.gate.get(url, params)
+        except UnicodeDecodeError as exc:
+            body = bytes(exc.object).lower()
+            if b"<html" in body[:2000] and _PORTAL.encode() not in body:
+                raise NotThePortal("garante: una pagina che non è del portale") from None  # the error holds the page
+            return None
+
     async def document(self, docweb: int) -> Measure | None:
         try:
-            page = await self.gate.get(PRINT_URL.format(docweb=int(docweb)))
-        except (DocumentNotFoundError, UnicodeDecodeError):
-            return None  # no such page, or a file where a page was expected
-        return read_document(page, int(docweb))
+            page = await self._page(PRINT_URL.format(docweb=int(docweb)))
+        except DocumentNotFoundError:
+            return None  # no such page
+        return read_document(page, int(docweb)) if page is not None else None
 
     async def search(self, text: str, kind: str | None, dal: str | None, al: str | None,
                      pagina: int = 1, every_kind: bool = False) -> SearchPage:
         ids = [] if every_kind else kind_ids(kind)
-        return read_results(await self.gate.get(SEARCH_URL, search_params(text, ids, dal, al, pagina)))
+        page = await self._page(SEARCH_URL, search_params(text, ids, dal, al, pagina))
+        if page is None:
+            raise SourceChanged("garante: un file al posto dei risultati")
+        return read_results(page)
 
     async def candidates(self, numero: str, dal: str, al: str) -> SearchPage:
         """The documents whose text holds that register number's line, dated between two days: the

@@ -66,8 +66,8 @@ from visualex_api.services.akn_fetch import fetch_act_index, index_refusal
 from visualex_api.services.comma_starts import locate_commas
 from visualex_api.services.akn_parser import presentable_title
 from visualex_api.services.authorities.citation import read_measure_citation
-from visualex_api.services.authorities.resolver import sweep_measure_caches
-from visualex_api.services.authorities.routes import fetch_measure as fetch_measure_route
+from visualex_api.services.authorities.resolver import close_measure_resolver, sweep_measure_caches
+from visualex_api.services.authorities.routes import RESERVE_HEADER, fetch_measure as fetch_measure_route
 from visualex_api.services.authorities.routes import search_measures as search_measures_route
 from visualex_api.services.decisions.citation import read_decision_citation
 from visualex_api.services.decisions.eu_case_law import search_eu_case_law as search_eu_case_law_route
@@ -594,6 +594,7 @@ class NormaController:
     async def stop_background_services(self):
         await self.fetch_queue.stop()
         await self.citex.close()
+        await close_measure_resolver()
         if self._cache_sweep is not None:
             self._cache_sweep.cancel()
             await asyncio.gather(self._cache_sweep, return_exceptions=True)
@@ -2464,7 +2465,7 @@ class NormaController:
         except (RecursionError, UnicodeDecodeError):
             body = None
         try:
-            answer, status = await fetch_measure_route(body)
+            answer, status = await fetch_measure_route(body, request.headers.get(RESERVE_HEADER) == '1')
         except Exception as exc:
             # a bug: a fixed body, the class and the place in the log, never the measure asked for
             log.error("Measure lookup failed unexpectedly", **failure(exc))
