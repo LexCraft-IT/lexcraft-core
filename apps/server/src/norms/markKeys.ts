@@ -64,6 +64,18 @@ export function markContext(wireKey: string, anchored: boolean, given: Given): {
   return { ok: true, context: { contextBefore, contextAfter, textHash } };
 }
 
+/**
+ * Whether a note is on words: it has them and their place, or neither (null). One given without the other is refused,
+ * and so is one left out (undefined) beside the other: what the row would then hold is not what was sent.
+ */
+export function isAnchored(words: unknown, place: unknown): boolean {
+  const [onWords, placed] = [typeof words === 'string' && words !== '', typeof place === 'number'];
+  if (onWords !== placed || (words === undefined) !== (place === undefined)) {
+    throw new AppError(400, 'Il passo e la sua posizione vanno insieme.');
+  }
+  return onWords;
+}
+
 /** `markContext` for a route: the refusal is a 400 with its sentence. */
 export function requireMarkContext(wireKey: string, anchored: boolean, given: Given): MarkContext {
   const read = markContext(wireKey, anchored, given);

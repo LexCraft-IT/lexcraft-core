@@ -29,9 +29,10 @@ describe('marks on a measure', () => {
     expect((await post('highlights', { ...MARK, ...CONTEXT })).body).toMatchObject(CONTEXT);
     expect((await post('annotations', { ...NOTE, ...CONTEXT })).body).toMatchObject(CONTEXT);
     expect((await post('annotations', { normaKey: KEY, content: 'libera' })).body).toMatchObject(NONE);
+    expect((await post('annotations', { normaKey: KEY, content: 'libera', position: null })).status).toBe(201);
     const [marks, notes] = await Promise.all(['highlights', 'annotations'].map((path) => request(app).get(`/api/${path}`).set(authHeader(alice)).query({ normaKeyPrefix: KEY })));
     expect(marks.body).toMatchObject([CONTEXT]);
-    expect(notes.body).toHaveLength(2);
+    expect(notes.body).toHaveLength(3);
   });
 
   it('are refused without their context, and nothing is stored', async () => {
@@ -57,6 +58,11 @@ describe('marks on a measure', () => {
     expect((await put(`annotations/${note.id}`, { content: 'cambiata' })).body).toMatchObject({ content: 'cambiata', ...CONTEXT });
     expect((await put(`annotations/${note.id}`, { textContext: 'at', position: 24 })).status).toBe(400);
     expect((await put(`annotations/${note.id}`, { textContext: 'at', position: 24, ...moved })).body).toMatchObject({ textContext: 'at', ...moved });
+    // half an anchor, whichever half: the row stays whole
+    for (const half of [{ position: null }, { textContext: null }, { textContext: null, position: 24, ...moved }, { position: 24, ...moved }]) {
+      expect((await put(`annotations/${note.id}`, half)).status).toBe(400);
+      expect(await prisma.annotation.findUniqueOrThrow({ where: { id: note.id } })).toMatchObject({ textContext: 'at', position: 24, ...moved });
+    }
     expect((await put(`annotations/${note.id}`, { textContext: null, position: null })).body).toMatchObject({ textContext: null, ...NONE });
   });
 
@@ -105,12 +111,24 @@ describe('marks on a measure', () => {
     expect((await post('shared-environments', { title: 'Prova', category: 'civil', content: published({}) })).status).toBe(400);
   });
 
+  it('leave a content read with tolerance when incomplete, and the account’s export with their context', async () => {
+    const { readableContent } = await import('../src/utils/publishedContent');
+    const read = JSON.stringify(readableContent({ ...published({}), highlights: [...published({}).highlights, ...published(CONTEXT).highlights] }));
+    expect(read.match(/"textHash"/g)).toHaveLength(1);
+    expect(read).not.toContain('"text":"nota"');
+    await post('highlights', { ...MARK, ...CONTEXT });
+    const account = await request(app).get('/api/auth/export').set(authHeader(alice));
+    expect(account.status).toBe(200);
+    expect(JSON.stringify(account.body)).toContain(CONTEXT.textHash);
+  });
+
   it('are taken from a suggestion with their context; without it the item stays pending', async () => {
     const envId = (await createSharedEnv(alice)).id;
     const at = { normaKey: PAGE, articleId: '', anchorText: 'dati', startOffset: 23 };
     const created = await post(`shared-environments/${envId}/suggestions`, { items: [
       { itemType: 'annotation', payload: { ...at, text: 'con', ...CONTEXT } }, { itemType: 'highlight', payload: { ...at, ...CONTEXT } },
       { itemType: 'annotation', payload: { ...at, text: 'senza' } }, { itemType: 'highlight', payload: at },
+      { itemType: 'annotation', payload: { ...at, startOffset: undefined, text: 'senza posto', ...CONTEXT } },
     ] }, bob);
     expect(created.status).toBe(201);
     const outcomes = [];
@@ -118,7 +136,7 @@ describe('marks on a measure', () => {
       const took = await post(`shared-environments-suggestions/${created.body.id}/items/${item.id}/take`, {});
       outcomes.push([took.status, (await prisma.suggestionItem.findUniqueOrThrow({ where: { id: item.id } })).status]);
     }
-    expect(outcomes.sort()).toEqual([[200, 'taken'], [200, 'taken'], [400, 'pending'], [400, 'pending']]);
+    expect(outcomes.sort()).toEqual([[200, 'taken'], [200, 'taken'], [400, 'pending'], [400, 'pending'], [400, 'pending']]);
     expect(await prisma.highlight.findFirst({ where: { userId: alice.id } })).toMatchObject(CONTEXT);
     expect(await prisma.annotation.findFirst({ where: { userId: alice.id } })).toMatchObject({ content: 'con', ...CONTEXT });
   });
