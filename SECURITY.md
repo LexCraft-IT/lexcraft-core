@@ -55,9 +55,9 @@ open, not oversights:
   real browser and never consults the allowlist; `POST /export_pdf` has its own,
   narrower guard (`is_allowed_pdf_urn`, Normattiva URNs only). EUR-Lex's browser
   (`services/eurlex_fetch.fetch_with_playwright`, for the scraper and the tree,
-  since 27 October 2026 only when CELLAR does not serve the act) checks the host
-  of the URL before it starts, but no browser re-checks the hosts a page then
-  loads or redirects to.
+  since 27 October 2026 only when CELLAR does not serve the act) checks before it
+  starts that the URL is on a declared host and is an act's address (`is_act_address`),
+  but no browser re-checks the hosts a page then loads or redirects to.
 - **Redirects in a browser.** A redirect that a page makes inside Playwright is not re-checked
   (see above). The HTTP client's redirects are: every `ThrottledHttpClient` (the shared one and the
   court-decision readers') checks each redirect against the allow-list before it follows it
@@ -67,7 +67,8 @@ open, not oversights:
 `POST /fetch_tree` was a third path until 21 October 2026: its caller-supplied
 `urn` was fetched by `tools/treextractor.get_tree` on an `aiohttp` session of its
 own. The tree now checks `is_allowed()` before any visit, by the client or by the
-browser, visits only Normattiva's or EUR-Lex's host, and fetches a Normattiva
+browser, accepts from the caller only the address of an act on Normattiva or EUR-Lex
+(`tools/sources.is_act_address`; CELLAR's address is built here from it), and fetches a Normattiva
 page through the shared `ThrottledHttpClient` (`tests/test_tree_variants.py`).
 `is_allowed()` refuses what a browser would read as another host than Python
 does: a backslash, a control character, credentials before the host, a scheme

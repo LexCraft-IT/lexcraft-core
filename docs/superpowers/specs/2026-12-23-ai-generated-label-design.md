@@ -1,6 +1,6 @@
 # «Generata con l'IA» and the validation's numbers
 
-Date: 23 December 2026. Status: **decided** (the owner, word for word: «pubblichiamole tutte insieme, etichietta che segna
+Date: 23 December 2026. Status: **built** (core #1075, web #336, lexcraft-mcp #50); decided (the owner, word for word: «pubblichiamole tutte insieme, etichietta che segna
 che sono AI Generated e i numeri della validazione»), about the newsroom's 150 cards of Learn.
 
 ## 1. The label

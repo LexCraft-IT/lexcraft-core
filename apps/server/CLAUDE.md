@@ -97,8 +97,8 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 - The rate limiters fail open on an error; authentication and the reading of norms without a login never do.
 - Before the public opening (`middleware/scrapeGate.ts`, norms read without a login): the client's real address must
   reach the server for IPv6 too; the scrapers must refuse a range or a list of articles without a login, on a header
-  the ingress sets after dropping the client's; `/fetch_tree` and `/fetch_rubriche` stay behind the login until their
-  address is checked. Detail in `auth.md`.
+  the ingress sets after dropping the client's; `/fetch_tree` and `/fetch_rubriche` are behind the login, and
+  adding them to `ANONYMOUS_NORM_ROUTES` is a decision of its own. Detail in `auth.md`.
 - An answer key (exam trace, course item, lesson) is read only by an explicit `select` and answered only where the
   topic file says; a new column stays hidden until someone shows it.
 - The words of the consent for publishing from the app (`oauth/communityConsent.ts`) need the owner's approval and a

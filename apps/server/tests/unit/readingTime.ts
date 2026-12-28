@@ -1,4 +1,4 @@
-import { runInNewContext } from 'node:vm';
+import { createContext, Script } from 'node:vm';
 
 /**
  * Finds the words that make a regular expression take a time out of proportion to the text's length. Nobody has to
@@ -8,12 +8,16 @@ import { runInNewContext } from 'node:vm';
 /** What no part of an expression may accept, so that the whole text is gone over: one is tried after another. */
 const ENDS = ['~', '<', '\n~', '1', '&', ';', ' ~', 'é'];
 /** One text may take this long to grow, all its lengths together: past this it is slow, whatever it was measuring. */
-const LIMIT_MS = 5_000;
+const LIMIT_MS = 2_000;
+
+const asked: { run?: () => number | null } = createContext({});
+const ASK = new Script('run()');
 
 /** What `run` gives, or infinity when it takes more than the limit: Node stops it even inside an expression. */
 function inTime(run: () => number | null): number | null {
   try {
-    return runInNewContext('run()', { run }, { timeout: LIMIT_MS }) as number | null;
+    asked.run = run;
+    return ASK.runInContext(asked, { timeout: LIMIT_MS }) as number | null;
   } catch (error) {
     if ((error as { code?: string }).code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') return Infinity;
     throw error;
@@ -205,7 +209,10 @@ export function slowWords(expression: RegExp, { tries = 60, longest = 500 } = {}
       if (!unit || met.has(key)) continue;
       met.add(key);
       const measure = () => inTime(() => growth(expression, start, unit, end, longest));
-      const times = measure();
+      // The longest text first: nearly every expression reads it at once, and there is nothing more to ask.
+      const longestMs = inTime(() => took(expression, `${start}${unit.repeat(Math.ceil(longest / unit.length))}${end}`));
+      if (longestMs !== null && longestMs < MEASURABLE_MS) continue;
+      const times = longestMs === Infinity ? longestMs : measure();
       // Measured again: a machine that stops for a moment is not the expression's fault.
       if (times && times > TWICE && (measure() ?? 0) > TWICE) return { start, unit, end, times: Math.round(Math.min(times, 999) * 10) / 10 };
     }
