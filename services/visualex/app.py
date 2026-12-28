@@ -1783,8 +1783,8 @@ class NormaController:
         `annex` when the act's text is an annex, and `notice` is the one line to show with it. A
         regional or a provincial law is not recognised, with `refusal: "regional_law"` or
         `"provincial_law"`, never read as a State law. An ambiguous name («art. 1 tua») is not recognised, and `ambiguous` lists the acts
-        it could mean, each with its own `parsed`. Words that hold two whole citations («art. 7
-        l. 241/1990 e art. 2043 c.c.») are not recognised, with `refusal: "several_citations"`.
+        it could mean, each with its own `parsed`. Words that hold two whole citations, joined by «e», a
+        comma or a semicolon («art. 7 l. 241/1990, art. 2043 c.c.»), are not recognised, with `refusal: "several_citations"`.
         """
         try:
             if (request.content_length or 0) > PARSE_QUERY_MAX_BYTES:
