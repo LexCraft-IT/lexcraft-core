@@ -238,15 +238,48 @@ def test_a_link_added_at_any_place_above_the_text_moves_no_character(markup):
         assert after.testo == before.testo and after.intestazione != before.intestazione
 
 
-def test_a_document_with_neither_heading_nor_title_is_its_whole_element():
+REGISTER = '<p style="text-align: right;">Registro dei provvedimenti<br/>\nn. 301 del 14 maggio 2024</p>'
+
+
+@pytest.mark.parametrize("markup", [
+    page("garante_measure.html"), page("garante_old_document.html"), page("garante_old_document.html").replace(HEADING, ""),
+    deliberation("<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007</p>"),
+])
+def test_however_many_links_the_portal_adds_on_top_the_text_begins_where_it_did(markup):
+    before = garante.read_document(markup, 1990001, TODAY)
+    top = markup.index('id="interna-webcontent">') + len('id="interna-webcontent">')
+    titled = '<p><a href="/x">Provvedimento generale sugli archivi di prova - 3 marzo 2009: la scheda</a></p>\n'
+    after = garante.read_document(markup[:top] + titled + LINK * 40 + markup[top:].replace("9990001", "1990001"), 1990001, TODAY)
+    assert after.testo == before.testo and after.inizio == before.inizio
+
+
+def test_a_document_with_neither_heading_nor_title_begins_below_its_number():
     markup = page("garante_old_document.html").replace(HEADING, "").replace("generale sugli archivi di prova - 3 marzo 2009 [", "diverso [")
     measure = garante.read_document(markup, 1990001, TODAY)
-    assert measure.intestazione is None and measure.testo.startswith("[doc. web n. 1990001]")
+    assert measure.inizio == "documento" and measure.intestazione == "[doc. web n. 1990001]"
+    assert measure.testo.startswith("vedi anche [comunicato stampa]")
+    # another document's number is not its own
+    other = garante.read_document(markup, 1990009, TODAY)
+    assert other.intestazione is None and other.testo.startswith("[doc. web n. 1990001]")
 
 
-def test_a_heading_far_from_the_top_does_not_open_the_document():
-    markup = page("garante_old_document.html").replace(HEADING, "<p>voce del sommario</p>" * 20 + HEADING)
-    assert garante.read_document(markup, 1990001, TODAY).testo.startswith("Provvedimento generale sugli archivi di prova - 3 marzo 2009")
+@pytest.mark.parametrize("entries", [3, 8, 9, 30])
+def test_an_index_between_the_title_and_the_heading_stays_in_the_text_however_long(entries):
+    markup = page("garante_old_document.html").replace(HEADING, "<p>voce del sommario</p>" * entries + HEADING)
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.inizio == "titolo" and measure.testo.startswith("Provvedimento generale sugli archivi di prova - 3 marzo 2009")
+
+
+@pytest.mark.parametrize("line", ["<p>Registro delle deliberazioni n. 46 del 26 giugno 2008</p>", REGISTER])
+def test_a_register_line_of_an_act_reproduced_further_down_does_not_take_the_text_away(line):
+    markup = page("garante_old_document.html").replace("<p>Il presente provvedimento sostituisce", line + "<p>Il presente provvedimento sostituisce")
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.inizio == "intestazione" and measure.testo.startswith("IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI\n\nCome indicato")
+
+
+def test_a_deliberation_that_reproduces_a_measure_begins_at_its_own_line():
+    markup = deliberation("<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007</p>").replace("<p>Il presente provvedimento", REGISTER + "<p>Il presente provvedimento")
+    assert garante.read_document(markup, 1990001, TODAY).testo.startswith("Registro delle deliberazioni n. 13")
 
 
 @pytest.mark.parametrize("cut,line,expected", [

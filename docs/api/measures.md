@@ -81,13 +81,17 @@
   (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
   line: the lines above it are the portal's (links to press releases, which grow over time, the
   web document number, the title) and are served apart as `intestazione`, outside the
-  projection, or every mark would move the day a link is added. A deliberation begins at its own line
-  («Registro delle deliberazioni»); a document with neither line at the heading «IL GARANTE PER LA PROTEZIONE
-  DEI DATI PERSONALI» within its first fifteen blocks, else at the block that opens with the page's title;
-  with none of them, and for CONSOB, it is the whole element. **The parts** (`parts.py`, `parti` in the
+  projection, or every mark would move the day a link is added. Where a text begins is counted from the
+  page's own «[doc. web n. N]», below the links that grow: at the line of either register («Registro dei
+  provvedimenti», «Registro delle deliberazioni») when it stands before the Garante's heading, so that the line of
+  an act reproduced further down never opens it; else at that heading («IL GARANTE PER LA PROTEZIONE DEI DATI
+  PERSONALI»), when it follows the title at once or no title is found; else at the title, an index under it
+  included; else right below the number. `inizio` in the answer says which (`registro`, `intestazione`, `titolo`,
+  `documento`): a `documento` page (an FAQ, a translation) is of a kind none of the pages read was, and takes no
+  mark until one is. A CONSOB document is its whole element. **The parts** (`parts.py`, `parti` in the
   answer: `{parte: atto | allegato | traduzione, da, a}`, UTF-16 units of the projection) say where an
-  annexed guideline and an English translation begin; they are absent when the page is one, and never change
-  the text. `tests/test_measures_text_frozen.py`
+  annexed guideline and an English translation begin; they are absent when none is recognised (an
+  attachment after the notes is not), and never change the text. `tests/test_measures_text_frozen.py`
   (synthetic pages) and its `_local` twin (real pages in the git-ignored
   `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; the freeze binds
   from the pull request that first stores a mark on a measure.
