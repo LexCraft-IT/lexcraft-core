@@ -86,7 +86,7 @@ the same three things a gloss does:**
   offsets, context and hash are then written together, from the text on screen, and on these keys the server refuses a
   range without them. The same for a note whose anchor is changed.
 - **They travel wherever a mark does:** the account's export, «Esporta tutto» and its import, a practice's folder, the
-  published environments, the Forum's suggestions, the study import, the desktop app's database. Several of these rebuild
+  published environments, the Forum's suggestions, the study import, the trash (an assistant's marks), the desktop app's database. Several of these rebuild
   a mark from a closed list of fields and would drop the new ones without a word: each has a test.
 - **No side door.** In a study import or a recovered environment, an anchored mark on these keys without all three is left
   out and counted in the answer; the rest goes in. A Forum suggestion's entry is refused with a sentence and stays
@@ -99,17 +99,18 @@ the same three things a gloss does:**
 | The text | The mark |
 |---|---|
 | Same hash | Drawn at its offset, as today |
-| Another hash, same words and same context at the offset | Drawn there |
-| Another hash, same words and context elsewhere, exactly and only once | Drawn there (question A) |
-| A mark with no context or hash, should one exist | Listed, never drawn by its offset |
+| Another hash, words and context found exactly and only once in the whole text, at the offset or elsewhere | Drawn there (question A) |
+| Another hash, words and context found more than once, one of them at the offset too | Listed: a repeated passage may have taken the place of the one marked |
+| A mark with a context or the hash missing (null; an empty context, at an edge of the text, is not missing) | Listed, never drawn by its offset |
 | No text: the source is down, the page was withdrawn or is empty | Every mark listed with its words and its note, as on a decision with no text. With neither web document nor page known, the page says the marks cannot be shown now |
 | Anything else | Listed under the text, «Non ritrovate nel testo attuale», with its words and its note |
 
 - «Exactly» is every character, spaces included. The glosses' own matching is looser (it tolerates spaces and eight
   characters of context, and moves a gloss by itself): it stays for articles and decisions. On a measure a gloss is
   placed by this table (§8).
-- With another hash, words that still match at the offset but whose context does not are listed, not drawn: they may
-  be another occurrence of a repeated passage.
+- With another hash, words that still match at the offset with another context count for nothing: they may be another
+  occurrence. The mark is drawn where words and context are found once, if they are, else listed.
+- The rule's cases, and its order, are the contract's `contract/measure-marks.json`.
 - **A moved mark is not rewritten** by being read. Where it lands is computed at each reading; the row keeps the place and
   the text it was made on, until its owner changes its range (§4). The rule can then be changed, or withdrawn, with nothing to repair.
 - Moving a mark answers a change of the **source**. It never licenses a change of our reader: the frozen test binds
@@ -169,7 +170,8 @@ asking.
 - **Personal data.** Sanctions name people. A mark stores words of the measure, and now 64 characters around them. The
   words of a mark are classed today «non-personal; mirror: yes», while the dossier entry leaves a measure's title out
   because it names people. Proposed: the two contexts are `pseudonymisable; mirror: pseudonymise`, the hash
-  `non-personal`. **The class of the words themselves is for the owners to decide with the migration** (question D).
+  `non-personal`. **The class of the words themselves is for the owners to decide with the migration** (question D); the same answer goes for
+  `assistant_text`, which holds the same words.
 - **Connected AIs.** Once a dossier's measure gives the key of its marks, an AI connected to the desktop app can read the
   user's marks on it, as it does on norms and decisions; online that stays closed.
 - **What leaves the account.** On a decision only a mark that still lands may travel to the Forum or to a shared
