@@ -167,7 +167,7 @@ Get the hierarchical article structure (tree) for a complete law. Useful for doc
 
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
-| `urn` | string | Yes | Complete URN (e.g., "urn:nir:stato:codice.civile:1942-03-16;262") |
+| `urn` | string | Yes | The act's address as `/fetch_norma_data` gives it (`url`): a URN on Normattiva's resolver, or an ELI or CELEX address on EUR-Lex. A bare `urn:nir:…` or any other address is a 400 |
 | `link` | boolean | No | Include article links (default: false) |
 | `details` | boolean | No | Include article details (default: false) |
 | `return_metadata` | boolean | No | Include annex metadata (default: true) |
@@ -175,7 +175,7 @@ Get the hierarchical article structure (tree) for a complete law. Useful for doc
 **Example Request:**
 ```json
 {
-  "urn": "urn:nir:stato:codice.civile:1942-03-16;262",
+  "urn": "https://www.normattiva.it/uri-res/N2Ls?urn:nir:stato:regio.decreto:1942-03-16;262:2",
   "return_metadata": true
 }
 ```
@@ -211,9 +211,9 @@ Get the hierarchical article structure (tree) for a complete law. Useful for doc
 
 **Status Codes:**
 - `200`: Success
-- `400`: Invalid URN format
-- `404`: Document not found
-- `500`: Server error
+- `400`: No `urn`, not the address of an act, or a flag that is not a boolean
+- `500`: The tree could not be read (an act the source does not have included)
+- `503`: The source refused us: `code: "source_refused"`, and `retry_at` says when to ask again (UTC)
 
 ---
 
@@ -250,8 +250,8 @@ as `suggerimento` of a `non_trovata`. A judgment on joined applications has the 
 identity (notice `causa_riunita`). The attributes are `sezione` (`grande`, `I`…`V`, `plenaria`),
 `data_decisione`, `ecli`, `parti` (the case's name as Italian lawyers cite it), `cause_riunite`
 (every application) and `lingua_testo` (`en` or `fr`). Requests leave one at a time, one attempt
-each; after a 403 or a 429 none leaves for thirty minutes and the answer is
-`fonte_non_raggiungibile` (`hudoc`). Design: `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md`.
+each; a refusal (403, 429) pauses the request, or the whole site, for thirty minutes unless the site states another wait
+([fetching](../api/fetching.md)), and the answer is `fonte_non_raggiungibile` (`hudoc`) with `riprova_alle`. Design: `docs/superpowers/specs/2026-12-12-ecthr-reader-design.md`.
 
 **Request Body:**
 
@@ -287,7 +287,7 @@ limit is 1 MB, and the ingress's own page answers).
 | `trovata` | 200 | `identita`, `attributi`, `testo`, `fonte`, `avvisi` |
 | `ambigua` | 200 | `candidati`: the identity and attributes of each decision found |
 | `non_trovata` | 404 | `motivo`, `archivio_dal` when known, `suggerimento` when found |
-| `fonte_non_raggiungibile` | 503 | `fonte`: `cassazione` or `corte_costituzionale` |
+| `fonte_non_raggiungibile` | 503 | `fonte`: the source, `cassazione` or `corte_costituzionale` for these two courts; `riprova_alle` when it refused us, `sospesa` when its automatic reading is switched off (below) |
 | `richiesta_non_valida` | 400 | `errori`: each bad field, with what was expected |
 | `errore_interno` | 500 | nothing else: an unexpected failure, whose details stay in the log |
 
@@ -457,6 +457,9 @@ and the magistrates' names are elided with `…`.
   "fonte": "cassazione"
 }
 ```
+When the source refused us (403, 429), `riprova_alle` is the instant, in UTC, before which it is not asked again
+(`"2026-12-24T11:40:00Z"`). `"sospesa": true` stands in its place when the owners switched the source's automatic reading
+off (`SOURCES_OFF`): asking again does not help. The other routes that answer `fonte_non_raggiungibile` say the same.
 
 `richiesta_non_valida` (`{"corte": "tar", "numero": 1, "anno": 2024}`):
 ```json

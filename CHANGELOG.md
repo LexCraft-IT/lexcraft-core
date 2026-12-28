@@ -12,6 +12,61 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.5] - 2026-12-28
+
+Two citations joined by a comma or a semicolon are asked as one, as those joined by «e» already were; the same act
+twice, the same article number and the law written after the act it converts are still read as before. A code's name
+with the number or the year of an act it meant before opens that act (contracts 163/2006 and 50/2016, privacy
+675/1996, road 393/1959), and for the contracts' code a year between 2007 and 2022 is asked: the limit the note of
+1.92.4 told of is gone. Known limits: «o» between two citations, and a comma between two articles of one number, still
+open one of the two. An article's number is read whole, with no change in what is read. A Garante deliberation whose
+title bears no day takes it from its register line, so that it can be saved: the wording is confirmed on the four real pages known.
+A firewall's check for a robot on an authority's site is a refusal: the site pauses for ten minutes. The comparison's
+history entry leaves no timer behind. The design and the plan of the marks on every act are in the documents; none of
+it is in the code yet. No migration and no new setting.
+
+Pins: lexcraft-web v1.93.5 (the note 1.92.5), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.4.0 (unchanged).
+
+### Fixes
+
+- fix/garante-deliberations-register — a deliberation takes its day from its register line (ecbb75aea)
+- fix/garante-bot-check-pauses — a firewall's check for a robot is a refusal, and the site pauses (bdc7bbbc6)
+- fix/article-number-length — an article's number is read whole (4fdf03a9c)
+- fix/citation-opens-its-own-act — two citations divided by a comma ask for one, and a code's name opens the act of its number (b235347f4)
+
+### Documentation
+
+- docs/marks-on-every-act — the design and the plan of marks on every act (386f35b8d)
+
+## [1.92.4] - 2026-12-28
+
+One's own notes and highlights are searched: a group in the search bar, a filter in the Cronologia, and a click that
+opens the source on the passage, or says that the passage is no longer in the text. The words travel in a request's
+body, and only the reader's own rows are read, with a limit per person. «Vecchio codice appalti» and its variants offer
+the code of 2006 and that of 2016; a number or a year right after the name says which, and «codice degli appalti» is
+the code in force, no longer that of 2006. Known limit, as before: with «del 2016», «n. 50 del 2016» or «dei contratti
+pubblici (d.lgs. 50/2016)» after the old name, the code in force still opens. The web's axios goes to 1.22.0, which
+closes two advisories. The guard on the reading time asks the longest text first, and the documents follow the code. No
+migration and no new setting.
+
+Pins: lexcraft-web v1.93.4 (the note 1.92.4), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.4.0 (unchanged).
+
+### Features
+
+- feat/search-own-notes — one's own notes and highlights are searched (27b363fed)
+
+### Fixes
+
+- fix/old-procurement-code — the old procurement code asks between 2006 and 2016 (5d8c19c94)
+
+### Documentation
+
+- docs/sync-2026-12-27 — the documents as the code is (8bd6ec1d2)
+
+### Other
+
+- test/lighter-reading-time — the guard on the reading time asks the longest text first (c07b25d01)
+
 ## [1.92.3] - 2026-12-27
 
 Two whole citations joined by «e» or «nonché», each with its article and its act, open none and say so; «D. L.» with a
