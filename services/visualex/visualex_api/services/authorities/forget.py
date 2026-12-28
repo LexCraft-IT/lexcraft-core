@@ -3,8 +3,8 @@ visualex_api.services.authorities.forget <web document number>`.
 
 For the day the Garante takes a name out of a page, or corrects it: a guideline's copy would show the
 earlier text for up to thirty days (G-886). It deletes the copy and reads nothing: the next reader gets
-the page as it is then. It reaches the copies of this service only, not those the desktop app keeps on
-its users' computers.
+the page as it is then. It reaches the copies of this service only: those the desktop app keeps on its
+users' computers last a day.
 """
 from __future__ import annotations
 

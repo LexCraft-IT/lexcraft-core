@@ -32,6 +32,11 @@ NORMATTIVA_CACHE_MAX_IDLE = 30 * 24 * 3600
 NORMATTIVA_CACHE_MAX_BYTES = 2 * 1024 ** 3
 
 
+# A guideline of the Garante's, once read (G-886). The desktop app sets a day instead before the caches are made
+# (`local_app.py`): a copy on a user's computer cannot be removed from here the day the Garante takes a name out.
+GUIDELINES_TTL = 30 * 24 * 3600
+
+
 _redis_fallback_warned = False
 
 
@@ -104,7 +109,7 @@ class CacheManager:
             # request and kept briefly, never an archive (the owner, G-531). A document a day, a
             # guideline of the Garante's thirty (G-886), an absence and a page of a search an hour.
             "measures_found": _create_cache("measures_found", ttl=24 * 3600),
-            "measures_guidelines": _create_cache("measures_guidelines", ttl=30 * 24 * 3600),
+            "measures_guidelines": _create_cache("measures_guidelines", ttl=GUIDELINES_TTL),
             "measures_absent": _create_cache("measures_absent", ttl=3600),
             "measures_search": _create_cache("measures_search", ttl=3600),
             # The Union's courts' decisions that cite an article (decisions/eu_case_law.py).

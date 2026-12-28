@@ -88,7 +88,8 @@
 ## The copies
 
 - **Read on request, kept briefly, never an archive** (the owner, G-531): a document 24 hours
-  (`measures_found`), one of the Garante's guidelines 30 days from its reading (`measures_guidelines`, G-886: by
+  (`measures_found`), one of the Garante's guidelines 30 days from its reading (`measures_guidelines`, G-886; a day in the
+  desktop app, `local_app.py`, whose copies cannot be removed from here: by
   the portal's kind, or by a title that begins with «Linee guida», since a page opened by its number does not
   say its kind), an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
@@ -97,7 +98,7 @@
   `services/visualex` of the running service, with the web document number:
   `docker compose exec scrapers python -m visualex_api.services.authorities.forget 9677876`. It says
   «copy removed» or «no copy was kept» and asks the site nothing: the next reader gets the page as it is
-  then. It does not reach the desktop app's own copies, nor a search's page, which holds a title and an
+  then. It does not reach the desktop app's own copies, which last a day, nor a search's page, which holds a title and an
   extract and lasts an hour at most.
 - **When the source was read** is `letto_il` in the answer (ISO, UTC), kept with the copy: a text shown
   from a copy says its age. A copy made before the field existed has none.
