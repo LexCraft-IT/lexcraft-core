@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { app, authHeader, communityLicenceForNewUsers, createSharedEnv, createTestUser, prisma, request, type TestUser } from './helpers';
 
 // No note, highlight or gloss is stored on a measure of an authority until its context and its text's fingerprint have
-// columns (design 2026-12-28-marks-on-every-act §4): every way one could arrive.
+// columns (design 2026-12-28-marks-on-every-act §4): written, brought by a study import, taken from the Forum.
 communityLicenceForNewUsers();
 
 const PAGE = 'garante_privacy:docweb:9990001';
@@ -34,6 +34,14 @@ describe('marks on a measure', () => {
       expect(JSON.stringify(answer.body)).toMatch(SAID);
     }
     expect(await stored(alice.id)).toEqual([0, 0, 0]);
+  });
+
+  it('are none when read, not an error', async () => {
+    const listed = await request(app).get('/api/article-discussions').set(authHeader(alice)).query({ normaKey: PAGE, articleId: '1' });
+    expect(listed.status).toBe(200);
+    expect(listed.body.data).toEqual([]);
+    const marks = await request(app).get('/api/highlights').set(authHeader(alice)).query({ normaKeyPrefix: PAGE });
+    expect([marks.status, marks.body]).toEqual([200, []]);
   });
 
   it('leave a study import, counted, and the rest goes in', async () => {

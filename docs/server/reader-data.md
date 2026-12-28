@@ -42,7 +42,8 @@ first. `tests/highlightsSplit.test.ts`.
 
 A note, a highlight or a gloss on a measure of the Garante's or of CONSOB (a key that begins with `garante_privacy:` or
 `consob:`, `norms/markKeys.ts`) is refused with a 400 and its sentence, on the notes', the highlights' and the glosses'
-routes and when a Forum suggestion is taken (it stays pending); a study import leaves it out and counts it. Such a mark
+routes and when a Forum suggestion is taken (it stays pending); a study import leaves it out and counts it. The
+desktop app's «Importa tutto» alone gives every row back as it was. Such a mark
 is held by its context and its text's fingerprint, which have no columns yet: stored without them it could not be found
 again once the authority changes the page (`docs/superpowers/specs/2026-12-28-marks-on-every-act-design.md` §4). The
 migration that adds them lifts the refusal for the Garante's pages, whose key is the web document's

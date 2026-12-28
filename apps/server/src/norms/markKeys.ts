@@ -26,7 +26,8 @@ export function readMeasureMarkKey(key: string): MeasurePage | null {
 export const NO_MARKS_ON_MEASURES = 'Sui provvedimenti delle autorità non si possono ancora salvare note, evidenziazioni e glosse.';
 
 /**
- * No mark is stored on a measure yet, by any way in: it needs its context and its text's fingerprint beside it, which
+ * No mark is stored on a measure yet, whether written, taken from the Forum or brought by a study import (the app's
+ * «Importa tutto» alone gives a person's rows back as they were): it needs its context and its text's fingerprint beside it, which
  * have no columns until the migration, and one stored without them could not be found again once the page changes.
  */
 export function refuseMeasureMark(key: string): void {

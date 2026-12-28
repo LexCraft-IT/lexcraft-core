@@ -38,8 +38,6 @@ const INVALID_DECISION_KEY = 'La chiave della decisione non è valida';
  * and must read back; anything else is an article's, which needs an article id.
  */
 function checkAnchor(anchor: { normaKey: string; articleId: string; version?: string; articleUrn?: string }) {
-  // Before the rest: with an article id it would be taken for an article's.
-  refuseMeasureMark(anchor.normaKey);
   if (inDecisionKeySpace(anchor.normaKey)) {
     if (!readDecisionKey(anchor.normaKey)) throw new AppError(400, INVALID_DECISION_KEY);
     if (anchor.articleId !== '') throw new AppError(400, 'Una glossa su una decisione non ha un articolo');
@@ -362,6 +360,8 @@ async function answeringLicence<T>(res: Response, write: () => Promise<T>): Prom
 export const createThread = async (req: Request, res: Response) => {
   const data = parseItalian(createThreadSchema, req.body);
   const target = parseItalian(targetSchema, req.body?.target);
+  // Before the anchor's check: with an article id the key would be taken for an article's. A reading is not refused.
+  refuseMeasureMark(data.normaKey);
   const kind = checkAnchor(data);
   if (target) {
     if (kind === 'article' && target.key !== undefined) throw new AppError(400, 'Una destinazione articolo non ha una chiave');
