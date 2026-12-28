@@ -163,9 +163,20 @@ class PageEmptied(SourceChanged):
     """The portal's own page of a document, without the document's text."""
 
 
-#: the frame the portal draws a document in: on every page of a document saved on 28 December 2026, and on no
-#: page that something in front of the portal answers with (a check for a robot, a notice of maintenance)
+class NotThePortal(SourceChanged):
+    """A 200 from something in front of the portal (a check for a robot, a notice of maintenance): the portal
+    has not answered, and nothing is said of what was asked."""
+
+
+#: the frame the portal draws a document in, and the software every page of the portal is made with: both on
+#: every page of a document saved on 28 December 2026, neither on the check for a robot
 DOCUMENT_FRAME = "p_p_id_GDocwebDisplay_"
+_PORTAL = "liferay"
+
+
+def _not_known(page: str, what: str) -> SourceChanged:
+    kind = SourceChanged if _PORTAL in page.lower() else NotThePortal
+    return kind(f"garante: {what} non è riconoscibile")
 
 
 @dataclass(frozen=True)
@@ -249,7 +260,7 @@ def read_results(page: str) -> SearchPage:
     if total is None:
         if _NONE.search(words):
             return SearchPage(0)
-        raise SourceChanged("garante: la pagina dei risultati non è riconoscibile")
+        raise _not_known(page, "la pagina dei risultati")
     cards: list[Card] = []
     for box in soup.find_all("div", class_="card-risultato"):
         link = box.find("a", class_="titolo-risultato")
@@ -327,7 +338,7 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
             return None
         if soup.find(id=DOCUMENT_FRAME) is not None:
             raise PageEmptied("garante: la pagina del documento è senza testo")
-        raise SourceChanged("garante: la pagina del documento non è riconoscibile")
+        raise _not_known(page, "la pagina del documento")
     parts = blocks(element)
     if not parts:
         return None

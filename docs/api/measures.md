@@ -106,8 +106,9 @@
     say it) by a title that begins with «Linee guida». A kind a search said is remembered with the reserve.
   - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it, and so
     does a number's whole list that no longer names it. The portal's own page of a document without its text
-    (`PageEmptied`) is an error, shows no copy and deletes it. A page that is not the portal's (no `DOCUMENT_FRAME`: a
-    check for a robot of a shape not known, a notice of maintenance) is an error too, but deletes nothing.
+    (`PageEmptied`) is an error, shows no copy and deletes it. Another page of the portal, in place of the document, is an
+    error too, shows no copy and deletes nothing. A page that is not the portal's at all (`NotThePortal`: a check for a
+    robot of a shape not known, a notice of maintenance) is a source that has not answered: the copy is served.
   - The copy is looked for again at the moment of showing it: one removed or corrected while the reader waited is
     not shown.
   - A number of which more than one page is known is never answered from the reserve: the source would ask which.

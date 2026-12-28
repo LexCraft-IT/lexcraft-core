@@ -167,9 +167,10 @@ def is_guideline(measure: Measure, kind: str | None = None) -> bool:
 
 def _why_no_answer(exc: BaseException) -> str | None:
     """Why the reserve may answer for the source: `rifiuto` (a refusal, a pause, a check for a robot) or
-    `silenzio` (no answer, or a site that is down). None for what is neither: a page the reader does not
-    know, and a reading the owners suspended, which is not made up for with a copy."""
-    if isinstance(exc, SourceSuspendedError) or not isinstance(exc, (NetworkError, asyncio.TimeoutError, OSError)):
+    `silenzio` (no answer, a site that is down, or a page that is not the portal's). None for what is neither:
+    a page of the portal the reader does not know, and a reading the owners suspended, which is not made up
+    for with a copy."""
+    if isinstance(exc, SourceSuspendedError) or not isinstance(exc, (NetworkError, garante_site.NotThePortal, asyncio.TimeoutError, OSError)):
         return None
     refused = refusal_in(exc) is not None or getattr(exc, "status_code", None) in (401, 403, 429)
     return "rifiuto" if refused else "silenzio"
