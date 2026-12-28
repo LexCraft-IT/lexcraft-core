@@ -443,22 +443,30 @@ class GaranteReader:
     def __init__(self, gate: SiteGate | None = None) -> None:
         self.gate = gate or SiteGate("garante_privacy", INTERVAL)
 
-    async def document(self, docweb: int) -> Measure | None:
+    async def _page(self, url: str, params: dict[str, str] | None = None) -> str | None:
+        """The page at an address; None for a file where a page was expected."""
         try:
-            page = await self.gate.get(PRINT_URL.format(docweb=int(docweb)))
-        except DocumentNotFoundError:
-            return None  # no such page
+            return await self.gate.get(url, params)
         except UnicodeDecodeError as exc:
             body = bytes(exc.object).lower()
             if b"<html" in body[:2000] and _PORTAL.encode() not in body:
                 raise NotThePortal("garante: una pagina che non è del portale") from None  # the error holds the page
-            return None  # a file where a page was expected
-        return read_document(page, int(docweb))
+            return None
+
+    async def document(self, docweb: int) -> Measure | None:
+        try:
+            page = await self._page(PRINT_URL.format(docweb=int(docweb)))
+        except DocumentNotFoundError:
+            return None  # no such page
+        return read_document(page, int(docweb)) if page is not None else None
 
     async def search(self, text: str, kind: str | None, dal: str | None, al: str | None,
                      pagina: int = 1, every_kind: bool = False) -> SearchPage:
         ids = [] if every_kind else kind_ids(kind)
-        return read_results(await self.gate.get(SEARCH_URL, search_params(text, ids, dal, al, pagina)))
+        page = await self._page(SEARCH_URL, search_params(text, ids, dal, al, pagina))
+        if page is None:
+            raise SourceChanged("garante: un file al posto dei risultati")
+        return read_results(page)
 
     async def candidates(self, numero: str, dal: str, al: str) -> SearchPage:
         """The documents whose text holds that register number's line, dated between two days: the

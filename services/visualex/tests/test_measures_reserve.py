@@ -476,6 +476,24 @@ async def test_a_page_that_cannot_be_decoded_deletes_a_copy_only_when_it_is_a_fi
     assert (await one.found.get(resolver_module.reserve_key(1)) is not None) is kept
 
 
+@pytest.mark.parametrize("body, copied", [
+    ("<html><head><title>Verifica</title></head><body>Un attimo: è un controllo</body></html>".encode("latin-1"), True),
+    ("<html><body class='liferay'>Risultati: è cambiato</body></html>".encode("latin-1"), False),
+    (b"%PDF-1.7 \xe8\xff", False)], ids=["a check in another encoding", "the portal's own", "a file"])
+async def test_a_search_that_cannot_be_decoded_is_made_up_for_only_when_the_portal_did_not_answer(body, copied):
+    class Gate:
+        async def get(self, url, params=None):
+            return body.decode("utf-8")
+    site, one, _ = await opened()
+    one.garante = garante.GaranteReader(Gate())
+    if copied:
+        assert (await one.resolve(g(**BY_NUMBER), reserve=True)).copia == "silenzio"
+    else:
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(**BY_NUMBER), reserve=True)
+    assert await one.found.get(resolver_module.reserve_key(1)) is not None
+
+
 async def test_a_page_read_while_the_search_was_out_keeps_its_copy():
     site, one, clock = await opened(cards=[])
     site.speak = asyncio.Event()
@@ -516,3 +534,52 @@ async def test_a_failure_nobody_waits_for_never_reaches_asyncio_s_log():
     gc.collect()
     await asyncio.sleep(0)
     assert said == []
+
+
+async def never_logged(run):
+    """What asyncio would have logged of `run`, once nothing holds its tasks."""
+    said = []
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+    await run()
+    gc.collect()
+    await asyncio.sleep(0)
+    return said
+
+
+async def test_nor_does_one_that_fails_as_it_is_stopped():
+    """Its only reader leaves, and closing the connection fails."""
+    site, one, _ = await opened()
+
+    async def document(docweb):
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            raise NetworkError("Exceeded retry budget for https://example.test/print/1") from None
+    site.document = document
+
+    async def run():
+        leaving = asyncio.create_task(one._read_once(1))
+        await asyncio.sleep(0.005)
+        leaving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leaving
+        await asyncio.sleep(0.005)
+    assert await never_logged(run) == []
+
+
+async def test_nor_does_one_whose_reader_leaves_after_the_copy_was_removed():
+    site, one, _ = await opened()
+    site.speak, site.error = asyncio.Event(), NetworkError("Exceeded retry budget for https://example.test/print/1")
+
+    async def run():
+        leaving = asyncio.create_task(one.resolve(g(docweb=1), reserve=True))
+        await asyncio.sleep(0.005)
+        await one.forget_document(1)
+        await asyncio.sleep(0.05)  # past the silence: no copy to show, the source is waited for
+        leaving.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await leaving
+        assert one._lookups  # it goes on, for whoever opens the document next
+        site.speak.set()
+        await asyncio.wait(set(one._lookups.values()))
+    assert await never_logged(run) == []
