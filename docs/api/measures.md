@@ -108,7 +108,9 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  lines above the measure; `fonte: {nome, url}`; `proiezione_sha256`, the SHA-256 of the text's
+  projection, `html_text.projection` in UTF-8, which a mark is stored with: not the text's as served, which
+  is what `testo_sha256` means for a decision), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
   not tell an unknown number from one published as a file; `non_verificabile` when the
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the

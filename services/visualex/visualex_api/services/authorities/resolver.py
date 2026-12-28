@@ -21,6 +21,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
@@ -34,6 +35,7 @@ from ...tools.failure_log import failure
 from ..normattiva_validity import _today_in_rome
 from . import consob as consob_site
 from . import garante as garante_site
+from .html_text import projection
 from .model import CONSOB, GARANTE, Identity, Measure, Reference
 
 log = structlog.get_logger()
@@ -74,7 +76,9 @@ class Outcome:
 
     def to_dict(self) -> dict[str, Any]:
         if self.esito == "trovata":
-            return {"esito": "trovata", **self.provvedimento.to_dict()}
+            # beside the text, not in the copy: what a mark made on it is stored with (rule 23)
+            return {"esito": "trovata", **self.provvedimento.to_dict(),
+                    "proiezione_sha256": hashlib.sha256(projection(self.provvedimento.testo).encode("utf-8")).hexdigest()}
         if self.esito == "ambigua":
             return {"esito": "ambigua", "candidati": self.candidati}
         return {"esito": "non_trovata", "motivo": self.motivo}

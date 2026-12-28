@@ -1,6 +1,7 @@
 """One reference in, one outcome out, for the authorities' measures (design 2026-12-12 §4): what
 is asked of each site, what is kept and for what, and that a source that fails is never «not
 found». The readers are faked: no request leaves."""
+import hashlib
 import threading
 from datetime import date
 
@@ -255,6 +256,15 @@ async def test_an_absence_asked_again_and_again_still_ends_after_its_hour():
         assert (await one.resolve(g(numero="112", data="2023-03-31"))).motivo == "inesistente"
         searches.append(sum(call[0] == "candidates" for call in source.calls))
     assert searches == [1, 1, 2]
+
+
+async def test_the_answer_holds_the_fingerprint_of_the_projection_and_the_copy_does_not():
+    one = resolver(FakeGarante([measure(1)], []), cache=FakeCache())
+    one.garante.documents[1].testo = " Registro\nn. 1\n\nperch\u00e9\u00a0s\u00ec "
+    for _ in range(2):  # read, then from its copy
+        out = (await one.resolve(g(docweb=1))).to_dict()
+        assert out["proiezione_sha256"] == hashlib.sha256("Registron. 1perch\u00e9\u00a0s\u00ec".encode()).hexdigest()
+    assert "proiezione_sha256" not in one.found["v1:doc:garante_privacy:1"]
 
 
 async def test_a_page_opened_that_the_portal_withdrew_does_not_answer():
