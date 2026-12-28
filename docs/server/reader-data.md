@@ -38,6 +38,16 @@ and the part created once more. A part's answer carries `originalAuthor`; a `POS
 null) is answered as before. The range is not required to lie inside the cut highlight's, which the web may shrink
 first. `tests/highlightsSplit.test.ts`.
 
+## No mark on an authority's measure yet
+
+A note, a highlight or a gloss on a measure of the Garante's or of CONSOB (a key that begins with `garante_privacy:` or
+`consob:`, `norms/markKeys.ts`) is refused with a 400 and its sentence, on the notes', the highlights' and the glosses'
+routes and when a Forum suggestion is taken (it stays pending); a study import leaves it out and counts it. Such a mark
+is held by its context and its text's fingerprint, which have no columns yet: stored without them it could not be found
+again once the authority changes the page (`docs/superpowers/specs/2026-12-28-marks-on-every-act-design.md` §4). The
+migration that adds them lifts the refusal for the Garante's pages, whose key is the web document's
+(`garante_privacy:docweb:<n>`, `conventions/sources/mark-keys.json`); CONSOB's stay refused until a step of their own.
+
 ## No bulk delete of notes or highlights
 
 **No bulk delete of notes or highlights**: `DELETE /annotations` and `DELETE /highlights`

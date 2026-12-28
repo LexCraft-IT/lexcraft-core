@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { AppError } from '../middleware/errorHandler';
+import { refuseMeasureMark } from '../norms/markKeys';
 
 // Validation schemas
 const createAnnotationSchema = z.object({
@@ -29,6 +30,7 @@ export const createAnnotation = async (req: Request, res: Response) => {
   }
 
   const data = parseBody(createAnnotationSchema, req.body);
+  refuseMeasureMark(data.normaKey);
 
   // Check if bookmark exists and belongs to user (if bookmarkId provided)
   if (data.bookmarkId) {

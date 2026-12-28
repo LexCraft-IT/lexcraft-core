@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { Prisma } from '../lib/db';
 import { AppError } from '../middleware/errorHandler';
+import { refuseMeasureMark } from '../norms/markKeys';
 
 // An offset the column holds (`Int`, PostgreSQL's integer): a larger one was refused by the database with a 500.
 const offset = z.number().int().min(0).max(2_147_483_647);
@@ -58,6 +59,7 @@ export const createHighlight = async (req: Request, res: Response) => {
   }
 
   const data = parseBody(createHighlightSchema, req.body);
+  refuseMeasureMark(data.normaKey);
 
   // Check if bookmark exists and belongs to user (if bookmarkId provided)
   if (data.bookmarkId) {

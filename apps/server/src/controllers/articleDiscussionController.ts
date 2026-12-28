@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { inDecisionKeySpace, readDecisionKey } from '../norms/decisionKey';
+import { refuseMeasureMark } from '../norms/markKeys';
 import { readReportReason } from '../forum/reportReasons';
 import { maybeSweepCommunity } from '../forum/sweep';
 import { parseItalian } from '../forum/parseItalian';
@@ -37,6 +38,8 @@ const INVALID_DECISION_KEY = 'La chiave della decisione non è valida';
  * and must read back; anything else is an article's, which needs an article id.
  */
 function checkAnchor(anchor: { normaKey: string; articleId: string; version?: string; articleUrn?: string }) {
+  // Before the rest: with an article id it would be taken for an article's.
+  refuseMeasureMark(anchor.normaKey);
   if (inDecisionKeySpace(anchor.normaKey)) {
     if (!readDecisionKey(anchor.normaKey)) throw new AppError(400, INVALID_DECISION_KEY);
     if (anchor.articleId !== '') throw new AppError(400, 'Una glossa su una decisione non ha un articolo');
