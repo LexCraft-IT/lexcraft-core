@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { prisma } from '../lib/prisma';
 import { AppError } from '../middleware/errorHandler';
 import { inDecisionKeySpace, readDecisionKey } from '../norms/decisionKey';
-import { refuseMeasureMark } from '../norms/markKeys';
+import { refuseMeasureGloss } from '../norms/markKeys';
 import { readReportReason } from '../forum/reportReasons';
 import { maybeSweepCommunity } from '../forum/sweep';
 import { parseItalian } from '../forum/parseItalian';
@@ -361,7 +361,7 @@ export const createThread = async (req: Request, res: Response) => {
   const data = parseItalian(createThreadSchema, req.body);
   const target = parseItalian(targetSchema, req.body?.target);
   // Before the anchor's check: with an article id the key would be taken for an article's. A reading is not refused.
-  refuseMeasureMark(data.normaKey);
+  refuseMeasureGloss(data.normaKey);
   const kind = checkAnchor(data);
   if (target) {
     if (kind === 'article' && target.key !== undefined) throw new AppError(400, 'Una destinazione articolo non ha una chiave');
