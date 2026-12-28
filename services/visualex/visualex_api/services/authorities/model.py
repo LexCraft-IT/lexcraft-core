@@ -153,6 +153,8 @@ class Measure:
     pagina: str | None = None               # the Bollettino's page
     data_pubblicazione: str | None = None   # CONSOB
     letto_il: str | None = None             # when the source was read (ISO, UTC): a copy keeps it
+    inizio: str | None = None               # what the Garante's text begins at: registro, intestazione, titolo, documento
+    parti: list[dict[str, Any]] = field(default_factory=list)  # ranges of the text (parts.py), beside it
 
     _ATTRIBUTES = ("titolo", "data", "tipologia", "docweb", "pagina", "data_pubblicazione")
 
@@ -171,6 +173,10 @@ class Measure:
             out["intestazione"] = self.intestazione
         if self.letto_il:
             out["letto_il"] = self.letto_il
+        if self.inizio:
+            out["inizio"] = self.inizio
+        if self.parti:
+            out["parti"] = [dict(part) for part in self.parti]
         return out
 
     @classmethod
@@ -184,6 +190,8 @@ class Measure:
             identita=Identity.from_dict(ident) if ident else None,
             intestazione=data.get("intestazione"),
             letto_il=data.get("letto_il"),
+            inizio=data.get("inizio"),
+            parti=list(data.get("parti", [])),
             **{name: attrs.get(name) for name in cls._ATTRIBUTES},
         )
 

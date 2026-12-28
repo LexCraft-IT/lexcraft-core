@@ -56,7 +56,8 @@ SILENCE = 8.0
 #: it) by how its title begins
 _GUIDELINE = re.compile(r"\s*linee\s+guida\b", re.IGNORECASE)
 # Bump when the shape of what is kept changes, so copies made before are not served again.
-CACHE_VERSION = "v1"
+# v2: a Garante document with no line of the measures' register no longer begins with the portal's links.
+CACHE_VERSION = "v2"
 #: a lookup is a search and the pages of its candidates, each behind the site's gate
 GARANTE_TIMEOUT = 60.0
 CONSOB_TIMEOUT = 60.0
