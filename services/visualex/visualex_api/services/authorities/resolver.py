@@ -38,6 +38,7 @@ from ...tools import cache_manager
 from ...tools.cache_manager import get_cache_manager
 from ...tools.exceptions import DocumentNotFoundError, NetworkError, SourceSuspendedError, refusal_in
 from ...tools.failure_log import failure
+from ...tools.single_flight import SingleFlight
 from ..normattiva_validity import _today_in_rome
 from . import consob as consob_site
 from . import garante as garante_site
@@ -200,8 +201,8 @@ class MeasureResolver:
         self.absent = manager.get_persistent(ABSENT_NS)
         #: the lookups a reserve may answer for, by what was asked: the same question is not put twice at once
         self._lookups: dict[str, asyncio.Task[Outcome]] = {}
-        #: the documents being read at the source, and how many wait for each: read once, whoever asks
-        self._reading: dict[int, tuple[asyncio.Task[Measure | None], list[None]]] = {}
+        #: the documents being read at the source: read once, whoever asks
+        self._reading = SingleFlight()
 
     async def _source(self, fonte: str, timeout: float, call: Callable[[], Awaitable[Any]]) -> Any:
         try:
@@ -284,23 +285,9 @@ class MeasureResolver:
     async def _read_once(self, docweb: int) -> Measure | None:
         """A document read at the source, one request for all who want it at the same moment. It stops when
         none of them waits any more, as a reading of one's own would."""
-        reading, waiting = self._reading.get(docweb) or (None, [])
-        if reading is None:
-            reading = asyncio.create_task(self._read_document(docweb))
-            # looked at as soon as it ends: asyncio logs, with the address, a failure nobody looked at
-            reading.add_done_callback(lambda done: done.cancelled() or done.exception())
-            self._reading[docweb] = (reading, waiting)
-        waiting.append(None)
-        try:
-            await asyncio.wait({reading})  # not `shield`: it logs a failure nobody waits for, with the address asked
-            measure = reading.result()
-        finally:
-            waiting.pop()
-            if reading.done() or not waiting:
-                reading.cancel()
-                if (self._reading.get(docweb) or (None,))[0] is reading:
-                    del self._reading[docweb]
-        return replace(measure) if measure is not None else None  # each caller adds the kind it knows
+        return await self._reading.run(
+            docweb, lambda: self._read_document(docweb),
+            share=lambda measure: replace(measure) if measure is not None else None)  # each caller adds the kind it knows
 
     async def _read_document(self, docweb: int) -> Measure | None:
         """The document as the source has it now. One taken away takes its copy in reserve with it, and so does
