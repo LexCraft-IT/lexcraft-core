@@ -47,5 +47,5 @@ def test_the_private_pages_are_read():
 def test_the_projection_of_a_real_page_did_not_change_a_character(key):
     page = key.rpartition("/")[2]
     if page not in GOLDEN:
-        pytest.skip(f"{page}: a page saved after the golden file, not frozen yet")
+        pytest.skip(f"{page}: a page saved after the golden file, no value recorded yet")
     assert fingerprint(CASES[key]) == GOLDEN[page]

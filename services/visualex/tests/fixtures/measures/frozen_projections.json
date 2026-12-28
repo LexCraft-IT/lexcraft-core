@@ -78,5 +78,9 @@
   "synthetic_garante_old_document": {
     "length": 224,
     "sha256": "363d11713c89e286e403cd0cc301e1611003dc637c496474f9466defb43584a5"
+  },
+  "synthetic_garante_shapes": {
+    "length": 1426,
+    "sha256": "167beb1fe2f73718231bba4a7901e3a94408e4492673a933a4d4ccb542f4b271"
   }
 }

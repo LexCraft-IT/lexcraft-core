@@ -199,3 +199,10 @@ did not create.
     consolidated markup has no such guard yet). A recital's text (`/fetch_recitals`), whose
     projection is the text with every `\n` removed, is guarded by `test_recitals_text_frozen.py`; it
     binds from the pull request that first stores marks on a recital (PR 4a of the recitals plan).
+    The Garante's measures are held to it from 28 December 2026 (G-886): the characters of `testo` and
+    where it begins (`authorities/garante.py`, `html_text.py`), guarded by `test_measures_text_frozen.py`,
+    its `_local` twin (sixteen real pages kept out of the repository) and `test_measures_opening_frozen.py`.
+    `html_text.py` serves CONSOB too, whose reader may be corrected only in `consob.py`. The source does change its pages: a mark there is stored with its context
+    and the text's SHA-256, and on a changed page it is drawn only where both are found once, else listed
+    (`conventions/contract/measure-marks.json`). That is for the source's changes, never a licence for the
+    reader's. CONSOB's texts are not frozen yet, and take no mark.

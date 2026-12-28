@@ -1,7 +1,7 @@
 # Marks on every act a search opens — Design
 
 **Status:** approved on 28 December 2026 (G-885, with the three refinements of §7; answers A, B and C in §10, G-886).
-Nothing is built yet. From the first stored mark the text is frozen (root rule 23), and it is frozen only after the
+Nothing is built yet. The Garante's text is frozen since 28 December 2026 (root rule 23), after the
 readings of question B. It follows
 `2026-12-12-authorities-soft-law-design.md` (§4, §7 and §11, step 6), which left marks for later.
 
@@ -137,7 +137,7 @@ pages), a document's own words before an act it reproduces stay above the text; 
 title and the act.
 
 What is above is shown apart and takes no mark: the links, the number, and in case 1 the title and the note of its
-publication. The rule is fixed for good from the first mark; if the portal changes what it looks at, §5 holds the marks.
+publication. The rule is frozen (root rule 23); if the portal changes what it looks at, §5 holds the marks.
 
 The parts of a page (the adopting measure, the guideline, an English translation at its end) and its headings are
 **ranges beside the text**, never a cut of it: correcting one later moves no mark.
@@ -178,8 +178,8 @@ asking.
 
 ## 9. Risks
 
-- **Frozen for good.** After the first mark an error of the reader cannot be corrected by changing characters. §6 and
-  the real pages come before.
+- **Frozen for good.** An error of the reader can no longer be corrected by changing characters, nor where a text
+  begins. §6 and the real pages came before.
 - **Personal data.** Sanctions name people. A mark stores words of the measure, and now 64 characters around them. The
   words of a mark are classed today «non-personal; mirror: yes», while the dossier entry leaves a measure's title out
   because it names people. Proposed: the two contexts are `pseudonymisable; mirror: pseudonymise`, the hash
