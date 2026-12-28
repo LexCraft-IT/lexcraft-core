@@ -182,9 +182,8 @@ asking.
   begins. §6 and the real pages came before.
 - **Personal data.** Sanctions name people. A mark stores words of the measure, and now 64 characters around them. The
   words of a mark are classed today «non-personal; mirror: yes», while the dossier entry leaves a measure's title out
-  because it names people. Proposed: the two contexts are `pseudonymisable; mirror: pseudonymise`, the hash
-  `non-personal`. **The class of the words themselves is for the owners to decide with the migration** (question D); the same answer goes for
-  `assistant_text`, which holds the same words.
+  because it names people. The owner's answer (G-887): the class stays, for the words, the two contexts and the hash alike
+  (question D).
 - **Connected AIs.** Once a dossier's measure gives the key of its marks, an AI connected to the desktop app can read the
   user's marks on it, as it does on norms and decisions; online that stays closed.
 - **What leaves the account.** On a decision only a mark that still lands may travel to the Forum or to a shared
@@ -206,4 +205,4 @@ Asked and relayed by the orchestrator on 28 December 2026.
 | A | When the source changes its page, may a mark move by itself? (an exception to rule 23's «no fallback») | G-886, yes: only where words and context are identical and found once; the others are listed, and the stored row is not rewritten |
 | B | 26 slow readings of the Garante's site (asked as 27: one page was in both lists), once, to measure the real changes and freeze on real pages | G-886, yes: by day, one at a time, at least 30 seconds apart, through the site's gate and under the program's own name, no PDF. At the first refusal or anti-robot check they stop, with no second attempt |
 | C | How long a copy of a guideline is kept (24 hours, G-531) | G-886, yes: 30 days, guidelines only; since G-891 in reserve, after the source is asked again and does not answer. On the server: the desktop app keeps its 24 hours, since a copy on a user's computer cannot be removed from here (the orchestrator's prudent choice, the owner told) |
-| D | How the words of a mark are classed for the pseudonymised copy (§9). The class belongs to the column, so the answer holds for articles and decisions too; a rule for measures alone would need columns of its own | **Open.** Recommended: as text to pseudonymise, with their context. No copy is made today: the class is a rule written in the schema and checked by a test, for a mirror still to be built. The migration of step 5 waits for it |
+| D | How the words of a mark are classed for the pseudonymised copy (§9). The class belongs to the column, so the answer holds for articles and decisions too | G-887, no change: `non-personal; mirror: yes`, for every act; the same class for the two contexts and the hash. No copy is made today: the class is a rule written in the schema and checked by a test |

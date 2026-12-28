@@ -25,7 +25,7 @@ means that its readings are done.
 |---|---|---|---|
 | 3 | core | Where a document with no register line begins (spec §6); the parts and headings as ranges beside the text; the frozen values set once more, on the real pages. The characters served change, so `CACHE_VERSION` goes up: a copy kept with the old text is not served | B |
 | 4 | contracts | `sources/mark-keys.json`, and the cases of spec §5 in a file of their own, `contract/measure-marks.json` (`anchors.json` is frozen and stays untouched). Additions only: a minor | — |
-| 5 | core | `/fetch_measure` answers the SHA-256 of the **projection** (`html_text.projection`, UTF-8; not of the text as served, which is what `testo_sha256` means elsewhere); the migration (three columns, two tables, and the local schema); the checks on creation and on a change of range, and the refusal of marks and glosses on CONSOB's keys; every place that carries marks (spec §4), `wireKeyOfEntry` first: it answers null for a measure today, so «Esporta tutto» and a practice's folder would leave its marks out. Both say which entries' marks could not be looked for | 4, D, a reserved migration |
+| 5 | core | `/fetch_measure` answers the SHA-256 of the **projection** (`html_text.projection`, UTF-8; not of the text as served, which is what `testo_sha256` means elsewhere); the migration (three columns, two tables, and the local schema); the checks on creation and on a change of range, and the refusal of marks and glosses on CONSOB's keys; every place that carries marks (spec §4), `wireKeyOfEntry` first: it answers null for a measure today, so «Esporta tutto» and a practice's folder would leave its marks out. That they say which entries' marks could not be looked for comes with step 7, before the page offers marks | 3 frozen, 4, a reserved migration |
 | 6 | web | The common surface taken out of `DecisionReadingSurface`; nothing changes on screen, the decisions' tests untouched | 5, by the orchestrator's order: the web after the server |
 | 7 | web | Highlights and notes on a **Garante** measure (a CONSOB page, drawn by the same component, offers none until its own step); an entry saved without its web document gets it when its measure is opened from the dossier, and until then «Esporta tutto» and a practice's folder say that its marks could not be looked for (core, before the page offers marks); the list of those not found, no new mark where the text begins at `documento` (spec §6; a page already marked may become one, and its marks follow §5, never hidden), the list when there is no text, the filter of what leaves the account (`decisionAnchorsTravel.ts`), the dossier's PDF. In the Cronologia and in ⌘K the act is named by what its key says, «doc. web n. …». The Garante's text is frozen before it, in a pull request of its own (root rule 23) | 3, 5, 6, B |
 | 8 | core, web | A guideline opens on its text, the adopting measure folded above (G-869) | 3, 7 |
@@ -43,12 +43,11 @@ the desktop app carries both or neither.
 
 | Step | Where |
 |---|---|
-| 1 | core #1116 |
-| 2 | core #1115 |
-| 3 | not begun: it waits for the readings of B |
-| 4 | contracts #32 (2.5.0) |
-| C | core #1117 |
-| 5 | not begun: it needs contracts #32 on `develop` (the core pins a commit of it) and the answer to question D. The migration's name, `20261228120000_measure_mark_context`, and its local twin are reserved |
+| 1, 2 | on `develop` |
+| 3 | #1122: the start of the text and the parts, on sixteen real pages (nine read, seven saved by hand from a browser, G-888). The freeze is #1125 |
+| 4 | on contracts' `develop` (2.5.0) |
+| C | #1117 |
+| 5 | #1128 names the key and refuses every mark; #1129 (`20261228120000_measure_mark_context`) adds the columns and lifts the refusal for the Garante's pages. **Merged only after the freeze**: it is the first that can store a mark |
 | 6 to 9 | not begun |
 
 ## Phase 3 — the others, each a pull request on the same surface
