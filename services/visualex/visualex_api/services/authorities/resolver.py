@@ -301,11 +301,12 @@ class MeasureResolver:
 
     async def _read_document(self, docweb: int) -> Measure | None:
         """The document as the source has it now. One taken away takes its copy in reserve with it, and so does
-        a page the reader does not know: it may be one the Garante emptied."""
+        one the portal shows without its text. A page that is not the portal's says nothing of the document:
+        a check for a robot of another shape never deletes a copy."""
         try:
             measure = await self.garante.document(docweb)
-        except (NetworkError, ValueError) as exc:
-            if isinstance(exc, ValueError) or exc.status_code in (410, 451):
+        except (NetworkError, garante_site.PageEmptied) as exc:
+            if isinstance(exc, garante_site.PageEmptied) or exc.status_code in (410, 451):
                 await self.found.delete(reserve_key(docweb))
             raise
         if measure is None:

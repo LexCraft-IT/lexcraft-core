@@ -105,8 +105,9 @@
   - A guideline is one by the portal's kind, and only while that is not known (a document's own page does not
     say it) by a title that begins with «Linee guida». A kind a search said is remembered with the reserve.
   - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it, and so
-    does a number's whole list that no longer names it. A page the reader does not know is an error, shows no copy
-    and deletes it: it may be one the Garante emptied.
+    does a number's whole list that no longer names it. The portal's own page of a document without its text
+    (`PageEmptied`) is an error, shows no copy and deletes it. A page that is not the portal's (no `DOCUMENT_FRAME`: a
+    check for a robot of a shape not known, a notice of maintenance) is an error too, but deletes nothing.
   - The copy is looked for again at the moment of showing it: one removed or corrected while the reader waited is
     not shown.
   - A number of which more than one page is known is never answered from the reserve: the source would ask which.

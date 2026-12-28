@@ -159,6 +159,15 @@ class SourceChanged(ValueError):
     """The page is not what the reader knows: never read as «nothing found»."""
 
 
+class PageEmptied(SourceChanged):
+    """The portal's own page of a document, without the document's text."""
+
+
+#: the frame the portal draws a document in: on every page of a document saved on 28 December 2026, and on no
+#: page that something in front of the portal answers with (a check for a robot, a notice of maintenance)
+DOCUMENT_FRAME = "p_p_id_GDocwebDisplay_"
+
+
 @dataclass(frozen=True)
 class Card:
     """One document the search lists."""
@@ -316,6 +325,8 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
     if element is None:
         if _UNAVAILABLE in soup.get_text(" ", strip=True):
             return None
+        if soup.find(id=DOCUMENT_FRAME) is not None:
+            raise PageEmptied("garante: la pagina del documento è senza testo")
         raise SourceChanged("garante: la pagina del documento non è riconoscibile")
     parts = blocks(element)
     if not parts:

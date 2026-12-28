@@ -285,7 +285,7 @@ async def test_a_page_that_could_not_be_read_is_still_one_of_its_number_s():
     site, one, clock = await opened(guideline(1), guideline(2), hour=0)
     await one.resolve(g(docweb=2))
     clock["hour"] = 2 * DAY
-    for site.error, by in ((garante.SourceChanged("x"), BY_PAGE), (REFUSAL, BY_NUMBER)):
+    for site.error, by in ((garante.PageEmptied("x"), BY_PAGE), (REFUSAL, BY_NUMBER)):
         with pytest.raises(SourceUnavailable):
             await one.resolve(g(**by), reserve=True)
 
@@ -314,7 +314,7 @@ async def test_a_list_not_seen_whole_removes_no_copy():
     assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto"
 
 
-@pytest.mark.parametrize("error", [garante.SourceChanged("x"), NetworkError("x", status_code=410), NetworkError("x", status_code=451)])
+@pytest.mark.parametrize("error", [garante.PageEmptied("x"), NetworkError("x", status_code=410), NetworkError("x", status_code=451)])
 async def test_a_page_emptied_or_said_gone_does_not_come_back_at_the_next_refusal(error):
     site, one, _ = await opened()
     for site.error in (error, REFUSAL):
@@ -413,3 +413,44 @@ async def test_the_check_for_a_robot_is_a_refusal_and_the_copy_answers(monkeypat
     site, one, _ = await opened()
     one.garante = garante.GaranteReader(SiteGate("garante_privacy", 0, client=Client()))
     assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto" and paused == [403]
+
+
+FRAME = '<div class="portlet-boundary" id="p_p_id_GDocwebDisplay_"><section><div class="portlet-body">{}</div></section></div>'
+TEXT = '<div id="interna-webcontent"><p>Linee guida di prova</p></div>'
+UNKNOWN_CHECKS = {
+    "two scripts": BOT_CHECK.replace("</body>", "<script>var prova = 1;</script></body>"),
+    "a title and words": "<html><head><title>Verifica</title></head><body><p>Attendi: stiamo verificando il tuo browser.</p></body></html>",
+    "another packer": BOT_CHECK.replace("p,a,c,k,e,d", "a,b,c"),
+    "very long": BOT_CHECK.replace("<script", "<!--" + "x" * 30_000 + "--><script"),
+    "empty": "",
+}
+
+
+@pytest.mark.parametrize("page, kept", [*((page, True) for page in UNKNOWN_CHECKS.values()), (FRAME.format(""), False)],
+                         ids=[*UNKNOWN_CHECKS, "the portal's page without the text"])
+async def test_only_the_portal_s_own_page_without_its_text_deletes_the_copy(page, kept):
+    """A 200 each time. A check for a robot the gate does not know is not the document's page emptied."""
+    assert not http.is_bot_check(page)
+
+    class Client:
+        text = FRAME.format(TEXT)
+
+        async def request(self, *args, **kwargs):
+            if self.text is None:
+                raise REFUSAL
+            return SimpleNamespace(text=self.text)
+    client, (clock, cache) = Client(), expiring()
+    one = resolver(garante.GaranteReader(SiteGate("garante_privacy", 0, client=client)), cache=cache, clock=clock)
+    await one.resolve(g(docweb=1))
+    one._read_at = lambda: READ
+    kept_copy = guideline().to_dict() | {"letto_il": READ}
+    await one.found.set(resolver_module.reserve_key(1), kept_copy, ttl=30 * DAY * 3600)
+    clock["hour"], client.text = 2 * DAY, page
+    with pytest.raises(SourceUnavailable):  # not shown: nobody said the source refuses
+        await one.resolve(g(docweb=1), reserve=True)
+    client.text = None
+    if kept:
+        assert (await one.resolve(g(docweb=1), reserve=True)).copia == "rifiuto"
+    else:
+        with pytest.raises(SourceUnavailable):
+            await one.resolve(g(docweb=1), reserve=True)
