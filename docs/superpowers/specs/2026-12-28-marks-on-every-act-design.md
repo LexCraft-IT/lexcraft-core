@@ -125,13 +125,16 @@ register begins at its title.* A title can be corrected; the register's line and
 
 The place is looked for below the page's own «[doc. web n. N]», since the links above it grow. The text begins:
 
-1. at the line of either register, when it stands before the Garante's heading;
-2. else at the heading «IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI», when it follows the title at once, or no title is
-   found;
-3. else at the title, so that an index between the two can be marked;
-4. else right below the number (an FAQ, a translation). No page of this kind was read: it takes no mark until one is.
+1. at the line of either register, or at the heading «IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI» in capitals,
+   whichever comes first, when it follows the title within two blocks, or no title is found;
+2. else at the title: an index, or the document's own words before an act it reproduces, can be marked;
+3. else it is the whole page (an FAQ, a translation). No page of this kind was read: it takes no mark until one is.
 
-What is above is shown apart and takes no mark: the links, the number, and in cases 1 and 2 the title and the note of its
+**In doubt it begins earlier.** A link of the portal's too many in the text can be borne; an act cut short cannot. So a
+title found below the act, a signature, a number at the foot of the page, a line far from the title never move the start
+down.
+
+What is above is shown apart and takes no mark: the links, the number, and in case 1 the title and the note of its
 publication. The rule is fixed for good from the first mark; if the portal changes what it looks at, §5 holds the marks.
 
 The parts of a page (the adopting measure, the guideline, an English translation at its end) and its headings are

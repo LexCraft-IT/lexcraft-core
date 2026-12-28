@@ -24,12 +24,13 @@ as markdown or cut to a length.
   measures' numbers: the document stays identified by its web document number, and the line only
   gives the day when the title bears none. Its text begins at that line.
 - **The text** (root rule 23) begins, below the page's own «[doc. web n. N]»: at the line of either
-  register, when it stands before the Garante's heading; else at that heading («IL GARANTE PER LA
-  PROTEZIONE DEI DATI PERSONALI»), when it follows the title at once or no title is found; else at the
-  title, so that an index under it stays in; else right below the number (an FAQ, a translation). What
-  is above is the portal's: links to press releases and to other documents, which grow over time, the
-  number, the title. It is served apart as `intestazione` and takes no mark. `inizio` says which rule
-  spoke. Where the text begins is fixed for good from the first mark stored (`docs/api/measures.md`).
+  register or at the Garante's heading in capitals («IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI»),
+  whichever comes first, when it follows the title at once or no title is found; else at the title, so
+  that an index under it stays in; else it is the whole element (an FAQ, a translation). In doubt it
+  begins earlier (`_opening`). What is above is the portal's: links to press releases and to other
+  documents, which grow over time, the number, the title. It is served apart as `intestazione` and
+  takes no mark. `inizio` says which rule spoke. Where the text begins is fixed for good from the
+  first mark stored (`docs/api/measures.md`).
 - **The parts** (`parts.py`): where an annexed guideline and a translation begin, as ranges beside
   the text.
 - **The search** reads a quoted phrase, bounds the document's date and filters by kind; a parent
@@ -315,21 +316,25 @@ def _deliberation(parts: list[str]) -> tuple[int, str | None] | None:
     return None
 
 
-#: how far below the page's own «[doc. web n. N]» its register line or its title may stand: links and an index come
+#: how far below the page's own «[doc. web n. N]» its register line or its title may stand: the portal's links come
 #: between. Counted from there, not from the top: the links above it grow
 _OPENS_WITHIN = 40
-#: the same for the Garante's heading alone, when the title is not found: further down an annex writes it again
+#: the same for the Garante's heading alone, when no title is found
 _HEADING_WITHIN = 15
-#: how far below the title the heading still opens the document; with more between, that is its index, and it stays in
-_HEADING_AFTER_TITLE = 2
+#: how far below the title the act still opens at its own line or heading; with more between, that is an index or the
+#: document's own words before an act it reproduces, and they stay in
+_AFTER_TITLE = 2
+#: the act's heading is in capitals; «Il Garante per la protezione dei dati personali» is a signature, or prose
+_ACT_HEADING = re.compile(GARANTE_HEADING.pattern)
 
 
-def _title_block(parts: list[str], titolo: str | None, top: int) -> int | None:
-    """The block that opens with the page's title. The portal cuts a long one («… del pubblico minister...»)."""
+def _title_block(parts: list[str], titolo: str | None, start: int, end: int) -> int | None:
+    """The last block between two that opens with the page's title: a link above may repeat it. The portal cuts a long
+    one («… del pubblico minister...»)."""
     wanted = re.sub(r"\s*(?:\.{3}|…)$", "", titolo).casefold() if titolo else ""
     if len(wanted) < 10:
         return None
-    return next((index for index in range(top, min(len(parts), top + _OPENS_WITHIN))
+    return next((index for index in reversed(range(start, min(end, len(parts), start + _OPENS_WITHIN)))
                  if _clean(parts[index]).casefold().startswith(wanted)), None)
 
 
@@ -341,24 +346,28 @@ def _title_line_day(block: str) -> str | None:
     return _day(day) if day else None
 
 
-def _top(parts: list[str], docweb: int) -> int:
-    """The first block below the page's own web document number: above it are the portal's links."""
+def _opening(parts: list[str], docweb: int, titolo: str | None) -> tuple[int, str, int | None]:
+    """Where the text begins, by what, and the title's block. Fixed for good from the first mark stored.
+
+    In doubt it begins earlier: a link of the portal's too many can be borne, an act cut short cannot. So a place that
+    would leave the document's own words out is not taken: a title below the act, a line or a heading far from the
+    title, a number at the foot of the page."""
+    def heading_from(start: int) -> int | None:
+        return next((index for index in range(start, len(parts)) if _ACT_HEADING.fullmatch(parts[index])), None)
+
     own = re.compile(rf"\[\s*doc\.?\s*web\s*n\.?\s*{docweb}\s*\]", re.IGNORECASE)
-    return next((index + 1 for index, block in enumerate(parts) if own.search(block) and len(block) < 200), 0)
-
-
-def _opening(parts: list[str], top: int, line: int | None, titled: int | None) -> tuple[int, str]:
-    """Where the text begins, and by what. It is fixed for good from the first mark stored.
-
-    A register line opens it when it stands before the Garante's heading: one further on is of an act the
-    page reproduces, and would leave the document's own text out."""
-    heading = next((index for index in range(top, len(parts)) if GARANTE_HEADING.fullmatch(parts[index])), None)
-    if line is not None and line < top + _OPENS_WITHIN and (heading is None or line < heading):
-        return line, "registro"
-    if heading is not None and (heading - titled <= _HEADING_AFTER_TITLE if titled is not None and titled < heading
-                                else titled is None and heading < top + _HEADING_WITHIN):
-        return heading, "intestazione"
-    return (titled, "titolo") if titled is not None else (top, "documento")
+    number = next((index for index, block in enumerate(parts) if own.search(block) and len(block) < 200), None)
+    first = heading_from(0)
+    top = number + 1 if number is not None and (first is None or number < first) else 0
+    heading = heading_from(top)
+    lines = [found[0] + top for found in (_register(parts[top:]), _deliberation(parts[top:])) if found is not None]
+    line = min(lines, default=None)
+    act = min((index for index in (line, heading) if index is not None), default=None)
+    titled = _title_block(parts, titolo, top, len(parts) if act is None else act)
+    if act is not None and (act - titled <= _AFTER_TITLE if titled is not None
+                            else act < top + (_OPENS_WITHIN if act == line else _HEADING_WITHIN)):
+        return act, "registro" if act == line else "intestazione", titled
+    return (titled, "titolo", titled) if titled is not None else (0, "documento", None)
 
 
 def read_document(page: str, docweb: int, today: date | None = None) -> Measure | None:
@@ -380,20 +389,15 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
         autorita=GARANTE, testo=join(parts), titolo=titolo or None, docweb=docweb, data=title_day,
         fonte={"nome": NOMI[GARANTE], "url": PAGE_URL.format(docweb=docweb)})
 
-    top = _top(parts, docweb)
-    titled = _title_block(parts, titolo, top)
-
-    register, deliberation = _register(parts), _deliberation(parts)
-    lines = [found[0] for found in (register, deliberation) if found is not None]
-    index, measure.inizio = _opening(parts, top, min(lines, default=None), titled)
-    if index >= len(parts):  # nothing below the number: the page as it is
-        index = 0
+    index, measure.inizio, titled = _opening(parts, docweb, titolo)
     measure.intestazione = join(parts[:index]) or None
     measure.testo = join(parts[index:])
     measure.parti = text_parts(parts[index:])
+    register = _register(parts)
     if register is None:
         # no register number: identified by its web document and the day it bears (G-752), the title's
         # first: a document that has one keeps the identity it was saved with
+        deliberation = _deliberation(parts)
         day = title_day or (deliberation[1] if deliberation else None)
         if day is None and titled is not None and titolo.endswith(("...", "…")):
             day = _title_line_day(parts[titled])

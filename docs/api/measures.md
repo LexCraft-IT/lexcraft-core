@@ -81,14 +81,14 @@
   (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
   line: the lines above it are the portal's (links to press releases, which grow over time, the
   web document number, the title) and are served apart as `intestazione`, outside the
-  projection, or every mark would move the day a link is added. Where a text begins is counted from the
-  page's own «[doc. web n. N]», below the links that grow: at the line of either register («Registro dei
-  provvedimenti», «Registro delle deliberazioni») when it stands before the Garante's heading, so that the line of
-  an act reproduced further down never opens it; else at that heading («IL GARANTE PER LA PROTEZIONE DEI DATI
-  PERSONALI»), when it follows the title at once or no title is found; else at the title, an index under it
-  included; else right below the number. `inizio` in the answer says which (`registro`, `intestazione`, `titolo`,
-  `documento`): a `documento` page (an FAQ, a translation) is of a kind none of the pages read was, and takes no
-  mark until one is. A CONSOB document is its whole element. **The parts** (`parts.py`, `parti` in the
+  projection, or every mark would move the day a link is added. Where a text begins is looked for
+  below the page's own «[doc. web n. N]», since the links above it grow: at the line of either register («Registro
+  dei provvedimenti», «Registro delle deliberazioni») or at the Garante's heading in capitals («IL GARANTE PER LA
+  PROTEZIONE DEI DATI PERSONALI»), whichever comes first, when it follows the title within two blocks or no title is
+  found; else at the title, so that an index under it, or the document's own words before an act it reproduces, stay
+  in; else the whole element. **In doubt it begins earlier**: a link too many can be borne, an act cut short cannot.
+  `inizio` in the answer says which rule spoke (`registro`, `intestazione`, `titolo`, `documento`): a `documento`
+  page (an FAQ, a translation) is of a kind none of the pages read was, and takes no mark until one is. A CONSOB document is its whole element. **The parts** (`parts.py`, `parti` in the
   answer: `{parte: atto | allegato | traduzione, da, a}`, UTF-16 units of the projection) say where an
   annexed guideline and an English translation begin; they are absent when none is recognised (an
   attachment after the notes is not), and never change the text. `tests/test_measures_text_frozen.py`

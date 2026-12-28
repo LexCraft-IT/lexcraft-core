@@ -253,14 +253,48 @@ def test_however_many_links_the_portal_adds_on_top_the_text_begins_where_it_did(
     assert after.testo == before.testo and after.inizio == before.inizio
 
 
-def test_a_document_with_neither_heading_nor_title_begins_below_its_number():
+def test_a_document_with_neither_heading_nor_title_is_its_whole_element():
     markup = page("garante_old_document.html").replace(HEADING, "").replace("generale sugli archivi di prova - 3 marzo 2009 [", "diverso [")
     measure = garante.read_document(markup, 1990001, TODAY)
-    assert measure.inizio == "documento" and measure.intestazione == "[doc. web n. 1990001]"
-    assert measure.testo.startswith("vedi anche [comunicato stampa]")
-    # another document's number is not its own
-    other = garante.read_document(markup, 1990009, TODAY)
-    assert other.intestazione is None and other.testo.startswith("[doc. web n. 1990001]")
+    assert measure.inizio == "documento" and measure.intestazione is None and measure.testo.startswith("[doc. web n. 1990001]")
+
+
+TITLE = "Provvedimento generale sugli archivi di prova - 3 marzo 2009"
+
+
+# In doubt the text begins earlier: none of these may leave the document's own words out.
+def test_a_title_written_again_below_the_act_does_not_open_the_text():
+    markup = page("garante_old_document.html").replace("<strong>" + TITLE, "<strong>Un titolo corretto").replace("<p>Il presente", f"<p>{TITLE}</p><p>Il presente")
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.inizio == "intestazione" and measure.testo.startswith("IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI\n\nCome indicato")
+
+
+@pytest.mark.parametrize("title", ["Risposta di prova a un quesito", "Un altro titolo di prova"])
+def test_a_signature_is_not_the_act_s_heading(title):
+    markup = page("garante_old_document.html").replace(TITLE + " [", title + " [").replace("<strong>" + TITLE, "<strong>Risposta di prova a un quesito").replace(HEADING, "")
+    markup = markup.replace("<p>Il presente provvedimento sostituisce quello del 2004.</p>", "<p>Cordiali saluti.</p><p>Il Garante per la protezione dei dati personali</p>")
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert "Come indicato nel" in measure.testo and measure.testo.endswith("Il Garante per la protezione dei dati personali")
+
+
+@pytest.mark.parametrize("markup", [page("garante_old_document.html"), page("garante_old_document.html").replace(HEADING, "").replace("generale sugli archivi di prova - 3 marzo 2009 [", "diverso [")])
+def test_a_number_at_the_foot_of_the_page_takes_nothing_away(markup):
+    number = "<p>[doc. web n. 1990001]</p>\n"
+    moved = markup.replace(number, "").replace("quello del 2004.</p>", "quello del 2004.</p>" + number + "<p>Stampa</p>")
+    assert "Come indicato nel Registro" in garante.read_document(moved, 1990001, TODAY).testo
+
+
+@pytest.mark.parametrize("own", [3, 10, 30])
+@pytest.mark.parametrize("line", ["<p>Registro delle deliberazioni n. 46 del 26 giugno 2008</p>", REGISTER])
+def test_a_document_that_reproduces_an_act_with_its_heading_keeps_its_own_words(own, line):
+    markup = page("garante_old_document.html").replace(HEADING, "<p>parole proprie</p>" * own + line + HEADING)
+    measure = garante.read_document(markup, 1990001, TODAY)
+    assert measure.inizio == "titolo" and measure.testo.startswith(TITLE)
+
+
+def test_a_link_below_the_number_that_repeats_the_title_is_not_the_title():
+    markup = page("garante_old_document.html").replace("<p>vedi anche", f'<p><a href="/x">{TITLE}</a></p>' + LINK * 3 + "<p>vedi anche")
+    assert garante.read_document(markup, 1990001, TODAY).testo == garante.read_document(page("garante_old_document.html"), 1990001, TODAY).testo
 
 
 @pytest.mark.parametrize("entries", [3, 8, 9, 30])
