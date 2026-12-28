@@ -37,7 +37,7 @@ TWICE = 3.2
 #: What no part of an expression may accept, so that the whole text is gone over: one is tried after another.
 ENDS = ("~", "<", "\n~", "1", "&", ";", " ~", "\u00e9")
 #: Seconds one text may take to grow, all its lengths together: past this it is slow, whatever it was measuring.
-LIMIT = 5
+LIMIT = 2
 
 
 class TooLong(BaseException):
@@ -191,7 +191,11 @@ def slow_words(expression, there=False, tries=60, longest=LONGEST):
             if not unit or (start, unit, end) in met:
                 continue
             met.add((start, unit, end))
-            times = _in_time(lambda: growth(read, start, unit, end, longest))
+            # The longest text first: nearly every expression reads it at once, and there is nothing more to ask.
+            whole = _in_time(lambda: _took(read, start + unit * -(-longest // len(unit)) + end))
+            if whole < MEASURABLE:
+                continue
+            times = whole if whole == float("inf") else _in_time(lambda: growth(read, start, unit, end, longest))
             # Measured again: a machine that stops for a moment is not the expression's fault.
             if times and times > TWICE and (_in_time(lambda: growth(read, start, unit, end, longest)) or 0) > TWICE:
                 return start, unit, end, round(min(times, 999), 1)
