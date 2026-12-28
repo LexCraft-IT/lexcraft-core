@@ -12,6 +12,7 @@ from visualex_api.services.authorities import garante, http, resolver as resolve
 from visualex_api.services.authorities.http import SiteGate
 from visualex_api.services.authorities.resolver import SourceUnavailable
 from visualex_api.tools import cache_manager
+from visualex_api.tools.failure_log import failure
 from visualex_api.tools.exceptions import NetworkError, SourceRefusedError, SourceSuspendedError
 
 DAY = 24
@@ -354,13 +355,13 @@ async def test_a_document_wanted_by_two_questions_is_read_once_and_stops_when_no
     assert documents_read(site) == [1]
     asking[0].cancel()
     await asyncio.sleep(0)
-    reading = one._reading[1][0]
+    reading = one._reading._runs[1].task
     assert not reading.done()
     await asking[2]                       # the copy, after the silence: its lookup still waits
     asking[1].cancel()
     await one.close()
     await asyncio.sleep(0)
-    assert reading.cancelled() and one._reading == {}
+    assert reading.cancelled() and len(one._reading) == 0
 
 
 @pytest.mark.parametrize("titolo, kind, kept", [("Provvedimento", "Linee guida", True), ("Linee guida - Parere", "Parere del Garante", False)])
@@ -534,6 +535,22 @@ async def test_a_failure_nobody_waits_for_never_reaches_asyncio_s_log():
     gc.collect()
     await asyncio.sleep(0)
     assert said == []
+
+
+async def test_every_reader_s_failure_is_logged_with_its_place():
+    site, one, _ = await opened()
+    site.speak, site.error = asyncio.Event(), NetworkError("no answer")
+
+    async def where():
+        with pytest.raises(NetworkError) as raised:
+            await one._read_once(1)
+        return failure(raised.value)["where"]
+    readers = [asyncio.create_task(where()) for _ in range(3)]
+    await asyncio.sleep(0.005)
+    site.speak.set()
+    places = await asyncio.gather(*readers)
+    assert all(place.endswith(" _wait") for place in places), places
+    assert documents_read(site) == [1]
 
 
 async def never_logged(run):
