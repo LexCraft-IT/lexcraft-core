@@ -264,7 +264,7 @@ async def test_the_answer_holds_the_fingerprint_of_the_projection_and_the_copy_d
     for _ in range(2):  # read, then from its copy
         out = (await one.resolve(g(docweb=1))).to_dict()
         assert out["proiezione_sha256"] == hashlib.sha256("Registron. 1perch\u00e9\u00a0s\u00ec".encode()).hexdigest()
-    assert "proiezione_sha256" not in one.found["v1:doc:garante_privacy:1"]
+    assert "proiezione_sha256" not in one.found["v2:doc:garante_privacy:1"]
 
 
 async def test_a_page_opened_that_the_portal_withdrew_does_not_answer():
@@ -273,7 +273,7 @@ async def test_a_page_opened_that_the_portal_withdrew_does_not_answer():
     one = resolver(source, cache=cache)
     await one.resolve(g(docweb=1))
     source.documents.clear()
-    del one.found["v1:doc:garante_privacy:1"]  # its copy expired
+    del one.found["v2:doc:garante_privacy:1"]  # its copy expired
     assert (await one.resolve(g(numero="112", anno=2023))).motivo == "inesistente"
 
 

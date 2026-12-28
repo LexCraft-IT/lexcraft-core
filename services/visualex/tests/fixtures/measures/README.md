@@ -9,3 +9,7 @@ the reader serves (root rule 23), never the text. It is not re-recorded to make 
 
 Real pages, for the `_local` twin of the frozen test and for a reader's re-check, go in `private/`,
 which git ignores.
+
+`garante_shapes.html` is no page of the site's: it holds every kind of block and of character the text rule knows,
+each amid plain words, so that a change of the rule is seen where the real pages are not (CI). Nothing is added to it: a
+new shape is a new page.

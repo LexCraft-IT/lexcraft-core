@@ -176,7 +176,8 @@ disagrees with the year written beside the number makes the words unreadable.
   `\n` removed; nothing outside `testo` takes a mark. `tests/test_measures_text_frozen.py` holds
   synthetic pages of both sites (the SHA-256 and the length of each projection, never the text) and
   its `_local` twin real ones, kept out of the repository. It binds from the pull request that first
-  stores a mark on a measure (§7): until then the block rule above can still be corrected, once.
+  stores a mark on a measure (§7): until then the block rule above can still be corrected, once. *Frozen for the Garante
+  since 28 December 2026: `2026-12-28-marks-on-every-act-design.md` §6 says where a text begins.*
 - **A document with no number is identified by what opens it and the day it bears** (the owner,
   12 December 2026, G-752 and G-753): a Garante document with no register line by its web document
   number and its title's day, key `garante_privacy:docweb:1712680`, cited «Garante privacy, provv.
@@ -266,7 +267,7 @@ ingress's list behind the login and the gate's price come in one step, with the 
   `provvedimento` by its citation.
 - **Marks** (highlights, notes, glosse) on a measure's text come after the reader and the item, in a
   pull request of their own: the key space `conventions/sources/measure-keys.json`, the server's
-  target derivation, the web's renderer test. From that pull request the frozen test binds.
+  target derivation, the web's renderer test. The frozen test binds before it, since 28 December 2026.
 - **Events.** The dossier's routes record no typed event today (the typed events of 7 December 2026
   are Work's, local only), and the reading routes' rule is that nothing kept says what a lawyer read
   or searched. This round adds no event log for measures alone: one for the dossier would be a

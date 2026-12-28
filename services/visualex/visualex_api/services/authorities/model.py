@@ -152,6 +152,8 @@ class Measure:
     docweb: int | None = None               # the Garante's web document number
     pagina: str | None = None               # the Bollettino's page
     data_pubblicazione: str | None = None   # CONSOB
+    inizio: str | None = None               # what the Garante's text begins at: registro, intestazione, titolo, documento
+    parti: list[dict[str, Any]] = field(default_factory=list)  # ranges of the text (parts.py), beside it
 
     _ATTRIBUTES = ("titolo", "data", "tipologia", "docweb", "pagina", "data_pubblicazione")
 
@@ -168,6 +170,10 @@ class Measure:
         }
         if self.intestazione:
             out["intestazione"] = self.intestazione
+        if self.inizio:
+            out["inizio"] = self.inizio
+        if self.parti:
+            out["parti"] = [dict(part) for part in self.parti]
         return out
 
     @classmethod
@@ -180,6 +186,8 @@ class Measure:
             fonte=dict(data.get("fonte", {})),
             identita=Identity.from_dict(ident) if ident else None,
             intestazione=data.get("intestazione"),
+            inizio=data.get("inizio"),
+            parti=list(data.get("parti", [])),
             **{name: attrs.get(name) for name in cls._ATTRIBUTES},
         )
 
