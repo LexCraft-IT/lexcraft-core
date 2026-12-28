@@ -483,10 +483,12 @@ class CorteCostMassime:
                 and (self._task is None or self._task.done()):
             raise MassimeUnavailable(preparing=False) from self._refusal
         task = self._start_refresh()
+        # not `asyncio.shield`: it logs a failure whose reader has left, with the address asked
+        await asyncio.wait({task}, timeout=self.first_build_wait)
+        if not task.done():
+            raise MassimeUnavailable(preparing=True)
         try:
-            await asyncio.wait_for(asyncio.shield(task), self.first_build_wait)
-        except asyncio.TimeoutError:
-            raise MassimeUnavailable(preparing=True) from None
+            task.result()
         except Exception as exc:
             raise MassimeUnavailable(preparing=False) from exc
         return self.index

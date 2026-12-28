@@ -117,6 +117,35 @@ def test_an_index_not_ready_in_time_says_so(monkeypatch, tmp_path):
     assert status == 503 and answer["in_preparazione"] is True
 
 
+@pytest.mark.parametrize("leaves", ["at the time limit", "by hanging up"])
+def test_a_build_that_fails_after_its_reader_left_is_not_logged_by_asyncio(monkeypatch, tmp_path, leaves):
+    """The source's error holds the address asked: our own log gives its class and place only."""
+    timed, said = leaves == "at the time limit", []
+    monkeypatch.setattr(ccs, "BUILD_WAIT", 0.05 if timed else 5)
+
+    async def scenario():
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+        gate = asyncio.Event()
+
+        class Failing(FakeReader):
+            async def _records(self, year):
+                await gate.wait()
+                raise OSError("Cannot connect to https://example.test/bundle")
+        idx = ccs.CorteCostIndex(Failing(tmp_path, {}), tmp_path / "i.sqlite3", today=lambda: date(1957, 1, 1))
+        leaving = asyncio.create_task(idx.ready())
+        await asyncio.sleep(0.1)
+        if not timed:
+            leaving.cancel()
+        with pytest.raises(ccs.IndexNotReady if timed else asyncio.CancelledError):
+            await leaving
+        gate.set()
+        await asyncio.wait({idx._building})
+        await asyncio.sleep(0)
+        assert idx._paused()  # noted as before
+    run(scenario())
+    assert said == []
+
+
 def test_a_mask_field_the_sources_would_cut_is_refused_for_both_courts():
     too_long = "parola " * 11 + "ancora"            # 12 words but 83 characters: the Cassazione cuts mid-word
     too_many = " ".join("ab" for _ in range(13))      # 13 words, 38 characters: the Corte keeps 12

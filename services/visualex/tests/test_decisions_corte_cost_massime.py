@@ -383,6 +383,30 @@ async def test_a_slow_first_build_says_it_is_being_made(monkeypatch, tmp_path, s
     assert len(rows) == 2
 
 
+@pytest.mark.parametrize("leaves", ["at the time limit", "by hanging up"])
+async def test_a_first_build_that_fails_after_its_reader_left_is_not_logged_by_asyncio(monkeypatch, tmp_path, leaves):
+    """The source's error holds the address asked: our own log gives its class and place only."""
+    said, gate = [], asyncio.Event()
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+
+    async def request(*_args, **_kwargs):
+        await gate.wait()
+        raise NetworkError("Cannot connect to https://example.test/bundle")
+    monkeypatch.setattr(corte_cost_massime.decisions_http_client, "request", request)
+    timed = leaves == "at the time limit"
+    reader = CorteCostMassime(tmp_path / "cache", first_build_wait=0.01 if timed else 5)
+    leaving = asyncio.create_task(reader.massime_for(CP_131_BIS))
+    await asyncio.sleep(0.03)
+    if not timed:
+        leaving.cancel()
+    with pytest.raises(MassimeUnavailable if timed else asyncio.CancelledError):
+        await leaving
+    gate.set()
+    await asyncio.wait({reader._task})
+    await asyncio.sleep(0)
+    assert said == []
+
+
 async def test_a_damaged_index_is_dropped_and_built_again(monkeypatch, tmp_path, served):
     calls = _serve(monkeypatch, served)
     reader = CorteCostMassime(tmp_path / "cache")

@@ -264,12 +264,12 @@ class CorteCostIndex:
             return
         if task.done():
             raise IndexUnavailable() from (None if task.cancelled() else task.exception())
+        # not `asyncio.shield`: it logs a failure whose reader has left, with the address asked
+        await asyncio.wait({task}, timeout=BUILD_WAIT)
+        if not task.done():
+            raise IndexNotReady()
         try:
-            await asyncio.wait_for(asyncio.shield(task), BUILD_WAIT)
-        except asyncio.TimeoutError as exc:
-            if task.done() and not task.cancelled() and task.exception() is not None:
-                raise IndexUnavailable() from exc
-            raise IndexNotReady() from exc
+            task.result()
         except Exception as exc:  # the build failed: its callback has logged it
             raise IndexUnavailable() from exc
 
