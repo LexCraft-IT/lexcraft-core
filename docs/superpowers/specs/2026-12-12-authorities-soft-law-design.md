@@ -176,7 +176,8 @@ disagrees with the year written beside the number makes the words unreadable.
   `\n` removed; nothing outside `testo` takes a mark. `tests/test_measures_text_frozen.py` holds
   synthetic pages of both sites (the SHA-256 and the length of each projection, never the text) and
   its `_local` twin real ones, kept out of the repository. It binds from the pull request that first
-  stores a mark on a measure (§7): until then the block rule above can still be corrected, once.
+  stores a mark on a measure (§7): until then the block rule above can still be corrected, once. *Frozen for the Garante
+  since 28 December 2026: `2026-12-28-marks-on-every-act-design.md` §6 says where a text begins.*
 - **A document with no number is identified by what opens it and the day it bears** (the owner,
   12 December 2026, G-752 and G-753): a Garante document with no register line by its web document
   number and its title's day, key `garante_privacy:docweb:1712680`, cited «Garante privacy, provv.

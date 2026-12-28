@@ -93,8 +93,10 @@
   annexed guideline and an English translation begin; they are absent when none is recognised (an
   attachment after the notes is not), and never change the text. `tests/test_measures_text_frozen.py`
   (synthetic pages) and its `_local` twin (real pages in the git-ignored
-  `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; the freeze binds
-  from the pull request that first stores a mark on a measure.
+  `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; **frozen for
+  the Garante since 28 December 2026** (G-886): neither a character nor the place where a text begins may
+  change by our hand, and no value is recorded again. A page the Garante changes is another matter: its marks
+  are found again by their context, or listed. CONSOB's is not frozen yet, and takes no mark.
 
 ## The copies
 

@@ -10,9 +10,10 @@ UTF-8 and its length, never the text. The pages here are synthetic (`fixtures/me
 the same check on real pages runs in `test_measures_text_frozen_local.py`, which skips without the
 git-ignored `fixtures/measures/private/` folder.
 
-The freeze binds from the pull request that first stores a mark on a measure: until then the block
-rule of `authorities/html_text.py` can still be corrected, once, with these values. After it, a
-change of characters is not recorded over this file: it is refused.
+**The Garante's texts are frozen since 28 December 2026** (G-886), the characters and where they begin: a
+reader's change of either is refused, and these values are never recorded again to make a test pass. A
+page the source changed is another matter: its marks are found again by their context. CONSOB's text
+takes no mark yet and may still be corrected, once, in the step that opens it to them.
 """
 import hashlib
 import json
@@ -57,8 +58,9 @@ def test_every_synthetic_page_is_in_the_golden_file():
 @pytest.mark.parametrize("key", sorted(CASES))
 def test_the_projection_did_not_change_a_character(key):
     assert fingerprint(CASES[key]) == GOLDEN[key], (
-        f"{key}: the reader's text changed. Until a mark is stored on a measure this may be a "
-        "correction of the block rule, made once and said in the pull request; after, it is refused.")
+        f"{key}: the reader's text changed, and users' marks count its characters. "
+        "The reader is wrong: correct it, never this value (root CLAUDE.md, rule 23). Only CONSOB's, which takes no mark yet, "
+        "may still change, once and said in the pull request.")
 
 
 def test_the_projection_has_no_line_end_and_no_edge_space():
