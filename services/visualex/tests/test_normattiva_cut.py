@@ -105,7 +105,9 @@ class TestDoubt:
         "<title>a<b</title>", "<textarea>", "<pre>", "<template>", "<ruby><rt>", "<iframe>", "<noscript>",
         "<a title='", '<a title="x>', "<a href=x>", "<a title='<div>'>", "<a", "</a b>", "</ a>", "<!x>", "<![CDATA[x]]>", "a < b",
         "&#", "&# x", "&#x", "&#12a;", "<div class=bodyTesto></div>", '<div class="&#98;odyTesto">Altro</div>',
-        '<div class="bodyTesto">Altro</div>',
+        '<div class="bodyTesto">Altro</div>', """<div class="x' bodyTesto">Altro</div>""", """<div class='x" bodyTesto'>Altro</div>""",
+        "<rp>", "<xmp>", "<noembed>", "<noframes>", "<!--><pre> -->", "<script><!-- </script>", "<ſ>", "<\u212a>",
+        "&#" + "1" * 5000 + ";", '<a title="&#' + "1" * 5000 + ';">x</a>',
     ])
     def test_markup_before_the_box(self, before, monkeypatch):
         html = framed(box("1. Testo.  \n <b>a</b> &# b"), before)
@@ -122,6 +124,13 @@ class TestDoubt:
         """What the cut would get wrong if it did not look: the whole page loses «Due», the box alone keeps it."""
         html = framed(box("1. Uno.</a> Due."), "<a href='x'>")
         assert "Due" not in NormattivaScraper()._extract(html)
+        assert_same(html, monkeypatch)
+
+    @pytest.mark.parametrize("opening", ['<div class="bodytesto">', '<div class="bodyTesto-x">', """<div data-x="class='bodyTesto'">"""])
+    @pytest.mark.parametrize("inside", ["<a></p>", "<pre>"])
+    def test_an_opening_that_is_not_the_box(self, opening, inside, monkeypatch):
+        html = framed(f"{opening}{inside}<div class=bodyTesto>Uno</a>  \n <b>x</b> Due</div></div>", "<p>")
+        assert article_soup(html) is None
         assert_same(html, monkeypatch)
 
     def test_a_second_box_after_the_first(self):
@@ -152,3 +161,12 @@ def test_the_grammar_gives_nothing_back():
         start = time.process_time()
         article_soup(html)
         assert time.process_time() - start < 3, piece
+
+
+def test_broken_nesting_after_the_box_stays_linear():
+    """Every closing tag nothing opened used to walk the whole stack: 119 s for 280 KB."""
+    import time
+    html = framed(box("1. Uno.")) + "<b>" * 20_000 + "</x>" * 20_000
+    start = time.process_time()
+    article_soup(html)
+    assert time.process_time() - start < 5
