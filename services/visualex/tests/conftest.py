@@ -1,3 +1,4 @@
+import functools
 import ipaddress
 import os
 import socket
@@ -44,7 +45,7 @@ _asked: list[str] = []
 _live = False
 #: where each of these events of the interpreter holds the host, or the address, it is about
 _NETWORK_EVENTS = {"socket.getaddrinfo": 0, "socket.gethostbyname": 0, "socket.gethostbyaddr": 0,
-                   "socket.connect": 1, "socket.sendto": 1, "socket.sendmsg": 1}
+                   "socket.getnameinfo": 0, "socket.connect": 1, "socket.sendto": 1, "socket.sendmsg": 1}
 _THIS_COMPUTER = {"", "localhost", socket.gethostname().lower()}
 
 
@@ -67,17 +68,38 @@ def _refuse_the_network(event, args):
     its test and a test that undoes its patches are held too."""
     if event not in _NETWORK_EVENTS or _live:
         return
-    host = args[_NETWORK_EVENTS[event]]
-    if event in ("socket.connect", "socket.sendto", "socket.sendmsg"):
-        if not isinstance(host, tuple):   # a socket file, or a datagram on a socket already connected
-            return
-        host = host[0]
+    where = args[_NETWORK_EVENTS[event]]
+    if event in ("socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr"):
+        _refuse_outside(where)
+    elif isinstance(where, tuple):   # not a socket file, nor a datagram on a socket already connected
+        _refuse_outside(where[0])
+
+
+def _refuse_outside(host):
     if _is_outside(host):
         _asked.append(host.decode() if isinstance(host, (bytes, bytearray)) else str(host))
         raise socket.gaierror(f"the test suite has no network: {host}")
 
 
 sys.addaudithook(_refuse_the_network)
+
+
+def _checked_first(name):
+    """A socket given a name looks it up before the interpreter says anything: its address is checked here."""
+    original = getattr(socket.socket, name)
+
+    @functools.wraps(original)
+    def call(self, *args):
+        address = args[-1] if args else None
+        if isinstance(address, tuple) and address and not _live:
+            _refuse_outside(address[0])
+        return original(self, *args)
+    setattr(socket.socket, name, call)
+
+
+for _name in ("connect", "connect_ex", "sendto", "sendmsg"):
+    if hasattr(socket.socket, _name):   # Windows has no `sendmsg`
+        _checked_first(_name)
 
 
 @pytest.hookimpl(hookwrapper=True)

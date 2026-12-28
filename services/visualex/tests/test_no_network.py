@@ -2,6 +2,7 @@
 when the service went on without the source."""
 import socket
 import sys
+from pathlib import Path
 
 import aiohttp
 import pytest
@@ -60,6 +61,32 @@ def test_so_is_a_datagram_and_an_old_lookup():
     with pytest.raises(OSError):
         socket.gethostbyname("example.test")
     assert asked() == ["192.0.2.1", "example.test"]
+
+
+@pytest.mark.parametrize("call, before", [("connect", ()), ("connect_ex", ()), ("sendto", (b"x",)), ("sendmsg", ([b"x"], [], 0))])
+def test_so_is_a_name_given_to_a_socket_before_it_is_looked_up(call, before):
+    """A name no lookup can carry: were it looked up first, the error would be another and nothing noted."""
+    name = "x" * 70 + ".test"
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as one:
+        if not hasattr(one, call):
+            pytest.skip("not on this system")
+        with pytest.raises(OSError, match="no network"):
+            getattr(one, call)(*before, (name, 443))
+    assert asked() == [name]
+
+
+def test_so_is_the_name_of_an_address():
+    with pytest.raises(OSError):
+        socket.getnameinfo(("192.0.2.1", 443), 0)
+    assert asked() == ["192.0.2.1"]
+
+
+def test_the_caches_on_disk_are_this_run_s_own(pytestconfig):
+    from visualex_api.tools.config import DATA_PATH
+
+    if conftest._runs_live(pytestconfig.getoption("markexpr")):
+        pytest.skip("a run of the live tests keeps the real ones")
+    assert DATA_PATH == Path(pytestconfig._visualex_data.name).resolve()
 
 
 def test_a_test_that_undoes_its_patches_is_still_held(monkeypatch):
@@ -159,7 +186,6 @@ def pytester_like_run(tmp_path):
     """A small test file run by a pytest of its own, with this suite's conftest."""
     import subprocess
     import sys
-    from pathlib import Path
 
     def run(source):
         here = Path(__file__).parent
