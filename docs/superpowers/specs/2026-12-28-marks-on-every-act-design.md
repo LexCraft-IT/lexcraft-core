@@ -1,7 +1,8 @@
 # Marks on every act a search opens — Design
 
-**Status:** proposed. Nothing is built, and no mark is stored on a new kind of act until the owners approve
-§3 to §6: from the first stored mark the text is frozen (root rule 23). It follows
+**Status:** approved on 28 December 2026 (G-885, with the three refinements of §7; answers A, B and C in §10, G-886).
+Nothing is built yet. From the first stored mark the text is frozen (root rule 23), and it is frozen only after the
+readings of question B. It follows
 `2026-12-12-authorities-soft-law-design.md` (§4, §7 and §11, step 6), which left marks for later.
 
 ## The owner's words
@@ -38,7 +39,7 @@ CONSOB: one real page, the same text in every version of the reader; no edit was
 
 So **the reader is stable and the source's page is not**. Offset and words, enough for a court's decision, do not
 hold a mark on an authority's page. How often the Garante really changes a page is not known: the edits are
-simulated, and reading the pages again waits for the owner (question B).
+simulated, and the pages are read again under question B.
 
 ## 3. The key
 
@@ -98,7 +99,7 @@ the same three things a gloss does:**
 |---|---|
 | Same hash | Drawn at its offset, as today |
 | Another hash, same words and same context at the offset | Drawn there |
-| Another hash, same words and context elsewhere, exactly and only once | **Question A.** Recommended: drawn there. Otherwise: listed |
+| Another hash, same words and context elsewhere, exactly and only once | Drawn there (question A) |
 | A mark with no context or hash, should one exist | Listed, never drawn by its offset |
 | No text: the source is down, the page was withdrawn or is empty | Every mark listed with its words and its note, as on a decision with no text. With neither web document nor page known, the page says the marks cannot be shown now |
 | Anything else | Listed under the text, «Non ritrovate nel testo attuale», with its words and its note |
@@ -143,7 +144,8 @@ December 2026, invented data) showed three differences, none of them wanted on a
 Beside the text «A margine» opens only where there is room, as on a decision: at 1280 px it starts closed, and its button
 in the bar opens it.
 
-One component, not a copy: `DecisionReadingSurface` is split into the common surface (text, marks, margin, bar) and a
+**Existing components are reused** (the owner, G-885: «riusa i componenti se puoi»): something new is made only where none
+serves, and explained to the orchestrator first. One component, not a copy: `DecisionReadingSurface` is split into the common surface (text, marks, margin, bar) and a
 decision's own part (blocks, key passages, citations). A measure is a second adapter: key, label, projection, blocks,
 renderer. The split comes first and alone, with the decisions' tests unchanged.
 
@@ -155,7 +157,7 @@ test lists the kinds the search opens and fails on one with no key, or with no w
 The server derives a gloss's target from its key; a key it does not know is taken for an article's. A third target,
 `measure`, joins `article` and `decision`: a CHECK and a column in a migration, the same rules as a decision's (no
 article, no version), the Forum's lists and links. **A gloss on a measure is placed by §5**, not by today's looser
-matching, which would move it by itself and so answer question A; if A is no, it is listed. The nightly check that a shared passage is still in its text
+matching, which moves it on words that are only similar. The nightly check that a shared passage is still in its text
 extends to measures only within the Garante's pace: a question for that step, since it reads the site with no reader
 asking.
 
@@ -177,13 +179,13 @@ asking.
   The desktop app writes to a server of its own, which that refusal does not reach: a release of the app carries the
   core of step 5 or later together with the web of step 7.
 
-## 10. Open questions
+## 10. Questions
 
-The orchestrator asks the owner; nothing here is decided by the author.
+Asked and relayed by the orchestrator on 28 December 2026.
 
-| | Question | Recommended | What waits for it |
-|---|---|---|---|
-| A | When the source changes its page, may a mark move by itself, where words and context are identical and found once? (an exception to rule 23's «no fallback») | Yes, the rest listed | §5, third row: the contract's cases (step 4), the marks (step 7), the glosses (step 9) |
-| B | 27 slow readings of the Garante's site, once, to measure the real changes and freeze on real pages | Yes | §6 and the freeze (steps 3 and 7). If no: both go on with the three pages at hand, and the owners accept that the guidelines' pages were never checked |
-| D | How the words of a mark on a measure are classed for the pseudonymised copy (§9) | As personal text to pseudonymise, with their context | the migration (step 5) |
-| C | How long a copy of a guideline is kept (24 hours today, G-531) | Longer for guidelines only | its own small change; no other step |
+| | Question | Answer |
+|---|---|---|
+| A | When the source changes its page, may a mark move by itself? (an exception to rule 23's «no fallback») | G-886, yes: only where words and context are identical and found once; the others are listed, and the stored row is not rewritten |
+| B | 27 slow readings of the Garante's site, once, to measure the real changes and freeze on real pages | G-886, yes: by day, one at a time, at least 30 seconds apart, through the site's gate and under the program's own name, no PDF. At the first refusal or anti-robot check they stop, with no second attempt |
+| C | How long a copy of a guideline is kept (24 hours, G-531) | G-886, yes: 30 days, guidelines only |
+| D | How the words of a mark on a measure are classed for the pseudonymised copy (§9) | **Open.** Recommended: as text to pseudonymise, with their context. The migration of step 5 waits for it |

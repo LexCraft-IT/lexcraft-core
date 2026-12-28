@@ -16,21 +16,22 @@ someone who did not write it; the web's after the core's it reads. Migrations ar
 | 1 | core | This spec and plan | — |
 | 2 | core | A deliberation whose title bears no day takes it from its register line (#1115). No text changes, saved keys stay | — |
 
-**Stop.** The orchestrator shows the design to both owners.
+**The design was approved on 28 December 2026** (G-885), and A, B and C answered (G-886): spec §10. In the tables, «B» now
+means that its readings are done.
 
 ## Phase 2 — the Garante
 
 | # | Repository | What | Waits for |
 |---|---|---|---|
-| 3 | core | Where a document with no register line begins (spec §6); the parts and headings as ranges beside the text; the frozen values set once more, on the real pages. The characters served change, so `CACHE_VERSION` goes up: a copy kept with the old text is not served | the design, B |
-| 4 | contracts | `sources/mark-keys.json`; measures in `contract/anchors.json`, with the cases of spec §5. Additions only: a minor | the design, A |
+| 3 | core | Where a document with no register line begins (spec §6); the parts and headings as ranges beside the text; the frozen values set once more, on the real pages. The characters served change, so `CACHE_VERSION` goes up: a copy kept with the old text is not served | B |
+| 4 | contracts | `sources/mark-keys.json`; measures in `contract/anchors.json`, with the cases of spec §5. Additions only: a minor | — |
 | 5 | core | `/fetch_measure` answers the SHA-256 of the **projection** (`html_text.projection`, UTF-8; not of the text as served, which is what `testo_sha256` means elsewhere); the migration (three columns, two tables, and the local schema); the checks on creation and on a change of range; every place that carries marks (spec §4), `wireKeyOfEntry` first: it answers null for a measure today, so «Esporta tutto» and a practice's folder would leave its marks out | 4, D, a reserved migration |
-| 6 | web | The common surface taken out of `DecisionReadingSurface`; nothing changes on screen, the decisions' tests untouched | the design |
-| 7 | web | Highlights and notes on a measure, the list of those not found, the list when there is no text, the filter of what leaves the account (`decisionAnchorsTravel.ts`), the dossier's PDF. In the Cronologia and in ⌘K the act is named by what its key says, «doc. web n. …». **From this merge the Garante's text is frozen**, and root rule 23 says so, with the exception of A if it is given | 3, 5, 6, A, B |
+| 6 | web | The common surface taken out of `DecisionReadingSurface`; nothing changes on screen, the decisions' tests untouched | 5, by the orchestrator's order: the web after the server |
+| 7 | web | Highlights and notes on a measure, the list of those not found, the list when there is no text, the filter of what leaves the account (`decisionAnchorsTravel.ts`), the dossier's PDF. In the Cronologia and in ⌘K the act is named by what its key says, «doc. web n. …». **From this merge the Garante's text is frozen**, and root rule 23 says so, with the exception of A | 3, 5, 6, B |
 | 8 | core, web | A guideline opens on its text, the adopting measure folded above (G-869) | 3, 7 |
-| 9 | core, then web | Glosses: the target `measure` (a migration), placed by spec §5, the Forum's lists and links | 7, A |
+| 9 | core, then web | Glosses: the target `measure` (a migration), placed by spec §5, the Forum's lists and links | 7 |
 
-Alone, whenever C is answered: the life of a guideline's copy (core).
+Alone, at any time: a guideline's copy is kept 30 days (C, core).
 
 Step 7 is released only after step 5 is online: an older server would store the marks without their context. A release of
 the desktop app carries both or neither.
