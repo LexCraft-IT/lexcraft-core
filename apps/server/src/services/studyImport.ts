@@ -13,6 +13,7 @@
  * reads it and outlive the study dossier. Marked with the publisher (`originalAuthorId`) when
  * they come from someone else, they carry the «da @utente» chip that tells them apart.
  */
+import { inMeasureKeySpace } from '../norms/markKeys';
 import { randomUUID } from 'node:crypto';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { citeRecital } from '../norms/recital';
@@ -130,9 +131,12 @@ export async function importStudyDossiers(userId: string, content: PublishedCont
   const attribution = { originalAuthorId: options.attributeTo };
 
   // What the user already has, read before writing.
-  const notes = options.addNotes ? content.annotations.map((a) => annotationRow(a as Parameters<typeof annotationRow>[0])) : [];
+  // No mark is stored on a measure yet (`norms/markKeys.ts`): left out and counted, and the rest goes in.
+  const allNotes = options.addNotes ? content.annotations.map((a) => annotationRow(a as Parameters<typeof annotationRow>[0])) : [];
+  const notes = allNotes.filter((n) => !inMeasureKeySpace(n.normaKey));
+  report.notes.skipped += allNotes.length - notes.length;
   const marks = options.addHighlights
-    ? content.highlights.map((h) => highlightRow(h as Parameters<typeof highlightRow>[0]))
+    ? content.highlights.map((h) => highlightRow(h as Parameters<typeof highlightRow>[0])).map((m) => (m && inMeasureKeySpace(m.normaKey) ? null : m))
     : [];
   report.highlights.skipped += marks.filter((m) => m === null).length;
   const keys = [...new Set([...notes.map((n) => n.normaKey), ...marks.flatMap((m) => (m ? [m.normaKey] : []))])];

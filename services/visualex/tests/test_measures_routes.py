@@ -1,6 +1,7 @@
 """POST /fetch_measure and POST /search_measures (design 2026-12-12 §5): what each answers, what
 it refuses, what it keeps, and that the log never says what was read or searched. The readers are
 faked: no request leaves."""
+import hashlib
 import logging
 import re
 from datetime import date
@@ -108,6 +109,7 @@ async def test_a_measure_is_answered_with_its_identity_its_text_and_its_source(c
         "testo": {"testo": "Registro dei provvedimenti\nn. 112 del 30 marzo 2023"},
         "intestazione": "VEDI ANCHE",
         "fonte": {"nome": "Garante per la protezione dei dati personali", "url": "https://www.garanteprivacy.it/d/9870832"},
+        "proiezione_sha256": hashlib.sha256("Registro dei provvedimentin. 112 del 30 marzo 2023".encode()).hexdigest(),
     }
 
 

@@ -152,10 +152,11 @@ ARTICLE_ORDINAL_SOURCE = r"(?:" + _COMPOUND + r"|" + _ONE_WORD + r")"
 _ORDINAL = ARTICLE_ORDINAL_SOURCE + r"\b"
 
 # One article's number as a citation writes it, THE one pattern: every reader of articles embeds it, with
-# re.IGNORECASE and no group of its own. The runs of spaces are possessive (no backtracking on a long one).
+# re.IGNORECASE and no group of its own. The runs of spaces and of digits are possessive (no backtracking on a long
+# one): a number is read whole or not at all, never by its first figures.
 ARTICLE_NUMBER_SOURCE = (
     # art. 314/2-314/28 c.c., the only articles numbered with a slash
-    r"(?:314/(?:[2-9]|1\d|2[0-8])(?![\d/])|[1-9]\.\d{3}(?!\d|\.\d)|\d+" + _DOTTED + r"?)"
+    r"(?:314/(?:[2-9]|1\d|2[0-8])(?![\d/])|[1-9]\.\d{3}(?!\d|\.\d)|\d++" + _DOTTED + r"?)"
     r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r"(?:" + _DOTTED + r"(?:\s*+(?:" + _DASH + r"\s*+)?" + _ORDINAL + r")?)?)?"
 )
 _ONE_NUMBER = re.compile(ARTICLE_NUMBER_SOURCE, re.IGNORECASE)

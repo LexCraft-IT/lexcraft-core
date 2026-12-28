@@ -11,7 +11,7 @@ context (design 2026-10-29-document-analysis §4.8).
 Read by ``nl_parser`` (the search) and ``citation_linker`` (a text); until then each
 had its own copy and each read a different part of what lawyers write.
 
-Every run of whitespace is possessive, as in the linker's patterns: the optional
+Every run of whitespace or of digits is possessive, as in the linker's patterns: the optional
 parts sit next to each other, and a backtracking ``\\s*`` would split a long run
 every way it could.
 """
@@ -24,7 +24,7 @@ _ORDINAL = r"(?:primo|secondo|terzo|quarto|quinto|sesto|settimo|ottavo|nono|deci
 # ordinal before «periodo» is a sentence of the paragraph, not another paragraph.
 _ORDINAL_ITEM = _ORDINAL + r"(?!\s++periodo\b)"
 # «comma 3-bis.1» too: read up to the ordinal, the «.1» was left among the act's words.
-_DIGITS = r"\d+(?:\s*+(?:-\s*+)?" + _SUFFIX + r"(?:\.\d{1,2}(?![\d/]))?)?"
+_DIGITS = r"\d++(?:\s*+(?:-\s*+)?" + _SUFFIX + r"(?:\.\d{1,2}(?![\d/]))?)?"
 _SEPARATOR = r"\s*+(?:,|\be\b)\s*+"
 _LEAD = r"\s*+(?:,\s*+)?"
 

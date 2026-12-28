@@ -4,6 +4,7 @@ import { Prisma, EnvironmentCategory, ReportReason } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { AppError } from '../middleware/errorHandler';
+import { refuseMeasureMark } from '../norms/markKeys';
 import { dossierItemFromEntry, rebuildDossierPayload, type EntryItem } from '../utils/suggestionEntries';
 import { publishedContent, readableContent, type PublishedContent } from '../utils/publishedContent';
 import { importStudyDossiers, spendStudyImport, wireNormaKey } from '../services/studyImport';
@@ -1313,6 +1314,8 @@ export const takeSuggestionItem = async (req: Request, res: Response) => {
         typeof payload.normaKey === 'string' && payload.normaKey
           ? wireNormaKey(payload.normaKey, typeof payload.articleId === 'string' ? payload.articleId : '')
           : payload.articleId ?? '';
+      // Refused with its sentence: the transaction rolls back and the item stays pending.
+      if (item.itemType === 'annotation' || item.itemType === 'highlight') refuseMeasureMark(String(normaKey));
       const row = await (async () => {
         switch (item.itemType) {
           case 'annotation':
