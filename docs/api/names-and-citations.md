@@ -65,6 +65,11 @@
   in `alias_resolver` and `nl_parser`, so nothing that resolved before changes.
   `AMBIGUOUS_NAMES` («T.U.E.», «TUA») resolve to nothing: `ambiguous_act` names, for each act,
   a name the tables resolve, which `/parse_query` offers as `ambiguous` (G-577).
+  «vecchio codice appalti», «degli appalti», «(dei) contratti pubblici» are the d.lgs. 163/2006 or
+  the 50/2016 (G-880): a closed list, found wherever it stands in the words
+  (`OLD_PROCUREMENT_CODE`; the web's `citationParser.ts` holds the same pattern and leaves the
+  words to the server). `SUCCESSIVE_NAMES`: «codice degli appalti» is the code in force, as
+  «codice appalti» is, and beside a number or a year the code that has them
 
 ## Names whose act follows the date
 
@@ -137,7 +142,7 @@
   A «n.» followed by «/» or «del» is an act's number and is left to the act
 - `act_resolver.AMBIGUOUS_NAMES` — spellings that name two acts, refused by the resolver and the
   parser so the search asks instead of guessing; kept by hand and short («T.U.E.»: the testo unico
-  edilizia or the Treaty; «TUE» without dots stays the Treaty)
+  edilizia or the Treaty; «TUE» without dots stays the Treaty; «vecchio codice appalti»: 2006 or 2016)
 
 ## The citation linker
 

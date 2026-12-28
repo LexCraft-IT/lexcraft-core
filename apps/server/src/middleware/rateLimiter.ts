@@ -232,3 +232,5 @@ export function perUserLimit(keyPrefix: string, points: number, windowSeconds: n
 export const MERLT_QUESTIONS_PER_HOUR = 60;
 /** A case's file uploads (each encrypted and written to disk, up to the upload's size cap): 120 an hour per user. */
 export const PRATICA_UPLOADS_PER_HOUR = 120;
+/** Searches in one's own notes, sent while one types: 120 a minute per user. */
+export const NOTE_SEARCHES_PER_MINUTE = 120;

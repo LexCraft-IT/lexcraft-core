@@ -50,6 +50,24 @@ AMBIGUOUS_NAMES: dict[str, tuple[str, ...]] = {
     "tua": ("codice dell'ambiente", "testo unico accise"),
     "t.u.a": ("codice dell'ambiente", "testo unico accise"),
 }
+# «Vecchio codice appalti» is the code of 2006 to some and that of 2016 to others: the search asks
+# (G-880). A closed list of spellings; `OLD_PROCUREMENT_CODE` finds one among other words.
+PROCUREMENT_CODE = "codice dei contratti pubblici"
+OLD_PROCUREMENT_NAMES = ("vecchio codice appalti", "vecchio codice degli appalti",
+                         "vecchio codice contratti pubblici", "vecchio codice dei contratti pubblici")
+OLD_PROCUREMENT_CODE = re.compile(
+    r"(?<![\w.])vecchio codice (?:(?:degli )?appalti|(?:dei )?contratti pubblici)(?!\w)", re.IGNORECASE)
+AMBIGUOUS_NAMES.update({name.replace(" ", ""): ("vecchio codice appalti 2006", "vecchio codice appalti 2016")
+                        for name in OLD_PROCUREMENT_NAMES})
+
+# A name that passed from act to act and has no notice (`dated_names` holds those with one): on its
+# own it is read as another name of the act in force; beside a number or a year, it is the one of
+# its acts that has them («codice degli appalti n. 50» is the d.lgs. 50/2016).
+SUCCESSIVE_NAMES: dict[str, tuple[str, tuple[str, ...]]] = {
+    "codice degli appalti": ("codice appalti", (
+        "vecchio codice appalti 2006", "vecchio codice appalti 2016", "nuovo codice appalti")),
+}
+
 
 def _normalize_search_type(input_type: str) -> str:
     """Act-type abbreviation -> canonical full name, via NORMATTIVA_SEARCH.
@@ -113,6 +131,8 @@ def _lookup_key(key: str, day: Optional[date] = None) -> dict | None:
     dated = act_at(key, day)
     if dated is not None:
         return dated
+    if key in SUCCESSIVE_NAMES:
+        key = SUCCESSIVE_NAMES[key][0]
     if key in ATTI_NOTI:
         return dict(ATTI_NOTI[key])
 
@@ -152,6 +172,12 @@ def ambiguous_act(name: str) -> tuple[str, ...] | None:
             return acts
     return None
 
+
+def successive_acts(name: str) -> tuple[str, ...] | None:
+    """A name of each act a name has passed through («codice degli appalti»), or None."""
+    return next((SUCCESSIVE_NAMES[key][1] for key in _candidate_keys(name) if key in SUCCESSIVE_NAMES), None)
+
+
 def resolve_atto(name: str, day: Optional[date] = None) -> dict | None:
     """Resolve a common act name to scraper parameters.
 
@@ -176,12 +202,12 @@ def act_typed_with(name: str, number: str | None, act_date: str | None,
     «TUIR 917/1986» is the d.p.r. 917/1986 on any day, never a «d.lgs. 917/1986, allegato 1»;
     «TUA 152/2006» is the codice dell'ambiente. For a dated name, the span whose act has the
     number and the year (with that span's notice); for an ambiguous one, the act among its own
-    that has them; for any other name, its act when it has them. None when no act of the name
+    that has them, and so for a name of `SUCCESSIVE_NAMES`; for any other name, its act when it has them. None when no act of the name
     has them: reading the name's act with another act's number would name an act that does not
     exist (review of G-577).
     """
     year = (act_date or "")[:4]
-    names = ambiguous_act(name)
+    names = ambiguous_act(name) or successive_acts(name)
     if names:
         acts = [resolve_atto(each, day) for each in names]
     else:
@@ -208,6 +234,7 @@ def known_act_names() -> list[str]:
         | set(NORMATTIVA_SEARCH)
         | set(NORMATTIVA_URN_CODICI)
         | set(DATED_NAMES)
+        | set(SUCCESSIVE_NAMES)
     )
 
 
