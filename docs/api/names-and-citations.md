@@ -75,8 +75,10 @@
   contratti pubblici (d.lgs. 50/2016)», «codice appalti del 2016»), is that act: a code's address does
   not use the number typed beside its name, and the code in force opened in silence. Contracts (163/2006,
   50/2016), privacy (675/1996), road (393/1959). A year between two codes («del 2019») is asked, like
-  «vecchio codice appalti» with a number of neither. Past the former act's last article, after «nuovo», or
-  with «come modificato dal …» the name is the code in force. Twin of the web's `utils/codeVersions.ts`
+  «vecchio codice appalti» with a number of neither. The name stays as typed past the former act's last
+  article, in «nuovo codice (ex d.lgs. 50/2016)», beside an amending act other than the d.lgs. 56/2017 and 152/2008, and
+  after another act («art. 1 l. 11/2016 (delega codice appalti 2016)»: the code is only spoken of). Limits, still read
+  as the code in force: the codes of 1865, 1889 and 1930, «codice della crisi (r.d. 267/1942)». Twin of the web's `utils/codeVersions.ts`
 
 ## Names whose act follows the date
 
