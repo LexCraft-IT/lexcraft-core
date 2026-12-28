@@ -5,13 +5,14 @@ A real aiohttp server on 127.0.0.1 answers; the egress check is patched open for
 Nothing leaves the machine.
 """
 import asyncio
+import time
 
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
 from visualex_api.services import http_client as hc
-from visualex_api.services.authorities.http import SiteGate
+from visualex_api.services.authorities.http import SiteGate, is_bot_check
 from visualex_api.services.decisions.http import USER_AGENT
 from visualex_api.tools.exceptions import DocumentNotFoundError, NetworkError, SourceRefusedError
 
@@ -34,8 +35,8 @@ async def client():
 class Site:
     """A server that answers the scripted statuses in order, then the last one for ever."""
 
-    def __init__(self, statuses=(200,), delay=0.0):
-        self.statuses, self.delay = list(statuses), delay
+    def __init__(self, statuses=(200,), delay=0.0, page="pagina"):
+        self.statuses, self.delay, self.page = list(statuses), delay, page
         self.hits, self.together, self.most_together = 0, 0, 0
         self.requests: list[web.Request] = []
 
@@ -47,7 +48,7 @@ class Site:
         self.most_together = max(self.most_together, self.together)
         await asyncio.sleep(self.delay)
         self.together -= 1
-        return web.Response(status=status, text="pagina" if status == 200 else "no", content_type="text/html")
+        return web.Response(status=status, text=self.page if status == 200 else "no", content_type="text/html")
 
     async def __aenter__(self):
         app = web.Application()
@@ -151,3 +152,48 @@ async def test_a_429_stops_those_already_waiting(client):
                                        return_exceptions=True)
     assert site.hits == 1
     assert all(isinstance(r, SourceRefusedError) for r in results)
+
+
+# --- the firewall's page that checks for a robot ----------------------------------------------
+
+#: invented, of the shape seen on 28 December 2026: a 200 whose document is one packed script and nothing else
+SCRIPT = "eval(function(p,a,c,k,e,d){while(c--)if(k[c])p=p.replace(c,k[c]);return p}('0 1=2;',3,3,'var|prova|1'.split('|'),0,{}))"
+BOT_CHECK = f'<html>\n<head></head>\n<body>\n<script type="text/javascript">\n{SCRIPT}</script>\n</body>\n</html>\n\n'
+
+
+async def test_a_robot_check_is_a_refusal_that_pauses_the_whole_site_and_asks_nothing_more(client):
+    async with Site(page=BOT_CHECK, delay=0.02) as site:
+        gate = gate_on(client, Clock(), interval=0.0)
+        results = await asyncio.gather(*(gate.get(site.url, {"n": str(i)}) for i in range(3)), return_exceptions=True)
+        with pytest.raises(SourceRefusedError) as refused:
+            await gate.get(site.url, {"n": "another"})
+    assert all(isinstance(result, SourceRefusedError) for result in results)
+    assert site.hits == 1  # not even the home page, which a 403 in a row would ask for
+    assert 590 <= refused.value.retry_after <= 600
+
+
+@pytest.mark.parametrize("page", [
+    # a page with its own words, whatever scripts it holds
+    BOT_CHECK.replace("</body>", "<p>IL GARANTE</p></body>"),
+    BOT_CHECK.replace("<body>", '<body><div id="interna-webcontent"></div>'),
+    BOT_CHECK.replace("<head></head>", "<head><title>Provvedimento</title></head>"),
+    BOT_CHECK.replace("</script>", "</script><script>var a;</script>"),
+    f"<html><head></head><body><p>Un testo che cita {SCRIPT}</p></body></html>",
+    # a script that is not packed, an empty page, a page of maintenance, a long one
+    BOT_CHECK.replace(SCRIPT, "location.reload()"),
+    "<html><head></head><body></body></html>", "", "<html><body><h1>Manutenzione</h1></body></html>",
+    BOT_CHECK.replace("prova", "p" * 70_000),
+])
+async def test_any_other_page_is_handed_to_the_reader(client, page):
+    assert not is_bot_check(page)
+    async with Site(page=page) as site:
+        gate = gate_on(client, Clock(), interval=0.0)
+        assert await gate.get(site.url) == page and await gate.get(site.url) == page
+    assert site.hits == 2
+
+
+def test_the_recognition_is_quick_on_a_hostile_page():
+    start = time.perf_counter()
+    for page in ("<html>" + " " * 60_000, BOT_CHECK[:120] + "<script" * 8_000, "<html><head></head><body>" * 2_500):
+        assert not is_bot_check(page)
+    assert time.perf_counter() - start < 0.5
