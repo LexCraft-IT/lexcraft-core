@@ -51,8 +51,13 @@ version number, the act's update date, the parts, the declared article and the f
 whole page; the completeness check walks the box alone. **The act's tree needs the whole parse**
 (`treextractor`, about 0.2 s for a code): the first article of an act whose tree is not cached still pays it once.
 
-A change of the portal's template outside the grammar costs the saving, never the text; `test_normattiva_cut.py` notices only on
-the saved pages. A new Python or BeautifulSoup needs that file green: the grammar holds what every supported `html.parser` reads alike.
+For a code, the extraction parses a whole page when the page kept is a whole one or a whole one is asked: the first article
+of an act with no session open (a session lasts 15 minutes at most), a past text, a stored whole page read again after a restart or
+a day. An article read from its fragment, or already in memory, parses none.
+
+A change of the portal's template outside the grammar costs the saving, not the text. The log says so: a large page that is
+not cut writes «Large page not cut, parsed whole» with a `reason` (`no_box`, `two_boxes`, `head`, `closing_tag`, `not_the_box`).
+Of 192 large saved pages with a box 3 do, for `closing_tag`; many, or `head`, mean a new template. A new Python or BeautifulSoup needs that file green: the grammar holds what every supported `html.parser` reads alike.
 
 ## The page is the article asked for, or nothing is served
 

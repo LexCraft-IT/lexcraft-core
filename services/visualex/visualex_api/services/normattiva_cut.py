@@ -26,10 +26,13 @@ from __future__ import annotations
 import re
 from typing import Optional
 
+import structlog
 from bs4 import BeautifulSoup
 
 from ..tools.selectors import NormattivaSelectors
 from .normattiva_completeness import _BODY
+
+log = structlog.get_logger()
 
 #: Fewer characters than this before the box (a fragment, a part's page) are not worth a second way.
 MIN_HEAD = 10_000
@@ -82,14 +85,27 @@ class _BoxSoup(BeautifulSoup):
 
 
 def article_soup(page: str) -> Optional[BeautifulSoup]:
-    """The tree of `page` from the article's box on, or None when the whole page must be parsed."""
+    """The tree of `page` from the article's box on, or None when the whole page must be parsed. A large
+    page that is not cut says why in one word: many of them mean that the portal changed its template."""
+    if len(page) < MIN_HEAD:
+        return None
     box = _BODY.search(page)
-    if box is None or box.start() < MIN_HEAD or _BODY.search(page, box.end()):
-        return None
+    if box is None:
+        return _whole("no_box")
     start = box.start()
+    if start < MIN_HEAD:
+        return None
+    if _BODY.search(page, box.end()):
+        return _whole("two_boxes")
     if _HEAD.match(page, 0, start).end() != start or _LONG_REFERENCE.search(page, 0, start):
-        return None
+        return _whole("head")
     soup = _BoxSoup(page[start:], "html.parser")
-    if soup.stray or soup.find("div", class_=NormattivaSelectors.BODY_TESTO) is not soup.contents[0]:
-        return None
+    if soup.stray:
+        return _whole("closing_tag")
+    if soup.find("div", class_=NormattivaSelectors.BODY_TESTO) is not soup.contents[0]:
+        return _whole("not_the_box")
     return soup
+
+
+def _whole(reason: str) -> None:
+    log.warning("Large page not cut, parsed whole", reason=reason)

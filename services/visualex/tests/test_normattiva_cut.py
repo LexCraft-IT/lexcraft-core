@@ -8,6 +8,7 @@ import random
 
 import pytest
 from bs4 import BeautifulSoup
+from structlog.testing import capture_logs
 
 from tests.validity_pages import page
 from visualex_api.services import normattiva_cut, normattiva_scraper
@@ -151,6 +152,28 @@ class TestDoubt:
             raise RuntimeError("cut")
         monkeypatch.setattr(normattiva_scraper, "article_soup", broken)
         assert NormattivaScraper()._extract(html) == expected == "Art. 7\n\n1. Uno."
+
+
+class TestTheLog:
+    """If the portal changes its template the saving goes and no text does: the log is the only sign."""
+
+    @pytest.mark.parametrize("html, reason", [
+        (framed("<div>niente</div>"), "no_box"),
+        (framed(box("1. Uno.") + box("2. Due.")), "two_boxes"),
+        (framed(box("1. Uno."), "<a href=x>"), "head"),
+        (framed(box("1. Uno.</ul> Due.")), "closing_tag"),
+        (framed('<div class="bodytesto"><div class=bodyTesto>Uno</div></div>'), "not_the_box"),
+    ])
+    def test_a_large_page_not_cut_says_why_and_nothing_else(self, html, reason):
+        with capture_logs() as logs:
+            assert article_soup(html) is None
+        assert logs == [{"event": "Large page not cut, parsed whole", "log_level": "warning", "reason": reason}]
+
+    @pytest.mark.parametrize("html", [framed(box("1. Uno.")), page("art2043_cc_fragment.html"), "<p>niente</p>"])
+    def test_a_cut_page_and_a_small_one_say_nothing(self, html):
+        with capture_logs() as logs:
+            article_soup(html)
+        assert logs == []
 
 
 def test_the_grammar_gives_nothing_back():
