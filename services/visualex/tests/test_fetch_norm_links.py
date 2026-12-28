@@ -355,7 +355,7 @@ async def test_the_budget_leaves_what_is_not_settled_source_unavailable(controll
                                  {"href": f"{CODE}:2~art2043!vig=2026-10-31", "reason": "ok"}]
 
 
-async def test_the_fetch_keeps_its_guess_the_link_refuses(controller):
+async def test_the_fetch_keeps_its_guess_the_link_refuses(controller, normattiva_pages):
     # One function, two routes: the fetch still goes to the body for an article in the body
     # and an annex; the link refuses it.
     data = {"act_type": "legge", "date": "1990-08-07", "act_number": "241", "article": "1"}

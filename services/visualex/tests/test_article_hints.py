@@ -82,7 +82,7 @@ def test_no_tree_no_hints():
 
 
 @pytest.mark.asyncio
-async def test_the_refusal_carries_them():
+async def test_the_refusal_carries_them(normattiva_pages):
     tree = ([{"numero": "1", "allegato": None}, {"numero": "2", "allegato": None}]
             + [{"numero": str(n), "allegato": "2"} for n in (2042, 2043, 2044, 2969)], 6, {})
     ctrl = NormaController.__new__(NormaController)
@@ -93,7 +93,7 @@ async def test_the_refusal_carries_them():
 
 
 @pytest.mark.asyncio
-async def test_a_list_of_missing_articles_carries_none():
+async def test_a_list_of_missing_articles_carries_none(normattiva_pages):
     tree = ([{"numero": str(n), "allegato": "2"} for n in (1, 2, 3)], 3, {})
     ctrl = NormaController.__new__(NormaController)
     with patch("app.get_tree", new=AsyncMock(return_value=tree)), pytest.raises(ArticleNotInActError) as refused:

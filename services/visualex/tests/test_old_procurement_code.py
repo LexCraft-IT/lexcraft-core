@@ -5,6 +5,7 @@ import time
 import pytest
 
 from app import NormaController
+from tests.conftest import act_index_page
 from visualex_api.tools.act_resolver import OLD_PROCUREMENT_NAMES
 from visualex_api.tools.norm_query import ambiguous_choices, read_norm_query
 
@@ -66,7 +67,10 @@ def test_the_other_old_codes_are_read_as_before(query, code):
     assert read_norm_query(query)[0]["act_type"] == code and ambiguous_choices(query) is None
 
 
-async def test_parse_query_offers_the_two_codes_and_opens_the_one_in_force():
+async def test_parse_query_offers_the_two_codes_and_opens_the_one_in_force(normattiva_pages):
+    # d.lgs. 36/2023 has 229 articles; its saved index is cut, without art. 80
+    normattiva_pages["decreto.legislativo:2023-03-31;36"] = act_index_page(
+        ([{"numero": str(n), "allegato": None} for n in range(1, 230)], 229, {}))
     client = NormaController().app.test_client()
     asked = await (await client.post("/parse_query", json={"query": "art. 80 vecchio codice appalti"})).get_json()
     assert asked["recognized"] is False and [c["parsed"]["act_number"] for c in asked["ambiguous"]] == ["163", "50"]
