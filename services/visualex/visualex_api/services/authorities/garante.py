@@ -20,6 +20,9 @@ as markdown or cut to a length.
   once more with its no-break spaces as plain ones: last, so that a measure the title already
   dated keeps the key it was saved under. Failing that too, the document is read and has no
   identity.
+- **A deliberation** names another register («Registro delle deliberazioni»), not known to share the
+  measures' numbers: the document stays identified by its web document number, and the line only
+  gives the day when the title bears none. Its text is still the whole element.
 - **The text** (root rule 23) is the measure from its register line on. The lines above it are
   the portal's: links to press releases and to other documents, which grow over time, the web
   document number, the title. They are served apart as `intestazione` and take no mark. A
@@ -195,6 +198,11 @@ _UNAVAILABLE = "Il contenuto o il file richiesto non è disponibile"
 _REGISTER = re.compile(r"Registro\s+dei\s+provvedimenti\s*n\.?\s*(\d{1,5})\s+del([^\n]{0,40})", re.IGNORECASE)
 _REGISTER_ALONE = re.compile(r"Registro\s+dei\s+provvedimenti", re.IGNORECASE)
 _NUMBER_LINE = re.compile(r"n\.?\s*(\d{1,5})\s+del([^\n]{0,40})", re.IGNORECASE)
+#: the line of the other register, the deliberations' («Registro delle deliberazioni», then «n. 13 del …»
+#: or «Del. n. 13 del …»), in one paragraph or two. Only its day is read: see `_deliberation_day`.
+_DELIBERATION = re.compile(
+    r"Registro\s+delle\s+deliberazioni\s*(?:del(?:iberazione|\.)?\s*)?n\.?\s*\d{1,5}\s+del([^\n]{0,40})", re.IGNORECASE)
+_DELIBERATION_ALONE = re.compile(r"Registro\s+delle\s+deliberazioni", re.IGNORECASE)
 
 
 def search_params(text: str, kinds_ids: list[str], dal: str | None, al: str | None, pagina: int) -> dict[str, str]:
@@ -284,6 +292,18 @@ def _register(parts: list[str]) -> tuple[int, str, str] | None:
     return None
 
 
+def _deliberation_day(parts: list[str]) -> str | None:
+    """The day a deliberations' register line states. Its number is not read: taken for one of the
+    register of the measures, it could name another measure."""
+    for index, block in enumerate(parts):
+        if _DELIBERATION_ALONE.fullmatch(block) and index + 1 < len(parts):
+            block = f"{block}\n{parts[index + 1]}"
+        line = _DELIBERATION.fullmatch(block)
+        if line:
+            return _line_day(_clean(line.group(1)))
+    return None
+
+
 def read_document(page: str, docweb: int, today: date | None = None) -> Measure | None:
     """The document of a print page; None when the portal says it has none to show."""
     today = today or date.today()
@@ -304,9 +324,12 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
         fonte={"nome": NOMI[GARANTE], "url": PAGE_URL.format(docweb=docweb)})
     register = _register(parts)
     if register is None:
-        # no register number: identified by its web document and the day its title bears (G-752)
-        if title_day is not None and "1997-01-01" <= title_day <= today.isoformat():
-            measure.identita = Identity(GARANTE, None, title_day, docweb=docweb)
+        # no register number: identified by its web document and the day it bears (G-752), the title's
+        # first: a document that has one keeps the identity it was saved with
+        day = title_day or _deliberation_day(parts)
+        if day is not None and "1997-01-01" <= day <= today.isoformat():
+            measure.identita = Identity(GARANTE, None, day, docweb=docweb)
+            measure.data = day
         return measure
     index, raw_number, tail = register
     measure.intestazione = join(parts[:index]) or None

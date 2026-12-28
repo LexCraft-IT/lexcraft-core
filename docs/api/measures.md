@@ -42,7 +42,9 @@
   a delibera's page does not state its date in a fixed place), so a numbered lookup always goes
   through the list. A document with no number is identified by what opens it and the day it
   bears (the owner, G-752 and G-753): a Garante document with no register line by its web
-  document number and its title's day (key `garante_privacy:docweb:1712680`), a CONSOB document
+  document number and its title's day, or, when the title bears none, the day of its line in the
+  deliberations' register («Registro delle deliberazioni»: its number is never read, it could be
+  another measure's in the measures' register) (key `garante_privacy:docweb:1712680`), a CONSOB document
   with no number by its page and what it is (`genere`, from the start of its title, a closed
   list: avviso, orientamenti, comunicazione_congiunta, documento), the day from the list or its
   title (key `consob:pagina:<page>`). One that bears no day (an FAQ) has no identity: read, never

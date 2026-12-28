@@ -172,6 +172,46 @@ def test_a_document_whose_title_bears_no_day_has_no_identity():
     assert measure.identita is None and measure.testo.startswith("[doc. web n. 1990001]")
 
 
+def deliberation(line: str, title: str = "Linee guida di prova") -> str:
+    """An old document whose register is the deliberations', with a title that bears no day."""
+    return (page("garante_old_document.html")
+            .replace("Provvedimento generale sugli archivi di prova - 3 marzo 2009 [1990001]", f"{title} [1990001]")
+            .replace("<p>IL GARANTE PER", line + "\n<p>IL GARANTE PER"))
+
+
+@pytest.mark.parametrize("line", [
+    "<p>Registro delle deliberazioni<br/>\nDel. n. 13 del 1&deg; marzo 2007</p>",
+    "<p>Registro delle Deliberazioni n. 13 del 1&deg; marzo 2007</p>",
+    "<p>Registro delle deliberazioni</p><p>Deliberazione n.&nbsp;13 del 1&deg;&nbsp;marzo&nbsp;2007</p>",
+])
+def test_the_deliberations_register_gives_its_day_to_a_document_its_title_does_not_date(line):
+    measure = garante.read_document(deliberation(line), 1990001, TODAY)
+    # another register: the web document identifies it, never the number
+    assert measure.identita == Identity("garante_privacy", None, "2007-03-01", docweb=1990001)
+    assert measure.identita.key() == "garante_privacy:docweb:1990001" and measure.data == "2007-03-01"
+    # the text is still the whole element
+    assert measure.intestazione is None and measure.testo.startswith("[doc. web n. 1990001]")
+
+
+def test_a_document_its_title_already_dated_keeps_its_identity_beside_a_deliberation_s_line():
+    text = deliberation("<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007</p>", "Linee guida di prova - 3 marzo 2009")
+    measure = garante.read_document(text, 1990001, TODAY)
+    assert measure.identita == Identity("garante_privacy", None, "2009-03-03", docweb=1990001)
+    assert measure.data == "2009-03-03"
+
+
+@pytest.mark.parametrize("line", [
+    "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007: così era indicata la delibera precedente</p>",
+    "<p>Vista la Deliberazione n. 13 del 1&deg; marzo 2007</p>",
+    "<p>Deliberazione n. 13 del 1&deg; marzo 2007</p>",
+    "<p>Registro delle deliberazioni n. 13 del 31 febbraio 2007</p>",
+    "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2107</p>",
+])
+def test_words_that_are_not_a_deliberation_s_register_line_give_no_identity(line):
+    measure = garante.read_document(deliberation(line), 1990001, TODAY)
+    assert measure.identita is None and measure.data is None
+
+
 def test_a_measure_whose_day_cannot_be_read_has_no_identity_and_keeps_its_text():
     text = (page("garante_measure.html").replace("n. 301 del 14 maggio 2024</p>", "n. 301 del 30 diembre 2011</p>")
             .replace("Provvedimento del 14 maggio 2024 [9990001]", "Provvedimento [9990001]"))
