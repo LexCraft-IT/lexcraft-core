@@ -70,6 +70,13 @@
   (`OLD_PROCUREMENT_CODE`; the web's `citationParser.ts` holds the same pattern and leaves the
   words to the server). `SUCCESSIVE_NAMES`: «codice degli appalti» is the code in force, as
   «codice appalti» is, and beside a number or a year the code that has them
+- `code_versions.py` — `former_code(words)`, read by the search before the parser: a code's name with
+  the number or the year of an act it meant before, written right beside it («vecchio codice dei
+  contratti pubblici (d.lgs. 50/2016)», «codice appalti del 2016»), is that act: a code's address does
+  not use the number typed beside its name, and the code in force opened in silence. Contracts (163/2006,
+  50/2016), privacy (675/1996), road (393/1959). A year between two codes («del 2019») is asked, like
+  «vecchio codice appalti» with a number of neither. Past the former act's last article, after «nuovo», or
+  with «come modificato dal …» the name is the code in force. Twin of the web's `utils/codeVersions.ts`
 
 ## Names whose act follows the date
 
@@ -166,9 +173,11 @@
   annex, and a top-level `notice`, the one line to show with it. A regional or a provincial law is
   not recognised, with `refusal: "regional_law"` or `"provincial_law"`. An ambiguous name («art. 1 tua», «T.U.E.») is not recognised, and
   `ambiguous` lists `{name, parsed, display}` for each act it could mean (G-577). Words that begin with two
-  whole citations, each with its article and its act, joined by «e» or «nonché» («art. 7 l. 241/1990 e
-  art. 2043 c.c.») are not recognised, with `refusal: "several_citations"` (`tools/second_citation.py`,
-  and its twin in the web): that module only refuses, and reads nothing. A recital clause
+  whole citations, each with its article and its act, joined by «e», «nonché», a comma or a semicolon («art. 7
+  l. 241/1990, art. 2043 c.c.») are not recognised, with `refusal: "several_citations"` (`tools/second_citation.py`,
+  and its twin in the web): that module only refuses, and reads nothing. A comma does not refuse the same act twice, the same article
+  number («art. 122 codice del consumo, d.lgs. 206/2005, art. 122»: a limit, two acts may share it) or the law
+  written after the act it converts or amends. A recital clause
   («considerando 26 GDPR», «cons. 26 reg. 2016/679», lists and ranges up to 150; spec
   `docs/superpowers/specs/2026-11-17-eu-recitals-design.md` §3) is taken out first by
   `tools/recital_clause.py` and the rest read as today (`read_norm_query`): the answer is

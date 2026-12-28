@@ -307,8 +307,10 @@ def parse_nl_query(raw_input: str, day: Optional[_date] = None) -> Optional[Pars
         act_type = _identify_act_type(text)
         if act_type:
             result.act_type = act_type
-            # «vecchio codice dei contratti pubblici (abrogato)» is never the code in force (G-880).
-            if act_type == PROCUREMENT_CODE and not typed and OLD_PROCUREMENT_CODE.search(text):
+            # «vecchio codice dei contratti pubblici (abrogato)» is never the code in force (G-880), whatever number
+            # is beside it, but its own; those of its former acts are read before (`code_versions`).
+            if (act_type == PROCUREMENT_CODE and OLD_PROCUREMENT_CODE.search(text)
+                    and (result.act_number, (result.date or "")[:4]) != ("36", "2023")):
                 return None
 
     if not result.is_valid:
