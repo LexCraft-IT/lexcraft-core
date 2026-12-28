@@ -183,6 +183,7 @@ def deliberation(line: str, title: str = "Linee guida di prova") -> str:
     "<p>Registro delle deliberazioni<br/>\nDel. n. 13 del 1&deg; marzo 2007</p>",
     "<p>Registro delle Deliberazioni n. 13 del 1&deg; marzo 2007</p>",
     "<p>Registro delle deliberazioni</p><p>Deliberazione n.&nbsp;13 del 1&deg;&nbsp;marzo&nbsp;2007</p>",
+    "<p>Registro delle deliberazioni: Delib. n&deg; 13 del 01/03/2007.</p>",
 ])
 def test_the_deliberations_register_gives_its_day_to_a_document_its_title_does_not_date(line):
     measure = garante.read_document(deliberation(line), 1990001, TODAY)
@@ -204,6 +205,9 @@ def test_a_document_its_title_already_dated_keeps_its_identity_beside_a_delibera
     "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007: così era indicata la delibera precedente</p>",
     "<p>Vista la Deliberazione n. 13 del 1&deg; marzo 2007</p>",
     "<p>Deliberazione n. 13 del 1&deg; marzo 2007</p>",
+    "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007, che si allega</p>",
+    "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2007 (citata)</p>",
+    "<p>Registro delle deliberazioni n. 13 del 2007, in G.U. 5 maggio 2008</p>",
     "<p>Registro delle deliberazioni n. 13 del 31 febbraio 2007</p>",
     "<p>Registro delle deliberazioni n. 13 del 1&deg; marzo 2107</p>",
 ])

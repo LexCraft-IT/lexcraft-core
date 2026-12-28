@@ -199,9 +199,11 @@ _REGISTER = re.compile(r"Registro\s+dei\s+provvedimenti\s*n\.?\s*(\d{1,5})\s+del
 _REGISTER_ALONE = re.compile(r"Registro\s+dei\s+provvedimenti", re.IGNORECASE)
 _NUMBER_LINE = re.compile(r"n\.?\s*(\d{1,5})\s+del([^\n]{0,40})", re.IGNORECASE)
 #: the line of the other register, the deliberations' («Registro delle deliberazioni», then «n. 13 del …»
-#: or «Del. n. 13 del …»), in one paragraph or two. Only its day is read: see `_deliberation_day`.
+#: or «Del. n. 13 del …»), in one paragraph or two, and nothing after the day. Only the day is read:
+#: see `_deliberation_day`.
 _DELIBERATION = re.compile(
-    r"Registro\s+delle\s+deliberazioni\s*(?:del(?:iberazione|\.)?\s*)?n\.?\s*\d{1,5}\s+del([^\n]{0,40})", re.IGNORECASE)
+    r"Registro\s+delle\s+deliberazioni[\s:]*(?:del(?:ib(?:erazione)?)?\.?\s*)?n[.°]?\s*\d{1,5}\s+del(?:l['’])?([^\n]{0,40})",
+    re.IGNORECASE)
 _DELIBERATION_ALONE = re.compile(r"Registro\s+delle\s+deliberazioni", re.IGNORECASE)
 
 
@@ -294,13 +296,15 @@ def _register(parts: list[str]) -> tuple[int, str, str] | None:
 
 def _deliberation_day(parts: list[str]) -> str | None:
     """The day a deliberations' register line states. Its number is not read: taken for one of the
-    register of the measures, it could name another measure."""
+    register of the measures, it could name another measure. After «del» the day must stand alone:
+    words after it make the paragraph prose that quotes the line."""
     for index, block in enumerate(parts):
         if _DELIBERATION_ALONE.fullmatch(block) and index + 1 < len(parts):
             block = f"{block}\n{parts[index + 1]}"
         line = _DELIBERATION.fullmatch(block)
         if line:
-            return _line_day(_clean(line.group(1)))
+            day = _DATE.fullmatch(_clean(line.group(1)).rstrip(" ."))
+            return _day(day) if day else None
     return None
 
 
