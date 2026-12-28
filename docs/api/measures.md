@@ -24,7 +24,10 @@
   one to the Garante's and three to consob.it (its `robots.txt`: `Crawl-delay: 3`), each sent once
   (`max_retries=0`: a timeout is not retried either). A refusal pauses the request or the site as for
   every source (`services/source_pause.py`, `fetching.md`); the client's own 403 for an address the
-  egress list does not hold is not the site's and pauses nothing. Never send
+  egress list does not hold is not the site's and pauses nothing. A **200 that is a firewall's check for a
+  robot** (one packed script and no word, seen on the Garante's site on 28 December 2026: `is_bot_check`)
+  counts as a refusal of the whole site: the same ten minutes, the same `riprova_alle`, and nothing more is
+  asked, not even the home page. It is never answered nor worked around. Never send
   these sites a request outside the gate, and never lower its intervals.
 - **A page's address is never built.** CONSOB publishes `/-/delibera-n.-23257` and
   `/-/delibera-n-23623`; the dotted form of the second is a 404. A document is opened only at the
@@ -118,7 +121,9 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  lines above the measure; `fonte: {nome, url}`; `proiezione_sha256`, the SHA-256 of the text's
+  projection, `html_text.projection` in UTF-8, which a mark is stored with: not the text's as served, which
+  is what `testo_sha256` means for a decision), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
   not tell an unknown number from one published as a file; `non_verificabile` when the
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the

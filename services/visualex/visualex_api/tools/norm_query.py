@@ -19,6 +19,7 @@ from .article_suffixes import (
     ARTICLE_NUMBER_SOURCE, ARTICLE_SUFFIX_ALTERNATION, canonical_article_spelling, split_dotted_paragraph, with_its_dot,
 )
 from .alias_resolver import get_all_presets, resolve_alias, split_article
+from .code_versions import former_code
 from .nl_parser import parse_nl_query, read_article_clause
 from .recital_clause import split_recital_clause
 from .regional_law import local_law
@@ -206,7 +207,7 @@ def read_norm_query(query: str, day: Optional[date] = None) -> tuple[Optional[di
         return {"refusal": refusal}, refusal.removesuffix("_law")
     if two_citations(query):
         return {"refusal": SEVERAL_CITATIONS}, None
-    query = decree_law(query)
+    query = former_code(decree_law(query))
     spec, rest = split_recital_clause(query)
     if spec is None:
         return _read(query, day)
@@ -237,6 +238,7 @@ def ambiguous_choices(query: str, day: Optional[date] = None) -> Optional[list[d
     ambiguous act."""
     if not query or not query.strip():
         return None
+    query = former_code(query)
     with_comma = _ARTICLE_AND_COMMA.match(query.strip())
     if with_comma:
         article, name = canonical_article_spelling(with_comma.group(1)), with_comma.group(2)

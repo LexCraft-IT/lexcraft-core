@@ -12,6 +12,32 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.5] - 2026-12-28
+
+Two citations joined by a comma or a semicolon are asked as one, as those joined by «e» already were; the same act
+twice, the same article number and the law written after the act it converts are still read as before. A code's name
+with the number or the year of an act it meant before opens that act (contracts 163/2006 and 50/2016, privacy
+675/1996, road 393/1959), and for the contracts' code a year between 2007 and 2022 is asked: the limit the note of
+1.92.4 told of is gone. Known limits: «o» between two citations, and a comma between two articles of one number, still
+open one of the two. An article's number is read whole, with no change in what is read. A Garante deliberation whose
+title bears no day takes it from its register line, so that it can be saved: the wording is confirmed on the four real pages known.
+A firewall's check for a robot on an authority's site is a refusal: the site pauses for ten minutes. The comparison's
+history entry leaves no timer behind. The design and the plan of the marks on every act are in the documents; none of
+it is in the code yet. No migration and no new setting.
+
+Pins: lexcraft-web v1.93.5 (the note 1.92.5), lexcraft-mcp v1.78.0 and lexcraft-contracts v2.4.0 (unchanged).
+
+### Fixes
+
+- fix/garante-deliberations-register — a deliberation takes its day from its register line (ecbb75aea)
+- fix/garante-bot-check-pauses — a firewall's check for a robot is a refusal, and the site pauses (bdc7bbbc6)
+- fix/article-number-length — an article's number is read whole (4fdf03a9c)
+- fix/citation-opens-its-own-act — two citations divided by a comma ask for one, and a code's name opens the act of its number (b235347f4)
+
+### Documentation
+
+- docs/marks-on-every-act — the design and the plan of marks on every act (386f35b8d)
+
 ## [1.92.4] - 2026-12-28
 
 One's own notes and highlights are searched: a group in the search bar, a filter in the Cronologia, and a click that
