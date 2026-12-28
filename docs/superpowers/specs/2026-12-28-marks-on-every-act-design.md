@@ -120,11 +120,24 @@ the same three things a gloss does:**
 
 ## 6. Where the text begins
 
-A measure with a register line begins there, and the portal's links above it are outside the text. A document with none
-is its whole element today, links included. Before the freeze it should begin at the block that opens with the page's
-own title, when one does: a help, not a guarantee (if the portal corrects the title the start moves; §5 is what holds
-the marks then). It changes the characters served, so it is done once, before the first mark, on the real pages of
-question B.
+*Changed on 28 December 2026, on sixteen real pages: the design first said that a document with no line of the measures'
+register begins at its title.* A title can be corrected; the register's line and the Garante's heading are the act's own.
+
+The place is looked for below the page's own «[doc. web n. N]», since the links above it grow. The text begins:
+
+1. at the line of either register, or at the heading «IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI» in capitals,
+   whichever comes first, when it follows the title within two blocks, or no title is found;
+2. else at the title: an index, or the document's own words before an act it reproduces, can be marked;
+3. else it is the whole page (an FAQ, a translation). No page of this kind was read: it takes no mark until one is.
+
+**In doubt it begins earlier.** A link of the portal's too many in the text can be borne; an act cut short cannot. So a
+title found below the act, a signature, a number at the foot of the page, a line far from the title never move the start
+down, and of two titles the first counts. What cannot be avoided: where the title is not found (five of the sixteen
+pages), a document's own words before an act it reproduces stay above the text; and so does a line or two between the
+title and the act.
+
+What is above is shown apart and takes no mark: the links, the number, and in case 1 the title and the note of its
+publication. The rule is fixed for good from the first mark; if the portal changes what it looks at, §5 holds the marks.
 
 The parts of a page (the adopting measure, the guideline, an English translation at its end) and its headings are
 **ranges beside the text**, never a cut of it: correcting one later moves no mark.
