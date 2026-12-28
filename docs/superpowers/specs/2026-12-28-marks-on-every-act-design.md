@@ -1,0 +1,152 @@
+# Marks on every act a search opens — Design
+
+**Status:** proposed. Nothing is built, and no mark is stored on a new kind of act until the owners approve
+§3 to §6: from the first stored mark the text is frozen (root rule 23). It follows
+`2026-12-12-authorities-soft-law-design.md` (§4, §7 and §11, step 6), which left marks for later.
+
+## The owner's words
+
+- G-871 (22 December 2026): «voglio che ogni tipo di atto che si apra dalla ricerca possa essere anche
+  evidenziabile e annotabile e glossabile».
+- G-883 (28 December 2026), relayed by the orchestrator: one large job, starting from the Garante's guidelines.
+- G-869: a guideline opens on its own text, with the measure that adopts it folded above.
+- G-870: the Garante first, then the EDPB. G-868: the Garante's PDFs are read, on request only.
+
+## 1. Goal
+
+Every act a search opens can be highlighted, annotated and glossed on one reading surface. First the Garante's
+measures and guidelines, then CONSOB, the recitals (already designed: `2026-11-17-eu-recitals-design.md`), the
+Massimario. Articles and decisions keep today's behaviour, with their tests unchanged.
+
+Outside this design: marks on the text of a norm at a past date (the key holds no version), on a ruling's
+abstract with no page of its own, the PDFs' reader, the EDPB, saving a part of an act (a design of its own).
+
+## 2. What was measured
+
+On 25 December 2026, on the pages already at hand (three real Garante pages, one of CONSOB, synthetic ones).
+Nothing was read from the sites.
+
+| Check | Result |
+|---|---|
+| Today's reader against five earlier versions, same page | the same text, 25 of 25 |
+| The portal adds a link above the text, at every place it can | the text is unmoved in 37 cases of 45: it moves on documents with no register line |
+| The decisions' renderer draws a mark on the right words | 1,000 of 1,000 |
+| A mark found again by its exact words and 32 characters on each side, after five simulated edits | 4,430 of 4,500, none in a wrong place; those lost are passages the text repeats |
+
+So **the reader is stable and the source's page is not**. Offset and words, enough for a court's decision, do not
+hold a mark on an authority's page. How often the Garante really changes a page is not known: the edits are
+simulated, and reading the pages again waits for the owner (question B).
+
+## 3. The key
+
+**A mark belongs to the page its text was read from, never to the measure's identity.** Two Garante pages can bear
+one register number and one day, with one identity and two texts (30 March 2023, n. 112).
+
+| Act | Key of its marks |
+|---|---|
+| Garante | `garante_privacy:docweb:<n>` |
+| CONSOB | `consob:pagina:<page>` |
+| Recital | its identity, `celex:<CELEX>~rct<N>` (already designed) |
+| Massimario | decided with its own step: how an archive's rebuild changes the text is not known yet |
+
+- On the wire it is written as a decision's: `<key>::art::`, no article.
+- It is taken from the **answer** (`attributi.docweb`, `attributi.pagina`), never from the request or the address: a
+  reference by number and year opens the same marks as one by web document.
+- The dossier item keeps its own identity key. For a document with no number the two are the same string, and the
+  same page.
+- The key space is one file of the contract, `sources/mark-keys.json`: every kind of act, its key read back, the keys
+  refused. The server and the web are tested against it.
+
+## 4. What is stored with a mark
+
+Today a highlight or a note keeps its key, its words, its offset (and a highlight's end), its colour or its note. A
+gloss already keeps, besides, 32 characters on each side and the text's SHA-256. **A mark on an authority's act keeps
+the same three things a gloss does:**
+
+| Column (highlights and annotations) | What | On articles and decisions |
+|---|---|---|
+| `context_before` | up to 32 UTF-16 units before the words, in the projection | null, as every row of today |
+| `context_after` | up to 32 after | null |
+| `text_hash` | SHA-256 of the projection the mark was made on | null |
+
+- They cannot be rebuilt later: a mark saved without them is held by its offset alone. They are therefore stored from
+  the first mark, **whatever the answer to question A**.
+- The server refuses a mark on these keys without all three, or with a malformed key. It does not check them against
+  the text, as today.
+- They travel wherever a mark does: the account's export and import, the trash, the published environments, the study
+  import, the desktop app's database.
+- A migration, additive: three nullable columns on two tables, and the same on the local schema. **To be reserved.**
+
+## 5. Opening a text again
+
+| The text | The mark |
+|---|---|
+| Same hash | Drawn at its offset, as today |
+| Another hash, same words and same context at the offset | Drawn there |
+| Another hash, same words and context elsewhere, exactly and only once | **Question A.** Recommended: drawn there. Otherwise: listed |
+| Anything else | Listed under the text, «Non ritrovate nel testo attuale», with its words and its note |
+
+- «Exactly» is every character, spaces included. The glosses' own matching is looser (it tolerates spaces and eight
+  characters of context): it stays theirs and is not used here.
+- With another hash, words that still match at the offset but whose context does not are listed, not drawn: they may
+  be another occurrence of a repeated passage.
+- **A moved mark is not rewritten.** Where it lands is computed at each reading; the row keeps the place and the text
+  it was made on. The rule can then be changed, or withdrawn, with nothing to repair.
+- Moving a mark answers a change of the **source**. It never licenses a change of our reader: the frozen test binds
+  as for decisions.
+- Nothing is ever dropped silently: the count of the drawn and of the listed is the count of the stored, and a test
+  says so.
+
+## 6. Where the text begins
+
+A measure with a register line begins there, and the portal's links above it are outside the text. A document with none
+is its whole element today, links included. Before the freeze it should begin at the block that opens with the page's
+own title, when one does: a help, not a guarantee (if the portal corrects the title the start moves; §5 is what holds
+the marks then). It changes the characters served, so it is done once, before the first mark, on the real pages of
+question B.
+
+The parts of a page (the adopting measure, the guideline, an English translation at its end) and its headings are
+**ranges beside the text**, never a cut of it: correcting one later moves no mark.
+
+## 7. The reading surface
+
+The measure's page keeps its place, its frontispiece and its commands. It gains what a decision's page has: the
+selection's popup (highlight, note, gloss, copy), the bar over the text, the signs, «A margine» with the same voices, the
+list of the marks not found. No new gesture, no new control.
+
+One component, not a copy: `DecisionReadingSurface` is split into the common surface (text, marks, margin, bar) and a
+decision's own part (blocks, key passages, citations). A measure is a second adapter: key, label, projection, blocks,
+renderer. The split comes first and alone, with the decisions' tests unchanged.
+
+**Rule for the future:** a source does not open from the search until it has a key, a frozen text and this surface. A
+test lists the kinds the search opens and fails on one with no key, or with no written reason for having none.
+
+## 8. Glosses
+
+The server derives a gloss's target from its key; a key it does not know is taken for an article's. A third target,
+`measure`, joins `article` and `decision`: a CHECK and a column in a migration, the same rules as a decision's (no
+article, no version), the Forum's lists and links. The nightly check that a shared passage is still in its text
+extends to measures only within the Garante's pace: a question for that step, since it reads the site with no reader
+asking.
+
+## 9. Risks
+
+- **Frozen for good.** After the first mark an error of the reader cannot be corrected by changing characters. §6 and
+  the real pages come before.
+- **Personal data.** Sanctions name people. A mark stores words of the measure, and now 64 characters around them. The
+  three columns are classed as the words beside them, and a mark that no longer lands never leaves the account, as on a
+  decision. Glosses are public: the moderation is the decisions'.
+- **Withdrawn words.** If the authority removes a name, a mark made on it still holds it in its owner's account: today's
+  rule for decisions, unchanged.
+- **Two clients.** An app of an earlier version neither sends the three fields nor shows measures' marks: refusing an
+  incomplete one (§4) keeps it from writing marks that nothing holds.
+
+## 10. Open questions
+
+The orchestrator asks the owner; nothing here is decided by the author.
+
+| | Question | Recommended | What waits for it |
+|---|---|---|---|
+| A | When the source changes its page, may a mark move by itself, where words and context are identical and found once? (an exception to rule 23's «no fallback») | Yes, the rest listed | §5, third row: the web's marks (step 7) and the contract's cases |
+| B | 27 slow readings of the Garante's site, once, to measure the real changes and freeze on real pages | Yes | §6 and the freeze (steps 3 and 7) |
+| C | How long a copy of a guideline is kept (24 hours today, G-531) | Longer for guidelines only | its own small change; no other step |
