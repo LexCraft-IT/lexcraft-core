@@ -194,7 +194,7 @@ npm run build:local && npm run local:flow   # the desktop bundle, driven as the 
 | resolving a source written in words | `norms/resolveReference.ts`, `norms/resolveDecisions.ts` |
 | citing a source | `norms/citation.ts`, `norms/decisionCitation.ts` (`citeStoredItem`) |
 | reading a decision's key | `readDecisionKey` (`norms/decisionKey.ts`) |
-| the key of a mark on a measure | `readMeasureMarkKey`, `refuseMeasureMark` (`norms/markKeys.ts`) |
+| the key of a mark on a measure | `readMeasureMarkKey`; what is stored beside it: `requireMarkContext` (`norms/markKeys.ts`) |
 | finding a quotation in a text | `assistant/locateQuote.ts` |
 | study dossiers from content | `services/studyImport.ts` |
 | deleting with a way back | `trash/trash.ts` |

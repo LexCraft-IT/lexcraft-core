@@ -38,16 +38,25 @@ and the part created once more. A part's answer carries `originalAuthor`; a `POS
 null) is answered as before. The range is not required to lie inside the cut highlight's, which the web may shrink
 first. `tests/highlightsSplit.test.ts`.
 
-## No mark on an authority's measure yet
+## A mark on a measure keeps its context
 
-A note, a highlight or a gloss on a measure of the Garante's or of CONSOB (a key that begins with `garante_privacy:` or
-`consob:`, `norms/markKeys.ts`) is refused with a 400 and its sentence, on the notes', the highlights' and the glosses'
-routes and when a Forum suggestion is taken (it stays pending); a study import leaves it out and counts it. The
-desktop app's «Importa tutto» alone gives every row back as it was. Such a mark
-is held by its context and its text's fingerprint, which have no columns yet: stored without them it could not be found
-again once the authority changes the page (`docs/superpowers/specs/2026-12-28-marks-on-every-act-design.md` §4). The
-migration that adds them lifts the refusal for the Garante's pages, whose key is the web document's
-(`garante_privacy:docweb:<n>`, `conventions/sources/mark-keys.json`); CONSOB's stay refused until a step of their own.
+A note or a highlight on a page of the Garante's (`garante_privacy:docweb:<n>::art::`, `norms/markKeys.ts`, pinned to
+`conventions/sources/mark-keys.json`) is stored with three things more: `contextBefore` and `contextAfter`, up to 32
+UTF-16 units of the text on each side of its words, and `textHash`, the SHA-256 of the projection it was made on
+(`proiezione_sha256` of `/fetch_measure`). They are what finds it again when the authority changes the page; where it
+lands is the web's to compute (`conventions/contract/measure-marks.json`), and the row is never rewritten by a reading.
+
+- **All three or none** (a CHECK). A route refuses an anchored mark without them (400), and a change of its range or of
+  a note's anchor that does not bring new ones; a note's words and their place are sent together, or neither. A free note, on the whole measure, has none.
+- **Every other act stores none**, whatever is sent: an article's and a decision's text do not change under a mark.
+- **Every way in**: a study import leaves an incomplete mark out and counts it; a publication refuses it; a Forum suggestion
+  is refused and stays pending. The desktop app's «Importa tutto» alone gives every row back as it was.
+- **A dossier's entry** finds its marks by its web document (`wireKeyOfEntry`): «Esporta tutto», a practice's folder and
+  the marks an AI connected to the desktop app reads include them. An entry saved with no web document
+  names no page, so marks made on its page are not found from it, and nothing says so yet: the entry gets its number, and
+  the export its notice, before the web offers marks (plan, step 7).
+- **CONSOB's measures take no mark, and neither authority's take a gloss**: refused with their sentence until each has a
+  step of its own (`docs/superpowers/plans/2026-12-28-marks-on-every-act.md`).
 
 ## No bulk delete of notes or highlights
 

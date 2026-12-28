@@ -13,7 +13,7 @@
  * reads it and outlive the study dossier. Marked with the publisher (`originalAuthorId`) when
  * they come from someone else, they carry the «da @utente» chip that tells them apart.
  */
-import { inMeasureKeySpace } from '../norms/markKeys';
+import { markContext, type MarkContext } from '../norms/markKeys';
 import { randomUUID } from 'node:crypto';
 import { isRecitalContent, rebuildRecitalEntry } from '../schemas/recitalEntry';
 import { citeRecital } from '../norms/recital';
@@ -75,32 +75,42 @@ export function wireNormaKey(normaKey: string, articleId: string): string {
   return `${normaKey}${ARTICLE_SEPARATOR}${articleId}`;
 }
 
-/** A note as the database stores it: the text, its anchor and the anchor's offset, unchanged (root rule 23). */
-export function annotationRow(note: { normaKey: string; articleId: string; text: string; anchorText?: string; startOffset?: number }) {
+/** A note as the database stores it: the text, its anchor and the anchor's offset, unchanged (root rule 23); null when
+ *  it is on a measure and lacks what holds it there (`norms/markKeys.ts`). */
+export function annotationRow(note: { normaKey: string; articleId: string; text: string; anchorText?: string; startOffset?: number } & Partial<MarkContext>) {
+  const normaKey = wireNormaKey(note.normaKey, note.articleId);
+  const read = markContext(normaKey, note.anchorText !== undefined, note);
+  if (!read.ok) return null;
   return {
-    normaKey: wireNormaKey(note.normaKey, note.articleId),
+    normaKey,
     content: note.text,
     textContext: note.anchorText ?? null,
     position: note.anchorText !== undefined && typeof note.startOffset === 'number' ? note.startOffset : null,
+    ...read.context,
   };
 }
 
-/** A highlight as the database stores it, or null when it has no offset to anchor it. */
-export function highlightRow(mark: { normaKey: string; articleId: string; text: string; color: string; startOffset?: number }) {
+/** A highlight as the database stores it, or null when it has no offset to anchor it, or lacks its context on a measure. */
+export function highlightRow(mark: { normaKey: string; articleId: string; text: string; color: string; startOffset?: number } & Partial<MarkContext>) {
   if (typeof mark.startOffset !== 'number' || mark.startOffset < 0) return null;
+  const normaKey = wireNormaKey(mark.normaKey, mark.articleId);
+  const read = markContext(normaKey, true, mark);
+  if (!read.ok) return null;
   return {
-    normaKey: wireNormaKey(mark.normaKey, mark.articleId),
+    normaKey,
     text: mark.text,
     color: mark.color,
     startOffset: mark.startOffset,
     endOffset: mark.startOffset + mark.text.length,
+    ...read.context,
   };
 }
 
-const noteKey = (n: { normaKey: string; content: string; textContext: string | null; position: number | null }) =>
-  JSON.stringify([n.normaKey, n.content, n.textContext, n.position]);
-const markKey = (h: { normaKey: string; text: string; startOffset: number; endOffset: number }) =>
-  JSON.stringify([h.normaKey, h.text, h.startOffset, h.endOffset]);
+// The text's fingerprint too: the same words at the same place of two versions of a page are two marks.
+const noteKey = (n: { normaKey: string; content: string; textContext: string | null; position: number | null; textHash: string | null }) =>
+  JSON.stringify([n.normaKey, n.content, n.textContext, n.position, n.textHash]);
+const markKey = (h: { normaKey: string; text: string; startOffset: number; endOffset: number; textHash: string | null }) =>
+  JSON.stringify([h.normaKey, h.text, h.startOffset, h.endOffset, h.textHash]);
 
 /** A dossier entry of the content as the row the web would have written for it. */
 function itemRow(entry: Row, dossierId: string, position: number, id: string, aboutItemId: string | null): Prisma.DossierItemCreateManyInput {
@@ -131,22 +141,22 @@ export async function importStudyDossiers(userId: string, content: PublishedCont
   const attribution = { originalAuthorId: options.attributeTo };
 
   // What the user already has, read before writing.
-  // No mark is stored on a measure yet (`norms/markKeys.ts`): left out and counted, and the rest goes in.
+  // A mark on a measure without its context is left out and counted, and the rest goes in.
   const allNotes = options.addNotes ? content.annotations.map((a) => annotationRow(a as Parameters<typeof annotationRow>[0])) : [];
-  const notes = allNotes.filter((n) => !inMeasureKeySpace(n.normaKey));
+  const notes = allNotes.flatMap((n) => (n ? [n] : []));
   report.notes.skipped += allNotes.length - notes.length;
   const marks = options.addHighlights
-    ? content.highlights.map((h) => highlightRow(h as Parameters<typeof highlightRow>[0])).map((m) => (m && inMeasureKeySpace(m.normaKey) ? null : m))
+    ? content.highlights.map((h) => highlightRow(h as Parameters<typeof highlightRow>[0]))
     : [];
   report.highlights.skipped += marks.filter((m) => m === null).length;
   const keys = [...new Set([...notes.map((n) => n.normaKey), ...marks.flatMap((m) => (m ? [m.normaKey] : []))])];
   const [ownNotes, ownMarks, ownLabels, ownTriggers] = await Promise.all([
     keys.length && notes.length
-      ? prisma.annotation.findMany({ where: { userId, normaKey: { in: keys } }, select: { normaKey: true, content: true, textContext: true, position: true } })
+      ? prisma.annotation.findMany({ where: { userId, normaKey: { in: keys } }, select: { normaKey: true, content: true, textContext: true, position: true, textHash: true } })
       : [],
     keys.length && marks.length
       // The user's own highlights: an assistant's mark (D7b) shows only on its dossier entry, so it is not one.
-      ? prisma.highlight.findMany({ where: { userId, normaKey: { in: keys }, createdByClientId: null }, select: { normaKey: true, text: true, startOffset: true, endOffset: true } })
+      ? prisma.highlight.findMany({ where: { userId, normaKey: { in: keys }, createdByClientId: null }, select: { normaKey: true, text: true, startOffset: true, endOffset: true, textHash: true } })
       : [],
     options.addShortcuts && content.quickNorms.length ? prisma.quickNorm.findMany({ where: { userId }, select: { label: true } }) : [],
     options.addShortcuts && content.customAliases?.length ? prisma.customAlias.findMany({ where: { userId }, select: { trigger: true } }) : [],

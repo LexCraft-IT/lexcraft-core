@@ -506,6 +506,11 @@ model Annotation {
 
   sourceSuggestionId String?                @map("source_suggestion_id") /// class: non-personal; mirror: yes
   originalAuthorId   String?                @map("original_author_id") /// class: non-personal; mirror: yes
+  // On a measure of an authority alone (design 2026-12-28-marks-on-every-act §4): up to 32 UTF-16 units of the text on
+  // each side of the words, and the SHA-256 of the projection they were marked on. All three or none (a CHECK).
+  contextBefore String? @map("context_before") /// class: non-personal; mirror: yes
+  contextAfter  String? @map("context_after") /// class: non-personal; mirror: yes
+  textHash      String? @map("text_hash") /// class: non-personal; mirror: yes
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -564,6 +569,12 @@ model Highlight {
   // D8: a `gloss` is an assistant's note on a passage with no colour (a coloured mark is the user's gesture);
   // every other row is a `mark`. A gloss always has a state and a note that is not empty (CHECKs in the migration).
   kind                 HighlightKind       @default(mark) /// class: non-personal; mirror: yes
+
+  // On a measure of an authority alone (design 2026-12-28-marks-on-every-act §4): up to 32 UTF-16 units of the text on
+  // each side of the words, and the SHA-256 of the projection they were marked on. All three or none (a CHECK).
+  contextBefore String? @map("context_before") /// class: non-personal; mirror: yes
+  contextAfter  String? @map("context_after") /// class: non-personal; mirror: yes
+  textHash      String? @map("text_hash") /// class: non-personal; mirror: yes
 
   // Relationships
   user             User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
