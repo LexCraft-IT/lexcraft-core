@@ -390,7 +390,7 @@ class MeasureResolver:
         if copy is None:
             await asyncio.wait({lookup})  # as without a reserve: its error, or its answer when it comes
             return lookup.result()
-        log.info("Measure served from the reserve", fonte=GARANTE, why=why)
+        log.info("Measure served from the reserve", fonte=GARANTE, reason=why)
         return Outcome("trovata", copy, copia=why)
 
     def _lookup_over(self, lookup: asyncio.Task, asked: str) -> None:
