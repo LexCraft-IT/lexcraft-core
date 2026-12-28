@@ -16,7 +16,11 @@ CONSTRAINT "tasks_duration_minutes_check" CHECK ("duration_minutes" IS NULL OR "
 CONSTRAINT "tasks_recurrence_day_check" CHECK ("recurrence_day" IS NULL OR ("recurrence_day" >= 1 AND "recurrence_day" <= 31))
 CONSTRAINT "tasks_parent_not_self_check" CHECK ("parent_id" IS NULL OR "parent_id" <> "id")
 
+-- table: annotations
+CONSTRAINT "annotations_context_check" CHECK (("context_before" IS NULL) = ("text_hash" IS NULL) AND ("context_after" IS NULL) = ("text_hash" IS NULL) AND ("text_hash" IS NULL OR length("text_hash") = 64))
+
 -- table: highlights
+CONSTRAINT "highlights_context_check" CHECK (("context_before" IS NULL) = ("text_hash" IS NULL) AND ("context_after" IS NULL) = ("text_hash" IS NULL) AND ("text_hash" IS NULL OR length("text_hash") = 64))
 CONSTRAINT "highlights_assistant_mark_check" CHECK ("created_by_client_id" IS NULL OR ("dossier_item_id" IS NOT NULL AND "assistant_text" IS NOT NULL AND "assistant_start_offset" IS NOT NULL))
 CONSTRAINT "highlights_assistant_note_check" CHECK (("assistant_note" IS NULL OR "created_by_client_id" IS NOT NULL) AND (("note_state" IS NULL) = ("assistant_note" IS NULL)))
 CONSTRAINT "highlights_gloss_colour_check" CHECK (("kind" = 'gloss') = ("color" IS NULL))

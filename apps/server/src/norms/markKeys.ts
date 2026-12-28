@@ -23,13 +23,55 @@ export function readMeasureMarkKey(key: string): MeasurePage | null {
   return docweb >= 1 && docweb <= MAX_DOCWEB ? { autorita: 'garante_privacy', docweb } : null;
 }
 
-export const NO_MARKS_ON_MEASURES = 'Sui provvedimenti delle autorità non si possono ancora salvare note, evidenziazioni e glosse.';
+export const NO_MARKS_ON_CONSOB = 'Sui provvedimenti della Consob non si possono ancora salvare note, evidenziazioni e glosse.';
+export const NO_GLOSSES_ON_MEASURES = 'Sui provvedimenti delle autorità non si possono ancora aprire glosse.';
+const WRONG_KEY = 'La chiave del provvedimento non è valida.';
+const NO_CONTEXT = 'Manca il contesto del passo: aggiorna LexCraft e riprova.';
+
+/** Up to this many UTF-16 units of the text are kept on each side of a mark's words. */
+export const MARK_CONTEXT = 32;
+const FINGERPRINT = /^[0-9a-f]{64}$/;
+const WIRE_END = '::art::';
+
+/** What holds a mark on a measure's text when the authority changes the page; all three empty on every other act. */
+export interface MarkContext {
+  contextBefore: string | null;
+  contextAfter: string | null;
+  textHash: string | null;
+}
+export const NO_MARK_CONTEXT: MarkContext = { contextBefore: null, contextAfter: null, textHash: null };
+
+/** Half of a surrogate pair is no character: it would be stored as another one, and the context never found again. */
+const isContext = (value: unknown): value is string =>
+  typeof value === 'string' && value.length <= MARK_CONTEXT && !value.includes('\u0000') && !/[\ud800-\udfff]/u.test(value);
+
+type Given = { contextBefore?: unknown; contextAfter?: unknown; textHash?: unknown };
 
 /**
- * No mark is stored on a measure yet, whether written, taken from the Forum or brought by a study import (the app's
- * «Importa tutto» alone gives a person's rows back as they were): it needs its context and its text's fingerprint beside it, which
- * have no columns until the migration, and one stored without them could not be found again once the page changes.
+ * What is stored beside a mark under `wireKey` (`<key>::art::<article>`), or the sentence that refuses it. On an article
+ * or a decision nothing is, whatever was sent. On a Garante page an anchored mark needs all three (spec §4: without
+ * them only its offset holds it), and a free note, on the whole measure, none. CONSOB takes no mark yet.
  */
-export function refuseMeasureMark(key: string): void {
-  if (inMeasureKeySpace(key)) throw new AppError(400, NO_MARKS_ON_MEASURES);
+export function markContext(wireKey: string, anchored: boolean, given: Given): { ok: true; context: MarkContext } | { ok: false; reason: string } {
+  if (!inMeasureKeySpace(wireKey)) return { ok: true, context: NO_MARK_CONTEXT };
+  if (wireKey.startsWith('consob:')) return { ok: false, reason: NO_MARKS_ON_CONSOB };
+  if (!wireKey.endsWith(WIRE_END) || !readMeasureMarkKey(wireKey.slice(0, -WIRE_END.length))) return { ok: false, reason: WRONG_KEY };
+  if (!anchored) return { ok: true, context: NO_MARK_CONTEXT };
+  const { contextBefore, contextAfter, textHash } = given;
+  if (!isContext(contextBefore) || !isContext(contextAfter) || typeof textHash !== 'string' || !FINGERPRINT.test(textHash)) {
+    return { ok: false, reason: NO_CONTEXT };
+  }
+  return { ok: true, context: { contextBefore, contextAfter, textHash } };
+}
+
+/** `markContext` for a route: the refusal is a 400 with its sentence. */
+export function requireMarkContext(wireKey: string, anchored: boolean, given: Given): MarkContext {
+  const read = markContext(wireKey, anchored, given);
+  if (!read.ok) throw new AppError(400, read.reason);
+  return read.context;
+}
+
+/** A gloss's target is an article or a decision until glosses on measures have a step of their own (plan, step 9). */
+export function refuseMeasureGloss(key: string): void {
+  if (inMeasureKeySpace(key)) throw new AppError(400, NO_GLOSSES_ON_MEASURES);
 }
