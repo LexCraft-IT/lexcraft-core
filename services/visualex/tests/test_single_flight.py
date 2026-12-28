@@ -7,6 +7,7 @@ Normattiva document and an act's tree are now read once for every caller waiting
 result outlives its run.
 """
 import asyncio
+import gc
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -146,6 +147,37 @@ async def test_a_caller_who_comes_after_the_last_one_left_starts_a_fresh_run():
     gate.set()
     assert await arriving == "page"
     assert runs == [1, 1]
+
+
+@pytest.mark.parametrize("others_stay", [True, False])
+async def test_a_run_that_fails_after_a_caller_left_is_not_logged_by_asyncio(others_stay):
+    """The failure of a source holds the address asked. Whoever is still waiting gets it; the event loop,
+    which says what nobody heard, says nothing: neither when others wait, nor when closing the run fails."""
+    said, flights, gate = [], SingleFlight(), asyncio.Event()
+    asyncio.get_running_loop().set_exception_handler(lambda _loop, context: said.append(context))
+
+    async def work():
+        try:
+            await gate.wait()
+        except asyncio.CancelledError:
+            pass
+        raise OSError("Cannot connect to https://example.test/act")
+
+    leaving = asyncio.create_task(flights.run("k", work))
+    staying = asyncio.create_task(flights.run("k", work)) if others_stay else None
+    await asyncio.sleep(0)
+    leaving.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await leaving
+    gate.set()
+    if staying is not None:
+        with pytest.raises(OSError):
+            await staying
+    await asyncio.sleep(0.01)
+    del leaving, staying
+    gc.collect()
+    await asyncio.sleep(0)
+    assert said == [] and len(flights) == 0
 
 
 async def test_every_caller_gets_what_share_makes_of_the_result():

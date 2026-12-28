@@ -9,7 +9,7 @@ with the same key while it is in flight awaits it and gets its result, or its ex
 - **Nothing is cached here.** A key is forgotten the moment its run ends; the next caller starts a
   new run. The caches stay where they are (the scrapers' memory and persistent caches).
 - **A caller that leaves does not stop the others; the last one stops the run.** The run is a task
-  of its own, awaited through `asyncio.shield`: a reader who closes the tab, or whose time limit
+  of its own, waited for with `asyncio.wait`: a reader who closes the tab, or whose time limit
   passes, cancels its own wait, never the fetch the other readers are waiting for. When the last
   caller leaves, the run is cancelled, as the caller's own request was before: a request still
   queued behind our limit toward the source is never sent for nobody.
@@ -61,7 +61,10 @@ class SingleFlight:
             entry.task.add_done_callback(functools.partial(self._finished, key, entry))
         entry.waiters += 1
         try:
-            result = await asyncio.shield(entry.task)
+            # Not `asyncio.shield`: once its caller has left, it logs the run's failure, which holds the
+            # address asked (from Python 3.14 on).
+            await asyncio.wait({entry.task})
+            result = entry.task.result()
         except asyncio.CancelledError:
             entry.waiters -= 1
             if entry.waiters == 0 and not entry.task.done():
