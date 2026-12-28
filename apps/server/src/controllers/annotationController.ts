@@ -4,7 +4,7 @@ import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { AppError } from '../middleware/errorHandler';
-import { inMeasureKeySpace, requireMarkContext } from '../norms/markKeys';
+import { inMeasureKeySpace, isAnchored, requireMarkContext } from '../norms/markKeys';
 
 // Validation schemas
 const createAnnotationSchema = z.object({
@@ -20,12 +20,6 @@ const createAnnotationSchema = z.object({
   textHash: z.string().nullish(),
 });
 
-/** A note is on words when it has both them and their place; on a measure one without the other is refused. */
-function anchorOf(data: { textContext?: string | null; position?: number | null }): boolean {
-  const [words, place] = [Boolean(data.textContext), typeof data.position === 'number'];
-  if (words !== place) throw new AppError(400, 'Il passo e la sua posizione vanno insieme.');
-  return words;
-}
 
 const updateAnnotationSchema = z.object({
   content: boundedText(50_000, 'nota').min(1).optional(),
@@ -44,7 +38,7 @@ export const createAnnotation = async (req: Request, res: Response) => {
   }
 
   const data = parseBody(createAnnotationSchema, req.body);
-  const context = requireMarkContext(data.normaKey, inMeasureKeySpace(data.normaKey) && anchorOf(data), data);
+  const context = requireMarkContext(data.normaKey, inMeasureKeySpace(data.normaKey) && isAnchored(data.textContext ?? null, data.position ?? null), data);
 
   // Check if bookmark exists and belongs to user (if bookmarkId provided)
   if (data.bookmarkId) {
@@ -136,10 +130,11 @@ export const updateAnnotation = async (req: Request, res: Response) => {
     throw new AppError(404, 'Annotation not found');
   }
 
-  // On a measure an anchor changes whole: the words, their place, their context.
+  // On a measure an anchor changes whole: the words, their place, their context. One of the two alone would leave the
+  // other of the row as it is, half an anchor with nothing to hold it.
   const moved = data.textContext !== undefined || data.position !== undefined;
   const context = moved && inMeasureKeySpace(existingAnnotation.normaKey)
-    ? requireMarkContext(existingAnnotation.normaKey, anchorOf(data), data)
+    ? requireMarkContext(existingAnnotation.normaKey, isAnchored(data.textContext, data.position), data)
     : {};
 
   const annotation = await prisma.annotation.update({

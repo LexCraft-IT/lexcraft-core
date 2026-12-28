@@ -47,12 +47,14 @@ UTF-16 units of the text on each side of its words, and `textHash`, the SHA-256 
 lands is the web's to compute (`conventions/contract/measure-marks.json`), and the row is never rewritten by a reading.
 
 - **All three or none** (a CHECK). A route refuses an anchored mark without them (400), and a change of its range or of
-  a note's anchor that does not bring new ones. A free note, on the whole measure, has none.
+  a note's anchor that does not bring new ones; a note's words and their place are sent together, or neither. A free note, on the whole measure, has none.
 - **Every other act stores none**, whatever is sent: an article's and a decision's text do not change under a mark.
 - **Every way in**: a study import leaves an incomplete mark out and counts it; a publication refuses it; a Forum suggestion
   is refused and stays pending. The desktop app's «Importa tutto» alone gives every row back as it was.
 - **A dossier's entry** finds its marks by its web document (`wireKeyOfEntry`): «Esporta tutto», a practice's folder and
-  the marks an AI connected to the desktop app reads include them. An entry saved with no web document has none to look for.
+  the marks an AI connected to the desktop app reads include them. An entry saved with no web document
+  names no page, so marks made on its page are not found from it, and nothing says so yet: the entry gets its number, and
+  the export its notice, before the web offers marks (plan, step 7).
 - **CONSOB's measures take no mark, and neither authority's take a gloss**: refused with their sentence until each has a
   step of its own (`docs/superpowers/plans/2026-12-28-marks-on-every-act.md`).
 
