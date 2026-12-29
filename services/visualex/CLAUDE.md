@@ -164,7 +164,7 @@ The numbers are quoted in code comments; 23 is the root file's rule.
    update selectors, not logic.
 2. **Async context** — never block the event loop: a code's page takes up to 279 ms to parse, a 10 MB AKN
    export about 250. Both run in
-   `asyncio.to_thread()` (`estrai_testo`, `parse_normattiva_tree`, `parse_akn`).
+   `asyncio.to_thread()` (`estrai_testo`, `parse_normattiva_tree`, `parse_eurlex_tree`, `parse_akn`).
 3. **Rate limiting** — per IP, configured in `config.py`; 429 when exceeded.
 4. **Playwright** — PDF export and the EUR-Lex fallback only (`playwright install chromium`), always through
    `PlaywrightManager`. The desktop app ships without it: handle `BrowserUnavailable`.
