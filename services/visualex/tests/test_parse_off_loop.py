@@ -98,7 +98,7 @@ async def loop_answers_during(reading, step):
     with patch.object(treextractor, step, held):
         other = asyncio.create_task(another_request())
         answer = await reading()
-        await other
+        await asyncio.wait_for(other, 5)  # a step nobody calls fails here, it does not hang
     return answer, bool(free) and all(free)
 
 
