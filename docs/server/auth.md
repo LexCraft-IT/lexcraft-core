@@ -47,6 +47,26 @@ side effects tell nothing either: a sign-in to an address not confirmed answers 
 password, and a sign-up whose email has an account holds the username it asked for (`username_holds`) as a new
 account would; a username in use (an account or a hold) is a 400 `username_taken`, checked before the email.
 
+### The seats (G-874)
+
+Sign-up is limited by seats, by the machine's load and by the day's mails; spec `2026-12-23-signup-seats-design`.
+**Only a confirmed account takes a seat** (`src/auth/signupSeats.ts`): `withSeat` runs the confirmation under one advisory
+lock, 403 `seats_full` without a seat, the link left usable. Never let an unconfirmed account count: false sign-ups would
+hold seats, and the seats would tell who has an account. `refuseWhenClosed` answers 403 `signup_closed` at the door,
+before `countFailedAttempts`, whose count sign-in shares; `GET /auth/signup-status` says `{ open, few }`, never the cause.
+With no seat left another link is refused too, for every address. `limitDailySignups` (`routes/auth.ts`): 20 accepted
+sign-ups a day from an address (`SIGNUPS_PER_ADDRESS_PER_DAY`), 40 from an IPv6 /64, 429 `signup_daily_limit`.
+`hostLoad.ts` is the load with its delays (closes after five minutes over the limit, reopens after ten at 20 points under
+it; no fresh measurement, no effect). Limits in `signup_settings`, set at `PUT /api/admin/signup`; empty, the default,
+closes nothing. `POST /admin/users` is not held to them.
+
+`mailQuota.ts` (`MAILS_PER_DAY`, 100 by default as Resend's free plan, 0 for none) splits the day: sign-ups 70%, links
+10%, resets 20%. `register` takes its mail before it writes, for every address alike, and answers 503 `mail_quota` when
+none is left; the other two are dropped and logged, never answered differently. A quota refusal of a sign-up's mail by Resend
+stops every mail for an hour (never one of a reset's: it would tell that the account is there). Five resets a day per
+account, on a plan with a daily limit. `signupMonitor.ts` measures the load every 30 s and sends the alerts on seats, load and mails
+(`utils/ntfy.ts`, `ALERTS_NTFY_URL`, `ALERTS_NTFY_TOKEN`).
+
 ### Addresses, confirmation, reset
 
 Addresses are lower-cased at sign-up and found without regard to case (`userByEmail`: exact, then `lower(email) =`

@@ -38,6 +38,7 @@ import lingoComunitaRoutes from './routes/lingoComunita';
 import lingoTestiRoutes from './routes/lingoTesti';
 import adminStudiaTestiRoutes from './routes/adminStudiaTesti';
 import adminStudiaSoglieRoutes from './routes/adminStudiaSoglie';
+import adminSignupRoutes from './routes/adminSignup';
 import lingoSrsRoutes from './routes/lingoSrs';
 import lingoLezioniRoutes from './routes/lingoLezioni';
 import lingoCorsiRoutes from './routes/lingoCorsi';
@@ -205,6 +206,7 @@ app.use('/api/lingo/testi', lingoTestiRoutes);
 // Behind its own authenticate + requireAdmin, like the rest of /api/admin, but ahead of the catch-all routers.
 app.use('/api/admin/studia/testi', adminStudiaTestiRoutes);
 app.use('/api/admin/studia/soglie', adminStudiaSoglieRoutes);
+app.use('/api/admin/signup', adminSignupRoutes);
 app.use('/api/lingo/srs', lingoSrsRoutes);
 app.use('/api/lingo/lezioni', lingoLezioniRoutes);
 // Gymnasium's courses (Percorsi, A1), same reason; behind the switch `lingo_courses`.

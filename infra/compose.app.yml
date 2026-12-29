@@ -79,6 +79,16 @@ services:
       RESEND_API_KEY: "${RESEND_API_KEY:-}"
       MAIL_FROM: "${MAIL_FROM:-LexCraft <noreply@lexcraft.it>}"
       REQUIRE_ADMIN_APPROVAL: "${REQUIRE_ADMIN_APPROVAL:-false}"
+      # Sign-ups accepted in 24 hours from one address (an IPv6 /64 gets twice as many). Raise it for a class signing up
+      # together behind one address.
+      SIGNUPS_PER_ADDRESS_PER_DAY: "${SIGNUPS_PER_ADDRESS_PER_DAY:-20}"
+      # The mail plan's emails a day (Resend: 100 on the free plan, no daily limit on a paid one: 0). Sign-ups have 70% of
+      # them, and stop, saying so, when it is spent (src/auth/mailQuota.ts).
+      MAILS_PER_DAY: "${MAILS_PER_DAY:-100}"
+      # Alerts to the people who look after the machine (the seats for sign-up, utils/ntfy.ts): the ntfy topic's whole
+      # address and its token. Empty: no alert is sent, only a line in the log.
+      ALERTS_NTFY_URL: "${ALERTS_NTFY_URL:-}"
+      ALERTS_NTFY_TOKEN: "${ALERTS_NTFY_TOKEN:-}"
       LEGAL_API_URL: "http://${SCRAPERS_ADDR:-scrapers:5000}"
       MERLT_ENABLED: "${MERLT_ENABLED:-true}"
       MERLT_API_URL: "http://merlt-api:8000"

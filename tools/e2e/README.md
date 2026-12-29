@@ -85,6 +85,18 @@ Guardrail fissi: max 50 utenti, max 600s (`--i-know-what-im-doing` li alza, ma
 NON riattiva mai gli scraper). Soglie: err% < 1, p95 tracking < 500ms,
 grafo < 1500ms, CRUD < 800ms — sforate ⇒ exit ≠ 0. Report: `tools/e2e/out/stress-<run>.json`.
 
+## Capacità: quante persone insieme
+
+`capacity/run.py` avvia uno stack usa e getta su porte sue, con le fonti finte (`capacity/sources.py`: nessuna richiesta
+esce dal computer), e misura il processore speso per persona e i tempi. Serve Docker e il server compilato.
+
+```bash
+npm --prefix apps/server run build
+services/visualex/.venv/bin/python tools/e2e/capacity/run.py --users 50,200 --seconds 60
+```
+
+Risultati e ipotesi: `docs/superpowers/specs/2026-12-23-signup-seats-design.md`, §6.
+
 ## Flussi
 
 | Flow | Cosa prova | Tag | Costo |

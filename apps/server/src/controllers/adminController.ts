@@ -282,6 +282,8 @@ export const updateUser = async (req: Request, res: Response) => {
         }),
       },
     });
+    // A confirmation taken back: a link mailed before must not give it back by itself.
+    if (data.isVerified === false) await spendOpenTokens(id, tx);
     // A deactivated account's web sessions go (A.1, D3): they already stop working, an inactive user being refused.
     if (data.isActive === false) {
       await revokeUserWebSessions(id, undefined, tx);
