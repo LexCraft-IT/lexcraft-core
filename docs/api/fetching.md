@@ -129,7 +129,7 @@ T133); a tree's followers get a deep copy).
   kept the same way (`EurlexScraper._article_text`, keyed by the article): the act's page
   is parsed once per stored page, in a thread, not at every article read (the GDPR's 824 KB
   page, about 100 ms each; warm 103 → 0.7 ms); a copy that is no act's page goes the way
-  `_load_soup` always went
+  `_read_page` goes, in a thread too, as the recitals do at every read
 
 ## The timing harness and the load tests
 

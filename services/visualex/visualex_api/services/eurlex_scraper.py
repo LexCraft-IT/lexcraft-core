@@ -2,6 +2,7 @@ import asyncio
 import copy
 import os
 import re
+from typing import Any, Callable
 import structlog
 from bs4.element import CData, NavigableString, PreformattedString, Tag
 
@@ -469,8 +470,9 @@ class EurlexScraper(BaseScraper):
 
         return uri
 
-    async def _load_soup(self, url: str):
-        """The parsed page for ``url``, from the persistent cache when it has it.
+    async def _read_page(self, url: str, read: Callable[[Any], Any]) -> Any:
+        """What ``read`` takes from the parsed page of ``url``, from the persistent cache when it has it.
+        The page is parsed and read in a thread: on the event loop it held every other request.
 
         One page carries the whole act — tree, articles, rubriche and recitals
         — so every extractor goes through here and the source is asked once a day.
@@ -479,10 +481,10 @@ class EurlexScraper(BaseScraper):
         # A copy kept before pages were checked can be a challenge's: it is fetched again.
         if eurlex_fetch.is_act_page(cached_html):
             log.info("Cache hit", source="eurlex_persistent")
-            return self.parse_document(cached_html)
+            return await asyncio.to_thread(lambda: read(self.parse_document(cached_html)))
         html_content = await self.request_document(url)
         await self.cache.set(url, html_content)
-        return self.parse_document(html_content)
+        return await asyncio.to_thread(lambda: read(self.parse_document(html_content)))
 
     async def _article_text(self, url: str, article) -> str:
         """An article's text, extracted once per stored page (`page_memo`, T133).
@@ -491,7 +493,7 @@ class EurlexScraper(BaseScraper):
         100 ms of CPU each, the heaviest warm read. The text is the extractor's on the page the
         persistent cache holds, kept under that entry's write time and the article; a page
         written again is read again. A copy that is not an act's page, or none, goes the way
-        `_load_soup` always went (fetched, kept, parsed), and its text is kept from the next read.
+        `_read_page` goes (fetched, kept, parsed), and its text is kept from the next read.
         """
         memo_key = await PAGE_MEMO.key_for(self.cache, url, "eurlex_article", (str(article),))
         if memo_key is not None:
@@ -505,8 +507,7 @@ class EurlexScraper(BaseScraper):
                     lambda: self.article_text_of(self.parse_document(cached_html), article))
                 PAGE_MEMO.put(memo_key, text)
                 return text
-        soup = await self._load_soup(url)
-        return await self.extract_article_text(soup, article)
+        return await self._read_page(url, lambda soup: self.article_text_of(soup, article))
 
     async def get_recitals(self, norma) -> tuple[list[dict], str]:
         """All recitals (considerando) of an EU act, and the page they came from.
@@ -517,8 +518,7 @@ class EurlexScraper(BaseScraper):
         url = norma.url
         log.info("Fetching EUR-Lex recitals")
         log.debug("Fetching EUR-Lex recitals", url=url)
-        soup = await self._load_soup(url)
-        recitals = extract_recitals(soup)
+        recitals = await self._read_page(url, extract_recitals)
         log.info("EUR-Lex recitals extracted", count=len(recitals))
         return recitals, url
 
@@ -552,9 +552,9 @@ class EurlexScraper(BaseScraper):
             log.info("Extracting an article's text")
             return await self._article_text(url, article), url
 
-        soup = await self._load_soup(url)
+        text = await self._read_page(url, lambda soup: soup.get_text())
         log.info("Returning full document text")
-        return soup.get_text(), url
+        return text, url
 
     async def extract_article_text(self, soup, article):
         return self.article_text_of(soup, article)
