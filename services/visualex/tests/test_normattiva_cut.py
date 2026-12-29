@@ -107,7 +107,8 @@ class TestDoubt:
         "<a title='", '<a title="x>', "<a href=x>", "<a title='<div>'>", "<a", "</a b>", "</ a>", "<!x>", "<![CDATA[x]]>", "a < b",
         "&#", "&# x", "&#x", "&#12a;", "<div class=bodyTesto></div>", '<div class="&#98;odyTesto">Altro</div>',
         '<div class="bodyTesto">Altro</div>', """<div class="x' bodyTesto">Altro</div>""", """<div class='x" bodyTesto'>Altro</div>""",
-        "<rp>", "<xmp>", "<noembed>", "<noframes>", "<!--><pre> -->", "<script><!-- </script>", "<ſ>", "<\u212a>",
+        "<rp>", "<xmp>", "<noembed>", "<noframes>", "<!--><pre> -->", "<script><!-- </script>", "<ſ>", "<\u212a>", "<plaintext>", "<title>&#1a</title>",
+        "<div class='&#98;odyTesto'>Altro</div>",
         "&#" + "1" * 5000 + ";", '<a title="&#' + "1" * 5000 + ';">x</a>',
     ])
     def test_markup_before_the_box(self, before, monkeypatch):
@@ -119,6 +120,14 @@ class TestDoubt:
     def test_a_closing_tag_nothing_in_the_box_opened(self, inner, monkeypatch):
         html = framed(box(inner), "<p>")
         assert article_soup(html) is None
+        assert_same(html, monkeypatch)
+
+    def test_an_insertion_opened_around_the_box(self, monkeypatch):
+        """The extractor of the codes' format leaves out a block with an `ins-akn` above it, the box's own included."""
+        html = framed('<div class="bodyTesto"><span class="attachment-just-text">Art. 1</span>'
+                      '<div class="ins-akn">((ABROGATO))</div></div></div>', '<div class="ins-akn">')
+        assert article_soup(html) is None
+        assert NormattivaScraper()._extract(html) == "Art. 1"
         assert_same(html, monkeypatch)
 
     def test_an_outer_link_closed_in_the_box_ends_it(self, monkeypatch):
@@ -143,6 +152,10 @@ class TestDoubt:
     def test_a_small_page_is_not_cut(self):
         html = page("art2043_cc_fragment.html")
         assert html.index("bodyTesto") < MIN_HEAD and article_soup(html) is None
+
+    def test_a_box_near_the_start_of_a_large_page_is_not_cut(self):
+        html = '<div class="bodyTesto">1. Uno.</div>' + INDEX
+        assert len(html) > MIN_HEAD and article_soup(html) is None
 
     def test_a_cut_that_fails_costs_no_text(self, monkeypatch):
         html = framed(box("1. Uno."))

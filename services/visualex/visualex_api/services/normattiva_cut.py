@@ -6,8 +6,8 @@ parsing it from the box on takes a few ms. `article_soup` gives the tree of the 
 to the end, only when that tree's box is the one the whole page would give, to the character (root
 CLAUDE.md, rule 23). On any doubt it answers None, and the caller parses the whole page as before.
 
-What comes before the box can change how `html.parser` and BeautifulSoup read it in four ways, and
-each one is excluded, not assumed:
+What comes before the box can change what is read from it in five ways, and each one is excluded,
+not assumed:
 
 1. The box's opening is not a tag there: it sits in a comment, a script, an attribute. `_HEAD` must
    match everything before it, piece by piece, in a strict grammar whose pieces every supported
@@ -18,6 +18,9 @@ each one is excluded, not assumed:
    text). `_HEAD` has none of them.
 4. A closing tag in the box closes an element opened before it, and the box with it. `_BoxSoup`
    sees a closing tag that nothing in the box opened, and that is a doubt (art. 524 c.p.).
+5. The extractor looks above the box: `_estrai_testo_allegato` leaves out a block that is inside an
+   `ins-akn`, wherever that is. The word before the box is a doubt. An extractor that comes to ask
+   for anything else above the box needs its own line here.
 
 What follows the box is kept: where broken markup closes the box late, the page after it matters.
 """
@@ -97,7 +100,8 @@ def article_soup(page: str) -> Optional[BeautifulSoup]:
         return None
     if _BODY.search(page, box.end()):
         return _whole("two_boxes")
-    if _HEAD.match(page, 0, start).end() != start or _LONG_REFERENCE.search(page, 0, start):
+    if (_HEAD.match(page, 0, start).end() != start or _LONG_REFERENCE.search(page, 0, start)
+            or page.find("ins-akn", 0, start) >= 0):
         return _whole("head")
     soup = _BoxSoup(page[start:], "html.parser")
     if soup.stray:

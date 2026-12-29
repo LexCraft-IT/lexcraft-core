@@ -40,7 +40,8 @@ so a cached page needs no cleaning: its text is read anew.
 `_extract` parses the page from `div.bodyTesto` to its end, without the act's index before it (`normattiva_cut.article_soup`, G-894;
 the box is at the end of the page, so what follows it stays). The cut is used only when the box is provably the one the
 whole page gives (rule 23), and any doubt parses the whole page as before: markup before the box outside a strict grammar
-(`_HEAD`: an open comment, script or `pre`, an unquoted attribute, a broken `&#`), two boxes, an
+(`_HEAD`: an open comment, script or `pre`, an unquoted attribute, a broken `&#`), an `ins-akn` before the
+box (the codes' extractor looks above it), two boxes, an
 opening that is not the box BeautifulSoup finds, or a closing tag in the box
 that nothing in it opened (art. 524 c.p.: such a tag closes the box from outside). A page with less than 10,000 characters
 before the box (a fragment, a part) is not cut. On the 23 pages of codes at hand (median 1.6 MB) the extraction went from 194
