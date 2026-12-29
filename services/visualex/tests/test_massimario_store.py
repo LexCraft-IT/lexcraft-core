@@ -3,6 +3,7 @@
 volumes. No request leaves: the year-only acts come resolved, or the build is told not to ask."""
 import copy
 import json
+import re
 import sqlite3
 
 import pytest
@@ -864,6 +865,10 @@ async def test_route_volumes_take_no_address(client, path, route):
     assert response.status_code == 400
 
 
+# The numbers asked for below, each a number of its own: not digits inside a line's time or duration.
+READ = re.compile(r"(?<![\d.])(?:918273645|564738291)(?!\d)")
+
+
 @pytest.mark.parametrize("route", ["/fetch_rassegne_volumi", "/fetch_rassegne_indice", "/fetch_rassegne_capitolo"])
 async def test_route_volumes_unknown_schema_is_a_503_and_never_logs_what_is_read(client, path, route, capsys, caplog):
     store.write_volumes(path, [(records(), "archivio")])
@@ -872,8 +877,7 @@ async def test_route_volumes_unknown_schema_is_a_503_and_never_logs_what_is_read
     response = await client.post(route, json={"volume": 918273645, "sezione": 564738291})
     assert response.status_code == 503 and (await response.get_json()) == {"detail": "rassegne_non_disponibili"}
     out = capsys.readouterr()
-    assert "918273645" not in out.out + out.err + caplog.text
-    assert "564738291" not in out.out + out.err + caplog.text
+    assert not READ.search(out.out + out.err + caplog.text)
 
 
 
@@ -888,7 +892,7 @@ async def test_route_volumes_unexpected_failure_is_a_500_that_names_the_route_on
     out = capsys.readouterr()
     logged = out.out + out.err + caplog.text
     assert "Rassegne volumes read failed unexpectedly" in logged and route in logged and "RuntimeError" in logged
-    assert "918273645" not in logged and "564738291" not in logged
+    assert not READ.search(logged)
 
 
 def test_the_store_imports_where_there_is_no_fcntl():

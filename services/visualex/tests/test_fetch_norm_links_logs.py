@@ -139,7 +139,8 @@ def _plain(record):
     if record.args:
         text += " " + " ".join(map(str, record.args))
     text = re.sub(r"\x1b\[[0-9;]*m", "", text)
-    return re.sub(r"duration_ms=\S+", "", text)
+    # A duration, or a failure's line of the code («app.py:241»), may hold any digits.
+    return re.sub(r"duration_ms=\S+|(?<=\.py):\d+", "", text)
 
 
 async def test_the_route_and_what_it_calls_log_no_norm(isolated, caplog):
