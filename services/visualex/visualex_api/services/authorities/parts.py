@@ -25,7 +25,7 @@ _PLACE_AND_DAY = re.compile(r"(?:In\s+)?Roma,\s[^\n]{4,30}\d{4}", re.IGNORECASE)
 _SIGNATURE = re.compile(r"IL\s+(?:PRESIDENTE|RELATORE|SEGRETARIO\s+GENERALE)\b")
 _ENGLISH_SIGNATURE = re.compile(r"THE\s+PRESIDENT\b")
 _RULE = re.compile(r"[_\-–—\s]{3,}")
-_ANNEX = re.compile(r"[\"“«']?\s*linee\s+guida\b|all(?:egato)?\s*[.:]?\s*(?:n\s*[.°]?\s*)?\d{1,2}$", re.IGNORECASE)
+_ANNEX = re.compile(r"[\"“«']?\s*linee\s+guida\b|all(?:egato)?\s*+[.:]?\s*+(?:n\s*+[.°]?\s*+)?\d{1,2}$", re.IGNORECASE)
 #: how many blocks after the signatures may open the annex, rules aside: its title may follow a line of its own
 _ANNEX_WITHIN = 2
 _HEADING_WITHIN = 4

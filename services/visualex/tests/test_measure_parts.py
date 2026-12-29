@@ -1,5 +1,7 @@
 """Where an annexed guideline and a translation begin in a Garante page (design 2026-12-28-marks-on-every-act
 §6): ranges beside the text, never a change of it. Invented blocks, in the forms of the real pages."""
+import time
+
 import pytest
 
 from visualex_api.services.authorities.html_text import projection
@@ -27,6 +29,23 @@ def test_an_annex_begins_right_after_the_signatures(annex, rule):
     parts = cut(ACT + SIGNED + rule + annex)
     assert [name for name, _ in parts] == ["atto", "allegato"]
     assert parts[0][1].endswith("Sempronio" + "".join(rule)) and parts[1][1] == "".join(annex)
+
+
+@pytest.mark.parametrize("opens", ["All.\u00a01", "Allegato\u00a0n.\u00a01", "ALLEGATO \u00a0 12", "all : n \u00b0 3", "Allegato1"])
+def test_an_annex_is_told_whatever_spaces_its_number_has(opens):
+    assert [name for name, _ in cut(ACT + SIGNED + [opens, "Prime indicazioni"])] == ["atto", "allegato"]
+
+
+@pytest.mark.parametrize("opens", ["Allegato", "Allegato A", "All. n.", "Allegato 123", "Allegato 1 bis", "All.. 1", "Allegati 1"])
+def test_a_line_that_is_no_annex_s_number_opens_none(opens):
+    assert text_parts(ACT + SIGNED + [opens, "Prime indicazioni"]) == []
+
+
+def test_a_long_line_after_the_signatures_is_read_at_once():
+    wide = "\u00a0" * 1000
+    began = time.perf_counter()
+    assert text_parts(ACT + SIGNED + [f"all{wide}n{wide}x"]) == []
+    assert time.perf_counter() - began < 2  # milliseconds: the room is for a loaded machine
 
 
 @pytest.mark.parametrize("after", [
