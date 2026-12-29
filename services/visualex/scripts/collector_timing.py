@@ -183,7 +183,7 @@ def instrument() -> None:
     # under net:publications.europa.eu), the browser on EUR-Lex second.
     _wrap_async(eurlex_fetch, "fetch_from_cellar", "cellar:eurlex")
     _wrap_async(eurlex_fetch, "fetch_with_playwright", "playwright:eurlex")
-    _wrap_async(treextractor, "_parse_normattiva_tree", "extract:tree")
+    _wrap_sync(treextractor, "parse_normattiva_tree", "extract:tree")
     _wrap_async(akn_fetch, "_fetch_and_parse", "akn:fetch+parse")
     _wrap_sync(akn_fetch, "parse_akn", "akn:parse")
     _wrap_async(pdfextractor, "extract_pdf", "playwright:pdf")
