@@ -22,11 +22,17 @@ as markdown or cut to a length.
   identity.
 - **A deliberation** names another register («Registro delle deliberazioni»), not known to share the
   measures' numbers: the document stays identified by its web document number, and the line only
-  gives the day when the title bears none. Its text is still the whole element.
-- **The text** (root rule 23) is the measure from its register line on. The lines above it are
-  the portal's: links to press releases and to other documents, which grow over time, the web
-  document number, the title. They are served apart as `intestazione` and take no mark. A
-  document with no register line is its whole element.
+  gives the day when the title bears none. Its text begins at that line.
+- **The text** (root rule 23) begins, below the page's own «[doc. web n. N]»: at the line of either
+  register or at the Garante's heading in capitals («IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI»),
+  whichever comes first, when it follows the title at once or no title is found; else at the title, so
+  that an index under it stays in; else it is the whole element (an FAQ, a translation). In doubt it
+  begins earlier (`_opening`). What is above is the portal's: links to press releases and to other
+  documents, which grow over time, the number, the title. It is served apart as `intestazione` and
+  takes no mark. `inizio` says which rule spoke. Its characters and where it begins are **frozen**
+  (root rule 23, `docs/api/measures.md`): nothing here that decides them may change.
+- **The parts** (`parts.py`): where an annexed guideline and a translation begin, as ranges beside
+  the text.
 - **The search** reads a quoted phrase, bounds the document's date and filters by kind; a parent
   kind does not include its children, so a family is sent whole.
 """
@@ -43,6 +49,7 @@ from .citation import _DATE, _day
 from .html_text import blocks, join
 from .http import SiteGate
 from .model import GARANTE, NOMI, NUMERO_REGISTRO, Identity, Measure
+from .parts import text_parts
 
 _BASE = "https://www.garanteprivacy.it"
 SEARCH_URL = _BASE + "/web/guest/home/ricerca"
@@ -159,6 +166,26 @@ class SourceChanged(ValueError):
     """The page is not what the reader knows: never read as «nothing found»."""
 
 
+class PageEmptied(SourceChanged):
+    """The portal's own page of a document, without the document's text."""
+
+
+class NotThePortal(SourceChanged):
+    """A 200 from something in front of the portal (a check for a robot, a notice of maintenance): the portal
+    has not answered, and nothing is said of what was asked."""
+
+
+#: the frame the portal draws a document in, and the software every page of the portal is made with: both on
+#: every page of a document saved on 28 December 2026, neither on the check for a robot
+DOCUMENT_FRAME = "p_p_id_GDocwebDisplay_"
+_PORTAL = "liferay"
+
+
+def _not_known(page: str, what: str) -> SourceChanged:
+    kind = SourceChanged if _PORTAL in page.lower() else NotThePortal
+    return kind(f"garante: {what} non è riconoscibile")
+
+
 @dataclass(frozen=True)
 class Card:
     """One document the search lists."""
@@ -240,7 +267,7 @@ def read_results(page: str) -> SearchPage:
     if total is None:
         if _NONE.search(words):
             return SearchPage(0)
-        raise SourceChanged("garante: la pagina dei risultati non è riconoscibile")
+        raise _not_known(page, "la pagina dei risultati")
     cards: list[Card] = []
     for box in soup.find_all("div", class_="card-risultato"):
         link = box.find("a", class_="titolo-risultato")
@@ -294,18 +321,74 @@ def _register(parts: list[str]) -> tuple[int, str, str] | None:
     return None
 
 
-def _deliberation_day(parts: list[str]) -> str | None:
-    """The day a deliberations' register line states. Its number is not read: taken for one of the
-    register of the measures, it could name another measure. After «del» the day must stand alone:
-    words after it make the paragraph prose that quotes the line."""
+def _deliberation(parts: list[str]) -> tuple[int, str | None] | None:
+    """Where a deliberation begins, the index of its register line's block, and the day the line
+    states. Its number is not read: taken for one of the register of the measures, it could name
+    another measure. After «del» the day must stand alone: words after it make the paragraph prose
+    that quotes the line."""
     for index, block in enumerate(parts):
         if _DELIBERATION_ALONE.fullmatch(block) and index + 1 < len(parts):
             block = f"{block}\n{parts[index + 1]}"
         line = _DELIBERATION.fullmatch(block)
         if line:
             day = _DATE.fullmatch(_clean(line.group(1)).rstrip(" ."))
-            return _day(day) if day else None
+            return index, _day(day) if day else None
     return None
+
+
+#: how far below the page's own «[doc. web n. N]» its register line or its title may stand: the portal's links come
+#: between. Counted from there, not from the top: the links above it grow
+_OPENS_WITHIN = 40
+#: the same for the Garante's heading alone, when no title is found
+_HEADING_WITHIN = 15
+#: how far below the title the act still opens at its own line or heading; with more between, that is an index or the
+#: document's own words before an act it reproduces, and they stay in
+_AFTER_TITLE = 2
+#: the act's heading is in capitals; «Il Garante per la protezione dei dati personali» is a signature, or prose.
+#: Frozen with the text it opens: `parts.py` has a reading of its own, which may change
+_ACT_HEADING = re.compile(r"(?:IL\s+)?GARANTE\s+PER\s+LA\s+PROTEZIONE\s+DEI\s+DATI\s+PERSONALI")
+
+
+def _title_block(parts: list[str], titolo: str | None, start: int, end: int) -> int | None:
+    """The first block between two that opens with the page's title: a later one may be an annex's. The portal cuts a
+    long one («… del pubblico minister...»)."""
+    wanted = re.sub(r"\s*(?:\.{3}|…)$", "", titolo).casefold() if titolo else ""
+    if len(wanted) < 10:
+        return None
+    return next((index for index in range(start, min(end, len(parts), start + _OPENS_WITHIN))
+                 if _clean(parts[index]).casefold().startswith(wanted)), None)
+
+
+def _title_line_day(block: str) -> str | None:
+    """The day the title ends with in the page, where the portal cut it off: «… informazione giuridica - 2
+    dicembre 2010», a line of its own under it left aside."""
+    tail = re.search(r"\s[-–—]\s*([^\n]{8,20})$", block.split("\n(")[0].strip())
+    day = _DATE.fullmatch(_clean(tail.group(1)).rstrip(" .")) if tail else None
+    return _day(day) if day else None
+
+
+def _opening(parts: list[str], docweb: int, titolo: str | None) -> tuple[int, str, int | None]:
+    """Where the text begins, by what, and the title's block. Frozen (root rule 23).
+
+    In doubt it begins earlier: a link of the portal's too many can be borne, an act cut short cannot. So a place that
+    would leave the document's own words out is not taken: a title below the act, a line or a heading far from the
+    title, a number at the foot of the page."""
+    def heading_from(start: int) -> int | None:
+        return next((index for index in range(start, len(parts)) if _ACT_HEADING.fullmatch(parts[index])), None)
+
+    own = re.compile(rf"\[\s*doc\.?\s*web\s*n\.?\s*{docweb}\s*\]", re.IGNORECASE)
+    number = next((index for index, block in enumerate(parts) if own.search(block) and len(block) < 200), None)
+    first = heading_from(0)
+    top = number + 1 if number is not None and (first is None or number < first) else 0
+    heading = heading_from(top)
+    lines = [found[0] + top for found in (_register(parts[top:]), _deliberation(parts[top:])) if found is not None]
+    line = min(lines, default=None)
+    act = min((index for index in (line, heading) if index is not None), default=None)
+    titled = _title_block(parts, titolo, top, len(parts) if act is None else act)
+    if act is not None and (act - titled <= _AFTER_TITLE if titled is not None
+                            else act < top + (_OPENS_WITHIN if act == line else _HEADING_WITHIN)):
+        return act, "registro" if act == line else "intestazione", titled
+    return (titled, "titolo", titled) if titled is not None else (0, "documento", None)
 
 
 def read_document(page: str, docweb: int, today: date | None = None) -> Measure | None:
@@ -316,7 +399,9 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
     if element is None:
         if _UNAVAILABLE in soup.get_text(" ", strip=True):
             return None
-        raise SourceChanged("garante: la pagina del documento non è riconoscibile")
+        if soup.find(id=DOCUMENT_FRAME) is not None:
+            raise PageEmptied("garante: la pagina del documento è senza testo")
+        raise _not_known(page, "la pagina del documento")
     parts = blocks(element)
     if not parts:
         return None
@@ -326,18 +411,24 @@ def read_document(page: str, docweb: int, today: date | None = None) -> Measure 
     measure = Measure(
         autorita=GARANTE, testo=join(parts), titolo=titolo or None, docweb=docweb, data=title_day,
         fonte={"nome": NOMI[GARANTE], "url": PAGE_URL.format(docweb=docweb)})
+
+    index, measure.inizio, titled = _opening(parts, docweb, titolo)
+    measure.intestazione = join(parts[:index]) or None
+    measure.testo = join(parts[index:])
+    measure.parti = text_parts(parts[index:])
     register = _register(parts)
     if register is None:
         # no register number: identified by its web document and the day it bears (G-752), the title's
         # first: a document that has one keeps the identity it was saved with
-        day = title_day or _deliberation_day(parts)
+        deliberation = _deliberation(parts)
+        day = title_day or (deliberation[1] if deliberation else None)
+        if day is None and titled is not None and titolo.endswith(("...", "…")):
+            day = _title_line_day(parts[titled])
         if day is not None and "1997-01-01" <= day <= today.isoformat():
             measure.identita = Identity(GARANTE, None, day, docweb=docweb)
             measure.data = day
         return measure
-    index, raw_number, tail = register
-    measure.intestazione = join(parts[:index]) or None
-    measure.testo = join(parts[index:])
+    _, raw_number, tail = register
     numero = str(int(raw_number))
     # `_DATE` knows ASCII spaces only. The tolerant reading comes last: before the title's day it
     # would change the key of measures already saved. It touches a copy, never the text (rule 23).
@@ -352,17 +443,30 @@ class GaranteReader:
     def __init__(self, gate: SiteGate | None = None) -> None:
         self.gate = gate or SiteGate("garante_privacy", INTERVAL)
 
+    async def _page(self, url: str, params: dict[str, str] | None = None) -> str | None:
+        """The page at an address; None for a file where a page was expected."""
+        try:
+            return await self.gate.get(url, params)
+        except UnicodeDecodeError as exc:
+            body = bytes(exc.object).lower()
+            if b"<html" in body[:2000] and _PORTAL.encode() not in body:
+                raise NotThePortal("garante: una pagina che non è del portale") from None  # the error holds the page
+            return None
+
     async def document(self, docweb: int) -> Measure | None:
         try:
-            page = await self.gate.get(PRINT_URL.format(docweb=int(docweb)))
-        except (DocumentNotFoundError, UnicodeDecodeError):
-            return None  # no such page, or a file where a page was expected
-        return read_document(page, int(docweb))
+            page = await self._page(PRINT_URL.format(docweb=int(docweb)))
+        except DocumentNotFoundError:
+            return None  # no such page
+        return read_document(page, int(docweb)) if page is not None else None
 
     async def search(self, text: str, kind: str | None, dal: str | None, al: str | None,
                      pagina: int = 1, every_kind: bool = False) -> SearchPage:
         ids = [] if every_kind else kind_ids(kind)
-        return read_results(await self.gate.get(SEARCH_URL, search_params(text, ids, dal, al, pagina)))
+        page = await self._page(SEARCH_URL, search_params(text, ids, dal, al, pagina))
+        if page is None:
+            raise SourceChanged("garante: un file al posto dei risultati")
+        return read_results(page)
 
     async def candidates(self, numero: str, dal: str, al: str) -> SearchPage:
         """The documents whose text holds that register number's line, dated between two days: the

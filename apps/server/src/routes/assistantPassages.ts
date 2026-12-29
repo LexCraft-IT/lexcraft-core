@@ -142,7 +142,7 @@ router.get('/dossiers/:id/items/:itemId/segni', async (req, res) => {
   if (practicesInApp() || !req.delegation) throw new AppError(404, 'Non disponibile');
   const item = await entryOf(req);
   const key = wireKeyOfEntry(item.itemType, item.content);
-  if (!key) throw new AppError(400, 'Questa voce non ha segni: non è una norma né una sentenza leggibile.');
+  if (!key) throw new AppError(400, 'Questa voce non ha segni: non è una norma, una sentenza o un provvedimento del Garante leggibile.');
   const [highlights, annotations] = await Promise.all([
     prisma.highlight.findMany({
       // The lawyer's own marks on the norm, and an application's rows on this entry only: those belong to their entry

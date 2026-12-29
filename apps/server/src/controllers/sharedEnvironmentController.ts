@@ -4,6 +4,7 @@ import { Prisma, EnvironmentCategory, ReportReason } from '../lib/db';
 import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { AppError } from '../middleware/errorHandler';
+import { inMeasureKeySpace, isAnchored, NO_MARK_CONTEXT, requireMarkContext } from '../norms/markKeys';
 import { dossierItemFromEntry, rebuildDossierPayload, type EntryItem } from '../utils/suggestionEntries';
 import { publishedContent, readableContent, type PublishedContent } from '../utils/publishedContent';
 import { importStudyDossiers, spendStudyImport, wireNormaKey } from '../services/studyImport';
@@ -1313,6 +1314,10 @@ export const takeSuggestionItem = async (req: Request, res: Response) => {
         typeof payload.normaKey === 'string' && payload.normaKey
           ? wireNormaKey(payload.normaKey, typeof payload.articleId === 'string' ? payload.articleId : '')
           : payload.articleId ?? '';
+      // Refused with its sentence: the transaction rolls back and the item stays pending.
+      const context = item.itemType === 'annotation' || item.itemType === 'highlight'
+        ? requireMarkContext(String(normaKey), item.itemType === 'highlight' || (inMeasureKeySpace(String(normaKey)) && isAnchored(payload.anchorText ?? null, payload.startOffset ?? null)), payload)
+        : NO_MARK_CONTEXT;
       const row = await (async () => {
         switch (item.itemType) {
           case 'annotation':
@@ -1323,6 +1328,7 @@ export const takeSuggestionItem = async (req: Request, res: Response) => {
                 content: payload.text,
                 textContext: payload.anchorText,
                 position: payload.startOffset,
+                ...context,
                 ...attribution,
               },
             });
@@ -1340,6 +1346,7 @@ export const takeSuggestionItem = async (req: Request, res: Response) => {
                 startOffset: payload.startOffset,
                 // As the web writes it: where the marked text ends.
                 endOffset: payload.endOffset ?? payload.startOffset + String(payload.anchorText ?? '').length,
+                ...context,
                 ...attribution,
               },
             });

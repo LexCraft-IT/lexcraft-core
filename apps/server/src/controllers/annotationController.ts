@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma';
 import { z } from 'zod';
 import { boundedText, parseBody } from '../utils/bodyLimits';
 import { AppError } from '../middleware/errorHandler';
+import { inMeasureKeySpace, isAnchored, requireMarkContext } from '../norms/markKeys';
 
 // Validation schemas
 const createAnnotationSchema = z.object({
@@ -13,13 +14,21 @@ const createAnnotationSchema = z.object({
   textContext: boundedText(500_000, 'contesto').optional(),
   position: z.number().int().min(0).optional().nullable(),
   bookmarkId: z.string().guid().optional().nullable(),
+  // Beside a note anchored on a measure of an authority, required there and stored nowhere else (`norms/markKeys.ts`).
+  contextBefore: z.string().nullish(),
+  contextAfter: z.string().nullish(),
+  textHash: z.string().nullish(),
 });
+
 
 const updateAnnotationSchema = z.object({
   content: boundedText(50_000, 'nota').min(1).optional(),
   annotationType: z.enum(['note', 'question', 'important', 'follow_up', 'summary']).optional(),
   textContext: boundedText(500_000, 'contesto').optional().nullable(),
   position: z.number().int().min(0).optional().nullable(),
+  contextBefore: z.string().nullish(),
+  contextAfter: z.string().nullish(),
+  textHash: z.string().nullish(),
 });
 
 // Create annotation
@@ -29,6 +38,7 @@ export const createAnnotation = async (req: Request, res: Response) => {
   }
 
   const data = parseBody(createAnnotationSchema, req.body);
+  const context = requireMarkContext(data.normaKey, inMeasureKeySpace(data.normaKey) && isAnchored(data.textContext ?? null, data.position ?? null), data);
 
   // Check if bookmark exists and belongs to user (if bookmarkId provided)
   if (data.bookmarkId) {
@@ -51,6 +61,7 @@ export const createAnnotation = async (req: Request, res: Response) => {
       annotationType: data.annotationType as AnnotationType,
       textContext: data.textContext,
       position: data.position,
+      ...context,
       bookmarkId: data.bookmarkId || null,
       userId: req.user.id,
     },
@@ -119,6 +130,13 @@ export const updateAnnotation = async (req: Request, res: Response) => {
     throw new AppError(404, 'Annotation not found');
   }
 
+  // On a measure an anchor changes whole: the words, their place, their context. One of the two alone would leave the
+  // other of the row as it is, half an anchor with nothing to hold it.
+  const moved = data.textContext !== undefined || data.position !== undefined;
+  const context = moved && inMeasureKeySpace(existingAnnotation.normaKey)
+    ? requireMarkContext(existingAnnotation.normaKey, isAnchored(data.textContext, data.position), data)
+    : {};
+
   const annotation = await prisma.annotation.update({
     where: { id },
     data: {
@@ -126,6 +144,7 @@ export const updateAnnotation = async (req: Request, res: Response) => {
       ...(data.annotationType && { annotationType: data.annotationType as AnnotationType }),
       ...(data.textContext !== undefined && { textContext: data.textContext }),
       ...(data.position !== undefined && { position: data.position }),
+      ...context,
     },
   });
 

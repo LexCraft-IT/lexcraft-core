@@ -7,7 +7,8 @@ holds a SHA-256 and a length per page, never the text, under keys that name the 
 document only: `garante_<web document number>`, `consob_<the Bollettino's page>`.
 
 A page is saved as the reader receives it: `garante_<docweb>.html` (the print page),
-`consob_<slug>.html` (a slug's «/» written «~»).
+`consob_<slug>.html` (a slug's «/» written «~»), in the folder itself or in one per day it was read: the
+same page read on two days is held to the same value.
 """
 import pathlib
 
@@ -17,7 +18,7 @@ from tests.test_measures_text_frozen import GOLDEN, TODAY, fingerprint
 from visualex_api.services.authorities import consob, garante
 
 PRIVATE = pathlib.Path(__file__).parent / "fixtures" / "measures" / "private"
-_PAGES = sorted(PRIVATE.glob("*.html")) if PRIVATE.exists() else []
+_PAGES = sorted(PRIVATE.rglob("*.html")) if PRIVATE.exists() else []
 
 pytestmark = pytest.mark.skipif(not _PAGES, reason="no private pages: fixtures/measures/private/ is local only")
 
@@ -27,10 +28,11 @@ def local_cases() -> dict:
     for path in _PAGES:
         site, _, name = path.stem.partition("_")
         markup = path.read_text(encoding="utf-8")
+        key = path.relative_to(PRIVATE).with_suffix("").as_posix()
         if site == "garante":
-            cases[path.stem] = garante.read_document(markup, int(name), TODAY).testo
+            cases[key] = garante.read_document(markup, int(name), TODAY).testo
         elif site == "consob":
-            cases[path.stem] = consob.read_document(markup, name.replace("~", "/")).testo
+            cases[key] = consob.read_document(markup, name.replace("~", "/")).testo
     return cases
 
 
@@ -43,6 +45,7 @@ def test_the_private_pages_are_read():
 
 @pytest.mark.parametrize("key", sorted(CASES))
 def test_the_projection_of_a_real_page_did_not_change_a_character(key):
-    if key not in GOLDEN:
-        pytest.skip(f"{key}: a page saved after the golden file, not frozen yet")
-    assert fingerprint(CASES[key]) == GOLDEN[key]
+    page = key.rpartition("/")[2]
+    if page not in GOLDEN:
+        pytest.skip(f"{page}: a page saved after the golden file, no value recorded yet")
+    assert fingerprint(CASES[key]) == GOLDEN[page]

@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from app import NormaController
+from tests.conftest import act_index_page
 
 
 def _controller():
@@ -403,8 +404,9 @@ class TestWhereElseInTheAct:
         assert [(nv.numero_articolo, nv.allegato) for nv in found] == [("3", None)]
 
     @pytest.mark.asyncio
-    async def test_no_part_named_still_accepts_an_article_anywhere_in_the_act(self):
+    async def test_no_part_named_still_accepts_an_article_anywhere_in_the_act(self, normattiva_pages):
         """Unchanged: with no preference (and no annex metadata to move to) the check reads the whole act."""
+        normattiva_pages["decreto.legislativo:2010-07-02;104"] = act_index_page(CPA_TREE)
         with patch("app.get_tree", new=AsyncMock(return_value=CPA_TREE)):
             found = await _controller().create_norma_visitata_from_data({
                 "act_type": "decreto legislativo", "act_number": "104", "date": "2010-07-02",
@@ -412,7 +414,7 @@ class TestWhereElseInTheAct:
         assert [nv.numero_articolo for nv in found] == ["29"]
 
     @pytest.mark.asyncio
-    async def test_a_codes_default_annex_gets_no_hint(self):
+    async def test_a_codes_default_annex_gets_no_hint(self, normattiva_pages):
         """Another annex of a code is another code: art. 40 of the preleggi is not
         art. 40 of the codice civile, so its refusal points nowhere."""
         from visualex_api.tools.exceptions import ResourceNotFoundError
@@ -434,6 +436,11 @@ class TestOtherSpellingOfTheOrdinal:
                 4, {})
     L241_TREE = ([{"numero": "21 octies", "allegato": None}, {"numero": "21 nonies", "allegato": None}],
                  2, {})
+
+    @pytest.fixture(autouse=True)
+    def _their_indexes(self, normattiva_pages):
+        normattiva_pages["decreto.del.presidente.della.repubblica:1988-09-22;447"] = act_index_page(self.CPP_TREE)
+        normattiva_pages["decreto.legislativo:2020-01-01;5"] = act_index_page(self.ANNEX_TREE)
 
     @staticmethod
     async def _found(tree, act, article):
@@ -469,7 +476,8 @@ class TestOtherSpellingOfTheOrdinal:
             await _controller().create_norma_visitata_from_data({**self.CPP, "article": "392-nonies"})
 
     @pytest.mark.asyncio
-    async def test_an_unreadable_tree_keeps_what_was_asked(self):
+    async def test_an_unreadable_tree_keeps_what_was_asked(self, normattiva_pages):
+        normattiva_pages["decreto.del.presidente.della.repubblica:1988-09-22;447"] = "<html><body></body></html>"
         with patch("app.get_tree", new=AsyncMock(return_value="Errore di rete")), \
                 patch("app.fetch_act_index", new=AsyncMock(return_value=None)):
             found = await _controller().create_norma_visitata_from_data({**self.CPP, "article": "391-nonies"})

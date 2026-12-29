@@ -3,9 +3,57 @@
     "length": 46794,
     "sha256": "705dec76beb197e43058a1ca82cd836d4be60d2fdbe53fb240e374683b1f65c7"
   },
+  "garante_10221629": {
+    "length": 21538,
+    "sha256": "923b93e16ff4d62aceb2cf7f0a42b80739d2d3f375be0a2724ecaef059c71809"
+  },
+  "garante_10241943": {
+    "length": 43036,
+    "sha256": "a6a3b616d2e1e7617b22e08486d3a0ed462bf900ade7afc28df7c317598e273b"
+  },
+  "garante_1364939": {
+    "length": 46229,
+    "sha256": "304db6f26ef9ebdb8494189f8d60bed2ba0c2568ec9d1eed573f317d17fb924e"
+  },
+  "garante_1387522": {
+    "length": 35190,
+    "sha256": "0194804c60613c2120aed8f0627784cfe44b1f0c49c9228ff30c79d9c9835eea"
+  },
+  "garante_1407101": {
+    "length": 39096,
+    "sha256": "be250f86b22b927c2c49d253c82ce2ce7eac2b9177cd519cc4b73b4a668de94a"
+  },
+  "garante_1417809": {
+    "length": 77727,
+    "sha256": "43302bfd8d85eee1288afbfb7c1c8bdcf079e7c146361af146b55b0268abb715"
+  },
+  "garante_1534086": {
+    "length": 17918,
+    "sha256": "9ce88f0330f18002dbecc13ef8efe2510d4c0a65935fcb3d1ff09e3cfd7c6247"
+  },
   "garante_1712680": {
-    "length": 74540,
-    "sha256": "472853f55b9ed9da950b8e90cfdf180cf7f614eebcdf1ca46841faf688f86592"
+    "length": 74336,
+    "sha256": "f946183d06daa3caa7b46e7663a2304a09b43be77cc757f8fd65f6cf1c567264"
+  },
+  "garante_1774813": {
+    "length": 28418,
+    "sha256": "63d948eb0a75724d74d389c71a0b753aef779d36c26fc40929e7df088c8bdfab"
+  },
+  "garante_3134436": {
+    "length": 115208,
+    "sha256": "12dc6435bab41892dfdda9731cfca10aae634baf25dfaf2960f9d9e2c55f1adc"
+  },
+  "garante_3881513": {
+    "length": 42501,
+    "sha256": "5d02282c1405a902b792f3adda8b4b56dd0d4392bbd1cc9a6955147b1b7bb124"
+  },
+  "garante_4084632": {
+    "length": 18701,
+    "sha256": "52d050710b096513359c7df9477396b94343678a3d6344631e92e9e7964db514"
+  },
+  "garante_9300784": {
+    "length": 16322,
+    "sha256": "ca6982b64e2ddc72daf34743296e835eab784a023011fb3c610f11ba69224031"
   },
   "garante_9677876": {
     "length": 114212,
@@ -14,6 +62,10 @@
   "garante_9870832": {
     "length": 5116,
     "sha256": "9765bcc6427b986edf613c8914ed73b3dcbdabafb05a6c13d51022cd2fd5879a"
+  },
+  "garante_9962283": {
+    "length": 14008,
+    "sha256": "01bfc4904ddcbe10a7e59bdb83fbd147cebdc2cd816d07eae7905fd5e5c9b2c1"
   },
   "synthetic_consob_document": {
     "length": 484,
@@ -24,7 +76,11 @@
     "sha256": "ce05ffdfe6c521e5649427de8daa2486269d986b7dd44a0ee67e3c58d111d2b6"
   },
   "synthetic_garante_old_document": {
-    "length": 379,
-    "sha256": "e2919e09dec0cf4782a465468adee91ecbebfc97d5fbbc8f33eb5d01ecf42868"
+    "length": 224,
+    "sha256": "363d11713c89e286e403cd0cc301e1611003dc637c496474f9466defb43584a5"
+  },
+  "synthetic_garante_shapes": {
+    "length": 1426,
+    "sha256": "167beb1fe2f73718231bba4a7901e3a94408e4492673a933a4d4ccb542f4b271"
   }
 }

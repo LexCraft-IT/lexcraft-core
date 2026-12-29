@@ -15,7 +15,7 @@ the end): read the topic's file before changing its code.
 From `services/visualex`:
 
 ```bash
-.venv/bin/python -m pytest tests/ -q            # the suite, live tests left out
+.venv/bin/python -m pytest tests/ -q            # the suite, live tests left out: it has no network (`conftest._no_network`)
 .venv/bin/python -m pytest tests/ -q -m live    # against the real sources: a few runs, never a loop
 .venv/bin/python app.py                         # development server, 127.0.0.1:5000
 ```

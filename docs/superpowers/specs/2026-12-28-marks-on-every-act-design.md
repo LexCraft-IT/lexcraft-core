@@ -1,7 +1,7 @@
 # Marks on every act a search opens — Design
 
 **Status:** approved on 28 December 2026 (G-885, with the three refinements of §7; answers A, B and C in §10, G-886).
-Nothing is built yet. From the first stored mark the text is frozen (root rule 23), and it is frozen only after the
+Nothing is built yet. The Garante's text is frozen since 28 December 2026 (root rule 23), after the
 readings of question B. It follows
 `2026-12-12-authorities-soft-law-design.md` (§4, §7 and §11, step 6), which left marks for later.
 
@@ -120,11 +120,24 @@ the same three things a gloss does:**
 
 ## 6. Where the text begins
 
-A measure with a register line begins there, and the portal's links above it are outside the text. A document with none
-is its whole element today, links included. Before the freeze it should begin at the block that opens with the page's
-own title, when one does: a help, not a guarantee (if the portal corrects the title the start moves; §5 is what holds
-the marks then). It changes the characters served, so it is done once, before the first mark, on the real pages of
-question B.
+*Changed on 28 December 2026, on sixteen real pages: the design first said that a document with no line of the measures'
+register begins at its title.* A title can be corrected; the register's line and the Garante's heading are the act's own.
+
+The place is looked for below the page's own «[doc. web n. N]», since the links above it grow. The text begins:
+
+1. at the line of either register, or at the heading «IL GARANTE PER LA PROTEZIONE DEI DATI PERSONALI» in capitals,
+   whichever comes first, when it follows the title within two blocks, or no title is found;
+2. else at the title: an index, or the document's own words before an act it reproduces, can be marked;
+3. else it is the whole page (an FAQ, a translation). No page of this kind was read: it takes no mark until one is.
+
+**In doubt it begins earlier.** A link of the portal's too many in the text can be borne; an act cut short cannot. So a
+title found below the act, a signature, a number at the foot of the page, a line far from the title never move the start
+down, and of two titles the first counts. What cannot be avoided: where the title is not found (five of the sixteen
+pages), a document's own words before an act it reproduces stay above the text; and so does a line or two between the
+title and the act.
+
+What is above is shown apart and takes no mark: the links, the number, and in case 1 the title and the note of its
+publication. The rule is frozen (root rule 23); if the portal changes what it looks at, §5 holds the marks.
 
 The parts of a page (the adopting measure, the guideline, an English translation at its end) and its headings are
 **ranges beside the text**, never a cut of it: correcting one later moves no mark.
@@ -165,13 +178,12 @@ asking.
 
 ## 9. Risks
 
-- **Frozen for good.** After the first mark an error of the reader cannot be corrected by changing characters. §6 and
-  the real pages come before.
+- **Frozen for good.** An error of the reader can no longer be corrected by changing characters, nor where a text
+  begins. §6 and the real pages came before.
 - **Personal data.** Sanctions name people. A mark stores words of the measure, and now 64 characters around them. The
   words of a mark are classed today «non-personal; mirror: yes», while the dossier entry leaves a measure's title out
-  because it names people. Proposed: the two contexts are `pseudonymisable; mirror: pseudonymise`, the hash
-  `non-personal`. **The class of the words themselves is for the owners to decide with the migration** (question D); the same answer goes for
-  `assistant_text`, which holds the same words.
+  because it names people. The owner's answer (G-887): the class stays, for the words, the two contexts and the hash alike
+  (question D).
 - **Connected AIs.** Once a dossier's measure gives the key of its marks, an AI connected to the desktop app can read the
   user's marks on it, as it does on norms and decisions; online that stays closed.
 - **What leaves the account.** On a decision only a mark that still lands may travel to the Forum or to a shared
@@ -192,5 +204,5 @@ Asked and relayed by the orchestrator on 28 December 2026.
 |---|---|---|
 | A | When the source changes its page, may a mark move by itself? (an exception to rule 23's «no fallback») | G-886, yes: only where words and context are identical and found once; the others are listed, and the stored row is not rewritten |
 | B | 26 slow readings of the Garante's site (asked as 27: one page was in both lists), once, to measure the real changes and freeze on real pages | G-886, yes: by day, one at a time, at least 30 seconds apart, through the site's gate and under the program's own name, no PDF. At the first refusal or anti-robot check they stop, with no second attempt |
-| C | How long a copy of a guideline is kept (24 hours, G-531) | G-886, yes: 30 days, guidelines only. On the server: the desktop app keeps its 24 hours, since a copy on a user's computer cannot be removed from here (the orchestrator's prudent choice, the owner told) |
-| D | How the words of a mark are classed for the pseudonymised copy (§9). The class belongs to the column, so the answer holds for articles and decisions too; a rule for measures alone would need columns of its own | **Open.** Recommended: as text to pseudonymise, with their context. No copy is made today: the class is a rule written in the schema and checked by a test, for a mirror still to be built. The migration of step 5 waits for it |
+| C | How long a copy of a guideline is kept (24 hours, G-531) | G-886, yes: 30 days, guidelines only; since G-891 in reserve, after the source is asked again and does not answer. On the server: the desktop app keeps its 24 hours, since a copy on a user's computer cannot be removed from here (the orchestrator's prudent choice, the owner told) |
+| D | How the words of a mark are classed for the pseudonymised copy (§9). The class belongs to the column, so the answer holds for articles and decisions too | G-887, no change: `non-personal; mirror: yes`, for every act; the same class for the two contexts and the hash. No copy is made today: the class is a rule written in the schema and checked by a test |

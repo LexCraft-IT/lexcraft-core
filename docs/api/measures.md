@@ -84,11 +84,24 @@
   (the non-breaking spaces inside a line stay). A Garante measure's text begins at its register
   line: the lines above it are the portal's (links to press releases, which grow over time, the
   web document number, the title) and are served apart as `intestazione`, outside the
-  projection, or every mark would move the day a link is added. A document with no register
-  line, and a CONSOB document, is its whole element. `tests/test_measures_text_frozen.py`
+  projection, or every mark would move the day a link is added. Where a text begins is looked for
+  below the page's own «[doc. web n. N]», since the links above it grow: at the line of either register («Registro
+  dei provvedimenti», «Registro delle deliberazioni») or at the Garante's heading in capitals («IL GARANTE PER LA
+  PROTEZIONE DEI DATI PERSONALI»), whichever comes first, when it follows the title within two blocks or no title is
+  found; else at the title, so that an index under it, or the document's own words before an act it reproduces, stay
+  in; else the whole element. **In doubt it begins earlier**: a link too many can be borne, an act cut short cannot.
+  `inizio` in the answer says which rule spoke (`registro`, `intestazione`, `titolo`, `documento`): a `documento`
+  page (an FAQ, a translation) is of a kind none of the pages read was, and takes no mark until one is. A CONSOB document is its whole element. **The parts** (`parts.py`, `parti` in the
+  answer: `{parte: atto | allegato | traduzione, da, a}`, UTF-16 units of the projection) say where an
+  annexed guideline and an English translation begin; they are absent when none is recognised (an
+  attachment after the notes is not), and never change the text. `tests/test_measures_text_frozen.py`
   (synthetic pages) and its `_local` twin (real pages in the git-ignored
-  `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; the freeze binds
-  from the pull request that first stores a mark on a measure.
+  `fixtures/measures/private/`) hold the projections as a SHA-256 and a length; **frozen for
+  the Garante since 28 December 2026** (G-886): neither a character nor the place where a text begins may
+  change by our hand, and no value is recorded again. The limits of the opening rule are held by
+  `tests/test_measures_opening_frozen.py`; `html_text.py` is common to CONSOB, whose reader may be corrected only in
+  `consob.py`. A page the Garante changes is another matter: its marks
+  are found again by their context, or listed. CONSOB's is not frozen yet, and takes no mark.
 
 ## The copies
 
@@ -96,6 +109,36 @@
   (`measures_found`), an absence and a page of a search an hour, a failure never;
   `sweep_measure_caches` deletes the expired copies on the decisions' beat. A page that is not
   what a reader knows (`SourceChanged`) is a failure of the source, never «not found».
+- **After its day a document is always read again at the source** (the owner, G-891). One of the Garante's
+  guidelines is also kept **in reserve** 30 days from its reading (`cache_manager.GUIDELINES_TTL`, G-886), and
+  that copy is served only when the source refuses, is in pause, asks for a robot check, fails, or has said
+  nothing for 8 seconds (`SILENCE`). The reading then goes on by itself and serves the next opening. A document is
+  read once for all who want it at the same moment, so the site is asked nothing more than without a reserve, but
+  for a reader who leaves before the answer: the reading then ends all the same.
+  - A guideline is one by the portal's kind, and only while that is not known (a document's own page does not
+    say it) by a title that begins with «Linee guida». A kind a search said is remembered with the reserve.
+  - A page the Garante took away (404, 410, 451, or its «not available») takes the copy in reserve with it, and so
+    does a number's whole list that no longer names it. The portal's own page of a document without the text's
+    box (`PageEmptied`) is an error, or with the box empty is «not available»: either way no copy is shown and it is
+    deleted. Another page of the portal, in place of the document, is an error too, shows no copy and deletes nothing. A page that is not the portal's at all (`NotThePortal`: a check for a
+    robot of a shape not known, a notice of maintenance) is a source that has not answered: the copy is served.
+  - The copy is looked for again at the moment of showing it: one removed or corrected while the reader waited is
+    not shown.
+  - A number of which more than one page is known is never answered from the reserve: the source would ask which.
+  - A reading the owners suspended (`SOURCES_OFF`) shows no copy either.
+  - Only a caller that sends `X-Reserve-Copy: 1` is given a copy in reserve, and the answer then says so
+    (`copia`): it must show it as a copy, with `letto_il`. Any other caller (an app installed before, an AI's
+    tool, the dossiers) gets `fonte_non_raggiungibile`, as before.
+  - The desktop app's own service keeps nothing in reserve (`local_app.py`): a copy on a user's computer cannot be
+    removed from here.
+- **To remove the copies of one document at once** (the Garante took a name out of a page, or corrected it), in the folder
+  `services/visualex` of the running service, with the web document number:
+  `docker compose exec scrapers python -m visualex_api.services.authorities.forget 9677876`. It says
+  «copy removed» or «no copy was kept», or «NOT removed» and ends with 1 when the cache does not answer, and asks the
+  site nothing: the next reader gets the page as it is then. It does not reach the desktop app's own copies, which last
+  a day, nor a search's page, which holds a title and an extract and lasts an hour at most.
+- **When the source was read** is `letto_il` in the answer (ISO, UTC), kept with the copy: a text shown
+  from a copy says its age. A copy made before the field existed has none.
 
 ## `/fetch_measure`
 
@@ -108,14 +151,17 @@
   never repeated in the answer. → `esito`
   trovata 200 (`autorita`, `identita` or null, `attributi`: `titolo`, `data`, `tipologia`, `docweb`,
   `pagina`, `data_pubblicazione`; `testo: {testo}`; `intestazione` when the page has the portal's
-  lines above the measure; `fonte: {nome, url}`), ambigua 200 (`candidati`), non_trovata 404
+  lines above the measure; `fonte: {nome, url}`; `letto_il`; `copia`, `rifiuto` or `silenzio`, only
+  on a copy in reserve; `proiezione_sha256`, the SHA-256 of the text's
+  projection, `html_text.projection` in UTF-8, which a mark is stored with: not the text's as served, which
+  is what `testo_sha256` means for a decision), ambigua 200 (`candidati`), non_trovata 404
   (`motivo`: `inesistente`; `non_disponibile` for a document the portal does not show: it does
   not tell an unknown number from one published as a file; `non_verificabile` when the
   Bollettino's list was too long to read whole), fonte_non_raggiungibile 503 (`fonte`: the
   authority; a refusal, a closed gate, a timeout, a page the reader does not know),
   richiesta_non_valida 400 with `errori`, errore_interno 500 (a bug: a fixed body). A lookup costs
   at worst a search and up to four documents (Garante) or up to three pages of the Bollettino and the
-  document (CONSOB); what was read is kept a day. Routed by the ingress's `@legal` behind the login,
+  document (CONSOB); what was read answers for a day. Routed by the ingress's `@legal` behind the login,
   priced 2 points by the scrape gate, forwarded by the local mode (`SOURCE_ROUTES`, `BODY_FIELDS`);
   Vite's proxy is lexcraft-web's. Design:
   docs/superpowers/specs/2026-12-12-authorities-soft-law-design.md
