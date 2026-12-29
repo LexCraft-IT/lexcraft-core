@@ -207,8 +207,9 @@ async def _tree_from_page(normurn, link, details, return_metadata, is_eurlex, eu
         return _narrow(result, count, metadata, details, return_metadata) + (from_copy,)
     else:
         # No annexes on EUR-Lex, but the parse does yield article titles.
-        soup = BeautifulSoup(text, 'html.parser')
-        result, count, metadata = await _parse_eurlex_tree(soup, normurn, link, details)
+        # In a thread, as Normattiva's.
+        result, count, metadata = await asyncio.to_thread(
+            lambda: parse_eurlex_tree(BeautifulSoup(text, 'html.parser'), normurn, link, details))
         if count > 0 and not from_copy and eurlex_fetch.is_act_page(text):
             # A page that parsed into articles is the act's: kept where the scraper reads it.
             await get_cache_manager().get_persistent("eurlex").set(normurn, text)
@@ -248,8 +249,9 @@ async def seed_tree_from_page(normurn, text):
     when stored, else None."""
     if _source_of(normurn) != "normattiva" or not isinstance(text, str) or len(text) < 500:
         return None
-    soup = BeautifulSoup(text, 'html.parser')
-    result, count, metadata = await _parse_normattiva_tree(soup, normurn, False, True, return_metadata=True)
+    # In a thread, as `_tree_from_page` does: the page of a code held the event loop for 0.1-0.3 s.
+    result, count, metadata = await asyncio.to_thread(
+        lambda: parse_normattiva_tree(BeautifulSoup(text, 'html.parser'), normurn, False, True, return_metadata=True))
     if count <= 0:
         return None
     await _tree_cache.set(_full_key(normurn, False), {"result": result, "count": count, "metadata": metadata})
@@ -716,6 +718,11 @@ def eurlex_heading_number(text):
 
 
 async def _parse_eurlex_tree(soup, normurn, link=False, details=False):
+    """`parse_eurlex_tree`, for the callers that await it."""
+    return parse_eurlex_tree(soup, normurn, link, details)
+
+
+def parse_eurlex_tree(soup, normurn, link=False, details=False):
     """
     Parsa la struttura dell'albero degli articoli per Eur-Lex.
 
