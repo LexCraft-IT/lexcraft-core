@@ -35,6 +35,31 @@ whole never changes (rule 23): of the 6,353 articles of the five codes and the C
 c.p.p. their rubrica) and 6,254 are the same to the character. The stored page is raw,
 so a cached page needs no cleaning: its text is read anew.
 
+## The page is parsed from the article's box on
+
+`_extract` parses the page from `div.bodyTesto` to its end, without the act's index before it (`normattiva_cut.article_soup`, G-894;
+the box is at the end of the page, so what follows it stays). The cut is used only when the box is provably the one the
+whole page gives (rule 23), and any doubt parses the whole page as before: markup before the box outside a strict grammar
+(`_HEAD`: an open comment, script or `pre`, an unquoted attribute, a broken `&#`), an `ins-akn` before the
+box (the codes' extractor looks above it), two boxes, an
+opening that is not the box BeautifulSoup finds, or a closing tag in the box
+that nothing in it opened (art. 524 c.p.: such a tag closes the box from outside). A page with less than 10,000 characters
+before the box (a fragment, a part) is not cut. On the 23 pages of codes at hand (median 1.6 MB) the extraction went from 194
+ms to 19 and all that is read from the page from 200 to 53; on ordinary acts from 12 to 6 and from 28 to 19 (Python 3.12, medians).
+
+Who reads what, so a new reader knows: the validity and the notes already parse from the box on, by themselves; the window, the
+version number, the act's update date, the parts, the declared article and the fragment addresses are regular expressions on the
+whole page; the completeness check walks the box alone. **The act's tree needs the whole parse**
+(`treextractor`, about 0.2 s for a code): the first article of an act whose tree is not cached still pays it once.
+
+For a code, the extraction parses a whole page when the page kept is a whole one or a whole one is asked: the first article
+of an act with no session open (a session lasts 15 minutes at most), a past text, a stored whole page read again after a restart or
+a day. An article read from its fragment, or already in memory, parses none.
+
+A change of the portal's template outside the grammar costs the saving, not the text. The log says so: a large page that is
+not cut writes «Large page not cut, parsed whole» with a `reason` (`no_box`, `two_boxes`, `head`, `closing_tag`, `not_the_box`).
+Of 192 large saved pages with a box 3 do, for `closing_tag`; many, or `head`, mean a new template. A new Python or BeautifulSoup needs that file green: the grammar holds what every supported `html.parser` reads alike.
+
 ## The page is the article asked for, or nothing is served
 
 - `normattiva_identity.py` — Normattiva answers HTTP 200 with another article for an address it does
