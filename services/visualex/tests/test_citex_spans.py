@@ -1180,20 +1180,22 @@ async def test_no_text_reaches_the_log_at_info(everywhere, caplog):
     import logging
     caplog.set_level(logging.INFO)
     secret = "riservatissimo-zxq"
-    text = f"Nota {secret}: vedi l'art. 2043 c.c."
+    # The article is looked for by its suffix: «2043» alone was found in a duration (CI, 29 December 2026: 0.00020432…).
+    article = "2409-septiesdecies"
+    text = f"Nota {secret}: vedi l'art. {article} c.c."
     controller = NormaController()
     controller.citex = CitexService(FakeClient(error=RuntimeError(text)), MemoryCache())
     post = lambda path, body: controller.app.test_client().post(path, json=body)
     assert (await post("/citations_register", {"text": text})).status_code == 200
     await settle(controller.citex)
     await post("/citations_forget", {"sha256": sha256(text)})
-    ok = CitexService(FakeClient(lambda t: [raw(t, "art. 2043 c.c.", articles=["2043"])]), MemoryCache())
+    ok = CitexService(FakeClient(lambda t: [raw(t, f"art. {article} c.c.", articles=[article])]), MemoryCache())
     await ok.register_community(text)
     await settle(ok)
     written = [record.getMessage() + " " + " ".join(map(str, record.args or ())) for record in caplog.records
                if record.levelno >= logging.INFO]
     assert any("Community text" in line for line in written)
-    assert not [line for line in written if secret in line or "2043" in line or "Nota" in line], written
+    assert not [line for line in written if secret in line or "septiesdecies" in line or "Nota" in line], written
 
 
 class GatedCache(MemoryCache):

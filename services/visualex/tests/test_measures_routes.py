@@ -283,9 +283,9 @@ async def test_the_log_never_says_what_was_read_or_searched(client, sources, cap
         f"{record.getMessage()} {[v for k, v in record.__dict__.items() if k not in own]}" for record in caplog.records
     ).lower()
     assert "measure" in written  # the failures were logged
-    for secret in (WORDS, "delibera-n-23623", "9870832", "2023-03-30"):
+    for secret in (WORDS, "delibera-n-23623", "2023-03-30"):
         assert secret not in written
     # A number of its own, not digits inside the line's time or duration (CI, 22 December 2026: «09:13:33.677776Z»).
-    number = re.compile(r"(?<![\d.])7777(?!\d)")
-    assert number.search("n=7777") and not number.search("09:13:33.677776z duration=0.7777")
+    number = re.compile(r"(?<![\d.])(?:7777|9870832)(?!\d)")
+    assert number.search("n=7777") and number.search("docweb 9870832,") and not number.search("09:13:33.677776z duration=0.7777")
     assert not number.search(written)
