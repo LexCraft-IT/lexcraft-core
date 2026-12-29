@@ -12,6 +12,43 @@ carries, beside it, a short note in Italian for the people who use LexCraft.
 
 ## [Unreleased]
 
+## [1.92.6] - 2026-12-29
+
+After its day a document is always asked again at the source, and a guideline of the Garante's read in the last thirty
+days is kept in reserve: it is shown only when the site refuses, fails or stays silent for eight seconds, as a copy,
+with why and the day it was read. Only the web's page asks for it; the desktop app, the AI's tools and the dossiers'
+texts are told, as before, that the source does not answer. A page taken away takes its copy with it, and one
+document's copies can be removed at once (`docs/api/measures.md`). Where a Garante text begins is set on sixteen real
+pages, and those texts are frozen (rule 23): some no longer begin with the portal's links, and a document whose title
+the portal cuts takes its day from the page. The server can store a mark on a Garante measure, with its context and
+its text's fingerprint; the web does not offer it yet. Maintenance: the Python suite has no network, and a shared
+reading that fails says where.
+
+Migration `20261228120000_measure_mark_context`: three empty columns on `highlights` and on `annotations`, with a CHECK.
+Additive: no row is written, and 1.92.5 runs on the new schema. No new setting.
+
+Pins: lexcraft-web v1.93.6 (the note 1.92.6), lexcraft-mcp v1.78.0 (unchanged), lexcraft-contracts at 2.5.0 (additions only).
+
+### Features
+
+- feat/measure-mark-keys-alone — the key of a mark on a measure, none stored yet, and the text's fingerprint in the answer (26f544ce3)
+- feat/garante-text-start — where a Garante text begins, and its parts, set on sixteen real pages before the freeze (4fff21094)
+- feat/measure-mark-context-alone — a mark on a Garante measure is stored with its context and its text's fingerprint (74c6619f7)
+- feat/guideline-copy-thirty-days — the source is always asked again; a guideline's copy answers only when it does not (a408a4b0b)
+
+### Fixes
+
+- fix/single-flight-no-address-in-log — a reading that fails after its caller left no longer logs its address (d65cf4417)
+- fix/measure-reading-says-where-it-failed — every reader of a Garante document is told where its reading failed (a2a993773)
+
+### Documentation
+
+- docs/freeze-garante-text — the Garante's texts are frozen, the characters and where they begin (rule 23) (e707da36d)
+
+### Other
+
+- test/no-network-in-python-tests — the Python suite has no network, and a test that asks a source fails (0e4839068)
+
 ## [1.92.5] - 2026-12-28
 
 Two citations joined by a comma or a semicolon are asked as one, as those joined by «e» already were; the same act
