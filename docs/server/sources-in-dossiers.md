@@ -81,9 +81,9 @@ refused) when an item is added and when its content is updated: the identity, th
 never stored** (it names the persons a measure concerns, and a dossier's content reaches the
 mirror and the MCP dialogs), nor the portal's kind (an open list). `title` follows `etichetta`,
 recomputed on every write (`withMeasureLabel`), and `citeStoredItem` cites a stored one from its
-identity (`citeStoredMeasure`). The published environments, the Forum proposals, the study
-import and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
-unknown kind of entry), and the assistant's text routes read norms and decisions only. The marks
+identity (`citeStoredMeasure`). The published environments, the Forum proposals
+and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
+unknown kind of entry); a study import leaves it out and counts it; the assistant's text routes read norms and decisions only. The marks
 made on a measure's page: `reader-data.md`.
 
 ## Adding norms by reference: `POST /api/dossiers/:id/norms`

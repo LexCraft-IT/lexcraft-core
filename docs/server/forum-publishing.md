@@ -65,7 +65,7 @@ user (`spendStudyImport`, 429 in Italian; a limiter failure lets it through). Th
 in `_dossierMeta`, a note's `aboutItemId` following its entry); notes and highlights go under the
 key the web reads (`wireNormaKey`: `<key>::art::<articleId>`, a decision's `<decisionKey>::art::`),
 a highlight's `endOffset` from its text's length, one identical (same key, text, anchor, offsets
-and, on a measure, fingerprint of the text, compared exactly) to the user's skipped, a mark on a measure without its context
+and, on a measure, fingerprint of the text, compared exactly) to the user's skipped, an anchored mark on a measure without its context
 left out and counted (`reader-data.md`); a legacy item's quick norms and aliases merge by label
 (case folded) and trigger (exact). The user's rows are read first, then everything — a download's
 count too — is written in one transaction (30 s): a database error rolls it all back, a skip
