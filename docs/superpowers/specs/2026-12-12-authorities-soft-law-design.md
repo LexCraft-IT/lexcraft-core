@@ -208,8 +208,9 @@ disagrees with the year written beside the number makes the words unreadable.
   `fonte_non_raggiungibile` at once. A lookup costs at worst a search and four documents (Garante) or three list pages and the document (CONSOB), a search one; a search never opens
   the documents it lists.
 - **Brief copies, no archive** (G-531, taken for CONSOB too): a text read is kept 24 hours, a search
-  1 hour, an absence 1 hour, a failure never; `sweep_decision_caches` deletes the expired copies with
-  the decisions'. Nothing is downloaded that a user did not ask for.
+  1 hour, an absence 1 hour, a failure never; `sweep_measure_caches` deletes the expired copies on the
+  decisions' beat. Nothing is downloaded that a user did not ask for. *Since 28 December 2026 a guideline of the Garante's is
+  also kept 30 days in reserve, for when its site does not answer (G-886, G-891): `docs/api/measures.md`.*
 
 ## 5. Routes (Python API)
 

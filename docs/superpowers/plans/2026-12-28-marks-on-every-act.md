@@ -39,16 +39,16 @@ name, with step 7 or before.
 Step 7 is released only after step 5 is online: an older server would store the marks without their context. A release of
 the desktop app carries both or neither.
 
-### State, 28 December 2026
+### State, 30 December 2026
 
 | Step | Where |
 |---|---|
-| 1, 2 | on `develop` |
-| 3 | #1122: the start of the text and the parts, on sixteen real pages (nine read, seven saved by hand from a browser, G-888). The freeze is #1125 |
+| 1, 2 | online with 1.92.5 (#1116, #1115) |
+| 3 | #1122: the start of the text and the parts, on sixteen real pages (nine read, seven saved by hand from a browser, G-888). The freeze is #1125. Online with 1.92.6 |
 | 4 | on contracts' `develop` (2.5.0) |
-| C | #1117 |
-| 5 | #1128 names the key and refuses every mark; #1129 (`20261228120000_measure_mark_context`) adds the columns and lifts the refusal for the Garante's pages. **Merged only after the freeze**: it is the first that can store a mark |
-| 6 to 9 | not begun |
+| C | #1117, with the web's notice (web #372), which stands above the text and not at its foot. Online with 1.92.6 |
+| 5 | #1128 names the key and refuses every mark; #1129 (`20261228120000_measure_mark_context`) adds the columns and lifts the refusal for the Garante's pages. Merged after the freeze, being the first that can store a mark. Online with 1.92.6. Left to do: the desktop app's route of the marks an AI reads (`/segni`) refuses an entry that is a measure before it looks for its key |
+| 6 to 9 | not on `develop` |
 
 ## Phase 3 — the others, each a pull request on the same surface
 

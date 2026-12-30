@@ -55,7 +55,7 @@ The first start prepares the checkout (settings files, packages, Chromium) and t
 | `apps/mcp/` | submodule [lexcraft-mcp](https://github.com/LexCraft-IT/lexcraft-mcp): the MCP servers |
 | `conventions/` | submodule [lexcraft-contracts](https://github.com/LexCraft-IT/lexcraft-contracts): how sources are named and cited |
 | [`services/merlt/`](services/merlt) | MERL-T, a research component on legal knowledge graphs, off by default |
-| [`tools/`](tools) | the archive CLI and the end-to-end harness |
+| [`tools/`](tools) | the archive CLI, the comparison of the citation readers and the end-to-end harness |
 | [`infra/`](infra), [`scripts/`](scripts) | the Compose stack; backup, restore and deployment |
 | [`docs/`](docs/README.md) | the documentation |
 
