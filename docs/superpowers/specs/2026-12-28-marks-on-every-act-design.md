@@ -1,8 +1,9 @@
 # Marks on every act a search opens — Design
 
 **Status:** approved on 28 December 2026 (G-885, with the three refinements of §7; answers A, B and C in §10, G-886).
-Nothing is built yet. The Garante's text is frozen since 28 December 2026 (root rule 23), after the
-readings of question B. It follows
+Built on the server and online with 1.92.6 (plan, steps 3 to 5): where a text begins and its parts, the key, and a mark stored
+with its context. The web offers no mark on a measure yet (steps 6 to 9). The Garante's text is frozen since
+28 December 2026 (root rule 23), after the readings of question B. It follows
 `2026-12-12-authorities-soft-law-design.md` (§4, §7 and §11, step 6), which left marks for later.
 
 ## The owner's words

@@ -83,8 +83,8 @@ mirror and the MCP dialogs), nor the portal's kind (an open list). `title` follo
 recomputed on every write (`withMeasureLabel`), and `citeStoredItem` cites a stored one from its
 identity (`citeStoredMeasure`). The published environments, the Forum proposals, the study
 import and the courses do not take a `provvedimento` yet: each refuses it in its own words (an
-unknown kind of entry), and the assistant's text routes read norms and decisions only. The web
-must know the type before this is released: until then it shows the entry as an empty note.
+unknown kind of entry), and the assistant's text routes read norms and decisions only. The marks
+made on a measure's page: `reader-data.md`.
 
 ## Adding norms by reference: `POST /api/dossiers/:id/norms`
 
@@ -145,8 +145,8 @@ source, in the source convention (spec
 act alone, without the article or the annex, carried as `act_citation` for a reader that
 names each act once above its articles; `citeArticle` is built on the same code, so the two
 cannot drift), `citeDecision` («Cass. civ., sez. un., sent. 6 dicembre 2024, n. 31310») and
-`shortDecision`. Dossier items carry `citeStoredItem` as `citation` — a norm's or a
-decision's, null for anything else — in every dossier answer and in the trash's list, and the
+`shortDecision`. Dossier items carry `citeStoredItem` as `citation` — a norm's, a recital's, a
+decision's or a measure's, null for anything else — in every dossier answer and in the trash's list, and the
 MCP tools pass it on. The tables (`norms/actTypes.ts`) are a copy of the web app's
 `utils/sources/actTypes.ts`; the web app, the API and MERL-T write the same words with their
 own code. `tests/norms/sourcesGolden.test.ts` pins this copy to

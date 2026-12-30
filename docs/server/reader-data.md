@@ -51,8 +51,9 @@ lands is the web's to compute (`conventions/contract/measure-marks.json`), and t
 - **Every other act stores none**, whatever is sent: an article's and a decision's text do not change under a mark.
 - **Every way in**: a study import leaves an incomplete mark out and counts it; a publication refuses it; a Forum suggestion
   is refused and stays pending. The desktop app's «Importa tutto» alone gives every row back as it was.
-- **A dossier's entry** finds its marks by its web document (`wireKeyOfEntry`): «Esporta tutto», a practice's folder and
-  the marks an AI connected to the desktop app reads include them. An entry saved with no web document
+- **A dossier's entry** finds its marks by its web document (`wireKeyOfEntry`): «Esporta tutto» and a practice's folder include
+  them. The marks an AI connected to the desktop app reads do not yet: `GET …/items/:itemId/segni` answers 400 for an entry
+  that is a measure (`entryOf` in `routes/assistantPassages.ts` takes norms and decisions only). An entry saved with no web document
   names no page, so marks made on its page are not found from it, and nothing says so yet: the entry gets its number, and
   the export its notice, before the web offers marks (plan, step 7).
 - **CONSOB's measures take no mark, and neither authority's take a gloss**: refused with their sentence until each has a
